@@ -213,6 +213,19 @@ def test_every_play_request_gets_the_same_answer(tables):
     _agree(*replies)
 
 
+NAMED = {"op": "patch", "collection": "locations", "id": "nowhere", "fields": {}}
+EDITS = [
+    {"ops": []}, {"ops": [{"op": "set", "path": "title", "value": "The Bell Once More"}]}, {"ops": [], "revision": "stale"},
+    {"ops": [{"op": "set", "path": "party", "value": []}, {"op": "set", "path": "title"}, NAMED, {"op": "sing"}, "word",
+             {"op": "upsert", "collection": "items", "id": "rope"}, {"op": "remove", "collection": "party", "id": "x"}]},
+    {"ops": [NAMED], "commit": True},
+    {"ops": [{"op": "upsert", "collection": "facts", "id": "bell", "value": {"text": "It is cracked."}},
+             {"op": "patch", "collection": "facts", "id": "bell", "fields": {"text": "It is whole."}},
+             {"op": "set", "path": "title", "value": "The Bell, Mended"}], "commit": True},
+    {"ops": [{"op": "remove", "collection": "facts", "id": "bell"}], "commit": True},
+]
+
+
 def test_the_gm_gets_the_same_answer(tables):
     old, native = tables
     replies = []
@@ -227,7 +240,7 @@ def test_the_gm_gets_the_same_answer(tables):
                 ("/api/scenario", {"document": edited, "revision": "stale"}),
                 ("/api/scenario", {"document": edited, "revision": revision, "dry": True}),
                 ("/api/scenario", {"document": edited, "revision": revision}),
-                ("/api/scenario/assist", {"ops": []}),
+                *(("/api/scenario/assist", body) for body in EDITS),
                 ("/api/gm/act", {"op": "no-such-op"}),
                 ("/api/turn", {"text": "The bell rings once.", "as": "gm"}),
                 ("/api/reset", {}),
@@ -243,6 +256,10 @@ def test_the_gm_gets_the_same_answer(tables):
         for reply in asked:
             for key in ("revision", "conflicts"):
                 reply[2].pop(key, None)
+            if reply[0] == "/api/reset":
+                # The native host answers with the whole GM screen, as a read of it does.
+                for key in ("party_sheets", "turn_pending"):
+                    reply[2].pop(key, None)
         asked += [
             ("shelf", 200, shelf["ember_hollow.yaml"]),
             ("/api/state", *gm.get("/api/state")),
@@ -251,6 +268,18 @@ def test_the_gm_gets_the_same_answer(tables):
     # The Python server gives the GM the only seat of a one-character party. The
     # native host leaves it for the player.
     _agree(*replies, but=("seated", "party"))
+
+
+def test_an_edit_that_breaks_the_scenario_is_not_saved(tables):
+    broken = {"ops": [{"op": "set", "path": "starting_location", "value": "nowhere"}], "commit": True}
+    for port in (tables[0], tables[1].port):
+        gm = Desk(port, HOST_TOKEN, gm=True)
+        gm.hold()
+        before = gm.get("/api/scenario")[1]
+        status, reply = gm.post("/api/scenario/assist", broken)
+        assert status == 400 and not reply["ok"]
+        assert "starting_location" in reply["issues"][0] and "nowhere" in reply["issues"][0]
+        assert gm.get("/api/scenario")[1]["revision"] == before["revision"]
 
 
 def test_sounds_and_portraits_travel_like_before(tables):

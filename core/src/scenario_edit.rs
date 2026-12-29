@@ -73,6 +73,116 @@ fn as_checked(issue: &str) -> String {
     issue.replace(" This file was not imported.", "")
 }
 
+/// The lists that a list of edits may add to, change or take from, by id.
+const LISTS: &[&str] = &[
+    "locations",
+    "items",
+    "npcs",
+    "facts",
+    "objectives",
+    "encounters",
+];
+
+/// What a list of edits may set whole.
+const WORDS: &[&str] = &[
+    "title",
+    "description",
+    "setup",
+    "voice",
+    "starting_location",
+    "ending_location",
+    "journal",
+    "ruleset",
+    "designer",
+    "author",
+    "publisher",
+    "developer",
+    "built_in",
+];
+
+/// What an editor would post after these edits to `current`, or what is wrong
+/// with them. Each names one row by its id, or sets one field.
+pub fn posted(current: &Value, edits: &Value) -> Result<Value, Vec<String>> {
+    let Some(edits) = edits.as_array() else {
+        return Err(vec!["ops must be a list".into()]);
+    };
+    let mut out = Map::new();
+    let mut issues = Vec::new();
+    for (index, edit) in edits.iter().enumerate() {
+        if let Err(why) = one_edit(current, &mut out, edit) {
+            issues.push(format!("op {index}: {why}"));
+        }
+    }
+    if issues.is_empty() {
+        Ok(Value::Object(out))
+    } else {
+        Err(issues)
+    }
+}
+
+fn one_edit(current: &Value, out: &mut Map<String, Value>, edit: &Value) -> Result<(), String> {
+    if !edit.is_object() {
+        return Err("must be a mapping".into());
+    }
+    let word = |key: &str| edit[key].as_str().unwrap_or_default().trim().to_string();
+    let kind = word("op").to_lowercase();
+    if kind == "set" {
+        let path = word("path");
+        if !WORDS.contains(&path.as_str()) {
+            return Err(format!(
+                "set path '{path}' is not allowed (use upsert/patch/remove for collections)"
+            ));
+        }
+        let value = edit.get("value").ok_or("set requires value")?;
+        out.insert(path, value.clone());
+        return Ok(());
+    }
+    if !["upsert", "patch", "remove"].contains(&kind.as_str()) {
+        return Err(format!("unknown op '{kind}'"));
+    }
+    let list = word("collection");
+    if !LISTS.contains(&list.as_str()) {
+        return Err(format!("collection '{list}' is not allowed"));
+    }
+    let id = edit["id"].as_str().filter(|id| !id.is_empty());
+    let id = id.ok_or_else(|| format!("{kind} requires a string id"))?;
+    let rows = out.entry(list.clone()).or_insert_with(|| {
+        let held = current[&list].as_array().cloned();
+        json!(held.unwrap_or_default())
+    });
+    let Some(rows) = rows.as_array_mut() else {
+        return Ok(());
+    };
+    let at = rows.iter().position(|row| row["id"] == id);
+    let mut row = match kind.as_str() {
+        "remove" => {
+            if let Some(at) = at {
+                rows.remove(at);
+            }
+            return Ok(());
+        }
+        "upsert" => edit["value"]
+            .as_object()
+            .cloned()
+            .ok_or("upsert requires a mapping value")?,
+        _ => {
+            let fields = edit["fields"]
+                .as_object()
+                .ok_or("patch requires a mapping fields")?;
+            let held = at.and_then(|at| rows[at].as_object().cloned());
+            let mut row = held.ok_or_else(|| format!("no {list} row with id '{id}'"))?;
+            row.extend(fields.clone());
+            row
+        }
+    };
+    row.insert("id".into(), json!(id));
+    match at {
+        Some(at) => rows[at] = Value::Object(row),
+        None => rows.push(Value::Object(row)),
+    }
+    Ok(())
+}
+
 /// `{ok, issues, warnings, document}`. An issue stops the save.
 pub fn check(document: &Value) -> Value {
     let text = crate::yaml_out::to_string(document).unwrap_or_default();

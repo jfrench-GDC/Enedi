@@ -9,7 +9,7 @@ use super::argue::{self, Said};
 use super::desk::{for_the_table, Desk, Done, No};
 use super::lines::line;
 use super::speech::sentences;
-use super::table::{new_id, now, Refusal, Table};
+use super::table::{new_id, now, refuse, Refusal, Table};
 use super::value::*;
 use crate::{graph_mirror, provider};
 
@@ -488,7 +488,12 @@ impl Desk {
     /// Play what a line asks for. Returns whether it stopped at a roll.
     pub(super) fn play_on(&mut self, turn: &mut Turn, actions: &[Value]) -> Result<bool, No> {
         for (at, spec) in actions.iter().enumerate() {
-            match self.run(spec) {
+            let waits = self.pending()["kind"] == "waiting_roll";
+            let done = match left_out(spec, self.table.pooled()) {
+                Some(field) if !waits => refuse(format!("bad action: '{field}'")),
+                _ => self.run(spec),
+            };
+            match done {
                 Ok(done) => {
                     let waits = done["status"] == "waiting_roll";
                     turn.results.push(done);
@@ -669,4 +674,28 @@ pub(super) fn with_page(row: &mut Value, result: &Value) {
     row["text"] = json!(super::speech::without_page(&raw_text(&row["text"]), &page));
     row["page"] = json!(page);
     row["page_name"] = json!(either(name.trim().to_string(), "Document"));
+}
+
+/// What a model's action has to name and does not. A model may leave anything out.
+/// The game of pooled dice reads its own moves for itself.
+fn left_out(spec: &Value, pooled: bool) -> Option<&'static str> {
+    let named: &[&str] = match text(&spec["type"]).as_str() {
+        "use_ability" | "equip" | "strike" | "improvise" if pooled => &[],
+        "check" | "system_check" | "opposed" | "defence" => &["actor", "ability"],
+        "attack" => &["actor", "target"],
+        "use_ability" => &["actor", "item", "ability"],
+        "equip" | "unequip" | "improvise" => &["item"],
+        "strike" => &["target"],
+        "damage" | "heal" => &["target", "amount"],
+        "transfer" => &["from", "to", "item"],
+        "move" | "force_exit" => &["location"],
+        "objective" => &["name"],
+        "fact" => &["text"],
+        "condition" if truthy(&spec["add"]) || truthy(&spec["remove"]) => &["target"],
+        _ => &[],
+    };
+    named
+        .iter()
+        .copied()
+        .find(|field| spec.get(*field).is_none())
 }

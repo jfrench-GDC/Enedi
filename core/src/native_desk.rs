@@ -20,6 +20,7 @@ use crate::native_host::{HttpMessage, Launch, NativeHost, STILL_ANSWERING};
 use crate::offers::offers;
 use crate::protocol::ProtocolHello;
 use crate::rules_file;
+use crate::scenario_edit;
 use crate::scenario_file;
 use crate::scenario_play;
 use crate::seat_view;
@@ -155,6 +156,13 @@ fn api(host: &NativeHost, http: &HttpMessage) -> DeskReply {
                 catalog_reply(host, session, http)
             } else {
                 design_sheet(host, session, http)
+            }
+        }),
+        ("POST", "/api/scenario/assist") => with_session(host, http, |session| {
+            if host.uses_worker() {
+                catalog_reply(host, session, http)
+            } else {
+                scenario_edits(host, session, http)
             }
         }),
         ("GET", "/api/state") => {
@@ -401,7 +409,18 @@ const HOST_ONLY: &str = "Open the GM desk (/gm) to change this party table.";
 fn new_game(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> DeskReply {
     match change_table(host, session, None, Launch::NewGame) {
         Some(refused) => refused,
-        None => state_payload(host, session, http),
+        // The new game is read as any screen is.
+        None => {
+            let read = HttpMessage {
+                method: "GET".into(),
+                path: "/api/state".into(),
+                body: String::new(),
+                raw: Vec::new(),
+                headers: http.headers.clone(),
+                query: http.query.clone(),
+            };
+            state_payload(host, session, &read)
+        }
     }
 }
 
@@ -459,6 +478,48 @@ fn design_sheet(host: &NativeHost, session: &DeskSession, http: &HttpMessage) ->
         }
         Ok(body) => reply(200, body),
     }
+}
+
+/// A list of edits to the scenario on the table. They are checked, and saved
+/// when `commit` says so, as the design sheet's own are.
+fn scenario_edits(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> DeskReply {
+    let body = parse_body(http);
+    let (edits, commit) = (&body["ops"], body["commit"] == json!(true));
+    let mut page = HttpMessage {
+        method: "GET".into(),
+        path: http.path.clone(),
+        query: http.query.clone(),
+        headers: http.headers.clone(),
+        body: String::new(),
+        raw: Vec::new(),
+    };
+    let read = match host.read_scenario() {
+        Ok(read) if session.role == "gm" => read,
+        // The design sheet says why there is nothing to edit here.
+        _ => return design_sheet(host, session, &page),
+    };
+    let document = &read["document"];
+    let gate = crate::assist::gate_assist_ops("scenario", edits);
+    let posted = if gate["ok"] == json!(true) {
+        scenario_edit::posted(document, edits).map_err(|issues| json!(issues))
+    } else {
+        Err(gate["issues"].clone())
+    };
+    let posted = match posted {
+        Ok(posted) => posted,
+        Err(issues) => {
+            let wrong =
+                json!({"ok": false, "issues": issues, "warnings": [], "document": document});
+            let status = if commit { 400 } else { 200 };
+            return json_reply(status, wrong, session.cookies.clone());
+        }
+    };
+    let asked = body.get("revision").filter(|mark| !mark.is_null());
+    page.method = "POST".into();
+    page.body = json!({"document": posted, "dry": !commit,
+        "revision": asked.unwrap_or(&read["revision"])})
+    .to_string();
+    design_sheet(host, session, &page)
 }
 
 /// The refusal, or nothing once the table has changed.

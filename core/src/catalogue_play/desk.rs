@@ -10,7 +10,7 @@ use super::creation;
 use super::lines::{first, line};
 use super::log;
 use super::speech;
-use super::table::{missing, new_id, refuse, Play, Refusal, Table};
+use super::table::{new_id, refuse, Play, Refusal, Table};
 use super::theater;
 use super::value::*;
 
@@ -196,7 +196,7 @@ impl Desk {
                 return Ok((200, super::gm::world(self)));
             }
             if path != "/api/state" {
-                return missing("that page");
+                return Ok((404, json!({"error": "not found"})));
             }
             if self.seat.is_empty() && !self.gm {
                 return Ok((200, self.lobby()));
@@ -296,7 +296,7 @@ impl Desk {
         })
     }
 
-    fn pending(&self) -> &Value {
+    pub(super) fn pending(&self) -> &Value {
         &self.table.campaign["procedure_state"]["pending"]
     }
 
@@ -539,11 +539,7 @@ impl Desk {
             }
             "/api/act" => self.act_request(body),
             "/api/turn" => self.turn(body),
-            _ => Err(No::from(Refusal {
-                reason: format!("{path} is not on this host yet"),
-                told: String::new(),
-                missing: true,
-            })),
+            _ => self.no(404, "not found"),
         }
     }
 
@@ -1588,7 +1584,7 @@ fn settled(mut done: Value) -> Value {
 
 /// Leave an action waiting for its dice.
 pub(super) fn parked(campaign: &mut Value, route: &str, spec: &Value) -> Value {
-    let spec = log::asked(spec);
+    let spec = Value::Object(log::asked(spec));
     let actor = either(raw_text(&spec["actor"]), "pc");
     let pending = json!({
         "kind": "waiting_roll", "route": route, "actor": actor, "name": spec["type"],

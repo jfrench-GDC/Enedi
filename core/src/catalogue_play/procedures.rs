@@ -436,7 +436,8 @@ impl Table {
 
     /// Answer a choice an action stopped at. The games here never leave one open.
     pub fn answer_book(&self) -> Play<Value> {
-        if truthy(&self.campaign["procedure_state"]["pending"]) {
+        let pending = &self.campaign["procedure_state"]["pending"];
+        if truthy(pending) && pending["kind"] != "waiting_roll" {
             return missing("a procedure left open");
         }
         refuse("That decision is no longer open")

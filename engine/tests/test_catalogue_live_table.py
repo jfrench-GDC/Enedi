@@ -266,6 +266,66 @@ def test_a_live_table_plays_without_python_and_saves_what_python_saves(name, tmp
     assert again["ok"], again
 
 
+BLOW, THROW = {"type": "attack", "target": "brute", "command_id": "c1"}, {"type": "continue_roll"}
+BETWEEN = {
+    "glance": ("player", "/api/glance", {}),
+    "gm_words": ("gm", "/api/turn", {"text": "@glance", "as": "gm"}),
+    "refused_press": ("gm", "/api/act", {"type": "glance", "command_id": "c2"}),
+    "another_check": ("gm", "/api/act", {"type": "check", "ability": "STR", "dc": 5}),
+    "sent_twice": ("gm", "/api/act", BLOW),
+}
+
+
+@pytest.mark.parametrize("name", ["d20", "fourth"])
+@pytest.mark.parametrize("between", sorted(BETWEEN))
+def test_a_waiting_roll_is_thrown_after_something_else_is_pressed(between, name, tmp_path):
+    """A press while a roll waits is logged after it. The throw still finishes the row that waited."""
+    path, theirs = _scenario(name, tmp_path), tmp_path / "python.sqlite"
+    app = build_app(str(path), db=str(theirs), campaign_id="table", seed=5, manual=True,
+                    provider=ScriptedProvider(), validate=True)
+    app._hold_live_rolls()
+    seat = app._party_pcs()[0].id
+    gm, player = Seat("host-of-this-test"), Seat("guest-of-this-test")
+    presses = [("gm", "/api/act", BLOW), BETWEEN[between], ("gm", "/api/act", THROW), ("gm", "/api/act", THROW)]
+    with _host(path, tmp_path / "table.sqlite", gm, player):
+        assert player.ask("/api/seats/claim", {"seat": seat})[0] == 200
+        for who, route, body in presses:
+            status, reply = {"gm": gm, "player": player}[who].ask(route, body)
+            expected, answer = serve.catalog_dispatch(app, {
+                "method": "POST", "path": route, "body": body, "gm": who == "gm", "seat": "" if who == "gm" else seat})
+            assert (status, reply.get("error")) == (expected, answer.get("error")), (who, route, body)
+        assert not gm.ask("/api/state")[1]["waiting"]
+    app.store.close()
+    ours = tmp_path / "table.sqlite.catalog.sqlite"
+    logs = [_log(ours), _log(theirs)]
+    for row in [row for log in logs for row in log["rows"]]:
+        # Python notes the executor when it next saves a screen, and Rust when it shows one.
+        row["state"]["executor"] = row["state"].get("executor") or "rust"
+    assert not _differences(_saved(ours), _saved(theirs)) + _differences(*logs)
+    assert _replayed(tmp_path / "table.sqlite")["ok"]
+
+
+@pytest.mark.parametrize("name", ["ember_hollow", "nightmare_dicebound", "signal_accord"])
+def test_a_new_game_and_an_unknown_address_need_no_python(name, tmp_path):
+    path = _scenario(name, tmp_path)
+    gm, player, stranger = Seat("host-of-this-test"), Seat("guest-of-this-test"), Seat("guest-of-this-test")
+    with _host(path, tmp_path / "table.sqlite", gm, player, stranger):
+        seat = gm.ask("/api/state")[1]["party"][0]["id"]
+        assert player.ask("/api/seats/claim", {"seat": seat})[0] == 200
+        first = gm.ask("/api/state")[1]["campaign_id"]
+        for who, body in ((gm, None), (player, None), (stranger, None), (gm, {}), (player, {})):
+            status, reply = who.ask("/api/nothing", body)
+            assert (status, reply["error"]) == (404, "not found")
+        gm.ask("/api/act", {"type": "check", "ability": "WIS", "dc": 10})
+        for op in ("procedure_answer", "procedure_cancel"):
+            status, reply = gm.ask("/api/gm/act", {"op": op})
+            assert (status, reply["error"]) == (400, "That decision is no longer open")
+        status, fresh = gm.ask("/api/reset", {})
+        assert status == 200 and fresh["campaign_id"] != first and not fresh["waiting"]
+        assert gm.ask("/api/state")[1]["campaign_id"] == fresh["campaign_id"]
+        assert player.ask("/api/state")[0] == 200
+
+
 def _powers(scenario, clocks) -> list[dict]:
     """What a GM does in an evening. ``$name`` stands for something an earlier power made."""
     places, items = list(scenario.locations), list(scenario.items)

@@ -109,6 +109,25 @@ def test_a_model_runs_a_live_table_without_python(provider, tmp_path):
         assert "the lamps thin out" in json.dumps(_saved(database))
 
 
+@pytest.mark.parametrize("name, act", [
+    ("ember_hollow", {"type": "check", "actor": None, "ability": "WIS", "dc": 12}),
+    ("nightmare_dicebound", {"type": "look"}),
+    ("fixtures/relay_compact", {"type": "retrieve"}),
+])
+def test_a_roll_that_names_nobody_can_be_thrown(name, act, tmp_path):
+    with _table(tmp_path, name=name) as (model, _host, player, _database):
+        model.replies = [{"narration": "", "actions": [act]},
+                         *({"narration": "You hear water.", "actions": []} for _ in range(5))]
+        status, state = player.ask("/api/turn", {"text": "I listen at the wall"})
+        assert status == 200 and state["waiting"] == "Waiting for the roll"
+        for _ in range(4):
+            status, state = player.ask("/api/act", {"type": "continue_roll"})
+            assert status == 200, state
+            if not state["waiting"]:
+                break
+        assert not state["waiting"]
+
+
 def test_a_small_model_that_fails_leaves_the_choice_to_the_narrator(tmp_path):
     with _table(tmp_path, "routed") as (model, _host, player, _database):
         model.replies = [None, {"narration": "", "actions": []}, {"narration": "Nothing stirs.", "actions": []}]

@@ -88,12 +88,15 @@ impl Table {
     }
 
     pub fn condition(&mut self, spec: &Value) -> Play<Value> {
-        let who = self.resolve(&raw_text(&spec["target"]))?;
         let (add, remove) = (raw_text(&spec["add"]), raw_text(&spec["remove"]));
+        if add.is_empty() && remove.is_empty() {
+            return Ok(json!({"kind": "condition"}));
+        }
+        let who = self.resolve(&raw_text(&spec["target"]))?;
         if !add.is_empty() {
             add_word(self.data_mut(&who), "conditions", &add);
             self.event("condition", json!({"entity": who, "add": add}));
-        } else if !remove.is_empty() {
+        } else {
             let mut held = ids(&self.data(&who)["conditions"]);
             if let Some(at) = held.iter().position(|word| *word == remove) {
                 held.remove(at);

@@ -534,12 +534,20 @@ pub(super) fn write_steps(store: &mut Store, id: &str, steps: &[Value]) -> Resul
             result: &step["result"],
         });
         // A thrown roll takes the place of the row that waited for it, so
-        // that a replay plays it once.
-        let waited = truthy(&step["thrown"]).then(|| waiting_row(store, id));
-        if let Some(seq) = waited.transpose()?.flatten() {
-            let (state, receipt) = (Some(&step["state"]), Some(&step["receipt"]));
-            store.finish_waiting_step(id, seq, spec, state, receipt, identity)?;
-            continue;
+        // that a replay plays it once. A press may have been logged after that
+        // row. Then the throw is a row of its own.
+        let mut receipt = step["receipt"].clone();
+        if truthy(&step["thrown"]) {
+            if let Some((seq, last)) = waiting_row(store, id)? {
+                if last {
+                    let (state, receipt) = (Some(&step["state"]), Some(&receipt));
+                    store.finish_waiting_step(id, seq, spec, state, receipt, identity)?;
+                    continue;
+                }
+                if !command.is_empty() {
+                    receipt["id"] = json!(format!("{command}:resolved"));
+                }
+            }
         }
         let refused = step["refused"].as_str();
         let action = HostAction {
@@ -549,26 +557,24 @@ pub(super) fn write_steps(store: &mut Store, id: &str, steps: &[Value]) -> Resul
             error: refused,
             chooser: step["chooser"].as_str(),
             state: Some(&step["state"]),
-            receipt: Some(&step["receipt"]),
+            receipt: Some(&receipt),
         };
         store.commit_receipt_and_identity(action, identity, None)?;
     }
     Ok(())
 }
 
-/// The last row of the log, when it is a roll that waits to be thrown.
-fn waiting_row(store: &Store, id: &str) -> Result<Option<i64>, String> {
-    let last = store.connection().query_row(
-        "SELECT seq, receipt FROM action_log WHERE campaign_id=?1 ORDER BY seq DESC LIMIT 1",
+/// The latest roll in the log that waits to be thrown, and whether it is the last row.
+fn waiting_row(store: &Store, id: &str) -> Result<Option<(i64, bool)>, String> {
+    let found = store.connection().query_row(
+        "SELECT seq, seq=(SELECT MAX(seq) FROM action_log WHERE campaign_id=?1)
+         FROM action_log WHERE campaign_id=?1 AND json_valid(receipt)
+         AND json_extract(receipt, '$.status')='waiting_roll' ORDER BY seq DESC LIMIT 1",
         [id],
-        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?)),
+        |row| Ok((row.get(0)?, row.get(1)?)),
     );
-    match last {
-        Ok((seq, receipt)) => {
-            let receipt: Value =
-                serde_json::from_str(&receipt.unwrap_or_default()).unwrap_or_default();
-            Ok((receipt["status"] == "waiting_roll").then_some(seq))
-        }
+    match found {
+        Ok(found) => Ok(Some(found)),
         Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
         Err(err) => Err(err.to_string()),
     }

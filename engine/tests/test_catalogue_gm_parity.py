@@ -220,3 +220,60 @@ def test_a_model_runs_each_scene_the_same(name, tmp_path):
     app = build_app(str(path), seed=5, manual=True, reset=True)
     seen = _play(app, pick.random() < 0.5, pick, 10)
     assert seen["asked"] > 3
+
+
+@pytest.mark.parametrize("name, act", [
+    ("nightmare_dicebound", {"type": "look"}),
+    ("fixtures/relay_compact", {"type": "retrieve"}),
+    ("fixtures/quorum_minimal", {"type": "retrieve"}),
+])
+def test_a_roll_that_names_nobody_is_the_same(name, act):
+    app = build_app(str(parity.SCENARIOS / f"{name}.yaml"), seed=5, manual=True, reset=True)
+    teller = _modelled(app, False)
+    for person in list(app.engine.campaign.entities.values()):
+        sync_perception(app.engine.campaign, person.id)
+    seat, waited = app._party_pcs()[0].id, 0
+    request = {"method": "POST", "path": "/api/turn", "seat": seat, "gm": False,
+               "body": {"text": "I listen at the wall"}}
+    replies = [{"narration": "", "actions": [act]}] + [{"narration": "You hear water.", "actions": []}] * 5
+    for _ in range(5):
+        told = _asked(app, teller, request, replies, False)
+        assert told["status"] == 200
+        if not (told["campaign"].get("procedure_state") or {}).get("pending"):
+            break
+        waited += 1
+        request = {**request, "path": "/api/act", "body": {"type": "continue_roll"}}
+        replies = replies[1:]
+    assert 0 < waited < 5
+
+
+@pytest.mark.parametrize("name", ["ember_hollow", "nightmare_dicebound"])
+def test_an_action_that_leaves_something_out_is_refused_the_same(name):
+    app = build_app(str(parity.SCENARIOS / f"{name}.yaml"), seed=5, manual=True, reset=True)
+    teller = _modelled(app, False)
+    for person in list(app.engine.campaign.entities.values()):
+        sync_perception(app.engine.campaign, person.id)
+    seat = app._party_pcs()[0].id
+    # Each says one thing fewer than the last, down to its name alone.
+    said = {
+        "check": ["ability"], "system_check": ["ability"], "opposed": ["ability"], "defence": ["ability"],
+        "attack": ["target"], "use_ability": ["actor", "item"], "equip": [], "unequip": [], "improvise": [],
+        "strike": [], "damage": ["target"], "heal": ["target"], "transfer": ["from", "to"], "move": [],
+        "force_exit": [], "objective": [], "fact": [], "condition": ["add"], "read": [], "take": [], "examine": [],
+    }
+    if name == "nightmare_dicebound":
+        # Python fails with a server error here. Rust refuses it, as it does the others.
+        del said["use_ability"]
+    for kind, fields in said.items():
+        for count in range(len(fields), -1, -1):
+            act = {"type": kind, **{field: "pc" for field in fields[:count]}}
+            told = _asked(app, teller, {"method": "POST", "path": "/api/turn", "seat": seat, "gm": False,
+                                        "body": {"text": "I wait"}},
+                          [{"narration": "", "actions": [act]}, *[{"narration": "Still.", "actions": []}] * 5], False)
+            assert told["status"] == 200, act
+            for _ in range(4):
+                if not (told["campaign"].get("procedure_state") or {}).get("pending"):
+                    break
+                told = _asked(app, teller, {"method": "POST", "path": "/api/act", "seat": seat, "gm": False,
+                                            "body": {"type": "continue_roll"}},
+                              [{"narration": "Still.", "actions": []}] * 5, False)
