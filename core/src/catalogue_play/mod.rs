@@ -22,6 +22,7 @@ mod lines;
 pub mod live;
 mod log;
 mod omens;
+pub mod playtest;
 mod pool;
 mod pool_blows;
 mod pool_cards;

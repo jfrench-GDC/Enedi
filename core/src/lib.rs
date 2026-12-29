@@ -209,6 +209,12 @@ mod python {
             serde_json::from_str(request).map_err(|err| PyValueError::new_err(err.to_string()))?;
         Ok(crate::catalogue_play::act(request).to_string())
     }
+    /// Answer one Stats command, as Studio asks it. See `stats::query`.
+    #[pyfunction]
+    fn stats_query(db: &str, root: &str, args: Vec<String>) -> PyResult<String> {
+        let answer = crate::stats::query(db, root, &args).map_err(PyValueError::new_err)?;
+        Ok(answer.unwrap_or(Value::Null).to_string())
+    }
     #[pyfunction]
     fn extract_pdf_text(path: &str, max_chars: usize) -> String {
         pack::extract_pdf_text(path, max_chars)
@@ -994,6 +1000,7 @@ mod python {
         m.add_function(wrap_pyfunction!(export_scenario, m)?)?;
         m.add_function(wrap_pyfunction!(knowledge_project, m)?)?;
         m.add_function(wrap_pyfunction!(play_catalogue, m)?)?;
+        m.add_function(wrap_pyfunction!(stats_query, m)?)?;
         m.add_function(wrap_pyfunction!(extract_pdf_text, m)?)?;
         m.add_function(wrap_pyfunction!(classify_pack_path, m)?)?;
         m.add_function(wrap_pyfunction!(create_scenario_file, m)?)?;

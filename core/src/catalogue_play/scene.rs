@@ -1277,7 +1277,7 @@ impl Table {
         branches.peek().is_none() || branches.any(|branch| self.branch_open(branch, to, who))
     }
 
-    fn lock_refusal(&self, place: &str, to: &str, who: &str) -> Option<String> {
+    pub(super) fn lock_refusal(&self, place: &str, to: &str, who: &str) -> Option<String> {
         let lock = self.lock(place, to)?;
         if self.unlocked(lock, to, who) {
             return None;

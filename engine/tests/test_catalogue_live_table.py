@@ -13,6 +13,7 @@ import urllib.request
 from contextlib import contextmanager
 from pathlib import Path
 
+import enedi_core
 import pytest
 
 from dmcore import gm_desk, serve
@@ -101,6 +102,16 @@ def _log(database: Path) -> dict:
             row["state"]["pending"].pop("name", None)
     log = {"rows": rows, "commands": commands, "version": version}
     return _event_less(_plain(_in_order(log, _campaign(database).to_dict())))
+
+
+def _replayed(database: Path) -> dict:
+    """What Stats says when it plays the table's game again, on a machine that has no Python."""
+    campaign = _campaign(Path(f"{database}.catalog.sqlite"))
+    with pytest.MonkeyPatch.context() as without:
+        without.setenv("DM_PYTHON", "/no/python/here")
+        without.setenv("DM_CONTENT", str(SCENARIOS.parent))
+        return json.loads(enedi_core.stats_query(str(database), str(SCENARIOS), [
+            "--cmd", "replay", "--scenario-id", campaign.scenario_id, "--campaign", campaign.id]))
 
 
 def _campaign(database: Path):
@@ -250,6 +261,8 @@ def test_a_live_table_plays_without_python_and_saves_what_python_saves(name, tmp
     unlike = _differences(_saved(ours), _saved(theirs))
     unlike += _differences(_log(ours), _log(theirs))
     assert not unlike
+    again = _replayed(tmp_path / "table.sqlite")
+    assert again["ok"], again
 
 
 def _powers(scenario, clocks) -> list[dict]:

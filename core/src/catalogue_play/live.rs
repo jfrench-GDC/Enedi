@@ -108,7 +108,7 @@ impl From<Refusal> for Stop {
 }
 
 /// The rules of a shipped game, unless its book has been edited since.
-fn rules(ruleset: &str) -> Result<Value, Stop> {
+pub(super) fn rules(ruleset: &str) -> Result<Value, Stop> {
     let elsewhere = |why: &str| Stop::Elsewhere(format!("{ruleset}: {why}"));
     let mut shelf =
         zip::ZipArchive::new(Cursor::new(RULES)).map_err(|err| Stop::Failed(err.to_string()))?;
@@ -145,7 +145,7 @@ pub fn advice(document: &Value) -> Vec<String> {
     out
 }
 
-fn ruleset_of(document: &Value) -> String {
+pub(super) fn ruleset_of(document: &Value) -> String {
     text(&document["ruleset"]).to_lowercase()
 }
 
@@ -391,38 +391,7 @@ impl LiveTable {
                 store.save_snapshot(&campaign)?;
             }
             store.save_transcript(&id, &transcript)?;
-            for step in rows(&answer["steps"]) {
-                let spec = &step["spec"];
-                let (command, kind) = (raw_text(&spec["command_id"]), raw_text(&spec["type"]));
-                let digest = raw_text(&step["digest"]);
-                let identity = (!digest.is_empty()).then_some(SeatedIdentity {
-                    campaign_id: &id,
-                    command_id: &command,
-                    kind: &kind,
-                    digest: &digest,
-                    result: &step["result"],
-                });
-                // A thrown roll takes the place of the row that waited for it, so
-                // that a replay plays it once.
-                let waited = truthy(&step["thrown"]).then(|| waiting_row(store, &id));
-                if let Some(seq) = waited.transpose()?.flatten() {
-                    let (state, receipt) = (Some(&step["state"]), Some(&step["receipt"]));
-                    store.finish_waiting_step(&id, seq, spec, state, receipt, identity)?;
-                    continue;
-                }
-                let refused = step["refused"].as_str();
-                let action = HostAction {
-                    campaign_id: &id,
-                    spec,
-                    ok: refused.is_none(),
-                    error: refused,
-                    chooser: step["chooser"].as_str(),
-                    state: Some(&step["state"]),
-                    receipt: Some(&step["receipt"]),
-                };
-                store.commit_receipt_and_identity(action, identity, None)?;
-            }
-            Ok(())
+            write_steps(store, &id, rows(&answer["steps"]))
         })();
         let kept = kept.and_then(|()| self.store.commit_hold());
         if let Err(why) = kept {
@@ -486,6 +455,42 @@ fn known(store: &Store, id: &str) -> Result<bool, String> {
         .map_err(|err| err.to_string())
 }
 
+/// Write down what was played, in order, inside the caller's transaction.
+pub(super) fn write_steps(store: &mut Store, id: &str, steps: &[Value]) -> Result<(), String> {
+    for step in steps {
+        let spec = &step["spec"];
+        let (command, kind) = (raw_text(&spec["command_id"]), raw_text(&spec["type"]));
+        let digest = raw_text(&step["digest"]);
+        let identity = (!digest.is_empty()).then_some(SeatedIdentity {
+            campaign_id: id,
+            command_id: &command,
+            kind: &kind,
+            digest: &digest,
+            result: &step["result"],
+        });
+        // A thrown roll takes the place of the row that waited for it, so
+        // that a replay plays it once.
+        let waited = truthy(&step["thrown"]).then(|| waiting_row(store, id));
+        if let Some(seq) = waited.transpose()?.flatten() {
+            let (state, receipt) = (Some(&step["state"]), Some(&step["receipt"]));
+            store.finish_waiting_step(id, seq, spec, state, receipt, identity)?;
+            continue;
+        }
+        let refused = step["refused"].as_str();
+        let action = HostAction {
+            campaign_id: id,
+            spec,
+            ok: refused.is_none(),
+            error: refused,
+            chooser: step["chooser"].as_str(),
+            state: Some(&step["state"]),
+            receipt: Some(&step["receipt"]),
+        };
+        store.commit_receipt_and_identity(action, identity, None)?;
+    }
+    Ok(())
+}
+
 /// The last row of the log, when it is a roll that waits to be thrown.
 fn waiting_row(store: &Store, id: &str) -> Result<Option<i64>, String> {
     let last = store.connection().query_row(
@@ -505,7 +510,7 @@ fn waiting_row(store: &Store, id: &str) -> Result<Option<i64>, String> {
 }
 
 /// A save this host can go on with.
-fn playable(campaign: &Value, rules: &Value) -> Result<(), Stop> {
+pub(super) fn playable(campaign: &Value, rules: &Value) -> Result<(), Stop> {
     let stop = |why: &str| Err(Stop::Elsewhere(why.to_string()));
     let pin = &campaign["runtime"];
     let checks = super::start::pinned_checks(pin);

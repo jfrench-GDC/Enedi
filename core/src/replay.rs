@@ -73,7 +73,7 @@ pub fn replay_step(step: &str) -> Result<String, String> {
 
 /// A live table keeps only the rolls each step made, and how many came before
 /// them. Earlier rolls are in earlier rows, and the close compares every roll.
-fn rolls_since(mut actual: Value, recorded: &Value) -> Value {
+pub(crate) fn rolls_since(mut actual: Value, recorded: &Value) -> Value {
     let Some(before) = recorded.get("rolls_before").and_then(Value::as_u64) else {
         return actual;
     };

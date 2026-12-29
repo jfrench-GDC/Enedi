@@ -676,17 +676,7 @@ impl Desk {
     }
 
     fn park(&mut self, route: &str, spec: &Value) -> Value {
-        let spec = log::asked(spec);
-        let actor = either(raw_text(&spec["actor"]), "pc");
-        let pending = json!({
-            "kind": "waiting_roll", "route": route, "actor": actor, "name": spec["type"],
-            "session": {"pause": {"kind": "waiting_roll", "prompt": "Waiting for the roll",
-                                  "participant": actor}},
-            "decision": new_id("decision"), "draws": [], "spec": spec,
-        });
-        let shown = waiting(&pending);
-        object_at(&mut self.table.campaign, "procedure_state")["pending"] = pending;
-        shown
+        parked(&mut self.table.campaign, route, spec)
     }
 
     /// The player threw the dice that a held action was waiting for.
@@ -1573,6 +1563,21 @@ fn settled(mut done: Value) -> Value {
         done.insert("ok".into(), json!(true));
     }
     done
+}
+
+/// Leave an action waiting for its dice.
+pub(super) fn parked(campaign: &mut Value, route: &str, spec: &Value) -> Value {
+    let spec = log::asked(spec);
+    let actor = either(raw_text(&spec["actor"]), "pc");
+    let pending = json!({
+        "kind": "waiting_roll", "route": route, "actor": actor, "name": spec["type"],
+        "session": {"pause": {"kind": "waiting_roll", "prompt": "Waiting for the roll",
+                              "participant": actor}},
+        "decision": new_id("decision"), "draws": [], "spec": spec,
+    });
+    let shown = waiting(&pending);
+    object_at(campaign, "procedure_state")["pending"] = pending;
+    shown
 }
 
 fn event_id() -> String {

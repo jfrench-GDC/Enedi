@@ -80,7 +80,7 @@ pub(crate) fn refused(table: &Table, spec: &Value, reason: &str) -> Value {
 }
 
 /// The table as a replay has to find it, without tickets and times.
-fn seated(table: &Table) -> Value {
+pub(crate) fn seated(table: &Table) -> Value {
     let campaign = &table.campaign;
     let people: Vec<&Value> = table.entities().collect();
     let state = &campaign["procedure_state"];
@@ -149,7 +149,7 @@ fn offers(table: &Table) -> Value {
 }
 
 /// `f_0123456789ab`: a ticket this table made up, and the word before it.
-fn ticket(text: &str) -> Option<&str> {
+pub(crate) fn ticket(text: &str) -> Option<&str> {
     let (kind, number) = text.split_once('_')?;
     let made = !kind.is_empty()
         && kind.bytes().all(|byte| byte.is_ascii_lowercase())
