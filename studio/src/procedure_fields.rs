@@ -1,0 +1,1794 @@
+//! Every remaining field of every step, drawn from one table.
+//!
+//! `procedure_wave3` draws the steps most books use by hand. This file lists the
+//! rest, so a new step or field in the Rust rules fails a test until an author can
+//! reach it here. It writes the same document and decides no rule.
+use super::*;
+
+/// A choice of something the book already defines.
+#[derive(Clone, Copy, PartialEq)]
+enum Of {
+    Resources,
+    /// Balances each character holds for themselves.
+    Personal,
+    Tracks,
+    Zones,
+    Cards,
+    Dice,
+    Conditions,
+    Procedures,
+    Facts,
+    /// An earlier roll or comparison.
+    Results,
+    /// An earlier token drawn in this procedure.
+    Tokens,
+    /// A pile, or an earlier list of characters.
+    Lists,
+}
+
+#[derive(Clone, Copy)]
+enum Input {
+    /// A whole number. It starts at the last value when the field is empty.
+    Whole(i64, i64, i64),
+    /// A whole number the author may leave out.
+    Maybe(i64, i64),
+    /// A yes or no rule the author may leave out.
+    Rule,
+    Pick(Of),
+    /// The same, and the author may leave it out. The words say what that means.
+    PickOr(Of, &'static str),
+    /// The same, stored as a reference to work out.
+    Refer(Of),
+    One(&'static [(&'static str, &'static str)]),
+    /// On or off, and what an unset field means.
+    Flag(bool),
+    Words,
+    /// A short name with no spaces.
+    Name,
+    /// One of the marks the book's dice show, or a new one.
+    Mark,
+    /// Something with its own shape. The match in `special` draws it.
+    Special,
+}
+use Input::*;
+
+pub(super) struct Entry {
+    key: &'static str,
+    label: &'static str,
+    input: Input,
+}
+
+macro_rules! entry {
+    ($key:expr, $label:expr, $input:expr $(,)?) => {
+        Entry {
+            key: $key,
+            label: $label,
+            input: $input,
+        }
+    };
+}
+
+/// Every step an author can add, in the order the list shows them.
+pub(super) const STEPS: &[(&str, &str)] = &[
+    ("roll", "Roll dice"),
+    ("reroll", "Roll some dice again"),
+    ("read", "Read a result"),
+    ("compare", "Compare values"),
+    ("set", "Store a value"),
+    ("adjust", "Change a resource"),
+    ("advance", "Advance a track"),
+    ("condition", "Apply or remove a condition"),
+    ("effect", "Start a lasting effect"),
+    ("choice", "Ask a player to choose"),
+    ("wait", "Open a window for another procedure"),
+    ("call", "Run another procedure"),
+    ("branch", "Add a branch"),
+    ("repeat", "Repeat some steps"),
+    ("target", "Choose who a step is about"),
+    ("commit", "Commit changes"),
+    ("cancel", "Cancel the action"),
+    ("emit", "Teach a fact or announce an event"),
+    ("unlock", "Unlock an ability"),
+    ("end", "End the game"),
+    ("draw", "Draw cards"),
+    ("shuffle", "Shuffle a pile"),
+    ("move", "Move a card"),
+    ("place", "Place a card"),
+    ("amend", "Change a card"),
+    ("search", "Find a card"),
+    ("reveal", "Reveal a card"),
+    ("exchange", "Swap two cards"),
+    ("exhaust", "Exhaust a card"),
+    ("ready", "Ready a card"),
+    ("token_draw", "Draw a token"),
+    ("token_transfer", "Give a token to someone"),
+    ("token_face", "Turn a token to a face"),
+    ("token_return", "Put a token back"),
+    ("pool", "Roll the character's own dice into a pool"),
+    ("face", "Improve a face on a character's die"),
+    ("strike", "Strike with a pool"),
+    ("react", "Defend with a pool"),
+];
+
+const LISTENS: &[(&str, &str)] = &[
+    ("adjust", "A balance changes"),
+    ("gain", "Someone else gains"),
+    ("draw", "Cards are drawn"),
+];
+const TARGETS: &[(&str, &str)] = &[
+    ("self", "The acting character"),
+    ("ally", "The first ally"),
+    ("opponent", "The first opponent"),
+    ("object", "The first object"),
+    ("everyone", "Everyone listed"),
+    ("random", "One at random"),
+];
+const TYPES: &[(&str, &str)] = &[
+    ("number", "Number"),
+    ("boolean", "Yes or no"),
+    ("text", "Words"),
+    ("entity", "One character or thing"),
+    ("collection", "A list"),
+    ("card", "Card"),
+    ("token", "Token"),
+];
+const WINDOWS: &[(&str, &str)] = &[
+    ("before", "Before this step"),
+    ("after", "After this step"),
+    ("reaction", "Reaction"),
+];
+
+/// The fields the hand-drawn controls leave out.
+pub(super) fn entries(op: &str) -> &'static [Entry] {
+    const CARD: &[Entry] = &[entry!("card", "Card", Pick(Of::Cards))];
+    const REROLL: &[Entry] = &[
+        entry!("roll", "Roll", Pick(Of::Results)),
+        entry!("sides", "Die sides", Whole(2, 1000, 6)),
+        entry!("count", "Dice to roll again, from the first", Maybe(1, 100)),
+        entry!("indices", "Or name the dice", Special),
+        entry!(
+            "success_at",
+            "Success on, for a roll that counts successes",
+            Maybe(0, 1000),
+        ),
+        entry!("as", "Name of the new faces", Name),
+    ];
+    match op {
+        "roll" => &[
+            entry!("modifiers", "Bonuses and penalties", Special),
+            entry!("zero", "Count this face as zero", Maybe(1, 1000)),
+            entry!("explode", "The highest face rolls again", Flag(false)),
+            entry!("again", "Or roll again at or above", Maybe(2, 1000)),
+        ],
+        "reroll" => REROLL,
+        "adjust" => &[entry!("track", "Track", Pick(Of::Tracks))],
+        "advance" => &[entry!("target", "Whose track", Special)],
+        "condition" => &[
+            entry!("id", "Condition", Special),
+            entry!("target", "Whose condition", Special),
+            entry!("remove", "Remove it instead", Flag(false)),
+            entry!("duration", "How long it lasts", Special),
+        ],
+        "effect" => &[
+            entry!("id", "Name of the effect", Name),
+            entry!("listen", "Acts when", One(LISTENS)),
+            entry!("resource", "Watch", PickOr(Of::Resources, "Any balance"),),
+            entry!("add", "Add (below zero takes away)", Whole(-9999, 9999, 1)),
+            entry!("replace", "Or replace the change with", Maybe(-9999, 9999)),
+            entry!(
+                "when_other",
+                "The character gains when another character does",
+                Flag(false),
+            ),
+            entry!("while", "Only while", Rule),
+            entry!("duration", "How long it lasts", Special),
+            entry!("priority", "Order (lowest acts first)", Whole(-999, 999, 0)),
+            entry!("on_expire", "When it runs out", Special),
+        ],
+        "choice" => &[
+            entry!("as", "Name of the answer", Name),
+            entry!("participant", "Who is asked", Special),
+            entry!("options", "Answers", Special),
+        ],
+        "wait" => &[entry!("prompt", "Words the player sees", Words)],
+        "call" => &[
+            entry!("inputs", "Values to pass in", Special),
+            entry!("max_depth", "Most times it may call itself", Maybe(1, 32)),
+        ],
+        "repeat" => &[
+            entry!("max", "Most times", Whole(1, 32, 2)),
+            entry!(
+                "over",
+                "Once for each",
+                PickOr(Of::Lists, "Repeat by count only"),
+            ),
+            entry!("as", "Name of the current one", Name),
+            entry!("stop_when", "Stop early when", Rule),
+            entry!("steps", "Repeated steps", Special),
+        ],
+        "cancel" => &[
+            entry!("refund", "Give back", Special),
+            entry!("stop", "Stop the procedure here", Flag(true)),
+        ],
+        "place" | "amend" => &[
+            entry!("label", "Card name", Words),
+            entry!("icons", "Symbols on the card", Special),
+        ],
+        "exchange" => &[
+            entry!("left", "First card", Pick(Of::Cards)),
+            entry!("right", "Second card", Pick(Of::Cards)),
+        ],
+        "exhaust" | "ready" => CARD,
+        "token_draw" => &[
+            entry!("from", "Draw from", Pick(Of::Zones)),
+            entry!("reveal", "Show it to everyone", Flag(true)),
+            entry!("as", "Name of the token", Name),
+        ],
+        "token_transfer" => &[
+            entry!("token", "Token", Refer(Of::Tokens)),
+            entry!("to", "Give it to", Special),
+        ],
+        "token_face" => &[
+            entry!("token", "Token", Refer(Of::Tokens)),
+            entry!("face", "Face to show", Words),
+        ],
+        "token_return" => &[
+            entry!("token", "Token", Refer(Of::Tokens)),
+            entry!("to", "Put it in", Pick(Of::Zones)),
+        ],
+        "emit" => &[
+            entry!("payload", "Fact the character learns", Special),
+            entry!("event", "Event", Name),
+            entry!("for", "Who hears it", Special),
+        ],
+        "end" => &[entry!("outcome", "How it ended", Name)],
+        "unlock" => &[
+            entry!("ability", "Ability", Name),
+            entry!("target", "Who gains it", Special),
+        ],
+        "target" => &[
+            entry!("who", "Choose", One(TARGETS)),
+            entry!("of", "From", Refer(Of::Lists)),
+            entry!("as", "Name of the choice", Name),
+        ],
+        "face" => &[
+            entry!("die", "Die", Pick(Of::Dice)),
+            entry!("index", "Face number, from zero", Whole(0, 999, 0)),
+            entry!("attribute", "Mark to add", Mark),
+            entry!(
+                "resource",
+                "Balance to raise for a new mark",
+                Pick(Of::Personal)
+            ),
+        ],
+        "strike" => &[
+            entry!("attribute", "Pay with", Mark),
+            entry!("cost", "Marks to pay", Whole(1, 999, 1)),
+            entry!("sides", "Die sides", Whole(2, 1000, 20)),
+            entry!("ac", "Hit at or above", Whole(1, 9999, 10)),
+            entry!("damage", "Damage on a hit", Whole(1, 9999, 1)),
+            entry!("auto_hit", "Face that always hits", Maybe(1, 1000)),
+            entry!("auto_miss", "Face that always misses", Maybe(1, 1000)),
+            entry!(
+                "penalty",
+                "Balance that lowers the roll",
+                PickOr(Of::Resources, "Nothing lowers it"),
+            ),
+        ],
+        "react" => &[
+            entry!("blow", "Incoming attack", Name),
+            entry!("die", "Die to roll", PickOr(Of::Dice, "The largest die")),
+            entry!("attribute", "Pay with", Mark),
+            entry!("cost", "Marks to pay", Whole(1, 999, 1)),
+            entry!("defence", "Defence added on a success", Whole(1, 9999, 1)),
+        ],
+        _ => &[],
+    }
+}
+
+/// The fields of one step this file draws, for the test that looks for them.
+#[cfg(test)]
+pub(crate) fn keys(op: &str) -> Vec<&'static str> {
+    entries(op)
+        .iter()
+        .chain(common(op))
+        .map(|row| row.key)
+        .collect()
+}
+
+#[cfg(test)]
+pub(crate) fn fresh_step(op: &str, doc: &Value) -> Value {
+    doc.as_object()
+        .and_then(|doc| fresh(op, "result_1", doc, Some("roll_1")))
+        .unwrap_or_default()
+}
+
+/// Fields the panel beside the step list draws, which a step inside a branch or
+/// a loop does not reach.
+fn nested_entries(op: &str) -> &'static [Entry] {
+    match op {
+        "choice" => &[
+            entry!("prompt", "Question", Words),
+            entry!("type", "Kind of answer", One(TYPES)),
+        ],
+        "wait" => &[
+            entry!("kind", "When", One(WINDOWS)),
+            entry!("procedure", "Procedure", Pick(Of::Procedures)),
+            entry!("optional", "Can be passed", Flag(false)),
+        ],
+        "call" => &[entry!("procedure", "Procedure", Pick(Of::Procedures))],
+        _ => &[],
+    }
+}
+
+/// What every step can carry. Most authors never open it.
+fn common(op: &str) -> Vec<&'static Entry> {
+    const LABEL: Entry = entry!("label", "Name shown to people", Words);
+    const SIGHT: Entry = entry!(
+        "visibility",
+        "Who sees the result",
+        One(&[
+            ("public", "Everyone"),
+            ("owner", "The acting character"),
+            ("selected", "The chosen characters"),
+            ("gm", "Only the GM"),
+        ]),
+    );
+    const SCOPE: Entry = entry!(
+        "scope",
+        "Where the result is kept",
+        One(&[
+            ("procedure", "This procedure"),
+            ("parent", "The procedure that called this one"),
+            ("turn", "This turn"),
+            ("encounter", "This encounter"),
+            ("session", "This session"),
+            ("campaign", "The whole campaign"),
+        ]),
+    );
+    const LIFETIME: Entry = entry!(
+        "lifetime",
+        "How long it is kept",
+        One(&[
+            ("temporary", "Until the procedure ends"),
+            ("retained", "Until it is replaced"),
+            ("persistent", "In the saved game"),
+        ]),
+    );
+    const SOURCE: Entry = entry!("source", "Page or rule it comes from", Words);
+    static ALL: [Entry; 5] = [LABEL, SIGHT, SCOPE, LIFETIME, SOURCE];
+    ALL.iter()
+        .filter(|row| match row.key {
+            // A stored result names itself beside its value. A card has its own name.
+            "label" => !matches!(op, "roll" | "read" | "compare" | "set" | "place" | "amend"),
+            "visibility" => matches!(op, "roll" | "set" | "choice" | "compare" | "read"),
+            "scope" | "lifetime" => op == "set",
+            _ => true,
+        })
+        .collect()
+}
+
+/// A new step that already runs where the book has what it needs.
+pub(super) fn fresh(
+    op: &str,
+    name: &str,
+    doc: &serde_json::Map<String, Value>,
+    capture: Option<&str>,
+) -> Option<Value> {
+    let ids = |group: &str| -> Vec<String> {
+        doc.get(group)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .map(|row| row.as_str().map_or_else(|| pid(row), str::to_owned))
+            .filter(|id| !id.is_empty())
+            .collect()
+    };
+    let first = |group: &str| ids(group).into_iter().next().unwrap_or_default();
+    let mark = marks(doc).into_iter().next().unwrap_or_default().0;
+    let mut zones = ids("zones").into_iter();
+    let zone = zones.next().unwrap_or_default();
+    let other = zones.next().unwrap_or_else(|| zone.clone());
+    let list = if zone.is_empty() {
+        json!({"ref": ""})
+    } else {
+        json!({"ref": format!("zone.{zone}")})
+    };
+    Some(match op {
+        "roll" => {
+            json!({"op":"roll", "as":name, "sides":6, "count":literal("number",1), "mode":"sum"})
+        }
+        "read" => json!({"op":"read", "as":name, "roll":capture?, "reading":"sum"}),
+        "reroll" => json!({"op":"reroll", "as":name, "roll":capture?, "sides":6, "count":1}),
+        "compare" => {
+            json!({"op":"compare", "as":name, "left":literal("number",0), "right":literal("number",0)})
+        }
+        "set" => json!({"op":"set", "name":name, "type":"number", "value":literal("number",0)}),
+        "adjust" => {
+            json!({"op":"adjust", "resource":first("resources"), "amount":literal("number",0)})
+        }
+        "advance" => json!({"op":"advance", "track":first("tracks"), "amount":literal("number",1)}),
+        "condition" => {
+            json!({"op":"condition", "id":first("conditions"), "target":"self", "duration":{"turns":1}})
+        }
+        "effect" => {
+            json!({"op":"effect", "id":name, "listen":"adjust", "resource":first("resources"), "add":1, "duration":{"rounds":1}})
+        }
+        "choice" => {
+            json!({"op":"choice", "as":name, "type":"boolean", "prompt":"Accept or refuse?",
+            "options":[{"id":"accept", "label":"Accept", "value":true}, {"id":"refuse", "label":"Refuse", "value":false}]})
+        }
+        "wait" => {
+            json!({"op":"wait", "kind":"reaction", "procedure":"", "optional":true, "prompt":"Play a reaction or pass."})
+        }
+        "call" => json!({"op":"call", "procedure":"", "inputs":{}}),
+        "branch" => json!({"op":"branch", "when":literal("boolean",0), "then":[], "else":[]}),
+        "repeat" => json!({"op":"repeat", "max":2, "steps":[]}),
+        "target" => json!({"op":"target", "as":name, "who":"self", "of":list}),
+        "cancel" => json!({"op":"cancel", "refund":["cost", "staged"]}),
+        "emit" => {
+            json!({"op":"emit", "event":"learn", "for":"scenario", "payload":{"fact":first("facts")}})
+        }
+        "unlock" => json!({"op":"unlock", "ability":name}),
+        "end" => json!({"op":"end", "outcome":"ended"}),
+        "draw" => json!({"op":"draw", "from":zone, "to":other, "count":1}),
+        "shuffle" => json!({"op":"shuffle", "zone":zone, "into":zone}),
+        "move" => json!({"op":"move", "card":first("cards"), "from":zone, "to":other}),
+        "place" | "search" | "reveal" => json!({"op":op, "card":first("cards"), "zone":zone}),
+        "amend" | "exhaust" | "ready" => json!({"op":op, "card":first("cards")}),
+        "exchange" => {
+            let cards = ids("cards");
+            json!({"op":"exchange", "left":cards.first(), "right":cards.get(1).or(cards.first())})
+        }
+        "token_draw" => json!({"op":"token_draw", "as":name, "from":zone}),
+        "token_transfer" => json!({"op":"token_transfer", "token":{"ref":""}}),
+        "token_face" => json!({"op":"token_face", "token":{"ref":""}, "face":""}),
+        "token_return" => json!({"op":"token_return", "token":{"ref":""}, "to":zone}),
+        "commit" | "pool" => json!({"op":op}),
+        "face" => {
+            json!({"op":"face", "die":first("dice"), "index":0, "attribute":mark, "resource":""})
+        }
+        "strike" => {
+            json!({"op":"strike", "attribute":mark, "cost":1, "sides":20, "ac":10, "damage":1})
+        }
+        "react" => json!({"op":"react", "blow":"", "attribute":mark, "cost":1, "defence":1}),
+        _ => return None,
+    })
+}
+
+/// Every mark a pool can hold: what the book's pool, dice and strikes already name.
+fn marks(doc: &serde_json::Map<String, Value>) -> Vec<(String, String)> {
+    fn gather(node: &Value, found: &mut BTreeSet<String>) {
+        match node {
+            Value::Object(row) => {
+                if matches!(
+                    row.get("op").and_then(Value::as_str),
+                    Some("face" | "strike" | "react")
+                ) && let Some(id) = row["attribute"].as_str()
+                {
+                    found.insert(id.to_owned());
+                }
+                row.values().for_each(|child| gather(child, found));
+            }
+            Value::Array(rows) => rows.iter().for_each(|child| gather(child, found)),
+            _ => {}
+        }
+    }
+    let mut found = BTreeSet::new();
+    if let Some(pool) = doc.get("pool").and_then(Value::as_object) {
+        found.extend(pool.keys().cloned());
+    }
+    for die in doc
+        .get("dice")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        for face in die["faces"].as_array().into_iter().flatten() {
+            if let Some(face) = face.as_object() {
+                found.extend(face.keys().cloned());
+            }
+        }
+    }
+    if let Some(procedures) = doc.get("procedures") {
+        gather(procedures, &mut found);
+    }
+    found.remove("");
+    found.into_iter().map(|id| (id.clone(), id)).collect()
+}
+
+/// A short id from what the author typed.
+fn short(words: &str) -> String {
+    words
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join("-")
+        .chars()
+        .take(64)
+        .collect()
+}
+
+impl Editor<'_> {
+    /// Every control for one step, wherever it sits.
+    pub(super) fn whole(&self, site: &Site, step: &Value, known: &Bindings, nested: bool) -> El {
+        let op = through(step, "op").to_owned();
+        let mut panel = column();
+        if let Some(fields) = self.step(site, step, known, nested) {
+            panel = panel.child(fields);
+        }
+        if nested {
+            for row in nested_entries(&op) {
+                panel = panel.child(self.entry(site, step, row, known));
+            }
+            let place = site.clone();
+            panel = panel.child(crate::procedure_ui::piles::step_controls(
+                self.s,
+                self.k,
+                &site.key("pile"),
+                step,
+                move |s, field, value| place.put(s, field, value),
+            ));
+        }
+        let track = step.get("track").is_some();
+        for row in entries(&op) {
+            // A resource change keeps its own controls. Only an older step names a track.
+            if op == "adjust" && !track {
+                continue;
+            }
+            panel = panel.child(self.entry(site, step, row, known));
+        }
+        if op == "adjust" && track {
+            panel = panel.child(self.expression(
+                site,
+                "amount",
+                "Advance by",
+                &step["amount"],
+                known,
+                "number",
+                1,
+            ));
+        }
+        let more = site.key("more");
+        let open = self
+            .s
+            .drafts
+            .get(&more)
+            .is_some_and(|draft| draft.text == "open");
+        let menu = more.clone();
+        panel = panel.child(press(
+            self.k,
+            "More about this step",
+            more,
+            open,
+            move |s| remember(s, &menu, if open { "" } else { "open" }),
+        ));
+        if open {
+            for row in common(&op) {
+                panel = panel.child(self.entry(site, step, row, known));
+            }
+        }
+        panel
+    }
+
+    /// The steps inside a branch or a loop.
+    pub(super) fn list(
+        &self,
+        site: &Site,
+        step: &Value,
+        field: &'static str,
+        title: &str,
+        known: &Bindings,
+    ) -> El {
+        let mut earlier = known.clone();
+        let list = site.child(field);
+        let mut panel = column()
+            .key(site.key(field))
+            .child(shell::kicker(self.k, title));
+        let children = step[field]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let last = children.len();
+        for (i, child) in children.iter().enumerate() {
+            let at = list.child(i);
+            let key = at.key("expand");
+            let open = self
+                .s
+                .drafts
+                .get(&key)
+                .is_some_and(|draft| draft.text == "open");
+            let caption = format!("{}. {}", i + 1, step_sentence(child));
+            let menu = key.clone();
+            panel = panel.child(press(self.k, &caption, key, open, move |s| {
+                remember(s, &menu, if open { "" } else { "open" });
+            }));
+            if open {
+                panel = panel.child(self.whole(&at, child, &earlier, true));
+                let mut moves = row().w_full().gap(6.0).flex_wrap();
+                for (name, title, to) in [
+                    ("up", "Move up", i.checked_sub(1)),
+                    ("down", "Move down", Some(i + 1).filter(|to| *to < last)),
+                ] {
+                    let Some(to) = to else { continue };
+                    let rows = list.clone();
+                    moves = moves.child(press(self.k, title, at.key(name), false, move |s| {
+                        rows.edit(s, |rows| {
+                            if let Some(rows) = rows.as_array_mut()
+                                && i.max(to) < rows.len()
+                            {
+                                rows.swap(i, to);
+                            }
+                        })
+                    }));
+                }
+                let remove = list.clone();
+                panel = panel.child(moves.child(press(
+                    self.k,
+                    "Remove this step",
+                    at.key("remove"),
+                    false,
+                    move |s| {
+                        remove.edit(s, |rows| {
+                            if let Some(rows) = rows.as_array_mut().filter(|rows| i < rows.len()) {
+                                rows.remove(i);
+                            }
+                        });
+                    },
+                )));
+            }
+            self.learn(child, &mut earlier);
+        }
+        let place = site.clone();
+        panel.child(self.adder(
+            &list.key("add-step"),
+            "Add a step",
+            &earlier,
+            move |s, new| {
+                place.edit(s, |step| {
+                    if !step[field].is_array() {
+                        step[field] = json!([]);
+                    }
+                    if let Some(rows) = step[field].as_array_mut() {
+                        rows.push(new);
+                    }
+                });
+            },
+        ))
+    }
+
+    /// The list of steps to add. A step that needs an earlier roll waits for one.
+    pub(super) fn adder(
+        &self,
+        key: &str,
+        title: &str,
+        known: &Bindings,
+        add: impl Fn(&mut Studio, Value) + Clone + 'static,
+    ) -> El {
+        let name = next_result(self.proc);
+        let capture = known
+            .iter()
+            .find(|(_, item)| item.capture.is_some())
+            .map(|(id, _)| id.clone());
+        let mut operations = choices(STEPS);
+        operations.retain(|(op, _)| fresh(op, &name, &self.doc, capture.as_deref()).is_some());
+        let doc = self.doc.clone();
+        chooser(self.s, self.k, key, title, &operations, "", move |s, op| {
+            if let Some(new) = fresh(op, &name, &doc, capture.as_deref()) {
+                add(s, new);
+            }
+        })
+    }
+
+    /// What a step leaves for the ones after it, with a called procedure's results.
+    pub(super) fn learn(&self, step: &Value, known: &mut Bindings) {
+        bind(step, known);
+        let id = through(step, "as");
+        let kind = match through(step, "op") {
+            "token_draw" => "token",
+            "target" if step["who"] == "everyone" => "collection",
+            "target" => "entity",
+            "call" => {
+                let Some(callee) = self
+                    .definitions("procedures")
+                    .find(|row| row["id"] == step["procedure"])
+                else {
+                    return;
+                };
+                for out in callee["outputs"].as_array().into_iter().flatten() {
+                    let kind = match out["type"].as_str() {
+                        Some("boolean") => "boolean",
+                        Some("collection") => "collection",
+                        Some("number") => "number",
+                        _ => continue,
+                    };
+                    if let Some(id) = out["name"].as_str() {
+                        known.insert(id.into(), plain(pretty(id), kind));
+                    }
+                }
+                return;
+            }
+            _ => return,
+        };
+        if !id.is_empty() {
+            known.insert(id.into(), plain(pretty(id), kind));
+        }
+    }
+
+    fn available(&self, of: Of, known: &Bindings) -> Vec<(String, String)> {
+        let named = |group: &str| -> Vec<(String, String)> {
+            self.definitions(group)
+                .map(|row| match row.as_str() {
+                    Some(id) => (id.to_owned(), pretty(id)),
+                    None => (pid(row), label_of(row)),
+                })
+                .filter(|(id, _)| !id.is_empty())
+                .collect()
+        };
+        let earlier = |kind: &str| -> Vec<(String, String)> {
+            known
+                .iter()
+                .filter(|(_, row)| row.kind == kind)
+                .map(|(id, row)| (id.clone(), format!("Earlier result · {}", row.label)))
+                .collect()
+        };
+        match of {
+            Of::Resources => named("resources"),
+            Of::Personal => self
+                .definitions("resources")
+                .filter(|row| row["owner"] == "personal")
+                .map(|row| (pid(row), label_of(row)))
+                .collect(),
+            Of::Tracks => named("tracks"),
+            Of::Zones => named("zones"),
+            Of::Cards => crate::procedure_ui::piles::card_options(&Value::Object(self.doc.clone())),
+            Of::Dice => named("dice"),
+            Of::Conditions => named("conditions"),
+            Of::Facts => named("facts"),
+            Of::Procedures => named("procedures")
+                .into_iter()
+                .filter(|(id, _)| *id != pid(self.proc))
+                .collect(),
+            Of::Results => known
+                .iter()
+                .filter(|(_, row)| row.capture == Some("roll"))
+                .map(|(id, row)| (id.clone(), row.label.clone()))
+                .collect(),
+            Of::Tokens => earlier("token"),
+            Of::Lists => named("zones")
+                .into_iter()
+                .map(|(id, label)| (format!("zone.{id}"), format!("Pile · {label}")))
+                .chain(earlier("collection"))
+                .collect(),
+        }
+    }
+
+    fn entry(&self, site: &Site, step: &Value, row: &'static Entry, known: &Bindings) -> El {
+        let Entry { key, label, input } = row;
+        let (key, input) = (*key, *input);
+        let now = &step[key];
+        let at = site.key(key);
+        let place = site.clone();
+        let put = move |s: &mut Studio, value: Value| place.put(s, key, value);
+        match input {
+            Whole(low, high, start) => pickers::number(
+                self.k,
+                self.s,
+                &at,
+                label,
+                now.as_i64().unwrap_or(start),
+                low..=high,
+                move |s, n| put(s, json!(n)),
+            ),
+            Maybe(low, high) => pickers::number_opt(
+                self.k,
+                self.s,
+                &at,
+                label,
+                now.as_i64(),
+                low..=high,
+                true,
+                move |s, n| put(s, n.map_or(Value::Null, |n| json!(n))),
+            ),
+            Rule => {
+                if now.is_null() {
+                    return press(
+                        self.k,
+                        &format!("Add a rule: {}", label.to_lowercase()),
+                        at,
+                        false,
+                        move |s| put(s, literal("boolean", 0)),
+                    );
+                }
+                column()
+                    .child(self.expression(site, key, label, now, known, "boolean", 0))
+                    .child(press(
+                        self.k,
+                        &format!("Remove the rule: {}", label.to_lowercase()),
+                        at,
+                        false,
+                        move |s| put(s, Value::Null),
+                    ))
+            }
+            Pick(of) => self.pick(&at, label, of, now.as_str().unwrap_or(""), known, None, put),
+            PickOr(of, none) => {
+                // A loop stores what it walks as a reference.
+                let refer = of == Of::Lists;
+                let current = if refer { &now["ref"] } else { now };
+                self.pick(
+                    &at,
+                    label,
+                    of,
+                    current.as_str().unwrap_or(""),
+                    known,
+                    Some(none),
+                    move |s, id| {
+                        put(
+                            s,
+                            if refer && !id.is_null() {
+                                json!({"ref": id})
+                            } else {
+                                id
+                            },
+                        )
+                    },
+                )
+            }
+            Refer(of) => self.pick(
+                &at,
+                label,
+                of,
+                now["ref"].as_str().unwrap_or(""),
+                known,
+                None,
+                move |s, id| put(s, json!({"ref": id})),
+            ),
+            One(options) => chooser(
+                self.s,
+                self.k,
+                &at,
+                label,
+                &choices(options),
+                now.as_str().unwrap_or(""),
+                move |s, id| put(s, json!(id)),
+            ),
+            Flag(unset) => {
+                let on = now.as_bool().unwrap_or(unset);
+                pickers::switch(self.k, label, &at, on, move |s| {
+                    // Leave out a field that says what its absence says.
+                    put(s, if on == unset { json!(!on) } else { Value::Null })
+                })
+            }
+            Words => self.words(&at, label, now.as_str().unwrap_or(""), move |s, words| {
+                put(
+                    s,
+                    if words.is_empty() {
+                        Value::Null
+                    } else {
+                        json!(words)
+                    },
+                )
+            }),
+            Name => self.words(&at, label, now.as_str().unwrap_or(""), move |s, words| {
+                put(s, json!(short(&words)))
+            }),
+            Mark => {
+                let current = now.as_str().unwrap_or("").to_owned();
+                let choose = put.clone();
+                let marks = marks(&self.doc);
+                let mut panel = column();
+                if !marks.is_empty() {
+                    panel = panel.child(chooser(
+                        self.s,
+                        self.k,
+                        &at,
+                        label,
+                        &marks,
+                        &current,
+                        move |s, id| choose(s, json!(id)),
+                    ));
+                }
+                panel.child(self.words(
+                    &site.key(&format!("{key}-name")),
+                    if marks_empty(&self.doc) {
+                        label
+                    } else {
+                        "Or name a new mark"
+                    },
+                    &current,
+                    move |s, words| put(s, json!(short(&words))),
+                ))
+            }
+            Special => self.special(site, step, key, label, known),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn pick(
+        &self,
+        at: &str,
+        label: &str,
+        of: Of,
+        current: &str,
+        known: &Bindings,
+        none: Option<&str>,
+        put: impl Fn(&mut Studio, Value) + Clone + 'static,
+    ) -> El {
+        let mut options = self.available(of, known);
+        let empty = options.is_empty();
+        if let Some(none) = none {
+            options.insert(0, (String::new(), none.to_owned()));
+        }
+        let panel = column().child(chooser(
+            self.s,
+            self.k,
+            at,
+            label,
+            &options,
+            current,
+            move |s, id| {
+                put(
+                    s,
+                    if id.is_empty() {
+                        Value::Null
+                    } else {
+                        json!(id)
+                    },
+                )
+            },
+        ));
+        if !empty || none.is_some() {
+            return panel;
+        }
+        panel.child(shell::prose(
+            self.k,
+            match of {
+                Of::Resources | Of::Personal => {
+                    "Add a resource on the Tracks tab, then choose it here."
+                }
+                Of::Tracks => "Add a track on the Tracks tab, then choose it here.",
+                Of::Zones | Of::Lists => "Add a pile on the Cards tab, then choose it here.",
+                Of::Cards => "Add a card on the Cards tab, then choose it here.",
+                Of::Dice => "Add a die on the Dice tab, then choose it here.",
+                Of::Conditions => "Press New condition, then choose it here.",
+                Of::Procedures => "Add another procedure, then choose it here.",
+                Of::Facts => "Add a fact on the Tracks tab, then choose it here.",
+                Of::Results => "Add a roll earlier in this path.",
+                Of::Tokens => "Draw a token earlier in this path.",
+            },
+        ))
+    }
+
+    /// One line of words, showing what is saved until the author types over it.
+    fn words(
+        &self,
+        key: &str,
+        label: &str,
+        saved: &str,
+        put: impl Fn(&mut Studio, String) + 'static,
+    ) -> El {
+        let initial = rune::TextEdit::new(saved.to_owned());
+        let draft = self.s.drafts.get(key).unwrap_or(&initial);
+        let (saved, edit_key, commit_key) = (saved.to_owned(), key.to_owned(), key.to_owned());
+        rune_kit::Field::new()
+            .label(label)
+            .control(
+                rune_kit::TextInput::new(draft)
+                    .label(label)
+                    .width(None)
+                    .on_edit(move |s: &mut Studio| {
+                        if !s.drafts.contains_key(&edit_key) {
+                            s.drafts
+                                .insert(edit_key.clone(), rune::TextEdit::new(saved.clone()));
+                        }
+                        s.draft_mut(&edit_key)
+                    })
+                    .on_change(move |s: &mut Studio, _| {
+                        let words = s
+                            .drafts
+                            .get(&commit_key)
+                            .map(|edit| edit.text.trim().to_string())
+                            .unwrap_or_default();
+                        put(s, words);
+                    })
+                    .build(self.k)
+                    .key(key.to_string()),
+            )
+            .build(self.k)
+    }
+
+    /// The fields with a shape of their own.
+    fn special(
+        &self,
+        site: &Site,
+        step: &Value,
+        key: &'static str,
+        label: &str,
+        known: &Bindings,
+    ) -> El {
+        let at = site.key(key);
+        let now = &step[key];
+        let place = site.clone();
+        let put = move |s: &mut Studio, value: Value| place.put(s, key, value);
+        match (through(step, "op"), key) {
+            ("roll", "modifiers") => self.modifiers(site, now, known),
+            ("reroll", "indices") => {
+                let shown = now
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_u64)
+                    .map(|n| (n + 1).to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                self.words(
+                    &at,
+                    "Or name the dice, such as 1, 3",
+                    &shown,
+                    move |s, words| {
+                        let dice: Vec<u64> = words
+                            .split(|c: char| !c.is_ascii_digit())
+                            .filter_map(|n| n.parse::<u64>().ok()?.checked_sub(1))
+                            .collect();
+                        put(
+                            s,
+                            if dice.is_empty() {
+                                Value::Null
+                            } else {
+                                json!(dice)
+                            },
+                        )
+                    },
+                )
+            }
+            ("condition", "id") => self.condition(site, now.as_str().unwrap_or(""), known),
+            ("condition", "target") => self.permitted(site, step, "conditions", "id", "condition"),
+            ("advance", "target") => self.permitted(site, step, "tracks", "track", "track"),
+            ("condition" | "effect", "duration") => {
+                self.lasting(site, now, through(step, "op") == "condition")
+            }
+            ("effect", "on_expire") => {
+                let clock = now["clock"].as_str().unwrap_or("").to_owned();
+                let advance = now["advance"].as_i64().unwrap_or(1);
+                let set = put.clone();
+                let mut panel = column().child(self.pick(
+                    &at,
+                    label,
+                    Of::Tracks,
+                    &clock,
+                    known,
+                    Some("Nothing more happens"),
+                    move |s, id| {
+                        set(
+                            s,
+                            if id.is_null() {
+                                id
+                            } else {
+                                json!({"clock": id, "advance": advance})
+                            },
+                        )
+                    },
+                ));
+                if !clock.is_empty() {
+                    panel = panel.child(pickers::number(
+                        self.k,
+                        self.s,
+                        &site.key("on_expire-advance"),
+                        "Advance that track by",
+                        advance,
+                        -999..=999,
+                        move |s, n| put(s, json!({"clock": clock, "advance": n})),
+                    ));
+                }
+                panel
+            }
+            ("choice", "participant") => {
+                let place = site.clone();
+                chooser(
+                    self.s,
+                    self.k,
+                    &at,
+                    label,
+                    &choices(&[("", "The acting player"), ("gm", "The GM")]),
+                    now.as_str().unwrap_or(""),
+                    move |s, who| {
+                        place.edit(s, |step| {
+                            let Some(row) = step.as_object_mut() else {
+                                return;
+                            };
+                            if who == "gm" {
+                                row.insert("participant".into(), json!("gm"));
+                                row.insert("type".into(), json!("number"));
+                                row.remove("participants");
+                                row.insert(
+                                    "external".into(),
+                                    json!({"domain": {"type": "integer", "min": 0, "max": 20}}),
+                                );
+                            } else {
+                                row.remove("participant");
+                                row.remove("external");
+                            }
+                        })
+                    },
+                )
+            }
+            ("choice", "options") => self.answers(site, step),
+            ("call", "inputs") => self.passed(site, step, known),
+            ("repeat", "steps") => {
+                let mut inside = known.clone();
+                if let Some(id) = step["as"].as_str().filter(|_| !step["over"].is_null()) {
+                    inside.insert(id.into(), plain(pretty(id), "entity"));
+                }
+                self.list(site, step, "steps", label, &inside)
+            }
+            ("cancel", "refund") => {
+                let chosen: Vec<String> = now
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|row| row.as_str().map(str::to_owned))
+                    .collect();
+                let current = chosen.clone();
+                column().key(at.clone()).child(pickers::choice_chips(
+                    self.k,
+                    label,
+                    &at,
+                    &choices(&[
+                        ("cost", "The action's cost"),
+                        ("staged", "Changes made by its steps"),
+                        ("effect", "Changes made by lasting effects"),
+                    ]),
+                    &chosen,
+                    move |s, id| {
+                        let mut next = current.clone();
+                        match next.iter().position(|row| row == id) {
+                            Some(index) => {
+                                next.remove(index);
+                            }
+                            None => next.push(id.to_owned()),
+                        }
+                        put(s, json!(next));
+                    },
+                ))
+            }
+            ("place" | "amend", "icons") => {
+                let doc = Value::Object(self.doc.clone());
+                let icons = crate::procedure_ui::piles::icon_options(&doc);
+                if icons.is_empty() {
+                    return shell::prose(
+                        self.k,
+                        "Add a symbol on the Cards tab to change what this card shows.",
+                    )
+                    .key(at);
+                }
+                let mut panel = column().key(at).child(shell::kicker(self.k, label));
+                for (icon, name) in icons {
+                    let put = put.clone();
+                    let current = now.clone();
+                    panel = panel.child(pickers::number_opt(
+                        self.k,
+                        self.s,
+                        &site.key(&format!("icons-{icon}")),
+                        &name,
+                        now[&icon].as_i64(),
+                        0..=99,
+                        true,
+                        move |s, n| {
+                            let mut row = current.as_object().cloned().unwrap_or_default();
+                            match n {
+                                Some(n) => row.insert(icon.clone(), json!(n)),
+                                None => row.remove(&icon),
+                            };
+                            put(
+                                s,
+                                if row.is_empty() {
+                                    Value::Null
+                                } else {
+                                    Value::Object(row)
+                                },
+                            )
+                        },
+                    ));
+                }
+                panel
+            }
+            ("token_transfer", "to") | ("unlock", "target") => {
+                let mut people = character_seats(self.s);
+                people.insert(0, (String::new(), "The acting character".into()));
+                chooser(
+                    self.s,
+                    self.k,
+                    &at,
+                    label,
+                    &people,
+                    now.as_str().unwrap_or(""),
+                    move |s, id| {
+                        put(
+                            s,
+                            if id.is_empty() {
+                                Value::Null
+                            } else {
+                                json!(id)
+                            },
+                        )
+                    },
+                )
+            }
+            ("emit", "payload") => {
+                let place = site.clone();
+                self.pick(
+                    &at,
+                    label,
+                    Of::Facts,
+                    now["fact"].as_str().unwrap_or(""),
+                    known,
+                    Some("Only announce an event"),
+                    move |s, id| {
+                        place.edit(s, |step| {
+                            if id.is_null() {
+                                step.as_object_mut().map(|row| row.remove("payload"));
+                            } else {
+                                // A table teaches a fact only through this event.
+                                step["event"] = json!("learn");
+                                step["for"] = json!("scenario");
+                                step["payload"] = json!({"fact": id});
+                            }
+                        })
+                    },
+                )
+            }
+            ("emit", "for") => chooser(
+                self.s,
+                self.k,
+                &at,
+                label,
+                &choices(&[
+                    ("narrative", "The story"),
+                    ("table", "The table"),
+                    ("world", "The world"),
+                    ("scenario", "The scenario"),
+                ]),
+                now.as_str().unwrap_or("narrative"),
+                move |s, id| put(s, json!(id)),
+            ),
+            _ => shell::prose(self.k, label),
+        }
+    }
+
+    /// Choose, rename or start a condition without leaving the step.
+    fn condition(&self, site: &Site, id: &str, known: &Bindings) -> El {
+        let place = site.clone();
+        let mut panel = column();
+        if self.definitions("conditions").next().is_some() {
+            panel = panel.child(self.pick(
+                &site.key("id"),
+                "Condition",
+                Of::Conditions,
+                id,
+                known,
+                None,
+                move |s, id| place.put(s, "id", id),
+            ));
+        }
+        if let Some(row) = self.definitions("conditions").find(|row| pid(row) == id) {
+            let (place, id) = (site.clone(), id.to_owned());
+            panel = panel.child(self.words(
+                &site.key(&format!("{id}-name")),
+                "Condition name",
+                &label_of(row),
+                move |s, words| {
+                    place.book(s, |doc| {
+                        if let Some(row) = doc
+                            .get_mut("conditions")
+                            .and_then(Value::as_array_mut)
+                            .and_then(|rows| rows.iter_mut().find(|row| pid(row) == id))
+                        {
+                            row["label"] = json!(words);
+                        }
+                    })
+                },
+            ));
+        }
+        let place = site.clone();
+        let used: BTreeSet<String> = self.definitions("conditions").map(pid).collect();
+        let new = (1..)
+            .map(|n| format!("condition-{n}"))
+            .find(|id| !used.contains(id))
+            .unwrap_or_default();
+        panel.child(press(
+            self.k,
+            "New condition",
+            site.key("new-condition"),
+            false,
+            move |s| {
+                place.book(s, |doc| {
+                    let rows = doc.entry("conditions").or_insert_with(|| json!([]));
+                    if let Some(rows) = rows.as_array_mut() {
+                        rows.push(json!({"id": new, "label": "New condition"}));
+                    }
+                });
+                place.put(s, "id", json!(new));
+            },
+        ))
+    }
+
+    /// Self or another character, with the permission that a shared change needs.
+    fn permitted(
+        &self,
+        site: &Site,
+        step: &Value,
+        group: &'static str,
+        field: &str,
+        noun: &str,
+    ) -> El {
+        let id = through(step, field).to_owned();
+        let row = self.definitions(group).find(|row| pid(row) == id);
+        let allowed = row.is_some_and(|row| row["other_write"] == true);
+        // A track the whole table shares has no other owner to choose.
+        let own = group == "conditions" || row.is_some_and(|row| row["owner"] == "personal");
+        let other = step["target"] == "other";
+        let mut targets = choices(&[("self", "The acting character")]);
+        if (allowed && own) || other {
+            targets.push(("other".into(), "The selected other character".into()));
+        }
+        let place = site.clone();
+        let mut panel = column().child(chooser(
+            self.s,
+            self.k,
+            &site.key("target"),
+            &format!("Whose {noun}"),
+            &targets,
+            if other { "other" } else { "self" },
+            move |s, pick| {
+                place.put(
+                    s,
+                    "target",
+                    if pick == "other" {
+                        json!("other")
+                    } else {
+                        Value::Null
+                    },
+                )
+            },
+        ));
+        if row.is_none() || !own {
+            return panel;
+        }
+        let root = site.clone();
+        panel = panel.child(pickers::switch(
+            self.k,
+            &format!("Other characters can change this {noun}"),
+            &site.key("permit"),
+            allowed,
+            move |s| {
+                root.book(s, |doc| {
+                    if let Some(row) = doc
+                        .get_mut(group)
+                        .and_then(Value::as_array_mut)
+                        .and_then(|rows| rows.iter_mut().find(|row| pid(row) == id))
+                    {
+                        row["other_write"] = json!(!allowed);
+                    }
+                })
+            },
+        ));
+        panel.child(shell::prose(
+            self.k,
+            &format!("That permission applies to this {noun} in every procedure."),
+        ))
+    }
+
+    fn lasting(&self, site: &Site, now: &Value, condition: bool) -> El {
+        let unit = ["turns", "rounds"]
+            .into_iter()
+            .find(|unit| now[*unit].is_i64())
+            .unwrap_or("");
+        let mut units = choices(&[("", "Until something removes it")]);
+        if condition {
+            units.push(("turns".into(), "A number of turns".into()));
+        }
+        units.push(("rounds".into(), "A number of rounds".into()));
+        let place = site.clone();
+        let length = now[unit].as_i64().unwrap_or(1);
+        let panel = column().child(chooser(
+            self.s,
+            self.k,
+            &site.key("duration"),
+            "How long it lasts",
+            &units,
+            unit,
+            move |s, unit| {
+                place.put(
+                    s,
+                    "duration",
+                    if unit.is_empty() {
+                        Value::Null
+                    } else {
+                        json!({(unit): length})
+                    },
+                )
+            },
+        ));
+        if unit.is_empty() {
+            return panel;
+        }
+        let place = site.clone();
+        panel.child(pickers::number(
+            self.k,
+            self.s,
+            &site.key("duration-length"),
+            if unit == "turns" { "Turns" } else { "Rounds" },
+            length,
+            1..=9999,
+            move |s, n| place.put(s, "duration", json!({(unit): n})),
+        ))
+    }
+
+    fn modifiers(&self, site: &Site, now: &Value, known: &Bindings) -> El {
+        let list = site.child("modifiers");
+        let mut panel = column().child(shell::kicker(self.k, "Bonuses and penalties"));
+        for (i, modifier) in now.as_array().into_iter().flatten().enumerate() {
+            let at = list.child(i);
+            let place = at.clone();
+            panel = panel
+                .child(self.words(
+                    &at.key("label"),
+                    "Bonus name",
+                    through(modifier, "label"),
+                    move |s, words| place.put(s, "label", json!(words)),
+                ))
+                .child(self.expression(
+                    &at,
+                    "value",
+                    "Add to the total",
+                    &modifier["value"],
+                    known,
+                    "number",
+                    0,
+                ));
+            let rows = list.clone();
+            panel = panel.child(press(
+                self.k,
+                "Remove this bonus",
+                at.key("remove"),
+                false,
+                move |s| rows.drop_row(s, i),
+            ));
+        }
+        let place = site.clone();
+        panel.child(press(
+            self.k,
+            "Add a bonus or penalty",
+            site.key("modifiers"),
+            false,
+            move |s| {
+                place.push(
+                    s,
+                    "modifiers",
+                    json!({"label": "Bonus", "value": literal("number", 1)}),
+                )
+            },
+        ))
+    }
+
+    fn answers(&self, site: &Site, step: &Value) -> El {
+        let list = site.child("options");
+        let kind = step["type"].as_str().unwrap_or("boolean").to_owned();
+        let mut panel = column().child(shell::kicker(self.k, "Answers"));
+        if step["participant"] == "gm" {
+            return panel.key(site.key("options")).child(shell::prose(
+                self.k,
+                "The GM answers with a number between the lowest and highest you set.",
+            ));
+        }
+        let options = step["options"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        for (i, option) in options.iter().enumerate() {
+            let at = list.child(i);
+            let place = at.clone();
+            panel = panel.child(self.words(
+                &at.key("label"),
+                &format!("Answer {}", i + 1),
+                option["label"].as_str().or(option.as_str()).unwrap_or(""),
+                move |s, words| place.put(s, "label", json!(words)),
+            ));
+            let place = at.clone();
+            if kind == "boolean" {
+                let on = option["value"] == true;
+                panel = panel.child(pickers::switch(
+                    self.k,
+                    "This answer means yes",
+                    &at.key("value"),
+                    on,
+                    move |s| place.put(s, "value", json!(!on)),
+                ));
+            } else if kind == "number" {
+                panel = panel.child(pickers::number(
+                    self.k,
+                    self.s,
+                    &at.key("value"),
+                    "Number it gives",
+                    option["value"].as_i64().unwrap_or(0),
+                    -9999..=9999,
+                    move |s, n| place.put(s, "value", json!(n)),
+                ));
+            }
+            if options.len() > 1 {
+                let rows = list.clone();
+                panel = panel.child(press(
+                    self.k,
+                    &format!("Remove answer {}", i + 1),
+                    at.key("remove"),
+                    false,
+                    move |s| rows.drop_row(s, i),
+                ));
+            }
+        }
+        let used: BTreeSet<&str> = options
+            .iter()
+            .filter_map(|row| row["id"].as_str())
+            .collect();
+        let id = (1..)
+            .map(|n| format!("answer-{n}"))
+            .find(|id| !used.contains(id.as_str()))
+            .unwrap_or_default();
+        let place = site.clone();
+        panel.child(press(
+            self.k,
+            "Add an answer",
+            site.key("options"),
+            false,
+            move |s| {
+                let mut new = json!({"id": id, "label": "Another answer"});
+                match kind.as_str() {
+                    "boolean" => new["value"] = json!(false),
+                    "number" => new["value"] = json!(0),
+                    _ => {}
+                }
+                place.push(s, "options", new)
+            },
+        ))
+    }
+
+    /// The values a call hands over: one for each input the other procedure asks for.
+    fn passed(&self, site: &Site, step: &Value, known: &Bindings) -> El {
+        let mut panel = column()
+            .key(site.key("inputs"))
+            .child(shell::kicker(self.k, "Values to pass in"));
+        let callee = self
+            .definitions("procedures")
+            .find(|row| row["id"] == step["procedure"]);
+        let inputs: Vec<&Value> = callee
+            .and_then(|row| row["inputs"].as_array())
+            .into_iter()
+            .flatten()
+            .filter(|input| input["source"].is_null())
+            .collect();
+        if inputs.is_empty() {
+            return panel.child(shell::prose(
+                self.k,
+                if callee.is_some() {
+                    "This procedure needs no values from here."
+                } else {
+                    "Choose the procedure to run first."
+                },
+            ));
+        }
+        let list = site.child("inputs");
+        for input in inputs {
+            let Some(name) = input["name"].as_str() else {
+                continue;
+            };
+            let kind = if input["type"] == "boolean" {
+                "boolean"
+            } else {
+                "number"
+            };
+            let node = &step["inputs"][name];
+            let at = list.child(name);
+            if node.is_null() {
+                let (place, name) = (site.clone(), name.to_owned());
+                panel = panel.child(press(
+                    self.k,
+                    &format!("Set {}", label_of(input)),
+                    at.key("set"),
+                    false,
+                    move |s| {
+                        place.edit(s, |step| {
+                            if !step["inputs"].is_object() {
+                                step["inputs"] = json!({});
+                            }
+                            step["inputs"][name.as_str()] = literal(kind, 1);
+                        })
+                    },
+                ));
+            } else {
+                panel = panel.child(self.expr(&at, node, &label_of(input), known, kind, 1, None));
+            }
+        }
+        panel
+    }
+}
+
+fn marks_empty(doc: &serde_json::Map<String, Value>) -> bool {
+    marks(doc).is_empty()
+}
+
+fn plain(label: String, kind: &'static str) -> Binding {
+    Binding {
+        label,
+        kind,
+        capture: None,
+    }
+}
+
+impl Site {
+    /// Set one field, or leave it out when there is nothing to say.
+    fn put(&self, s: &mut Studio, field: &str, value: Value) {
+        self.edit(s, |node| {
+            if let Some(row) = node.as_object_mut() {
+                if value.is_null() {
+                    row.remove(field);
+                } else {
+                    row.insert(field.into(), value);
+                }
+            }
+        });
+    }
+
+    fn push(&self, s: &mut Studio, field: &str, value: Value) {
+        self.edit(s, |node| {
+            if !node[field].is_array() {
+                node[field] = json!([]);
+            }
+            if let Some(rows) = node[field].as_array_mut() {
+                rows.push(value);
+            }
+        });
+    }
+
+    fn drop_row(&self, s: &mut Studio, index: usize) {
+        self.edit(s, |rows| {
+            if let Some(rows) = rows.as_array_mut().filter(|rows| index < rows.len()) {
+                rows.remove(index);
+            }
+        });
+        // What was typed belongs to the row that moved up, not to this place.
+        let typed = format!("{}{}/", self.prefix, self.path);
+        s.drafts.retain(|key, _| !key.starts_with(&typed));
+    }
+
+    fn book(&self, s: &mut Studio, edit: impl FnOnce(&mut serde_json::Map<String, Value>)) {
+        if !s.book_editable() || open_id(s) != self.procedure {
+            return;
+        }
+        let mut doc = document_map(s);
+        snapshot(s);
+        edit(&mut doc);
+        save_document(s, doc);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use enedi_core::procedure_diagnose::{OPS, step_keys};
+
+    /// Fields drawn by hand, in the other step editors, and what draws them.
+    fn drawn_elsewhere(op: &str) -> &'static [&'static str] {
+        match op {
+            "roll" => &[
+                "label",
+                "as",
+                "count",
+                "sides",
+                "mode",
+                "instrument",
+                "cancel_ones",
+                "botch",
+                "success_at",
+                "against",
+                "keep",
+                "keep_n",
+            ],
+            "read" => &["as", "label", "roll", "reading", "at"],
+            "compare" => &["as", "label", "left", "right", "lower_wins"],
+            "set" => &["as", "label", "name", "value", "type"],
+            "adjust" => &["resource", "amount", "set", "target"],
+            "advance" => &["track", "amount"],
+            "choice" => &["type", "participants", "prompt", "external"],
+            "wait" => &["kind", "procedure", "optional"],
+            "call" => &["procedure"],
+            "branch" => &["when", "then", "else"],
+            "draw" => &["from", "to", "count", "reshuffle_from"],
+            "shuffle" => &["zone", "into"],
+            "move" => &["card", "from", "to"],
+            "place" => &["card", "zone", "text", "cites", "gap"],
+            "amend" => &["card", "text", "cites", "gap"],
+            "reveal" | "search" => &["card", "zone"],
+            _ => &[],
+        }
+    }
+
+    /// Fields an author has no use for, each with the reason.
+    fn left_out(op: &str, key: &str) -> Option<&'static str> {
+        match (op, key) {
+            (_, "op") => Some("the step itself"),
+            (_, "version") => Some("a note an importer leaves"),
+            ("roll", "family" | "call" | "with") => Some("one family's roll, only in older books"),
+            ("roll", "difficulty" | "marginal_at" | "complete_at" | "exceptional_at" | "extra") => {
+                Some("one family's roll, only in older books")
+            }
+            ("effect", "owner") => Some("a table refuses an effect on anyone else"),
+            (_, "as") if !names_a_result(op) => Some("this step leaves no result"),
+            (_, "visibility") => Some("this step leaves no result"),
+            (_, "scope" | "lifetime") if op != "set" => Some("only a stored value is kept"),
+            _ => None,
+        }
+    }
+
+    fn names_a_result(op: &str) -> bool {
+        matches!(
+            op,
+            "roll"
+                | "read"
+                | "compare"
+                | "set"
+                | "choice"
+                | "repeat"
+                | "reroll"
+                | "target"
+                | "token_draw"
+        )
+    }
+
+    #[test]
+    fn an_author_can_add_every_step_and_reach_every_field() {
+        let mut offered: Vec<&str> = STEPS.iter().map(|(op, _)| *op).collect();
+        let mut known: Vec<&str> = OPS.to_vec();
+        offered.sort_unstable();
+        known.sort_unstable();
+        assert_eq!(offered, known, "every step the rules run can be added");
+        let mut missing = vec![];
+        for op in OPS {
+            let here: BTreeSet<&str> = entries(op)
+                .iter()
+                .chain(nested_entries(op))
+                .map(|row| row.key)
+                .chain(common(op).into_iter().map(|row| row.key))
+                .chain(drawn_elsewhere(op).iter().copied())
+                .collect();
+            let keys = step_keys(op);
+            for key in &keys {
+                if !here.contains(key) && left_out(op, key).is_none() {
+                    missing.push(format!("{op}.{key}"));
+                }
+            }
+            for key in here {
+                assert!(
+                    keys.contains(&key),
+                    "{op}.{key} is not a field the rules read"
+                );
+            }
+        }
+        assert!(missing.is_empty(), "no control for {}", missing.join(", "));
+    }
+
+    #[test]
+    fn a_new_step_carries_only_fields_the_rules_read() {
+        let doc = json!({
+            "resources": [{"id": "grit", "owner": "personal"}], "tracks": [{"id": "tide"}],
+            "zones": [{"id": "deck"}, {"id": "hand"}], "cards": ["one", "two"],
+            "conditions": [{"id": "wet"}], "facts": [{"id": "word"}],
+            "dice": [{"id": "bone", "cap": 3, "faces": [{"Tide": 1}, {}]}],
+        });
+        for op in OPS {
+            let step = fresh(op, "result_1", doc.as_object().unwrap(), Some("roll_1")).expect(op);
+            assert_eq!(step["op"], *op);
+            for key in step.as_object().unwrap().keys() {
+                assert!(step_keys(op).contains(&key.as_str()), "{op}.{key}");
+            }
+        }
+    }
+}

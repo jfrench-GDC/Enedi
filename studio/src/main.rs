@@ -534,6 +534,7 @@ mod tests {
     use rune::{Env, Runtime};
 
     mod play_rules;
+    mod step_editor;
 
     fn studio() -> Runtime<Studio> {
         let env = Env {
