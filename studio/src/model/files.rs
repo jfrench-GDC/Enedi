@@ -262,6 +262,7 @@ impl Studio {
             forked_from: String::new(),
             character_library: serde_json::Value::Null,
             character: serde_json::Value::Null,
+            creation: serde_json::Value::Null,
             procedures_origin: String::new(),
             procedures_revision: String::new(),
             procedures_intent: String::new(),

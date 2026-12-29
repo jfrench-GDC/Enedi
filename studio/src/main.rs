@@ -15,6 +15,7 @@ mod commands;
 mod community;
 mod compiler_status;
 mod creation_check;
+mod creation_editor;
 mod demo;
 mod design;
 mod desk;
@@ -533,6 +534,7 @@ mod tests {
     use super::*;
     use rune::{Env, Runtime};
 
+    mod creation_editor;
     mod play_rules;
     mod step_editor;
 

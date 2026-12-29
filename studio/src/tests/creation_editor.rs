@@ -1,0 +1,173 @@
+//! A character form written one press at a time, saved, and then filled in.
+use super::*;
+use serde_json::{Value, json};
+
+fn press_key(rt: &mut Runtime<Studio>, key: &str) {
+    assert!(
+        rt.find(key).is_some(),
+        "nothing on the page is called {key}"
+    );
+    // The page scrolls between its title and the buttons along its foot.
+    rt.set_wheel_glide(false);
+    for _ in 0..80 {
+        let (_, y) = rt.find(key).unwrap();
+        if (330.0..640.0).contains(&y) {
+            break;
+        }
+        rt.wheel(700.0, 420.0, if y >= 640.0 { -240.0 } else { 240.0 });
+        rt.frame(1.0 / 60.0);
+    }
+    click(rt, key);
+    settle(rt);
+}
+
+/// Open a dropdown and pick its row.
+fn choose(rt: &mut Runtime<Studio>, key: &str, row: usize) {
+    press_key(rt, &format!("{key}-trigger"));
+    click(rt, &format!("option{row}"));
+    settle(rt);
+}
+
+fn write(rt: &mut Runtime<Studio>, key: &str, words: &str) {
+    press_key(rt, key);
+    press(rt, rune::Key::End);
+    for _ in 0..24 {
+        press(rt, rune::Key::Backspace);
+    }
+    type_into(rt, words);
+    settle(rt);
+}
+
+fn add(rt: &mut Runtime<Studio>, key: &str, name: &str) {
+    write(rt, key, name);
+    press_key(rt, &format!("{key}-add"));
+}
+
+fn blank_book() -> Runtime<Studio> {
+    let mut rt = studio();
+    rt.state.show_my_rules();
+    rt.state.draft_family = "blank".into();
+    rt.state.draft_name = rune::TextEdit::new("Diver Rules");
+    rt.state.write_ruleset();
+    let id = rt.state.book.clone().unwrap();
+    let book = rt.state.books.iter_mut().find(|row| row.id == id).unwrap();
+    // A first save gives the book its empty sheet.
+    book.character_library = json!({"schema": {"title": "Character", "sections": []}});
+    rt.state.show_characters();
+    rt.invalidate();
+    settle(&mut rt);
+    rt
+}
+
+fn plan(rt: &Runtime<Studio>) -> Value {
+    rt.state.open_book_doc().unwrap().creation.clone()
+}
+
+/// A home that gives health, two ratings with points to spend, and a depth
+/// worked out from one of them.
+fn write_form(rt: &mut Runtime<Studio>) {
+    press_key(rt, "making-start");
+    press_key(rt, "making-sections-0-open");
+    add(rt, "making-sections-0-new", "Home");
+    choose(rt, "making-sections-0-fields-1-type", 2);
+    add(rt, "making-sections-0-fields-1-options-new", "Reef");
+    press_key(rt, "making-sections-0-fields-1-options-0-open");
+    let gift = "making-sections-0-fields-1-options-0-gives";
+    press_key(rt, &format!("{gift}-add"));
+    write(rt, &format!("{gift}-0-key"), "hp");
+    write(rt, &format!("{gift}-0-by-lit"), "6");
+    write(rt, "making-starts-hp-start", "2");
+    press(rt, rune::Key::Enter);
+    settle(rt);
+
+    press_key(rt, "making-add-ratings");
+    write(rt, "making-sections-1-title", "Nerve");
+    write(rt, "making-sections-1-key", "nerve");
+    add(rt, "making-sections-1-new", "Calm");
+    add(rt, "making-sections-1-new", "Grit");
+    press_key(rt, "making-sections-1-budget");
+    write(rt, "making-sections-1-budget-total-lit", "4");
+
+    press_key(rt, "making-add-derived");
+    add(rt, "making-sections-2-new", "Depth");
+    let value = "making-sections-2-items-0-value";
+    choose(rt, &format!("{value}-how"), 2);
+    choose(rt, &format!("{value}-calc"), 2);
+    choose(rt, &format!("{value}-of-0-how"), 1);
+    choose(rt, &format!("{value}-of-0-ref"), 2);
+    write(rt, &format!("{value}-of-1-lit"), "10");
+}
+
+#[test]
+fn a_blank_book_writes_a_character_form_and_makes_a_character_with_it() {
+    let mut rt = blank_book();
+    write_form(&mut rt);
+    let plan = plan(&rt);
+    assert_eq!(enedi_core::creation_plan::faults(&plan), [], "{plan}");
+    assert_eq!(plan["starts"], json!({"hp": 2}));
+
+    let saved = save_book(&rt.state.open_book_doc().unwrap().clone());
+    assert_eq!(saved["book"]["creation"], plan, "saving keeps the form");
+    let drafted = json!({"name": "Ada", "home": "Reef", "nerve": {"Calm": 3, "Grit": 1}});
+    let read = enedi_core::creation_plan::check(&plan, &drafted);
+    assert_eq!(read["issues"], json!([]));
+    assert_eq!(read["sheet"]["hp"], 8);
+    assert_eq!(read["sheet"]["depth"], 30);
+}
+
+#[test]
+fn an_unfinished_form_says_what_to_repair() {
+    let mut rt = blank_book();
+    press_key(&mut rt, "making-start");
+    assert!(rt.find("making-faults").is_none());
+    press_key(&mut rt, "making-add-rules");
+    press_key(&mut rt, "making-sections-1-new");
+    assert!(rt.find("making-faults").is_some(), "a rule needs its words");
+    write(&mut rt, "making-sections-1-rules-0-says", "Choose a home.");
+    assert!(rt.find("making-faults").is_none());
+    press_key(&mut rt, "making-sections-1-remove");
+    assert_eq!(plan(&rt)["sections"].as_array().map(Vec::len), Some(1));
+}
+
+/// The shipped forms open with every control, and drawing them changes nothing.
+#[test]
+fn the_rebuilt_games_open_in_the_editor_unchanged() {
+    let mut rt = blank_book();
+    let id = rt.state.book.clone().unwrap();
+    for game in ["tiny", "ember-lite"] {
+        let path = crate::hold::engine_root().join(format!("rulesets/rebuilt/{game}.json"));
+        let book: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let held = rt.state.books.iter_mut().find(|row| row.id == id).unwrap();
+        held.creation = book["creation"].clone();
+        let parts = book["creation"]["sections"].as_array().unwrap().len();
+        for at in 0..parts {
+            rt.state
+                .set_draft("@making-part", &format!("sections/{at}"));
+            rt.invalidate();
+            rt.frame(1.0 / 60.0);
+            let title = format!("making-sections-{at}-title");
+            assert!(rt.find(&title).is_some(), "{game} part {at}");
+        }
+        assert_eq!(plan(&rt), book["creation"]);
+        assert!(rt.find("making-faults").is_none());
+    }
+}
+
+/// Pictures for a person to look at.
+#[test]
+#[ignore = "writes pictures; run it by name with ENEDI_SHOT_DIR set"]
+fn creation_editor_pictures() {
+    let out = std::env::var("ENEDI_SHOT_DIR").unwrap();
+    let mut rt = blank_book();
+    write_form(&mut rt);
+    for (part, name) in [(0, "questions"), (1, "ratings"), (2, "numbers")] {
+        rt.state
+            .set_draft("@making-part", &format!("sections/{part}"));
+        for (width, height) in [(1200, 1300), (430, 1300)] {
+            rt.set_viewport((width as f32, height as f32), 1.0);
+            rt.invalidate();
+            settle(&mut rt);
+            paint_studio(&mut rt, width, height, &format!("{out}/{name}-{width}.png"));
+        }
+    }
+}

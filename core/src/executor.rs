@@ -6538,7 +6538,7 @@ fn settle(proposed: i64, listeners: &[Value], lineage: &str) -> Value {
     json!({"proposed": proposed, "value": committed.unwrap_or(delta), "trace": trace})
 }
 
-fn calc(op: &str, args: &[Value], rounding: &str) -> Result<Value, String> {
+pub(crate) fn calc(op: &str, args: &[Value], rounding: &str) -> Result<Value, String> {
     let numbers: Vec<Value> = args
         .iter()
         .map(|arg| {

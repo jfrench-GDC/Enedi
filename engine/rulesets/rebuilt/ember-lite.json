@@ -1,0 +1,405 @@
+{
+  "creation": {
+    "version": 1,
+    "title": "Adventurer",
+    "summary": "Nine ability points (0–3 each), a weapon and armour; HP, AC and to-hit follow.",
+    "starts": {
+      "armour_bonus": 0,
+      "to_hit": 0,
+      "weapon_die": "1d4"
+    },
+    "sections": [
+      {
+        "id": "identity",
+        "title": "Adventurer",
+        "kind": "fields",
+        "fields": [
+          {
+            "key": "name",
+            "label": "Name",
+            "type": "text",
+            "placeholder": "Your adventurer's name",
+            "required": true,
+            "says": "Name your adventurer."
+          },
+          {
+            "key": "concept",
+            "label": "Concept",
+            "type": "text",
+            "placeholder": "Who they are in a line"
+          },
+          {
+            "key": "class",
+            "label": "Calling",
+            "type": "text",
+            "placeholder": "Warden, hedge-witch, scout …"
+          },
+          {
+            "key": "background",
+            "label": "Background",
+            "type": "longtext",
+            "placeholder": "Where they come from and why they are here"
+          },
+          {
+            "key": "look",
+            "label": "Look",
+            "type": "longtext",
+            "placeholder": "What people notice first"
+          }
+        ]
+      },
+      {
+        "id": "abilities",
+        "title": "Abilities",
+        "kind": "ratings",
+        "key": "abilities",
+        "signed": true,
+        "items": [
+          {
+            "name": "STR",
+            "min": 0,
+            "max": 3,
+            "step": 1
+          },
+          {
+            "name": "DEX",
+            "min": 0,
+            "max": 3,
+            "step": 1
+          },
+          {
+            "name": "WIS",
+            "min": 0,
+            "max": 3,
+            "step": 1
+          },
+          {
+            "name": "INT",
+            "min": 0,
+            "max": 3,
+            "step": 1
+          },
+          {
+            "name": "CHA",
+            "min": 0,
+            "max": 3,
+            "step": 1
+          }
+        ],
+        "budget": {
+          "label": "Ability points",
+          "total": 9
+        }
+      },
+      {
+        "id": "kit",
+        "title": "Weapon & armour",
+        "kind": "fields",
+        "fields": [
+          {
+            "key": "weapon",
+            "label": "Weapon",
+            "type": "choice",
+            "options": [
+              {
+                "id": "Dagger",
+                "label": "Dagger",
+                "help": "1d4 + DEX",
+                "gives": [
+                  {
+                    "key": "weapon_die",
+                    "set": "1d4"
+                  },
+                  {
+                    "key": "to_hit",
+                    "set": {
+                      "ref": "abilities.DEX"
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "Short sword",
+                "label": "Short sword",
+                "help": "1d6 + DEX",
+                "gives": [
+                  {
+                    "key": "weapon_die",
+                    "set": "1d6"
+                  },
+                  {
+                    "key": "to_hit",
+                    "set": {
+                      "ref": "abilities.DEX"
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "Mace",
+                "label": "Mace",
+                "help": "1d6 + STR",
+                "gives": [
+                  {
+                    "key": "weapon_die",
+                    "set": "1d6"
+                  },
+                  {
+                    "key": "to_hit",
+                    "set": {
+                      "ref": "abilities.STR"
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "Spear",
+                "label": "Spear",
+                "help": "1d6 + STR",
+                "gives": [
+                  {
+                    "key": "weapon_die",
+                    "set": "1d6"
+                  },
+                  {
+                    "key": "to_hit",
+                    "set": {
+                      "ref": "abilities.STR"
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "Longsword",
+                "label": "Longsword",
+                "help": "1d8 + STR",
+                "gives": [
+                  {
+                    "key": "weapon_die",
+                    "set": "1d8"
+                  },
+                  {
+                    "key": "to_hit",
+                    "set": {
+                      "ref": "abilities.STR"
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "Warhammer",
+                "label": "Warhammer",
+                "help": "1d8 + STR",
+                "gives": [
+                  {
+                    "key": "weapon_die",
+                    "set": "1d8"
+                  },
+                  {
+                    "key": "to_hit",
+                    "set": {
+                      "ref": "abilities.STR"
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "Shortbow",
+                "label": "Shortbow",
+                "help": "1d6 + DEX",
+                "gives": [
+                  {
+                    "key": "weapon_die",
+                    "set": "1d6"
+                  },
+                  {
+                    "key": "to_hit",
+                    "set": {
+                      "ref": "abilities.DEX"
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "Sling",
+                "label": "Sling",
+                "help": "1d4 + DEX",
+                "gives": [
+                  {
+                    "key": "weapon_die",
+                    "set": "1d4"
+                  },
+                  {
+                    "key": "to_hit",
+                    "set": {
+                      "ref": "abilities.DEX"
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "Staff",
+                "label": "Staff",
+                "help": "1d6 + STR",
+                "gives": [
+                  {
+                    "key": "weapon_die",
+                    "set": "1d6"
+                  },
+                  {
+                    "key": "to_hit",
+                    "set": {
+                      "ref": "abilities.STR"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "key": "armour",
+            "label": "Armour",
+            "type": "choice",
+            "options": [
+              {
+                "id": "None",
+                "label": "None",
+                "help": "AC +0",
+                "gives": [
+                  {
+                    "key": "armour_bonus",
+                    "by": 0
+                  }
+                ]
+              },
+              {
+                "id": "Leather",
+                "label": "Leather",
+                "help": "AC +1",
+                "gives": [
+                  {
+                    "key": "armour_bonus",
+                    "by": 1
+                  }
+                ]
+              },
+              {
+                "id": "Mail",
+                "label": "Mail",
+                "help": "AC +2",
+                "gives": [
+                  {
+                    "key": "armour_bonus",
+                    "by": 2
+                  }
+                ]
+              },
+              {
+                "id": "Leather and shield",
+                "label": "Leather and shield",
+                "help": "AC +2",
+                "gives": [
+                  {
+                    "key": "armour_bonus",
+                    "by": 2
+                  }
+                ]
+              },
+              {
+                "id": "Mail and shield",
+                "label": "Mail and shield",
+                "help": "AC +3",
+                "gives": [
+                  {
+                    "key": "armour_bonus",
+                    "by": 3
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "derived",
+        "title": "Derived",
+        "kind": "derived",
+        "items": [
+          {
+            "key": "max_hp",
+            "label": "HP",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "lit": 8
+                },
+                {
+                  "calc": "mul",
+                  "of": [
+                    {
+                      "lit": 2
+                    },
+                    {
+                      "ref": "abilities.STR"
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "key": "hp",
+            "label": "HP now",
+            "hidden": true,
+            "value": {
+              "ref": "max_hp"
+            }
+          },
+          {
+            "key": "ac",
+            "label": "AC",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "lit": 10
+                },
+                {
+                  "ref": "abilities.DEX"
+                },
+                {
+                  "ref": "armour_bonus"
+                }
+              ]
+            }
+          },
+          {
+            "key": "to_hit",
+            "label": "To hit"
+          },
+          {
+            "key": "damage",
+            "label": "Damage",
+            "value": {
+              "die": {
+                "ref": "weapon_die"
+              },
+              "plus": {
+                "ref": "to_hit"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": "gear",
+        "title": "Gear",
+        "kind": "list",
+        "key": "gear",
+        "min": 0,
+        "max": 10
+      }
+    ]
+  }
+}

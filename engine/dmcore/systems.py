@@ -1208,6 +1208,8 @@ def profile_for(ruleset: str, *, book: bool = False, runtime_spec: dict | None =
             ]
         if isinstance(overlay.get("characters"), list):
             base["characters"] = [dict(row) for row in overlay["characters"] if isinstance(row, dict)]
+        if isinstance(overlay.get("creation"), dict):
+            base["creation"] = overlay["creation"]
         if isinstance(overlay.get("character"), dict):
             base["character"] = overlay["character"]
         if isinstance(overlay.get("pinned_check"), dict):
@@ -1856,6 +1858,10 @@ def _save_profile(posted: dict) -> dict:
         out["character"] = posted["character"]
     elif isinstance(current.get("character"), dict):
         out["character"] = current["character"]
+    made = posted["creation"] if "creation" in posted else current.get("creation")
+    if made:
+        from .creation import own_creation
+        out["creation"] = own_creation(made)
     characters = posted["characters"] if "characters" in posted else current.get("characters")
     if characters:
         from .creation import own_characters

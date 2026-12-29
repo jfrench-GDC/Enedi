@@ -552,27 +552,32 @@ pub fn library_screen(s: &Studio, _k: &Kit, layer: &mut Vec<El>, book: &Book) ->
             .padding(18.0)
             .child(faint(k, "No premade characters yet.")),
     };
-    let mut page = page_frame(k).child(library_header(k, book, &schema, "CHARACTERS"));
+    let page = page_frame(k).child(library_header(k, book, &schema, "CHARACTERS"));
+    let mut cast = col()
+        .key("chargen-cast")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(ScrollSpec {
+            stick_bottom: false,
+        });
+    if s.book_editable() {
+        cast = cast.child(
+            crate::creation_editor::screen(s, k, layer, book)
+                .padding(18.0)
+                .pl(shell::PAGE_INSET)
+                .pr(22.0),
+        );
+    }
     if s.compiles_from_rules() && s.book_editable() {
-        page = page.child(
+        cast = cast.child(
             sheet_definition(s, k, book)
                 .padding(14.0)
                 .pl(shell::PAGE_INSET),
         );
     }
-    page.child(
-        col()
-            .key("chargen-cast")
-            .w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .scroll(ScrollSpec {
-                stick_bottom: false,
-            })
-            .child(list)
-            .child(preview),
-    )
-    .child(library_actions(s, k, book, picked.map(|i| &entries[i])))
+    page.child(cast.child(list).child(preview))
+        .child(library_actions(s, k, book, picked.map(|i| &entries[i])))
 }
 
 /// Fields, tracks, the creation budget, and the loadout. The compiler reads these.
@@ -2369,7 +2374,11 @@ fn dice_view(k: &Kit, section: &Value, sheet: &Value) -> Option<El> {
 // --------------------------------------------------------------------------- //
 
 fn builder(s: &Studio, k: &Kit, layer: &mut Vec<El>, state: &Value) -> El {
-    let schema = schema_of(state);
+    // A rulebook's own form can change with the choices, so the last check brings it.
+    let latest = checked(s, state).map(|(result, _)| &result["form"]);
+    let schema = latest
+        .filter(|form| form.is_object())
+        .unwrap_or_else(|| schema_of(state));
     if schema
         .get("forge")
         .and_then(Value::as_bool)

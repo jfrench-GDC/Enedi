@@ -249,6 +249,8 @@ def project(profile: dict, says: dict) -> dict:
         "forked_from": str(profile.get("forked_from") or ""),
         "characters": [row for row in profile.get("characters") or [] if isinstance(row, dict)],
         "character_library": character_library(profile),
+        **({"creation": profile["creation"]}
+           if isinstance(profile.get("creation"), dict) and profile["creation"] else {}),
         **({"character": profile["character"]}
            if isinstance(profile.get("character"), dict) and profile["character"] else {}),
         "presentation": list(PRESENTATION),
@@ -591,6 +593,8 @@ def save_studio_book(draft: dict, says: dict) -> dict:
         raise ValueError("Catalog rulesets are read-only. Make a copy to edit.")
     if "characters" in draft:
         profile["characters"] = draft["characters"]
+    if isinstance(draft.get("creation"), dict):
+        profile["creation"] = draft["creation"]
     if isinstance(draft.get("character"), dict):
         profile["character"] = draft["character"]
     sheet = str(profile.get("sheet") or family_sheet(str(profile.get("family") or "")) or "d20")

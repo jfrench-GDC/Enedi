@@ -550,6 +550,14 @@ fn save_draft(draft: &Value, as_owner: bool) -> Result<Book, String> {
     if let Some(characters) = draft.get("characters") {
         profile["characters"] = characters.clone();
     }
+    if let Some(creation) = draft.get("creation").filter(|plan| plan.is_object()) {
+        if creation["sections"].is_array() {
+            if let Some(fault) = enedi_core::creation_plan::faults(creation).first() {
+                return Err(format!("Characters: {} ({}).", fault.message, fault.path));
+            }
+        }
+        profile["creation"] = creation.clone();
+    }
     if let Some(character) = draft.get("character") {
         if character.is_object() {
             profile["character"] = character.clone();
@@ -664,6 +672,7 @@ fn merge_overlay(profile: &mut Value, overlay: &Value) {
         "procedures",
         "procedures_history",
         "characters",
+        "creation",
         "character",
         "ruling_sections",
         "starter_party",
@@ -881,6 +890,7 @@ fn project(profile: &Value) -> Result<Book, String> {
         "advice": profile.get("advice").cloned().unwrap_or(json!([])),
         "forked_from": profile.get("forked_from").cloned().unwrap_or(json!("")),
         "characters": profile.get("characters").cloned().unwrap_or(json!([])),
+        "creation": profile.get("creation").cloned().unwrap_or(json!({})),
         "character_library": character_library(profile),
         "character": profile
             .get("character")
@@ -1072,6 +1082,9 @@ fn character_library(profile: &Value) -> Value {
 }
 
 fn creation_schema(id: &str, profile: &Value) -> Value {
+    if let Some(plan) = crate::creation_check::written_plan(profile) {
+        return enedi_core::creation_plan::form(plan, &json!({}));
+    }
     runtime()["creation"]
         .get(id)
         .cloned()

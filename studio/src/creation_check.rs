@@ -48,7 +48,20 @@ pub fn check_draft(
     (draft, result)
 }
 
+/// The character creation a rulebook writes for itself.
+pub fn written_plan(profile: &Value) -> Option<&Value> {
+    profile
+        .get("creation")
+        .filter(|plan| plan["sections"].is_array())
+}
+
 fn check(ruleset: &str, profile: &Value, draft: &Value, roll: Option<&str>) -> Value {
+    if let Some(plan) = written_plan(profile) {
+        let mut read = enedi_core::creation_plan::check(plan, draft);
+        // Its limits can depend on what was chosen, so the form comes back with it.
+        read["form"] = enedi_core::creation_plan::form(plan, &read["sheet"]);
+        return read;
+    }
     let mut result = ResultSheet::new(draft);
     match template_id(ruleset, profile) {
         "dicebound" => check_dicebound(profile, roll, &mut result),

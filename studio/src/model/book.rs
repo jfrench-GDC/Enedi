@@ -835,6 +835,9 @@ pub struct Book {
     /// Fields, tracks, a creation budget, and a loadout. The compiler reads this.
     #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
     pub character: serde_json::Value,
+    /// How a character is made: the form, its limits and what each choice gives.
+    #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
+    pub creation: serde_json::Value,
     /// Where the procedure document came from: authored, book, generated, or none.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub procedures_origin: String,

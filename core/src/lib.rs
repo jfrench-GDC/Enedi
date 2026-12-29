@@ -17,6 +17,7 @@ mod compiler;
 #[cfg(not(target_arch = "wasm32"))]
 mod connections;
 pub mod content;
+pub mod creation_plan;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod desk_voice;
 pub mod disclosure;
@@ -856,6 +857,27 @@ mod python {
             .map(|v| v.to_string())
             .map_err(PyValueError::new_err)
     }
+    /// Read a character by a rulebook's own creation section: `check` a draft,
+    /// lay out the `form`, or list the `faults` an author has to repair.
+    #[pyfunction]
+    fn creation_rules(command: &str, plan: &str, sheet: &str) -> PyResult<String> {
+        let read = |text: &str| {
+            serde_json::from_str::<serde_json::Value>(text)
+                .map_err(|err| PyValueError::new_err(err.to_string()))
+        };
+        let (plan, sheet) = (read(plan)?, read(sheet)?);
+        let answer = match command {
+            "check" => crate::creation_plan::check(&plan, &sheet),
+            "form" => crate::creation_plan::form(&plan, &sheet),
+            "faults" => crate::creation_plan::faults(&plan)
+                .into_iter()
+                .map(|row| serde_json::json!({"path": row.path, "message": row.message}))
+                .collect(),
+            _ => return Err(PyValueError::new_err("unknown creation command")),
+        };
+        Ok(answer.to_string())
+    }
+
     #[pyfunction]
     fn wave3_document(name: &str) -> PyResult<String> {
         wave3::document(name)
@@ -981,6 +1003,7 @@ mod python {
         m.add_function(wrap_pyfunction!(sheet_seeds, m)?)?;
         m.add_function(wrap_pyfunction!(weighted_faces, m)?)?;
         m.add_function(wrap_pyfunction!(wave3_document, m)?)?;
+        m.add_function(wrap_pyfunction!(creation_rules, m)?)?;
         m.add_function(wrap_pyfunction!(rehearse_authoring, m)?)?;
         m.add_function(wrap_pyfunction!(compile_bundle, m)?)?;
         m.add_function(wrap_pyfunction!(host_plan, m)?)?;
