@@ -359,6 +359,9 @@ fn sheet_caption(binding: &Value) -> Option<String> {
     if let Some(track) = binding.get("track").and_then(Value::as_str) {
         return Some(format!("Sheet track · {}", pretty(track)));
     }
+    if let Some(path) = binding.get("entry").and_then(Value::as_str) {
+        return Some(format!("Made with the character · {path}"));
+    }
     None
 }
 
@@ -383,8 +386,24 @@ fn bound_to_sheet(row: &Value, field: &str, track: bool) -> bool {
     }
 }
 
+/// The numbers this book's own character creation works out.
+fn creation_numbers(s: &Studio) -> Vec<(String, String)> {
+    s.open_book_doc()
+        .map(|book| enedi_core::creation_plan::numbers(&book.creation))
+        .unwrap_or_default()
+}
+
 fn sheet_missing(s: &Studio, binding: &Value) -> Option<String> {
     let book = s.open_book_doc()?;
+    if let Some(path) = binding.get("entry").and_then(Value::as_str) {
+        let found = creation_numbers(s).iter().any(|(id, _)| id == path);
+        if !found {
+            return Some(format!(
+                "Making a character no longer gives {}. Choose a number that exists, or keep the starting value.",
+                pretty(path)
+            ));
+        }
+    }
     if let Some(field) = binding.get("field").and_then(Value::as_str) {
         let found = book
             .character
@@ -1223,7 +1242,7 @@ fn definition_form(s: &Studio, k: &Kit, kind: &str, id: &str) -> El {
             form = form.child(paper::label(k, "Sheet source"));
             form = form.child(shell::prose(
                 k,
-                "Choose a named field or track. Zero is a value.",
+                "Choose a named field or track, or a number the character's own creation gives. Zero is a value.",
             ));
             let bound_none = sheet_caption_of(&v).is_none();
             let clear_id = id.to_string();
@@ -1260,6 +1279,18 @@ fn definition_form(s: &Studio, k: &Kit, kind: &str, id: &str) -> El {
                             json!({"field": source})
                         };
                         patch_sheet(studio, &bind_id, Some(sheet));
+                    },
+                ));
+            }
+            for (path, label) in creation_numbers(s) {
+                let bind_id = id.to_string();
+                form = form.child(press(
+                    k,
+                    &format!("Made with the character · {label}"),
+                    format!("{prefix}-bind-entry-{}", path.replace('.', "-")),
+                    v["sheet"]["entry"] == path,
+                    move |studio| {
+                        patch_sheet(studio, &bind_id, Some(json!({"entry": path})));
                     },
                 ));
             }

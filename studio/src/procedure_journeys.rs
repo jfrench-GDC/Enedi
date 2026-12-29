@@ -54,6 +54,14 @@ enum Field {
     Amounts(&'static str, &'static str, From),
     /// One choice for each choice, such as the pile that refills a pile.
     Pairs(&'static str, &'static str, From),
+    /// One of a fixed list for each choice, such as the number an enemy's card
+    /// gives a balance.
+    Named(
+        &'static str,
+        &'static str,
+        From,
+        &'static [(&'static str, &'static str)],
+    ),
     /// A part the author switches on.
     Part(&'static str, &'static str, fn() -> Value, &'static [Field]),
     List(
@@ -369,6 +377,24 @@ const AIMED_CHECK: &[Field] = &[
     Number("against", "Reach at least", -999, 999),
     One("opposed", "Raised by the target's", From::Resources, true),
 ];
+/// The foe rolls this with its own numbers, against the character it strikes.
+const FOE_CHECK: &[Field] = &[
+    One(
+        "uses",
+        "Use a check from the Engine page",
+        From::Actions,
+        true,
+    ),
+    Part("dice", "Roll these dice", blank_dice, DICE),
+    Many("plus", "Add the foe's", From::Resources),
+    Number("against", "Reach at least", -999, 999),
+    One(
+        "opposed",
+        "Raised by the character's",
+        From::Resources,
+        true,
+    ),
+];
 fn blank_check() -> Value {
     json!({"dice": {"count": 1, "sides": 6}, "against": 4})
 }
@@ -390,6 +416,7 @@ const HARM: &[Field] = &[
     One("resource", "Number it harms", From::Resources, false),
     Number("amount", "Harm", 0, 999),
     Part("dice", "Roll for it", blank_dice, DICE),
+    Flag("own", "Add the damage dice written on whoever strikes"),
 ];
 fn blank_harm() -> Value {
     json!({"resource": "", "amount": 1})
@@ -456,9 +483,13 @@ const PART: &[Field] = &[
 fn blank_part() -> Value {
     json!({"label": "", "harm": 1})
 }
+/// The numbers a scenario writes on an enemy.
+const ENEMY_NUMBERS: &[(&str, &str)] =
+    &[("hp", "Hit points"), ("ac", "Armour"), ("to_hit", "To hit")];
 const MOVE: &[Field] = &[
     Text("label", "Name"),
     Number("copies", "Copies in its deck", 1, 20),
+    Part("check", "It must roll to land", blank_check, FOE_CHECK),
     Part("harm", "Harms someone", blank_harm, HARM),
     Kinds("gives", "What follows", true),
     Many("answers", "Only these defences answer it", From::Defences),
@@ -716,8 +747,18 @@ const SETS: &[Set] = &[
         blank: || json!({"starts": {}, "health": ""}),
         fields: &[
             Text("label", "Name"),
+            Flag(
+                "others",
+                "Stands for every enemy without an entry of its own",
+            ),
             One("health", "Down when this runs out", From::Resources, false),
             Amounts("starts", "Starts with", From::Resources),
+            Named(
+                "reads",
+                "Opens at the enemy's own",
+                From::Resources,
+                ENEMY_NUMBERS,
+            ),
             List("moves", "Moves", "+ Move", blank_move, MOVE),
             List("parts", "Parts to aim at", "+ Part", blank_part, PART),
             Kinds("falls", "When it falls", true),
@@ -1341,13 +1382,19 @@ fn field(
             body = body.child(line);
             body
         }
-        Pairs(key, label, from) => {
+        Pairs(key, label, from) | Named(key, label, from, _) => {
             let list = options(s, doc, *from);
             let mut body = col().w_full().gap(8.0);
             for (id, name) in &list {
                 let to = format!("{}/{id}", at(key));
                 let now = held[key][id].as_str().unwrap_or("").to_string();
-                let others: Vec<_> = list.iter().filter(|(one, _)| one != id).cloned().collect();
+                let others: Vec<(String, String)> = match spec {
+                    Named(_, _, _, fixed) => fixed
+                        .iter()
+                        .map(|(id, name)| (id.to_string(), name.to_string()))
+                        .collect(),
+                    _ => list.iter().filter(|(one, _)| one != id).cloned().collect(),
+                };
                 let chosen = vec![now.clone()];
                 let title = format!("{name}: {}", label.to_lowercase());
                 body = body.child(chips(k, &to.clone(), &title, &others, &chosen, "", {
@@ -2074,6 +2121,8 @@ fn keep_table(s: &mut Studio, rules: &str, desk: &Desk) {
 
 fn cast(s: &Studio, doc: &Value) -> Vec<Person> {
     let person = |id: String, name: String, kind: &str, template: String| Person {
+        numbers: Default::default(),
+        damage: "1d6".into(),
         location: if kind == "pc" {
             // Every player starts where the Travel page says.
             String::new()

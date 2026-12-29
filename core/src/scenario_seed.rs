@@ -55,6 +55,14 @@ pub fn campaign_from_parts(
         "document": document,
         "secret": beside.get("secret").cloned(),
     });
+    let making = source
+        .get("ruleset")
+        .and_then(Value::as_str)
+        .and_then(|ruleset| ruleset_book(path, ruleset))
+        .map_or(Value::Null, |book| crate::own_creation::seed(&book));
+    if !making.is_null() {
+        campaign["making"] = making;
+    }
     if let Some(scenario) = scenario {
         campaign["scenario_revision"] = json!(Store::content_revision(&scenario)?);
         campaign["progress"] = scenario_play::start(&scenario, &seats);
@@ -163,6 +171,17 @@ fn ruleset_procedures(scenario: &Path, source: &Value, ruleset: &str) -> Option<
         }
     }
     None
+}
+
+/// The scenario's rulebook, from the first place that has one.
+fn ruleset_book(scenario: &Path, ruleset: &str) -> Option<Value> {
+    if ruleset.is_empty() || ruleset.contains('/') || ruleset.contains('\\') {
+        return None;
+    }
+    ruleset_candidates(scenario, ruleset)
+        .iter()
+        .filter_map(|path| std::fs::read_to_string(path).ok())
+        .find_map(|text| serde_json::from_str(&text).ok())
 }
 
 fn ruleset_candidates(scenario: &Path, ruleset: &str) -> Vec<PathBuf> {

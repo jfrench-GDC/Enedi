@@ -16,6 +16,7 @@ mod words;
 pub use check::{diagnose, Problem};
 pub use expand::{expand, granted_procedures};
 pub use gather::gather;
+pub(crate) use state::card;
 pub(crate) use words::{describe, effect, guard, label};
 
 use serde::{Deserialize, Serialize};
@@ -467,6 +468,9 @@ pub struct Harm {
     pub amount: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dice: Option<Dice>,
+    /// Adds the damage dice written on whoever strikes, such as `1d6+2`.
+    #[serde(skip_serializing_if = "is_false")]
+    pub own: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -503,6 +507,9 @@ pub struct Move {
     pub label: String,
     #[serde(default = "one")]
     pub copies: i64,
+    /// The foe rolls this first, with its own numbers. A miss ends the move.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub check: Option<Check>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub harm: Option<Harm>,
     /// Follows when the blow is not avoided.
@@ -518,7 +525,14 @@ pub struct Move {
 pub struct Foe {
     pub id: String,
     pub label: String,
+    /// Stands for every enemy in a scenario that has no entry of its own.
+    #[serde(skip_serializing_if = "is_false")]
+    pub others: bool,
     pub starts: BTreeMap<String, i64>,
+    /// Balances that open at a number written on the enemy itself, by the name
+    /// it has there. `starts` is used when the enemy has no such number.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub reads: BTreeMap<String, String>,
     /// At this balance's minimum the foe is down.
     pub health: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]

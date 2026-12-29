@@ -45,6 +45,7 @@ pub fn is_scenario_command(kind: &str) -> bool {
             | "see_enemy"
             | "defeat"
             | "ai_permissions"
+            | "choose_character"
     )
 }
 
@@ -128,6 +129,12 @@ pub fn apply(campaign: &Value, command: &Value, by: Authority) -> Result<Value, 
         }
         "examine" => examine(&mut next, command, by)?,
         "take" | "read" => handle_item(&mut next, command, by, kind)?,
+        "choose_character" => {
+            let Authority::Seat(seat) = by else {
+                return Err("Only a seated player chooses their character.".into());
+            };
+            crate::own_creation::choose(&mut next, seat, command)?;
+        }
         "talk" => {
             let Authority::Seat(seat) = by else {
                 return Err("Only a seated player talks to someone.".into());
@@ -739,12 +746,13 @@ pub(crate) fn foes_at(campaign: &Value, place: &str) -> Vec<(Value, bool)> {
             let beaten = [text(fight, "id"), text(fight, "name"), &id, name]
                 .iter()
                 .any(|name| holds(defeated, name));
-            out.push((
-                json!({"id": id, "name": if name.is_empty() { &id } else { name },
-                    "kind": "enemy", "present": true, "location": place,
-                    "hidden": flag(foe, "hidden"), "template": text(foe, "template")}),
-                beaten,
-            ));
+            let mut row = json!({"id": id, "name": if name.is_empty() { &id } else { name },
+                "kind": "enemy", "present": true, "location": place,
+                "hidden": flag(foe, "hidden"), "template": text(foe, "template")});
+            for (key, value) in crate::journeys::card(foe).as_object().into_iter().flatten() {
+                row[key] = value.clone();
+            }
+            out.push((row, beaten));
         }
     }
     out

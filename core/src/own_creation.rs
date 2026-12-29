@@ -1,0 +1,280 @@
+//! Making a character at a table whose rulebook writes its own creation.
+//!
+//! The campaign keeps the plan it started with, so a later edit to the book
+//! changes only games started afterwards. A seat chooses once: the character
+//! the scenario wrote, one the book offers, or one built with the form.
+
+use std::collections::BTreeSet;
+
+use serde_json::{json, Value};
+
+use crate::creation_plan;
+
+/// What a new campaign keeps of its rulebook's character creation.
+pub fn seed(book: &Value) -> Value {
+    let plan = &book["creation"];
+    let written = plan["sections"]
+        .as_array()
+        .is_some_and(|rows| !rows.is_empty());
+    if !written {
+        return Value::Null;
+    }
+    json!({"plan": plan, "cast": book.get("characters").cloned().unwrap_or(json!([])),
+           "name": book["name"]})
+}
+
+fn word<'a>(row: &'a Value, key: &str) -> &'a str {
+    row[key].as_str().unwrap_or("").trim()
+}
+
+fn member<'a>(campaign: &'a Value, seat: &str) -> Option<&'a Value> {
+    let party = campaign["scenario"]["party"].as_array()?;
+    party
+        .iter()
+        .find(|row| row["id"] == seat || (row["id"].is_null() && row["name"] == seat))
+}
+
+fn chosen(campaign: &Value, seat: &str) -> bool {
+    !campaign["progress"]["characters"][seat].is_null()
+}
+
+fn concept(sheet: &Value) -> &str {
+    [
+        "concept",
+        "occupation",
+        "class",
+        "playbook",
+        "clan",
+        "heritage",
+    ]
+    .iter()
+    .map(|key| word(sheet, key))
+    .find(|text| !text.is_empty())
+    .unwrap_or("")
+}
+
+/// The book's ready characters, each worked out by its own rules.
+fn cast(making: &Value) -> Vec<Value> {
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for draft in making["cast"].as_array().into_iter().flatten() {
+        let mut draft = draft.clone();
+        let given = draft.as_object_mut().and_then(|row| row.remove("id"));
+        let read = creation_plan::check(&making["plan"], &draft);
+        let sheet = &read["sheet"];
+        let mut id = given
+            .as_ref()
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+            .unwrap_or("character")
+            .to_string();
+        while !seen.insert(id.clone()) {
+            id.push_str("-2");
+        }
+        let name = if word(sheet, "name").is_empty() {
+            id.as_str()
+        } else {
+            word(sheet, "name")
+        };
+        out.push(
+            json!({"id": id, "name": name, "concept": concept(sheet), "sheet": sheet,
+            "draft": draft, "issues": read["issues"], "budgets": read["budgets"]}),
+        );
+    }
+    out
+}
+
+/// What a seat that has not chosen its character picks from, or nothing.
+pub fn choice(campaign: &Value, seat: &str) -> Value {
+    let making = &campaign["making"];
+    let Some(row) = member(campaign, seat).filter(|_| making.is_object()) else {
+        return Value::Null;
+    };
+    if chosen(campaign, seat) {
+        return Value::Null;
+    }
+    json!({
+        "ruleset": campaign["ruleset"],
+        "ruleset_name": making["name"],
+        "schema": creation_plan::form(&making["plan"], &json!({})),
+        "premades": cast(making),
+        "written": {"name": row["name"], "concept": concept(row)},
+        "draft": Value::Null,
+    })
+}
+
+/// The sheet the scenario wrote for this seat, for the player who sits there.
+pub fn written(campaign: &Value, seat: &str) -> Value {
+    member(campaign, seat).cloned().unwrap_or(Value::Null)
+}
+
+/// Work out a draft as it stands. Nothing is kept: the page holds the draft.
+pub fn check(campaign: &Value, body: &Value) -> Result<Value, String> {
+    let plan = &campaign["making"]["plan"];
+    if !plan.is_object() {
+        return Err("This game has no characters to make.".into());
+    }
+    if !body["sheet"].is_object() {
+        return Err("a sheet is required".into());
+    }
+    let mut result = creation_plan::check(plan, &body["sheet"]);
+    result["form"] = creation_plan::form(plan, &body["sheet"]);
+    Ok(
+        json!({"rev": body["rev"].as_i64().unwrap_or(0), "rolled": false,
+              "sheet": body["sheet"], "result": result}),
+    )
+}
+
+/// The seat takes its character. Its sheet replaces the one the scenario wrote.
+pub fn choose(campaign: &mut Value, seat: &str, command: &Value) -> Result<(), String> {
+    let making = campaign["making"].clone();
+    let Some(row) = member(campaign, seat).filter(|_| making.is_object()) else {
+        return Err("This game has no characters to make.".into());
+    };
+    if chosen(campaign, seat) {
+        return Err("Your character is already chosen.".into());
+    }
+    let mode = word(command, "mode");
+    let sheet = match mode {
+        "written" => row.clone(),
+        "premade" => {
+            let wanted = &command["premade"];
+            let found = cast(&making).into_iter().find(|row| &row["id"] == wanted);
+            let found = found.ok_or("This book has no such character.")?;
+            ready(&found["issues"])?;
+            found["sheet"].clone()
+        }
+        "build" => {
+            let read = creation_plan::check(&making["plan"], &command["sheet"]);
+            ready(&read["issues"])?;
+            read["sheet"].clone()
+        }
+        _ => return Err("Choose a character first.".into()),
+    };
+    let mut sheet = sheet;
+    sheet["id"] = json!(seat);
+    if word(&sheet, "name").is_empty() {
+        sheet["name"] = row["name"].clone();
+    }
+    // What the scenario gives whoever sits here stays with the seat.
+    for key in ["inventory", "portrait", "location"] {
+        if sheet[key].is_null() && !row[key].is_null() {
+            sheet[key] = row[key].clone();
+        }
+    }
+    forget_numbers(campaign, seat);
+    let party = campaign["scenario"]["party"].as_array_mut();
+    for held in party.into_iter().flatten() {
+        if held["id"] == seat || (held["id"].is_null() && held["name"] == seat) {
+            *held = sheet.clone();
+        }
+    }
+    if !campaign["progress"]["characters"].is_object() {
+        campaign["progress"]["characters"] = json!({});
+    }
+    campaign["progress"]["characters"][seat] = json!(mode);
+    Ok(())
+}
+
+fn ready(issues: &Value) -> Result<(), String> {
+    match issues.as_array().and_then(|rows| rows.first()) {
+        Some(first) => Err(first
+            .as_str()
+            .unwrap_or("Finish the character first.")
+            .into()),
+        None => Ok(()),
+    }
+}
+
+/// Numbers the table had read from the old sheet are read again from the new one.
+fn forget_numbers(campaign: &mut Value, seat: &str) {
+    let document = match &campaign["session"]["document"] {
+        Value::Null => &campaign["document"],
+        held => held,
+    };
+    let bound: Vec<String> = document["resources"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|row| !row["sheet"].is_null())
+        .map(|row| crate::offers::py_key(&[json!(seat), row["id"].clone()]))
+        .collect();
+    let held = if campaign["session"].is_object() {
+        "/session/values"
+    } else {
+        "/values"
+    };
+    let values = campaign.pointer_mut(held).and_then(Value::as_object_mut);
+    if let Some(values) = values {
+        values.retain(|key, _| !bound.contains(key));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn campaign() -> Value {
+        let book = json!({"name": "Tide", "characters": [{"id": "mara", "name": "Mara", "arms": {"Oar": 2}}],
+            "creation": {"version": 1, "title": "A sailor", "starts": {}, "sections": [
+                {"id": "who", "title": "Who", "kind": "fields", "fields": [
+                    {"key": "name", "label": "Name", "type": "text", "required": true}]},
+                {"id": "arms", "title": "Arms", "kind": "ratings", "key": "arms",
+                 "items": [{"name": "Oar", "min": 0, "max": 3}],
+                 "budget": {"label": "Arms", "total": 2}}]}});
+        json!({"making": seed(&book), "ruleset": "tide", "progress": {},
+            "document": {"resources": [{"id": "oar", "sheet": {"entry": "arms.Oar"}}, {"id": "luck"}]},
+            "values": {crate::offers::py_key(&[json!("ada"), json!("oar")]): 1,
+                       crate::offers::py_key(&[json!("ada"), json!("luck")]): 1},
+            "scenario": {"party": [{"id": "ada", "name": "Ada", "inventory": ["rope"]},
+                                   {"id": "bo", "name": "Bo"}]}})
+    }
+
+    #[test]
+    fn a_seat_builds_one_character_and_keeps_it() {
+        let mut table = campaign();
+        assert_eq!(choice(&table, "ada")["premades"][0]["name"], "Mara");
+        assert!(choice(&table, "nobody").is_null());
+        let build = |sheet: Value| json!({"mode": "build", "sheet": sheet});
+        let before = table.clone();
+        assert!(choose(&mut table, "ada", &build(json!({"arms": {"Oar": 2}}))).is_err());
+        assert!(choose(
+            &mut table,
+            "ada",
+            &json!({"mode": "premade", "premade": "gone"})
+        )
+        .is_err());
+        assert_eq!(table, before, "a refused choice changes nothing");
+        let whole = json!({"name": "Isa", "arms": {"Oar": 2}});
+        choose(&mut table, "ada", &build(whole.clone())).unwrap();
+        let sheet = &table["scenario"]["party"][0];
+        assert_eq!(
+            (&sheet["name"], &sheet["id"]),
+            (&json!("Isa"), &json!("ada"))
+        );
+        assert_eq!(sheet["inventory"], json!(["rope"]));
+        assert_eq!(
+            table["values"].as_object().unwrap().len(),
+            1,
+            "the oar is read again"
+        );
+        assert!(choice(&table, "ada").is_null());
+        assert!(choose(&mut table, "ada", &build(whole)).is_err());
+        choose(
+            &mut table,
+            "bo",
+            &json!({"mode": "premade", "premade": "mara"}),
+        )
+        .unwrap();
+        assert_eq!(table["scenario"]["party"][1]["name"], "Mara");
+    }
+
+    #[test]
+    fn a_book_with_no_plan_offers_no_choice() {
+        assert!(seed(&json!({"creation": {"skill_points": 4}})).is_null());
+        let mut table = campaign();
+        table["making"] = Value::Null;
+        assert!(choice(&table, "ada").is_null());
+        assert!(check(&table, &json!({"sheet": {}})).is_err());
+    }
+}

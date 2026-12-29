@@ -310,5 +310,448 @@
         "max": 10
       }
     ]
+  },
+  "procedures": {
+    "version": 1,
+    "binding_version": 2,
+    "revision": "tiny-1",
+    "resources": [
+      {
+        "id": "hp",
+        "label": "Hit points",
+        "min": 0,
+        "max": 999,
+        "initial": 6,
+        "owner": "personal",
+        "sheet": {
+            "entry": "hp"
+          },
+        "read": "linked"
+      },
+      {
+        "id": "actions",
+        "label": "Actions",
+        "min": 0,
+        "max": 2,
+        "initial": 2,
+        "owner": "personal"
+      },
+      {
+        "id": "focus",
+        "label": "Focused",
+        "min": 0,
+        "max": 1,
+        "initial": 0,
+        "owner": "personal"
+      },
+      {
+        "id": "evading",
+        "label": "Evading",
+        "min": 0,
+        "max": 1,
+        "initial": 0,
+        "owner": "personal"
+      }
+    ],
+    "procedures": [
+      {
+        "id": "test",
+        "label": "Test",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          }
+        ],
+        "player_action": true,
+        "steps": [
+          {
+            "op": "choice",
+            "as": "dice",
+            "type": "number",
+            "prompt": "How do the odds stand?",
+            "options": [
+              {
+                "id": "even",
+                "label": "Even: two dice",
+                "value": 2
+              },
+              {
+                "id": "advantage",
+                "label": "Advantage: three dice",
+                "value": 3
+              },
+              {
+                "id": "disadvantage",
+                "label": "Disadvantage: one die",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "op": "roll",
+            "as": "die",
+            "count": {
+              "ref": "dice"
+            },
+            "sides": 6,
+            "mode": "sum"
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "read": "die",
+                  "reading": "highest"
+                },
+                {
+                  "calc": "sub",
+                  "of": [
+                    {
+                      "lit": 5
+                    },
+                    {
+                      "ref": "resource.focus"
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "focus",
+            "set": {
+              "lit": 0
+            }
+          }
+        ],
+        "available": {
+          "calc": "gte",
+          "of": [
+            {
+              "ref": "resource.hp"
+            },
+            {
+              "lit": 1
+            }
+          ]
+        }
+      },
+      {
+        "id": "two-dice",
+        "label": "Roll two dice",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          }
+        ],
+        "player_action": false,
+        "steps": [
+          {
+            "op": "roll",
+            "as": "die",
+            "count": {
+              "lit": 2
+            },
+            "sides": 6,
+            "mode": "sum"
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "read": "die",
+                  "reading": "highest"
+                },
+                {
+                  "lit": 5
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "focus",
+        "label": "Focus",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [],
+        "player_action": true,
+        "steps": [
+          {
+            "op": "adjust",
+            "resource": "focus",
+            "set": {
+              "lit": 1
+            }
+          }
+        ],
+        "available": {
+          "all": [
+            {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "resource.hp"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "resource.focus"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            }
+          ]
+        },
+        "cost": [
+          {
+            "resource": "actions",
+            "amount": 1
+          }
+        ]
+      },
+      {
+        "id": "evade",
+        "label": "Evade",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [],
+        "player_action": true,
+        "steps": [
+          {
+            "op": "adjust",
+            "resource": "evading",
+            "set": {
+              "lit": 1
+            }
+          }
+        ],
+        "available": {
+          "all": [
+            {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "resource.hp"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "resource.evading"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            }
+          ]
+        },
+        "cost": [
+          {
+            "resource": "actions",
+            "amount": 1
+          }
+        ]
+      },
+      {
+        "id": "hold-on",
+        "label": "Hold on",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          }
+        ],
+        "player_action": true,
+        "steps": [
+          {
+            "op": "roll",
+            "as": "die",
+            "count": {
+              "lit": 1
+            },
+            "sides": 6,
+            "mode": "sum"
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "read": "die",
+                  "reading": "highest"
+                },
+                {
+                  "lit": 5
+                }
+              ]
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "ref": "success"
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "hp",
+                "amount": {
+                  "lit": 1
+                }
+              }
+            ],
+            "else": []
+          }
+        ],
+        "available": {
+          "calc": "eq",
+          "of": [
+            {
+              "ref": "resource.hp"
+            },
+            {
+              "lit": 0
+            }
+          ]
+        },
+        "cost": [
+          {
+            "resource": "actions",
+            "amount": 1
+          }
+        ]
+      }
+    ],
+    "journeys": {
+      "version": 1,
+      "beats": [
+        {
+          "id": "new-turn",
+          "label": "A new turn",
+          "turns": 1,
+          "gives": [
+            {
+              "do": "change",
+              "resource": "actions",
+              "by": 2
+            },
+            {
+              "do": "change",
+              "resource": "evading",
+              "by": -1
+            }
+          ]
+        }
+      ],
+      "fight": {
+        "turn_label": "Face the enemy",
+        "attacks": [
+          {
+            "id": "strike",
+            "label": "Attack",
+            "needs": [
+              {
+                "is": "resource",
+                "resource": "hp",
+                "at_least": 1
+              }
+            ],
+            "cost": [
+              {
+                "resource": "actions",
+                "amount": 1
+              }
+            ],
+            "check": {
+              "uses": "test"
+            },
+            "harm": {
+              "resource": "hp",
+              "amount": 1
+            }
+          }
+        ],
+        "defences": [
+          {
+            "id": "evade",
+            "label": "Try to evade",
+            "needs": [
+              {
+                "is": "resource",
+                "resource": "evading",
+                "at_least": 1
+              }
+            ],
+            "check": {
+              "uses": "two-dice"
+            },
+            "avoids": true
+          }
+        ],
+        "foes": [
+          {
+            "id": "enemy",
+            "label": "Any enemy",
+            "others": true,
+            "health": "hp",
+            "starts": {
+              "hp": 3
+            },
+            "reads": {
+              "hp": "hp"
+            },
+            "moves": [
+              {
+                "id": "strike",
+                "label": "Strikes at you",
+                "check": {
+                  "uses": "two-dice"
+                },
+                "harm": {
+                  "resource": "hp",
+                  "amount": 1
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
   }
 }

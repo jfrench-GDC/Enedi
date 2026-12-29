@@ -208,6 +208,51 @@ pub(crate) fn foe_of<'a>(book: &'a Journeys, state: &State, actor: &str) -> Opti
     }
     book.foe(actor)
         .or_else(|| book.foe(str_at(row, "template")))
+        .or_else(|| {
+            let foes = &book.fight.as_ref()?.foes;
+            let enemy = str_at(row, "kind") == "enemy";
+            foes.iter().find(|foe| enemy && foe.others)
+        })
+}
+
+/// The whole numbers and the damage dice written on a scenario's character.
+pub(crate) fn card(row: &Value) -> Value {
+    let whole = |value: &Value| {
+        let text = value.as_str().map(str::trim);
+        value.as_i64().or_else(|| text?.parse().ok())
+    };
+    let numbers: Map<String, Value> = row
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(name, value)| Some((name.clone(), json!(whole(value)?))))
+        .collect();
+    json!({"numbers": numbers, "damage": str_at(row, "damage")})
+}
+
+/// The dice in `2d6+1`. A bare number is harm with no dice.
+pub(crate) fn damage_of(state: &State, actor: &str) -> Option<(i64, i64, i64)> {
+    let text = str_at(cast(state, actor), "damage")
+        .replace(' ', "")
+        .to_lowercase();
+    let at = text.rfind(['+', '-']).filter(|at| *at > 0);
+    let (dice, plus) = match at {
+        Some(at) => (
+            &text[..at],
+            text[at..].trim_start_matches('+').parse().ok()?,
+        ),
+        None => (text.as_str(), 0),
+    };
+    let Some((count, sides)) = dice.split_once('d') else {
+        return Some((0, 6, dice.parse::<i64>().ok()?.checked_add(plus)?));
+    };
+    let count = if count.is_empty() {
+        1
+    } else {
+        count.parse().ok()?
+    };
+    let sides = sides.parse().ok()?;
+    ((1..=100).contains(&count) && (2..=1000).contains(&sides)).then_some((count, sides, plus))
 }
 
 pub(crate) fn is_down(state: &State, actor: &str) -> bool {
@@ -706,7 +751,14 @@ pub(crate) fn open(book: &Journeys, doc: &Value, at: &mut Opening) {
                 }
             }
         } else if let Some(foe) = foe_of(book, at.state, &actor) {
-            for (resource, amount) in &foe.starts {
+            let numbers = &cast(at.state, &actor)["numbers"];
+            let mut starts = foe.starts.clone();
+            for (resource, field) in &foe.reads {
+                if let Some(own) = numbers.get(field).and_then(Value::as_i64) {
+                    starts.insert(resource.clone(), own);
+                }
+            }
+            for (resource, amount) in &starts {
                 at.values.insert(
                     crate::offers::py_key(&[json!(actor), json!(resource)]),
                     json!(amount),

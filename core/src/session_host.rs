@@ -765,6 +765,15 @@ fn apply_attached(
         Err(err) => return refusal(state, "REFUSED", err, None),
     };
     let mut seen = command.clone();
+    if let Some(answer) = pressed_answer(campaign, &command) {
+        if role_for(state, connection_id, &Value::Null) != "gm" {
+            let seat = answer["actor"].as_str().unwrap_or("");
+            if let Err(body) = may_answer(state, campaign, seat) {
+                return body;
+            }
+        }
+        seen = answer;
+    }
     if matches!(seen["type"].as_str(), Some("play" | "answer")) {
         let actor = seen["actor"].as_str().unwrap_or("").to_string();
         let target = seen["target"].as_str().unwrap_or("").to_string();
@@ -1912,6 +1921,29 @@ fn learner(campaign: &Value, session: &Value, command: &Value) -> Option<String>
         .map(str::to_string)
 }
 
+/// Whose answer a paused rule waits for. A question put to several seats at
+/// once names nobody here, and the pause lists them.
+fn asked_seat(session: &Value) -> Value {
+    let pause = &session["pause"];
+    if pause["participants"]
+        .as_array()
+        .is_some_and(|seats| seats.len() > 1)
+    {
+        return json!("");
+    }
+    // The step can name its player, or only say that a player answers. The
+    // question is then for whoever is acting, innermost rule first.
+    let seats = session["seats"].as_array();
+    let frames = session["frames"].as_array().into_iter().flatten().rev();
+    let named = [&session["actor"], &pause["recipient"]]
+        .into_iter()
+        .chain(frames.map(|frame| &frame["actor"]))
+        .filter_map(Value::as_str)
+        .filter(|name| !matches!(*name, "" | "gm" | "player"))
+        .find(|name| seats.is_none_or(|seats| seats.iter().any(|seat| seat == name)));
+    json!(named.unwrap_or(""))
+}
+
 fn pending_from_session(session: &Value, applied: &Value) -> Option<Value> {
     let status = applied.get("status").and_then(Value::as_str).unwrap_or("");
     if !matches!(
@@ -1924,9 +1956,15 @@ fn pending_from_session(session: &Value, applied: &Value) -> Option<Value> {
     if let Some(session) = session.as_object_mut() {
         session.remove("command_log");
     }
+    let pause = &session["pause"];
+    let asked = pause["decision_id"]
+        .as_str()
+        .map_or("pending".into(), |id| {
+            format!("{id}.{}", pause["prompt_epoch"].as_i64().unwrap_or(0))
+        });
     Some(json!({
-        "decision": applied.get("decision").cloned().unwrap_or(json!("pending")),
-        "actor": session.get("actor").cloned().unwrap_or(json!("")),
+        "decision": applied.get("decision").cloned().unwrap_or(json!(asked)),
+        "actor": asked_seat(&session),
         "session": session,
         "status": status,
     }))
@@ -2305,33 +2343,64 @@ fn bind_command(
             bound["inputs"]["actor"] = json!(seat);
         }
         if matches!(kind.as_str(), "answer" | "cancel") {
-            if let Some(pause) = pending_pause(campaign) {
-                let participant = pause
-                    .get("participant")
-                    .and_then(Value::as_str)
-                    .unwrap_or("player");
-                if participant == "gm" {
-                    return Err(refusal(
-                        state,
-                        "GM_PAUSE",
-                        "a player cannot answer or cancel a GM pause".into(),
-                        None,
-                    ));
-                }
-                let actor = pending_actor(campaign).unwrap_or("");
-                if !actor.is_empty() && actor != seat {
-                    return Err(refusal(
-                        state,
-                        "ACTOR_MISMATCH",
-                        "this connection may only act as the seat it claimed".into(),
-                        Some("actor"),
-                    ));
-                }
-            }
+            may_answer(state, campaign, &seat)?;
             bound["actor"] = json!(seat);
         }
     }
     Ok(bound)
+}
+
+/// A player answers only a question that was put to them.
+fn may_answer(state: &HostState, campaign: &Value, seat: &str) -> Result<(), Value> {
+    let Some(pause) = pending_pause(campaign) else {
+        return Ok(());
+    };
+    if pause["participant"] == "gm" {
+        return Err(refusal(
+            state,
+            "GM_PAUSE",
+            "a player cannot answer or cancel a GM pause".into(),
+            None,
+        ));
+    }
+    let actor = pending_actor(campaign).unwrap_or("");
+    if !actor.is_empty() && actor != seat {
+        return Err(refusal(
+            state,
+            "ACTOR_MISMATCH",
+            "this connection may only act as the seat it claimed".into(),
+            Some("actor"),
+        ));
+    }
+    Ok(())
+}
+
+/// The answers to an open question are offered beside the actions, so a press
+/// on one arrives as a play. This is the answer it stands for, if it is one.
+fn pressed_answer(campaign: &Value, command: &Value) -> Option<Value> {
+    let pressed = command["procedure"]
+        .as_str()
+        .filter(|_| command["type"] == "play")?;
+    let pause = pending_pause(campaign).filter(|pause| pause.is_object())?;
+    let mut answer = json!({"type": "answer", "actor": command["actor"]});
+    for field in ["schema", "id", "facts"] {
+        if let Some(value) = command.get(field) {
+            answer[field] = value.clone();
+        }
+    }
+    if pressed == "cancel" {
+        answer["type"] = json!("cancel");
+    } else if pause["kind"] == "waiting_reaction" {
+        answer["choice"] = json!({"reaction": pressed});
+    } else {
+        let (decision, index) = pressed.strip_prefix("answer-")?.rsplit_once('-')?;
+        if pending_record(campaign)?["decision"] != decision {
+            return None;
+        }
+        let option = pause["options"].get(index.parse::<usize>().ok()?)?;
+        answer["choice"] = json!({"option": option["id"], "actor": command["actor"]});
+    }
+    Some(answer)
 }
 
 fn pending_pause(campaign: &Value) -> Option<&Value> {

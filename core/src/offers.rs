@@ -511,7 +511,7 @@ fn asks_about_health(view: &Value, row: &Value) -> bool {
         let named = node["ref"]
             .as_str()
             .and_then(|name| name.strip_prefix("resource."))
-            .is_some_and(|id| view["resources"][id]["sheet"]["hp"] == true);
+            .is_some_and(|id| crate::sheet::is_health(&view["resources"][id]));
         named
             || match node {
                 Value::Array(rows) => rows.iter().any(|row| reads(view, row)),

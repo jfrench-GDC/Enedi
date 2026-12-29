@@ -51,6 +51,7 @@ pub mod native_desk;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod native_host;
 pub mod offers;
+pub mod own_creation;
 pub mod pack;
 pub mod pack_harvest;
 #[cfg(not(target_arch = "wasm32"))]

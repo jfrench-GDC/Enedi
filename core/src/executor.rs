@@ -2214,7 +2214,10 @@ impl Runner {
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "roll".into());
         let count = int_or_zero(&self.eval(step.get("count").unwrap_or(&json!({"lit": 1})))?);
-        let sides = as_i64(step.get("sides")).filter(|n| *n != 0).unwrap_or(10);
+        let sides = match step.get("sides") {
+            Some(node @ Value::Object(_)) => int_or_zero(&self.eval(node)?),
+            other => as_i64(other).filter(|n| *n != 0).unwrap_or(10),
+        };
         if self.external_roller {
             if let Some(id) = step.get("instrument") {
                 let name = id.as_str().ok_or("Invalid roll instrument")?;
@@ -2925,10 +2928,16 @@ impl Runner {
             return Ok("next");
         }
         let proc = step.get("procedure").map(json_str).unwrap_or_default();
-        let actor = self.top().map["actor"]
-            .as_str()
-            .unwrap_or("table")
-            .to_string();
+        // A foe's move is rolled with the foe's own numbers.
+        let other = step.get("by").and_then(Value::as_str);
+        let actor = match other.and_then(|name| self.top().map["locals"][name].as_str()) {
+            Some(other) => other.to_string(),
+            None => self.top().map["actor"]
+                .as_str()
+                .unwrap_or("table")
+                .to_string(),
+        };
+        self.ensure_actor(&actor);
         let parent = Some(self.stack.len() - 1);
         let child = self.open(&proc, &Value::Object(inputs), &actor, parent)?;
         if child.map.get("status").and_then(Value::as_str) == Some("refused") {

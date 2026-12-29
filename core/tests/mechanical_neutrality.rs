@@ -93,6 +93,7 @@ const ALLOWED: &[(&str, Why, &str, &str)] = &[
     ("studio/src/rules_world.rs", Replace, "an editor or desk rule for one family, until that family's games are rebuilt as steps", "Vision"),
     ("studio/src/scenario_author.rs", Replace, "an editor or desk rule for one family, until that family's games are rebuilt as steps", "Finesse Insight"),
     ("studio/src/table_designer.rs", Sample, "the sample seat the layout preview draws", "Brawn Finesse Vision dicebound quorum"),
+    ("studio/src/tests/creation_editor.rs", Sample, "tests only", "ember-lite tiny"),
     ("studio/src/welcome.rs", Sample, "opens a shipped scenario as the example", "dicebound"),
 ];
 

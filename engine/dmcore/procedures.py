@@ -205,6 +205,7 @@ def _unknown(row: dict, path: str, allowed: set, diags: list) -> None:
 
 _SHEET_NAMED = frozenset({
     "field", "track", "skill", "action", "investigative", "modifier", "stat", "attribute",
+    "entry",
 })
 _SHEET_FLAGS = frozenset({
     "fate_points", "stress", "retrieve_bonus", "hp", "max_hp", "surges", "hit_dice",

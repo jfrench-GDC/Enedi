@@ -18,6 +18,7 @@ use crate::gm_desk;
 use crate::media;
 use crate::native_host::{HttpMessage, Launch, NativeHost, STILL_ANSWERING};
 use crate::offers::offers;
+use crate::own_creation;
 use crate::protocol::ProtocolHello;
 use crate::rules_file;
 use crate::scenario_edit;
@@ -216,6 +217,18 @@ fn api(host: &NativeHost, http: &HttpMessage) -> DeskReply {
                     }
                     scenario_act(host, session, http, &command)
                 }
+            })
+        }
+        ("POST", "/api/character/check") if !host.has_catalog() => {
+            with_session(host, http, |session| check_character(host, session, http))
+        }
+        ("POST", "/api/character/choose") if !host.has_catalog() => {
+            with_session(host, http, |session| {
+                let body = parse_body(http);
+                let command = json!({"type": "choose_character", "mode": body["mode"],
+                    "premade": body["id"], "sheet": body["sheet"],
+                    "command_id": body["command_id"]});
+                scenario_act(host, session, http, &command)
             })
         }
         // Dictation needs no seat, so it opens no connection of its own.
@@ -1241,6 +1254,27 @@ fn scenario_act(
     )
 }
 
+/// Work out the character a player is making. The table does not change.
+fn check_character(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> DeskReply {
+    let snapshot = host.table();
+    let campaign = campaign_of(&snapshot, &host.campaign_id);
+    let checked = own_creation::check(campaign, &parse_body(http));
+    match (checked, desk_state(host, session, http)) {
+        (Ok(draft), Ok(mut state)) => {
+            if state["character_choice"].is_object() {
+                state["character_choice"]["draft"] = draft;
+            }
+            json_reply(200, state, session.cookies.clone())
+        }
+        (Err(message), state) => json_reply(
+            400,
+            json!({"error": message, "state": state.unwrap_or(json!({}))}),
+            session.cookies.clone(),
+        ),
+        (_, Err(message)) => json_reply(400, json!({"error": message}), session.cookies.clone()),
+    }
+}
+
 fn run_turn(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> DeskReply {
     let body = parse_body(http);
     let text = body
@@ -1388,6 +1422,12 @@ fn desk_state(
     if campaign.get("scenario").is_some_and(Value::is_object) {
         show_scenario(&mut state, campaign, &view, session);
     }
+    let choice = own_creation::choice(campaign, &session.seat);
+    if session.role != "gm" && choice.is_object() {
+        state["pc"] = own_creation::written(campaign, &session.seat);
+        state["pc"]["id"] = json!(session.seat);
+        state["character_choice"] = choice;
+    }
     show_gm_screen(&mut state, campaign);
     if let Some(prompt) = projected
         .get("prompt")
@@ -1492,7 +1532,13 @@ fn authored_panel(campaign: &Value, projected: &Value, seat: &str, role: &str) -
         .or_else(|| campaign.get("pending"))
         .unwrap_or(&Value::Null);
     let kind = if role == "gm" { "gm" } else { "pc" };
-    seat_view::view(campaign, seat, kind, pending)
+    // The offers read the open question itself, not the session it stopped.
+    let mut open = pending.clone();
+    if open["session"]["pause"].is_object() {
+        open["pause"] = open["session"]["pause"].take();
+        open["session"] = Value::Null;
+    }
+    seat_view::view(campaign, seat, kind, &open)
         .and_then(|view| offers(&view.to_string()))
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())

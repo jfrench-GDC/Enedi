@@ -58,7 +58,8 @@ fn whole(value: &Value) -> Option<i64> {
     read.map(|n| n.clamp(-MOST, MOST))
 }
 
-fn at<'a>(sheet: &'a Value, path: &str) -> &'a Value {
+/// What a sheet holds at a path such as `abilities.STR`.
+pub(crate) fn at<'a>(sheet: &'a Value, path: &str) -> &'a Value {
     // A rating may have a dot in its own name, so the whole rest is tried first.
     match path.split_once('.') {
         Some((head, rest)) if sheet.get(path).is_none() => at(&sheet[head], rest),
@@ -540,6 +541,37 @@ pub fn form(plan: &Value, sheet: &Value) -> Value {
         .collect();
     json!({"title": plan["title"], "summary": plan["summary"], "sections": sections,
            "buildable": true})
+}
+
+/// Each number a finished character has, by its path on the sheet, for a rule
+/// that reads one.
+pub fn numbers(plan: &Value) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for section in rows(plan, "sections") {
+        for item in rows(section, "items") {
+            let (path, label) = match word(section, "kind") {
+                "ratings" => {
+                    let name = word(item, "name");
+                    (format!("{}.{name}", word(section, "key")), name)
+                }
+                "derived" if item["value"].get("die").is_none() => {
+                    (word(item, "key").to_string(), word(item, "label"))
+                }
+                _ => continue,
+            };
+            out.push((
+                path.clone(),
+                if label.is_empty() { path } else { label.into() },
+            ));
+        }
+        for field in rows(section, "fields")
+            .iter()
+            .filter(|row| word(row, "type") == "number")
+        {
+            out.push((word(field, "key").into(), word(field, "label").into()));
+        }
+    }
+    out
 }
 
 /// What an author has to repair before anyone can make a character.

@@ -250,6 +250,16 @@ fn harm_steps(harm: &Harm, to: &str, names: &mut Names) -> Vec<Value> {
     let mut steps = Vec::new();
     let mut land = json!({"op": "journey", "do": "harm", "resource": harm.resource,
                           "amount": harm.amount, "to": to});
+    if harm.own {
+        let name = names.next();
+        let by = if to == "target" { "self" } else { "foe" };
+        steps.push(json!({"op": "journey", "do": "dice", "by": by}));
+        let mut own = roll(&name, 0, 6);
+        own["count"] = json!({"ref": "own-dice"});
+        own["sides"] = json!({"ref": "own-sides"});
+        steps.push(own);
+        land["own"] = json!(name);
+    }
     if let Some(dice) = &harm.dice {
         let name = names.next();
         steps.push(roll(&name, dice.count, dice.sides));
@@ -411,6 +421,48 @@ pub(super) fn aims_at_target(deed: &Deed) -> bool {
             .is_some_and(|check| check.opposed.is_some())
 }
 
+fn foe_check_id(foe: &str, row: &Move) -> String {
+    format!("foe-check-{foe}-{}", row.id)
+}
+
+/// The roll a foe makes, played with the foe's own numbers. What opposes it is
+/// read from the character it strikes and handed in.
+fn foe_check(foe: &str, row: &Move) -> Option<Value> {
+    let check = row.check.as_ref().filter(|check| check.uses.is_none())?;
+    let mut steps = check_steps(&Check {
+        opposed: None,
+        ..check.clone()
+    });
+    steps[1]["against"] = json!({"ref": "input.against"});
+    Some(json!({
+        "id": foe_check_id(foe, row), "label": row.label, "actor": "self",
+        "player_action": false, "automation_level": "automated",
+        "inputs": [{"name": "against", "type": "number"}],
+        "outputs": [{"name": "success", "type": "boolean"}],
+        "steps": steps,
+    }))
+}
+
+fn foe_rolls(foe: &str, row: &Move, check: &Check, then: Vec<Value>) -> Vec<Value> {
+    let mut call = json!({"op": "call", "as": "check", "by": "foe"});
+    match &check.uses {
+        Some(uses) => call["procedure"] = json!(uses),
+        None => {
+            call["procedure"] = json!(foe_check_id(foe, row));
+            call["inputs"] = json!({"against": match &check.opposed {
+                Some(id) => json!({"calc": "add", "of": [{"lit": check.against},
+                                                         {"ref": format!("resource.{id}")}]}),
+                None => json!({"lit": check.against}),
+            }});
+        }
+    }
+    vec![
+        json!({"op": "set", "name": "success", "type": "boolean", "value": {"lit": false}}),
+        call,
+        json!({"op": "branch", "when": {"ref": "success"}, "then": then, "else": []}),
+    ]
+}
+
 fn foe_move(book: &Journeys, foe: &str, row: &Move, names: &mut Names) -> Value {
     let fight = book.fight.as_ref().expect("a move belongs to a fight");
     let answers: Vec<_> = fight
@@ -439,6 +491,9 @@ fn foe_move(book: &Journeys, foe: &str, row: &Move, names: &mut Names) -> Value 
     }
     lands.extend(effects(book, &row.gives, names));
     steps.push(json!({"op": "branch", "when": {"ref": "avoided"}, "then": [], "else": lands}));
+    if let Some(check) = &row.check {
+        steps = foe_rolls(foe, row, check, steps);
+    }
     json!({"op": "branch", "when": same("move", &format!("{foe}/{}", row.id)),
            "then": steps, "else": []})
 }
@@ -472,6 +527,7 @@ fn fight(book: &Journeys, out: &mut Vec<Value>) {
         for foe in &fight.foes {
             for one in &foe.moves {
                 steps.push(foe_move(book, &foe.id, one, &mut names));
+                out.extend(foe_check(&foe.id, one));
             }
         }
         let label = if fight.turn_label.trim().is_empty() {

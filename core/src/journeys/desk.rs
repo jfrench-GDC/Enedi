@@ -16,6 +16,11 @@ pub struct Person {
     /// The authored foe this stands for, if it is one.
     pub template: String,
     pub location: String,
+    /// What the scenario writes on this character: its numbers and its damage.
+    #[serde(default)]
+    pub numbers: BTreeMap<String, i64>,
+    #[serde(default)]
+    pub damage: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -107,7 +112,8 @@ impl Desk {
                 .iter()
                 .map(|person| {
                     let row = json!({"kind": person.kind, "name": person.name, "alive": true,
-                        "hidden": false, "template": person.template, "location": self.place(person)});
+                        "hidden": false, "template": person.template, "location": self.place(person),
+                        "numbers": person.numbers, "damage": person.damage});
                     (person.id.clone(), row)
                 })
                 .collect(),

@@ -117,6 +117,9 @@ def _journey(engine, doc):
                          else row.data.get("location") or ""),
             "template": str(row.data.get("template") or ""),
             "hidden": bool(row.data.get("hidden")),
+            "numbers": {key: value for key, value in row.data.items()
+                        if isinstance(value, int) and not isinstance(value, bool)},
+            "damage": str(row.data.get("damage") or ""),
         }
         for row in engine.campaign.entities.values() if row.kind in ("pc", "npc", "enemy")
     }
@@ -215,6 +218,8 @@ def _resolve_sheet(entity, binding):
 
     if kind in ("field", "track"):
         return _sheet_number(entity, kind, str(name))
+    if kind == "entry":
+        return _sheet_entry(getattr(entity, "data", None) or {}, str(name))
     if kind == "modifier":
         return blank_play.acting_modifier(entity, str(name))
     if kind == "skill":
@@ -237,6 +242,15 @@ def _resolve_sheet(entity, binding):
         value = (getattr(entity, "data", None) or {}).get(kind)
         return value if isinstance(value, int) and not isinstance(value, bool) else None
     return None
+
+
+def _sheet_entry(data, path):
+    """The number at a path such as ``abilities.STR``, or None."""
+    head, dot, rest = path.partition(".")
+    if path not in data and dot and isinstance(data.get(head), dict):
+        return _sheet_entry(data[head], rest)
+    value = data.get(path)
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
 def _sheet_number(entity, kind, name):

@@ -361,7 +361,7 @@ impl Report<'_> {
         self.personal(path, &harm.resource);
         if let Some(dice) = &harm.dice {
             self.dice(path, dice);
-        } else if harm.amount < 1 {
+        } else if harm.amount < 1 && !harm.own {
             self.say(path, "This does no harm.", "Set an amount or dice.");
         }
     }
@@ -861,14 +861,14 @@ pub fn diagnose(doc: &Value) -> Vec<Problem> {
             let at = format!("fight.foes.{index}");
             report.known(&format!("{at}.health"), "resources", &foe.health);
             report.personal(&format!("{at}.health"), &foe.health);
-            if !foe.starts.contains_key(&foe.health) {
+            if !foe.starts.contains_key(&foe.health) && !foe.reads.contains_key(&foe.health) {
                 report.say(
                     &format!("{at}.starts"),
                     "This foe starts with no health of its own.",
                     "Set how much it starts with.",
                 );
             }
-            for id in foe.starts.keys() {
+            for id in foe.starts.keys().chain(foe.reads.keys()) {
                 report.known(&format!("{at}.starts"), "resources", id);
                 report.personal(&format!("{at}.starts"), id);
             }
@@ -910,6 +910,16 @@ pub fn diagnose(doc: &Value) -> Vec<Problem> {
                 }
                 if one.harm.is_none() && one.gives.is_empty() {
                     report.say(&at, "This move does nothing.", "Add what it does.");
+                }
+                if let Some(check) = &one.check {
+                    report.check(&at, check, true);
+                    if check.uses.is_some() && (check.opposed.is_some() || !check.plus.is_empty()) {
+                        report.say(
+                            &format!("{at}.check"),
+                            "A check from the Engine page brings its own numbers, so these are not read.",
+                            "Remove the numbers here, or roll dice here instead.",
+                        );
+                    }
                 }
                 if let Some(harm) = &one.harm {
                     report.harm(&at, harm);
@@ -970,6 +980,13 @@ pub fn diagnose(doc: &Value) -> Vec<Problem> {
     }
     if let Some(fight) = &book.fight {
         report.unique("fight.foes", fight.foes.iter().map(|r| r.id.clone()));
+        if fight.foes.iter().filter(|foe| foe.others).count() > 1 {
+            report.say(
+                "fight.foes",
+                "Two foes stand for every other enemy, so only the first is used.",
+                "Turn it off on one of them.",
+            );
+        }
         report.unique(
             "fight.defences",
             fight.defences.iter().map(|r| r.deed.id.clone()),

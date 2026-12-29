@@ -171,3 +171,31 @@ fn creation_editor_pictures() {
         }
     }
 }
+
+/// A balance can open at a number the form works out, and says so when the
+/// form stops giving it.
+#[test]
+fn a_balance_reads_a_number_the_form_gives() {
+    let mut rt = blank_book();
+    write_form(&mut rt);
+    rt.state.show_engine_values();
+    rt.state.inspector.set_open(false);
+    rt.invalidate();
+    settle(&mut rt);
+    press_key(&mut rt, "values-tab-tracks");
+    press_key(&mut rt, "value-create-resource");
+    let doc = rt.state.mechanic("procedures").unwrap();
+    let id = doc["resources"][0]["id"].as_str().unwrap().to_string();
+    let book = rt.state.book.clone().unwrap();
+    let at = format!("definition-{book}-resources-{id}");
+    press_key(&mut rt, &format!("{at}-bind-entry-nerve-Calm"));
+    let doc = rt.state.mechanic("procedures").unwrap();
+    assert_eq!(doc["resources"][0]["sheet"], json!({"entry": "nerve.Calm"}));
+    assert!(rt.find(&format!("{at}-sheet-missing")).is_none());
+
+    let held = rt.state.books.iter_mut().find(|row| row.id == book);
+    held.unwrap().creation["sections"][1]["items"] = json!([]);
+    rt.invalidate();
+    settle(&mut rt);
+    assert!(rt.find(&format!("{at}-sheet-missing")).is_some());
+}

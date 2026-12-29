@@ -149,7 +149,17 @@ fn people(campaign: &Value) -> Vec<Value> {
                 .and_then(|row| row["name"].as_str())
                 .unwrap_or(id);
             let place = stood(campaign, id);
-            let row = person(id, name, "pc", &place, false);
+            let mut row = person(id, name, "pc", &place, false);
+            let sheet = rows(party, "party").find(|row| row["id"] == id.as_str());
+            for (key, value) in sheet
+                .map(crate::journeys::card)
+                .as_ref()
+                .and_then(Value::as_object)
+                .into_iter()
+                .flatten()
+            {
+                row[key] = value.clone();
+            }
             if !places.contains(&place) {
                 places.push(place);
             }
@@ -271,7 +281,7 @@ pub fn view(campaign: &Value, seat: &str, kind: &str, pending: &Value) -> Result
         view["journey"] = kept["journey"].clone();
     }
     // The one number that decides whether a character is still up.
-    let health = rows(&document, "resources").find(|row| row["sheet"]["hp"] == true);
+    let health = rows(&document, "resources").find(|row| crate::sheet::is_health(row));
     if let Some(id) = health.and_then(|row| row["id"].as_str()) {
         if present && view["unread"][seat][id].is_null() {
             let up = crate::offers::amount(&view, id, seat) > 0;

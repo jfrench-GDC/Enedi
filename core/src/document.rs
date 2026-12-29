@@ -2057,6 +2057,7 @@ fn host_document(ruleset: &Ruleset) -> Result<Value, Vec<Fault>> {
                             | "modifier"
                             | "stat"
                             | "attribute"
+                            | "entry"
                     )
                 {
                     row["sheet"] = json!({ (binding.source.clone()):binding.field });

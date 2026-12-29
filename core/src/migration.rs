@@ -162,7 +162,7 @@ pub(crate) fn sheet_binding(sheet: &Value, path: &str) -> Result<SheetBinding, S
     let (kind, value) = map.iter().next().unwrap();
     match kind.as_str() {
         "field" | "track" | "skill" | "action" | "investigative" | "modifier" | "stat"
-        | "attribute" => {
+        | "attribute" | "entry" => {
             let name = value
                 .as_str()
                 .map(str::trim)

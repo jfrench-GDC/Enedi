@@ -398,6 +398,13 @@ impl Runner {
                     .as_i64()
                     .unwrap_or(0)
                     .saturating_add(self.rolled(step)?.unwrap_or(0));
+                if let Some(name) = step["own"].as_str() {
+                    let capture = self.capture(name.to_string())?;
+                    let faces = capture.pointer("/readings/sum").and_then(i64_of);
+                    amount = amount
+                        .saturating_add(faces.unwrap_or(0))
+                        .saturating_add(int_or_zero(&self.local("own-plus")));
+                }
                 let resource = text("resource");
                 let aimed = text("to") == "target";
                 let who = if aimed { self.facing() } else { actor.clone() };
@@ -419,6 +426,18 @@ impl Runner {
                 self.keep("harm", json!(amount), "number");
                 self.apply_effects(&book, &follows, &actor, None, 0)?;
                 self.fall(&book, &who, &resource, &actor)?;
+            }
+            "dice" => {
+                let who = if text("by") == "foe" {
+                    self.facing()
+                } else {
+                    actor.clone()
+                };
+                let (count, sides, plus) =
+                    state::damage_of(&self.journey, &who).unwrap_or((0, 6, 0));
+                self.keep("own-dice", json!(count), "number");
+                self.keep("own-sides", json!(sides), "number");
+                self.keep("own-plus", json!(plus), "number");
             }
             "foe" => self.foe_acts(&book, &actor)?,
             "defend" => return self.defend(&book, step, &actor),

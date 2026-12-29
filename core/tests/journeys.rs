@@ -919,6 +919,7 @@ fn a_tried_table_plays_by_the_same_rules() {
         kind: kind.into(),
         template: template.into(),
         location: String::new(),
+        ..Default::default()
     };
     let people = vec![person("ada", "pc", ""), person("bo", "pc", "")];
     let mut trial = Trial::new(&dealing(), people, "seven").unwrap();

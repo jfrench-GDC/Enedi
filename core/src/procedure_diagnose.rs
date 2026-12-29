@@ -152,6 +152,7 @@ const SHEET_NAMED: &[&str] = &[
     "modifier",
     "stat",
     "attribute",
+    "entry",
 ];
 const SHEET_FLAGS: &[&str] = &[
     "fate_points",

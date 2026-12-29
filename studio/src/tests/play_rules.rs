@@ -502,3 +502,47 @@ fn a_blank_book_authors_a_deckbuilder_that_two_seats_try() {
         assert_eq!(pile("supply")["initial"].as_array().unwrap().len(), 3);
     }
 }
+
+/// One foe entry for every enemy a scenario brings: it opens at the numbers on
+/// their card, rolls to land its blow and hits with the dice written there.
+#[test]
+fn one_foe_entry_stands_for_every_enemy_of_a_scenario() {
+    let mut a = Author::blank("Alley", &["Ada", "Bo"]);
+    a.tab("tracks");
+    let grit = a.value("resource", "Grit", 10, 6, false);
+    let aim = a.value("resource", "Aim", 10, 0, false);
+    a.tab("play");
+    a.topic("fight");
+    a.name("play-journeys-fight-attacks", "Swing");
+    let swing = "play-journeys-fight-attacks-0";
+    a.click(&format!("{swing}-harm-resource-{grit}"));
+    a.number(&format!("{swing}-harm-amount"), 0);
+    a.click(&format!("{swing}-harm-own"));
+    a.name("play-journeys-fight-foes", "Anyone in the way");
+    let foe = "play-journeys-fight-foes-0";
+    a.click(&format!("{foe}-others"));
+    a.click(&format!("{foe}-health-{grit}"));
+    a.click(&format!("{foe}-reads-{grit}-hp"));
+    a.click(&format!("{foe}-reads-{aim}-to_hit"));
+    a.click(&format!("{foe}-moves-add"));
+    let blow = format!("{foe}-moves-0");
+    a.words(&format!("{blow}-label"), "Blow");
+    a.click(&format!("{blow}-check"));
+    a.click(&format!("{blow}-check-plus-{aim}"));
+    a.number(&format!("{blow}-check-against"), 8);
+    a.click(&format!("{blow}-harm"));
+    a.click(&format!("{blow}-harm-resource-{grit}"));
+    a.click(&format!("{blow}-harm-own"));
+
+    let doc = a.doc();
+    let fight = &doc["journeys"]["fight"];
+    assert_eq!(fight["attacks"][0]["harm"]["own"], true, "{fight}");
+    let held = &fight["foes"][0];
+    assert_eq!(held["others"], true, "{held}");
+    assert_eq!(held["reads"], json!({&grit: "hp", &aim: "to_hit"}));
+    assert_eq!(held["moves"][0]["check"]["plus"], json!([aim]));
+    assert_eq!(held["moves"][0]["check"]["against"], 8);
+    assert_eq!(held["moves"][0]["harm"]["own"], true);
+    assert_eq!(a.problems(), 0, "{doc}");
+    reopen(&mut a);
+}
