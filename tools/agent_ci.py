@@ -15,21 +15,23 @@ Default (no flags, or ``--all``), in order:
    the system SQLite that CPython already loads. A repaired wheel that vendors
    a second SQLite lets another connection write while the store holds the
    campaign lock.
-2. ``python -m pytest -q -p no:cacheprovider`` with working directory
-   ``engine/`` (Studio). That collection includes
-   ``engine/tests/test_field_consumers.py``.
-3. The Rules core pytest file list (``--rules``), from the repository root
-   with ``PYTHONPATH=engine``. It keeps ``core/tests`` on the Windows job.
-   ``--engine`` does not replace that list with a shorter one.
-4. ``cargo fmt --check``, ``cargo test --locked``, and
+2. ``cargo test --locked`` for ``web/``, the browser desks.
+3. ``python -m pytest`` with working directory ``engine/`` (Studio), one worker
+   for each processor. That collection includes
+   ``engine/tests/test_field_consumers.py``. It leaves out ``BUILDS_STUDIO``.
+4. ``core/tests`` with pytest, from the repository root with
+   ``PYTHONPATH=engine``. ``--rules`` runs these and the engine files in
+   ``RULES_PYTEST``, for the Windows job. Step 3 has already run those here.
+5. ``cargo fmt --check``, ``cargo test --locked``, and
    ``cargo clippy --locked --all-targets --features python -- -D warnings``.
-5. ``cargo test`` for ``studio/Cargo.toml`` with working directory ``studio/``
+6. ``cargo test`` for ``studio/Cargo.toml`` with working directory ``studio/``
    and ``RUNE_PERF_WARN=0``. Studio uses the gate interpreter through ``DM_PYTHON``.
-6. From ``engine/``: ``python tools/record_procedure_tapes.py --check``, then
+   Then the ``BUILDS_STUDIO`` files, which compile Studio themselves.
+7. From ``engine/``: ``python tools/record_procedure_tapes.py --check``, then
    the same command with ``--executor rust``.
 
 ``--core``, ``--engine``, ``--studio``, and ``--tapes`` are the slices CI
-jobs call. ``--tapes`` without ``--executor`` replays Python and then Rust.
+jobs call. Each installs the wheel it needs. ``--tapes`` without ``--executor`` replays Python and then Rust.
 ``--executor rust`` is the Rust replay alone.
 
 Packaging, signing, the wasm32 browser check, dependency install, and the
@@ -50,13 +52,15 @@ import shlex
 import subprocess
 import sys
 from dataclasses import dataclass, field
+from importlib.util import find_spec
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 WHEELS = ROOT / "wheels"
 
 # The Rules core workflow list. Do not shorten it. The Studio suite is a
-# separate command with working directory engine/.
+# separate command with working directory engine/. test_m2_pile_game.py is
+# --studio-book, because it compiles Studio.
 RULES_PYTEST = (
     "core/tests",
     "engine/tests/test_core_bridge.py",
@@ -69,8 +73,19 @@ RULES_PYTEST = (
     "engine/tests/test_authoring_roundtrip.py",
     "engine/tests/test_m2_neutrality.py",
     *(p.relative_to(ROOT).as_posix() for p in sorted((ROOT / "engine/tests").glob("test_m2_*.py"))
-      if p.name != "test_m2_neutrality.py"),
+      if p.name not in ("test_m2_neutrality.py", "test_m2_pile_game.py")),
 )
+
+# These run ``cargo test`` in studio/, so they belong where Studio is compiled.
+# test_m5_requirements.py repeats tests that --core and --studio run. The
+# acceptance register runs that file as evidence, so only the full gate has it here.
+STUDIO_BOOK = "tests/test_m2_pile_game.py"
+STUDIO_REPEATS = "tests/test_m5_requirements.py"
+BUILDS_STUDIO = (STUDIO_BOOK, STUDIO_REPEATS)
+
+# One worker for each processor. An idle worker takes tests from a busy one.
+# Without pytest-xdist the same tests run one after another.
+SIDE_BY_SIDE = ("-n", "auto", "--dist", "worksteal") if find_spec("xdist") else ()
 
 _PYTEST_SUMMARY = re.compile(
     r"\d+\s+(?:passed|failed|skipped|error|errors|xfailed|xpassed|warning|warnings)\b",
@@ -173,22 +188,40 @@ def host_step() -> Step:
     )
 
 
-def engine_pytest_step() -> Step:
+def _engine_pytest(*args: str) -> Step:
     updates = {"PYTHONDONTWRITEBYTECODE": "1"}
     return Step(
         kind="pytest",
-        argv=_python("-m", "pytest", "-q", "-p", "no:cacheprovider"),
+        argv=_python("-m", "pytest", "-q", "-p", "no:cacheprovider", *args),
         cwd=ROOT / "engine",
         env=_env(updates),
         display_env=tuple(updates.items()),
     )
 
 
-def rules_pytest_step() -> Step:
+def engine_pytest_step() -> Step:
+    ignored = [f"--ignore={path}" for path in BUILDS_STUDIO]
+    return _engine_pytest("--durations=15", *SIDE_BY_SIDE, *ignored)
+
+
+def studio_pytest_step(full: bool) -> Step:
+    return _engine_pytest(*(BUILDS_STUDIO if full else (STUDIO_BOOK,)))
+
+
+def web_step() -> Step:
+    return Step(
+        kind="cargo",
+        argv=["cargo", "test", "--locked", "--manifest-path", "web/Cargo.toml"],
+        cwd=ROOT,
+        env=_env({}),
+    )
+
+
+def rules_pytest_step(files: tuple[str, ...]) -> Step:
     updates = {"PYTHONPATH": "engine"}
     return Step(
         kind="pytest",
-        argv=_python("-m", "pytest", "-q", *RULES_PYTEST),
+        argv=_python("-m", "pytest", "-q", *SIDE_BY_SIDE, *files),
         cwd=ROOT,
         env=_env(updates),
         display_env=tuple(updates.items()),
@@ -256,22 +289,28 @@ def tape_step(executor: str | None) -> Step:
 
 
 def build_plan(args: argparse.Namespace) -> list[Step]:
-    named = args.core or args.engine or args.studio or args.tapes or args.rules
+    named = (
+        args.core or args.engine or args.studio or args.tapes or args.rules or args.studio_book
+    )
     full = args.all or (not named and args.executor is None)
     steps: list[Step] = []
-    if full or args.engine or args.rules:
+    if full or args.engine or args.rules or args.studio or args.studio_book:
         steps.append(maturin_step())
         steps.append(install_step())
     if full or args.engine or args.studio:
         steps.append(host_step())
     if full or args.engine:
+        steps.append(web_step())
         steps.append(engine_pytest_step())
-    if full or args.rules:
-        steps.append(rules_pytest_step())
+    if full or args.engine or args.rules:
+        # The engine suite has run the rest of the rules list by now.
+        steps.append(rules_pytest_step(RULES_PYTEST if args.rules else ("core/tests",)))
     if full or args.core:
         steps.extend([fmt_step(), core_test_step(), clippy_step()])
     if full or args.studio:
         steps.append(studio_step())
+    if full or args.studio or args.studio_book:
+        steps.append(studio_pytest_step(full))
     if full or args.tapes:
         which = None if full else args.executor
         if which in (None, "python"):
@@ -416,12 +455,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--engine",
         action="store_true",
-        help="rebuild the core wheel and pytest from engine/",
+        help="rebuild the core wheel, cargo test in web/, pytest from engine/, and core/tests",
     )
     parser.add_argument(
         "--studio",
         action="store_true",
-        help="cargo test with working directory studio/ and studio/Cargo.toml",
+        help="rebuild the core wheel, cargo test in studio/, and the pytest file that compiles Studio",
     )
     parser.add_argument(
         "--tapes",
@@ -432,6 +471,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--rules",
         action="store_true",
         help="Rules core pytest file list after installing the wheel from this commit",
+    )
+    parser.add_argument(
+        "--studio-book",
+        action="store_true",
+        help="install the wheel, compile Studio, and play the book its test writes (the Windows job)",
     )
     parser.add_argument(
         "--executor",

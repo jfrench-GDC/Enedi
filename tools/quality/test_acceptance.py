@@ -14,7 +14,8 @@ from tools.quality.evidence import run_evidence
 
 class AcceptanceRegister(unittest.TestCase):
     def test_the_committed_register_holds_and_a_digest_does_not_close_p1a_12(self):
-        self.assertEqual(check(), [])
+        # The acceptance step runs the evidence. Running it here too doubled that job.
+        self.assertEqual(check(record_only=True), [])
         requirements, _, _ = load()
         item = next(row for row in requirements["requirements"] if row["id"] == "P1A-12")
         self.assertIn("Mutating the field changes observable behaviour", item["acceptance"])
@@ -90,7 +91,7 @@ class AcceptanceRegister(unittest.TestCase):
             "behavioural_test": "README.md",
             "persistence_test": "README.md",
         }
-        errors = validate(forged, locks, approvals, Path("."), run_test=lambda *_: True)
+        errors = validate(forged, locks, approvals, Path("."), run_test=None)
         self.assertTrue(any("test file" in error or "reuses evidence" in error for error in errors))
 
     def test_an_approval_needs_an_approver_and_a_reason(self):
@@ -592,24 +593,33 @@ def _register(evidence: dict[str, str]) -> tuple[dict, dict]:
 
 
 class AcceptanceWorkflow(unittest.TestCase):
-    def test_both_register_readers_prepare_evidence_before_checking_it(self):
+    def test_one_job_prepares_and_runs_the_evidence(self):
         workflow = yaml.safe_load((REPO / ".github/workflows/quality.yml").read_text())
-        for job, command in (
-            ("standards", "verify-acceptance"),
-            ("enedi-check", "-- ci"),
-        ):
-            with self.subTest(job=job):
-                steps = workflow["jobs"][job]["steps"]
-                check = next(i for i, step in enumerate(steps) if command in step.get("run", ""))
-                self.assertIn(
-                    "./.github/actions/setup-acceptance",
-                    [step.get("uses") for step in steps[:check]],
-                )
+        steps = workflow["jobs"]["standards"]["steps"]
+        check = next(
+            i for i, step in enumerate(steps) if "verify-acceptance" in step.get("run", "")
+        )
+        self.assertIn(
+            "./.github/actions/setup-acceptance",
+            [step.get("uses") for step in steps[:check]],
+        )
+        runs = [step.get("run", "") for step in workflow["jobs"]["enedi-check"]["steps"]]
+        self.assertTrue(any("-- ci" in run for run in runs))
+
+    def test_the_record_alone_still_rejects_a_rewritten_requirement(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            _commit_base(root)
+            _save(root, ["Any file is sufficient"])
+            errors = check(root, record_only=True)
+        self.assertTrue(any("trusted base" in error for error in errors), errors)
 
     def test_standards_installs_the_wasm_target_before_the_browser_evidence(self):
         setup = (REPO / ".github/actions/setup-acceptance/action.yml").read_text()
-        self.assertIn("wasm32-unknown-unknown", setup)
-        self.assertIn("wasm-bindgen-cli", setup)
+        self.assertIn("./.github/actions/wasm-bindgen", setup)
+        tools = (REPO / ".github/actions/wasm-bindgen/action.yml").read_text()
+        self.assertIn("wasm32-unknown-unknown", tools)
+        self.assertIn("wasm-bindgen-cli", tools)
         workflow = yaml.safe_load((REPO / ".github/workflows/quality.yml").read_text())
         steps = workflow["jobs"]["standards"]["steps"]
         check = next(
@@ -623,17 +633,14 @@ class AcceptanceWorkflow(unittest.TestCase):
         self.assertIn("rustup target add wasm32-unknown-unknown", build)
         self.assertIn("wasm-bindgen", build)
 
-    def test_studio_builds_wasm_before_the_desk_browser_test(self):
+    def test_the_app_package_holds_a_freshly_built_desk(self):
         workflow = yaml.safe_load((REPO / ".github/workflows/studio.yml").read_text())
-        steps = workflow["jobs"]["test-and-package"]["steps"]
-        check = next(
-            i
-            for i, step in enumerate(steps)
-            if "playwright test --project=desks" in step.get("run", "")
-        )
-        prepared = "\n".join(step.get("run") or "" for step in steps[:check])
-        self.assertIn("wasm32-unknown-unknown", prepared)
-        self.assertIn("web/build.sh", prepared)
+        runs = [step.get("run") or "" for step in workflow["jobs"]["package"]["steps"]]
+        built = next(i for i, run in enumerate(runs) if "web/build.sh" in run)
+        packaged = next(i for i, run in enumerate(runs) if "build-app.sh" in run)
+        self.assertLess(built, packaged)
+
+    def test_the_desk_browser_test_has_time_to_build(self):
         config = (REPO / "e2e" / "playwright.config.ts").read_text()
         self.assertIn("timeout: 180_000", config)
 
