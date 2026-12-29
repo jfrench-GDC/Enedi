@@ -12,6 +12,7 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 use super::log;
+use super::own_book;
 use super::table::{now, Refusal, Table};
 use super::value::*;
 use crate::catalog_worker;
@@ -115,28 +116,74 @@ impl From<Refusal> for Stop {
     }
 }
 
-/// The rules of a shipped game, unless its book has been edited since.
-pub(super) fn rules(ruleset: &str) -> Result<Value, Stop> {
-    let elsewhere = |why: &str| Stop::Elsewhere(format!("{ruleset}: {why}"));
+/// One set of rules this host holds, by its name on the shelf.
+fn held(name: &str) -> Result<Option<Value>, Stop> {
     let mut shelf =
         zip::ZipArchive::new(Cursor::new(RULES)).map_err(|err| Stop::Failed(err.to_string()))?;
-    let mut held = shelf
-        .by_name(&format!("{ruleset}.json"))
-        .map_err(|_| elsewhere("rules this host does not have"))?;
+    let Ok(mut found) = shelf.by_name(&format!("{name}.json")) else {
+        return Ok(None);
+    };
     let mut text = String::new();
-    held.read_to_string(&mut text)
+    found
+        .read_to_string(&mut text)
         .map_err(|err| Stop::Failed(err.to_string()))?;
-    let rules: Value = serde_json::from_str(&text).map_err(|err| Stop::Failed(err.to_string()))?;
-    let book = catalog_worker::content_dir()
+    serde_json::from_str(&text)
+        .map(Some)
+        .map_err(|err| Stop::Failed(err.to_string()))
+}
+
+/// The rules of a game: a shipped one, or the rulebook someone changed or wrote
+/// from one.
+pub(super) fn rules(ruleset: &str) -> Result<Value, Stop> {
+    let shipped = held(ruleset)?;
+    let path = catalog_worker::content_dir()
         .join("rulesets")
         .join(format!("{ruleset}.json"));
-    let found = std::fs::read(book)
+    let bytes = std::fs::read(path).ok();
+    let mark = bytes
+        .as_ref()
         .map(|bytes| format!("{:x}", Sha256::digest(bytes)))
         .unwrap_or_default();
-    if rules["edited"] != found.as_str() {
-        return Err(elsewhere("edited rules"));
+    let builtin = shipped
+        .as_ref()
+        .is_some_and(|rules| truthy(&rules["shipped"]));
+    if let Some(rules) = &shipped {
+        if rules["edited"] == mark.as_str() || (bytes.is_none() && builtin) {
+            let bare = &rules["bare"];
+            if bytes.is_none() && bare.is_object() {
+                return own_book::rules(ruleset, &json!({}), rules, &usual()?["usual"]);
+            }
+            return Ok(shipped.unwrap_or_default());
+        }
     }
-    Ok(rules)
+    let elsewhere = |why: &str| Stop::Elsewhere(format!("{ruleset}: {why}"));
+    let book: Value = bytes
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .ok_or_else(|| elsewhere("rules this host does not have"))?;
+    if truthy(&book["kernels"]) || (!builtin && truthy(&book["procedures"])) {
+        return Err(elsewhere("rules with an engine of their own"));
+    }
+    let families = usual()?;
+    let mut base = match shipped.filter(|_| builtin) {
+        Some(rules) => rules,
+        None => families["families"][text(&book["family"])].clone(),
+    };
+    if !base.is_object() {
+        return Err(elsewhere("a family this host does not have"));
+    }
+    let named = json!({"id": ruleset, "name": book["name"], "family": base["profile"]["family"],
+        "forked_from": book["forked_from"]});
+    let form = super::creation::starts_from(&named);
+    base["form"] = match held(form)? {
+        Some(rules) => rules["sheet_schema"].clone(),
+        None => base["sheet_schema"].clone(),
+    };
+    own_book::rules(ruleset, &book, &base, &families["usual"])
+}
+
+/// What any rulebook starts with, and each family's rules before anyone writes on them.
+fn usual() -> Result<Value, Stop> {
+    held("_families")?.ok_or_else(|| Stop::Failed("This build has no families.".into()))
 }
 
 /// What a built-in game asks of this scenario, or nothing when the Python
@@ -286,7 +333,8 @@ impl LiveTable {
         let document = document.ok_or("The file has no places, so it is not a scenario.")?;
         let revision = Store::content_revision(&document)?;
         let (log_file, ai) = (self.around["log_file"].take(), self.around["ai"].take());
-        let kept = ["sheet_schema", "premades", "genre"].map(|key| (key, self.around[key].clone()));
+        let kept = ["sheet_schema", "premades", "unfit", "genre"]
+            .map(|key| (key, self.around[key].clone()));
         let rules: Map<String, Value> = kept
             .into_iter()
             .map(|(key, value)| (key.to_string(), value))
@@ -742,6 +790,7 @@ fn around(path: &str, document: &Value, rules: &Value, campaign: &Value, revisio
         "description": raw_text(&document["description"]), "scenario_revision": revision,
         "ruleset": campaign["ruleset"], "intro": raw_text(&document["setup"]),
         "sheet_schema": rules["sheet_schema"], "premades": rules["premades"],
+        "unfit": rules["unfit"],
         "places": places, "sounds": sounds, "genre": rules["genre"],
         "starts_at": raw_text(&document["starting_location"]),
         "encounters": rows(&document["encounters"]).iter().map(|row| json!({
