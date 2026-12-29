@@ -397,7 +397,8 @@ struct Job {
 
 struct Inbox {
     queue: Mutex<Vec<Job>>,
-    pending: Mutex<Option<DeskNote>>,
+    /// Finished reads the desk has not seen yet, oldest first.
+    pending: Mutex<Vec<DeskNote>>,
     editor: Mutex<Option<EditorNote>>,
     /// Path and body of the table action currently in flight.
     inflight: Mutex<Option<(String, String)>>,
@@ -410,7 +411,7 @@ fn inbox() -> &'static Inbox {
     static INBOX: OnceLock<Inbox> = OnceLock::new();
     INBOX.get_or_init(|| Inbox {
         queue: Mutex::new(Vec::new()),
-        pending: Mutex::new(None),
+        pending: Mutex::new(Vec::new()),
         editor: Mutex::new(None),
         inflight: Mutex::new(None),
         cookies: Mutex::new(String::new()),
@@ -426,7 +427,7 @@ pub fn clear_seat() {
         cookies.clear();
     }
     if let Ok(mut pending) = box_.pending.lock() {
-        *pending = None;
+        pending.clear();
     }
 }
 
@@ -575,12 +576,23 @@ pub fn kick(port: u16, token: &str, gm: bool, action: Option<(String, Value)>) -
     true
 }
 
-pub fn take_note() -> Option<DeskNote> {
-    inbox()
-        .pending
-        .lock()
-        .unwrap_or_else(|err| err.into_inner())
-        .take()
+/// Every finished read since the last call, oldest first.
+pub fn take_notes() -> Vec<DeskNote> {
+    std::mem::take(
+        &mut *inbox()
+            .pending
+            .lock()
+            .unwrap_or_else(|err| err.into_inner()),
+    )
+}
+
+/// Leave a note for the desk. A newer read takes the place of an unseen plain
+/// one, but never of a reply to an action: its refusal is said only once.
+fn leave(pending: &mut Vec<DeskNote>, note: DeskNote) {
+    if note.state.is_some() {
+        pending.pop_if(|last| !last.acted && last.error.is_none() && last.message.is_none());
+    }
+    pending.push(note);
 }
 
 fn start_worker() {
@@ -637,10 +649,13 @@ async fn drain() {
             .lock()
             .unwrap_or_else(|err| err.into_inner()) = None;
         if job.editor != 1 && job.generation == inbox().generation.load(Ordering::SeqCst) {
-            *inbox()
-                .pending
-                .lock()
-                .unwrap_or_else(|err| err.into_inner()) = Some(note);
+            leave(
+                &mut inbox()
+                    .pending
+                    .lock()
+                    .unwrap_or_else(|err| err.into_inner()),
+                note,
+            );
         }
     }
 }
@@ -1497,6 +1512,34 @@ mod live_tests {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_later_read_does_not_hide_the_reply_to_an_action() {
+        let read = |turn: u64| DeskNote {
+            state: Some(serde_json::json!({"turn": turn})),
+            ..DeskNote::default()
+        };
+        let mut pending = Vec::new();
+        leave(&mut pending, read(1));
+        leave(
+            &mut pending,
+            DeskNote {
+                error: Some("The GM was stopped.".into()),
+                unsaid: Some("I listen at the door.".into()),
+                acted: true,
+                ..read(2)
+            },
+        );
+        leave(&mut pending, read(3));
+        leave(&mut pending, read(4));
+        let turns: Vec<_> = pending
+            .iter()
+            .map(|note| note.state.as_ref().unwrap()["turn"].clone())
+            .collect();
+        assert_eq!(turns, [2, 4], "only plain reads give way");
+        assert_eq!(pending[0].error.as_deref(), Some("The GM was stopped."));
+        assert_eq!(pending[0].unsaid.as_deref(), Some("I listen at the door."));
+    }
+
     #[test]
     fn requirement_28_the_design_sheet_saves_on_a_table_with_attached_rules() {
         let root = std::env::temp_dir().join(format!("studio-design-28-{}", std::process::id()));

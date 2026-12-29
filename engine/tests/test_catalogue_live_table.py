@@ -95,6 +95,10 @@ def _log(database: Path) -> dict:
         for key in ("spec", "state", "receipt", "result"):
             if row.get(key):
                 row[key] = json.loads(row[key])
+    for row in rows:
+        # Each table names a waiting roll its own way. Its command and route are compared.
+        if (row["state"] or {}).get("pending"):
+            row["state"]["pending"].pop("name", None)
     log = {"rows": rows, "commands": commands, "version": version}
     return _event_less(_plain(_in_order(log, _campaign(database).to_dict())))
 

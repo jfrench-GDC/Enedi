@@ -557,8 +557,20 @@ impl Desk {
         })
     }
 
-    /// Play one action, and stop before the dice if the player throws them.
+    /// Play one action, and stop before the dice if the player throws them. A
+    /// refusal is an outcome too, so it goes in the log.
     pub fn run(&mut self, spec: &Value) -> Play<Value> {
+        let done = self.settle(spec);
+        if let Err(refusal) = &done {
+            if !refusal.missing && refusal.reason != log::CONFLICT {
+                self.steps
+                    .push(log::refused(&self.table, spec, &refusal.reason));
+            }
+        }
+        done
+    }
+
+    fn settle(&mut self, spec: &Value) -> Play<Value> {
         if self.pending()["kind"] == "waiting_roll" {
             let held = &self.pending()["spec"];
             if log::same_command(spec, held) {
@@ -638,6 +650,10 @@ impl Desk {
         }
         if self.prior["digest"] != log::digest(spec) {
             return refuse(log::CONFLICT);
+        }
+        let settled = &self.prior["result"];
+        if settled["ok"] == json!(false) {
+            return refuse(either(raw_text(&settled["error"]), "refused"));
         }
         Ok(true)
     }

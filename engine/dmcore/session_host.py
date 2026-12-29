@@ -15,6 +15,7 @@ import json
 from .procedures import ProcedureError
 
 CLI_CONNECTION = "cli"
+_READ_ONLY_OPS = frozenset({"view", "gate", "prompt", "project"})
 
 # These requests carry a campaign's logs without reading or showing them.
 _LOG_ONLY_CARRIED = frozenset({"save", "gate", "attach", "claim", "detach"})
@@ -126,6 +127,8 @@ class SessionHost:
         self.path = path if path is not None else getattr(store, "path", None)
         self.campaign_id = campaign_id
         self._restored = True
+        # A write that failed is owed, even if the next request changes nothing.
+        self._unwritten = False
 
     def hold(self) -> dict:
         """This state, to put back if the command does not finish.
@@ -290,11 +293,17 @@ class SessionHost:
 
     def _persist_change(self, before: dict) -> None:
         """Write only when the request changed something. A seat asks again with every request."""
-        if self.state != before:
+        if self._unwritten or self.state != before:
             self.persist()
 
     def persist(self) -> dict | None:
         """Write presence through the live store when a campaign file is open."""
+        self._unwritten = True
+        written = self._write()
+        self._unwritten = False
+        return written
+
+    def _write(self) -> dict | None:
         campaign_id = self.campaign_id
         if not campaign_id:
             campaigns = self.state.get("campaigns") if isinstance(self.state, dict) else None
@@ -305,7 +314,17 @@ class SessionHost:
             return None
         native = _native_store(self.store)
         if native is not None:
-            native.save_session_host(str(campaign_id), self.to_json())
+            hook = getattr(self.store, "crash_after", None)
+            try:
+                native.save_session_host(str(campaign_id), self.to_json(), hook)
+            except Exception as exc:
+                if "crash after" in str(exc):
+                    from .state import _hold_crash_if_asked
+                    _hold_crash_if_asked(hook or "session")
+                    raise OSError(str(exc)) from exc
+                if "store is closed" in str(exc):
+                    return None
+                raise
             return {"ok": True, "code": "PERSISTED", "state": self.state}
         path = self.path
         if not path or path == ":memory:":
@@ -397,13 +416,16 @@ class SessionHost:
         receipts = self.state.get("receipts")
         if self._restored or not isinstance(receipts, dict) or op == "persist":
             body = send({"op": op, "state": self.state, **fields})
-            self._restored = False
         else:
             stored = self._receipt_for(fields.get("command"))
             sent = {fields["command"]["id"]: stored} if stored is not None else {}
             body = send({"op": op, "state": {**self.state, "receipts": sent}, **fields})
             body["state"]["receipts"] = {**receipts, **(body["state"].get("receipts") or {})}
-        self.state = body["state"]
+        # A question changes nothing. Writing its older copy back would undo a
+        # detach that another request made while the host was answering.
+        if op not in _READ_ONLY_OPS:
+            self.state = body["state"]
+            self._restored = False
         return body
 
 

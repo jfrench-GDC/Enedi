@@ -53,7 +53,7 @@ import sys
 import threading
 import time
 import traceback
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from copy import copy, deepcopy
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -79,7 +79,7 @@ from .provider import (OllamaProvider, Provider, RoutedProvider, ScriptedProvide
 from .scenario import CREATION_KEYS, load_scenario
 from .seats import CLAIM_COOKIE, SEAT_COOKIE, SeatRegistry, campaign_sidecar
 from .procedures import ProcedureError
-from .session import Session, execute_action, flush_pending_play_steps, replay_seated
+from .session import Session, execute_action, replay_seated
 from .session_host import SessionHost, bind_engine_session
 from . import table_host
 from .state import StateStore
@@ -150,6 +150,53 @@ def _knowledge_view(campaign, pc, seat: str) -> dict:
         seat,
         who,
     ))
+
+
+class _DraftStore:
+    """Read the live store during a draft. Writes wait for the campaign commit."""
+
+    def __init__(self, store):
+        self._store = store
+        self._writer = nullcontext()
+        self._tx_depth = 0
+
+    def transaction(self):
+        return nullcontext()
+
+    def seated_command(self, campaign_id: str, command_id: str):
+        return self._store.seated_command(campaign_id, command_id)
+
+    def load_action_log(self, campaign_id: str):
+        return self._store.load_action_log(campaign_id)
+
+    def waiting_roll_seq(self, campaign_id: str):
+        return self._store.waiting_roll_seq(campaign_id)
+
+    def last_action_seq(self, campaign_id: str):
+        return self._store.last_action_seq(campaign_id)
+
+
+def _flush_deferred_play_commits(store, campaign_id: str, pending: list) -> None:
+    """Write draft receipts with the campaign snapshot. A parked roll finishes in place."""
+    for step in pending:
+        spec = step.get("spec") if isinstance(step.get("spec"), dict) else {}
+        receipt = step.get("receipt") if isinstance(step.get("receipt"), dict) else None
+        command_id = step.get("command_id")
+        waiting_seq = step.get("waiting_seq")
+        if waiting_seq is not None:
+            store.finish_waiting_step(
+                campaign_id, waiting_seq, spec,
+                state=step.get("state"), receipt=receipt,
+                command_id=command_id, kind=spec.get("type") or "",
+                digest=step.get("digest"), result=step.get("result"),
+            )
+            continue
+        store.commit_play_step(
+            campaign_id, spec, ok=bool(step.get("ok")), error=step.get("error"),
+            chooser=step.get("chooser"), state=step.get("state"), receipt=receipt,
+            command_id=command_id, kind=spec.get("type") or "",
+            digest=step.get("digest"), result=step.get("result"),
+        )
 
 
 class NoSession(Exception):
@@ -706,6 +753,9 @@ class App:
         self.gm_html = self._load_gm()
         self.seats = SeatRegistry.for_store(getattr(store, "path", None), engine.campaign.id)
         self.seats.prune_unknown({e.id for e in self.seats.party_entities(engine.campaign)})
+        # Claimed seats that currently hold `/api/stream`. The last dropped
+        # stream detaches that seat and leaves the claim in place.
+        self._presence_holds: dict[str, int] = {}
         # One re-entrant lock over all engine mutations/reads, so a threaded request
         # can never see or write a half-applied campaign. See module docstring.
         self.lock = threading.RLock()
@@ -742,9 +792,11 @@ class App:
             if attached_to != campaign_id:
                 self.presence.detach(connection_id)
         if self.presence.state["connections"].get(TABLE_CONNECTION) != campaign_id:
-            attached = self.presence.attach(TABLE_CONNECTION, campaign_id)
-            if not attached.get("ok"):
-                raise ProcedureError(str(attached.get("message") or "could not attach the table"))
+            held = self._presence_holds.get(TABLE_CONNECTION, 0) > 0
+            if held or not getattr(self, "http_presence", False):
+                attached = self.presence.attach(TABLE_CONNECTION, campaign_id)
+                if not attached.get("ok"):
+                    raise ProcedureError(str(attached.get("message") or "could not attach the table"))
 
     def attach_connection(self, connection_id: str) -> dict:
         """A second connection reads the campaign this table already saved."""
@@ -764,6 +816,43 @@ class App:
         """Leave the session. The saved campaign remains for the other connections."""
         return self.presence.detach(str(connection_id))
 
+    def hold_presence(self, connection_id: str) -> dict:
+        """A live stream keeps this connection attached until that socket drops."""
+        connection_id = str(connection_id)
+        self._presence_holds[connection_id] = self._presence_holds.get(connection_id, 0) + 1
+        attached = self.attach_connection(connection_id)
+        if attached.get("ok") and connection_id != TABLE_CONNECTION:
+            self.record_host_claim(connection_id)
+        return attached
+
+    def release_presence_hold(self, connection_id: str) -> dict | None:
+        """The last dropped stream leaves the session. The seat claim stays."""
+        connection_id = str(connection_id)
+        count = self._presence_holds.get(connection_id, 0) - 1
+        if count > 0:
+            self._presence_holds[connection_id] = count
+            return None
+        self._presence_holds.pop(connection_id, None)
+        return self.drop_unheld_presence(connection_id)
+
+    def drop_unheld_presence(self, connection_id: str) -> dict | None:
+        """A connection with no live stream does not stay attached."""
+        connection_id = str(connection_id)
+        if not connection_id:
+            return None
+        if self._presence_holds.get(connection_id, 0) > 0:
+            return None
+        if connection_id not in (self.presence.state.get("connections") or {}):
+            return None
+        return self.detach_connection(connection_id)
+
+    def drop_all_unheld_presence(self) -> None:
+        """Ordinary HTTP leaves only connections that still hold a live stream."""
+        for seat_id in list(self.seats.claims):
+            self.drop_unheld_presence(seat_id)
+        if getattr(self, "http_presence", False):
+            self.drop_unheld_presence(TABLE_CONNECTION)
+
     def _bind_request_session(self, engine) -> None:
         """The applying connection is the seat or table this request already proved."""
         connection_id = getattr(_request_ctx, "connection_id", None)
@@ -771,7 +860,6 @@ class App:
             connection_id = TABLE_CONNECTION
         role = "gm" if getattr(_request_ctx, "gm", False) or connection_id == TABLE_CONNECTION else "player"
         if connection_id != TABLE_CONNECTION:
-            self.attach_connection(connection_id)
             self.record_host_claim(connection_id)
         bind_engine_session(engine, self.presence, connection_id, role=role)
 
@@ -1040,6 +1128,8 @@ class App:
             self.seats.release(claim.seat_id)
             self.detach_connection(claim.seat_id)
             return False, str(hosted.get("message") or "could not claim the seat"), None
+        if self._presence_holds.get(claim.seat_id, 0) <= 0:
+            self.detach_connection(claim.seat_id)
         if not was_reclaim:
             self.bump_state_revision()
         return True, None, {"seat": claim.seat_id, "claim_id": claim.claim_id, "name": claim.label}
@@ -3558,9 +3648,10 @@ class App:
         draft.engine.campaign = deepcopy(self.engine.campaign)
         draft.engine.roller = deepcopy(self.engine.roller)
         draft.engine._results = deepcopy(self.engine._results)
-        draft.engine.store = None
-        draft.engine._command_store = self.store
-        draft.engine._pending_play_steps = []
+        draft.engine.persist = False
+        draft.engine.store = _DraftStore(self.store)
+        draft.engine._deferred_play_commits = []
+        draft.engine._rolls_before_draft = len(self.engine.campaign.roll_log)
         draft.session = copy(self.session)
         draft.session.engine = draft.engine
         draft.session.turns = list(self.session.turns)
@@ -3586,15 +3677,19 @@ class App:
                 and contents == self._dump_transcript()
                 and draft.engine.campaign.roller_state == self.engine.campaign.roller_state
             )
-            if unchanged:
+            pending = list(getattr(draft.engine, "_deferred_play_commits", []) or [])
+            if unchanged and not pending:
                 self.presence.state = held_presence
                 self.presence.persist()
                 return result
             with self.store.transaction():
-                self.store.create_campaign(draft.engine.campaign, transcript=contents)
-                flush_pending_play_steps(draft.engine, self.store)
-            del draft.engine._command_store
-            del draft.engine._pending_play_steps
+                if not unchanged:
+                    self.store.create_campaign(draft.engine.campaign, transcript=contents)
+                _flush_deferred_play_commits(self.store, draft.engine.campaign.id, pending)
+            if unchanged:
+                self.presence.state = held_presence
+                self.presence.persist()
+                return result
             draft.engine.store = self.store
             self.engine = draft.engine
             self.session = draft.session
@@ -4079,6 +4174,17 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
         server_version = "DungeonMaster/0.1"
 
         # -- plumbing --
+        def handle_one_request(self) -> None:  # noqa: N802
+            try:
+                super().handle_one_request()
+            finally:
+                self._drop_unheld_request_presence()
+
+        def _drop_unheld_request_presence(self) -> None:
+            """Ordinary HTTP does not keep a seat attached without a live stream."""
+            with app.lock:
+                app.drop_all_unheld_presence()
+
         def _cookies(self) -> SimpleCookie:
             cookie = SimpleCookie()
             cookie.load(self.headers.get("Cookie", ""))
@@ -4153,6 +4259,44 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
             if getattr(_request_ctx, "seat", None):
                 return True
             return len(app._party_pcs()) <= 1 and (not app.guest_token or self._auth_role() == "host")
+
+        def _hold_presence_stream(self, event: bytes, extra: dict | None = None) -> None:
+            """Keep the presence stream open until the client drops the socket."""
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "keep-alive")
+            for key, value in (extra or {}).items():
+                if isinstance(value, (list, tuple)):
+                    for item in value:
+                        self.send_header(key, item)
+                else:
+                    self.send_header(key, value)
+            self.end_headers()
+            self.wfile.write(event)
+            self.wfile.flush()
+            sock = self.connection
+            previous = sock.gettimeout()
+            sock.settimeout(1.0)
+            try:
+                while True:
+                    try:
+                        peeked = sock.recv(1, socket.MSG_PEEK)
+                        if not peeked:
+                            return
+                    except socket.timeout:
+                        try:
+                            self.wfile.write(b": ping\n\n")
+                            self.wfile.flush()
+                        except (BrokenPipeError, ConnectionResetError, OSError):
+                            return
+                    except (BrokenPipeError, ConnectionResetError, OSError):
+                        return
+            finally:
+                try:
+                    sock.settimeout(previous)
+                except OSError:
+                    pass
 
         def _send(self, status: int, body: bytes, ctype: str,
                   extra: dict | None = None) -> None:
@@ -4445,11 +4589,10 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                     with app.lock:
                         solo = app.seats.auto_solo(app.engine.campaign)
                         if solo is not None and not self._seat_claim()[0]:
-                            if app.attach_connection(solo.seat_id).get("ok"):
-                                app.record_host_claim(solo.seat_id)
-                                cookies.extend(self._set_auth_cookies(
-                                    seat=solo.seat_id, claim_id=solo.claim_id,
-                                    include_token=False))
+                            app.record_host_claim(solo.seat_id)
+                            cookies.extend(self._set_auth_cookies(
+                                seat=solo.seat_id, claim_id=solo.claim_id,
+                                include_token=False))
                 # Role cookie: /gm and /edit mark the host; player faces clear it
                 # so a prior master-screen visit cannot leak GM APIs to a phone.
                 if not is_asset and role:
@@ -4534,12 +4677,31 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                     return
                 revision = int(getattr(app, "state_revision", 1) or 1)
                 event = table_host.stream_event(revision)
-                self._send(
-                    200,
-                    event.encode("utf-8"),
-                    "text/event-stream",
-                    self._revision_headers(revision),
-                )
+                seat_id, _claim = self._seat_claim()
+                hold_id = seat_id
+                if not hold_id and self._is_gm():
+                    hold_id = TABLE_CONNECTION
+                if not hold_id:
+                    self._send(
+                        200,
+                        event.encode("utf-8"),
+                        "text/event-stream",
+                        self._revision_headers(revision),
+                    )
+                    return
+                held = False
+                try:
+                    with app.lock:
+                        app.hold_presence(hold_id)
+                    held = True
+                    self._hold_presence_stream(
+                        event.encode("utf-8"),
+                        self._revision_headers(revision),
+                    )
+                finally:
+                    if held:
+                        with app.lock:
+                            app.release_presence_hold(hold_id)
                 return
             if parsed.path == "/api/state":
                 if not self._token_ok():
@@ -4554,7 +4716,7 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                     screen = self._gm_screen(view)
                     if not seat_id and view is app and (host or not app.guest_token):
                         solo = app.seats.auto_solo(app.engine.campaign)
-                        if solo is not None and app.attach_connection(solo.seat_id).get("ok"):
+                        if solo is not None:
                             app.record_host_claim(solo.seat_id)
                             cookies = self._set_auth_cookies(
                                 seat=solo.seat_id, claim_id=solo.claim_id,
@@ -4837,6 +4999,17 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                             "seats": app.seats.roster(app.engine.campaign),
                         })
                         return
+                    if path == "/api/session/detach":
+                        own_seat, _ = self._seat_claim()
+                        if not own_seat:
+                            self._json(403, {
+                                "error": "claim a seat at /join before playing",
+                                "join": "/join",
+                            })
+                            return
+                        left = app.detach_connection(own_seat)
+                        self._json(200 if left.get("ok") else 400, left)
+                        return
                     _GM_MUTATIONS = (
                         "/api/scenario", "/api/scenario/assist",
                         "/api/launch", "/api/reset",
@@ -4852,6 +5025,7 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
                     elif path.startswith("/api/") and path not in (
                         *_GM_MUTATIONS,
                         "/api/seats/claim", "/api/seats/release",
+                        "/api/session/detach",
                     ):
                         if not self._player_ready():
                             self._json(403, {
@@ -4970,6 +5144,8 @@ def make_server(app: App, host: str = "127.0.0.1", port: int = 8000) -> Threadin
 
     httpd = ThreadingHTTPServer((host, port), Handler)
     app.listen_port = int(httpd.server_address[1])
+    app.http_presence = True
+    app.drop_all_unheld_presence()
     return httpd
 
 

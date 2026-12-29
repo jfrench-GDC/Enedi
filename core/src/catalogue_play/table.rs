@@ -57,6 +57,8 @@ pub(crate) struct Table {
     pub dice: Dice,
     /// What this action did, in order.
     pub results: Vec<Value>,
+    /// How many rolls the save held before this request.
+    pub rolled_before: usize,
     /// The kind of sheet this ruleset plays with, and its ready-made characters.
     pub cast: Value,
 }
@@ -65,6 +67,7 @@ impl Table {
     pub fn new(campaign: Value, profile: Value) -> Self {
         Self {
             dice: Dice::of(&campaign),
+            rolled_before: rows(&campaign["roll_log"]).len(),
             campaign,
             light: Tables::of(&profile),
             profile,

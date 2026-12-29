@@ -6,7 +6,7 @@ use crate::commands::CommandStore as _;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
-use web_sys::{Event, HtmlElement, KeyboardEvent};
+use web_sys::{Event, EventSource, HtmlElement, KeyboardEvent};
 
 use crate::bind::{self, by_id, fetch_json, query_all, set_hidden, set_html, set_text};
 use crate::dice::{self, Draw};
@@ -19,6 +19,18 @@ thread_local! {
     static PLAYER: std::cell::RefCell<PlayerDesk> = std::cell::RefCell::new(PlayerDesk::default());
     static GM: std::cell::RefCell<GmDesk> = std::cell::RefCell::new(GmDesk::default());
     static THEATER: std::cell::RefCell<TheaterRun> = std::cell::RefCell::new(TheaterRun::default());
+    static PRESENCE: std::cell::RefCell<Option<EventSource>> = const { std::cell::RefCell::new(None) };
+}
+
+fn hold_desk_presence() {
+    PRESENCE.with(|slot| {
+        if slot.borrow().is_some() {
+            return;
+        }
+        if let Ok(source) = EventSource::new("/api/stream") {
+            *slot.borrow_mut() = Some(source);
+        }
+    });
 }
 
 #[derive(Default)]
@@ -135,7 +147,10 @@ pub fn start_gm() {
     wire_gm();
     spawn_local(async {
         match check_protocol().await {
-            Ok(()) => load_gm().await,
+            Ok(()) => {
+                hold_desk_presence();
+                load_gm().await
+            }
             Err(message) => {
                 GM.with(|desk| desk.borrow_mut().blocked = Some(message.clone()));
                 gm_error(&message);
@@ -159,6 +174,7 @@ pub fn start_player() {
     spawn_local(async {
         match check_protocol().await {
             Ok(()) => {
+                hold_desk_presence();
                 crate::mic::load().await;
                 load_player().await;
             }
@@ -442,6 +458,14 @@ fn wire_gm() {
             spawn_local(copy_join_link());
         }) as Box<dyn FnMut(Event)>);
         let _ = copy.add_event_listener_with_callback("click", handler.as_ref().unchecked_ref());
+        handler.forget();
+    }
+    if let Some(end_turn) = by_id("end-turn") {
+        let handler = Closure::wrap(Box::new(move |_event: Event| {
+            spawn_local(send_gm_end_turn());
+        }) as Box<dyn FnMut(Event)>);
+        let _ =
+            end_turn.add_event_listener_with_callback("click", handler.as_ref().unchecked_ref());
         handler.forget();
     }
 }
@@ -807,6 +831,31 @@ async fn send_gm_turn() {
     }
 }
 
+async fn send_gm_end_turn() {
+    if GM.with(|desk| desk.borrow().busy || desk.borrow().blocked.is_some()) {
+        return;
+    }
+    gm_begin_mutation();
+    if let Some(end_turn) = by_id("end-turn").and_then(|el| el.dyn_into::<HtmlElement>().ok()) {
+        let _ = end_turn.set_attribute("disabled", "");
+    }
+    let outcome = api("/api/gm/act", Some(serde_json::json!({ "op": "end_turn" }))).await;
+    gm_end_mutation();
+    if let Some(end_turn) = by_id("end-turn") {
+        let _ = end_turn.remove_attribute("disabled");
+    }
+    match outcome {
+        Ok(_) => load_gm().await,
+        Err(err) => {
+            gm_error(if err.status == 0 {
+                "Can't reach the table."
+            } else {
+                &err.message
+            });
+        }
+    }
+}
+
 async fn reset_gm() {
     if GM.with(|desk| desk.borrow().busy) {
         return;
@@ -953,6 +1002,9 @@ async fn load_player() {
                 desk.sync.settle_poll(poll_id);
                 desk.state = Some(state);
             });
+            if seated || party_len <= 1 {
+                hold_desk_presence();
+            }
             render_player();
         }
         Err(err) => {

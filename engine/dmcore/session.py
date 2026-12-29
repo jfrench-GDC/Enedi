@@ -970,7 +970,7 @@ def _remember_host_settled(engine: Engine, command_id: str | None, spec: dict, r
 
 
 def _replay_host_settled(engine: Engine, spec: dict) -> dict | None:
-    """A live table draft has no store. The committed host receipt still replays."""
+    """The committed host receipt still replays when the stored digest omitted a field."""
     command_id, _digest = _command_identity(spec)
     host = getattr(engine, "session_host", None)
     replay = getattr(host, "replay_settled", None)
@@ -989,9 +989,9 @@ def replay_seated(engine: Engine, spec: dict) -> dict | None:
     command_id, digest = _command_identity(spec)
     if not command_id:
         return None
-    # A draft has no attached writer. The host knows which actor and
+    # A draft writes nothing itself. The host knows which actor and
     # decision it supplied when the desk settled an answer or cancellation.
-    if getattr(engine, "_command_store", None) is not None:
+    if isinstance(getattr(engine, "_deferred_play_commits", None), list):
         settled = _replay_host_settled(engine, spec)
         if settled is not None:
             return {"ok": True, **settled}
@@ -999,6 +999,19 @@ def replay_seated(engine: Engine, spec: dict) -> dict | None:
     if prior is None:
         return None
     if prior["digest"] != digest:
+        # A desk answer names the decision. A later execute_action retry may omit
+        # it. The host receipt treats that omission as the same command.
+        settled = _replay_host_settled(engine, spec)
+        if settled is not None:
+            if isinstance(settled, dict) and settled.get("ok") is False:
+                raise EngineError(str(settled.get("error") or "refused"))
+            if not isinstance(settled, dict):
+                return settled
+            delivered = dict(settled)
+            delivered["duplicate"] = True
+            if "ok" not in delivered:
+                delivered["ok"] = True
+            return delivered
         raise EngineError("command payload conflict")
     result = prior["result"]
     if isinstance(result, dict) and result.get("ok") is False:
@@ -1043,7 +1056,7 @@ def _command_identity(spec: dict) -> tuple[str | None, str | None]:
 
 
 def _stored_command(engine: Engine, command_id: str):
-    store = getattr(engine, "store", None) or getattr(engine, "_command_store", None)
+    store = getattr(engine, "store", None)
     campaign = getattr(engine, "campaign", None)
     if store is None or campaign is None or not hasattr(store, "seated_command"):
         return None
@@ -1072,7 +1085,17 @@ def _commit_refusal(
     """
     store = getattr(engine, "store", None)
     campaign = getattr(engine, "campaign", None)
-    if store is None or campaign is None or not hasattr(store, "transaction"):
+    if campaign is None:
+        return
+    if store is None or isinstance(getattr(engine, "_deferred_play_commits", None), list):
+        _defer_play_commit(
+            engine, spec, ok=False, error=message, chooser=chooser,
+            receipt={"ok": False, "error": message},
+            command_id=command_id, digest=digest,
+            result={"ok": False, "error": message} if command_id and digest else None,
+        )
+        return
+    if not hasattr(store, "transaction"):
         return
     with store.transaction():
         _commit_play_step(
@@ -1107,76 +1130,37 @@ def _stored_receipt(engine: Engine, result: dict, command_id: str | None = None)
     return receipt
 
 
-def _stash_play_step(
+def _defer_play_commit(
     engine: Engine, spec: dict, *, ok: bool, error: str | None = None,
     chooser: str | None = None, receipt: dict | None = None,
     command_id: str | None = None, digest: str | None = None,
-    result: dict | None = None,
+    result: dict | None = None, waiting_seq: int | None = None,
 ) -> None:
-    """Hold a draft play step until the live table publishes the campaign.
+    """Keep a live-table draft receipt until the campaign commit publishes it.
 
-    ``commit_action`` detaches the store so a mutation stays unpublished. The
-    identity row still has to travel with that campaign write.
+    ``waiting_seq`` names the parked log row that this outcome replaces.
     """
-    pending = getattr(engine, "_pending_play_steps", None)
+    pending = getattr(engine, "_deferred_play_commits", None)
     if not isinstance(pending, list):
         return
+    state = _fingerprint(getattr(engine, "campaign", None))
+    before = getattr(engine, "_rolls_before_draft", 0)
+    if before and isinstance(state, dict) and isinstance(state.get("rolls"), list):
+        # Earlier rolls are in earlier rows. Repeating them in every row would
+        # make a long game's save grow with the square of its length.
+        state = dict(state, rolls=state["rolls"][before:], rolls_before=before)
     pending.append({
         "spec": dict(spec) if isinstance(spec, dict) else spec,
         "ok": ok,
         "error": error,
         "chooser": chooser,
-        "receipt": receipt,
+        "receipt": dict(receipt) if isinstance(receipt, dict) else receipt,
         "command_id": command_id,
         "digest": digest,
-        "result": result,
-        "state": _fingerprint(engine.campaign) if engine.campaign is not None else None,
+        "result": dict(result) if isinstance(result, dict) else result,
+        "state": state,
+        "waiting_seq": waiting_seq,
     })
-
-
-def flush_pending_play_steps(engine: Engine, store) -> None:
-    """Write stashed draft receipts and seated command identity onto ``store``."""
-    pending = getattr(engine, "_pending_play_steps", None)
-    campaign = getattr(engine, "campaign", None)
-    if not pending or store is None or campaign is None:
-        engine._pending_play_steps = []
-        return
-    for step in pending:
-        spec = step.get("spec") if isinstance(step.get("spec"), dict) else {}
-        try:
-            if _finishes_waiting_row(store, campaign.id, step):
-                continue
-            store.commit_play_step(
-                campaign.id, spec, ok=step.get("ok", True), error=step.get("error"),
-                chooser=step.get("chooser"), state=step.get("state"),
-                receipt=step.get("receipt"), command_id=step.get("command_id"),
-                kind=spec.get("type") or "", digest=step.get("digest"),
-                result=step.get("result"),
-            )
-        except sqlite3.IntegrityError as exc:
-            raise EngineError("command payload conflict") from exc
-    engine._pending_play_steps = []
-
-
-def _finishes_waiting_row(store, campaign_id: str, step: dict) -> bool:
-    """A thrown roll takes the place of the row that was waiting for it.
-
-    Two rows would make a replay play the command twice, and a command id may
-    stand on one receipt only.
-    """
-    receipt = step.get("receipt") if isinstance(step.get("receipt"), dict) else {}
-    if not step.get("ok", True) or receipt.get("status") == "waiting_roll":
-        return False
-    seq = store.waiting_roll_seq(campaign_id)
-    if seq is None or seq != store.last_action_seq(campaign_id):
-        return False
-    spec = step["spec"]
-    store.finish_waiting_step(
-        campaign_id, seq, spec, state=step.get("state"), receipt=receipt,
-        command_id=step.get("command_id"), kind=spec.get("type") or "",
-        digest=step.get("digest"), result=step.get("result"),
-    )
-    return True
 
 
 def _commit_play_step(
@@ -1196,8 +1180,8 @@ def _commit_play_step(
         if isinstance(raw_id, str) and raw_id and "id" not in stored:
             stored = dict(stored)
             stored["id"] = raw_id
-    if store is None:
-        _stash_play_step(
+    if store is None or isinstance(getattr(engine, "_deferred_play_commits", None), list):
+        _defer_play_commit(
             engine, spec, ok=ok, error=error, chooser=chooser, receipt=stored,
             command_id=command_id, digest=digest, result=result,
         )
@@ -1406,6 +1390,12 @@ def _log_finished_roll(engine, seq, spec, result, chooser, command_id, digest):
             later = int(last(campaign.id) or 0) > seq
         else:
             later = any(int(row["seq"]) > seq for row in store.load_action_log(campaign.id))
+        if not later and isinstance(getattr(engine, "_deferred_play_commits", None), list):
+            _defer_play_commit(
+                engine, spec, ok=True, chooser=chooser, receipt=receipt,
+                command_id=command_id, digest=digest, result=result, waiting_seq=seq,
+            )
+            return
         if not later:
             store.finish_waiting_step(
                 campaign.id, seq, spec,

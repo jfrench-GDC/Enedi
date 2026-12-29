@@ -20,7 +20,7 @@ from unittest.mock import patch
 from dmcore.provider import ScriptedProvider
 from dmcore.serve import App, build_app, make_server
 
-from ._util import FakeRoller, signature
+from ._util import FakeRoller, hold_presence_stream, signature
 
 HERE = os.path.dirname(__file__)
 DOCK = os.path.join(HERE, "..", "scenarios", "nightmare_dicebound.yaml")
@@ -45,6 +45,9 @@ class TestServer(unittest.TestCase):
             urllib.request.HTTPCookieProcessor(self.jar))
 
     def tearDown(self) -> None:
+        stream = getattr(self, "_presence", None)
+        if stream is not None:
+            stream.close()
         self.httpd.shutdown()
         self.httpd.server_close()
         self.app.store.close()
@@ -82,6 +85,10 @@ class TestServer(unittest.TestCase):
 
     def _login(self) -> None:
         self._get(f"/?k={TOKEN}")
+        stream = getattr(self, "_presence", None)
+        if stream is not None:
+            stream.close()
+        self._presence = hold_presence_stream(self.opener, self._url("/api/stream"))
 
     def _roll(self) -> tuple[int, dict]:
         code, state = self._post("/api/round", {})
@@ -1899,6 +1906,9 @@ class TestVoiceRoutes(unittest.TestCase):
             urllib.request.HTTPCookieProcessor(self.jar))
 
     def tearDown(self) -> None:
+        stream = getattr(self, "_presence", None)
+        if stream is not None:
+            stream.close()
         self.httpd.shutdown()
         self.httpd.server_close()
         self.app.store.close()
@@ -1909,6 +1919,10 @@ class TestVoiceRoutes(unittest.TestCase):
     def _login(self) -> None:
         with self.opener.open(self._url(f"/?k={TOKEN}")) as r:
             r.read()
+        stream = getattr(self, "_presence", None)
+        if stream is not None:
+            stream.close()
+        self._presence = hold_presence_stream(self.opener, self._url("/api/stream"))
 
     def _post_audio(self, data: bytes, ctype: str = "audio/wav"):
         req = urllib.request.Request(

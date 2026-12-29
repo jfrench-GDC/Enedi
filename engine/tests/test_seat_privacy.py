@@ -22,6 +22,8 @@ from dmcore.engine import Engine
 from dmcore.provider import ScriptedProvider
 from dmcore.serve import build_app, make_server
 
+from ._util import hold_presence_stream
+
 HERE = os.path.dirname(__file__)
 TOKEN = "seat-privacy-token"
 SCENARIO = os.path.join(HERE, "..", "scenarios", "signal_accord.yaml")
@@ -192,6 +194,10 @@ class SeatPrivacyHTTP(unittest.TestCase):
         self._get(b, f"/join?k={TOKEN}")
         self.assertEqual(self._post(a, "/api/seats/claim", {"seat": "alpha"})[0], 200)
         self.assertEqual(self._post(b, "/api/seats/claim", {"seat": "beta"})[0], 200)
+        held_a = hold_presence_stream(a, self._url("/api/stream"))
+        held_b = hold_presence_stream(b, self._url("/api/stream"))
+        self.addCleanup(held_a.close)
+        self.addCleanup(held_b.close)
 
         # Alpha tries to spend Beta's seat / Attention via spoofed actor.
         code, state = self._post(a, "/api/act", {"type": "pass", "actor": "beta"})
@@ -329,6 +335,8 @@ class TestSignalAccordSeatPrivacySmoke(unittest.TestCase):
             self._get(opener, f"/join?k={TOKEN}")
             code, claimed = self._post(opener, "/api/seats/claim", {"seat": seat})
             self.assertEqual(code, 200, claimed)
+            held = hold_presence_stream(opener, self._url("/api/stream"))
+            self.addCleanup(held.close)
 
         # Critic cannot spend Scout's Pulse by spoofing actor.
         code, state = self._post(phones["critic"], "/api/act", {

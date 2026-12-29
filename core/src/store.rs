@@ -1,6 +1,6 @@
 //! Open the campaign SQLite file the Python host already writes.
 //!
-//! Rust owns schema 3 open/migrate, campaign outcomes, content versions, action
+//! Rust owns schema 4 open/migrate, campaign outcomes, content versions, action
 //! and event logs, and seated command identities. An optional
 //! [`crate::mirror::GraphMirror`] dual-writes after commit; a missing or failing
 //! mirror never changes the SQLite result. Live host callers open this store
@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Matches `engine/dmcore/state.py` `SCHEMA_VERSION`.
-pub const SCHEMA_VERSION: i32 = 3;
+pub const SCHEMA_VERSION: i32 = 4;
 
 /// An open campaign database. One connection; callers serialise writers.
 pub struct Store {
@@ -133,6 +133,9 @@ impl Store {
             }
             if ver < 3 {
                 migrate_to_v3(&tx)?;
+            }
+            if ver < 4 {
+                migrate_to_v4(&tx)?;
             }
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)
                 .map_err(|err| err.to_string())?;
@@ -772,6 +775,19 @@ fn migrate_to_v3(tx: &rusqlite::Transaction<'_>) -> Result<(), String> {
     Ok(())
 }
 
+fn migrate_to_v4(tx: &rusqlite::Transaction<'_>) -> Result<(), String> {
+    tx.execute_batch(
+        r#"
+        CREATE TABLE IF NOT EXISTS session_host (
+            campaign_id TEXT PRIMARY KEY,
+            state TEXT NOT NULL
+        );
+        "#,
+    )
+    .map_err(|err| err.to_string())?;
+    Ok(())
+}
+
 fn ensure_stats_tables(tx: &rusqlite::Transaction<'_>) -> Result<(), String> {
     tx.execute_batch(
         r#"
@@ -1081,6 +1097,12 @@ mod tests {
         conn.execute_batch(
             r#"
             PRAGMA user_version=3;
+            CREATE TABLE session_host (
+                campaign_id TEXT PRIMARY KEY,
+                state TEXT NOT NULL
+            );
+            INSERT INTO session_host (campaign_id, state)
+            VALUES ('played', '{"connections":{"ada":"played"}}');
             CREATE TABLE campaigns (
                 id TEXT PRIMARY KEY,
                 scenario_id TEXT NOT NULL,
@@ -1182,6 +1204,10 @@ mod tests {
         let other = store.load_campaign("other").unwrap();
         assert_eq!(other.procedure_state, json!({}));
         assert!(other.roller_state.is_none());
+        assert_eq!(
+            store.load_session_host("played").unwrap().as_deref(),
+            Some(r#"{"connections":{"ada":"played"}}"#)
+        );
         let _ = std::fs::remove_file(&path);
     }
 
@@ -1229,6 +1255,12 @@ mod tests {
         conn.execute_batch(
             r#"
             PRAGMA user_version=3;
+            CREATE TABLE session_host (
+                campaign_id TEXT PRIMARY KEY,
+                state TEXT NOT NULL
+            );
+            INSERT INTO session_host (campaign_id, state)
+            VALUES ('played', '{"connections":{"ada":"played"}}');
             CREATE TABLE campaigns (
                 id TEXT PRIMARY KEY,
                 scenario_id TEXT NOT NULL,

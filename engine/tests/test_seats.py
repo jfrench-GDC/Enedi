@@ -6,13 +6,16 @@ import json
 import os
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
 
 from dmcore.engine import Engine
 from dmcore.provider import ScriptedProvider
-from dmcore.serve import build_app, make_server
+from dmcore.serve import TABLE_CONNECTION, build_app, make_server
+
+from ._util import hold_presence_stream
 
 HERE = os.path.dirname(__file__)
 TOKEN = "seat-token"
@@ -163,6 +166,11 @@ class SeatHTTPCase(unittest.TestCase):
         except urllib.error.HTTPError as e:
             return e.code, json.loads(e.read().decode("utf-8"))
 
+    def _hold(self, opener):
+        stream = hold_presence_stream(opener, self._url("/api/stream"))
+        self.addCleanup(stream.close)
+        return stream
+
 
 class TestSeatHTTP(SeatHTTPCase):
     def test_join_url_uses_public_url(self) -> None:
@@ -295,9 +303,11 @@ class TestHumanGM(SeatHTTPCase):
         gm = self._opener()
         phone = self._opener()
         self._get(gm, f"/gm?k={TOKEN}")
+        self._hold(gm)
         self._get(phone, f"/join?k={TOKEN}")
         code, _ = self._post(phone, "/api/seats/claim", {"seat": "alpha"})
         self.assertEqual(code, 200)
+        self._hold(phone)
         code, state = self._post(phone, "/api/turn", {"text": "@damage beta 1"})
         self.assertEqual(code, 200)
         self.assertEqual(state["gm_mode"], "human")
@@ -309,6 +319,24 @@ class TestHumanGM(SeatHTTPCase):
         self.assertTrue(any(line["role"] == "gm" and line["text"] == "The room darkens."
                             for line in state["transcript"]))
         self.assertIsNone(self.app.session.gm)
+
+    def test_dropping_the_gm_stream_detaches_the_table(self):
+        """A GM stream holds TABLE_CONNECTION. Dropping it leaves the host table detached."""
+        gm = self._opener()
+        self._get(gm, f"/gm?k={TOKEN}")
+        self.assertFalse(self.app.presence.gate(TABLE_CONNECTION).get("ok"))
+        stream = self._hold(gm)
+        self.assertTrue(self.app.presence.gate(TABLE_CONNECTION).get("ok"))
+        stream.close()
+        deadline = time.time() + 5
+        while time.time() < deadline and self.app.presence.gate(TABLE_CONNECTION).get("ok"):
+            time.sleep(0.05)
+        self.assertFalse(self.app.presence.gate(TABLE_CONNECTION).get("ok"))
+        before = self.app.engine.campaign.entity("beta").hp
+        code, body = self._post(gm, "/api/gm/act", {"op": "damage", "target": "beta", "amount": 1})
+        self.assertEqual(code, 400, body)
+        self.assertEqual(body.get("code"), "NO_SESSION")
+        self.assertEqual(self.app.engine.campaign.entity("beta").hp, before)
 
 
 class TestRoleScopedTable(SeatHTTPCase):
@@ -331,6 +359,7 @@ class TestRoleScopedTable(SeatHTTPCase):
             self.assertEqual(response.exception.code, 403)
         self.assertEqual(self._post(guest, "/api/look", {})[0], 403)
         self.assertEqual(self._post(guest, "/api/seats/claim", {"seat": "alpha"})[0], 200)
+        self._hold(guest)
         self.assertEqual(self._post(guest, "/api/seats/claim", {"seat": "alpha"})[0], 200)
         self.assertEqual(self._post(guest, "/api/seats/claim", {"seat": "beta"})[0], 409)
         stranger = self._opener()

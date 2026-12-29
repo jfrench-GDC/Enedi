@@ -379,7 +379,8 @@ impl LiveTable {
         let transcript = self.transcript(&memory);
         let played = campaign != self.campaign;
         // Walking to where you stand is an answer, and nothing to write down.
-        if !played && transcript == self.transcript(&self.memory) {
+        let written = !rows(&answer["steps"]).is_empty();
+        if !played && !written && transcript == self.transcript(&self.memory) {
             self.memory = memory;
             return Ok(());
         }
@@ -409,11 +410,12 @@ impl LiveTable {
                     store.finish_waiting_step(&id, seq, spec, state, receipt, identity)?;
                     continue;
                 }
+                let refused = step["refused"].as_str();
                 let action = HostAction {
                     campaign_id: &id,
                     spec,
-                    ok: true,
-                    error: None,
+                    ok: refused.is_none(),
+                    error: refused,
                     chooser: step["chooser"].as_str(),
                     state: Some(&step["state"]),
                     receipt: Some(&step["receipt"]),

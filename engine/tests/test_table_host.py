@@ -90,7 +90,15 @@ class TestTableHost(unittest.TestCase):
                 with urllib.request.urlopen(req) as response:
                     self.assertEqual(response.status, 200)
                     self.assertIn("text/event-stream", response.headers.get("Content-Type", ""))
-                    body = response.read().decode("utf-8")
+                    body = b""
+                    while True:
+                        line = response.fp.readline()
+                        if not line:
+                            break
+                        body += line
+                        if line in (b"\n", b"\r\n"):
+                            break
+                    body = body.decode("utf-8")
                 self.assertIn("state_revision", body)
                 self.assertNotIn(TOKEN, body)
                 self.assertIsInstance(lan_ips(), list)

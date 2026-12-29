@@ -66,6 +66,19 @@ pub(crate) fn step(table: &Table, spec: &Value, result: &Value, settled: bool) -
     step
 }
 
+/// The row for a play that was refused. The same command is refused again, and is
+/// not played, however the table has changed since.
+pub(crate) fn refused(table: &Table, spec: &Value, reason: &str) -> Value {
+    let refusal = json!({"ok": false, "error": reason});
+    let mut step = step(table, spec, &refusal, true);
+    step["refused"] = json!(reason);
+    // It waits for nothing, whatever the table waits for.
+    for key in ["status", "decision", "id"] {
+        drop_key(&mut step["receipt"], key);
+    }
+    step
+}
+
 /// The table as a replay has to find it, without tickets and times.
 fn seated(table: &Table) -> Value {
     let campaign = &table.campaign;
@@ -98,10 +111,20 @@ fn seated(table: &Table) -> Value {
         },
     });
     let seated = crate::replay::fingerprint(&snapshot.to_string());
-    seated
+    let mut seated: Value = seated
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    // Earlier rolls are in earlier rows, and would make a long game's save grow
+    // with the square of its length.
+    let before = table.rolled_before;
+    if before > 0 {
+        if let Some(rolls) = seated["rolls"].as_array_mut() {
+            rolls.drain(..before.min(rolls.len()));
+            seated["rolls_before"] = json!(before);
+        }
+    }
+    seated
 }
 
 fn offers(table: &Table) -> Value {
