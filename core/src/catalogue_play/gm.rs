@@ -1192,8 +1192,9 @@ impl Desk {
             }
             "export_log" => {
                 let title = raw_text(&self.around["title"]);
-                let said = rows(&self.memory["transcript"]);
-                self.session_log = Some(gm_desk::session_log(&title, &self.notes, said));
+                let mut said = rows(&self.around["told"]).to_vec();
+                said.extend_from_slice(rows(&self.memory["transcript"]));
+                self.session_log = Some(gm_desk::session_log(&title, &self.notes, &said));
                 let path = raw_text(&self.around["log_file"]);
                 let message = format!("Session log saved to {path}.");
                 add(json!({"path": path}));

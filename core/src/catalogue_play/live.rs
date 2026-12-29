@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
+use super::log;
 use super::table::{now, Refusal, Table};
 use super::value::*;
 use crate::catalog_worker;
@@ -33,6 +34,9 @@ const KEPT: &[&str] = &[
     "last_held_turn",
     "last_roll_prior_token",
 ];
+
+/// How many lines of the talk go to a screen. Each action sends them again.
+const SHOWN: usize = 200;
 
 /// How a table opens.
 pub struct Opening<'a> {
@@ -74,6 +78,8 @@ pub struct LiveTable {
     campaign: Value,
     profile: Value,
     memory: Value,
+    /// Lines from before the ones in `memory`, since this table opened.
+    told: Vec<Value>,
     around: Value,
     /// The scenario file, whose folder holds the table's sounds.
     path: String,
@@ -82,6 +88,8 @@ pub struct LiveTable {
     desk_file: PathBuf,
     /// Whether this opened a new game.
     began: bool,
+    /// Whether the save holds `campaign` as it is, but for the history left there.
+    saved: bool,
     state: u64,
 }
 
@@ -240,14 +248,17 @@ impl LiveTable {
             notes: gm_desk::open(&notes, &raw_text(&rules["genre"])),
             path: (*path).to_string(),
             around,
+            told: Vec::new(),
             memory: remembered(&store, &campaign, opening.ai.as_ref())?,
             profile: rules["profile"].clone(),
             store,
             campaign,
             desk_file,
             began,
+            saved: began,
             state: next_state(),
         };
+        log::recent(&mut live.campaign);
         live.look_around();
         Ok(live)
     }
@@ -317,16 +328,35 @@ impl LiveTable {
             let named: BTreeSet<String> = found.iter().map(|row| raw_text(&row["name"])).collect();
             self.around["audio"] = json!(named);
         }
+        if asked["body"]["op"] == "export_log" {
+            self.around["told"] = json!(self.told);
+        }
         let command = &asked["body"]["command_id"];
         let prior = match command.as_str().filter(|id| !id.is_empty()) {
             Some(command) => self.store.seated_command(&self.campaign_id(), command)?,
             None => None,
         };
-        let mut answer = super::act(json!({
-            "profile": self.profile, "around": self.around, "campaign": self.campaign,
-            "memory": self.memory, "notes": self.notes, "request": asked, "prior": prior,
-            "replies": replies,
-        }));
+        let act = |campaign: &Value| {
+            let parts = [
+                ("profile", self.profile.clone()),
+                ("around", self.around.clone()),
+                ("notes", self.notes.clone()),
+                ("request", asked.clone()),
+                ("prior", json!(prior)),
+                ("replies", json!(replies)),
+            ];
+            super::desk::answer_on(campaign, &self.memory, parts.into_iter().collect())
+        };
+        let mut full = None;
+        let mut answer = if replies.is_empty() {
+            act(&self.campaign)
+        } else {
+            act(full.insert(self.whole_story()?))
+        };
+        if full.is_none() && answer["ask"].is_object() {
+            // The GM's model is told what happened here before, however long ago.
+            answer = act(full.insert(self.whole_story()?));
+        }
         if answer["ask"].is_object() {
             return Ok(Answer::Ask {
                 question: answer["ask"].take(),
@@ -340,6 +370,7 @@ impl LiveTable {
             }
             return Err(Stop::Elsewhere(raw_text(&answer["reason"])));
         }
+        drop_key(&mut self.around, "told");
         let notes = answer["notes"].take();
         if asked["method"] != "GET" && notes != self.notes {
             // It is written beside the old file, and takes its place once the play is saved.
@@ -348,7 +379,9 @@ impl LiveTable {
         if let Some(log) = answer["session_log"].as_str() {
             self.write(&self.desk_file.with_file_name("session-log.md"), log)?;
         }
-        self.keep(answer["campaign"].take(), answer["memory"].take(), &answer)?;
+        let (campaign, memory) = (answer["campaign"].take(), answer["memory"].take());
+        let played = campaign != *full.as_ref().unwrap_or(&self.campaign);
+        self.keep(campaign, played, memory, &answer)?;
         if asked["method"] != "GET" && notes != self.notes {
             std::fs::rename(self.desk_draft(), &self.desk_file)
                 .map_err(|err| format!("The GM's notes were not saved: {err}"))?;
@@ -374,10 +407,22 @@ impl LiveTable {
         self.campaign["procedure_state"]["pending"]["route"] == "procedure"
     }
 
-    fn keep(&mut self, campaign: Value, memory: Value, answer: &Value) -> Result<(), String> {
+    /// The game with every event since its first, as the save has them.
+    fn whole_story(&self) -> Result<Value, String> {
+        let mut campaign = self.campaign.clone();
+        campaign["event_log"] = self.store.event_log(&self.campaign_id())?;
+        Ok(campaign)
+    }
+
+    fn keep(
+        &mut self,
+        mut campaign: Value,
+        played: bool,
+        memory: Value,
+        answer: &Value,
+    ) -> Result<(), String> {
         let id = self.campaign_id();
         let transcript = self.transcript(&memory);
-        let played = campaign != self.campaign;
         // Walking to where you stand is an answer, and nothing to write down.
         let written = !rows(&answer["steps"]).is_empty();
         if !played && !written && transcript == self.transcript(&self.memory) {
@@ -387,7 +432,9 @@ impl LiveTable {
         self.store.begin_immediate()?;
         let store = &mut self.store;
         let kept = (|| {
-            if played {
+            if played && self.saved {
+                store.save_changes(&self.campaign, &campaign)?;
+            } else if played {
                 store.save_snapshot(&campaign)?;
             }
             store.save_transcript(&id, &transcript)?;
@@ -398,10 +445,27 @@ impl LiveTable {
             let _ = self.store.rollback_hold();
             return Err(why);
         }
-        self.campaign = campaign;
+        if played {
+            log::recent(&mut campaign);
+            self.campaign = campaign;
+            self.saved = true;
+        }
         self.memory = memory;
+        self.shorten();
         self.state = next_state();
         Ok(())
+    }
+
+    /// Keep the lines a screen shows, and put the ones before them aside.
+    fn shorten(&mut self) {
+        let Some(lines) = self.memory["transcript"].as_array_mut() else {
+            return;
+        };
+        let past = lines.len().saturating_sub(SHOWN);
+        self.told.extend(lines.drain(..past));
+        if !self.told.is_empty() {
+            self.memory["transcript_before"] = json!(self.told.len());
+        }
     }
 
     /// The transcript row, as both hosts read it back.
@@ -423,10 +487,11 @@ impl LiveTable {
             let name = raw_text(&file["name"]);
             self.around["sounds"][&name] = json!(format!("/audio/{name}"));
         }
-        let table = Table::new(self.campaign.clone(), Value::Null);
+        let table = Table::new(self.campaign.take(), Value::Null);
         let (genre, start) = (&self.around["genre"], &self.around["starts_at"]);
         let (genre, start) = (raw_text(genre), raw_text(start));
         let scene = super::gm::scene(&table, &genre, &start, &self.notes["show"], false);
+        self.campaign = table.campaign;
         self.around["shown"] = gm_desk::shown(&mut self.notes, &scene);
         self.around["people"] = json!(self
             .campaign

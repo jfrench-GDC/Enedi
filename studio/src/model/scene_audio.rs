@@ -465,7 +465,9 @@ impl Studio {
         let Some(rows) = state.get("transcript").and_then(|value| value.as_array()) else {
             return;
         };
-        for (index, row) in rows.iter().enumerate().rev() {
+        // A long game sends only its latest lines, and says how many came before.
+        let before = state["transcript_before"].as_u64().unwrap_or(0);
+        for (index, row) in (before..).zip(rows).collect::<Vec<_>>().into_iter().rev() {
             let Some(sfx) = row.get("meta").and_then(|meta| meta.get("sfx")) else {
                 continue;
             };

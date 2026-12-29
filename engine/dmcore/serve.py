@@ -5315,7 +5315,7 @@ def _scenario_save(app: App, body: dict) -> tuple[int, dict]:
         revision = document_revision(app.scenario_path, current)
         if body.get("revision") != revision:
             return 409, {
-                "error": "The scenario changed. Copy any unsaved edits, then reopen the editor.",
+                "error": "This scenario changed on disk. Copy any unsaved edits, then reopen the editor.",
             }
         if dry:
             if not isinstance(posted, dict):
@@ -5349,7 +5349,7 @@ def _scenario_assist(app: App, body: dict) -> tuple[int, dict]:
         revision = document_revision(app.scenario_path, current)
         if body.get("revision") is not None and body.get("revision") != revision:
             return 409, {
-                "error": "The scenario changed. Copy any unsaved edits, then reopen the editor.",
+                "error": "This scenario changed on disk. Copy any unsaved edits, then reopen the editor.",
             }
         result = apply_scenario_ops(
             ops,

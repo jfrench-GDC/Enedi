@@ -1,6 +1,8 @@
 //! One saved catalogue campaign: who and what is in it, and what is written
 //! down when something happens.
 
+use std::collections::HashSet;
+
 use serde_json::{json, Map, Value};
 
 use super::dice::Dice;
@@ -231,8 +233,20 @@ impl Table {
             .filter(|entity| entity["kind"] == "pc" || entity["kind"] == "npc")
             .map(|entity| raw_text(&entity["id"]))
             .collect();
+        let mut known: HashSet<(String, String)> = rows(&self.campaign["edges"])
+            .iter()
+            .filter(|edge| edge["relation"] == "knows")
+            .map(|edge| (raw_text(&edge["src"]), raw_text(&edge["dst"])))
+            .collect();
         for person in people {
-            self.perceive(&person);
+            for id in self.perceived(&person) {
+                if !id.is_empty() && known.insert((person.clone(), id.clone())) {
+                    self.push(
+                        "edges",
+                        json!({"src": person, "dst": id, "relation": "knows", "data": {}}),
+                    );
+                }
+            }
         }
     }
 
@@ -272,21 +286,18 @@ impl Table {
         }
     }
 
-    fn perceive(&mut self, person: &str) {
-        let known: Vec<String> = rows(&self.campaign["facts"])
+    /// What someone knows of, in the order they are asked about it.
+    fn perceived(&self, person: &str) -> Vec<String> {
+        let mut reached: Vec<String> = rows(&self.campaign["facts"])
             .iter()
             .filter(|fact| has(&ids(&fact["known_by"]), person))
             .map(|fact| raw_text(&fact["id"]))
             .collect();
-        for fact in known {
-            self.link(person, &fact, "knows");
-        }
         let kind = raw_text(&self.campaign["entities"][person]["kind"]);
-        let mut reached = Vec::new();
         if kind == "npc" {
             let place = raw_text(&self.data(person)["location"]);
             if place.is_empty() || place == "gone" {
-                return;
+                return reached;
             }
             for edge in rows(&self.campaign["edges"]) {
                 if edge["src"] != place.as_str() || edge["relation"] != "has_feature" {
@@ -316,9 +327,7 @@ impl Table {
             }
             reached.extend(self.argued(person));
         }
-        for id in reached {
-            self.link(person, &id, "knows");
-        }
+        reached
     }
 
     /// Where an object is, after it moved.

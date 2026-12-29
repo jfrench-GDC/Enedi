@@ -23,6 +23,36 @@ const CONTEXT: &[&str] = &[
     "captured_at",
 ];
 
+/// How many rolls of this game are only in its saved log.
+const EARLIER: &str = "earlier_rolls";
+
+/// What a live table keeps at hand of each log.
+const AT_HAND: usize = 60;
+
+/// Leave a game's history in its save. A table keeps the latest of it, and the
+/// events its rules and its GM go back to: who argued what, and the places seen.
+pub(crate) fn recent(campaign: &mut Value) {
+    if let Some(rolls) = campaign["roll_log"].as_array_mut() {
+        let past = rolls.len().saturating_sub(AT_HAND);
+        rolls.drain(..past);
+        campaign[EARLIER] = json!(whole(&campaign[EARLIER]) + past as i64);
+    }
+    let Some(events) = campaign["event_log"].as_array_mut() else {
+        return;
+    };
+    let mut seen = std::collections::HashSet::new();
+    let mut kept: Vec<Value> = Vec::new();
+    while let Some(event) = events.pop() {
+        let kind = &event["type"];
+        let new_place = kind == "move" && seen.insert(raw_text(&event["payload"]["to"]));
+        if kept.len() < AT_HAND || new_place || kind == "quorum_move" {
+            kept.push(event);
+        }
+    }
+    kept.reverse();
+    *events = kept;
+}
+
 /// The player's own part of a command.
 pub(crate) fn asked(spec: &Value) -> Map<String, Value> {
     fields(spec)
@@ -110,17 +140,13 @@ pub(crate) fn seated(table: &Table) -> Value {
             "people": table.ids_of("pc"),
         },
     });
-    let seated = crate::replay::fingerprint(&snapshot.to_string());
-    let mut seated: Value = seated
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default();
+    let mut seated = crate::replay::fingerprint_of(&snapshot);
     // Earlier rolls are in earlier rows, and would make a long game's save grow
     // with the square of its length.
-    let before = table.rolled_before;
+    let before = usize::try_from(whole(&campaign[EARLIER])).unwrap_or(0) + table.rolled_before;
     if before > 0 {
         if let Some(rolls) = seated["rolls"].as_array_mut() {
-            rolls.drain(..before.min(rolls.len()));
+            rolls.drain(..table.rolled_before.min(rolls.len()));
             seated["rolls_before"] = json!(before);
         }
     }

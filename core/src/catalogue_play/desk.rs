@@ -128,8 +128,19 @@ pub(crate) type Done = Result<(), No>;
 
 /// Answer one request. Play this host does not have comes back `missing`.
 pub(crate) fn answer(mut request: Value) -> Value {
+    let (campaign, memory) = (request["campaign"].take(), request["memory"].take());
+    let mut reply = answer_on(&campaign, &memory, request);
+    for (key, unchanged) in [("campaign", campaign), ("memory", memory)] {
+        if reply.get(key).is_none() {
+            reply[key] = unchanged;
+        }
+    }
+    reply
+}
+
+/// Answer a request about this campaign. They come back only once it was played.
+pub(crate) fn answer_on(campaign: &Value, memory: &Value, mut request: Value) -> Value {
     let mut take = |key: &str| request[key].take();
-    let (campaign, memory) = (take("campaign"), take("memory"));
     let asked = take("request");
     let mut desk = Desk {
         table: Table::new(campaign.clone(), take("profile")),
@@ -149,20 +160,27 @@ pub(crate) fn answer(mut request: Value) -> Value {
     });
     let answered = desk.respond(&asked);
     if desk.asking.is_object() {
-        return json!({"ask": desk.asking, "campaign": campaign, "memory": memory});
+        return json!({"ask": desk.asking});
     }
     match answered {
         Ok((status, body)) => {
             desk.table.keep_dice();
-            if desk.table.campaign != campaign {
+            if desk.table.campaign != *campaign {
                 desk.table.relate_speech();
             }
-            json!({"status": status, "body": body, "campaign": desk.table.campaign,
-                   "memory": desk.memory, "steps": desk.steps, "notes": desk.notes,
-                   "session_log": desk.session_log})
+            // Moved, since a long game takes a while to copy.
+            let parts = [
+                ("status", json!(status)),
+                ("body", body),
+                ("campaign", desk.table.campaign),
+                ("memory", desk.memory),
+                ("steps", Value::Array(desk.steps)),
+                ("notes", desk.notes),
+                ("session_log", json!(desk.session_log)),
+            ];
+            parts.into_iter().collect()
         }
-        Err(refusal) => json!({"missing": true, "reason": refusal.reason,
-                               "campaign": campaign, "memory": memory}),
+        Err(refusal) => json!({"missing": true, "reason": refusal.reason}),
     }
 }
 
@@ -359,6 +377,9 @@ impl Desk {
         }
         for key in REMEMBERED {
             out[*key] = self.memory[*key].clone();
+        }
+        if truthy(&self.memory["transcript_before"]) {
+            out["transcript_before"] = self.memory["transcript_before"].clone();
         }
         if !truthy(&out["last_theater"]) {
             out["last_theater"] = out["last_gate"].clone();
