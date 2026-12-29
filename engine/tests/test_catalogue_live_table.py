@@ -614,6 +614,24 @@ def test_a_roll_that_waited_on_the_python_table_is_thrown_here(name, press, tmp_
     assert not _differences(_saved(here), _saved(there))
 
 
+def test_a_round_that_no_one_can_throw_does_not_hold_up_the_table(tmp_path):
+    """The Python table let a round wait in a game with no dice pool, and then refused everything."""
+    path, player = _scenario("ember_hollow", tmp_path), Seat("guest-of-this-test")
+    app = build_app(str(path), db=str(tmp_path / "table.sqlite.catalog.sqlite"), campaign_id="table", seed=5,
+                    manual=True, provider=ScriptedProvider(), validate=True)
+    app._hold_live_rolls()
+    seat = app._party_pcs()[0].id
+    serve.catalog_dispatch(app, {"method": "POST", "path": "/api/round", "body": {}, "gm": False, "seat": seat})
+    assert app.engine.campaign.procedure_state["pending"]["name"] == "roll_round"
+    app.store.close()
+    with _host(path, tmp_path / "table.sqlite", player):
+        assert player.ask("/api/seats/claim", {"seat": seat})[0] == 200
+        assert not player.ask("/api/state")[1]["waiting"]
+        for body in ({"type": "check", "ability": "STR", "dc": 9}, {"type": "continue_roll"}):
+            status, answer = player.ask("/api/act", body)
+            assert status == 200, answer
+
+
 LANTERN = SCENARIOS / "fixtures" / "lantern_struggle.yaml"
 
 

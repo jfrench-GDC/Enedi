@@ -303,6 +303,13 @@ impl LiveTable {
             None => begin(opening, &document, &rules, &id, &revision)?,
         };
         let mut table = Table::new(campaign, rules["profile"].clone());
+        // The Python table let a round wait in a game with no dice for it. Nobody could
+        // ever throw it, and it held up everything else.
+        let waits = &table.campaign["procedure_state"]["pending"]["spec"];
+        let idle = waits["type"] == "roll_round";
+        if idle && !table.pooled() {
+            drop_key(&mut table.campaign["procedure_state"], "pending");
+        }
         super::start::open(&mut table);
         if table.campaign["roller_state"].is_null() {
             table.campaign["roller_state"] = table.dice.saved();

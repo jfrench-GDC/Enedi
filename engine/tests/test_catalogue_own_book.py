@@ -112,7 +112,9 @@ def test_a_copied_debate_plays_without_python(renamed, tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("name", ["our-relay", "dicebound"])
 def test_the_gm_desk_of_a_copied_game_has_the_same_calendar_and_shelf(name, tmp_path, monkeypatch):
-    book = _relay(False) if name == "our-relay" else HOUSE
+    # The author's knife has the id of a shipped one, and it is the author's that counts.
+    knife = {"id": "knife", "name": "Our Knife", "notes": "Blunt."}
+    book = _relay(False) if name == "our-relay" else {**HOUSE, "kit": {"items": {**HOUSE["kit"]["items"], "knife": knife}}}
     _book(name, book, tmp_path, monkeypatch)
     path = tmp_path / "yard.yaml"
     path.write_text(live.FIGHT.format(ruleset=name), encoding="utf-8")
@@ -126,7 +128,8 @@ def test_the_gm_desk_of_a_copied_game_has_the_same_calendar_and_shelf(name, tmp_
     with live._host(path, tmp_path / "table.sqlite", gm):
         _, told = gm.ask("/api/gm/world")
     assert told["genre"] == expected["genre"]
-    assert [row["id"] for row in told["kit_items"]] == [row["id"] for row in expected["kit_items"]]
+    assert told["kit_items"] == expected["kit_items"]
+    assert name != "dicebound" or knife["name"] in [row["name"] for row in told["kit_items"]]
     assert told["desk"]["calendar"]["months"] == expected["desk"]["calendar"]["months"]
 
 

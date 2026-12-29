@@ -24,8 +24,9 @@ from . import test_catalogue_live_table as live
 from .record_play import FOLDER, _size, changed, packed
 
 _ask, _open, _stats = live.Seat.ask, live._host, enedi_core.stats_query
-# One ends in the Python table, one begins there, and the last one's dice are thrown anew each time.
-NOT_KEPT = ("test_a_roll_that_waited_on_the_python_table_is_thrown_here",
+# One ends in the Python table, two begin there, and the last one's dice are thrown anew each time.
+NOT_KEPT = ("test_a_round_that_no_one_can_throw_does_not_hold_up_the_table",
+            "test_a_roll_that_waited_on_the_python_table_is_thrown_here",
             "test_python_goes_on_from_a_table_that_rust_saved",
             "test_a_card_struggle_plays_the_same_live_without_python")
 _kept: dict[str, dict[str, str]] = {}

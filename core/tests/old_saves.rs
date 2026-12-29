@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use enedi_core::catalogue_play::live::{
-    refuse_old, LiveTable, Opening, Stop, OLD_SAVE, UNKNOWN_SAVE,
+    refuse_old, Answer, LiveTable, Opening, Stop, OLD_SAVE, UNKNOWN_SAVE,
 };
 use enedi_core::scenario_seed::campaign_from_scenario;
 use enedi_core::store::Store;
@@ -129,6 +129,35 @@ fn a_roll_that_waited_on_the_python_table_can_still_be_thrown() {
     });
     refuse_old(&shipped(), &database, TABLE).unwrap();
     open(&database, false).unwrap();
+}
+
+#[test]
+fn a_round_that_waits_in_a_game_with_no_dice_pool_is_let_go() {
+    let folder = folder("round");
+    let database = folder.join("t.sqlite").to_string_lossy().into_owned();
+    saved_with(&database, |campaign| {
+        let mut round = waiting(json!({"actor": "pc"}));
+        round["spec"] = json!({"type": "roll_round", "actor": "pc"});
+        campaign["procedure_state"]["pending"] = round;
+    });
+    let table = LiveTable::open(&Opening {
+        scenario: &shipped(),
+        database: &database,
+        table: TABLE,
+        fresh: false,
+        seed: Some("5"),
+        options: &[],
+        ai: None,
+    });
+    let mut table = table.map_err(String::from).unwrap();
+    let check = json!({"type": "check", "ability": "WIS", "dc": 9});
+    let asked =
+        json!({"method": "POST", "path": "/api/act", "body": check, "gm": true, "seat": ""});
+    let Answer::Done(status, answer) = table.request(&asked, &[]).map_err(String::from).unwrap()
+    else {
+        panic!("a check needs no model");
+    };
+    assert_eq!(status, 200, "{answer}");
 }
 
 #[test]
