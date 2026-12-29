@@ -114,8 +114,10 @@ impl Store {
         // What was written last can still be in the log beside the file. With none there,
         // SQLite is told that the file stays as it is. A Mac's own SQLite otherwise makes or
         // changes files beside it, even only to read.
-        let log = std::fs::metadata(format!("{path}-wal"));
-        let still = log.map_or(true, |log| log.len() == 0);
+        let still = ["wal", "journal"].iter().all(|log| {
+            let log = std::fs::metadata(format!("{path}-{log}"));
+            log.map_or(true, |log| log.len() == 0)
+        });
         let conn = match still.then(|| open_still(path)) {
             Some(Ok(conn)) => conn,
             _ => Connection::open(path).map_err(|err| err.to_string())?,
