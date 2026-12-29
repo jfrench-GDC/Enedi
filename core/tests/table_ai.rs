@@ -281,10 +281,12 @@ fn the_other_seat_plays_on_while_the_model_writes() {
     assert_eq!(spoken(&state), vec![line("player", "I wait.")]);
     let (status, moved) = bram.send("POST", "/api/move", json!({"to": "loft"}));
     assert_eq!(status, 200, "{moved}");
-    let (status, busy) = bram.send("POST", "/api/turn", json!({"text": "Me too."}));
-    assert_eq!(status, 409, "{busy}");
-    // A refused line does not end the turn it was refused for.
-    assert_eq!(bram.state()["turn_pending"], true);
+    // A refused line leaves the first one waiting, so the next is refused too.
+    for _ in 0..2 {
+        let (status, busy) = bram.send("POST", "/api/turn", json!({"text": "Me too."}));
+        assert_eq!(status, 409, "{busy}");
+        assert_eq!(bram.state()["turn_pending"], true);
+    }
 
     model.say.send("The tide goes out.".into()).unwrap();
     let (status, state) = turn.join().unwrap();

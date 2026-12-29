@@ -95,7 +95,7 @@ def check(profile: dict, draft: dict, roll: str | None, rng: random.Random) -> R
     if roll == "rolled":
         sheet["rolled"] = {a: sum(rng.randint(1, 6) for _ in range(3)) for a in ABILITIES}
         sheet["scores"] = dict(sheet["rolled"])
-    cls_name = str(sheet.get("class") or "")
+    cls_name = str(sheet.get("class") or "").strip()
     cls = CLASSES.get(cls_name) if check_choice(result, "class", [option(n) for n in CLASSES], "Class") else None
     if cls is None:
         cls_name, cls = "Fighter", CLASSES["Fighter"]

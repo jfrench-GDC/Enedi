@@ -1463,7 +1463,12 @@ fn roll(formula: &str, face: impl Fn(i64) -> Result<i64, String>) -> Result<Valu
         }
         kept.truncate(number as usize);
     }
-    Ok(json!({"total": kept.iter().sum::<i64>() + bonus, "dice": dice}))
+    let total = kept
+        .iter()
+        .sum::<i64>()
+        .checked_add(bonus)
+        .ok_or("That bonus is too large")?;
+    Ok(json!({"total": total, "dice": dice}))
 }
 
 /// The desk as a JSON call, for a host that keeps play somewhere else.
@@ -1516,7 +1521,17 @@ mod tests {
         assert_eq!(top("4d6 kh 3"), Ok(json!(18)));
         assert_eq!(top("4d6kl2"), Ok(json!(12)));
         for wrong in [
-            "", "six", "d", "0d6", "2d0", "2d6kh3", "2d6kx1", "2d6k", "2dé",
+            "",
+            "six",
+            "d",
+            "0d6",
+            "2d0",
+            "2d6kh3",
+            "2d6kx1",
+            "2d6k",
+            "2dé",
+            "1d20+9223372036854775807",
+            "1d20+99999999999999999999",
         ] {
             assert!(top(wrong).is_err(), "{wrong}");
         }

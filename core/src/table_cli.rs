@@ -9,6 +9,7 @@ use std::thread;
 use serde_json::{json, Value};
 
 use crate::catalog_worker;
+use crate::catalogue_play::live;
 use crate::content;
 use crate::native_host::NativeHost;
 use crate::scenario_check;
@@ -27,7 +28,10 @@ pub fn validate(scenario: &str) -> Result<String, String> {
     let document = document(scenario)?;
     let mut issues = scenario_check::issues(&document);
     if scenario_is_catalog(path)? {
-        issues.extend(catalog_worker::check(path)?);
+        issues.extend(match live::check(&document) {
+            Some(issues) => issues,
+            None => catalog_worker::check(path)?,
+        });
     } else {
         let campaign = campaign_from_scenario(path, "check")?;
         if let Some(message) = crate::packages::compile_note(&campaign["document"].to_string()) {

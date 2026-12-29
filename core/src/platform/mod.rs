@@ -11,25 +11,31 @@
 //! last committed catalogue, entitlements, installs and posts. Secrets stay
 //! out of player payloads and logs.
 
-mod checks;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod blobs;
+pub mod checks;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod fetch;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod neon;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod objects;
-mod shop;
+pub mod shop;
 mod sign;
-mod social;
+pub mod social;
+#[cfg(test)]
+pub(crate) mod test_database;
 
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
+#[cfg(not(target_arch = "wasm32"))]
+pub use neon::connect as connect_database;
 pub use sign::{
-    b64_decode, b64_encode, sign_object_url, sign_object_url_for, sign_token, verify_object_url,
-    verify_object_url_for, verify_session, verify_token,
+    b64_decode, b64_encode, hex_encode, sha256_hex, sign_object_url, sign_object_url_for,
+    sign_token, verify_object_url, verify_object_url_for, verify_session, verify_token,
 };
 
 #[derive(Clone, Debug, Default)]
@@ -49,12 +55,37 @@ pub struct PlatformState {
     reports: BTreeMap<String, Value>,
     committed: Option<Box<PlatformState>>,
     logs: Vec<String>,
+    /// Where the bytes are when a host keeps them out of `objects`.
+    #[cfg(not(target_arch = "wasm32"))]
+    blobs: Option<std::rc::Rc<blobs::Blobs>>,
+}
+
+impl PlatformState {
+    fn object(&self, key: &str) -> Option<Vec<u8>> {
+        let held = self
+            .objects
+            .get(key)
+            .and_then(Value::as_str)
+            .and_then(b64_decode);
+        #[cfg(not(target_arch = "wasm32"))]
+        let held = held.or_else(|| self.blobs.as_ref()?.get(key));
+        held
+    }
+
+    fn put_object(&mut self, key: String, bytes: &[u8]) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(blobs) = &self.blobs {
+            blobs.put(&key, bytes.to_vec());
+            return;
+        }
+        self.objects.insert(key, json!(b64_encode(bytes)));
+    }
 }
 
 #[derive(Debug)]
 pub struct HttpError {
-    status: u16,
-    message: String,
+    pub status: u16,
+    pub message: String,
 }
 
 impl HttpError {
@@ -87,7 +118,23 @@ struct Request {
 
 pub fn platform_service(request: &str) -> Result<String, String> {
     let request: Request = serde_json::from_str(request).map_err(|err| err.to_string())?;
+    let state = parse_state(&request.state)?;
+    serve(state, request)
+}
+
+/// The same service, with package and cover bytes kept in `blobs`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn platform_service_with(
+    request: &str,
+    blobs: Option<std::rc::Rc<blobs::Blobs>>,
+) -> Result<String, String> {
+    let request: Request = serde_json::from_str(request).map_err(|err| err.to_string())?;
     let mut state = parse_state(&request.state)?;
+    state.blobs = blobs;
+    serve(state, request)
+}
+
+fn serve(mut state: PlatformState, request: Request) -> Result<String, String> {
     merge_providers(&mut state, &request.providers);
     let now = if request.now == 0 {
         1_700_000_000
@@ -96,6 +143,7 @@ pub fn platform_service(request: &str) -> Result<String, String> {
     };
     let body = match request.op.as_str() {
         "shop" => shop_call(&state, &request, now),
+        "ai_prompt" => ai_prompt(&state, &request, now),
         "sync" => sync_call(&state, &request, now),
         "restore" => restore(&state),
         "inventory" => inventory(),
@@ -146,6 +194,8 @@ fn parse_state(value: &Value) -> Result<PlatformState, String> {
                     .collect()
             })
             .unwrap_or_default(),
+        #[cfg(not(target_arch = "wasm32"))]
+        blobs: None,
     })
 }
 
@@ -298,7 +348,7 @@ fn shop_call(state: &PlatformState, request: &Request, now: i64) -> Value {
         "/covers" => {
             shop::covers(state, &who, &request.body, &secret, now).map(|body| (state.clone(), body))
         }
-        "/admin/review" => shop::review(state, &who, &request.body),
+        "/admin/review" => shop::review(state, &who, &request.body, now),
         "/admin/recheck" => shop::recheck(state, &who, &request.body, &request.providers, now_ms),
         "/install" => shop::install(state, &who, &request.body, &secret, now),
         "" => return refuse(state, 404, "NOT_FOUND", "Not found."),
@@ -311,6 +361,17 @@ fn shop_call(state: &PlatformState, request: &Request, now: i64) -> Value {
             ok(next, 200, redact_value(&body))
         }
         Err(err) => refuse(state, err.status, "REJECTED", &err.message),
+    }
+}
+
+/// What to ask the AI reviewer before a package is checked, so that the host
+/// can wait for the answer without holding up the store.
+fn ai_prompt(state: &PlatformState, request: &Request, now: i64) -> Value {
+    let prompt = shop_caller(state, request, now)
+        .and_then(|who| shop::ai_prompt(state, &who, &request.route, &request.body));
+    match prompt {
+        Ok(messages) => json!({"ok": true, "status": 200, "result": messages}),
+        Err(err) => json!({"ok": false, "status": err.status, "error": err.message}),
     }
 }
 
@@ -422,6 +483,7 @@ fn sync_call(state: &PlatformState, request: &Request, now: i64) -> Value {
                         .insert(format!("{platform}:{external}"), post.clone());
                 }
                 if let Some(row) = next.social_accounts.get_mut(&platform) {
+                    row["last_synced_at"] = json!(social::unix_iso(now));
                     row["last_error"] = json!("");
                     if let Some(source) = learned.get("source_id") {
                         row["source_id"] = source.clone();
@@ -573,7 +635,10 @@ fn public_state(state: &PlatformState) -> Value {
 }
 
 fn log_line(state: &mut PlatformState, line: &str) {
+    const KEPT: usize = 200;
     state.logs.push(redact_text(line));
+    let old = state.logs.len().saturating_sub(KEPT);
+    state.logs.drain(..old);
 }
 
 fn redact_text(text: &str) -> String {

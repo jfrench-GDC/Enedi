@@ -688,6 +688,8 @@ mod tests {
             email: "justin@example.com".into(),
             name: "Justin".into(),
             role: "admin".into(),
+            banned: false,
+            email_verified: true,
         }
     }
 

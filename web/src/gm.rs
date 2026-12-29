@@ -11,6 +11,7 @@ pub fn refresh_fingerprint(state: &Value, seats: Option<&Value>) -> String {
     let transcript = state.get("transcript").and_then(|v| v.as_array());
     serde_json::json!({
         "n": transcript.map(|rows| rows.len()).unwrap_or(0),
+        "before": state.get("transcript_before"),
         "last": transcript.and_then(|rows| rows.last()).cloned(),
         "loc": state.get("location"),
         "pc": state.get("pc"),

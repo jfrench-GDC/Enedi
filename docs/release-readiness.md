@@ -109,6 +109,14 @@ Admin rights come from the account's `role` (checked by `public.is_admin_user`),
 
 A channel missing its secret shows the exact fix under Channels and in the Sync now summary. Redeploy after code or secret changes: `npm run bundle` in the function folder, then `deploy_function` with the zip, keeping `AUTH_BASE_URL` and `DATABASE_URL` (the restricted `socialsync` role) in `environment`.
 
+## Check the shop against the real services
+
+```sh
+tools/check-shop.sh
+```
+
+This makes a temporary Neon branch of the "Enedi Platform" project, applies `platform/accounts_store.sql` to it, first naming anything that SQL needs and the copy lacks, and takes a test item through selling, review, download, install, an update and withdrawal, with a restart between. It does that twice: on `enedi_platform_host`, and on the code of the `shop` function served from this computer. It connects as the database owner, so it does not test the narrower rights of the deployed `shopsvc` role. Then it deletes the branch, which also expires after two hours. It needs Rust, Node, and a Neon account that can open the project; the first run opens a browser to sign in. It stops before writing anything if an address is the live store's. `core/tests/check_shop.rs` runs the same check against stand-ins where a local Postgres is listening.
+
 ## Accounts and sign-in
 
 Studio requires an Enedi account. The sign-in screen offers email and password (with a mandatory emailed 6-digit confirmation code), a one-time email code instead of a password, password reset by code, and Google. Sessions live in the OS keychain.

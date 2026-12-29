@@ -4,9 +4,11 @@
 //! heads, action rows, backup, and the procedure tables used by the live host
 //! run on that handle. A nested host transaction joins the open write.
 
+use crate::past_commands::{Past, Row};
 use crate::store::Store;
 use rusqlite::{params_from_iter, Connection, OptionalExtension, Transaction};
 use serde_json::{json, Map, Value};
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 pub fn create_base_schema(tx: &Transaction<'_>) -> Result<(), String> {
@@ -264,6 +266,21 @@ fn json_text(value: &Value) -> Result<String, String> {
     serde_json::to_string(value).map_err(|err| err.to_string())
 }
 
+fn in_key_order(value: &Value) -> Value {
+    match value {
+        Value::Object(map) => {
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            keys.into_iter()
+                .map(|key| (key.clone(), in_key_order(&map[key])))
+                .collect::<Map<_, _>>()
+                .into()
+        }
+        Value::Array(rows) => rows.iter().map(in_key_order).collect(),
+        other => other.clone(),
+    }
+}
+
 fn parse_json(raw: Option<String>, fallback: &str) -> Result<Value, String> {
     match raw {
         Some(text) if !text.is_empty() => {
@@ -365,8 +382,21 @@ impl Store {
 
     pub fn save_snapshot(&mut self, campaign: &Value) -> Result<String, String> {
         let updated = iso_now(&self.conn)?;
-        self.with_write(|conn| write_snapshot(conn, campaign, &updated))?;
+        self.with_write(|conn| write_snapshot(conn, campaign, None, &updated))?;
         Ok(updated)
+    }
+
+    /// Save a campaign whose last saved state is `before`. Only the rows that
+    /// differ are written, so a long game costs no more than a short one.
+    pub fn save_changes(&mut self, before: &Value, campaign: &Value) -> Result<String, String> {
+        let updated = iso_now(&self.conn)?;
+        self.with_write(|conn| write_snapshot(conn, campaign, Some(before), &updated))?;
+        Ok(updated)
+    }
+
+    /// Everything that has happened in a game, from its first event.
+    pub fn event_log(&self, campaign_id: &str) -> Result<Value, String> {
+        event_log(&self.conn, campaign_id)
     }
 
     pub fn load_snapshot(&self, campaign_id: &str) -> Result<Value, String> {
@@ -421,14 +451,42 @@ impl Store {
     }
 
     pub fn load_session_host(&self, campaign_id: &str) -> Result<Option<String>, String> {
-        self.conn
+        let state: Option<String> = self
+            .conn
             .query_row(
                 "SELECT state FROM session_host WHERE campaign_id=?1",
                 [campaign_id],
                 |row| row.get(0),
             )
             .optional()
-            .map_err(|err| err.to_string())
+            .map_err(|err| err.to_string())?;
+        let past = past_commands(&self.conn, campaign_id)?;
+        let Some(text) = state else {
+            return Ok(None);
+        };
+        if past.is_empty() {
+            return Ok(Some(text));
+        }
+        let mut state: Value = serde_json::from_str(&text).map_err(|err| err.to_string())?;
+        past.join(&mut state);
+        Ok(Some(state.to_string()))
+    }
+
+    /// Save a table after one request: its state without the commands it settled
+    /// before, and the rows about commands that are new.
+    pub fn save_session_step(
+        &mut self,
+        campaign_id: &str,
+        state: &Value,
+        news: &[Row],
+    ) -> Result<(), String> {
+        self.with_write(|conn| {
+            write_session_state(conn, campaign_id, &state.to_string())?;
+            for (kind, id, row) in news {
+                write_past_command(conn, campaign_id, (kind, id, row))?;
+            }
+            Ok(())
+        })
     }
 
     pub fn save_session_host(&mut self, campaign_id: &str, state: &str) -> Result<(), String> {
@@ -441,13 +499,18 @@ impl Store {
         state: &str,
         crash_after: Option<&str>,
     ) -> Result<(), String> {
+        let mut slim: Value = serde_json::from_str(state).unwrap_or_default();
+        let past = Past::split(&mut slim);
         self.with_write(|conn| {
-            conn.execute(
-                "INSERT INTO session_host (campaign_id, state) VALUES (?1, ?2)
-                 ON CONFLICT(campaign_id) DO UPDATE SET state=excluded.state",
-                rusqlite::params![campaign_id, state],
-            )
-            .map_err(|err| err.to_string())?;
+            if past.is_empty() {
+                write_session_state(conn, campaign_id, state)?;
+            } else {
+                write_session_state(conn, campaign_id, &slim.to_string())?;
+            }
+            clear_past_commands(conn, campaign_id)?;
+            for row in past.rows() {
+                write_past_command(conn, campaign_id, row)?;
+            }
             if crash_after == Some("session") {
                 hold_crash_if_asked("session");
                 return Err("crash after session write".into());
@@ -464,6 +527,7 @@ impl Store {
                 [campaign_id],
             )
             .map_err(|err| err.to_string())?;
+            clear_past_commands(conn, campaign_id)?;
             Ok(())
         })
     }
@@ -537,7 +601,7 @@ impl Store {
     ) -> Result<i64, String> {
         let updated = iso_now(&self.conn)?;
         self.with_write(|conn| {
-            write_snapshot(conn, campaign, &updated)?;
+            write_snapshot(conn, campaign, None, &updated)?;
             if crash_after == Some("campaign") {
                 hold_crash_if_asked("campaign");
                 return Err("crash after campaign write".into());
@@ -895,14 +959,20 @@ fn write_transcript(conn: &Connection, campaign_id: &str, contents: &str) -> Res
     Ok(())
 }
 
-fn write_snapshot(conn: &Connection, campaign: &Value, updated_at: &str) -> Result<(), String> {
+fn write_snapshot(
+    conn: &Connection,
+    campaign: &Value,
+    before: Option<&Value>,
+    updated_at: &str,
+) -> Result<(), String> {
     let id = campaign
         .get("id")
         .and_then(Value::as_str)
         .ok_or_else(|| "campaign id missing".to_string())?;
     let runtime = match campaign.get("runtime") {
         Some(Value::Null) | None => None,
-        Some(value) => Some(json_text(value)?),
+        // The pin is compared as text, so both hosts write its keys in one order.
+        Some(value) => Some(json_text(&in_key_order(value))?),
     };
     let play_source = campaign
         .get("play_source")
@@ -981,7 +1051,7 @@ fn write_snapshot(conn: &Connection, campaign: &Value, updated_at: &str) -> Resu
             .map_err(|err| err.to_string())?;
         }
     }
-    write_graph(conn, campaign)?;
+    write_graph(conn, campaign, before)?;
     if let Some(transcript) = campaign.get("transcript").and_then(Value::as_str) {
         write_transcript(conn, id, transcript)?;
     }
@@ -996,14 +1066,123 @@ fn write_snapshot(conn: &Connection, campaign: &Value, updated_at: &str) -> Resu
     Ok(())
 }
 
-fn write_graph(conn: &Connection, campaign: &Value) -> Result<(), String> {
+fn write_session_state(conn: &Connection, campaign_id: &str, state: &str) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO session_host (campaign_id, state) VALUES (?1, ?2)
+         ON CONFLICT(campaign_id) DO UPDATE SET state=excluded.state",
+        [campaign_id, state],
+    )
+    .map_err(|err| err.to_string())?;
+    Ok(())
+}
+
+/// A save from before settled commands had their own rows has no such table.
+fn holds_past_commands(conn: &Connection) -> Result<bool, String> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='session_command')",
+        [],
+        |row| row.get(0),
+    )
+    .map_err(|err| err.to_string())
+}
+
+fn past_commands(conn: &Connection, campaign_id: &str) -> Result<Past, String> {
+    let mut past = Past::default();
+    if !holds_past_commands(conn)? {
+        return Ok(past);
+    }
+    let mut stmt = conn
+        .prepare("SELECT kind, id, body FROM session_command WHERE campaign_id=?1 ORDER BY rowid")
+        .map_err(|err| err.to_string())?;
+    let rows = stmt
+        .query_map([campaign_id], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get::<_, String>(2)?))
+        })
+        .map_err(|err| err.to_string())?;
+    for row in rows {
+        let (kind, id, body) = row.map_err(|err| err.to_string())?;
+        let body = serde_json::from_str(&body).map_err(|err| err.to_string())?;
+        past.insert((kind, id, body));
+    }
+    Ok(past)
+}
+
+fn write_past_command(
+    conn: &Connection,
+    campaign_id: &str,
+    (kind, id, body): (&str, &str, &Value),
+) -> Result<(), String> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS session_command (
+             campaign_id TEXT NOT NULL,
+             kind TEXT NOT NULL,
+             id TEXT NOT NULL,
+             body TEXT NOT NULL,
+             PRIMARY KEY (campaign_id, kind, id)
+         )",
+    )
+    .map_err(|err| err.to_string())?;
+    conn.execute(
+        "INSERT INTO session_command (campaign_id, kind, id, body) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(campaign_id, kind, id) DO UPDATE SET body=excluded.body",
+        rusqlite::params![campaign_id, kind, id, json_text(body)?],
+    )
+    .map_err(|err| err.to_string())?;
+    Ok(())
+}
+
+fn clear_past_commands(conn: &Connection, campaign_id: &str) -> Result<(), String> {
+    if holds_past_commands(conn)? {
+        conn.execute(
+            "DELETE FROM session_command WHERE campaign_id=?1",
+            [campaign_id],
+        )
+        .map_err(|err| err.to_string())?;
+    }
+    Ok(())
+}
+
+/// The rows of one list that were saved last, by what names each of them.
+fn saved_rows<'a, K: Eq + std::hash::Hash>(
+    before: Option<&'a Value>,
+    list: &str,
+    key: impl Fn(&'a Value) -> K,
+) -> HashMap<K, &'a Value> {
+    before
+        .and_then(|before| before.get(list))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|row| (key(row), row))
+        .collect()
+}
+
+fn edge_key(edge: &Value) -> (&str, &str, &str) {
+    (
+        as_str(edge, "src"),
+        as_str(edge, "dst"),
+        as_str(edge, "relation"),
+    )
+}
+
+fn row_id(row: &Value) -> &str {
+    as_str(row, "id")
+}
+
+/// Write the lists of a campaign. `before` is what the store already holds of it,
+/// and a row that is the same there is left alone.
+fn write_graph(conn: &Connection, campaign: &Value, before: Option<&Value>) -> Result<(), String> {
     let id = as_str(campaign, "id");
     let entities = campaign
         .get("entities")
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
+    let kept = before.and_then(|before| before["entities"].as_object());
     for (entity_id, entity) in &entities {
+        if kept.is_some_and(|kept| kept.get(entity_id) == Some(entity)) {
+            continue;
+        }
         conn.execute(
             "INSERT INTO entities (id, campaign_id, kind, name, data)
              VALUES (?1,?2,?3,?4,?5)
@@ -1024,7 +1203,11 @@ fn write_graph(conn: &Connection, campaign: &Value) -> Result<(), String> {
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
+    let kept = saved_rows(before, "edges", edge_key);
     for edge in &edges {
+        if kept.get(&edge_key(edge)) == Some(&edge) {
+            continue;
+        }
         conn.execute(
             "INSERT INTO edges (campaign_id, src, dst, relation, data)
              VALUES (?1,?2,?3,?4,?5)
@@ -1045,7 +1228,11 @@ fn write_graph(conn: &Connection, campaign: &Value) -> Result<(), String> {
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
+    let kept = saved_rows(before, "facts", row_id);
     for fact in &facts {
+        if kept.get(row_id(fact)) == Some(&fact) {
+            continue;
+        }
         conn.execute(
             "INSERT INTO facts (id, campaign_id, kind, text, known_by)
              VALUES (?1,?2,?3,?4,?5)
@@ -1061,16 +1248,9 @@ fn write_graph(conn: &Connection, campaign: &Value) -> Result<(), String> {
         )
         .map_err(|err| err.to_string())?;
     }
-    let live_ids: Vec<String> = entities.keys().cloned().collect();
+    let live_ids: HashSet<&str> = entities.keys().map(String::as_str).collect();
     delete_missing_ids(conn, "entities", id, &live_ids)?;
-    let mut live_edges = Vec::new();
-    for edge in &edges {
-        live_edges.push((
-            as_str(edge, "src").to_string(),
-            as_str(edge, "dst").to_string(),
-            as_str(edge, "relation").to_string(),
-        ));
-    }
+    let live_edges: HashSet<_> = edges.iter().map(edge_key).collect();
     let mut stmt = conn
         .prepare("SELECT src, dst, relation FROM edges WHERE campaign_id=?1")
         .map_err(|err| err.to_string())?;
@@ -1086,7 +1266,7 @@ fn write_graph(conn: &Connection, campaign: &Value) -> Result<(), String> {
     let mut stale = Vec::new();
     for row in rows {
         let key = row.map_err(|err| err.to_string())?;
-        if !live_edges.contains(&key) {
+        if !live_edges.contains(&(key.0.as_str(), key.1.as_str(), key.2.as_str())) {
             stale.push(key);
         }
     }
@@ -1098,14 +1278,15 @@ fn write_graph(conn: &Connection, campaign: &Value) -> Result<(), String> {
         )
         .map_err(|err| err.to_string())?;
     }
-    let live_facts: Vec<String> = facts
-        .iter()
-        .filter_map(|fact| fact.get("id").and_then(Value::as_str).map(str::to_string))
-        .collect();
+    let live_facts: HashSet<&str> = facts.iter().map(row_id).collect();
     delete_missing_ids(conn, "facts", id, &live_facts)?;
 
     if let Some(rolls) = campaign.get("roll_log").and_then(Value::as_array) {
+        let kept = saved_rows(before, "roll_log", row_id);
         for roll in rolls {
+            if kept.get(row_id(roll)) == Some(&roll) {
+                continue;
+            }
             conn.execute(
                 "INSERT INTO roll_log
                  (id, campaign_id, ts, actor, formula, total, dice, modifier, purpose, outcome)
@@ -1130,7 +1311,11 @@ fn write_graph(conn: &Connection, campaign: &Value) -> Result<(), String> {
         }
     }
     if let Some(events) = campaign.get("event_log").and_then(Value::as_array) {
+        let kept = saved_rows(before, "event_log", row_id);
         for event in events {
+            if kept.contains_key(row_id(event)) {
+                continue;
+            }
             conn.execute(
                 "INSERT OR IGNORE INTO event_log (id, campaign_id, ts, type, payload)
                  VALUES (?1,?2,?3,?4,?5)",
@@ -1144,6 +1329,9 @@ fn write_graph(conn: &Connection, campaign: &Value) -> Result<(), String> {
             )
             .map_err(|err| err.to_string())?;
         }
+    }
+    if before.is_some_and(|before| before.get("utterances") == campaign.get("utterances")) {
+        return Ok(());
     }
     conn.execute("DELETE FROM utterances WHERE campaign_id=?1", [id])
         .map_err(|err| err.to_string())?;
@@ -1180,7 +1368,7 @@ fn delete_missing_ids(
     conn: &Connection,
     table: &str,
     campaign_id: &str,
-    live: &[String],
+    live: &HashSet<&str>,
 ) -> Result<(), String> {
     let mut stmt = conn
         .prepare(&format!("SELECT id FROM {table} WHERE campaign_id=?1"))
@@ -1191,7 +1379,7 @@ fn delete_missing_ids(
     let mut stale = Vec::new();
     for row in rows {
         let found = row.map_err(|err| err.to_string())?;
-        if !live.iter().any(|id| id == &found) {
+        if !live.contains(found.as_str()) {
             stale.push(found);
         }
     }
@@ -1310,20 +1498,7 @@ fn load_snapshot(conn: &Connection, campaign_id: &str, path: &str) -> Result<Val
             }))
         },
     )?;
-    campaign["event_log"] = json_rows(
-        conn,
-        "SELECT id, campaign_id, ts, type, payload FROM event_log WHERE campaign_id=?1 ORDER BY rowid",
-        campaign_id,
-        |row| {
-            Ok(json!({
-                "id": row.get::<_, String>(0)?,
-                "campaign_id": row.get::<_, String>(1)?,
-                "ts": row.get::<_, String>(2)?,
-                "type": row.get::<_, String>(3)?,
-                "payload": parse_json(row.get::<_, Option<String>>(4)?, "{}").unwrap_or_else(|_| json!({})),
-            }))
-        },
-    )?;
+    campaign["event_log"] = event_log(conn, campaign_id)?;
     campaign["utterances"] = match json_rows(
         conn,
         "SELECT id, role, who, text, ts FROM utterances WHERE campaign_id=?1 ORDER BY rowid",
@@ -1342,6 +1517,23 @@ fn load_snapshot(conn: &Connection, campaign_id: &str, path: &str) -> Result<Val
         Err(_) => json!([]),
     };
     Ok(campaign)
+}
+
+fn event_log(conn: &Connection, campaign_id: &str) -> Result<Value, String> {
+    json_rows(
+        conn,
+        "SELECT id, campaign_id, ts, type, payload FROM event_log WHERE campaign_id=?1 ORDER BY rowid",
+        campaign_id,
+        |row| {
+            Ok(json!({
+                "id": row.get::<_, String>(0)?,
+                "campaign_id": row.get::<_, String>(1)?,
+                "ts": row.get::<_, String>(2)?,
+                "type": row.get::<_, String>(3)?,
+                "payload": parse_json(row.get::<_, Option<String>>(4)?, "{}").unwrap_or_else(|_| json!({})),
+            }))
+        },
+    )
 }
 
 fn json_rows(

@@ -350,11 +350,43 @@ pub fn complete_command(body: &str, command: &str) -> Result<String, String> {
             receipt["rolls"] = rolls.clone();
         }
     }
-    let session = finished.get("session").cloned().unwrap_or(json!({}));
+    let session = log_session(&finished);
+    if let Some(id) = command_identity(&command) {
+        if let Some(prior) = session.get("command_log").and_then(|log| log.get(&id)) {
+            let stored = prior.get("digest").and_then(Value::as_str).unwrap_or("");
+            if stored != command_digest(&command) {
+                return Err("command payload conflict".into());
+            }
+        }
+    }
     if terminal(&finished) {
         finished = remember_command(finished, &session, &command);
+    } else {
+        finished = carry_log(finished, &session);
     }
     Ok(finished.to_string())
+}
+
+/// The nested session plus any command log already stamped on the finished body.
+///
+/// A host may hand back either one alone, and dropping the other would forget
+/// every earlier id.
+fn log_session(finished: &Value) -> Value {
+    let mut session = finished.get("session").cloned().unwrap_or(json!({}));
+    let mut log = session
+        .get("command_log")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    if let Some(body_log) = finished.get("command_log").and_then(Value::as_object) {
+        for (id, row) in body_log {
+            log.insert(id.clone(), row.clone());
+        }
+    }
+    if !log.is_empty() {
+        session["command_log"] = Value::Object(log);
+    }
+    session
 }
 
 fn require_schema(command: &Value) -> Result<(), String> {
@@ -438,7 +470,11 @@ fn remember_command(mut finished: Value, session: &Value, command: &Value) -> Va
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
-    let seq = next_sequence(&log);
+    let seq = log
+        .get(&id)
+        .and_then(|row| row.get("seq"))
+        .and_then(i64_of)
+        .unwrap_or_else(|| next_sequence(&log));
     log.insert(
         id,
         json!({

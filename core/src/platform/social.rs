@@ -4,7 +4,7 @@
 
 use serde_json::{json, Value};
 
-const LIMIT: usize = 20;
+pub const LIMIT: usize = 20;
 
 #[derive(Debug)]
 pub struct SyncSkip(pub String);
@@ -44,7 +44,7 @@ fn now_iso() -> String {
     unix_iso_ms(ms)
 }
 
-fn parse_iso(value: &str) -> Option<String> {
+pub fn parse_iso(value: &str) -> Option<String> {
     if value.is_empty() {
         return None;
     }
@@ -125,9 +125,7 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     era * 146097 + doe - 719468
 }
 
-fn unix_iso(secs: i64) -> String {
-    // Tests compare exact ISO strings from fixtures; unix conversion is only
-    // used for TikTok create_time seconds.
+pub fn unix_iso(secs: i64) -> String {
     let days = secs.div_euclid(86400);
     let tod = secs.rem_euclid(86400);
     let (year, month, day) = civil_from_days(days);
@@ -151,7 +149,7 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
     (year, m, d)
 }
 
-fn bare(handle: &str) -> String {
+pub fn bare(handle: &str) -> String {
     handle.trim().trim_start_matches('@').to_string()
 }
 

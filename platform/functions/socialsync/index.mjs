@@ -1,10 +1,15 @@
 // Pulls recent posts from the enabled rows of social_accounts into
 // social_posts. Callers: the hourly Neon schedule trigger, or a signed-in
 // platform admin ("Sync now" in Studio) with a Neon Auth JWT.
+// Parsers, skip messages, token restoration, and auth rejection reasons come
+// from Rust. This adapter keeps jose JWKS, Postgres, and live social HTTP.
 import { attachDatabasePool } from '@neon/functions';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import pg from 'pg';
-import { SOURCES, SyncSkip } from './sources.mjs';
+import { fetchPlatform, SyncSkip } from './adapter.mjs';
+import { loadRust, rustCall } from './rust.mjs';
+
+export { fetchPlatform, SyncSkip };
 
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 3 });
 attachDatabasePool(pool);
@@ -29,33 +34,61 @@ const tokens = {
   },
 };
 
+async function jwtReport(authorization) {
+  if (!authorization.toLowerCase().startsWith('bearer ') || !jwks) {
+    return { status: 'invalid' };
+  }
+  try {
+    const { payload } = await jwtVerify(authorization.slice(7), jwks, { issuer });
+    return { status: 'ok', sub: payload.sub };
+  } catch (err) {
+    return { status: err.code === 'ERR_JWT_EXPIRED' ? 'expired' : 'invalid' };
+  }
+}
+
 // Neon strips client-set X-Neon-* headers, so this one attests a trigger call.
 // Returns { caller } or { reason } for the 401 body.
 async function authorize(request) {
-  if (request.headers.get('x-neon-trigger-invocation-id')) return { caller: 'schedule' };
-  const auth = request.headers.get('authorization') ?? '';
-  if (!auth.toLowerCase().startsWith('bearer ')) return { reason: 'sign in as a platform admin' };
-  if (!jwks) return { reason: 'AUTH_BASE_URL is not set on this function' };
-  let sub;
-  try {
-    ({ payload: { sub } } = await jwtVerify(auth.slice(7), jwks, { issuer }));
-  } catch (err) {
-    return { reason: err.code === 'ERR_JWT_EXPIRED' ? 'session expired' : 'invalid token' };
+  const trigger = request.headers.get('x-neon-trigger-invocation-id');
+  const authorization = request.headers.get('authorization') ?? '';
+  const jwt = trigger ? { status: 'invalid' } : await jwtReport(authorization);
+  let role = '';
+  let banned = false;
+  if (!trigger && jwt.status === 'ok' && jwt.sub) {
+    const { rows } = await pool.query('select public.account_facts($1) as facts', [jwt.sub]);
+    const facts = rows[0]?.facts ?? {};
+    role = facts.role ?? '';
+    banned = Boolean(facts.banned);
   }
-  if (!sub) return { reason: 'invalid token' };
-  const { rows } = await pool.query('select public.is_admin_user($1) as admin', [sub]);
-  return rows[0]?.admin ? { caller: `admin:${sub}` } : { reason: 'not a platform admin' };
+  try {
+    return await rustCall('social.decide_caller', {
+      trigger_invocation_id: trigger,
+      authorization,
+      jwks_configured: Boolean(jwks),
+      jwt,
+      role,
+      banned,
+    });
+  } catch (err) {
+    return { reason: err.reason || 'invalid token' };
+  }
 }
 
 async function upsert(platform, posts) {
   for (const p of posts) {
+    const identity = await rustCall('social.upsert_identity', {
+      platform,
+      external_id: p.external_id,
+    }).catch((err) => {
+      throw new Error(err.message);
+    });
     await pool.query(
       `insert into social_posts (platform, external_id, author, text, url, media_url, posted_at)
        values ($1, $2, $3, $4, $5, $6, $7)
        on conflict (platform, external_id) do update set
          author = excluded.author, text = excluded.text, url = excluded.url,
          media_url = excluded.media_url, posted_at = excluded.posted_at`,
-      [platform, p.external_id, p.author, p.text, p.url, p.media_url, p.posted_at],
+      [identity.platform, identity.external_id, p.author, p.text, p.url, p.media_url, p.posted_at],
     );
   }
 }
@@ -64,22 +97,29 @@ export async function syncAll({ fetchImpl = fetch, env = process.env, only = nul
   const { rows } = await pool.query('select * from social_accounts where enabled order by platform');
   const report = {};
   for (const account of rows) {
-    if (only && account.platform !== only) continue;
+    if (!(await rustCall('social.include_account', { only, platform: account.platform }))) continue;
     const learned = {};
-    const ctx = { fetchImpl, env, tokens, remember: (fields) => Object.assign(learned, fields) };
     try {
-      const posts = await SOURCES[account.platform](account, ctx);
+      const posts = await fetchPlatform(account, {
+        fetchImpl,
+        env,
+        tokenStore: tokens,
+        remember: (fields) => Object.assign(learned, fields),
+      });
       await upsert(account.platform, posts);
       await pool.query(
         `update social_accounts set last_synced_at = now(), last_error = '',
            source_id = coalesce(nullif($2, ''), source_id) where platform = $1`,
         [account.platform, learned.source_id ?? ''],
       );
-      report[account.platform] = { ok: true, posts: posts.length };
+      report[account.platform] = await rustCall('social.sync_ok_report', { posts: posts.length });
     } catch (err) {
-      const message = String(err instanceof SyncSkip ? err.message : `Sync failed: ${err.message}`).slice(0, 500);
+      const message = await rustCall('social.sync_error', {
+        skip: err instanceof SyncSkip,
+        message: String(err.message ?? err),
+      });
       await pool.query('update social_accounts set last_error = $2 where platform = $1', [account.platform, message]);
-      report[account.platform] = { ok: false, error: message };
+      report[account.platform] = await rustCall('social.sync_fail_report', { error: message });
       if (!(err instanceof SyncSkip)) console.error(`socialsync ${account.platform}:`, err);
     }
   }
@@ -87,10 +127,23 @@ export async function syncAll({ fetchImpl = fetch, env = process.env, only = nul
 }
 
 export default {
-  async fetch() {
-    return Response.json(
-      { error: 'The social-sync HTTP host is the Rust platform service.' },
-      { status: 410 },
-    );
+  async fetch(request) {
+    await loadRust();
+    try {
+      await rustCall('social.route', { method: request.method });
+    } catch (err) {
+      return Response.json({ error: err.message }, { status: err.status || 405 });
+    }
+    const { caller, reason } = await authorize(request);
+    if (!caller) {
+      return Response.json(await rustCall('social.unauthorized', { reason }), { status: 401 });
+    }
+    const body = await request.json().catch(() => ({}));
+    const only = (await rustCall('social.only_platform', { body })).only;
+    const report = await syncAll({ only });
+    console.log(`socialsync by ${caller} at ${body.data?.scheduled_at ?? new Date().toISOString()}:`, JSON.stringify(report));
+    return Response.json({ ok: true, report });
   },
 };
+
+export { authorize, jwtReport };

@@ -1,0 +1,21 @@
+[package]
+name = "enedi-platform"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Shop, socialsync, and accounts service decisions. Neon, S3, and live network stay in adapters."
+license-file = "../../LICENSE"
+
+[lib]
+crate-type = ["lib", "cdylib"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+# Shop packages are zip archives. Studio already reads the same format.
+zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
+# PNG and JPEG decode for shop cover/image fingerprints. Studio already vendors image.
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
+# Package format, dependencies, compatibility, pins, and rollback.
+enedi-core = { path = "../../core" }

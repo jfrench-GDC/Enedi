@@ -1249,6 +1249,7 @@ dependencies = [
  "png 0.18.1",
  "postgres",
  "postgres-native-tls",
+ "regex",
  "rusqlite",
  "schemars",
  "serde",
@@ -1259,6 +1260,18 @@ dependencies = [
  "unicode-normalization",
  "ureq",
  "uuid",
+ "zip",
+]
+
+[[package]]
+name = "enedi-platform"
+version = "0.1.0"
+dependencies = [
+ "enedi-core",
+ "image",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
  "zip",
 ]
 
@@ -4664,6 +4677,7 @@ dependencies = [
  "base64 0.22.1",
  "cpal",
  "enedi-core",
+ "enedi-platform",
  "flacenc",
  "flate2",
  "getrandom 0.4.3",

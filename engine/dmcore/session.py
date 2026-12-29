@@ -989,6 +989,12 @@ def replay_seated(engine: Engine, spec: dict) -> dict | None:
     command_id, digest = _command_identity(spec)
     if not command_id:
         return None
+    # A draft writes nothing itself. The host knows which actor and
+    # decision it supplied when the desk settled an answer or cancellation.
+    if isinstance(getattr(engine, "_deferred_play_commits", None), list):
+        settled = _replay_host_settled(engine, spec)
+        if settled is not None:
+            return {"ok": True, **settled}
     prior = _stored_command(engine, command_id)
     if prior is None:
         return None
@@ -1168,18 +1174,18 @@ def _commit_play_step(
     campaign = getattr(engine, "campaign", None)
     if campaign is None:
         return
-    if store is None or isinstance(getattr(engine, "_deferred_play_commits", None), list):
-        _defer_play_commit(
-            engine, spec, ok=ok, error=error, chooser=chooser, receipt=receipt,
-            command_id=command_id, digest=digest, result=result,
-        )
-        return
     stored = receipt
     if stored is not None:
         raw_id = spec.get("command_id") if isinstance(spec, dict) else None
         if isinstance(raw_id, str) and raw_id and "id" not in stored:
             stored = dict(stored)
             stored["id"] = raw_id
+    if store is None or isinstance(getattr(engine, "_deferred_play_commits", None), list):
+        _defer_play_commit(
+            engine, spec, ok=ok, error=error, chooser=chooser, receipt=stored,
+            command_id=command_id, digest=digest, result=result,
+        )
+        return
     if hasattr(store, "commit_play_step"):
         try:
             store.commit_play_step(
@@ -2253,7 +2259,8 @@ class Session:
                 result = execute_action(spec, self.engine)
                 results.append(result)
                 for extra in self.engine._results:
-                    if extra.get("kind") == "omen" and extra not in results:
+                    if extra.get("kind") == "omen" and not extra.get("_shown"):
+                        extra["_shown"] = True  # An omen is told with one line, not with each after it.
                         results.append(extra)
                 if result.get("status") == "waiting_roll":
                     return list(specs[index + 1:])

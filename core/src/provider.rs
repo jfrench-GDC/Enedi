@@ -1110,7 +1110,7 @@ fn has_intent(text: &str, words: &[&str]) -> bool {
     false
 }
 
-fn split_sentences(line: &str) -> Vec<String> {
+pub(crate) fn split_sentences(line: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut current = String::new();
     for ch in line.chars() {

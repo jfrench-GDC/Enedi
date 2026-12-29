@@ -3,6 +3,8 @@
 //! Python used to issue these SELECT statements through the host handle.
 //! The queries stay here so the host adapter does not own the SQL.
 
+use crate::catalogue_play::live::Stop;
+use crate::catalogue_play::playtest::{self, Batch};
 use crate::store::Store;
 use rusqlite::{params_from_iter, types::Value as SqlValue, Connection};
 use serde_json::{json, Map, Value};
@@ -990,7 +992,7 @@ fn cohort_route_rates(
     Ok(routes(doc, n, &reached))
 }
 
-fn feature_manifest(doc: &Value, observed: &[String]) -> Value {
+pub(crate) fn feature_manifest(doc: &Value, observed: &[String]) -> Value {
     let mut panels = vec!["checks", "kpi", "outcomes_by_source", "stuck", "versions"];
     let places = doc.get("locations").and_then(Value::as_array);
     if places.is_some_and(|rows| !rows.is_empty()) {
@@ -1456,6 +1458,12 @@ fn replay_campaign(store: &Store, db: &str, args: &[String]) -> Result<Value, St
     if let Some(document) = procedure {
         return replay_procedure(&campaign, &meta, &document, &actions, seed.as_i64());
     }
+    match playtest::replay(store, campaign_id, &document, &actions) {
+        Ok(verdict) => return Ok(verdict),
+        Err(Stop::Failed(why)) => return Err(why),
+        // Rules that were edited, or a save from before they were pinned.
+        Err(Stop::Elsewhere(_)) => {}
+    }
     let scenario = meta["scenario_id"].as_str().unwrap_or("");
     let command = [
         "--cmd",
@@ -1610,7 +1618,20 @@ fn batch_playtests(
     let path = crate::catalog_worker::absolute(&path);
     let path = path.to_string_lossy().into_owned();
     let Some(document) = play_document(&path, &doc) else {
-        drop(store);
+        let count = |name: &str, unset: i64| {
+            let given = flag(args, name).and_then(|text| text.parse::<i64>().ok());
+            given.unwrap_or(unset).max(0)
+        };
+        let batch = Batch {
+            seeded: count("--n-det", 5),
+            live: count("--n-live", 5),
+            most_steps: count("--step-cap", 80),
+        };
+        match playtest::batch(&mut store, &doc, &batch) {
+            Ok(played) => return Ok(played),
+            Err(Stop::Failed(why)) => return Err(why),
+            Err(Stop::Elsewhere(_)) => drop(store),
+        }
         let mut command = vec!["--scenario".into(), path, "--no-llm".into()];
         for name in ["--cmd", "--n-det", "--n-live", "--step-cap"] {
             if let Some(value) = flag(args, name) {

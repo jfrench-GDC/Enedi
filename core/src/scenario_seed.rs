@@ -10,6 +10,7 @@ use serde_json::{json, Map, Value};
 
 use crate::content;
 use crate::input_sources;
+use crate::kernel_document;
 use crate::scenario_play;
 use crate::store::Store;
 
@@ -114,7 +115,7 @@ fn procedure_document(scenario: &Path, source: &Value, beside: &Map<String, Valu
         return document;
     }
     if let Some(ruleset) = source.get("ruleset").and_then(Value::as_str) {
-        if let Some(document) = ruleset_procedures(scenario, ruleset) {
+        if let Some(document) = ruleset_procedures(scenario, source, ruleset) {
             return document;
         }
     }
@@ -132,7 +133,7 @@ fn named_procedures(value: Option<&Value>) -> Option<Value> {
         .map(|rows| json!({"procedures": rows}))
 }
 
-fn ruleset_procedures(scenario: &Path, ruleset: &str) -> Option<Value> {
+fn ruleset_procedures(scenario: &Path, source: &Value, ruleset: &str) -> Option<Value> {
     if ruleset.is_empty() || ruleset.contains('/') || ruleset.contains('\\') {
         return None;
     }
@@ -143,7 +144,11 @@ fn ruleset_procedures(scenario: &Path, ruleset: &str) -> Option<Value> {
         let Ok(book) = serde_json::from_str::<Value>(&text) else {
             continue;
         };
-        let Some(procedures) = book.get("procedures") else {
+        let Some(procedures) = book.get("procedures").filter(|rows| !rows.is_null()) else {
+            if let Some(mut document) = kernel_document::compile(&book) {
+                kernel_document::deal(&mut document, &book, source);
+                return Some(document);
+            }
             continue;
         };
         if procedures
@@ -222,6 +227,31 @@ mod tests {
         assert!(scenario_is_catalog(&path).unwrap());
         let campaign = campaign_from_scenario(&path, "minster-requiem").unwrap();
         assert_eq!(campaign["seats"], json!(["pc"]));
+    }
+
+    #[test]
+    fn a_new_table_reads_each_number_from_the_source_the_book_names() {
+        let start = |source: &str| {
+            let beside = json!({"title": "Dock", "party": [{"id": "ada"}], "procedures": {
+                "version": 1, "revision": "1", "binding_version": 2,
+                "resources": [{"id": "force"}, {"id": "focus"}],
+                "procedures": [{
+                    "id": "push", "player_action": true,
+                    "inputs": [{"name": "force", "type": "number", "source": {"ref": source}}],
+                    "steps": [{"op": "adjust", "resource": "force", "amount": {"ref": "input.force"}}]
+                }]
+            }});
+            campaign_from_parts(
+                Path::new("dock.yaml"),
+                None,
+                beside.as_object().unwrap(),
+                "dock",
+            )
+        };
+        let campaign = start("resource.focus").unwrap();
+        let push = &campaign["document"]["procedures"][0];
+        assert_eq!(push["steps"][0]["amount"]["ref"], "resource.focus");
+        assert!(start("resource.gone").is_err());
     }
 
     #[test]

@@ -117,6 +117,40 @@ pub fn post_json(url: &str, headers: &[(&str, &str)], body: &Value) -> Result<Va
     }
 }
 
+/// The AI reviewer's answer, in the shape the shop's checks read. A failure is
+/// kept as words for the moderator, since a review can go on without it.
+pub fn ask_reviewer(base: &str, key: &str, model: &str, messages: &Value) -> Value {
+    let url = format!("{}/v1/chat/completions", base.trim_end_matches('/'));
+    let sent = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(90))
+        .build()
+        .post(&url)
+        .set("content-type", "application/json")
+        .set("authorization", &format!("Bearer {key}"))
+        .send_string(
+            &json!({
+                "model": model,
+                "messages": messages,
+                "response_format": {"type": "json_object"},
+            })
+            .to_string(),
+        );
+    let words = match sent {
+        Ok(response) => response
+            .into_string()
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .map(|reply| reply["choices"][0]["message"]["content"].clone())
+            .ok_or_else(|| "The AI reviewer's answer could not be read.".to_string()),
+        Err(ureq::Error::Status(code, _)) => Err(format!("The AI reviewer answered {code}.")),
+        Err(err) => Err(transport_failed(&url, err)),
+    };
+    match words {
+        Ok(reply) => json!({"model": model, "reply": reply}),
+        Err(message) => json!({"error": message}),
+    }
+}
+
 pub fn fetch_jwks(url: &str) -> Result<Value, String> {
     get_json(url, &[])
 }

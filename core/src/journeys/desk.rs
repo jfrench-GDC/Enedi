@@ -44,7 +44,7 @@ pub struct Told {
 impl Desk {
     pub fn new(document: &Value, people: Vec<Person>, seed: &str) -> Result<Self, String> {
         Ok(Self {
-            document: expand(document)?,
+            document: crate::input_sources::lower(expand(document)?)?,
             people,
             seed: seed.into(),
             ..Self::default()

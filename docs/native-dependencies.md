@@ -1,6 +1,6 @@
 # Native dependencies
 
-> The table below records the hosts as they were before the M2 pins. Since 28 December 2026 every playable profile pins its checks, attacks, answers and family actions to Rust on a new campaign. What Python still does, and when each part can go, is listed in [What stays in Python after M2](mechanics-audit.md#what-stays-in-python-after-m2).
+> The table below records the hosts as they were before the M2 pins. Since 28 December 2026 every playable profile pins its checks, attacks, answers and family actions to Rust on a new campaign. Since M4 every shipped game also plays from start to end in Rust on a new table, including its scene, fights, characters, GM and Stats, with no Python process. What Python still does, and when each part can go, is listed in [What stays in Python after M2](mechanics-audit.md#what-stays-in-python-after-m2).
 
 Audit of what a new campaign still runs in Python. Evidence is this tree. There is no `catalog/content` directory; saved profiles are `engine/rulesets/*.json`, which `paths.rulesets_dir()` loads (`DM_CONTENT`, otherwise the `engine/` folder).
 
