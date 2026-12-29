@@ -180,7 +180,7 @@ impl LiveTable {
             id = store.campaign_head(&id, &scenario)?.unwrap_or(id);
             if known(&store, &id)? {
                 let campaign = store.load_snapshot(&id)?;
-                if campaign["scenario_id"] == scenario.as_str() {
+                if campaign["scenario_id"] == scenario.as_str() && begun(&campaign) {
                     saved = Some(campaign);
                 } else {
                     // The table's own name already belongs to another scenario's game.
@@ -578,6 +578,12 @@ fn waiting_row(store: &Store, id: &str) -> Result<Option<(i64, bool)>, String> {
         Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
         Err(err) => Err(err.to_string()),
     }
+}
+
+/// Whether a save holds a built-in game, and not only the place Studio keeps for
+/// one before it is played.
+fn begun(campaign: &Value) -> bool {
+    campaign["runtime"].is_object() || truthy(&campaign["entities"])
 }
 
 /// A save this host can go on with.
