@@ -7,7 +7,7 @@
 //! for writes; Archive lives in [`crate::archive`].
 
 use crate::mirror::{mirror_after_commit, GraphMirror};
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -66,6 +66,25 @@ pub(crate) fn supported_schema(conn: &Connection, path: &str) -> Result<i32, Str
     Ok(ver)
 }
 
+/// Open a file that nothing changes, without its locks and its log.
+fn open_still(path: &str) -> rusqlite::Result<Connection> {
+    let path = path.replace('%', "%25").replace('?', "%3f");
+    let mut path = path.replace('#', "%23");
+    if cfg!(windows) {
+        path = path.replace('\\', "/");
+    }
+    let root = match path.as_bytes() {
+        [b'/', ..] => "//",
+        [_, b':', ..] if cfg!(windows) => "///",
+        _ => "",
+    };
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI;
+    let conn = Connection::open_with_flags(format!("file:{root}{path}?immutable=1"), flags)?;
+    // The file is only read here, so this is where one that cannot be is found out.
+    conn.query_row("PRAGMA user_version", [], |_| Ok(()))?;
+    Ok(conn)
+}
+
 impl Store {
     /// Open an existing campaign file. A schema newer than this build is refused
     /// and the file is left alone. Older schemas migrate up to [`SCHEMA_VERSION`].
@@ -92,7 +111,15 @@ impl Store {
 
     /// Open a file only to read it. It is not brought up to date.
     pub(crate) fn look(path: &str) -> Result<Self, String> {
-        let conn = Connection::open(path).map_err(|err| err.to_string())?;
+        // What was written last can still be in the log beside the file. With none there,
+        // SQLite is told that the file stays as it is. A Mac's own SQLite otherwise makes or
+        // changes files beside it, even only to read.
+        let log = std::fs::metadata(format!("{path}-wal"));
+        let still = log.map_or(true, |log| log.len() == 0);
+        let conn = match still.then(|| open_still(path)) {
+            Some(Ok(conn)) => conn,
+            _ => Connection::open(path).map_err(|err| err.to_string())?,
+        };
         supported_schema(&conn, path)?;
         Ok(Self {
             conn,

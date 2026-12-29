@@ -183,6 +183,33 @@ fn a_file_older_than_the_pins_is_refused_without_being_brought_up_to_date() {
     assert!(before == files(&folder), "a refusal changed the save");
 }
 
+/// The names of these folders mean something else in the address SQLite opens a file by.
+#[test]
+fn a_save_in_a_folder_with_an_odd_name_is_refused_too() {
+    for name in ["50% off", "why#not", "caf\u{e9} & co"] {
+        refused_and_kept(name, |campaign| {
+            campaign["procedure_state"]["executor"] = json!("python");
+        });
+    }
+}
+
+/// A table that stopped at once leaves its last writes in the log beside the save.
+#[test]
+fn what_is_still_in_the_log_is_read_too() {
+    let folder = folder("log");
+    let database = folder.join("t.sqlite").to_string_lossy().into_owned();
+    open(&database, false).unwrap();
+    let catalog = format!("{database}.catalog.sqlite");
+    let store = Store::open(&catalog).unwrap();
+    let old = "UPDATE campaigns SET runtime = NULL";
+    store.connection().execute(old, []).unwrap();
+    assert!(std::fs::metadata(format!("{catalog}-wal")).unwrap().len() > 0);
+    assert_eq!(
+        refuse_old(&shipped(), &database, TABLE).unwrap_err(),
+        OLD_SAVE
+    );
+}
+
 #[test]
 fn an_unknown_pin_is_refused() {
     refused_and_kept_as("unknown", UNKNOWN_SAVE, |database| {

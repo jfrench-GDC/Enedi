@@ -424,7 +424,12 @@ fn shelves(kit: &Value, shipped: &Value) -> Value {
         let abilities = item.1.get_mut("abilities").and_then(Value::as_array_mut);
         let checks = abilities.into_iter().flatten();
         for check in checks.filter_map(|row| row.get_mut("check")?.as_object_mut()) {
-            for (key, usual) in [("dc", json!(10)), ("partial", json!(0)), ("tag", json!(""))] {
+            for (key, usual) in [
+                ("ability", json!("")),
+                ("dc", json!(10)),
+                ("partial", json!(0)),
+                ("tag", json!("")),
+            ] {
                 if check.get(key).is_none_or(Value::is_null) {
                     check.insert(key.into(), usual);
                 }
