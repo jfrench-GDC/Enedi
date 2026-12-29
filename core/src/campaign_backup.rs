@@ -53,6 +53,8 @@ pub enum Reason {
     Asked,
     /// It was the campaign on the table when another backup was restored.
     Replaced,
+    /// It was the campaign on the table when a new one was started.
+    NewCampaign,
 }
 
 /// What a backup says about itself.
@@ -167,6 +169,54 @@ pub fn back_up(
     pack(&packed, &backup, &parts, &notes)?;
     backup.file = put_beside(&packed, folder, &backup)?;
     Ok(backup)
+}
+
+/// Back up the campaign that a new one takes the place of, if there is one. A save
+/// that cannot be read is an error here, since the new campaign would write over it.
+pub fn keep_before_new(
+    database: &str,
+    campaign: &str,
+    title: &str,
+    folder: &Path,
+) -> Result<Option<Backup>, String> {
+    let kept = (|| {
+        for live in save_files(database) {
+            if has_rows(&live, campaign)? {
+                return back_up(database, campaign, title, Reason::NewCampaign, folder).map(Some);
+            }
+        }
+        Ok(None)
+    })();
+    kept.map_err(|err| {
+        format!("The campaign you have now could not be backed up, so it was left as it is. {err}")
+    })
+}
+
+fn has_rows(file: &str, campaign: &str) -> Result<bool, String> {
+    if !Path::new(file).exists() {
+        return Ok(false);
+    }
+    let live = rusqlite::Connection::open(file).map_err(sql)?;
+    live.busy_timeout(std::time::Duration::from_secs(5))
+        .map_err(sql)?;
+    for (table, column) in [
+        ("campaigns", "id"),
+        ("session_host", "campaign_id"),
+        ("campaign_heads", "slot"),
+    ] {
+        let found = live
+            .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1")
+            .and_then(|mut stmt| stmt.exists([table]))
+            .map_err(sql)?
+            && live
+                .prepare(&format!("SELECT 1 FROM {table} WHERE {column}=?1"))
+                .and_then(|mut stmt| stmt.exists([campaign]))
+                .map_err(sql)?;
+        if found {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// What a file says it is a backup of.

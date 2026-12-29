@@ -68,7 +68,13 @@ impl Studio {
         };
         if self.confirm_new_for.as_ref() != Some(&id) {
             self.confirm_new_for = Some(id);
-            self.status = "Start a new campaign? Your existing campaign stays saved.".into();
+            // The host of a page keeps the old one itself.
+            self.status = if cfg!(target_arch = "wasm32") {
+                "Start a new campaign? Your existing campaign stays saved."
+            } else {
+                "Start a new campaign? The one you have is backed up first."
+            }
+            .into();
             return;
         }
         self.confirm_new_for = None;

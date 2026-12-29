@@ -994,6 +994,11 @@ fn prepare_campaign(
     if let Some(pin) = pin {
         campaign["package"] = json!(pin);
     }
+    if fresh {
+        let title = campaign["title"].as_str().unwrap_or(campaign_id);
+        let folder = crate::backups::folder_for(database);
+        enedi_core::campaign_backup::keep_before_new(database, campaign_id, title, &folder)?;
+    }
     let seed = seed_path(database, campaign_id);
     if let Some(parent) = seed.parent() {
         std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;

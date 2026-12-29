@@ -5,7 +5,9 @@ use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-use enedi_core::campaign_backup::{back_up, copy_to, has_campaign, list, read, restore, Reason};
+use enedi_core::campaign_backup::{
+    back_up, copy_to, has_campaign, keep_before_new, list, read, restore, Reason,
+};
 use enedi_core::store::Store;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -427,6 +429,35 @@ fn a_file_that_cannot_be_restored_changes_nothing() {
     let err = restore(&db, "dock", &good.file, &blocked).unwrap_err();
     assert!(err.starts_with("Nothing was restored"), "{err}");
     assert!(everything(&db) == before);
+}
+
+#[test]
+fn a_new_campaign_keeps_the_old_one_or_does_not_start() {
+    let folder = Folder::new("before-new");
+    let db = folder.database();
+    let keep = |to: &Path| keep_before_new(&db, "dock", "Dock", to);
+    assert!(keep(&folder.backups()).unwrap().is_none());
+    save_table(&db, "moor", "mill");
+    assert!(keep(&folder.backups()).unwrap().is_none());
+    assert!(!folder.backups().exists());
+
+    save_table(&db, "dock", "quay");
+    let kept = keep(&folder.backups()).unwrap().unwrap();
+    assert_eq!(kept.reason, Reason::NewCampaign);
+    assert_eq!(list(&folder.backups(), "dock"), [kept]);
+
+    let blocked = folder.0.join("blocked");
+    std::fs::write(&blocked, "a file").unwrap();
+    let err = keep(&blocked).unwrap_err();
+    assert!(err.contains("could not be backed up"), "{err}");
+    // A save that cannot be read is not an empty one.
+    std::fs::write(
+        &db,
+        "not a save file, but as long as the start of one ".repeat(20),
+    )
+    .unwrap();
+    let err = keep(&folder.backups()).unwrap_err();
+    assert!(err.contains("could not be backed up"), "{err}");
 }
 
 /// Every table is copied by its campaign, shared, or left out on purpose.

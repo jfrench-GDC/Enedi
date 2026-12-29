@@ -27,6 +27,11 @@ pub struct Open {
     said: String,
 }
 
+/// Backups are kept beside the save file.
+pub(crate) fn folder_for(database: &str) -> PathBuf {
+    Path::new(database).with_file_name("backups")
+}
+
 impl Open {
     fn read(&mut self) {
         self.saved = campaign_backup::has_campaign(&self.database, &self.campaign);
@@ -36,8 +41,9 @@ impl Open {
 
 impl Studio {
     pub fn open_backups(&mut self) {
-        let folder = crate::hold::data_root().join("backups");
-        self.open_backups_in(crate::table::campaign_database(), folder);
+        let database = crate::table::campaign_database();
+        let folder = folder_for(&database);
+        self.open_backups_in(database, folder);
     }
 
     fn open_backups_in(&mut self, database: String, folder: PathBuf) {
@@ -303,6 +309,7 @@ fn line(k: &Kit, n: usize, backup: &Backup) -> El {
     let why = match backup.reason {
         Reason::Asked => "Backed up by you",
         Reason::Replaced => "Kept when you restored another backup",
+        Reason::NewCampaign => "Kept when you started a new campaign",
     };
     let words = col()
         .grow(1.0)
@@ -556,6 +563,51 @@ mod tests {
         open_sheet(&mut rt, &root);
         rt.state.ask_for_file(&file);
         assert!(said(&rt).contains("not in your scenarios"), "{}", said(&rt));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_new_campaign_keeps_the_old_one_in_the_list() {
+        unsafe { std::env::set_var("ENEDI_HOST", host_bin()) };
+        let root = temp_root("studio-backup-new");
+        let (scenario, db) = write_dock(&root);
+        let open = |fresh: bool| {
+            crate::native_table::start(
+                scenario.to_str().unwrap(),
+                "dock",
+                &launch(),
+                fresh,
+                db.to_str().unwrap(),
+            )
+        };
+        let state = |desk: &Desk| ask(desk, "GET", "/api/state", Value::Null).to_string();
+        let desk = open(true).unwrap();
+        assert!(!root.join("backups").exists(), "nothing to keep yet");
+        let fact =
+            json!({"op": "add_fact", "text": "the old note", "secret": true, "reveal": false});
+        ask(&desk, "POST", "/api/gm/act", fact);
+        drop(desk);
+
+        // Without room for the backup, the new campaign does not start.
+        std::fs::write(root.join("backups"), "a file").unwrap();
+        let err = open(true).err().expect("it is refused");
+        assert!(err.contains("could not be backed up"), "{err}");
+        std::fs::remove_file(root.join("backups")).unwrap();
+        let desk = open(false).unwrap();
+        assert!(state(&desk).contains("the old note"));
+        drop(desk);
+
+        let desk = open(true).unwrap();
+        assert!(!state(&desk).contains("the old note"));
+        let mut rt = at_play("dock", desk);
+        open_sheet(&mut rt, &root);
+        let rows = &rt.state.backups.as_ref().unwrap().rows;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].reason, Reason::NewCampaign);
+        press(&mut rt, "backup-restore-0");
+        press(&mut rt, "backup-confirm");
+        assert!(said(&rt).starts_with("Restored."), "{}", said(&rt));
+        assert!(state(&open(false).unwrap()).contains("the old note"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
