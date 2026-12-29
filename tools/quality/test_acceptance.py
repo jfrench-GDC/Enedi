@@ -30,7 +30,7 @@ class AcceptanceRegister(unittest.TestCase):
         row = next(item for item in forged["requirements"] if item["id"] == "P1A-12")
         row["status"] = "complete"
         row["evidence"] = {"behavioural_test": "engine/tests/test_executable_fields.py"}
-        errors = validate(forged, locks, approvals, Path("."))
+        errors = validate(forged, locks, approvals, Path("."), run_test=None)
         self.assertTrue(any("negative_control" in error for error in errors))
         self.assertTrue(any("persistence_test" in error for error in errors))
 
@@ -39,7 +39,7 @@ class AcceptanceRegister(unittest.TestCase):
         forged = copy.deepcopy(requirements)
         row = next(item for item in forged["requirements"] if item["id"] == "P1A-12")
         row["acceptance"] = ["A digest change is enough"]
-        errors = validate(forged, locks, approvals, Path("."))
+        errors = validate(forged, locks, approvals, Path("."), run_test=None)
         self.assertTrue(any("does not match the lock" in error for error in errors))
 
     def test_an_approval_record_permits_a_new_wording(self):
@@ -59,7 +59,7 @@ class AcceptanceRegister(unittest.TestCase):
         }
         errors = [
             error
-            for error in validate(forged, locks, granted, Path("."))
+            for error in validate(forged, locks, granted, Path("."), run_test=None)
             if "does not match the lock" in error
         ]
         self.assertEqual(errors, [])
@@ -70,7 +70,7 @@ class AcceptanceRegister(unittest.TestCase):
         forged["requirements"] = [
             item for item in forged["requirements"] if item["id"] != "P1A-09"
         ]
-        errors = validate(forged, locks, approvals, Path("."))
+        errors = validate(forged, locks, approvals, Path("."), run_test=None)
         self.assertTrue(any("P1A-09: requirement was removed" in error for error in errors))
 
     def test_dropping_required_evidence_is_rejected(self):
@@ -78,7 +78,7 @@ class AcceptanceRegister(unittest.TestCase):
         forged = copy.deepcopy(requirements)
         row = next(item for item in forged["requirements"] if item["id"] == "P1A-09")
         row["required_evidence"] = []
-        errors = validate(forged, locks, approvals, Path("."))
+        errors = validate(forged, locks, approvals, Path("."), run_test=None)
         self.assertTrue(any("required evidence" in error for error in errors))
 
     def test_readme_cannot_close_a_requirement(self):
@@ -103,7 +103,7 @@ class AcceptanceRegister(unittest.TestCase):
                 {"id": "P1A-12", "acceptance_sha256": acceptance_sha(row["acceptance"])}
             ]
         }
-        errors = validate(forged, locks, granted, Path("."))
+        errors = validate(forged, locks, granted, Path("."), run_test=None)
         self.assertTrue(any("approver and a reason" in error for error in errors))
         self.assertTrue(any("does not match the lock" in error for error in errors))
 
