@@ -1648,7 +1648,8 @@ def _roll_round(spec: dict, engine) -> dict:
         scene["combat_round"] = max(1, prior_round) + 1
         rolled["combat_round"] = scene["combat_round"]
         engine.emit_clock_event("combat_round", actor=ent, place=engine.campaign.current_location)
-    if scene.get("threat"):
+    # An omen or a hurt face may have ended them: a roll that then opened a blow was refused for good.
+    if scene.get("threat") and ent.alive():
         opened = _open_enemy_blows(engine, ent)
         if opened:
             if opened.get("pending_attack"):

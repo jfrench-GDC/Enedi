@@ -474,6 +474,7 @@ impl Desk {
                 Ok(done) => {
                     let waits = done["status"] == "waiting_roll";
                     turn.results.push(done);
+                    turn.results.append(&mut self.omens_told());
                     if waits {
                         self.hold(&turn, &actions[at + 1..]);
                         return Ok(());
@@ -538,9 +539,17 @@ impl Desk {
             if result["kind"] == "check" && truthy(&result["result"]) {
                 self.memory["last_check"] = result["result"].clone();
             }
+            if result["kind"] == "roll_round" {
+                self.memory["last_shown"] = result["shown"].clone();
+            }
             match result["kind"].as_str() {
                 Some("talk") => self.spoken(result),
-                Some("read" | "move" | "examine" | "glance") => self.show_scene(result, &told),
+                Some("read" | "move" | "examine" | "glance" | "look" | "omen" | "clock") => {
+                    if result["kind"] == "omen" {
+                        self.remember_omen(result);
+                    }
+                    self.show_scene(result, &told);
+                }
                 _ => {
                     if !line(result).is_empty() {
                         self.tell(result);
@@ -571,8 +580,9 @@ impl Desk {
 
     /// What the scene says about an action, under the GM's own line or after it.
     fn show_scene(&mut self, result: &Value, told: &str) {
-        let covered =
-            !told.is_empty() && (result["kind"] == "glance" || covers(told, &own_words(result)));
+        let covered = !told.is_empty()
+            && (matches!(result["kind"].as_str(), Some("glance" | "look"))
+                || covers(told, &own_words(result)));
         let said = line(result);
         if covered {
             let last = self.memory["transcript"]

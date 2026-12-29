@@ -159,9 +159,14 @@ def test_the_live_server_starts_the_native_host_for_a_catalogue_table(tmp_path):
 def test_a_catalogue_table_goes_on_after_its_worker_stops(tmp_path):
     if not _host_ready():
         raise AssertionError("build enedi_host before this test")
+    # Only a built-in game whose book was edited still needs the worker.
+    content = tmp_path / "content"
+    (content / "rulesets").mkdir(parents=True)
+    (content / "rulesets" / "dicebound.json").write_text("{}", encoding="utf-8")
     env = os.environ.copy()
     env.update(ENEDI_HOST_TOKEN="hosttok", ENEDI_GUEST_TOKEN="guesttok",
-               DM_PYTHON=sys.executable, DM_ENGINE_DIR=str(ROOT))
+               DM_PYTHON=sys.executable, DM_ENGINE_DIR=str(ROOT),
+               DM_CONTENT=str(content))
     env.pop("DM_PROVIDER", None)
     proc = subprocess.Popen(
         [str(HOST), "--db", str(tmp_path / "t.sqlite"), "--campaign", "t",

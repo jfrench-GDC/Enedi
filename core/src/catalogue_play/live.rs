@@ -105,9 +105,6 @@ fn rules(ruleset: &str) -> Result<Value, Stop> {
     if rules["edited"] != found.as_str() {
         return Err(elsewhere("edited rules"));
     }
-    if truthy(&rules["profile"]["pool"]) {
-        return Err(elsewhere("this game's table"));
-    }
     Ok(rules)
 }
 
@@ -397,9 +394,13 @@ impl LiveTable {
         out.to_string()
     }
 
-    /// What the GM shows the players.
+    /// What the GM shows the players, and the sounds on file that a play or the GM may ask for.
     fn look_around(&mut self) {
         self.around["sound"] = self.notes["sound"].clone();
+        for file in media::list_loops(&self.path) {
+            let name = raw_text(&file["name"]);
+            self.around["sounds"][&name] = json!(format!("/audio/{name}"));
+        }
         let table = Table::new(self.campaign.clone(), Value::Null);
         let (genre, start) = (&self.around["genre"], &self.around["starts_at"]);
         let (genre, start) = (raw_text(genre), raw_text(start));

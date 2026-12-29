@@ -2269,7 +2269,8 @@ class Session:
                 result = execute_action(spec, self.engine)
                 results.append(result)
                 for extra in self.engine._results:
-                    if extra.get("kind") == "omen" and extra not in results:
+                    if extra.get("kind") == "omen" and not extra.get("_shown"):
+                        extra["_shown"] = True  # An omen is told with one line, not with each after it.
                         results.append(extra)
                 if result.get("status") == "waiting_roll":
                     return list(specs[index + 1:])

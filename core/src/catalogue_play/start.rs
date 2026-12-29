@@ -15,7 +15,7 @@ pub(super) const VERBS: &[(&str, &str)] = &[
 pub(super) const PHASES: &[&str] = &["combat", "noncombat", "either"];
 
 /// Detail from character creation that sheets show beside the numbers.
-const CREATED: &[&str] = &[
+pub(super) const CREATED: &[&str] = &[
     "scores",
     "concept",
     "features",
@@ -137,7 +137,7 @@ pub(crate) fn campaign(
     let ruleset = text(&document["ruleset"]).to_lowercase();
     let runtime = &rules["runtime"];
     let checks = pinned_checks(runtime);
-    if checks["kind"] != "checks" || truthy(&rules["profile"]["pool"]) {
+    if checks["kind"] != "checks" {
         return missing("a new game of these rules");
     }
     // A protocol of the book's own is pinned whole, with its checks inside.
@@ -177,9 +177,6 @@ pub(crate) fn campaign(
         );
     }
     for member in rows(&document["party"]) {
-        if truthy(&member["dice"]) {
-            return missing("a character with dice of their own");
-        }
         let id = either(
             raw_text(&member["id"]),
             either(raw_text(&member["name"]), "pc"),
@@ -592,12 +589,29 @@ fn character(
                    "effect": row["effect"], "abilities": rows(&row["abilities"])})
         })
         .collect();
+    let mut dice: Vec<Value> = rows(&member["dice"])
+        .iter()
+        .map(super::forge::own_die)
+        .collect();
+    let sides = match &rules["die_sides"] {
+        Value::Null => 4,
+        sides => whole(sides).max(1),
+    };
+    if !dice.is_empty() && truthy(rules) {
+        dice = Table::conformed(&dice, own_dice, sides);
+    }
+    let unlocked = match whole(&member["dice_unlocked"]) {
+        0 => own_dice,
+        dice => dice,
+    };
     let more = json!({
-        "dice": [], "pool": {}, "proficiency": {}, "dice_chosen": true,
+        "dice": dice, "pool": {}, "proficiency": super::pool::shown_on(&dice, unlocked),
+        "dice_chosen": dice.is_empty(),
         "sheet_chosen": member["choose_sheet"] == false,
-        "vitals_chosen": member.get("vitals_chosen").cloned().unwrap_or(json!(true)),
+        "vitals_chosen": member.get("vitals_chosen").cloned()
+            .unwrap_or(json!(dice.is_empty())),
         "face_points": whole(&member["face_points"]),
-        "dice_unlocked": match whole(&member["dice_unlocked"]) { 0 => own_dice, dice => dice },
+        "dice_unlocked": unlocked,
         "reactions": rows(&document["reactions"]), "verb_phase": phases(&document["verb_phase"]),
         "known_places": if start.is_empty() { json!([]) } else { json!([start]) },
         "journal_book": journal,

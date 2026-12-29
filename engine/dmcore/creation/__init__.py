@@ -170,6 +170,8 @@ def check_choice(result: Result, key: str, options: list[dict], label: str) -> d
     found = next((o for o in options if o["id"] == value), None)
     if found is None:
         result.issue(f"{value} is not {article} {noun} in these rules.")
+    else:
+        result.sheet[key] = value
     return found
 
 

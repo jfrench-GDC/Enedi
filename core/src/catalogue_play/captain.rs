@@ -684,6 +684,71 @@ impl Table {
         })
     }
 
+    /// What the screen says of the dock and of the knife.
+    pub(super) fn dock_view(&self, who: &str) -> Value {
+        let knife = self.knife_state(who);
+        let state = self.captain_state(who);
+        let scene = self.scene(who);
+        let seen = ids(&scene["marks_seen"]);
+        let mark = "barrel".to_string();
+        let at_dock = self.here() == DOCK;
+        json!({
+            "captain": state, "ask_knife": knife["ask"], "force_knife": knife["force"],
+            "knife": knife,
+            "ask_wait": at_dock && state.as_deref() == Some("here")
+                && !truthy(&scene["captain_waited"]),
+            "study_mark": at_dock && has(&ids(&scene["features"]), &mark) && !has(&seen, &mark)
+                && !self.needs_glance(who),
+            "recall_mark": has(&seen, &mark) && !has(&ids(&scene["marks_recalled"]), &mark),
+        })
+    }
+
+    /// What the actor may do right now, and what holds the rest back.
+    pub(super) fn phase(&self, who: &str) -> Value {
+        let foes = self.fighting(who);
+        let mut verbs = serde_json::Map::new();
+        for (name, phase) in self.verb_phases(who) {
+            let allowed = foes.is_empty() || phase != "noncombat";
+            verbs.insert(name, json!({"phase": phase, "allowed": allowed}));
+        }
+        verbs.sort_keys();
+        let named = |allowed: bool| -> Vec<String> {
+            verbs
+                .iter()
+                .filter(|(_, verb)| verb["allowed"] == allowed)
+                .map(|(name, _)| name.clone())
+                .collect()
+        };
+        let (allowed, blocked) = (named(true), named(false));
+        let knife = self.knife_state(who);
+        let route = |open: &Value, reason: &Value| {
+            let open = truthy(open);
+            json!({"allowed": open, "reason": if open { Value::Null } else { reason.clone() }})
+        };
+        json!({
+            "knife": {
+                "present": knife["present"], "mentioned": knife["mentioned"],
+                "ask": route(&knife["ask"], &knife["reason"]),
+                "force": route(&knife["force"], &knife["force_reason"]),
+            },
+            "reaction": self.reaction_state(who),
+            "phase": if foes.is_empty() { "exploration" } else { "combat" },
+            "in_combat": !foes.is_empty(), "round": self.combat_round(who),
+            "pending_attack": truthy(&self.data(who)["pending_attack"]),
+            "reason": (!foes.is_empty()).then(|| Self::held_by(who, &foes)),
+            "foes": foes, "verbs": verbs, "allowed": allowed, "blocked": blocked,
+        })
+    }
+
+    /// Which round of the fight this is, or 0 without one.
+    pub(super) fn combat_round(&self, who: &str) -> i64 {
+        if self.in_combat(who) {
+            whole(&self.scene(who)["combat_round"]).max(1)
+        } else {
+            0
+        }
+    }
+
     // -- the ways away ------------------------------------------------------------------------
 
     /// Whether the last fight is won and the town has to be fled.

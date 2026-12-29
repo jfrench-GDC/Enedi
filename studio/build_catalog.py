@@ -800,6 +800,9 @@ def table_rules() -> dict:
         if runtime.get("kind") != "checks" and "check" not in runtime:
             continue
         profile, overlay = profile_for(key), OVERLAY_DIR / f"{key}.json"
+        if profile.get("pool"):
+            # A pool of dice is hurt by the omens its book lists.
+            profile["book"] = profile_for(key, book=True)["book"]
         held[key] = {
             # The host leaves a ruleset that has been edited since to its own reader.
             "edited": hashlib.sha256(overlay.read_bytes()).hexdigest() if overlay.is_file() else "",

@@ -6,6 +6,7 @@
 
 use serde_json::{json, Map, Value};
 
+use super::creation;
 use super::lines::{first, line};
 use super::log;
 use super::speech;
@@ -47,6 +48,17 @@ const THROWN: &[(&str, &str)] = &[
     ("defence", "pinned"),
 ];
 
+/// The rolls a game with a pool of dice stops at as well.
+const POOLED: &[&str] = &[
+    "roll_round",
+    "strike",
+    "study",
+    "react",
+    "use_ability",
+    "improvise",
+    "look",
+];
+
 /// A field a request names, the refusal when it is empty, the action, and the
 /// words the player is shown as doing.
 const NAMED: &[(&str, &str, &str, &str)] = &[
@@ -58,6 +70,14 @@ const NAMED: &[(&str, &str, &str, &str)] = &[
     ("/api/talk", "topic", "a topic is required", "talk"),
     ("/api/move", "location", "a location is required", "move"),
     ("/api/react", "reaction", "a reaction is required", "react"),
+    ("/api/improvise", "item", "an item is required", "improvise"),
+    ("/api/strike", "target", "a target is required", "strike"),
+    (
+        "/api/force-exit",
+        "location",
+        "a location is required",
+        "force_exit",
+    ),
     (
         "/api/journal/review",
         "id",
@@ -118,6 +138,9 @@ pub(crate) fn answer(mut request: Value) -> Value {
         prior: take("prior"),
         steps: Vec::new(),
     };
+    desk.table.cast = json!({
+        "template": desk.around["sheet_schema"]["template"], "premades": desk.around["premades"],
+    });
     match desk.respond(&asked) {
         Ok((status, body)) => {
             desk.table.keep_dice();
@@ -136,15 +159,6 @@ pub(crate) fn answer(mut request: Value) -> Value {
 impl Desk {
     fn respond(&mut self, asked: &Value) -> Play<(u16, Value)> {
         let path = raw_text(&asked["path"]);
-        if truthy(&self.table.profile["pool"]) {
-            return missing("this game's table");
-        }
-        if ["the-captain", "the-dock"]
-            .iter()
-            .any(|id| self.table.by_id(id).is_some())
-        {
-            return missing("a scene with rules of its own");
-        }
         if asked["method"] == "GET" {
             if path == "/api/gm/world" {
                 if !self.gm {
@@ -200,6 +214,7 @@ impl Desk {
         );
         match self.gm_act(body) {
             Ok(done) => {
+                self.set_aside();
                 let message = raw_text(&done["message"]);
                 Ok((200, json!({"ok": true, "result": done, "message": message})))
             }
@@ -264,6 +279,10 @@ impl Desk {
 
     fn screen(&mut self) -> Play<Value> {
         let who = self.seat.clone();
+        let dice = self.table.profile["sheet"] == "dice";
+        if dice && !rows(&self.table.data(&who)["dice"]).is_empty() {
+            self.table.aligned_dice(&who);
+        }
         let mut out = self.table.screen(&who, self.gm);
         let thrown = self.pending()["kind"] == "waiting_roll";
         let waiting = match self.pending() {
@@ -305,7 +324,11 @@ impl Desk {
             ("seat", json!(who)),
             ("seated", json!(true)),
             ("party", self.party().iter().map(party_row).collect()),
-            ("system", self.table.profile.clone()),
+            ("system", {
+                let mut system = self.table.profile.clone();
+                drop_key(&mut system, "book");
+                system
+            }),
             ("authored", authored),
             ("waiting", json!(waiting)),
             ("roll_continue", json!(thrown && self.may_throw())),
@@ -333,12 +356,23 @@ impl Desk {
                 .map(|name| ((*name).to_string(), json!(whole(&from[*name]))))
                 .collect()
         };
+        let pooled = self.table.pooled();
+        let fighting = pooled && self.table.in_combat(&who);
+        let round = self.table.combat_round(&who);
+        let phase = if pooled {
+            self.table.phase(&who)
+        } else {
+            Value::Null
+        };
+        if self.pending()["spec"]["type"] == "roll_round" && thrown {
+            out["last_shown"] = Value::Null;
+        }
         for (key, value) in [
             ("pool", json!(pool(&data["pool"]))),
             ("pool_at_roll", json!(pool(&data["pool_at_roll"]))),
-            ("in_combat", json!(false)),
-            ("phase", Value::Null),
-            ("combat_round", json!(0)),
+            ("in_combat", json!(fighting)),
+            ("phase", phase),
+            ("combat_round", json!(if fighting { round } else { 0 })),
             (
                 "role_label",
                 json!(super::debate::role_label(&data["role"])),
@@ -346,15 +380,7 @@ impl Desk {
         ] {
             out["pc"][key] = value;
         }
-        for (key, value) in [
-            ("captain", Value::Null),
-            ("ask_knife", json!(false)),
-            ("force_knife", json!(false)),
-            ("knife", no_blade()),
-            ("ask_wait", json!(false)),
-            ("study_mark", json!(false)),
-            ("recall_mark", json!(false)),
-        ] {
+        for (key, value) in fields(&self.table.dock_view(&who)) {
             out["scene"][key] = value;
         }
         Ok(out)
@@ -455,6 +481,24 @@ impl Desk {
         }
         match path {
             "/api/glance" => self.named("glance", "", "", body),
+            "/api/look" => self.named("look", "", "", body),
+            "/api/depart" => self.named("depart", "", "", body),
+            "/api/study" | "/api/recall" => {
+                let feature = either(text(&body["feature"]), "barrel");
+                self.named(path.trim_start_matches("/api/"), "feature", &feature, body)
+            }
+            "/api/round" => self.named("roll_round", "", "", body),
+            "/api/use" => {
+                let (item, ability) = (text(&body["item"]), text(&body["ability"]));
+                if item.is_empty() || ability.is_empty() {
+                    return self.no(400, "item and ability are required");
+                }
+                self.named("use_ability", "item", &item, body)
+            }
+            "/api/cure" | "/api/quilp" | "/api/upgrade" => self.progress(path, body),
+            "/api/character" => self.settle_dice(body),
+            "/api/character/check" => self.check_draft(body),
+            "/api/character/choose" => self.choose(body),
             "/api/resolve" => {
                 let done = self.act(&json!({"type": "resolve", "actor": self.seat}))?;
                 self.struck(&done);
@@ -523,10 +567,17 @@ impl Desk {
         let done = super::perform(&mut self.table, spec);
         let route = THROWN
             .iter()
+            .copied()
+            .chain(
+                POOLED
+                    .iter()
+                    .filter(|_| self.table.pooled())
+                    .map(|kind| (*kind, *kind)),
+            )
             .find(|(thrown, _)| *thrown == kind)
             // A game without dice still lets the player say when to compare.
             .filter(|_| ends_in_a_roll(&kind, &done) || self.table.dice.moved)
-            .map(|(_, route)| *route)
+            .map(|(_, route)| route)
             .or_else(|| {
                 let argued = self.table.dice.moved && self.table.debates_with(&kind);
                 argued.then_some("quorum_retrieve")
@@ -622,7 +673,7 @@ impl Desk {
         if !truthy(&spec["type"]) {
             return Err(No::Because("The waiting roll has no command".into()));
         }
-        let held = self.table.campaign.clone();
+        let held = (self.table.campaign.clone(), self.table.dice.clone());
         drop_key(&mut self.table.campaign["procedure_state"], "pending");
         self.table.results.clear();
         match super::perform(&mut self.table, &spec) {
@@ -636,11 +687,11 @@ impl Desk {
                 if truthy(&self.memory["last_held_turn"]) {
                     return self.resume(done);
                 }
-                self.present(&spec, &done);
+                self.present(&spec, &done)?;
                 Ok(())
             }
             Err(refusal) => {
-                self.table.campaign = held;
+                (self.table.campaign, self.table.dice) = held;
                 if !refusal.missing {
                     self.say(json!({
                         "role": "system", "text": refusal.told,
@@ -663,9 +714,29 @@ impl Desk {
                 field
             }] = json!(named);
         }
-        if kind == "equip" {
-            let replace = text(&body["replace"]);
-            spec["replace"] = json!((!replace.is_empty()).then_some(replace));
+        let extra: &[&str] = match kind {
+            "equip" => &["replace"],
+            "strike" => &["attribute"],
+            "improvise" => &["ability", "target"],
+            _ => &[],
+        };
+        for key in extra {
+            let value = text(&body[*key]);
+            spec[*key] = json!((!value.is_empty()).then_some(value));
+        }
+        let spend = Some(&body["spend"]).filter(|spend| spend.is_object());
+        if kind == "use_ability" {
+            spec["ability"] = json!(text(&body["ability"]));
+            spec["target"] = Some(&body["target"])
+                .filter(|target| truthy(target))
+                .cloned()
+                .unwrap_or_default();
+            if let Some(spend) = spend.filter(|spend| truthy(spend)) {
+                spec["spend"] = spend.clone();
+            }
+        }
+        if kind == "force_exit" {
+            spec["spend"] = spend.cloned().unwrap_or_default();
         }
         if kind == "talk" && !text(&body["ability"]).is_empty() {
             spec["ability"] = json!(text(&body["ability"]));
@@ -676,7 +747,10 @@ impl Desk {
         }
         let done = self.act(&spec)?;
         if done["status"] == "waiting_roll" {
-            self.tell(&done);
+            self.wait(kind, &done);
+            return Ok(());
+        }
+        if self.pool_shown(kind, &spec, &done)? {
             return Ok(());
         }
         match kind {
@@ -712,6 +786,7 @@ impl Desk {
             }
             "talk" => {
                 self.show_gate(&done);
+                self.ask_aloud(&done);
                 self.memory["last_callout"] = if truthy(&done["granted"]) {
                     json!({"kind": "received", "item": first(&done, &["item", "granted"], ""),
                            "by": done["who"]})
@@ -828,9 +903,9 @@ impl Desk {
         }
         let done = self.act(&spec)?;
         if done["status"] == "waiting_roll" {
-            self.tell(&done);
+            self.wait(&kind, &done);
         } else {
-            self.present(&spec, &done);
+            self.present(&spec, &done)?;
         }
         Ok(())
     }
@@ -873,13 +948,38 @@ impl Desk {
 
     // -- what the table then sees ---------------------------------------------
 
-    fn present(&mut self, spec: &Value, result: &Value) {
+    fn present(&mut self, spec: &Value, result: &Value) -> Play<()> {
         let kind = first(spec, &["type"], &raw_text(&result["kind"]));
         if kind == "resolve" {
-            return self.struck(result);
+            self.struck(result);
+            return Ok(());
         }
         if result["kind"] == "kernel_action" {
-            return self.tell(&for_the_table(result));
+            self.tell(&for_the_table(result));
+            return Ok(());
+        }
+        if self.pool_shown(&kind, spec, result)? {
+            return Ok(());
+        }
+        if kind == "examine" {
+            self.show_gate(result);
+            self.memory["last_callout"] = Value::Null;
+            self.speak(result)?;
+            self.notice(std::slice::from_ref(result));
+            return self.asides();
+        }
+        if kind == "talk" {
+            self.show_gate(result);
+            self.ask_aloud(result);
+            self.memory["last_callout"] = if truthy(&result["granted"]) {
+                json!({"kind": "received", "item": first(result, &["item", "granted"], ""),
+                       "by": result["who"]})
+            } else {
+                Value::Null
+            };
+            self.spoken(result);
+            self.notice(std::slice::from_ref(result));
+            return Ok(());
         }
         self.show_dice(result);
         for (kind, slot) in [("check", "last_check"), ("attack", "last_attack")] {
@@ -891,6 +991,279 @@ impl Desk {
         // An aside that cannot be spoken here has already been told by its number.
         let _ = self.asides();
         self.notice(std::slice::from_ref(result));
+        Ok(())
+    }
+
+    /// The next blow on its way, or that there is none.
+    fn coming(&mut self, blow: &Value) {
+        let pool = self.table.data(&self.seat)["pool"].clone();
+        let mut coming = theater::incoming(blow, &self.family(), &pool);
+        if coming.is_object() {
+            coming["event_id"] = json!(event_id());
+        }
+        self.memory["last_incoming"] = coming;
+    }
+
+    /// An action has stopped before its dice.
+    fn wait(&mut self, kind: &str, shown: &Value) {
+        if kind == "roll_round" {
+            let round = whole(&self.table.data(&self.seat)["round_token"]);
+            self.memory["last_roll_prior_token"] = json!(round);
+            self.memory["last_shown"] = Value::Null;
+        }
+        self.tell(shown);
+    }
+
+    /// The place's own clock, unless the action was told without it.
+    fn clock_beat(&mut self, result: &Value) -> Play<()> {
+        let clock = text(&result["clock"]);
+        if clock.is_empty() {
+            return Ok(());
+        }
+        self.speak(&beat(&clock))
+    }
+
+    /// A check made in a talk is said by the player first.
+    fn ask_aloud(&mut self, result: &Value) {
+        let action = text(&result["gate"]["action"]);
+        if !action.is_empty() {
+            let who = self.table.name(&self.seat);
+            let seat = self.seat.clone();
+            self.say(json!({"role": "player", "text": action, "who": who, "seat": seat}));
+        }
+    }
+
+    /// The plays that only a game with a pool of dice has. Returns whether this
+    /// was one, and has been shown.
+    fn pool_shown(&mut self, kind: &str, spec: &Value, result: &Value) -> Play<bool> {
+        match kind {
+            "roll_round" => self.round_shown(result)?,
+            "use_ability" | "strike" => {
+                let mut result = result.clone();
+                let own = rows(&self.table.data(&self.seat)["inventory"])
+                    .iter()
+                    .find(|card| card.is_object() && card["id"] == result["item"]);
+                if let Some(card) = own.filter(|_| kind == "use_ability") {
+                    result["item_name"] = card["name"].clone();
+                }
+                self.show_dice(&result);
+                self.memory["last_incoming"] = Value::Null;
+                self.tell(&result);
+                self.clock_beat(&result)?;
+                self.asides()?;
+            }
+            "improvise" => {
+                let mut result = result.clone();
+                if let Some(object) = self.table.object(&raw_text(&spec["item"])) {
+                    result["item_name"] = object["name"].clone();
+                }
+                self.show_dice(&result);
+                self.memory["last_incoming"] = Value::Null;
+                self.tell(&result);
+            }
+            "look" | "study" | "recall" => {
+                if kind != "recall" {
+                    self.show_gate(result);
+                }
+                self.memory["last_callout"] = Value::Null;
+                self.speak(result)?;
+                self.notice(std::slice::from_ref(result));
+                if kind != "recall" {
+                    self.asides()?;
+                }
+            }
+            "react" => {
+                if result["counter"].is_object() {
+                    self.show_dice(&json!({"kind": "react", "reaction": result["reaction"],
+                                           "counter": result["counter"]}));
+                }
+                self.tell(result);
+                let landed = &result["resolution"];
+                if landed.is_object() {
+                    self.memory["last_attack"] = landed.clone();
+                    let next = self.next_blow_after(landed);
+                    self.coming(&next);
+                    self.tell(landed);
+                    self.asides()?;
+                }
+            }
+            "force_exit" | "depart" => {
+                self.show_gate(result);
+                self.memory["last_callout"] = Value::Null;
+                let told = either(line(result), raw_text(&result["note"]));
+                let told = if kind == "force_exit" {
+                    either(told, "You force the door.")
+                } else {
+                    line(result)
+                };
+                self.say(json!({"role": "system", "text": told, "meta": result}));
+                self.notice(std::slice::from_ref(result));
+                if kind == "force_exit" {
+                    self.asides()?;
+                }
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    fn round_shown(&mut self, result: &Value) -> Play<()> {
+        let data = self.table.data(&self.seat);
+        let blow = if truthy(&result["pending_attack"]) {
+            &result["pending_attack"]
+        } else {
+            &data["pending_attack"]
+        }
+        .clone();
+        let before = match &self.memory["last_roll_prior_token"] {
+            Value::Null => (whole(&data["round_token"]) - 1).max(0),
+            round => whole(round),
+        };
+        for (key, value) in [
+            ("last_shown", json!(rows(&result["shown"]))),
+            ("last_gate", Value::Null),
+            ("last_theater", Value::Null),
+            ("last_callout", Value::Null),
+            ("last_roll_prior_token", Value::Null),
+        ] {
+            self.memory[key] = value;
+        }
+        self.coming(&blow);
+        self.tell(result);
+        if before != 0 {
+            self.clock_beat(result)?;
+            return self.asides();
+        }
+        // The first dice of a game are not held up by the narrator.
+        let clock = text(&result["clock"]);
+        if !clock.is_empty() {
+            self.say(json!({"role": "system", "text": clock, "meta": beat(&clock)}));
+        }
+        let asides = rows(&self.memory["unshown"]).to_vec();
+        self.memory["unshown"] = json!([]);
+        for mut row in asides {
+            row["_shown"] = json!(true);
+            if row["kind"] == "omen" {
+                self.remember_omen(&row);
+                if line(&row).is_empty() {
+                    continue;
+                }
+            }
+            self.tell(&row);
+        }
+        Ok(())
+    }
+
+    /// Spending what was won, or what an omen asks. These are refused beside the
+    /// buttons, not in the transcript.
+    fn progress(&mut self, path: &str, body: &Value) -> Done {
+        let who = self.seat.clone();
+        let spec = match path {
+            "/api/cure" => json!({"type": "cure", "actor": who, "item": raw_text(&body["id"])}),
+            "/api/quilp" => json!({"type": "quilp_bargain", "actor": who}),
+            _ => {
+                let attribute = text(&body["attribute"]);
+                if body["die"].is_null() || body["face"].is_null() || attribute.is_empty() {
+                    return self.no(400, "die, face, and attribute are required");
+                }
+                json!({"type": "spend_face", "actor": who, "die": body["die"],
+                       "face": body["face"], "attribute": attribute})
+            }
+        };
+        if !self.table.pooled() {
+            return self.no(400, "this game has no pool of dice");
+        }
+        let mut done = self.run(&spec)?;
+        drop_key(&mut done, "ok");
+        self.tell(&done);
+        Ok(())
+    }
+
+    /// The last step of a character with dice: the faces, and body against mind.
+    fn settle_dice(&mut self, body: &Value) -> Done {
+        let keep = truthy(&body["skip"]);
+        if !keep && !body["dice"].is_array() {
+            return self.no(400, "dice are required");
+        }
+        let who = self.seat.clone();
+        let (hp, sanity) = (&body["hp"], &body["sanity"]);
+        let vitals = !hp.is_null() || !sanity.is_null();
+        if vitals && (hp.is_null() || sanity.is_null()) {
+            return Err(No::Because("HP and Sanity are both required".into()));
+        }
+        let mut issues = Vec::new();
+        if vitals {
+            issues = self.table.vitals_issues(&who, hp, sanity);
+        }
+        if issues.is_empty() && !keep {
+            issues = self.table.dice_issues(&body["dice"]);
+        }
+        if !issues.is_empty() {
+            return Err(No::Because(issues.join("; ")));
+        }
+        if vitals {
+            self.run(&json!({"type": "set_vitals", "actor": who, "hp": hp, "sanity": sanity}))?;
+        }
+        let (spec, told) = if keep {
+            (
+                json!({"type": "accept_dice", "actor": who}),
+                "Kept the example dice.",
+            )
+        } else {
+            (
+                json!({"type": "set_dice", "actor": who, "dice": body["dice"]}),
+                "Dice forged. The faces are the stats.",
+            )
+        };
+        let done = self.run(&spec)?;
+        self.say(json!({"role": "system", "text": told, "meta": done}));
+        Ok(())
+    }
+
+    /// Run the ruleset's rules over a character being made. Only the desk keeps it.
+    fn check_draft(&mut self, body: &Value) -> Done {
+        if !body["sheet"].is_object() {
+            return self.no(400, "a sheet is required");
+        }
+        let roll = text(&body["roll"]);
+        let (sheet, result) = creation::check_draft(
+            &raw_text(&self.table.cast["template"]),
+            &self.table.profile,
+            &body["sheet"],
+            &roll,
+            &Value::Null,
+        );
+        let rev = body["rev"].as_i64().unwrap_or(0);
+        object_at(&mut self.memory, "drafts")[self.seat.as_str()] =
+            json!({"rev": rev, "rolled": !roll.is_empty(), "sheet": sheet, "result": result});
+        Ok(())
+    }
+
+    fn choose(&mut self, body: &Value) -> Done {
+        let done = self.run(&json!({
+            "type": "choose_character", "actor": self.seat, "mode": text(&body["mode"]),
+            "premade": raw_text(&body["id"]), "sheet": body["sheet"],
+        }))?;
+        if let Some(drafts) = self.memory["drafts"].as_object_mut() {
+            drafts.shift_remove(self.seat.as_str());
+        }
+        let name = raw_text(&done["name"]);
+        let told = match done["source"].as_str() {
+            Some("written") => format!("You play {name} as the scenario wrote them."),
+            Some("forge") => "Forge your dice.".into(),
+            Some("built") => format!("{name} is built and ready."),
+            _ => format!("You take up {name}."),
+        };
+        self.say(json!({"role": "system", "text": told, "meta": done}));
+        Ok(())
+    }
+
+    fn next_blow_after(&self, result: &Value) -> Value {
+        if result["next_pending"].is_object() {
+            result["next_pending"].clone()
+        } else {
+            self.table.data(&self.seat)["pending_attack"].clone()
+        }
     }
 
     /// A foe's blow has landed or missed, and the next may be on its way.
@@ -899,18 +1272,8 @@ impl Desk {
             return self.tell(result);
         }
         self.memory["last_attack"] = result.clone();
-        let next = if result["next_pending"].is_object() {
-            result["next_pending"].clone()
-        } else {
-            self.table.data(&self.seat)["pending_attack"].clone()
-        };
-        let family = self.family();
-        let mut coming =
-            theater::incoming(&next, &family, &self.table.data(&self.seat)["pool"].clone());
-        if coming.is_object() {
-            coming["event_id"] = json!(event_id());
-        }
-        self.memory["last_incoming"] = coming;
+        let next = self.next_blow_after(result);
+        self.coming(&next);
         self.show_dice(result);
         self.tell(result);
         let _ = self.asides();
@@ -975,6 +1338,17 @@ impl Desk {
                 None => drop_key(&mut out, "sfx"),
             }
         }
+        if let Some(bands) = result["gate"]["band_sfx"].as_object() {
+            let heard: serde_json::Map<String, Value> = bands
+                .iter()
+                .filter_map(|(band, file)| Some((band.clone(), self.effect_sound(file)?)))
+                .collect();
+            if heard.is_empty() {
+                drop_key(&mut out["gate"], "band_sfx");
+            } else {
+                out["gate"]["band_sfx"] = Value::Object(heard);
+            }
+        }
         out
     }
 
@@ -1000,10 +1374,11 @@ impl Desk {
             }
             row["text"] = json!(told);
         } else {
-            if speech::quotes(&told) {
+            let (prose, lines) = self.cast("").split(&told);
+            if !lines.is_empty() {
                 return missing("speech in a scene's own words");
             }
-            row["text"] = json!(speech::prose(&told));
+            row["text"] = json!(prose);
             row["bubbles"] = json!([]);
         }
         row["meta"] = self.with_sound(result);
@@ -1021,6 +1396,24 @@ impl Desk {
             .places_mentioned(&who, &format!("{shown} {page}"));
         self.say(row);
         Ok(())
+    }
+
+    /// Everyone who may be heard here, and what the player has just said.
+    fn cast(&self, said: &str) -> speech::Cast {
+        let here = self.table.here();
+        speech::Cast {
+            people: ids(&self.around["people"]),
+            here: self
+                .table
+                .of_kind("npc")
+                .filter(|npc| npc["data"]["location"] == here.as_str())
+                .map(|npc| raw_text(&npc["name"]).trim().to_string())
+                .filter(|name| !name.is_empty())
+                .collect(),
+            player: self.table.name(&self.seat),
+            said: said.into(),
+            hint: None,
+        }
     }
 
     /// What a person here answered.
@@ -1066,13 +1459,32 @@ impl Desk {
         for mut row in asides {
             row["_shown"] = json!(true);
             if row["kind"] == "omen" {
-                self.memory["last_omen"] = omen(&row);
+                self.remember_omen(&row);
                 self.speak(&row)?;
             } else {
                 self.tell(&row);
             }
         }
         Ok(())
+    }
+
+    pub fn remember_omen(&mut self, row: &Value) {
+        self.memory["last_omen"] = omen(row);
+    }
+
+    /// The omens that a GM's line is about to tell. Whatever else was set aside still waits.
+    pub fn omens_told(&mut self) -> Vec<Value> {
+        let (mut told, rest): (Vec<Value>, Vec<Value>) = rows(&self.memory["unshown"])
+            .iter()
+            .cloned()
+            .partition(|row| row["kind"] == "omen");
+        if !told.is_empty() {
+            self.memory["unshown"] = json!(rest);
+        }
+        for row in &mut told {
+            row["_shown"] = json!(true);
+        }
+        told
     }
 
     /// Remember what a reply put in front of the player, so it can be named.
@@ -1091,6 +1503,9 @@ impl Desk {
             ]);
             if result["kind"] == "examine" {
                 seen.push(raw_text(&result["feature"]));
+            }
+            if result["kind"] == "look" {
+                seen.extend(ids(&result["found_places"]));
             }
             seen.extend(ids(&result["found"]));
             if result["kind"] == "take" {
@@ -1112,18 +1527,9 @@ impl Desk {
     }
 }
 
-/// The screen's place for a weapon someone wears and may be asked for. Games
-/// without a dice pool have no such scene.
-fn no_blade() -> Value {
-    let route = |ability: &str| json!({"ability": ability, "dc": 12, "cost": {}});
-    let mut force = route("Finesse");
-    force["needs_refusal"] = json!(false);
-    json!({
-        "present": false, "on_belt": false, "force_reason": null, "mentioned": true,
-        "needs_mention": false, "mention_topic": "", "closed": false, "reason": null,
-        "ask": false, "force": false, "refused": false, "ask_route": route("Insight"),
-        "force_route": force,
-    })
+/// What the place's own clock says, as a result to be told.
+fn beat(clock: &str) -> Value {
+    json!({"kind": "clock", "line": clock, "note": clock, "name": "the place"})
 }
 
 fn ends_in_a_roll(kind: &str, done: &Play<Value>) -> bool {

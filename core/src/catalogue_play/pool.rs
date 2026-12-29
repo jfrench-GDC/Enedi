@@ -86,6 +86,35 @@ pub(super) fn face(raw: &Value) -> Value {
     )
 }
 
+/// How many of the first `unlocked` dice's faces show each attribute.
+pub(super) fn shown_on(dice: &[Value], unlocked: i64) -> Value {
+    let mut shown = Map::new();
+    for raw in dice
+        .iter()
+        .take(unlocked.max(0) as usize)
+        .flat_map(|die| rows(&die["faces"]))
+    {
+        for (name, points) in fields(&face(raw)) {
+            if whole(&points) > 0 {
+                let so_far = shown.get(&name).map_or(0, whole);
+                shown.insert(name, json!(so_far + 1));
+            }
+        }
+    }
+    Value::Object(shown)
+}
+
+/// The points in each attribute across a character's dice.
+pub(super) fn points(dice: &Value) -> Value {
+    let mut out = json!({"Brawn": 0, "Finesse": 0, "Vision": 0, "Insight": 0});
+    for raw in rows(dice).iter().flat_map(|die| rows(&die["faces"])) {
+        for (name, points) in fields(&face(raw)) {
+            out[&name] = json!(whole(&out[&name]) + whole(&points));
+        }
+    }
+    out
+}
+
 pub(super) fn number_step(name: &str, value: Value) -> Value {
     json!({"op": "set", "name": name, "type": "number", "value": value})
 }
@@ -340,23 +369,10 @@ impl Table {
         let data = self.data(who);
         let dice = rows(&data["dice"]);
         let unlocked = match &data["dice_unlocked"] {
-            Value::Null => dice.len(),
-            count => whole(count).max(0) as usize,
+            Value::Null => dice.len() as i64,
+            count => whole(count),
         };
-        let mut shown = Map::new();
-        for raw in dice
-            .iter()
-            .take(unlocked)
-            .flat_map(|die| rows(&die["faces"]))
-        {
-            for (name, points) in fields(&face(raw)) {
-                if whole(&points) > 0 {
-                    let so_far = shown.get(&name).map_or(0, whole);
-                    shown.insert(name, json!(so_far + 1));
-                }
-            }
-        }
-        let shown = Value::Object(shown);
+        let shown = shown_on(dice, unlocked);
         self.data_mut(who)["proficiency"] = shown.clone();
         shown
     }

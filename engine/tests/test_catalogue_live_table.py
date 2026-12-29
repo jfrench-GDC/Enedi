@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from dmcore import gm_desk, serve
+from dmcore.creation import premades
 from dmcore.engine import Engine, EngineError
 from dmcore.graph import sync_perception
 from dmcore.procedure_play import panel
@@ -131,7 +132,12 @@ def _presses(scenario) -> list[tuple[str, str, dict]]:
     check = {"type": "check", "ability": "Listen", "dc": 12}
     foes = [str(foe.get("id") or f"enemy-{foe['name']}")
             for meeting in scenario.encounters.values() for foe in meeting.enemies]
+    cast = premades(scenario.ruleset)
     player = [
+        ("/api/character/check", {"sheet": {**cast[-1]["draft"], "name": ""}, "rev": 2}),
+        ("/api/character/choose", {"mode": "build", "sheet": {"name": "Nobody Yet"}}),
+        ("/api/character/choose", {"mode": "premade", "id": cast[0]["id"]}),
+        ("/api/character/choose", {"mode": "written"}),
         ("/api/glance", {}), ("/api/examine", {"feature": "nothing at all"}),
         *(("/api/take", {"item": item}) for item in list(scenario.items)[:3]),
         *(("/api/read", {"item": item}) for item in list(scenario.items)[:3]),
@@ -190,7 +196,7 @@ def _numbered(value, seen: dict):
                              lambda found: seen.setdefault(found[0], f"n{len(seen)}"), json.dumps(value)))
 
 
-@pytest.mark.parametrize("name", ["ember_hollow", "the_haunting", "vampire_smoke", "year_zero_smoke",
+@pytest.mark.parametrize("name", ["ember_hollow", "the_haunting", "nightmare_dicebound", "vampire_smoke", "year_zero_smoke",
                                   "lattice_handshake", "army-of-the-damned", "signal_accord",
                                   "fixtures/relay_compact", *GAMES])
 def test_a_live_table_plays_without_python_and_saves_what_python_saves(name, tmp_path):
@@ -325,7 +331,7 @@ def _numbered(value, seen: dict):
                              lambda found: seen.setdefault(found[0], f"n{len(seen)}"), json.dumps(value)))
 
 
-@pytest.mark.parametrize("name", ["ember_hollow", "the_haunting", "vampire_smoke", "year_zero_smoke",
+@pytest.mark.parametrize("name", ["ember_hollow", "the_haunting", "nightmare_dicebound", "vampire_smoke", "year_zero_smoke",
                                   "lattice_handshake", "army-of-the-damned", "signal_accord",
                                   "fixtures/relay_compact", *GAMES])
 def test_a_gm_runs_a_live_table_without_python(name, tmp_path):

@@ -177,15 +177,15 @@ def check(profile: dict, draft: dict, roll: str | None, rng: random.Random) -> R
     result.budget("Ability points", sum(COST.get(v, 99) for v in bought.values()),
                   as_int(rules.get("point_buy"), 27), section="point_buy")
 
-    race_name = str(sheet.get("race") or "")
+    race_name = str(sheet.get("race") or "").strip()
     race = RACES.get(race_name) if check_choice(result, "race", [option(n) for n in RACES], "Race") else None
     race = race or RACES["Human"]
-    cls_name = str(sheet.get("class") or "")
+    cls_name = str(sheet.get("class") or "").strip()
     cls = CLASSES.get(cls_name) if check_choice(result, "class", [option(n) for n in CLASSES], "Class") else None
     if cls is None:
         cls_name, cls = "Fighter", CLASSES["Fighter"]
     hd, saves_prof, n_skills, skill_opts, armour_ok, features, caster = cls
-    bg_name = str(sheet.get("background_choice") or "")
+    bg_name = str(sheet.get("background_choice") or "").strip()
     bg = BACKGROUNDS.get(bg_name) if check_choice(result, "background_choice", [option(n) for n in BACKGROUNDS], "Background") else []
     bg = bg or []
     check_choice(result, "alignment", [option(a) for a in ALIGNMENTS], "Alignment")
@@ -214,7 +214,7 @@ def check(profile: dict, draft: dict, roll: str | None, rng: random.Random) -> R
     if race_name == "Half-elf" and len(set(extra)) != 2:
         result.issue("A half-elf chooses two more skills.")
     proficient = set(chosen) | set(bg) | set(race[2]) | (set(extra) if race_name == "Half-elf" else set())
-    expertise = set(text_list(sheet, "expertise")) if cls_name == "Rogue" else set()
+    expertise = dict.fromkeys(text_list(sheet, "expertise")) if cls_name == "Rogue" else {}
     if cls_name == "Rogue":
         if len(expertise) != 2:
             result.issue("A rogue picks two expertise proficiencies.")

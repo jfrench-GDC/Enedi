@@ -57,6 +57,8 @@ pub(crate) struct Table {
     pub dice: Dice,
     /// What this action did, in order.
     pub results: Vec<Value>,
+    /// The kind of sheet this ruleset plays with, and its ready-made characters.
+    pub cast: Value,
 }
 
 impl Table {
@@ -67,6 +69,7 @@ impl Table {
             light: Tables::of(&profile),
             profile,
             results: Vec::new(),
+            cast: Value::Null,
         }
     }
 

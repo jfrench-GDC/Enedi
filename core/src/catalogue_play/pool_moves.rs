@@ -148,7 +148,9 @@ impl Table {
             let place = json!({"place": self.here()});
             self.clock_event("combat_round", Some(who), place)?;
         }
-        if truthy(&self.scene(who)["threat"]) {
+        // An omen or a hurt face may have ended them, and then nobody strikes.
+        let standing = self.require_alive(who).is_ok();
+        if standing && truthy(&self.scene(who)["threat"]) {
             for (key, value) in fields(&self.open_blows(who)?) {
                 if truthy(&value) {
                     told[&key] = value;

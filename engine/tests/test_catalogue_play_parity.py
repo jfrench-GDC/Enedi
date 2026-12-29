@@ -17,6 +17,7 @@ import enedi_core
 import pytest
 
 from dmcore import gm_desk, serve
+from dmcore.audio import list_loops
 from dmcore.dice import Roller
 from dmcore.engine import Engine, EngineError, player_rejection
 from dmcore.graph import sync_perception
@@ -30,7 +31,7 @@ from dmcore.wave3_play import catalog_procedure_pin
 SCENARIOS = Path(__file__).resolve().parents[1] / "scenarios"
 SCENES = ["ember_hollow", "army-of-the-damned", "the_haunting", "year_zero_smoke",
           "vampire_smoke", "lattice_handshake", "signal_accord", "furnished",
-          "fixtures/relay_compact"]
+          "fixtures/relay_compact", "nightmare_dicebound"]
 # What these scenes hold that only the Python table plays so far.
 NOT_YET = {"a place that has to be forced open is not on this host yet"}
 STAMP = re.compile(r"\d{4}-\d\d-\d\dT[0-9:.]+(?:Z|\+00:00)?")
@@ -130,6 +131,9 @@ def _in_order(value, campaign: dict):
 def _save(campaign: dict) -> dict:
     save = _plain(_in_order(campaign, campaign))
     save.pop("updated_at", None)
+    for row in save["event_log"]:
+        # Python marks an omen as told on the very row its event was written from.
+        row["payload"].pop("_shown", None)
     save["edges"] = sorted(json.dumps(edge, sort_keys=True) for edge in save["edges"])
     return save
 
@@ -189,9 +193,13 @@ def _python(engine, spec: dict):
 
 
 @cache
+@cache
 def _profile(ruleset: str) -> dict:
     """The rules a table is given. A pool of dice is hurt by the omens in its book."""
-    return profile_for(ruleset, book=ruleset == "dicebound")
+    profile = profile_for(ruleset)
+    if ruleset == "dicebound":
+        profile["book"] = profile_for(ruleset, book=True)["book"]
+    return profile
 
 
 def _rust(engine, spec: dict) -> dict:
@@ -201,8 +209,7 @@ def _rust(engine, spec: dict) -> dict:
     })))
 
 
-# What the desk adds itself: sounds, the seat, and the table that rolls a pool of
-# dice, which still answers from Python.
+# What the desk adds itself: sounds, the seat, and how the dice of a pool are shown.
 DESK = {
     "location": {"ambience", "ambience_file", "ambience_gain", "ambience_layers", "music",
                  "music_file", "music_gain", "surface", "footsteps"},
@@ -863,7 +870,7 @@ def test_the_desk_words_and_shows_each_result_the_same():
         if kind == "omen":
             # An omen's effect is a line, not a table of changes.
             result["effect"] = "Your hands go cold."
-        family = pick.choice(["", "brp", "fate", "storyteller", "pool", "ember", "quorum"])
+        family = pick.choice(["", "brp", "fate", "storyteller", "pool", "ember", "quorum", "dicebound"])
         pool = pick.choice([{}, {"Finesse": 2}])
         native = json.loads(enedi_core.play_catalogue(json.dumps({
             "profile": {}, "campaign": campaign,
@@ -877,7 +884,7 @@ def test_the_desk_words_and_shows_each_result_the_same():
 
 
 REMEMBERED = ("last_shown", "last_gate", "last_theater", "last_omen", "last_incoming", "last_check",
-              "last_attack", "last_held_turn", "last_callout", "last_turn_ms")
+              "last_attack", "last_held_turn", "last_callout", "last_turn_ms", "last_roll_prior_token")
 ASIDES = ("omen", "death", "victory", "rout", "objective", "objective_update")
 # What only the Python table answers so far.
 ELSEWHERE = {
@@ -889,14 +896,10 @@ ELSEWHERE = {
 def _around(app) -> dict:
     """The scenario's own words and sounds, and what the host adds to a screen."""
     scenario, schema = app.scenario, app._character_options()
-    sounds, files = {}, set()
     places = {place.id: {key: getattr(place, key, None) for key in (
         "ambience", "ambience_gain", "ambience_layers", "music", "music_gain", "surface")}
         for place in scenario.locations.values()}
-    for place in places.values():
-        files |= {place["ambience"], place["music"], f"footsteps-{place['surface']}.mp3"}
-    for name in filter(None, files):
-        sounds[name] = app._loop_url(name)
+    sounds = {row["name"]: app._loop_url(row["name"]) for row in list_loops(app.scenario_path)}
     return {
         "title": scenario.title, "scenario_id": scenario.id, "description": scenario.description,
         "scenario_revision": getattr(app, "scenario_revision", None), "ruleset": scenario.ruleset,
@@ -919,7 +922,7 @@ def _asked(app, request: dict, missing: set[str]) -> bool:
     """One request answered by both tables, with the same reply, save and memory."""
     app.engine.campaign.roller_state = app.engine.roller.capture()
     native = json.loads(enedi_core.play_catalogue(json.dumps({
-        "profile": profile_for(app.engine.campaign.ruleset), "around": _around(app),
+        "profile": _profile(app.engine.campaign.ruleset), "around": _around(app),
         "campaign": app.engine.campaign.to_dict(), "memory": _memory(app), "request": request,
     })))
     status, body = serve.catalog_dispatch(app, deepcopy(request))
@@ -1029,6 +1032,55 @@ def _table(app, rounds: int, pick: random.Random) -> tuple[set[str], int]:
             if pick.random() < 0.3:
                 _asked(app, {"method": "GET", "path": "/api/state", "seat": seat, "gm": gm}, missing)
     return missing, played
+
+def _pool_presses(engine, pick: random.Random) -> list[tuple[str, dict]]:
+    """What the buttons of a game with a pool of dice send, rightly and wrongly."""
+    def button(spec: dict) -> tuple[str, dict]:
+        body = {key: value for key, value in spec.items() if key not in ("type", "actor") and value is not None}
+        path = {"roll_round": "round", "use_ability": "use", "force_exit": "force-exit", "spend_face": "upgrade",
+                "quilp_bargain": "quilp"}.get(spec["type"], spec["type"])
+        return f"/api/{path}", body
+
+    moves = _tale_moves(engine, pick) + _dice_moves(engine, pick)
+    told = {"roll_round", "glance", "look", "depart", "examine", "talk", "take", "read", "move", "force_exit",
+            "strike", "use_ability", "improvise", "react", "resolve", "study", "recall", "equip", "unequip",
+            "spend_face", "quilp_bargain"}
+    presses = [button(spec) for spec in moves if spec["type"] in told]
+    gm = [("/api/act", {key: value for key, value in spec.items() if key != "actor"}) for spec in moves]
+    dice = deepcopy(engine.campaign.entities["pc"].data["dice"])
+    ailments = engine.campaign.entities["pc"].data.get("ailments") or [{"id": "none"}]
+    return [
+        *presses, *pick.sample(gm, 12), ("/api/cure", {"id": pick.choice(ailments)["id"]}),
+        ("/api/use", {"item": "knife"}), ("/api/upgrade", {"die": 0}), ("/api/strike", {"target": ""}),
+        ("/api/character", {}), ("/api/character", {"skip": True, "hp": pick.choice((10, 0)), "sanity": 15}),
+        ("/api/character", {"skip": True, "hp": 3}), ("/api/character", {"skip": True}),
+        ("/api/character", {"dice": dice, "hp": 12, "sanity": 13}),
+        ("/api/character", {"dice": pick.choice([dice[:2], [*dice[:3], {"faces": [{"Luck": 1}, {"Brawn": 2}]}]])}),
+        ("/api/act", {"type": "continue_roll"}),
+    ]
+
+
+@pytest.mark.parametrize("place", ["the-dock", "the-town-square", "the-causeway", "the-warehouse"])
+def test_the_buttons_of_a_pool_of_dice_answer_and_save_the_same(place):
+    pick, missing, played = random.Random(place), set(), 0
+    for turn in range(40):
+        if played > 20 and turn > 1:
+            break
+        if turn % 2 == 0:  # a character can fall early, so a new game starts now and then
+            app, _engine = _tale(pick.randrange(1000), pick, place)
+            app._hold_live_rolls()
+            app.engine.session_host = None
+            for person in [ent.id for ent in app.engine.campaign.entities.values() if ent.kind in ("pc", "npc")]:
+                sync_perception(app.engine.campaign, person)
+        for path, body in pick.sample(presses := _pool_presses(app.engine, pick), min(40, len(presses))):
+            seat, gm = ("", True) if path == "/api/act" else pick.choice([("pc", False), ("pc", True)])
+            request = {"method": "POST", "path": path, "seat": seat, "gm": gm, "body": body}
+            played += _asked(app, request, missing)
+            if (app.engine.campaign.procedure_state or {}).get("pending") and pick.random() < 0.9:
+                played += _asked(app, {**request, "path": "/api/act", "body": {"type": "continue_roll"}}, missing)
+        _asked(app, {"method": "GET", "path": "/api/state", "seat": "pc", "gm": False}, missing)
+    assert not missing
+    assert played > 20
 
 
 @pytest.mark.parametrize("name", SCENES)
@@ -1147,8 +1199,6 @@ def test_a_debate_ends_the_same(name, opening, ending):
 def test_a_new_game_starts_the_same(path, monkeypatch):
     scenario = load_scenario(str(path))
     profile = profile_for(scenario.ruleset)
-    if profile.get("pool"):
-        pytest.skip("this game still starts on the Python table")
     for seed in (1, 2, 3):
         theirs = scenario.build_campaign("table", seed=seed)
         if "checks" not in ((theirs.runtime or {}).get("kind"), (theirs.runtime or {}).get("check", {}).get("kind")):

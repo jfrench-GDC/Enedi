@@ -28,6 +28,7 @@ zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
 png = "0.18.1"
 jpeg-decoder = "0.3.2"
 unicode-normalization = "0.1.26"
+regex = "1.13.2"
 
 # Campaign SQLite is a host concern. Browser Studio compiles rules and does not
 # open a campaign file, and sqlite-wasm-rs cannot link without JS host hooks.

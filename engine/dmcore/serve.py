@@ -2401,7 +2401,8 @@ class App:
                 ids.append(result["feature"])
             if kind == "look":
                 ids.extend(result.get("found_places") or [])
-            ids.extend(result.get("found") or [])
+            if isinstance(result.get("found"), list):
+                ids.extend(result["found"])  # a taken thing's "found" is its words, not ids
             if kind == "take" and result.get("item"):
                 ids.append(result["item"])
         self.engine.remember(self._pc().id, ids)
@@ -5246,7 +5247,12 @@ def table_request(app: App, path: str, body: dict, *, gm: bool,
         except EngineError as err:
             done = False, str(err)
     elif path == "/api/round":
-        return 200, app.commit_action(App.roll_round)
+        try:
+            return 200, app.commit_action(App.roll_round)
+        except EngineError as err:
+            app.transcript.append({"role": "system", "text": player_rejection(err),
+                                   "meta": {"kind": "rejection", "reason": str(err)}})
+            done = False, str(err)
     elif path == "/api/use":
         item, ability = _said(body, "item"), _said(body, "ability")
         if not item or not ability:

@@ -88,23 +88,32 @@ impl Table {
             .collect()
     }
 
-    fn held_until_quiet(&self, who: &str, verb: &str) -> bool {
-        let verb = aliased(verb);
-        let mut answer = false;
+    /// Which actions wait for quiet, by the rules and then by the scenario.
+    pub(super) fn verb_phases(&self, who: &str) -> Vec<(String, String)> {
+        let mut out: Vec<(String, String)> = Vec::new();
         for table in [
             &self.profile["rules"]["verb_phase"],
             &self.data(who)["verb_phase"],
         ] {
             for (name, phase) in table.as_object().into_iter().flatten() {
-                let phase = text(phase).to_lowercase();
-                if aliased(name.trim()) == verb
-                    && matches!(phase.as_str(), "combat" | "noncombat" | "either")
-                {
-                    answer = phase == "noncombat";
+                let (name, phase) = (aliased(name.trim()), text(phase).to_lowercase());
+                if name.is_empty() || !matches!(phase.as_str(), "combat" | "noncombat" | "either") {
+                    continue;
+                }
+                match out.iter_mut().find(|(known, _)| known == name) {
+                    Some(row) => row.1 = phase,
+                    None => out.push((name.into(), phase)),
                 }
             }
         }
-        answer
+        out
+    }
+
+    fn held_until_quiet(&self, who: &str, verb: &str) -> bool {
+        let verb = aliased(verb);
+        self.verb_phases(who)
+            .iter()
+            .any(|(name, phase)| name == verb && phase == "noncombat")
     }
 
     pub fn require_quiet(&self, who: &str, verb: &str) -> Play<()> {
@@ -119,6 +128,11 @@ impl Table {
         if foes.is_empty() {
             return Ok(());
         }
+        refuse(Self::held_by(&id, &foes).trim_end_matches('.').to_string())
+    }
+
+    /// What a fight says to someone it holds back.
+    pub(super) fn held_by(id: &str, foes: &[Value]) -> String {
         let names: Vec<String> = foes
             .iter()
             .map(|foe| raw_text(&foe["name"]))
@@ -137,9 +151,9 @@ impl Table {
             [most @ .., last] => format!("{} and {last} are on you", most.join(", ")),
         };
         if id != "pc" {
-            held = held.replace(" on you", &format!(" on {}", quoted(&id)));
+            held = held.replace(" on you", &format!(" on {}", quoted(id)));
         }
-        refuse(format!("Not while {held}"))
+        format!("Not while {held}.")
     }
 
     /// A scene becomes a fight, and every player sees who is in it.

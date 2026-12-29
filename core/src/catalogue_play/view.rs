@@ -745,7 +745,12 @@ impl Table {
             "sheet_chosen",
             json!(data.get("sheet_chosen").is_none_or(truthy)),
         );
-        put("vitals_budget", Value::Null);
+        let dice = self.profile["sheet"] == "dice";
+        if dice {
+            put("stats", super::pool::points(&data["dice"]));
+        }
+        let budget = dice.then(|| self.vitals_budget(who));
+        put("vitals_budget", json!(budget));
         put(
             "vitals_per_level",
             rules.get("vitals_per_level").cloned().unwrap_or(json!(5)),

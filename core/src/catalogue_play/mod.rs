@@ -6,10 +6,12 @@ mod argue;
 mod captain;
 mod check;
 mod clocks;
+mod creation;
 mod debate;
 mod desk;
 mod dice;
 mod fight;
+mod forge;
 mod gate;
 mod gear;
 mod gm;
@@ -43,11 +45,6 @@ use value::{either, ids, quoted, raw_text, truthy, whole};
 
 /// Actions of the shared scene that this host does not have yet.
 const LATER: &[&str] = &[
-    "set_dice",
-    "choose_character",
-    "accept_dice",
-    "set_vitals",
-    "level_up",
     "spend_face",
     "quilp_bargain",
     "roll_round",
@@ -58,9 +55,6 @@ const LATER: &[&str] = &[
     "recall",
 ];
 
-/// What a pool of dice changes about the shared scene, and is not here yet.
-const POOL_LATER: &[&str] = &["screen", "attack"];
-
 pub use table::Refusal;
 
 /// Apply one action to a saved campaign.
@@ -68,13 +62,17 @@ pub use table::Refusal;
 /// The request names the `profile`, the `campaign` and the action's `spec`: its
 /// `type`, the `actor`, and the fields that action reads. A refused action
 /// returns the campaign as it came in. A `request` in place of a `spec` is what
-/// a player's screen sent, and the answer is the whole reply to it.
+/// a player's screen sent, and the answer is the whole reply to it. A `draft` is a
+/// character being made, to be checked by its ruleset's rules.
 pub fn act(request: Value) -> Value {
     if request["request"].is_object() {
         return desk::answer(request);
     }
     if request["check"].is_object() {
         return json!(check::issues(&request["check"], &request["profile"]));
+    }
+    if request["draft"].is_object() {
+        return creation::answer(&request["draft"], &request["profile"]);
     }
     if request["scenario"].is_object() {
         return begin(&request);
@@ -85,6 +83,7 @@ pub fn act(request: Value) -> Value {
     let mut take = |key: &str| request.remove(key).unwrap_or(Value::Null);
     let (profile, campaign, spec) = (take("profile"), take("campaign"), take("spec"));
     let mut table = Table::new(campaign.clone(), profile);
+    table.cast = take("cast");
     match perform(&mut table, &spec) {
         Ok(mut result) => {
             table.keep_dice();
@@ -131,9 +130,6 @@ fn perform(table: &mut Table, spec: &Value) -> Play<Value> {
         if table.pool_pin().is_none() {
             return missing("a save from before its dice were pinned");
         }
-        if POOL_LATER.contains(&kind.as_str()) {
-            return missing("this part of a game with a dice pool");
-        }
         match kind.as_str() {
             "roll_round" => return table.roll_round(spec),
             "spend_face" => return table.spend_face(spec),
@@ -162,6 +158,15 @@ fn perform(table: &mut Table, spec: &Value) -> Play<Value> {
             let topic = spec["topic"].as_str().unwrap_or("ask");
             table.talk(actor, topic, &word("ability"))
         }
+        "set_vitals" => table.set_vitals(actor, &spec["hp"], &spec["sanity"]),
+        "level_up" => table.level_up(
+            actor,
+            whole(&spec["hp_points"]),
+            whole(&spec["sanity_points"]),
+        ),
+        "set_dice" => table.set_dice(actor, &spec["dice"]),
+        "accept_dice" => table.accept_dice(actor),
+        "choose_character" => table.choose_character(spec),
         "look" => table.look(actor),
         "force_exit" => table.force_exit(actor, &word("location"), &spec["spend"]),
         "depart" => table.depart(actor),

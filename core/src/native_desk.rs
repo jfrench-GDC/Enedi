@@ -445,7 +445,10 @@ fn design_sheet(host: &NativeHost, session: &DeskSession, http: &HttpMessage) ->
         host.save_scenario(&body)
     };
     match done {
-        Err(error) if error == scenario_file::CHANGED => reply(409, json!({"error": error})),
+        Err(error) if error == scenario_file::CHANGED => {
+            let kept = "The scenario changed. Copy any unsaved edits, then reopen the editor.";
+            reply(409, json!({"error": kept}))
+        }
         Err(error) => reply(400, json!({"error": error})),
         // A check answers with its list. A save that failed the check is refused.
         Ok(mut body) if saving && body["ok"] != json!(true) => {
