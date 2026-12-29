@@ -3,7 +3,7 @@
 //! Python used to issue these SELECT statements through the host handle.
 //! The queries stay here so the host adapter does not own the SQL.
 
-use crate::catalogue_play::live::{Stop, OLD_SAVE};
+use crate::catalogue_play::live::{self, Stop, OLD_SAVE};
 use crate::catalogue_play::playtest::{self, Batch};
 use crate::store::Store;
 use rusqlite::{params_from_iter, types::Value as SqlValue, Connection};
@@ -1460,6 +1460,7 @@ fn replay_campaign(store: &Store, args: &[String]) -> Result<Value, String> {
     }
     match playtest::replay(store, campaign_id, &document, &actions) {
         Ok(verdict) => Ok(verdict),
+        Err(Stop::Failed(why)) if live::rules(&live::ruleset_of(&document)).is_ok() => Err(why),
         Err(Stop::Failed(why)) => Ok(json!({
             "ok": false,
             "reason": "catalog_engine_unavailable",

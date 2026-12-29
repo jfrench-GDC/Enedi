@@ -103,9 +103,10 @@ impl Ids {
     }
 
     /// A save lists some rows by their new ids. This tells the new ids of a save in the order
-    /// of what their rows say.
+    /// of what their rows say. Two lines with the same words come in the order they were said.
     fn meet(&mut self, save: &Value) {
         let mut met = Vec::new();
+        Self::rows(&save["utterances"], &mut met);
         Self::rows(save, &mut met);
         let mut said: Vec<(&str, Vec<String>)> = Vec::new();
         for (id, says) in met {

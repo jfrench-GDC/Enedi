@@ -309,7 +309,7 @@ requirements:
   evidence:
     behavioural_test: cargo:core/tests/recorded_tables.rs::requirement_24_every_shipped_game_plays_a_whole_table_without_python
   status: complete
-  notes: The named test plays 140 recorded tables again on enedi_host with no Python on the computer. They cover all 23 shipped rulebooks, edited and copied ones, restarts, saves, play logs, the scripted GM, and replays by Stats. Each was kept only once the Python rules had agreed. requirement_24_recorded_games_play_the_same in recorded_play.rs does the same for 175 games, action by action, and the 461 procedure tapes cover blank games. The product owner has not signed this off.
+  notes: The named test plays 142 recorded tables again on enedi_host with no Python on the computer. They cover all 23 shipped rulebooks, edited and copied ones, restarts, saves, play logs, the scripted GM, and replays by Stats. Each was kept only once the Python rules had agreed. requirement_24_recorded_games_play_the_same in recorded_play.rs does the same for 175 games, action by action, and the 461 procedure tapes cover blank games. The product owner has not signed this off.
 - id: '25'
   title: Separate Rust compiler, evaluator, execution, projection and replay responsibilities
   acceptance:

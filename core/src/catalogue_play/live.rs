@@ -159,7 +159,7 @@ fn held(name: &str) -> Result<Option<Value>, Stop> {
 
 /// The rules of a game: a shipped one, or the rulebook someone changed or wrote
 /// from one.
-pub(super) fn rules(ruleset: &str) -> Result<Value, Stop> {
+pub fn rules(ruleset: &str) -> Result<Value, Stop> {
     let shipped = held(ruleset)?;
     let path = game_files::content_dir()
         .join("rulesets")
@@ -239,7 +239,7 @@ pub fn advice(document: &Value) -> Vec<String> {
     out
 }
 
-pub(super) fn ruleset_of(document: &Value) -> String {
+pub fn ruleset_of(document: &Value) -> String {
     text(&document["ruleset"]).to_lowercase()
 }
 

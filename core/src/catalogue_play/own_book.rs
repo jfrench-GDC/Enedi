@@ -22,6 +22,8 @@ const FLAGS: [&str; 6] = [
     "conditions",
 ];
 const MOST_REACTIONS: i64 = 9;
+/// As many as Studio lets an author write.
+const MOST_OF_A_DIE: i64 = 1000;
 
 /// Where each block of the screen sits before anyone moves it: its id, the
 /// player's zone, the table runner's zone, and what the rules must have.
@@ -70,6 +72,12 @@ pub(super) fn rules(id: &str, book: &Value, base: &Value, usual: &Value) -> Resu
     }
     let shipped = truthy(&base["shipped"]);
     let profile = profile(id, book, start, &base["kit"], usual);
+    let many = |key: &str| whole(&profile["rules"][key]) > MOST_OF_A_DIE;
+    if ["die_count", "die_sides", "face_cap"].into_iter().any(many) {
+        return Err(wrong(
+            "cannot be played. It has over 1,000 dice, or sides or points on a die.",
+        ));
+    }
     let runtime = runtime(id, book, &profile, &base["runtime"], shipped)
         .map_err(|why| wrong(&format!("could not be used. {why}")))?;
     let mut out = json!({
@@ -389,9 +397,14 @@ fn shelves(kit: &Value, shipped: &Value) -> Value {
             out[kind] = own;
             continue;
         }
-        for (id, row) in fields(&own) {
-            out[kind.as_str()][id] = row;
+        // The author's own come first.
+        let mut shelf = own;
+        for (id, row) in fields(&out[kind.as_str()]) {
+            if shelf.get(&id).is_none() {
+                shelf[id] = row;
+            }
         }
+        out[kind] = shelf;
     }
     out
 }

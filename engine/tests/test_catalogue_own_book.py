@@ -34,7 +34,7 @@ HOUSE = {
 }
 CHANGED = {
     "d20": {"attributes": ["STR", "DEX", "CON", "INT", "WIS", "CHA", "LCK"], "rules": {"crit_mult": 3}},
-    "storyteller": {"rules": {"difficulty": 7, "attributes": ["Strength", "Wits", "Nerve"], "abilities": ["Brawl", "Hexes"]}},
+    "storyteller": {"rules": {"difficulty": 7, "attributes": ["Strength", "Charisma", "Wits", "Nerve"], "abilities": ["Brawl", "Hexes"]}},
     "pool": {"rules": {"attributes": ["Strength", "Wits"], "skills": ["Fight", "Endure", "Shoot"], "success_on": 5}},
     "ore": {"attributes": ["Body", "Mind"]},
     "brp": {"forked_from": "brp"},
@@ -110,10 +110,12 @@ def test_a_copied_debate_plays_without_python(renamed, tmp_path, monkeypatch):
     assert done >= {named.format(move) for move in ("propose", "pass", *([] if renamed else ["seal"]))}
 
 
-def test_the_desk_of_a_copied_debate_has_the_same_calendar_and_names(tmp_path, monkeypatch):
-    _book("our-relay", _relay(False), tmp_path, monkeypatch)
+@pytest.mark.parametrize("name", ["our-relay", "dicebound"])
+def test_the_gm_desk_of_a_copied_game_has_the_same_calendar_and_shelf(name, tmp_path, monkeypatch):
+    book = _relay(False) if name == "our-relay" else HOUSE
+    _book(name, book, tmp_path, monkeypatch)
     path = tmp_path / "yard.yaml"
-    path.write_text(live.FIGHT.format(ruleset="our-relay"), encoding="utf-8")
+    path.write_text(live.FIGHT.format(ruleset=name), encoding="utf-8")
     app = build_app(str(path), db=str(tmp_path / "python.sqlite"), campaign_id="table", seed=5, manual=True,
                     provider=ScriptedProvider(), validate=True)
     asked = {"method": "GET", "path": "/api/gm/world", "seat": "", "gm": True, "body": None}
@@ -123,8 +125,19 @@ def test_the_desk_of_a_copied_debate_has_the_same_calendar_and_names(tmp_path, m
     monkeypatch.setitem(os.environ, "ENEDI_TABLE_CONTENT", str(tmp_path))
     with live._host(path, tmp_path / "table.sqlite", gm):
         _, told = gm.ask("/api/gm/world")
-    assert told["genre"] == expected["genre"] == "fantasy"
+    assert told["genre"] == expected["genre"]
+    assert [row["id"] for row in told["kit_items"]] == [row["id"] for row in expected["kit_items"]]
     assert told["desk"]["calendar"]["months"] == expected["desk"]["calendar"]["months"]
+
+
+def test_a_die_with_too_many_sides_is_refused(tmp_path, monkeypatch):
+    _book("dicebound", {"rules": {"die_sides": 10**12}}, tmp_path, monkeypatch)
+    path = tmp_path / "yard.yaml"
+    path.write_text(live.FIGHT.format(ruleset="dicebound"), encoding="utf-8")
+    monkeypatch.setitem(os.environ, "ENEDI_TABLE_CONTENT", str(tmp_path))
+    with pytest.raises(AssertionError, match="dicebound. cannot be played. It has over 1,000"):
+        with live._host(path, tmp_path / "table.sqlite"):
+            pass
 
 
 @pytest.mark.parametrize("ruleset, book, why", [
@@ -157,6 +170,7 @@ DICE_BOOKS = {
     "numbers": CHANGED["dicebound"],
     "words": {"name": "Ours"},
     "light": {"rules": {"env_severity": {"dim": 0, "deep fog": 1, "fog": 1, "night": 4}, "env_sanity": {"night": -2, "lit": 1}}},
+    "no_step_at_0": {"rules": {"env_severity": {"dim": 1, "fog": 6}, "env_sanity": {"dim": 0, "lit": -2}}},
     "free": {"rules": {"bargain_npc": "", "bargain": {}, "recall_cost": {}, "fist_attributes": ["Nothing"], "fumble_natural": 2}},
     "party": {"starter_party": [{"name": "Ash", "dice": [{"id": "oak", "faces": [{"Brawn": 1}, "blank", 3]}]}]},
 }
