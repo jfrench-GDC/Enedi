@@ -13,11 +13,11 @@ use super::scene::sound;
 use super::table::*;
 use super::value::*;
 
-const CAPTAIN: &str = "the-captain";
+pub(super) const CAPTAIN: &str = "the-captain";
 const KEEPER: &str = "the-curio-shop-keeper";
 /// What the keeper wants.
 const SCRAP: &str = "red-seal-scrap";
-const KNIFE: &str = "knife";
+pub(super) const KNIFE: &str = "knife";
 const DOCK: &str = "the-dock";
 const BOAT: &str = "boat";
 const FLED: &str = "abomata-fallen";

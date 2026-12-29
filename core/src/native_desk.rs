@@ -16,7 +16,7 @@ use crate::asset_file;
 use crate::desk_voice;
 use crate::gm_desk;
 use crate::media;
-use crate::native_host::{HttpMessage, Launch, NativeHost};
+use crate::native_host::{HttpMessage, Launch, NativeHost, STILL_ANSWERING};
 use crate::offers::offers;
 use crate::protocol::ProtocolHello;
 use crate::rules_file;
@@ -33,7 +33,6 @@ const CLAIM_COOKIE: &str = "dm_claim";
 const GM_COOKIE: &str = "dm_gm";
 const STOPPED: &str =
     "The GM was stopped, so nothing was narrated. Your line is saved. Send it again to ask again.";
-const STILL_ANSWERING: &str = "The GM is still answering. Wait for the reply, then try again.";
 
 pub struct DeskReply {
     pub status: u16,
@@ -720,7 +719,8 @@ fn catalog_call(
     // a desk is shown what it last read, and a change waits for the reply.
     if http.method.eq_ignore_ascii_case("GET") {
         let key = format!("{} {} {}", session.role, session.seat, http.path);
-        if host.turn_pending() {
+        let here = host.narrates_here();
+        if host.turn_pending() && !here {
             if let Some(mut view) = host.catalog_view(&key) {
                 view["turn_pending"] = json!(true);
                 return Ok((200, view));
@@ -731,11 +731,16 @@ fn catalog_call(
             host.remember_catalog_view(key, &view);
         }
         if http.path == "/api/state" {
-            view["turn_pending"] = json!(false);
+            view["turn_pending"] = json!(here && host.turn_pending());
+            if here {
+                let may = host.may_stop_reply(&session.seat, session.role == "gm");
+                view["can_stop_turn"] = json!(may);
+            }
         }
         return Ok((status, view));
     }
-    let _pending = if http.path == "/api/turn" && host.table_ai().is_some() {
+    let narrates = http.path == "/api/turn" && host.table_ai().is_some();
+    let _pending = if narrates && !host.turn_pending() && host.uses_worker() {
         match host.begin_turn() {
             Some(turn) => Some(turn),
             None => return Ok((409, json!({"error": STILL_ANSWERING}))),
@@ -1227,7 +1232,7 @@ fn stop_turn(host: &NativeHost, session: &DeskSession) -> DeskReply {
     if host.stop_reply(&session.seat, session.role == "gm") {
         return json_reply(200, json!({"ok": true}), cookies);
     }
-    let error = if host.has_catalog() && host.turn_pending() {
+    let error = if host.turn_pending() && host.uses_worker() {
         "This game's GM cannot be stopped while it answers. Wait for the reply."
     } else if host.turn_pending() {
         "Only the player who spoke, or the GM, can stop this reply."

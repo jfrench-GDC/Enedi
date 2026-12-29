@@ -6,6 +6,7 @@
 use std::collections::BTreeSet;
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
@@ -45,6 +46,27 @@ pub struct Opening<'a> {
     /// What `enedi_host` was started with: `--force`, `--non-deterministic` and
     /// `--play-source`.
     pub options: &'a [String],
+    /// The model that runs the table: its `name`, its `model` and whether it is
+    /// `routed`. Nothing when a person does.
+    pub ai: Option<Value>,
+}
+
+/// What a request comes to.
+pub enum Answer {
+    Done(u16, Value),
+    /// The GM's reply is needed first, and nothing was changed. The same request
+    /// goes on when it brings the reply, unless the table has moved from `on`.
+    Ask {
+        question: Value,
+        on: u64,
+    },
+}
+
+/// Every state that a table has been in, across the games of this program.
+static STATES: AtomicU64 = AtomicU64::new(0);
+
+fn next_state() -> u64 {
+    STATES.fetch_add(1, Ordering::Relaxed)
 }
 
 pub struct LiveTable {
@@ -60,6 +82,7 @@ pub struct LiveTable {
     desk_file: PathBuf,
     /// Whether this opened a new game.
     began: bool,
+    state: u64,
 }
 
 /// An error, or a game that the Python worker has to run.
@@ -206,6 +229,10 @@ impl LiveTable {
             .join(scope)
             .join("gm-desk.json");
         let mut around = around(path, &document, &rules, &campaign, &revision);
+        if let Some(ai) = &opening.ai {
+            around["ai"] = ai.clone();
+            around["script"] = super::ai::script(&document);
+        }
         around["log_file"] = json!(desk_file.with_file_name("session-log.md"));
         let notes = std::fs::read_to_string(&desk_file).unwrap_or_default();
         let notes = serde_json::from_str(&notes).unwrap_or(json!({}));
@@ -213,12 +240,13 @@ impl LiveTable {
             notes: gm_desk::open(&notes, &raw_text(&rules["genre"])),
             path: (*path).to_string(),
             around,
-            memory: remembered(&store, &campaign)?,
+            memory: remembered(&store, &campaign, opening.ai.as_ref())?,
             profile: rules["profile"].clone(),
             store,
             campaign,
             desk_file,
             began,
+            state: next_state(),
         };
         live.look_around();
         Ok(live)
@@ -246,7 +274,7 @@ impl LiveTable {
             .map_err(|err| format!("The scenario could not be read: {err}"))?;
         let document = document.ok_or("The file has no places, so it is not a scenario.")?;
         let revision = Store::content_revision(&document)?;
-        let log_file = self.around["log_file"].take();
+        let (log_file, ai) = (self.around["log_file"].take(), self.around["ai"].take());
         let kept = ["sheet_schema", "premades", "genre"].map(|key| (key, self.around[key].clone()));
         let rules: Map<String, Value> = kept
             .into_iter()
@@ -255,6 +283,10 @@ impl LiveTable {
         let (path, rules) = (&self.path, json!(rules));
         self.around = around(path, &document, &rules, &self.campaign, &revision);
         self.around["log_file"] = log_file;
+        if ai.is_object() {
+            self.around["ai"] = ai;
+            self.around["script"] = super::ai::script(&document);
+        }
         let scenario = raw_text(&document["id"]);
         self.store
             .upsert_scenario_version(&scenario, &document, "save", Some(&revision))?;
@@ -265,9 +297,20 @@ impl LiveTable {
         raw_text(&self.campaign["id"])
     }
 
-    /// Answer one desk request. `Elsewhere` means nothing was changed and the
-    /// Python worker may go on from the save.
-    pub fn request(&mut self, asked: &Value) -> Result<(u16, Value), Stop> {
+    /// Whether a model runs this table.
+    pub fn narrated(&self) -> bool {
+        self.around["ai"].is_object()
+    }
+
+    /// Whether anything was played since the table was in this state.
+    pub fn moved_from(&self, state: u64) -> bool {
+        self.state != state
+    }
+
+    /// Answer one desk request, with what the GM has replied to it so far.
+    /// `Elsewhere` means nothing was changed and the Python worker may go on from
+    /// the save.
+    pub fn request(&mut self, asked: &Value, replies: &[Value]) -> Result<Answer, Stop> {
         self.look_around();
         if asked["path"] == "/api/gm/world" {
             let found = media::list_loops(&self.path);
@@ -282,11 +325,18 @@ impl LiveTable {
         let mut answer = super::act(json!({
             "profile": self.profile, "around": self.around, "campaign": self.campaign,
             "memory": self.memory, "notes": self.notes, "request": asked, "prior": prior,
+            "replies": replies,
         }));
+        if answer["ask"].is_object() {
+            return Ok(Answer::Ask {
+                question: answer["ask"].take(),
+                on: self.state,
+            });
+        }
         if truthy(&answer["missing"]) {
             if self.holds_own_roll() {
                 let waiting = "Waiting for the roll";
-                return Ok((409, json!({"error": waiting})));
+                return Ok(Answer::Done(409, json!({"error": waiting})));
             }
             return Err(Stop::Elsewhere(raw_text(&answer["reason"])));
         }
@@ -305,7 +355,7 @@ impl LiveTable {
         }
         self.notes = notes;
         let status = answer["status"].as_u64().unwrap_or(500) as u16;
-        Ok((status, answer["body"].take()))
+        Ok(Answer::Done(status, answer["body"].take()))
     }
 
     fn desk_draft(&self) -> PathBuf {
@@ -379,6 +429,7 @@ impl LiveTable {
         }
         self.campaign = campaign;
         self.memory = memory;
+        self.state = next_state();
         Ok(())
     }
 
@@ -535,12 +586,13 @@ fn place_name(campaign: &Value) -> String {
 }
 
 /// What the table last showed, or the line a table opens with.
-fn remembered(store: &Store, campaign: &Value) -> Result<Value, String> {
+fn remembered(store: &Store, campaign: &Value, ai: Option<&Value>) -> Result<Value, String> {
     let id = raw_text(&campaign["id"]);
     let saved = store.read_transcript(&id)?.unwrap_or_default();
     let mut memory: Value = serde_json::from_str(&saved).unwrap_or_default();
     if memory["campaign_id"] != id.as_str() || rows(&memory["transcript"]).is_empty() {
-        let line = format!("Campaign {id} at {}. GM: human.", place_name(campaign));
+        let gm = ai.map_or("human".into(), |ai| raw_text(&ai["name"]));
+        let line = format!("Campaign {id} at {}. GM: {gm}.", place_name(campaign));
         memory = json!({"transcript": [{"role": "system", "text": line}]});
     }
     let mut out = json!({

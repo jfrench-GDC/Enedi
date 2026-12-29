@@ -1048,7 +1048,7 @@ impl Table {
             && !self.knows_fact(who, &format!("clue-{}", raw_text(&object["id"])))
     }
 
-    fn can_read(&self, who: &str, object: &Value) -> bool {
+    pub(super) fn can_read(&self, who: &str, object: &Value) -> bool {
         let id = raw_text(&object["id"]);
         let holder = raw_text(&object["data"]["held_by"]);
         self.carried(who, &id).is_some()

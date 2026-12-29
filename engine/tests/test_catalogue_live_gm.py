@@ -1,0 +1,171 @@
+"""Built-in games that a model runs, played on the Rust host without Python."""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+
+from .test_catalogue_live_table import Seat, _host, _saved, _scenario
+
+DECIDER, NARRATOR = "small-judge", "teller"
+
+
+class Model:
+    """A model server that gives each question the next reply, when it may."""
+
+    def __init__(self):
+        self.replies, self.asked, self.may = [], [], threading.Event()
+        self.may.set()
+
+    def answer(self, question: dict) -> dict | None:
+        self.asked.append(question)
+        self.may.wait(20)
+        return self.replies.pop(0) if self.replies else {"narration": "", "actions": []}
+
+
+@contextmanager
+def _model():
+    model = Model()
+
+    class Door(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def _send(self, status: int, body: dict):
+            data = json.dumps(body).encode()
+            self.send_response(status)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_GET(self):
+            self._send(200, {"models": []})
+
+        def do_POST(self):
+            asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            reply = model.answer(asked)
+            if reply is None:
+                self._send(500, {"error": "out of memory"})
+            else:
+                acts = "\n```json\n" + json.dumps(reply["actions"]) + "\n```" if reply["actions"] else ""
+                self._send(200, {"message": {"content": reply["narration"] + acts}})
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Door)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    model.url = f"http://127.0.0.1:{server.server_address[1]}"
+    try:
+        yield model
+    finally:
+        model.may.set()
+        server.shutdown()
+        server.server_close()
+
+
+@contextmanager
+def _table(tmp_path, provider: str = "ollama", name: str = "ember_hollow"):
+    host, player = Seat("host-of-this-test"), Seat("guest-of-this-test")
+    database = tmp_path / "table.sqlite"
+    with _model() as model:
+        settings = {"DM_PROVIDER": provider, "DM_OLLAMA_URL": model.url,
+                    "DM_NARRATOR_MODEL": NARRATOR, "DM_DECIDER_MODEL": DECIDER}
+        with _host(_scenario(name, tmp_path), database, host, player, gm=settings):
+            _, seats = player.ask("/api/seats")
+            status, _ = player.ask("/api/seats/claim", {"seat": seats["seats"][0]["id"]})
+            assert status == 200
+            yield model, host, player, tmp_path / "table.sqlite.catalog.sqlite"
+
+
+def _said(state: dict) -> str:
+    return json.dumps(state["transcript"], ensure_ascii=False)
+
+
+@pytest.mark.parametrize("provider", ["ollama", "routed"])
+def test_a_model_runs_a_live_table_without_python(provider, tmp_path):
+    with _table(tmp_path, provider) as (model, host, player, database):
+        _, state = player.ask("/api/state")
+        assert f"GM: {provider}." in _said(state)
+        door = state["location"]["exits"][0]
+        there = door["id"] if isinstance(door, dict) else door
+        model.replies = [{"narration": "You go.", "actions": [{"type": "move", "location": there}]},
+                         {"narration": "The path bends and the lamps thin out.", "actions": []}]
+        status, state = player.ask("/api/turn", {"text": "I walk on"})
+        assert status == 200, state
+        assert state["location"]["id"] == there
+        assert "the lamps thin out" in _said(state)
+        assert not player.ask("/api/state")[1]["turn_pending"]
+        first, second = model.asked
+        assert first["model"] == (DECIDER if provider == "routed" else NARRATOR)
+        assert (first.get("format") == "json") == (provider == "routed")
+        assert second["model"] == NARRATOR and "format" not in second
+        assert "I walk on" in first["messages"][-1]["content"]
+        # What the GM told is in the next question, and in the save.
+        player.ask("/api/turn", {"text": "I wait"})
+        assert "the lamps thin out" in json.dumps(model.asked[2])
+        assert "the lamps thin out" in json.dumps(_saved(database))
+
+
+def test_a_small_model_that_fails_leaves_the_choice_to_the_narrator(tmp_path):
+    with _table(tmp_path, "routed") as (model, _host, player, _database):
+        model.replies = [None, {"narration": "", "actions": []}, {"narration": "Nothing stirs.", "actions": []}]
+        status, state = player.ask("/api/turn", {"text": "I wait"})
+        assert status == 200 and "Nothing stirs." in _said(state)
+        assert [asked["model"] for asked in model.asked] == [DECIDER, NARRATOR, NARRATOR]
+
+
+def test_a_model_that_does_not_answer_changes_nothing(tmp_path):
+    with _table(tmp_path) as (model, _host, player, database):
+        _, before = player.ask("/api/glance", {})
+        saved = _saved(database)
+        model.replies = [None]
+        status, body = player.ask("/api/turn", {"text": "I wait"})
+        assert status == 502 and "did not answer, so nothing happened" in body["error"]
+        assert "out of memory" not in json.dumps(body)
+        assert _saved(database) == saved
+        assert player.ask("/api/state")[1]["transcript"] == before["transcript"]
+        model.replies = [{"narration": "Nothing stirs.", "actions": []}]
+        assert "Nothing stirs." in _said(player.ask("/api/turn", {"text": "I wait"})[1])
+
+
+@pytest.mark.parametrize("who", ["player", "host"])
+def test_a_reply_can_be_stopped_while_the_table_stays_open(who, tmp_path):
+    with _table(tmp_path) as (model, host, player, database):
+        player.ask("/api/glance", {})
+        model.asked.clear()
+        saved = _saved(database)
+        assert player.ask("/api/state")[1]["can_stop_turn"]
+        model.may.clear()
+        told = []
+        turn = threading.Thread(target=lambda: told.append(player.ask("/api/turn", {"text": "I wait"})))
+        turn.start()
+        while not model.asked:
+            time.sleep(0.02)
+        # The others can look, nobody can change anything, and the GM may stop it.
+        began = time.monotonic()
+        _, state = player.ask("/api/state")
+        assert state["turn_pending"] and state["can_stop_turn"]
+        status, refused = player.ask("/api/glance", {})
+        assert status == 409 and "still answering" in refused["error"]
+        status, _ = {"player": player, "host": host}[who].ask("/api/turn/stop", {})
+        turn.join(10)
+        assert status == 200 and time.monotonic() - began < 5
+        status, body = told[0]
+        assert status == 409 and "stopped, so nothing happened" in body["error"]
+        assert _saved(database) == saved
+        model.may.set()
+        assert not player.ask("/api/state")[1]["turn_pending"]
+        model.replies = [{"narration": "Nothing stirs.", "actions": []}]
+        status, state = player.ask("/api/turn", {"text": "I wait"})
+        assert status == 200 and "Nothing stirs." in _said(state)
+
+
+def test_nobody_chose_a_model_so_a_person_runs_the_table(tmp_path):
+    host = Seat("host-of-this-test")
+    settings = {"DM_PROVIDER": "auto", "DM_OLLAMA_URL": "http://127.0.0.1:9"}
+    with _host(_scenario("ember_hollow", tmp_path), tmp_path / "table.sqlite", host, gm=settings):
+        status, state = host.ask("/api/state")
+        assert status == 200 and state["gm_mode"] == "human"

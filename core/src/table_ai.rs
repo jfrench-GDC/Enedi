@@ -15,12 +15,16 @@ use crate::scenario_play::{self, Authority};
 
 /// How long a table waits for one reply.
 const REPLY_LIMIT: Duration = Duration::from_secs(120);
+/// The small model that decides what a line does at a routed table.
+const DECIDER: &str = "hf.co/LiquidAI/LFM2.5-230M-GGUF:Q4_K_M";
 /// How many changes one reply may ask for.
 const MOST_COMMANDS: usize = 8;
 
 pub struct TableAi {
     kind: &'static str,
     model: String,
+    /// A second model, which decides what a line does at a built-in game.
+    decider: Option<String>,
     base_url: String,
     key: String,
     /// Nobody chose this model by name, so a table without it is run by a person.
@@ -45,11 +49,13 @@ impl TableAi {
         };
         let provider = set("DM_PROVIDER")?.to_ascii_lowercase();
         match provider.as_str() {
-            // A routed table splits deciding from narrating. The host decides
-            // here, so only the narrator is asked.
+            // A routed table splits deciding from narrating. In a blank game the
+            // host decides, so only the narrator is asked.
             "ollama" | "local" | "auto" | "routed" | "split" => Some(Self {
                 kind: "ollama",
                 model: first(&["DM_NARRATOR_MODEL", "DM_MODEL"], "qwen3:8b"),
+                decider: matches!(provider.as_str(), "routed" | "split")
+                    .then(|| first(&["DM_DECIDER_MODEL"], DECIDER)),
                 base_url: first(&["DM_OLLAMA_URL"], "http://localhost:11434"),
                 key: String::new(),
                 optional: provider == "auto",
@@ -57,6 +63,7 @@ impl TableAi {
             "openai" => Some(Self {
                 kind: "openai",
                 model: first(&["DM_OPENAI_MODEL"], "gpt-4o-mini"),
+                decider: None,
                 base_url: first(&["DM_OPENAI_URL"], "https://api.openai.com/v1"),
                 key: first(&["DM_OPENAI_KEY"], ""),
                 optional: false,
@@ -66,8 +73,52 @@ impl TableAi {
     }
 
     /// False only for a model nobody chose that is not running.
-    fn answers(&self) -> bool {
+    pub fn answers(&self) -> bool {
         !self.optional || crate::provider::provider_available(&self.base_url)
+    }
+
+    /// What a built-in game is told about its GM.
+    pub fn described(&self) -> Value {
+        let routed = self.decider.is_some();
+        json!({
+            "name": if routed { "routed" } else { self.kind }, "model": self.model,
+            "routed": routed,
+        })
+    }
+
+    /// One reply to what a built-in game asks. It borrows nothing, so that the
+    /// table can stop waiting for it.
+    pub fn telling(&self, question: &Value) -> impl FnOnce() -> Value + Send + 'static {
+        let messages = question["messages"].as_array().cloned().unwrap_or_default();
+        let narrator = self.request(&messages);
+        let decider = self
+            .decider
+            .as_ref()
+            .filter(|_| question["phase"] == "decide")
+            .map(|model| {
+                let mut request = narrator.clone();
+                request["model"] = json!(model);
+                request["format"] = json!("json");
+                request
+            });
+        move || {
+            let Some(decider) = decider else {
+                return crate::provider::http_chat(&narrator);
+            };
+            let decided = crate::provider::http_chat(&decider);
+            let empty = |key: &str| match &decided[key] {
+                Value::String(text) => text.is_empty(),
+                Value::Array(rows) => rows.is_empty(),
+                other => other.is_null(),
+            };
+            if empty("error") && !(empty("actions") && empty("raw")) {
+                return decided;
+            }
+            // The small model did not manage, so the narrator decides.
+            let mut second = narrator;
+            second["format"] = json!("json");
+            crate::provider::http_chat(&second)
+        }
     }
 
     fn request(&self, messages: &[Value]) -> Value {
@@ -350,6 +401,7 @@ mod tests {
         ]))
         .unwrap();
         assert_eq!((routed.kind, routed.model.as_str()), ("ollama", "teller"));
+        assert_eq!(routed.decider.as_deref(), Some("judge"));
     }
 
     #[test]

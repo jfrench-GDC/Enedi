@@ -313,7 +313,7 @@ fn without(row: &Value, taken: &[&str]) -> Map<String, Value> {
         .collect()
 }
 
-fn npc(row: &Value) -> Value {
+pub(super) fn npc(row: &Value) -> Value {
     let mut data = json!({
         "personality": or_else(&row["personality"], json!("")),
         "motivations": or_else(&row["motivations"], json!("")),

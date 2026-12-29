@@ -55,13 +55,16 @@ class Seat:
 
 
 @contextmanager
-def _host(scenario: Path, database: Path, *seats: Seat):
-    """The host as Studio starts it, on a machine that has no Python."""
+def _host(scenario: Path, database: Path, *seats: Seat, gm: dict | None = None):
+    """The host as Studio starts it, on a machine that has no Python. `gm` is the model's settings."""
     if not HOST.is_file():
         raise AssertionError("build enedi_host before this test")
     env = {**os.environ, "DM_PYTHON": "/no/python/here", "DM_CONTENT": str(SCENARIOS.parent),
            "ENEDI_HOST_TOKEN": "host-of-this-test", "ENEDI_GUEST_TOKEN": "guest-of-this-test",
            "ENEDI_CATALOG_SEED": "5", "DM_TABLE_MANUAL": "1"}
+    if gm:
+        env.pop("DM_TABLE_MANUAL")
+        env.update(gm)
     host = subprocess.Popen(
         [str(HOST), "--db", str(database), "--campaign", "table", "--scenario", str(scenario)],
         env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)

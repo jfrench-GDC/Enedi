@@ -2,6 +2,7 @@
 //! Python table keeps. A rule this host does not have yet comes back marked
 //! `missing`, with nothing changed, so the caller can leave the game where it is.
 
+mod ai;
 mod argue;
 mod captain;
 mod check;
@@ -42,18 +43,6 @@ use serde_json::{json, Value};
 use crate::provider;
 use table::{missing, refuse, Play, Table};
 use value::{either, ids, quoted, raw_text, truthy, whole};
-
-/// Actions of the shared scene that this host does not have yet.
-const LATER: &[&str] = &[
-    "spend_face",
-    "quilp_bargain",
-    "roll_round",
-    "use_ability",
-    "strike",
-    "improvise",
-    "study",
-    "recall",
-];
 
 pub use table::Refusal;
 
@@ -125,25 +114,27 @@ fn perform(table: &mut Table, spec: &Value) -> Play<Value> {
     let actor = &either(raw_text(&spec["actor"]), "pc");
     let word = |key: &str| raw_text(&spec[key]);
     let kind = raw_text(&spec["type"]);
-    if table.pooled() {
-        // These saves pin the rules their dice are spent by.
-        if table.pool_pin().is_none() {
-            return missing("a save from before its dice were pinned");
-        }
-        match kind.as_str() {
-            "roll_round" => return table.roll_round(spec),
-            "spend_face" => return table.spend_face(spec),
-            "strike" => return table.strike(spec),
-            "study" => return table.study(spec),
-            "recall" => return table.recall(spec),
-            "use_ability" => return table.use_ability(spec),
-            "improvise" => return table.improvise(spec),
-            "quilp_bargain" => return table.keep_bargain(spec),
-            "cure" => return table.cure(actor, &word("item")),
-            _ => {}
-        }
+    let pooled = table.pooled();
+    // These saves pin the rules their dice are spent by.
+    if pooled && table.pool_pin().is_none() {
+        return missing("a save from before its dice were pinned");
     }
     match kind.as_str() {
+        "roll_round" | "spend_face" | "strike" | "study" | "recall" | "use_ability"
+        | "improvise" | "quilp_bargain"
+            if !pooled =>
+        {
+            refuse("this game has no dice pool")
+        }
+        "roll_round" => table.roll_round(spec),
+        "spend_face" => table.spend_face(spec),
+        "strike" => table.strike(spec),
+        "study" => table.study(spec),
+        "recall" => table.recall(spec),
+        "use_ability" => table.use_ability(spec),
+        "improvise" => table.improvise(spec),
+        "quilp_bargain" => table.keep_bargain(spec),
+        "cure" if pooled => table.cure(actor, &word("item")),
         // How the desk words and shows something that has already happened.
         "words" => Ok(json!({
             "line": lines::line(&spec["result"]),
@@ -224,9 +215,7 @@ fn perform(table: &mut Table, spec: &Value) -> Play<Value> {
         | "consequence" | "concede" | "taken_out" | "aspects" => table.protocol(&kind, spec),
         _ if table.debates_with(&kind) => table.debate_move(actor, &kind, spec),
         _ if debate::is_move(&kind) => refuse("Quorum moves require the Quorum ruleset"),
-        _ if provider::KNOWN_ACTION_TYPES.contains(&kind.as_str())
-            || LATER.contains(&kind.as_str()) =>
-        {
+        _ if provider::KNOWN_ACTION_TYPES.contains(&kind.as_str()) => {
             missing(&format!("the action {kind}"))
         }
         _ => refuse(format!("Unknown action type: {}", quoted(&kind))),

@@ -18,7 +18,7 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 use crate::catalog_worker::CatalogWorker;
-use crate::catalogue_play::live::{LiveTable, Opening, Stop};
+use crate::catalogue_play::live::{Answer, LiveTable, Opening, Stop};
 use crate::connections::{body_time, read_before, Place, HEAD_TIME, WRITE_TIMEOUT};
 use crate::content;
 use crate::scenario_edit;
@@ -27,6 +27,13 @@ use crate::scenario_seed::{campaign_from_parts, campaign_from_scenario, scenario
 use crate::session_host::session_host_value;
 use crate::store::Store;
 use crate::table_ai::TableAi;
+
+/// A change that comes while the GM writes.
+pub const STILL_ANSWERING: &str = "The GM is still answering. Wait for the reply, then try again.";
+/// A built-in game's turn is saved whole, so a stopped one leaves nothing.
+const STOPPED: &str = "The GM was stopped, so nothing happened. Send it again to ask again.";
+const MOVED_ON: &str =
+    "The table changed before the GM answered, so nothing came of it. Try again.";
 
 /// Take a lock, also after a fault while it was held. Everything kept here is
 /// replaced whole once it is ready, so what is left is the last good value, and
@@ -332,9 +339,7 @@ impl NativeHost {
         seed: Option<&str>,
         options: &[String],
     ) -> Result<Option<Box<LiveTable>>, String> {
-        if self.ai.is_some() {
-            return Ok(None);
-        }
+        let ai = self.table_ai().filter(|model| model.answers());
         let opened = LiveTable::open(&Opening {
             scenario,
             database: &self.path,
@@ -342,6 +347,7 @@ impl NativeHost {
             fresh,
             seed,
             options,
+            ai: ai.map(TableAi::described),
         });
         match opened {
             Ok(table) => Ok(Some(Box::new(table))),
@@ -656,17 +662,55 @@ impl NativeHost {
         matches!(*locked(&self.catalog), Some(Catalogue::Worker(_)))
     }
 
+    /// Whether a model runs a built-in game on this host, so its reply can be stopped.
+    pub fn narrates_here(&self) -> bool {
+        matches!(&*locked(&self.catalog), Some(Catalogue::Here(table)) if table.narrated())
+    }
+
+    /// Play one request on a built-in game. While its GM writes, the table stays
+    /// readable and takes no other change.
     pub fn catalog_request(&self, body: Value) -> Result<(u16, Value), String> {
+        let refused = |why: &str| Ok((409, json!({"error": why})));
+        let mut replies: Vec<Value> = Vec::new();
+        let mut asked_on = None;
+        let mut turn = None;
         let mut slot = locked(&self.catalog);
-        if let Some(Catalogue::Here(table)) = slot.as_mut() {
-            match table.request(&body) {
-                Ok(answer) => return Ok(answer),
+        while let Some(Catalogue::Here(table)) = slot.as_mut() {
+            let reads = body["method"] == json!("GET");
+            if turn.is_none() && !reads && self.turn_pending() {
+                return refused(STILL_ANSWERING);
+            }
+            if asked_on.is_some_and(|state| table.moved_from(state)) {
+                return refused(MOVED_ON);
+            }
+            let question = match table.request(&body, &replies) {
+                Ok(Answer::Done(status, view)) => return Ok((status, view)),
+                Ok(Answer::Ask { question, on }) => {
+                    asked_on = Some(on);
+                    question
+                }
                 Err(Stop::Failed(why)) => return Err(why),
                 // Nothing was changed, so the worker goes on from the save.
                 Err(Stop::Elsewhere(_)) => {
                     *slot = Some(Catalogue::Worker(self.restart_catalog()?));
+                    break;
                 }
+            };
+            if turn.is_none() {
+                turn = self.begin_turn();
             }
+            let (Some(model), true) = (self.table_ai(), turn.is_some()) else {
+                return refused(STILL_ANSWERING);
+            };
+            let telling = model.telling(&question);
+            drop(slot);
+            let Some(reply) =
+                self.wait_for_reply(body["seat"].as_str().unwrap_or_default(), telling)
+            else {
+                return refused(STOPPED);
+            };
+            replies.push(reply);
+            slot = locked(&self.catalog);
         }
         let Some(Catalogue::Worker(worker)) = slot.as_mut() else {
             return Err("this table is not a catalogue campaign".into());

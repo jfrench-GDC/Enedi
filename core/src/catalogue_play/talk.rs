@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use serde_json::{json, Value};
 
 use super::argue::{self, Said};
-use super::desk::{for_the_table, Desk, Done};
+use super::desk::{for_the_table, Desk, Done, No};
 use super::lines::line;
 use super::speech::sentences;
 use super::table::{new_id, now, Refusal, Table};
@@ -30,7 +30,7 @@ impl Table {
     }
 
     /// Everything the reached people, places and facts already say.
-    fn told_so_far(&self, reached: &BTreeSet<String>) -> String {
+    pub(super) fn told_so_far(&self, reached: &BTreeSet<String>) -> String {
         let mut said = Vec::new();
         for entity in self.entities() {
             let id = raw_text(&entity["id"]);
@@ -57,7 +57,7 @@ impl Table {
     }
 
     /// Speech without the sentences that name what a player has not found.
-    fn grounded(&self, said: &str) -> String {
+    pub(super) fn grounded(&self, said: &str) -> String {
         let mut reached: Option<BTreeSet<String>> = None;
         for pc in self.ids_of("pc") {
             let theirs = graph_mirror::evidence_of_campaign(&self.campaign, &pc);
@@ -325,7 +325,7 @@ fn sees_nothing(sentence: &str) -> bool {
     .any(|words| low.contains(words))
 }
 
-fn performed(result: &Value) -> bool {
+pub(super) fn performed(result: &Value) -> bool {
     truthy(&result["perform"]) || text(&result["text"]).is_empty()
 }
 
@@ -348,7 +348,7 @@ fn aligned(told: &str, results: &[Value]) -> String {
 }
 
 /// Whether a narration already covers what the scene itself says.
-fn covers(told: &str, scene: &str) -> bool {
+pub(super) fn covers(told: &str, scene: &str) -> bool {
     if told.is_empty() || scene.is_empty() {
         return false;
     }
@@ -370,7 +370,7 @@ fn covers(told: &str, scene: &str) -> bool {
     hits >= (different.len() / 4).clamp(2, 5)
 }
 
-fn own_words(result: &Value) -> String {
+pub(super) fn own_words(result: &Value) -> String {
     let keys = [
         "name",
         "description",
@@ -386,15 +386,18 @@ fn own_words(result: &Value) -> String {
     words.join("\n")
 }
 
-/// A GM's line on its way: what was typed, what came of it, and what is left.
-struct Turn {
-    typed: String,
-    told: String,
-    actions: Vec<Value>,
-    results: Vec<Value>,
-    refused: Vec<Value>,
+/// A line on its way: what was typed, what came of it, and what is left.
+pub(super) struct Turn {
+    pub typed: String,
+    pub told: String,
+    pub actions: Vec<Value>,
+    pub results: Vec<Value>,
+    pub refused: Vec<Value>,
     /// A player typed it, and their line is not in the transcript yet.
-    by_player: bool,
+    pub by_player: bool,
+    /// The look, or the move, was heard in the words and not proposed.
+    pub looked: bool,
+    pub moved: bool,
 }
 
 impl Desk {
@@ -406,6 +409,9 @@ impl Desk {
         }
         if typed.chars().count() > 4000 {
             return self.no(400, "that message is too long");
+        }
+        if self.narrated() {
+            return self.narrated_turn(&typed);
         }
         let who = self.seat.clone();
         let narrates = self.gm && body["as"] == "gm";
@@ -433,6 +439,8 @@ impl Desk {
             results: Vec::new(),
             refused: Vec::new(),
             by_player: !self.gm,
+            looked: false,
+            moved: false,
         };
         let actions = self.table.debate_order(&actions);
         self.go_on(turn, actions)
@@ -464,11 +472,21 @@ impl Desk {
             results,
             refused: list("rejections"),
             by_player: false,
+            looked: truthy(&tr["injected_look"]),
+            moved: truthy(&tr["injected_move"]),
         };
         self.go_on(turn, list("remaining"))
     }
 
-    fn go_on(&mut self, mut turn: Turn, actions: Vec<Value>) -> Done {
+    pub(super) fn go_on(&mut self, mut turn: Turn, actions: Vec<Value>) -> Done {
+        if self.play_on(&mut turn, &actions)? || (self.narrated() && self.follow_up(&mut turn)?) {
+            return Ok(());
+        }
+        self.show_turn(&turn)
+    }
+
+    /// Play what a line asks for. Returns whether it stopped at a roll.
+    pub(super) fn play_on(&mut self, turn: &mut Turn, actions: &[Value]) -> Result<bool, No> {
         for (at, spec) in actions.iter().enumerate() {
             match self.run(spec) {
                 Ok(done) => {
@@ -476,8 +494,8 @@ impl Desk {
                     turn.results.push(done);
                     turn.results.append(&mut self.omens_told());
                     if waits {
-                        self.hold(&turn, &actions[at + 1..]);
-                        return Ok(());
+                        self.hold(turn, &actions[at + 1..]);
+                        return Ok(true);
                     }
                 }
                 Err(refusal) if refusal.missing => return Err(refusal.into()),
@@ -487,7 +505,7 @@ impl Desk {
                 }
             }
         }
-        self.show_turn(&turn)
+        Ok(false)
     }
 
     fn hold(&mut self, turn: &Turn, remaining: &[Value]) {
@@ -499,7 +517,7 @@ impl Desk {
             "tr": {
                 "player_text": turn.typed, "narration": turn.told, "actions": turn.actions,
                 "results": turn.results, "rejections": turn.refused, "remaining": remaining,
-                "injected_look": false, "injected_move": false, "parked": true,
+                "injected_look": turn.looked, "injected_move": turn.moved, "parked": true,
             },
             "decision": self.table.campaign["procedure_state"]["pending"]["decision"],
         });
@@ -512,7 +530,6 @@ impl Desk {
     fn show_turn(&mut self, turn: &Turn) -> Done {
         let who = self.seat.clone();
         let mut told = aligned(&turn.told, &turn.results);
-        let named = told.clone();
         self.table.places_mentioned(&who, &told);
         if turn.by_player {
             self.player_says(&turn.typed);
@@ -525,7 +542,9 @@ impl Desk {
         if stopped && !turn.results.iter().any(moved) {
             told.clear();
         }
-        if !told.is_empty() {
+        if self.narrated() {
+            told = self.tell_turn(turn, &told);
+        } else if !told.is_empty() {
             self.say(json!({"role": "gm", "text": told}));
             self.table.utter("gm", "", &told);
         }
@@ -565,7 +584,11 @@ impl Desk {
         }
         for refused in &turn.refused {
             let reason = raw_text(&refused["reason"]);
-            if reason.starts_with("Unknown action type:") {
+            // What a model made up, or copied from its prompt, is not play.
+            if reason.starts_with("Unknown action type:")
+                || (reason.contains('<') && reason.contains('>'))
+                || reason.contains("Ways out")
+            {
                 continue;
             }
             self.say(json!({
@@ -574,7 +597,7 @@ impl Desk {
             }));
         }
         self.memory["last_callout"] = self.callout(&turn.results);
-        self.notice_said(&turn.results, &named);
+        self.notice_said(&turn.results, &told);
         Ok(())
     }
 
@@ -637,7 +660,7 @@ impl Desk {
 }
 
 /// Set a page that was read apart from the words around it.
-fn with_page(row: &mut Value, result: &Value) {
+pub(super) fn with_page(row: &mut Value, result: &Value) {
     let page = either(text(&result["text"]), text(&result["note"]));
     if result["kind"] != "read" || page.is_empty() {
         return;

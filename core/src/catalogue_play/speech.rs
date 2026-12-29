@@ -9,21 +9,6 @@ const MUTTERS: &[&str] = &[
     "asks", "reply", "replies", "replied", "calls", "called", "shouts",
 ];
 
-/// Whether a line gives one of these people a quoted reply: `Tom: "No."`
-pub(crate) fn labelled(text: &str, people: &[String]) -> bool {
-    let low = text.to_lowercase();
-    people.iter().any(|name| {
-        let name = name.trim().to_lowercase();
-        !name.is_empty()
-            && low.match_indices(&name).any(|(at, _)| {
-                low[at + name.len()..]
-                    .trim_start()
-                    .strip_prefix(':')
-                    .is_some_and(|rest| rest.trim_start().starts_with(['"', '“']))
-            })
-    })
-}
-
 /// Sentences, split where one ends and white space follows.
 pub(crate) fn sentences(text: &str) -> Vec<&str> {
     let mut out = Vec::new();
@@ -145,7 +130,7 @@ pub(crate) struct Line {
 
 const NAME: &str = r"[A-Z][\w.'\-]+(?:\s+[A-Z][\w.'\-]+){0,3}";
 
-fn pattern(text: &str) -> Regex {
+pub(crate) fn pattern(text: &str) -> Regex {
     Regex::new(text).unwrap_or_else(|err| panic!("{text}: {err}"))
 }
 
@@ -326,4 +311,80 @@ impl Cast {
         }
         out + &para[at..]
     }
+}
+
+static SILENT: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(
+        r"(?i)\b(?:says|said|offers|offered|gives|gave) nothing\b|\bnor does (?:he|she|they) (?:offer|say|speak|answer)\b|\b(?:does|did|will) not (?:answer|reply|respond|speak|say a word)\b|\boffers? no (?:answer|reply|more|word)\b|\bwithout a word\b",
+    )
+});
+
+/// One speaker's lines in a row are one reply.
+pub(crate) fn joined(lines: Vec<Line>) -> Vec<Line> {
+    let mut out: Vec<Line> = Vec::new();
+    for line in lines {
+        match out.last_mut() {
+            Some(last) if last.who == line.who => {
+                last.text = format!("{} {}", last.text, line.text).trim().to_string();
+            }
+            _ => out.push(line),
+        }
+    }
+    out
+}
+
+/// A scene cannot say that someone is silent above what they said.
+pub(crate) fn without_silence(prose: &str) -> String {
+    let told: Vec<String> = prose
+        .split('\n')
+        .map(|para| {
+            let kept: Vec<&str> = sentences(para)
+                .into_iter()
+                .filter(|sentence| !sentence.is_empty() && !SILENT.is_match(sentence))
+                .collect();
+            kept.join(" ")
+        })
+        .collect();
+    told.join("\n").trim().to_string()
+}
+
+/// A page or a place's clock without the lines someone was made to say in it.
+pub(crate) fn unspoken(told: &str, people: &[String]) -> String {
+    let mut names: Vec<&str> = people.iter().map(|name| name.trim()).collect();
+    names.retain(|name| !name.is_empty());
+    if names.is_empty() {
+        return told.into();
+    }
+    names.sort_by_key(|name| std::cmp::Reverse(name.chars().count()));
+    let names: Vec<String> = names.into_iter().map(regex::escape).collect();
+    let label = pattern(&format!(
+        r#"(?i)(?:^|\n)\s*(?:{})\s*:\s*["“]"#,
+        names.join("|")
+    ));
+    let mut out = String::new();
+    let mut at = 0;
+    while let Some(found) = label.find_at(told, at) {
+        let after = &told[found.end()..];
+        // The quote that ends the line, however many are inside it.
+        let end = after.match_indices(['"', '”']).find_map(|(from, quote)| {
+            let rest = &after[from + quote.len()..];
+            let blank = rest.len() - rest.trim_start().len();
+            let line = rest[..blank].rfind('\n');
+            let close = found.end() + from + quote.len();
+            if blank == rest.len() {
+                Some(told.len())
+            } else {
+                line.map(|line| close + line)
+            }
+        });
+        let Some(end) = end else { break };
+        out += &told[at..found.start()];
+        out.push('\n');
+        at = end;
+    }
+    out += &told[at..];
+    while out.contains("\n\n\n") {
+        out = out.replace("\n\n\n", "\n\n");
+    }
+    out.trim().to_string()
 }

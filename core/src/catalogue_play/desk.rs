@@ -101,6 +101,10 @@ pub(crate) struct Desk {
     pub prior: Value,
     /// Every play this request settled, for the action log.
     pub steps: Vec<Value>,
+    /// What the model has answered this request so far.
+    pub replies: Vec<Value>,
+    /// What it still has to be asked.
+    pub asking: Value,
 }
 
 /// Why a request was turned down, and with which status.
@@ -137,11 +141,17 @@ pub(crate) fn answer(mut request: Value) -> Value {
         gm: truthy(&asked["gm"]),
         prior: take("prior"),
         steps: Vec::new(),
+        replies: rows(&take("replies")).to_vec(),
+        asking: Value::Null,
     };
     desk.table.cast = json!({
         "template": desk.around["sheet_schema"]["template"], "premades": desk.around["premades"],
     });
-    match desk.respond(&asked) {
+    let answered = desk.respond(&asked);
+    if desk.asking.is_object() {
+        return json!({"ask": desk.asking, "campaign": campaign, "memory": memory});
+    }
+    match answered {
         Ok((status, body)) => {
             desk.table.keep_dice();
             if desk.table.campaign != campaign {
@@ -332,8 +342,11 @@ impl Desk {
             ("authored", authored),
             ("waiting", json!(waiting)),
             ("roll_continue", json!(thrown && self.may_throw())),
-            ("provider", json!("human")),
-            ("gm_mode", json!("human")),
+            ("provider", or(&self.around["ai"]["name"], "human")),
+            (
+                "gm_mode",
+                json!(if self.narrated() { "ai" } else { "human" }),
+            ),
             ("character_choice", self.character_choice(&data)),
             ("sheet_schema", self.around["sheet_schema"].clone()),
             ("intro", json!(raw_text(&self.around["intro"]))),
@@ -501,8 +514,7 @@ impl Desk {
             "/api/character/choose" => self.choose(body),
             "/api/resolve" => {
                 let done = self.act(&json!({"type": "resolve", "actor": self.seat}))?;
-                self.struck(&done);
-                Ok(())
+                self.struck(&done).map_err(No::from)
             }
             "/api/act" => self.act_request(body),
             "/api/turn" => self.turn(body),
@@ -951,8 +963,7 @@ impl Desk {
     fn present(&mut self, spec: &Value, result: &Value) -> Play<()> {
         let kind = first(spec, &["type"], &raw_text(&result["kind"]));
         if kind == "resolve" {
-            self.struck(result);
-            return Ok(());
+            return self.struck(result);
         }
         if result["kind"] == "kernel_action" {
             self.tell(&for_the_table(result));
@@ -988,8 +999,7 @@ impl Desk {
             }
         }
         self.tell(result);
-        // An aside that cannot be spoken here has already been told by its number.
-        let _ = self.asides();
+        self.asides()?;
         self.notice(std::slice::from_ref(result));
         Ok(())
     }
@@ -1267,16 +1277,17 @@ impl Desk {
     }
 
     /// A foe's blow has landed or missed, and the next may be on its way.
-    fn struck(&mut self, result: &Value) {
+    fn struck(&mut self, result: &Value) -> Play<()> {
         if result["status"] == "waiting_roll" {
-            return self.tell(result);
+            self.tell(result);
+            return Ok(());
         }
         self.memory["last_attack"] = result.clone();
         let next = self.next_blow_after(result);
         self.coming(&next);
         self.show_dice(result);
         self.tell(result);
-        let _ = self.asides();
+        self.asides()
     }
 
     fn show_dice(&mut self, result: &Value) {
@@ -1352,7 +1363,8 @@ impl Desk {
         out
     }
 
-    /// The scene's own words for what just happened, as the narrator's line.
+    /// What just happened, as the narrator's line: the model's telling of it when
+    /// one runs the table, or the scene's own words.
     pub fn speak(&mut self, result: &Value) -> Play<()> {
         let page = if result["kind"] == "read" {
             either(text(&result["text"]), text(&result["note"]))
@@ -1360,26 +1372,21 @@ impl Desk {
             String::new()
         };
         let named = first(result, &["name", "item"], "");
-        let told = if page.is_empty() {
-            line(result).trim().to_string()
-        } else {
-            let name = either(named.trim().to_string(), "the page");
-            format!("You read {name}.\n\n{page}")
+        let told = match self.retold(result)? {
+            Some(told) => told,
+            None if page.is_empty() => line(result).trim().to_string(),
+            None => {
+                let name = either(named.trim().to_string(), "the page");
+                format!("You read {name}.\n\n{page}")
+            }
         };
-        let ink = matches!(result["kind"].as_str(), Some("read" | "clock"));
         let mut row = json!({"role": "gm"});
-        if ink {
-            if speech::labelled(&told, &ids(&self.around["people"])) {
-                return missing("a page with someone's lines in it");
-            }
-            row["text"] = json!(told);
+        if matches!(result["kind"].as_str(), Some("read" | "clock")) {
+            row["text"] = json!(speech::unspoken(&told, &ids(&self.around["people"])));
         } else {
-            let (prose, lines) = self.cast("").split(&told);
-            if !lines.is_empty() {
-                return missing("speech in a scene's own words");
-            }
+            let (prose, lines) = self.heard(&told, "");
             row["text"] = json!(prose);
-            row["bubbles"] = json!([]);
+            row["bubbles"] = json!(lines);
         }
         row["meta"] = self.with_sound(result);
         if !page.is_empty() {
@@ -1391,15 +1398,20 @@ impl Desk {
         if shown.trim().is_empty() && page.is_empty() {
             return Ok(());
         }
+        let mut heard = vec![shown, page];
+        heard.extend(
+            rows(&row["bubbles"])
+                .iter()
+                .map(|line| raw_text(&line["text"])),
+        );
         let who = self.seat.clone();
-        self.table
-            .places_mentioned(&who, &format!("{shown} {page}"));
+        self.table.places_mentioned(&who, &heard.join(" "));
         self.say(row);
         Ok(())
     }
 
     /// Everyone who may be heard here, and what the player has just said.
-    fn cast(&self, said: &str) -> speech::Cast {
+    pub(super) fn cast(&self, said: &str) -> speech::Cast {
         let here = self.table.here();
         speech::Cast {
             people: ids(&self.around["people"]),
@@ -1525,6 +1537,10 @@ impl Desk {
             None => either(id, "an item"),
         }
     }
+}
+
+fn or(value: &Value, unset: &str) -> Value {
+    json!(either(raw_text(value), unset))
 }
 
 /// What the place's own clock says, as a result to be told.
