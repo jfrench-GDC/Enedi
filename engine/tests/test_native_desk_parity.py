@@ -17,6 +17,8 @@ import pytest
 
 from dmcore.serve import build_app, make_server, native_host_bin
 
+from ._util import hold_presence_stream
+
 ROOT = Path(__file__).resolve().parents[1]
 HOST_TOKEN = "host-parity"
 GUEST_TOKEN = "guest-parity"
@@ -40,6 +42,13 @@ class Desk:
             urllib.request.HTTPCookieProcessor(self.jar))
         self.page = "/gm" if gm else "/join"
         self.open(token)
+
+    def hold(self) -> None:
+        """Keep the live stream open, as the older desk's page does.
+
+        The Python server counts a desk as attached only while it does this.
+        """
+        self.stream = hold_presence_stream(self.opener, self.base + "/api/stream")
 
     def open(self, token: str) -> int:
         return self.raw("GET", f"{self.page}?k={token}")[0]
@@ -191,6 +200,7 @@ def test_every_play_request_gets_the_same_answer(tables):
         lobby = player.get("/api/state")[1]
         assert player.post("/api/look")[0] == 403
         assert player.post("/api/seats/claim", {"seat": lobby["seats"][0]["id"]})[0] == 200
+        player.hold()
         asked = [(path, *player.post(path, body)) for path, body in PLAY]
         asked += [(path, *player.get(path)) for path in
                   ("/api/state", "/api/gm/world", "/api/scenario", "/api/library")]
@@ -208,6 +218,7 @@ def test_the_gm_gets_the_same_answer(tables):
     replies = []
     for port in (old, native.port):
         gm = Desk(port, HOST_TOKEN, gm=True)
+        gm.hold()
         document = gm.get("/api/scenario")[1]
         edited = {**document["document"], "title": "The Bell, Again"}
         revision = document["revision"]

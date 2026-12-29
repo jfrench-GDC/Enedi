@@ -4,11 +4,13 @@ The host may assemble the seat snapshot and keep the action log. It may not
 decide eligibility, affordability, or whether a repeated command ticks again.
 """
 import json
+import os
 import sqlite3
 import sys
 import tempfile
 import threading
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -21,6 +23,46 @@ from dmcore.procedure_play import gm_prompt, panel
 from dmcore.scenario import Scenario
 from dmcore.session import execute_action
 from dmcore.state import Entity, StateStore
+
+if sys.platform == "win32":
+    import msvcrt
+else:
+    import resource
+
+
+@contextmanager
+def _locked_file_growth(path: str):
+    """Windows has no file size limit. Lock every byte past the end of the file
+    from a second handle, so the system refuses the write that would grow it."""
+    wal = path + "-wal"
+    target = wal if os.path.exists(wal) else path
+    span = 0x7FFFFFFF
+    with open(target, "r+b") as held:
+        end = os.path.getsize(target)
+        held.seek(end)
+        msvcrt.locking(held.fileno(), msvcrt.LK_NBLCK, span)
+        try:
+            yield
+        finally:
+            held.seek(end)
+            msvcrt.locking(held.fileno(), msvcrt.LK_UNLCK, span)
+
+
+@contextmanager
+def _disk_write_limit(path: str):
+    """Refuse further file growth so the next SQLite write fails for real."""
+    if sys.platform == "win32":
+        with _locked_file_growth(path):
+            yield
+        return
+    soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
+    wal = path + "-wal"
+    limit = os.path.getsize(wal) if os.path.exists(wal) else os.path.getsize(path)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (limit, hard))
+    try:
+        yield
+    finally:
+        resource.setrlimit(resource.RLIMIT_FSIZE, (soft, hard))
 
 
 def _book():
@@ -1657,10 +1699,28 @@ class RustAuthority(unittest.TestCase):
 
     def test_a_seated_id_is_stored_once_across_desks_seats_and_a_failed_save(self):
         """22. A seated id is stored once, including a refusal. The player desk and GM desk reuse it. A failed save leaves no replay entry, so the retry is the only step. A stale ticket is rejected on replay. Two seats keep their own ids across a reconnect. A command with no id is a separate submission."""
+        from dmcore.session_host import SessionHost
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        live_path = str(Path(folder.name) / "seated-ids.sqlite")
+        memory = self.store
+        self.store = StateStore(live_path, enable_mirror=False)
+        self.addCleanup(self.store.close)
+        self.addCleanup(lambda: setattr(self, "store", memory))
+        self.assertNotEqual(self.store.path, ":memory:")
+        self.assertTrue(os.path.isfile(live_path))
         engine = self._open(
             _light_book(), "seated-ids",
             party=[{"id": "ada", "name": "Ada", "hp": 10}, {"id": "bo", "name": "Bo", "hp": 10}],
         )
+        from dmcore.session_host import campaign_snapshot
+        presence = SessionHost(store=self.store, path=live_path, campaign_id=engine.campaign.id)
+        presence.save(engine.campaign.id, campaign_snapshot(engine))
+        presence.attach("ada", engine.campaign.id)
+        presence.attach("bo", engine.campaign.id)
+        self.assertTrue(presence.claim("ada", "ada", "claim-ada").get("ok"))
+        self.assertTrue(presence.claim("bo", "bo", "claim-bo").get("ok"))
         with core_bridge.python_gameplay_disabled():
             desk = self._desk(engine, "ada")
             ok, error, _state = desk.run_act({
@@ -1673,12 +1733,13 @@ class RustAuthority(unittest.TestCase):
             })
             self.assertTrue(ok, error)
             self.assertEqual(_turns(engine), 2)
-            with patch.object(self.store, "save", side_effect=OSError("no space")):
-                with self.assertRaises(OSError):
+            with _disk_write_limit(live_path):
+                with self.assertRaises(ValueError) as failed:
                     execute_action({
                         "type": "kernel_action", "actor": "ada", "action": "gain",
                         "command_id": "retry",
                     }, engine)
+            self.assertIn("disk I/O error", str(failed.exception))
             self.assertIsNone(self.store.seated_command(engine.campaign.id, "retry"))
             self.assertEqual(
                 [row["spec"].get("command_id") for row in self.store.load_action_log(engine.campaign.id)],
@@ -1703,56 +1764,380 @@ class RustAuthority(unittest.TestCase):
                 }, engine)
             self.assertIn("Insufficient Light", str(refused.exception))
             self.assertEqual(_seat_resource(engine, "bo", "light"), 0)
+            refuse_row = next(
+                row for row in self.store.load_action_log(engine.campaign.id)
+                if row["spec"].get("command_id") == "refuse"
+            )
+            self.assertFalse(refuse_row["ok"])
             execute_action({
                 "type": "kernel_action", "actor": "bo", "action": "gain",
                 "command_id": "bo-gain",
             }, engine)
             self.assertEqual(_seat_resource(engine, "bo", "light"), 1)
             self.assertEqual(_seat_resource(engine, "ada", "light"), 1)
-            engine = self._reload(engine)
-            execute_action({
-                "type": "kernel_action", "actor": "ada", "action": "gain",
-                "command_id": "retry",
-            }, engine)
-            execute_action({
-                "type": "kernel_action", "actor": "bo", "action": "gain",
-                "command_id": "bo-gain",
-            }, engine)
-            self.assertEqual(_seat_resource(engine, "ada", "light"), 1)
-            self.assertEqual(_seat_resource(engine, "bo", "light"), 1)
-            before = len(self.store.load_action_log(engine.campaign.id))
-            execute_action({
-                "type": "kernel_action", "actor": "ada", "action": "gain",
-            }, engine)
-            self.assertEqual(_seat_resource(engine, "ada", "light"), 2)
-            execute_action({
-                "type": "kernel_action", "actor": "ada", "action": "gain",
-            }, engine)
-            added = self.store.load_action_log(engine.campaign.id)[before:]
+            campaign_id = engine.campaign.id
+            scenario = Scenario.from_dict({
+                "id": campaign_id, "title": "Room", "ruleset": "authority",
+                "starting_location": "hall",
+                "locations": [{"id": "hall", "name": "Hall"}],
+                "party": [
+                    {"id": "ada", "name": "Ada", "hp": 10},
+                    {"id": "bo", "name": "Bo", "hp": 10},
+                ],
+                "facts": [],
+            })
+            from dmcore.provider import ScriptedProvider
+            from dmcore.serve import App, NoSession, TABLE_CONNECTION, _request_ctx
+
+            def clear_request():
+                for name in ("connection_id", "seat", "gm", "command"):
+                    if hasattr(_request_ctx, name):
+                        delattr(_request_ctx, name)
+
+            self.addCleanup(clear_request)
+
+            def live_table(store, live_engine):
+                return App(
+                    scenario, live_engine, store,
+                    ScriptedProvider(["The room stays still."]),
+                    "table-token", campaign_id, seed=7, manual=True,
+                )
+
+            def as_seat(seat):
+                _request_ctx.connection_id = seat
+                _request_ctx.seat = seat
+                _request_ctx.gm = False
+
+            def as_table():
+                _request_ctx.connection_id = TABLE_CONNECTION
+                _request_ctx.seat = None
+                _request_ctx.gm = True
+
+            app = live_table(self.store, engine)
+            ada_ok, ada_err, ada_claim = app.claim_seat("ada")
+            self.assertTrue(ada_ok, ada_err)
+            bo_ok, bo_err, bo_claim = app.claim_seat("bo")
+            self.assertTrue(bo_ok, bo_err)
+            app.detach_connection("ada")
+            app.detach_connection("bo")
+            as_seat("ada")
+            with self.assertRaises(NoSession) as refused:
+                app.commit_action(App.run_act, {
+                    "type": "kernel_action", "action": "gain", "command_id": "retry",
+                })
+            self.assertEqual(refused.exception.body["code"], "NO_SESSION")
+            self.assertEqual(_seat_resource(app.engine, "ada", "light"), 1)
+            self.store.close()
+            self.store = StateStore(live_path, enable_mirror=False)
+            self.addCleanup(self.store.close)
+            engine = Engine(
+                self.store.load_campaign(campaign_id),
+                store=self.store,
+                roller=roller_from_campaign(self.store.load_campaign(campaign_id)),
+            )
+            app = live_table(self.store, engine)
+            self.assertFalse(app.presence.gate("ada").get("ok"))
+            self.assertFalse(app.presence.gate("bo").get("ok"))
+            as_seat("ada")
+            with self.assertRaises(NoSession) as refused:
+                app.commit_action(App.run_act, {
+                    "type": "kernel_action", "action": "gain", "command_id": "retry",
+                })
+            self.assertEqual(refused.exception.body["code"], "NO_SESSION")
+            self.assertEqual(_seat_resource(app.engine, "ada", "light"), 1)
+            self.assertEqual(
+                [row["spec"].get("command_id") for row in self.store.load_action_log(campaign_id)].count("retry"),
+                1,
+            )
+            ada_ok, ada_err, _claimed = app.claim_seat("ada", reclaim_id=ada_claim["claim_id"])
+            self.assertTrue(ada_ok, ada_err)
+            bo_ok, bo_err, _claimed = app.claim_seat("bo", reclaim_id=bo_claim["claim_id"])
+            self.assertTrue(bo_ok, bo_err)
+            self.assertFalse(app.presence.gate("ada").get("ok"))
+            self.assertFalse(app.presence.gate("bo").get("ok"))
+            self.assertTrue(app.attach_connection("ada").get("ok"))
+            self.assertTrue(app.attach_connection("bo").get("ok"))
+            self.assertTrue(app.presence.gate("ada").get("ok"))
+            self.assertTrue(app.presence.gate("bo").get("ok"))
+            as_seat("ada")
+            ok, error, _state = app.commit_action(App.run_act, {
+                "type": "kernel_action", "action": "gain", "command_id": "retry",
+            })
+            self.assertTrue(ok, error)
+            as_seat("bo")
+            ok, error, _state = app.commit_action(App.run_act, {
+                "type": "kernel_action", "action": "gain", "command_id": "bo-gain",
+            })
+            self.assertTrue(ok, error)
+            self.assertEqual(_seat_resource(app.engine, "ada", "light"), 1)
+            self.assertEqual(_seat_resource(app.engine, "bo", "light"), 1)
+            as_seat("ada")
+            before = len(self.store.load_action_log(campaign_id))
+            ok, error, _state = app.commit_action(App.run_act, {
+                "type": "kernel_action", "action": "gain",
+            })
+            self.assertTrue(ok, error)
+            self.assertEqual(_seat_resource(app.engine, "ada", "light"), 2)
+            ok, error, _state = app.commit_action(App.run_act, {
+                "type": "kernel_action", "action": "gain",
+            })
+            self.assertTrue(ok, error)
+            added = self.store.load_action_log(campaign_id)[before:]
             self.assertEqual([row["spec"].get("command_id") for row in added], [None, None])
             self.assertTrue(all(row["ok"] for row in added))
-            self.assertEqual(_seat_resource(engine, "ada", "light"), 2)
-            ended = gm_desk.act(Mock(engine=engine), {
+            self.assertEqual(_seat_resource(app.engine, "ada", "light"), 2)
+            as_table()
+            ended = app.commit_action(App.gm_act, {
                 "op": "end_turn", "command_id": "gm-1",
             })["result"]
             self.assertEqual(ended["outcome"]["id"], "turn")
-            again = gm_desk.act(Mock(engine=engine), {
+            again = app.commit_action(App.gm_act, {
                 "op": "end_turn", "command_id": "gm-1",
             })["result"]
             self.assertTrue(again.get("duplicate"))
             self.assertEqual(
-                [row["spec"].get("command_id") for row in self.store.load_action_log(engine.campaign.id)].count("gm-1"),
+                [row["spec"].get("command_id") for row in self.store.load_action_log(campaign_id)].count("gm-1"),
                 1,
             )
             self.assertEqual(
-                [row["spec"].get("command_id") for row in self.store.load_action_log(engine.campaign.id)].count("retry"),
+                [row["spec"].get("command_id") for row in self.store.load_action_log(campaign_id)].count("retry"),
                 1,
             )
-            replayed = replay_playthrough(self.store, engine.campaign.id)
+            replayed = replay_playthrough(self.store, campaign_id)
             self.assertTrue(replayed["ok"], replayed.get("divergences"))
 
-        held = self._open(_held("adjudicated"), "stale-replay")
-        with core_bridge.python_gameplay_disabled():
+            import http.cookiejar
+            import threading
+            import time
+            import urllib.error
+            import urllib.request
+
+            from dmcore.serve import build_app, make_server
+
+            ada_light = _seat_resource(app.engine, "ada", "light")
+            bo_light = _seat_resource(app.engine, "bo", "light")
+            self.store.close()
+            scenario_path = str(Path(folder.name) / "seated-ids.yaml")
+            Path(scenario_path).write_text(
+                "\n".join([
+                    "id: seated-ids",
+                    "title: Room",
+                    "ruleset: authority",
+                    "starting_location: hall",
+                    "locations:",
+                    "- id: hall",
+                    "  name: Hall",
+                    "party:",
+                    "- id: ada",
+                    "  name: Ada",
+                    "  hp: 10",
+                    "- id: bo",
+                    "  name: Bo",
+                    "  hp: 10",
+                    "facts: []",
+                    "",
+                ]),
+                encoding="utf-8",
+            )
+            token = "seated-ids-token"
+
+            def start_table():
+                table = build_app(
+                    scenario_path, db=live_path, campaign_id=campaign_id,
+                    provider=ScriptedProvider(["The room stays still."]),
+                    seed=7, token=token, reset=False, manual=True,
+                )
+                httpd = make_server(table, "127.0.0.1", 0)
+                thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+                thread.start()
+                return table, httpd
+
+            def stop_table(table, httpd):
+                httpd.shutdown()
+                httpd.server_close()
+                table.store.close()
+
+            def opener():
+                jar = http.cookiejar.CookieJar()
+                return urllib.request.build_opener(
+                    urllib.request.HTTPCookieProcessor(jar)
+                )
+
+            def post(client, port, path, body):
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}{path}",
+                    data=json.dumps(body).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                try:
+                    with client.open(req) as response:
+                        return response.status, json.loads(response.read().decode("utf-8"))
+                except urllib.error.HTTPError as err:
+                    return err.code, json.loads(err.read().decode("utf-8"))
+
+            def get(client, port, path):
+                req = urllib.request.Request(f"http://127.0.0.1:{port}{path}")
+                try:
+                    with client.open(req) as response:
+                        return response.status, json.loads(response.read().decode("utf-8"))
+                except urllib.error.HTTPError as err:
+                    return err.code, json.loads(err.read().decode("utf-8"))
+
+            def hold_stream(client, port):
+                response = client.open(
+                    urllib.request.Request(f"http://127.0.0.1:{port}/api/stream"),
+                    timeout=5,
+                )
+                while True:
+                    line = response.fp.readline()
+                    if not line:
+                        self.fail("presence stream closed before the first event")
+                    if line in (b"\n", b"\r\n"):
+                        break
+                return response
+
+            def drop_stream(response):
+                try:
+                    response.close()
+                except Exception:
+                    pass
+
+            def wait_gate(seat, attached):
+                deadline = time.time() + 5
+                while time.time() < deadline:
+                    if bool(table.presence.gate(seat).get("ok")) == attached:
+                        return
+                    time.sleep(0.05)
+                self.fail(f"{seat} presence stayed {not attached}")
+
+            table, httpd = start_table()
+            self.addCleanup(lambda: stop_table(table, httpd) if httpd else None)
+            port = httpd.server_address[1]
+            ada = opener()
+            bo = opener()
+            gm = opener()
+            ada.open(f"http://127.0.0.1:{port}/join?k={token}").read()
+            bo.open(f"http://127.0.0.1:{port}/join?k={token}").read()
+            gm.open(f"http://127.0.0.1:{port}/gm?k={token}").read()
+            gm_stream = hold_stream(gm, port)
+            self.addCleanup(lambda: drop_stream(gm_stream))
+            wait_gate(TABLE_CONNECTION, True)
+            code, released = post(gm, port, "/api/seats/release", {"seat": "ada"})
+            self.assertIn(code, (200, 400), released)
+            code, released = post(gm, port, "/api/seats/release", {"seat": "bo"})
+            self.assertIn(code, (200, 400), released)
+            code, claimed = post(ada, port, "/api/seats/claim", {"seat": "ada"})
+            self.assertEqual(code, 200, claimed)
+            code, claimed = post(bo, port, "/api/seats/claim", {"seat": "bo"})
+            self.assertEqual(code, 200, claimed)
+            wait_gate("ada", False)
+            wait_gate("bo", False)
+            code, refused = post(ada, port, "/api/act", {
+                "type": "kernel_action", "action": "gain", "command_id": "retry",
+            })
+            self.assertEqual(code, 400, refused)
+            self.assertEqual(refused.get("code"), "NO_SESSION")
+            self.assertEqual(_seat_resource(table.engine, "ada", "light"), ada_light)
+            ada_stream = hold_stream(ada, port)
+            bo_stream = hold_stream(bo, port)
+            self.addCleanup(lambda: drop_stream(ada_stream))
+            self.addCleanup(lambda: drop_stream(bo_stream))
+            wait_gate("ada", True)
+            wait_gate("bo", True)
+            code, played = post(ada, port, "/api/act", {
+                "type": "kernel_action", "action": "gain", "command_id": "retry",
+            })
+            self.assertEqual(code, 200, played)
+            code, played = post(bo, port, "/api/act", {
+                "type": "kernel_action", "action": "gain", "command_id": "bo-gain",
+            })
+            self.assertEqual(code, 200, played)
+            self.assertEqual(_seat_resource(table.engine, "ada", "light"), ada_light)
+            self.assertEqual(_seat_resource(table.engine, "bo", "light"), bo_light)
+            self.assertTrue(table.presence.gate("ada").get("ok"))
+            self.assertTrue(table.presence.gate("bo").get("ok"))
+            drop_stream(ada_stream)
+            wait_gate("ada", False)
+            wait_gate("bo", True)
+            code, seats = get(gm, port, "/api/seats")
+            self.assertEqual(code, 200, seats)
+            roster = {row["id"]: row for row in seats.get("seats") or []}
+            self.assertTrue(roster["ada"]["filled"])
+            self.assertFalse(roster["ada"]["open"])
+            self.assertTrue(roster["bo"]["filled"])
+            self.assertFalse(roster["bo"]["open"])
+            drop_stream(bo_stream)
+            wait_gate("bo", False)
+            self.assertFalse(table.presence.gate("ada").get("ok"))
+            self.assertFalse(table.presence.gate("bo").get("ok"))
+            code, seats = get(gm, port, "/api/seats")
+            self.assertEqual(code, 200, seats)
+            roster = {row["id"]: row for row in seats.get("seats") or []}
+            self.assertTrue(roster["ada"]["filled"])
+            self.assertFalse(roster["ada"]["open"])
+            self.assertTrue(roster["bo"]["filled"])
+            self.assertFalse(roster["bo"]["open"])
+            code, refused = post(ada, port, "/api/act", {
+                "type": "kernel_action", "action": "gain", "command_id": "retry",
+            })
+            self.assertEqual(code, 400, refused)
+            self.assertEqual(refused.get("code"), "NO_SESSION")
+            self.assertEqual(_seat_resource(table.engine, "ada", "light"), ada_light)
+            drop_stream(gm_stream)
+            wait_gate(TABLE_CONNECTION, False)
+            code, refused = post(gm, port, "/api/gm/act", {
+                "op": "end_turn", "command_id": "gm-drop",
+            })
+            self.assertEqual(code, 400, refused)
+            self.assertEqual(refused.get("code"), "NO_SESSION")
+            stop_table(table, httpd)
+            httpd = None
+            table, httpd = start_table()
+            port = httpd.server_address[1]
+            self.assertFalse(table.presence.gate("ada").get("ok"))
+            self.assertFalse(table.presence.gate("bo").get("ok"))
+            self.assertFalse(table.presence.gate(TABLE_CONNECTION).get("ok"))
+            code, refused = post(ada, port, "/api/act", {
+                "type": "kernel_action", "action": "gain", "command_id": "retry",
+            })
+            self.assertEqual(code, 400, refused)
+            self.assertEqual(refused.get("code"), "NO_SESSION")
+            self.assertEqual(_seat_resource(table.engine, "ada", "light"), ada_light)
+            self.assertEqual(
+                [row["spec"].get("command_id") for row in table.store.load_action_log(campaign_id)].count("retry"),
+                1,
+            )
+            code, claimed = post(ada, port, "/api/seats/claim", {"seat": "ada"})
+            self.assertEqual(code, 200, claimed)
+            code, claimed = post(bo, port, "/api/seats/claim", {"seat": "bo"})
+            self.assertEqual(code, 200, claimed)
+            ada_stream = hold_stream(ada, port)
+            bo_stream = hold_stream(bo, port)
+            self.addCleanup(lambda: drop_stream(ada_stream))
+            self.addCleanup(lambda: drop_stream(bo_stream))
+            wait_gate("ada", True)
+            wait_gate("bo", True)
+            code, played = post(ada, port, "/api/act", {
+                "type": "kernel_action", "action": "gain", "command_id": "retry",
+            })
+            self.assertEqual(code, 200, played)
+            code, played = post(bo, port, "/api/act", {
+                "type": "kernel_action", "action": "gain", "command_id": "bo-gain",
+            })
+            self.assertEqual(code, 200, played)
+            self.assertEqual(_seat_resource(table.engine, "ada", "light"), ada_light)
+            self.assertEqual(_seat_resource(table.engine, "bo", "light"), bo_light)
+            self.assertEqual(
+                [row["spec"].get("command_id") for row in table.store.load_action_log(campaign_id)].count("retry"),
+                1,
+            )
+            stop_table(table, httpd)
+            httpd = None
+            self.store = StateStore(live_path, enable_mirror=False)
+            self.addCleanup(self.store.close)
+
+            held = self._open(_held("adjudicated"), "stale-replay")
             started = execute_action({
                 "type": "kernel_action", "actor": "pc", "action": "mark",
             }, held)
@@ -1775,6 +2160,9 @@ class RustAuthority(unittest.TestCase):
             replayed = replay_playthrough(self.store, held.campaign.id)
             self.assertTrue(replayed["ok"], replayed.get("divergences"))
             self.assertEqual(_turns(held), 2)
+
+        self.store.close()
+        self.store = memory
 
 
 def _resource(engine, rid):

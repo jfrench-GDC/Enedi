@@ -21,7 +21,7 @@ from dmcore.scenario import Scenario
 from dmcore.serve import build_app, describe_result, make_server
 from dmcore.state import StateStore
 
-from tests._util import FakeRoller
+from tests._util import FakeRoller, hold_presence_stream
 
 BOOK = {
     "version": 1, "revision": "1",
@@ -68,6 +68,7 @@ class LiveTable(unittest.TestCase):
             urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
         self.get("/join?k=GUEST")
         self.post("/api/seats/claim", {"seat": "ada"})
+        self.stream = hold_presence_stream(self.guest, self.at + "/api/stream")
 
     def get(self, path):
         with self.guest.open(self.at + path, timeout=60) as answer:

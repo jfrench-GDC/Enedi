@@ -29,7 +29,7 @@ from dmcore.quorum_intent import quorum_actions_from_text, quorum_line_names_mov
 from dmcore.serve import build_app, describe_result, make_server, player_turn_uses_session
 from dmcore.session import Session, execute_action
 from dmcore.state import StateStore, pin_declarative_runtime
-from tests._util import FakeRoller
+from tests._util import FakeRoller, hold_presence_stream
 
 SEED = "seed-carrier"
 CARRIER = "carrier-lock"
@@ -460,6 +460,7 @@ def test_a_manual_player_lodge_line_reaches_the_frame(tmp_path, monkeypatch):
         assert code == 200
         code, claimed = post("/api/seats/claim", {"seat": "pc"})
         assert code == 200, claimed
+        _stream = hold_presence_stream(opener, f"http://127.0.0.1:{port}/api/stream")
         code, chat = post("/api/turn", {"text": "The relay hums."})
         assert code == 200, chat
         assert chat["quorum"]["frame"] == []
@@ -605,6 +606,8 @@ def _close_host(app, httpd):
 
 
 def _table_client(port):
+    """A player's browser. Like the desk, it holds the live stream once seated."""
+    streams = []
     opener = urllib.request.build_opener(
         urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
     )
@@ -625,9 +628,12 @@ def _table_client(port):
         )
         try:
             with opener.open(request) as reply:
-                return reply.status, json.loads(reply.read().decode("utf-8"))
+                status, answer = reply.status, json.loads(reply.read().decode("utf-8"))
         except urllib.error.HTTPError as err:
             return err.code, json.loads(err.read().decode("utf-8"))
+        if route == "/api/seats/claim":
+            streams.append(hold_presence_stream(opener, f"http://127.0.0.1:{port}/api/stream"))
+        return status, answer
 
     return get, post
 

@@ -61,6 +61,7 @@ pub fn replay_step(step: &str) -> Result<String, String> {
     }
     let recorded = step.get("recorded").cloned().unwrap_or(Value::Null);
     let actual = step.get("actual").cloned().unwrap_or(Value::Null);
+    let actual = rolls_since(actual, &recorded);
     if step.get("seated") == Some(&json!(true)) && !recorded.is_null() && actual != recorded {
         divergences.push(json!({
             "seq": seq,
@@ -68,6 +69,20 @@ pub fn replay_step(step: &str) -> Result<String, String> {
         }));
     }
     Ok(json!({ "divergences": divergences }).to_string())
+}
+
+/// A live table keeps only the rolls each step made, and how many came before
+/// them. Earlier rolls are in earlier rows, and the close compares every roll.
+fn rolls_since(mut actual: Value, recorded: &Value) -> Value {
+    let Some(before) = recorded.get("rolls_before").and_then(Value::as_u64) else {
+        return actual;
+    };
+    if let Some(rolls) = actual.get_mut("rolls").and_then(Value::as_array_mut) {
+        let before = usize::try_from(before).unwrap_or(usize::MAX);
+        rolls.drain(..before.min(rolls.len()));
+        actual["rolls_before"] = json!(before);
+    }
+    actual
 }
 
 pub fn replay_close(body: &str) -> Result<String, String> {
@@ -406,5 +421,29 @@ fn or_empty_array(value: Option<&Value>) -> Value {
     match value {
         Some(Value::Array(rows)) => Value::Array(rows.clone()),
         _ => json!([]),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_step_that_kept_only_its_own_rolls_still_answers_for_them() {
+        let step = |rolls: Value, before: u64| {
+            let step = json!({
+                "seq": 2, "expect_ok": true, "seated": true,
+                "actual": {"rolls": [{"total": 4}, {"total": 9}]},
+                "recorded": {"rolls": rolls, "rolls_before": before},
+            });
+            let body: Value =
+                serde_json::from_str(&replay_step(&step.to_string()).unwrap()).unwrap();
+            body["divergences"].as_array().unwrap().len()
+        };
+        assert_eq!(step(json!([{"total": 9}]), 1), 0);
+        assert_eq!(step(json!([{"total": 8}]), 1), 1);
+        assert_eq!(step(json!([]), 1), 1);
+        assert_eq!(step(json!([{"total": 9}]), 0), 1);
+        assert_eq!(step(json!([]), 9), 0);
     }
 }

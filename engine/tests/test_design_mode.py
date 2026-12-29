@@ -15,7 +15,7 @@ from dmcore.provider import ScriptedProvider
 from dmcore.scenario import load_scenario, optional_gain, parse_sound_ref, sound_from_map
 from dmcore.serve import build_app, make_server
 
-from ._util import FakeRoller, copy_scenario, make_campaign
+from ._util import FakeRoller, copy_scenario, hold_presence_stream, make_campaign
 
 DOCK = os.path.join(os.path.dirname(__file__), "..", "scenarios", "nightmare_dicebound.yaml")
 TOKEN = "design-mode-token"
@@ -263,6 +263,8 @@ class TestDesignModeStateGains(unittest.TestCase):
         self.assertTrue(call("/api/scenario", body)["ok"])
         call("/api/reset", {})
         self.opener.open(self._url(f"/?k={TOKEN}")).close()
+        held = hold_presence_stream(self.opener, self._url("/api/stream"))
+        self.addCleanup(held.close)
         dice = self.app.engine._resolve("pc").data["dice"]
         forged = call("/api/character", {"dice": dice, "hp": 15, "sanity": 10})
         self.assertTrue(forged["pc"]["vitals_chosen"])

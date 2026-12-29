@@ -16,9 +16,9 @@ import urllib.error
 import urllib.request
 from copy import deepcopy
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
-from dmcore import gm_desk
+from dmcore import gm_desk, session_host
 from dmcore.dice import Roller
 from dmcore.engine import Engine, EngineError
 from dmcore.procedures import ProcedureError
@@ -108,6 +108,33 @@ class SessionHostTests(unittest.TestCase):
         self.assertEqual(refused["code"], "NO_SESSION")
         self.assertEqual(host.state["campaigns"]["dock-campaign"]["hp"], 4)
 
+    def test_a_question_in_flight_does_not_undo_a_detach(self):
+        """A dropped stream detaches a seat while another request asks the gate."""
+        questions = {
+            "gate": lambda host: host.gate("ada"),
+            "view": lambda host: host.view("ada"),
+            "prompt": lambda host: host.prompt("ada"),
+            "project": lambda host: host.project("ada"),
+        }
+        for op, ask in questions.items():
+            with self.subTest(op=op):
+                host = SessionHost()
+                host.save("dock-campaign", _campaign())
+                host.attach("ada", "dock-campaign")
+                host.attach("bram", "dock-campaign")
+                real = session_host._call
+
+                def detach_first(request):
+                    body = real(request)
+                    if request["op"] == op:
+                        host.detach("bram")
+                    return body
+
+                with patch.object(session_host, "_call", detach_first):
+                    ask(host)
+                self.assertFalse(host.gate("bram")["ok"])
+                self.assertTrue(host.gate("ada")["ok"])
+
     def test_an_unknown_campaign_and_a_bad_op_leave_the_host_unchanged(self):
         host = SessionHost()
         host.save("dock-campaign", _campaign())
@@ -149,6 +176,12 @@ class SessionHostTests(unittest.TestCase):
         opener.open(f"http://127.0.0.1:{port}/?k={token}").read()
 
         live = next(iter(app.seats.claims))
+        self.assertFalse(app.presence.gate(live).get("ok"))
+        self.assertFalse(app.presence.gate(TABLE_CONNECTION).get("ok"))
+        stream = _hold_stream(opener, port)
+        self.addCleanup(stream.close)
+        attached_table = app.attach_connection(TABLE_CONNECTION)
+        self.assertTrue(attached_table.get("ok"))
         first = app.presence.view(TABLE_CONNECTION)
         phone = app.presence.view(live)
         self.assertEqual(phone["code"], "VISIBLE")
@@ -202,7 +235,9 @@ class SessionHostTests(unittest.TestCase):
         again = app.attach_connection("bram")
         self.assertEqual(again["view"], second["view"])
 
-        app.attach_connection(live)
+        stream.close()
+        stream = _hold_stream(opener, port)
+        self.addCleanup(stream.close)
         allowed, played = _post(opener, port, "/api/take", {"item": "lantern"})
         self.assertNotEqual(played.get("code"), "NO_SESSION")
         self.assertNotEqual(
@@ -1217,6 +1252,17 @@ class SessionHostTests(unittest.TestCase):
         self.assertNotEqual(cli_store.load_campaign(campaign.id).state_signature(), before)
         publish_cli_campaign(presence, engine)
         self.assertIn("cli-spend-1", presence.state.get("receipts") or {})
+
+
+def _hold_stream(opener, port: int):
+    response = opener.open(f"http://127.0.0.1:{port}/api/stream", timeout=5)
+    while True:
+        line = response.fp.readline()
+        if not line:
+            raise AssertionError("presence stream closed before the first event")
+        if line in (b"\n", b"\r\n"):
+            break
+    return response
 
 
 def _post(opener, port: int, path: str, obj: dict) -> tuple[int, dict]:
