@@ -173,6 +173,12 @@ impl Studio {
 
     /// Kick the pool roll: layered dice hits + tumble now, request next.
     pub fn begin_dice_roll(&mut self) {
+        // One roll may already be waiting. This press throws it, and its result
+        // starts the tumble.
+        if self.roll_waits() {
+            self.desk_act("/api/act", serde_json::json!({"type": "continue_roll"}));
+            return;
+        }
         self.start_dice_tumble_n(self.pool_die_count(), crate::desk::DiceSfxKind::Pool);
         self.desk_act("/api/round", serde_json::json!({}));
     }

@@ -132,6 +132,9 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         model::Surface::Users => users::page(s, &k),
         model::Surface::Review => review::page(s, &k),
     };
+    if let Some(roll) = desk::roll_modal(s, &k, cx.window_size()) {
+        layer.push(roll);
+    }
     if let Some(gate) = login::screen(s, &k, cx.window_size()) {
         layer.push(gate);
     } else if let Some(sheet) = welcome::sheet(s, &k, cx.window_size()) {
