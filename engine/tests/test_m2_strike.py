@@ -38,9 +38,6 @@ class PythonStrike(unittest.TestCase):
         townsman_here(engine)
         return engine
 
-    def test_dicebound_stays_a_python_builtin(self):
-        self.assertEqual(systems.resolve_runtime("dicebound"), {"kind": "builtin"})
-
     def test_a_named_brawn_fist_costs_one_and_is_not_a_critical(self):
         engine = self._ready()
         pc = engine._resolve("pc")

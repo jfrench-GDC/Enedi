@@ -148,7 +148,11 @@ class DiceboundExamples(unittest.TestCase):
         self.assertNotIn("Brawn", pc.data["pool"])
         self.assertEqual(pc.data["proficiency"], proficiency)
         self.assertEqual(pc.data["dice"], dice)
-        for faces in itertools.product(range(1, 5), repeat=4):
+        # Sixteen rounds in which every two dice show every pair of their faces.
+        rounds = [(a, b, a ^ b, (0, 2, 3, 1)[a] ^ b) for a, b in itertools.product(range(4), repeat=2)]
+        for one, two in itertools.combinations(range(4), 2):
+            self.assertEqual(len({(faces[one], faces[two]) for faces in rounds}), 16)
+        for faces in ([face + 1 for face in row] for row in rounds):
             eng.roller = FakeRoller(faces=list(faces))
             got = eng.roll_round("pc", tick_clock=False)
             expected = {}

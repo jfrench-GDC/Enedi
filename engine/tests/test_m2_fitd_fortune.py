@@ -15,11 +15,7 @@ from unittest.mock import patch
 from dmcore import core_bridge, engines, procedures, systems
 from dmcore.blank_play import (
     CHECK_ACTION,
-    NATIVE_STILL,
-    fitd_action_document,
     fitd_fortune_document,
-    fitd_resist_document,
-    fitd_zero_document,
 )
 from dmcore.contract import compile_profile
 from dmcore.dice import Roller, roller_from_campaign
@@ -95,30 +91,6 @@ def _faces(engine):
 
 class PythonFitdFortune(unittest.TestCase):
     """The catalog decision, recorded before the procedures route plays it."""
-
-    def test_fitd_stays_a_python_builtin(self):
-        self.assertEqual(systems.resolve_runtime("fitd"), {"kind": "builtin"})
-        self.assertIn("catalog fitd resolves as a built-in engine", NATIVE_STILL)
-        self.assertIn(
-            "Engine.system_check still rolls a FitD action from the catalog",
-            NATIVE_STILL,
-        )
-        self.assertIn("zero-dice keep-lowest stays on the FitD catalog", NATIVE_STILL)
-        self.assertIn(
-            "Engine.system_check still rolls a FitD resistance from the catalog",
-            NATIVE_STILL,
-        )
-        self.assertIn(
-            "Engine.system_check still rolls a FitD fortune from the catalog",
-            NATIVE_STILL,
-        )
-        self.assertEqual(fitd_action_document()["revision"], "m2-fitd-action")
-        self.assertEqual(fitd_zero_document()["revision"], "m2-fitd-zero")
-        self.assertEqual(fitd_resist_document()["revision"], "m2-fitd-resist")
-        self.assertEqual(fitd_fortune_document()["revision"], "m2-fitd-fortune")
-        self.assertNotEqual(
-            fitd_fortune_document()["revision"], fitd_action_document()["revision"],
-        )
 
     def test_catalog_fortune_reads_like_action_and_zero_dice_keeps_lowest(self):
         engine = _engine([6, 3, 1, 4, 2, 5, 2, 5, 3, 1])

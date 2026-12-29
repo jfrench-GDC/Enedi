@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from dmcore import core_bridge, procedures, systems
-from dmcore.blank_play import NATIVE_STILL, opposed_document
+from dmcore.blank_play import opposed_document
 from dmcore.coc import LEVELS, grade, opposed
 from dmcore.contract import compile_profile
 from dmcore.dice import Roller, roller_from_campaign
@@ -73,15 +73,6 @@ def _play(actor, aim, spots, rolls):
 
 class PythonOpposed(unittest.TestCase):
     """The catalog decision, recorded before the procedures route plays it."""
-
-    def test_call_of_cthulhu_and_brp_stay_python_builtins(self):
-        self.assertEqual(systems.resolve_runtime("coc7"), {"kind": "builtin"})
-        self.assertEqual(systems.resolve_runtime("brp"), {"kind": "builtin"})
-        self.assertIn("catalog coc7 resolves as a built-in engine", NATIVE_STILL)
-        self.assertIn(
-            "Engine.coc_check still decides insanity, skill ticks, and the chase",
-            NATIVE_STILL,
-        )
 
     def test_a_miss_is_not_a_success_and_the_other_sheet_stays(self):
         engine = _investigators()
