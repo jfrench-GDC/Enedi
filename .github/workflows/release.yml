@@ -1,0 +1,61 @@
+name: Release
+
+# Puts the newest Mac app that passed every Studio check on main on the Releases page.
+# It builds nothing: it publishes the file the Studio workflow already tested and packaged.
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: release
+
+jobs:
+  mac:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Newest tested build of main
+        id: build
+        run: |
+          set -euo pipefail
+          read -r run sha number < <(gh run list --workflow studio.yml --branch main --event push \
+            --status success --limit 1 --json databaseId,headSha,number \
+            --jq '.[] | "\(.databaseId) \(.headSha) \(.number)"') || {
+            echo "::error::No Studio run on main has passed yet."
+            exit 1
+          }
+          gh run download "$run" --name Enedi-macOS --dir dist
+          dmg=$(ls dist/Enedi-*.dmg)
+          version=$(basename "$dmg" .dmg)
+          tag="v${version#Enedi-}-build.$number"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            echo "::error::$tag is already released. Wait for a newer Studio run on main to pass."
+            exit 1
+          fi
+          mv "$dmg" dist/Enedi-macOS.dmg
+          {
+            echo "sha=$sha"
+            echo "tag=$tag"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Publish
+        env:
+          SHA: ${{ steps.build.outputs.sha }}
+          TAG: ${{ steps.build.outputs.tag }}
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'NOTES'
+          **To install or update on a Mac:** quit Enedi, open `Enedi-macOS.dmg` and drag Enedi into Applications, replacing the old one. Your saved games stay where they are.
+
+          This app isn't signed with an Apple developer account. If macOS blocks it the first time, choose Open Anyway in System Settings, Privacy & Security.
+          NOTES
+          gh release create "$TAG" dist/Enedi-macOS.dmg --target "$SHA" --title "Enedi $TAG" \
+            --notes-file notes.md --generate-notes --latest
+          echo "https://github.com/$GH_REPO/releases/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"
