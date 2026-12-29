@@ -47,20 +47,29 @@ export async function loadRust() {
   return exportsPromise;
 }
 
-function invoke(exp, op, input) {
+function place(exp, bytes) {
+  const ptr = exp.enedi_alloc(bytes.length);
+  new Uint8Array(exp.memory.buffer, ptr, bytes.length).set(bytes);
+  return ptr;
+}
+
+// `bytes` is the uploaded package `input` is about. Rust reads it in place, so a
+// package near the size limit fits in the memory Neon gives a function.
+function invoke(exp, op, input, bytes) {
   const req = new TextEncoder().encode(JSON.stringify({ op, input: input ?? {} }));
-  const ptr = exp.enedi_alloc(req.length);
-  new Uint8Array(exp.memory.buffer, ptr, req.length).set(req);
-  const outLen = exp.enedi_call(ptr, req.length);
+  const ptr = place(exp, req);
+  const pkg = bytes ? place(exp, bytes) : 0;
+  const outLen = exp.enedi_call(ptr, req.length, pkg, bytes?.length ?? 0);
   const outPtr = exp.enedi_result_ptr();
   const text = new TextDecoder().decode(new Uint8Array(exp.memory.buffer, outPtr, outLen));
   exp.enedi_dealloc(ptr, req.length);
+  if (pkg) exp.enedi_dealloc(pkg, bytes.length);
   return JSON.parse(text);
 }
 
-export async function rustCall(op, input) {
+export async function rustCall(op, input, bytes) {
   const exp = await loadRust();
-  const result = invoke(exp, op, input);
+  const result = invoke(exp, op, input, bytes);
   if (!result.ok) {
     const err = new Error(result.error || result.rejected || 'Rust decision failed.');
     err.status = result.status;
