@@ -445,7 +445,8 @@ fn design_sheet(host: &NativeHost, session: &DeskSession, http: &HttpMessage) ->
     };
     match done {
         Err(error) if error == scenario_file::CHANGED => {
-            let kept = "The scenario changed. Copy any unsaved edits, then reopen the editor.";
+            let kept =
+                "This scenario changed on disk. Copy any unsaved edits, then reopen the editor.";
             reply(409, json!({"error": kept}))
         }
         Err(error) => reply(400, json!({"error": error})),
