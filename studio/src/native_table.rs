@@ -31,6 +31,8 @@ pub struct NativeSeat {
     pub campaign_id: String,
     pub join_url: String,
     pub table_token: String,
+    /// Nobody else can join, so this computer plays any seat at the table.
+    pub solo: bool,
 }
 
 fn seats() -> &'static Mutex<BTreeMap<(u16, String), NativeSeat>> {
@@ -442,6 +444,7 @@ fn start_from(
             campaign_id: campaign_id.clone(),
             join_url,
             table_token: host_token.clone(),
+            solo: !launch.lan,
         },
     );
     Ok(Desk::native(
@@ -500,6 +503,7 @@ pub fn join(invite: &str) -> Result<Desk, String> {
             campaign_id: campaign_id.clone(),
             join_url: invite.to_string(),
             table_token: token.to_string(),
+            solo: false,
         },
     );
     Ok(Desk::guest_native(campaign_id, port, connection_token))
@@ -628,6 +632,7 @@ fn remember_guest(
             campaign_id: campaign_id.clone(),
             join_url: String::new(),
             table_token: table_token.to_string(),
+            solo: false,
         },
     );
     Ok(Desk::guest_native(campaign_id, port, connection_token))
@@ -789,7 +794,95 @@ fn remember_cookies(port: u16, token: &str, reply: &str) {
         .insert((port, token.to_string()), jar);
 }
 
+/// Requests only the host may make. The player's screen still sends some, such as New game.
+fn host_request(path: &str) -> bool {
+    [
+        "/api/gm/",
+        "/api/studio/",
+        "/api/scenario",
+        "/api/library",
+        "/api/platform",
+        "/api/reset",
+        "/api/launch",
+        "/api/invite/",
+        "/api/audio",
+        "/api/portraits",
+    ]
+    .iter()
+    .any(|start| path.starts_with(start))
+}
+
+/// The table this computer runs, when `token` is its host token.
+fn hosted_table(port: u16, token: &str) -> Option<NativeSeat> {
+    seat_for(port, true).filter(|seat| seat.table_token == token)
+}
+
+fn invite_token(link: &str) -> Option<&str> {
+    let (_, token) = link.split_once("?k=")?;
+    Some(token.split('&').next().unwrap_or(token)).filter(|token| !token.is_empty())
+}
+
+/// Read or change a table this Studio is at.
+///
+/// The host's token always gets the GM's view, which holds what a player must
+/// not see. So the player's screen of a table this computer runs joins it as a
+/// player does, beside the GM's own connection.
 pub fn desk_http(
+    port: u16,
+    token: &str,
+    gm: bool,
+    method: &str,
+    path: &str,
+    body: Option<&Value>,
+) -> Result<Value, String> {
+    let hosted = hosted_table(port, token).filter(|_| !gm && !host_request(path));
+    let Some(table) = hosted else {
+        return exchange(port, token, gm, method, path, body);
+    };
+    // A new invite replaces the link the table started with.
+    let link = exchange(port, token, true, "GET", "/api/seats", None)
+        .ok()
+        .and_then(|seats| seats["join_url"].as_str().map(str::to_owned));
+    let player = link
+        .as_deref()
+        .and_then(invite_token)
+        .or_else(|| invite_token(&table.join_url))
+        .ok_or_else(|| "The table has no player link.".to_string())?;
+    if path == "/api/seats/claim" {
+        let body = body.cloned().unwrap_or(Value::Null);
+        let seat = body["seat"].as_str().unwrap_or("");
+        return take_seat(port, token, player, seat, body["resume"] == json!(true));
+    }
+    let reply = exchange(port, player, false, method, path, body)?;
+    if table.solo && path == "/api/state" && reply["seated"] == json!(false) {
+        if let Some([only]) = reply["seats"].as_array().map(Vec::as_slice) {
+            let seat = only["id"].as_str().unwrap_or("");
+            // The seat picker says why when the seat cannot be taken.
+            return take_seat(port, token, player, seat, true).or(Ok(reply));
+        }
+    }
+    Ok(reply)
+}
+
+/// Sit down as a player. `resume` frees the seat first when an earlier visit still holds it.
+fn take_seat(
+    port: u16,
+    host: &str,
+    player: &str,
+    seat: &str,
+    resume: bool,
+) -> Result<Value, String> {
+    let body = json!({"seat": seat});
+    let claim = || exchange(port, player, false, "POST", "/api/seats/claim", Some(&body));
+    let claimed = claim();
+    if claimed.is_ok() || !resume {
+        return claimed;
+    }
+    exchange(port, host, true, "POST", "/api/seats/release", Some(&body))?;
+    claim()
+}
+
+fn exchange(
     port: u16,
     token: &str,
     gm: bool,
@@ -1193,6 +1286,122 @@ pub mod tests {
             "{page}"
         );
         drop(desk);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Open the player's screen as Play does, and wait for its first look at the table.
+    fn sit_down(desk: Desk) -> crate::model::Studio {
+        let mut studio = crate::model::Studio::sample();
+        studio.table.company = Some(crate::model::Company::Solo);
+        studio.desk = Some(desk);
+        studio.seat_desk(crate::model::DeskFace::Player, "The table");
+        read_desk(&mut studio, |studio| studio.table_state.is_some());
+        studio
+    }
+
+    fn read_desk(studio: &mut crate::model::Studio, ready: fn(&crate::model::Studio) -> bool) {
+        let started = Instant::now();
+        while !ready(studio) {
+            assert!(
+                started.elapsed() < Duration::from_secs(30),
+                "{}: {:?}",
+                studio.status,
+                studio.table_state
+            );
+            studio.take_desk_note();
+            if studio.table_state.is_none() {
+                studio.refresh_desk();
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    pub fn a_solo_player_makes_a_character_and_finishes_a_roll_after_a_restart() {
+        unsafe { std::env::set_var("ENEDI_HOST", host_bin()) };
+        unsafe { std::env::set_var("ENEDI_CATALOG_SEED", "23") };
+        unsafe { std::env::set_var("DM_PYTHON", worker_python()) };
+        let root = temp_root("studio-solo-player");
+        std::fs::create_dir_all(&root).unwrap();
+        let db = root.join("table.sqlite");
+        let scenario = crate::hold::scenarios_dir().join("nightmare_dicebound.yaml");
+        let open = |fresh: bool| {
+            start(
+                scenario.to_str().unwrap(),
+                "minster-requiem",
+                &launch(),
+                fresh,
+                db.to_str().unwrap(),
+            )
+            .expect("the table starts")
+        };
+        let mut studio = sit_down(open(true));
+        let state = studio.table_state.clone().unwrap();
+        assert_eq!(state["seat"], "pc", "{state}");
+        assert!(state.get("party_sheets").is_none(), "{state}");
+        assert!(crate::desk::creating(&studio), "{state}");
+
+        studio.desk_act("/api/character/choose", json!({"mode": "written"}));
+        read_desk(&mut studio, |studio| {
+            studio.table_state.as_ref().unwrap()["character_choice"].is_null()
+        });
+        studio.bind_dice(true);
+        read_desk(&mut studio, |studio| !crate::desk::creating(studio));
+
+        // The GM's screen of the same table still gets the GM's view.
+        let (port, host) = {
+            let desk = studio.desk.as_ref().unwrap();
+            (desk.port, desk.token().to_string())
+        };
+        let gm = desk_http(port, &host, true, "GET", "/api/state", None).unwrap();
+        assert!(gm["party_sheets"].is_array(), "{gm}");
+        assert_eq!(gm["access"], "gm");
+
+        let mut waiting = Value::Null;
+        for _ in 0..8 {
+            waiting = desk_http(port, &host, false, "POST", "/api/round", Some(&json!({})))
+                .expect("a player's round");
+            if waiting["roll_continue"] == true {
+                break;
+            }
+        }
+        assert_eq!(waiting["roll_continue"], true, "{waiting}");
+
+        // The first visit still holds the seat when the table comes back.
+        studio.desk = None;
+        let mut studio = sit_down(open(false));
+        let state = studio.table_state.clone().unwrap();
+        assert_eq!(state["seat"], "pc", "{state}");
+        assert_eq!(state["roll_continue"], true, "{state}");
+        assert!(!crate::desk::creating(&studio), "{state}");
+        studio.desk_act("/api/act", json!({"type": "continue_roll"}));
+        read_desk(&mut studio, |studio| {
+            studio.table_state.as_ref().unwrap()["roll_continue"] != true
+        });
+
+        // New game is the host's to ask for, from the player's screen too.
+        studio.desk_act("/api/reset", json!({}));
+        read_desk(&mut studio, crate::desk::creating);
+        studio.desk = None;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    pub fn a_solo_player_opens_a_written_game() {
+        let root = temp_root("studio-solo-written");
+        let (scenario, db) = write_dock(&root);
+        unsafe { std::env::set_var("ENEDI_HOST", host_bin()) };
+        let desk = start(
+            scenario.to_str().unwrap(),
+            "dock",
+            &launch(),
+            true,
+            db.to_str().unwrap(),
+        )
+        .expect("the table starts");
+        let studio = sit_down(desk);
+        let state = studio.table_state.as_ref().unwrap();
+        assert!(state.get("party_sheets").is_none(), "{state}");
+        assert_eq!(state["access"], "guest", "{state}");
+        drop(studio);
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -222,7 +222,7 @@ impl Studio {
     }
 
     #[cfg_attr(test, allow(dead_code))]
-    pub(super) fn seat_desk(&mut self, face: DeskFace, title: &str) {
+    pub(crate) fn seat_desk(&mut self, face: DeskFace, title: &str) {
         self.desk_face = face;
         self.desk_ability = None;
         self.desk_theater_seen = [None, None];

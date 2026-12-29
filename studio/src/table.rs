@@ -831,7 +831,11 @@ fn native_job(job: &Job) -> DeskNote {
                 path,
                 Some(&parsed),
             ) {
-                Ok(state) if state.get("system").is_some() || state.get("pc").is_some() => {
+                // New game answers with the GM's view, so the player's screen reads its own.
+                Ok(state)
+                    if (state.get("system").is_some() || state.get("pc").is_some())
+                        && (job.gm || state.get("party_sheets").is_none()) =>
+                {
                     return DeskNote {
                         state: Some(state.clone()),
                         gm: job.gm.then_some(state),
@@ -1362,6 +1366,16 @@ mod live_tests {
     #[test]
     fn studio_launches_a_catalog_table_on_the_native_host() {
         crate::native_table::tests::studio_launches_a_catalog_table_on_the_native_host();
+    }
+
+    #[test]
+    fn a_solo_player_makes_a_character_and_finishes_a_roll_after_a_restart() {
+        crate::native_table::tests::a_solo_player_makes_a_character_and_finishes_a_roll_after_a_restart();
+    }
+
+    #[test]
+    fn a_solo_player_opens_a_written_game() {
+        crate::native_table::tests::a_solo_player_opens_a_written_game();
     }
 
     #[test]

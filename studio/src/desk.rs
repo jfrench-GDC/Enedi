@@ -831,11 +831,20 @@ fn story(s: &Studio, k: &Kit) -> El {
         .gap(12.0)
         .items_center();
     if state.is_none() {
-        page = page.child(shell::prose(k, "Opening the table."));
+        let mut opening = col()
+            .key("desk-opening")
+            .w_full()
+            .max_w(608.0)
+            .grow(1.0)
+            .min_h(0.0)
+            .gap(12.0)
+            .child(shell::prose(k, "Opening the table."));
         if !s.status.is_empty() {
-            page = page.child(table_status(s, k));
+            opening = opening.child(table_status(s, k));
         }
-        return page.child(composer(s, k));
+        return page
+            .child(opening)
+            .child(composer(s, k).w_full().max_w(720.0));
     }
     if state.is_some_and(|state| state.get("seated") == Some(&Value::Bool(false))) {
         let state = state.unwrap();
@@ -2983,6 +2992,19 @@ mod placement_tests {
                 < rt.find("authored-track-alarm").unwrap().1
         );
         assert!(rt.find("authored-card-notes").is_some());
+    }
+
+    #[test]
+    fn the_typing_box_stays_at_the_bottom_while_a_table_opens() {
+        let mut rt = desk(sample());
+        rt.state.table_state = None;
+        rt.invalidate();
+        for frame in 0..40 {
+            rt.frame(frame as f64 * 0.05);
+        }
+        // The window here is 900 points tall.
+        let (_, y) = rt.find("desk-say").unwrap();
+        assert!(y > 800.0, "{y}");
     }
 
     #[test]
