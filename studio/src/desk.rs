@@ -3544,32 +3544,70 @@ fn authored_roll(action: &Value) -> Option<String> {
     (!bands.is_empty()).then(|| format!("d{} · {}", int_of(roll, "sides"), bands.join(" · ")))
 }
 
-/// A roll holds the table until its seat presses Continue. Every family says so
+/// A roll holds the table until its seat continues it. The rest of the table reads so
 /// here, above the page, because most panels have no wait line of their own.
 fn roll_wait(k: &Kit, state: &Value) -> Option<El> {
-    let mine = truth(state, "roll_continue");
     let waiting = string(state, "waiting");
-    if waiting.is_empty() || (!mine && authored_panel(state).is_some()) {
+    if waiting.is_empty() || truth(state, "roll_continue") || authored_panel(state).is_some() {
         return None;
     }
-    let mut strip = col()
-        .key("roll-wait")
-        .w_full()
-        .gap(6.0)
-        .child(shell::prose(k, &waiting));
-    if mine {
-        strip = strip.child(
+    Some(
+        col()
+            .key("roll-wait")
+            .w_full()
+            .child(shell::prose(k, &waiting)),
+    )
+}
+
+/// The player's own waiting roll, over the middle of the window. The card of the roll
+/// before it is read first.
+pub(crate) fn roll_modal(s: &Studio, k: &Kit, window: (f32, f32)) -> Option<El> {
+    let state = s.table_state.as_ref()?;
+    if s.surface != crate::model::Surface::Desk
+        || s.desk_face != DeskFace::Player
+        || s.editor_open
+        || s.platform.gated()
+        || !truth(state, "roll_continue")
+        || truth(state, "turn_pending")
+        || creating(s)
+        || pending_theater(s).is_some()
+    {
+        return None;
+    }
+    let card = col()
+        .key("roll-modal")
+        .w((window.0 - 32.0).min(420.0))
+        .gap(16.0)
+        .padding(28.0)
+        .radius(8.0)
+        .fill(shell::ink())
+        .border(1.0, shell::brass().alpha(0.65))
+        .child(shell::stack_title(k, "A roll is waiting"))
+        .child(shell::prose(k, "Continue to throw your dice."))
+        .child(
             Button::new("Continue")
                 .variant(ButtonVariant::Submit)
-                .disabled(crate::table::busy() || truth(state, "turn_pending"))
+                .disabled(crate::table::pending_action().is_some())
                 .on_press(|s: &mut Studio| {
                     s.desk_act("/api/act", serde_json::json!({"type": "continue_roll"}));
                 })
                 .build(k)
+                .w_full()
                 .key("roll-continue"),
         );
-    }
-    Some(strip)
+    Some(
+        rune::el()
+            .key("roll-scrim")
+            .absolute(0.0, 0.0)
+            .w(window.0)
+            .h(window.1)
+            .fill(shell::ink_deep().alpha(0.55))
+            .center()
+            // The table takes nothing else until the dice are thrown.
+            .modal(false, |_: &mut Studio| {})
+            .on_press(|_: &mut Studio| {})
+            .child(card),
+    )
 }
 
 fn authored_actions(k: &Kit, state: &Value, authored: &Value, preview: bool) -> El {
@@ -8806,7 +8844,10 @@ fn a_waiting_roll_offers_continue_to_the_rolling_seat_only() {
         rt
     };
     let rolling = desk(true);
-    assert!(rolling.find("roll-continue").is_some());
+    let (x, y) = rolling.find("roll-continue").unwrap();
+    assert!((x - 600.0).abs() < 1.0, "{x}");
+    assert!((y - 380.0).abs() < 100.0, "{y}");
+    assert!(rolling.find("roll-wait").is_none(), "not on the panel too");
     let watching = desk(false);
     assert!(watching.find("roll-wait").is_some());
     assert!(watching.find("roll-continue").is_none());

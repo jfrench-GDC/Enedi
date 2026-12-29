@@ -1324,11 +1324,20 @@ pub mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let db = root.join("table.sqlite");
         let scenario = crate::hold::scenarios_dir().join("nightmare_dicebound.yaml");
+        let (url, _asked) = model_server(
+            "The dice leave your hand.\n```json\n{\"actions\": [{\"type\": \"roll_round\", \"actor\": \"pc\"}]}\n```",
+        );
         let open = |fresh: bool| {
             start(
                 scenario.to_str().unwrap(),
                 "minster-requiem",
-                &launch(),
+                &Launch {
+                    provider: "openai".into(),
+                    model: "house-model".into(),
+                    api_url: url.clone(),
+                    manual: false,
+                    ..launch()
+                },
                 fresh,
                 db.to_str().unwrap(),
             )
@@ -1404,15 +1413,13 @@ pub mod tests {
         round(&studio);
         assert!(crate::desk::pending_theater_roll(&studio).is_some());
 
-        let mut waiting = Value::Null;
-        for _ in 0..8 {
-            waiting = desk_http(port, &host, false, "POST", "/api/round", Some(&json!({})))
-                .expect("a player's round");
-            if waiting["roll_continue"] == true {
-                break;
-            }
-        }
-        assert_eq!(waiting["roll_continue"], true, "{waiting}");
+        // Typed words can lead to a roll. That one waits for the player.
+        studio.desk_line = rune::TextEdit::new("I throw my dice.");
+        studio.say_line();
+        read_desk(&mut studio, |studio| {
+            let state = studio.table_state.as_ref().unwrap();
+            state["roll_continue"] == true && state["turn_pending"] != true
+        });
 
         // The first visit still holds the seat when the table comes back.
         studio.desk = None;
@@ -1421,7 +1428,20 @@ pub mod tests {
         assert_eq!(state["seat"], "pc", "{state}");
         assert_eq!(state["roll_continue"], true, "{state}");
         assert!(!crate::desk::creating(&studio), "{state}");
-        studio.desk_act("/api/act", json!({"type": "continue_roll"}));
+        let mut rt = rune::Runtime::new(studio, crate::view, (1440.0, 900.0), rune::Env::default());
+        let mut press = |key: &str| {
+            for _ in 0..90 {
+                rt.frame(1.0 / 60.0);
+            }
+            let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(1.0 / 60.0);
+        };
+        // The result of the last roll is read before the next one is thrown.
+        press("theater-continue");
+        press("roll-continue");
+        let mut studio = rt.state;
         read_desk(&mut studio, |studio| {
             studio.table_state.as_ref().unwrap()["roll_continue"] != true
         });
