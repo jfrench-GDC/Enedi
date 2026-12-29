@@ -403,7 +403,10 @@ requirements:
   - Circular dependency detection.
   required_evidence:
   - behavioural_test
-  status: open
+  evidence:
+    behavioural_test: engine/tests/test_requirement_13_procedures.py
+  status: complete
+  notes: The ten clauses each have a live test on an original book. Signed off by the product owner on 28 Dec 2026.
 - id: '14'
   title: Resources, costs and ownership
   acceptance:
@@ -418,7 +421,10 @@ requirements:
   - Independent instance ownership.
   required_evidence:
   - behavioural_test
-  status: open
+  evidence:
+    behavioural_test: engine/tests/test_requirement_14_resources.py
+  status: complete
+  notes: The nine clauses run on original books. One test covers object-owned balances and independent instances together. Signed off by the product owner on 28 Dec 2026.
 - id: '15'
   title: Timing, reactions and interrupts
   acceptance:
@@ -432,7 +438,10 @@ requirements:
   - Suspended execution across restarts.
   required_evidence:
   - behavioural_test
-  status: open
+  evidence:
+    behavioural_test: engine/tests/test_requirement_15_timing.py
+  status: complete
+  notes: The eight clauses each have a live test on an original book. Signed off by the product owner on 28 Dec 2026.
 - id: '16'
   title: Characters and progression
   acceptance:
@@ -448,7 +457,10 @@ requirements:
   - Character validation.
   required_evidence:
   - behavioural_test
-  status: open
+  evidence:
+    behavioural_test: engine/tests/test_m2_requirements_16_17_19_20.py::Requirement16
+  status: complete
+  notes: The ten clauses each have a live test on a blank book, with Python gameplay switched off. Signed off by the product owner on 28 Dec 2026.
 - id: '17'
   title: Kit and abilities
   acceptance:
@@ -464,7 +476,10 @@ requirements:
   - Versioned ability definitions.
   required_evidence:
   - behavioural_test
-  status: open
+  evidence:
+    behavioural_test: engine/tests/test_m2_requirements_16_17_19_20.py::Requirement17
+  status: complete
+  notes: The ten clauses each have a live test on a blank book, with Python gameplay switched off. Signed off by the product owner on 28 Dec 2026.
 - id: '18'
   title: Dice and pools
   acceptance:
@@ -480,7 +495,10 @@ requirements:
   - Probability verification.
   required_evidence:
   - behavioural_test
-  status: open
+  evidence:
+    behavioural_test: engine/tests/test_requirement_18_dice.py
+  status: complete
+  notes: The ten clauses each have a live test on an original book. Signed off by the product owner on 28 Dec 2026.
 - id: '19'
   title: Cards, decks, zones and tokens
   acceptance:
@@ -496,7 +514,10 @@ requirements:
   - Card-triggered procedures.
   required_evidence:
   - behavioural_test
-  status: open
+  evidence:
+    behavioural_test: engine/tests/test_m2_requirements_16_17_19_20.py::Requirement19
+  status: complete
+  notes: The ten clauses each have a live test on a blank book, with Python gameplay switched off. Signed off by the product owner on 28 Dec 2026.
 - id: '20'
   title: World and time
   acceptance:
@@ -512,7 +533,10 @@ requirements:
   - Table result consumers.
   required_evidence:
   - behavioural_test
-  status: open
+  evidence:
+    behavioural_test: engine/tests/test_m2_requirements_16_17_19_20.py::Requirement20
+  status: complete
+  notes: The ten clauses each have a live test on a blank book, with Python gameplay switched off. Signed off by the product owner on 28 Dec 2026.
 - id: '21'
   title: Scenario, knowledge and GM integration
   acceptance:
@@ -781,7 +805,10 @@ requirements:
   - 'CP-09: Broken dependencies and missing consumers prevent invalid execution'
   required_evidence:
   - behavioural_test
-  status: open
+  evidence:
+    behavioural_test: engine/tests/test_requirement_50_regression.py
+  status: complete
+  notes: CP-01 to CP-09 run on three original books and the shipped dock. CP-01 also runs on the shipped rulesets that have checks. Signed off by the product owner on 28 Dec 2026.
 - id: '51'
   title: Independent authoring benchmarks
   acceptance:

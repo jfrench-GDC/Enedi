@@ -17,6 +17,7 @@ content = Path(folder.name)
 (content / "scenarios").mkdir()
 os.environ["DM_CONTENT"] = str(content)
 os.environ["DM_DATA"] = str(content / "data")
+os.environ["DM_STUDIO_WEB"] = ""  # These tests are for the older desk, also where Studio is built.
 
 from dmcore import procedures, systems  # noqa: E402
 from dmcore.provider import ScriptedProvider  # noqa: E402

@@ -1,5 +1,4 @@
-"""One live test for each clause of requirements 16, 17, 19 and 20, and the
-place- and object-owned clauses of requirement 14.
+"""One live test for each clause of requirements 16, 17, 19 and 20.
 
 Every table here is a blank book saved, pinned and played through the seated
 command route with Python gameplay switched off. Each test plays the clause,
@@ -13,84 +12,12 @@ from copy import deepcopy
 from dmcore import creation, systems
 from dmcore.contract import compile_profile
 
-from tests.test_m2_journeys import WORLD, Seated, Table, _document
+from tests._m2_clauses import Clauses, change as _change
+from tests.test_m2_journeys import WORLD, Table, _document
 
 
 def _roll(against, *plus, sides=6):
     return {"dice": {"count": 1, "sides": sides}, "against": against, "plus": list(plus)}
-
-
-def _change(resource, by, **more):
-    return {"do": "change", "resource": resource, "by": by, **more}
-
-
-class Clauses(Seated):
-    def table(self, journeys, *, rolls=None, scene=None, world=None, kit=None, name="book",
-              seed=7, profile=None, **sections):
-        ruleset = self.publish(_document(journeys, **sections), world=world, kit=kit, name=name,
-                               **(profile or {}))
-        return Table(ruleset, rolls=rolls, scene=scene, seed=seed)
-
-    def won(self, table, *command):
-        return table.play(*command)["outcome"]["id"] == "success"
-
-    def carried(self, table, actor="ada"):
-        return [(row["label"], bool(row.get("worn"))) for row in table.panel(actor)["journey"].get("items", [])]
-
-    def reloaded(self, table):
-        shown = {actor: table.panel(actor) for actor in ("ada", "bo")}
-        table.reload()
-        self.assertEqual({actor: table.panel(actor) for actor in ("ada", "bo")}, shown)
-
-
-class Requirement14(Clauses):
-    def oil(self, tower=4):
-        world = deepcopy(WORLD)
-        world["places"]["quay"]["connections"] = [{"to": "tower"}]
-        world["places"]["tower"]["holds"] = {"oil": tower}
-        document = {"travel": {"start": "quay"},
-                    "rewards": [{"id": "fill", "label": "Fill the lamp",
-                                 "cost": [{"resource": "oil", "amount": 2}],
-                                 "gives": [_change("grit", 1)]}]}
-        resources = _document({})["resources"] + [
-            {"id": "oil", "label": "Oil", "min": 0, "max": 9, "initial": 1, "owner": "location"}]
-        return document, {"world": world, "resources": resources}
-
-    def test_requirement_14_location_owned_resources(self):
-        document, more = self.oil()
-        table = self.table(document, **more)
-        self.assertEqual((table.value("ada", "oil"), table.value("bo", "oil")), (1, 1))
-        with self.refused(table):
-            table.play("ada", "reward-fill")
-        table.play("ada", "travel-quay-tower")
-        self.assertEqual((table.value("ada", "oil"), table.value("bo", "oil")), (4, 1))
-        table.play("ada", "reward-fill")
-        self.assertEqual((table.value("ada", "oil"), table.value("bo", "oil")), (2, 1))
-        # Whoever stands there finds what is left. Nobody carries it away.
-        table.play("bo", "travel-quay-tower")
-        self.assertEqual(table.value("bo", "oil"), 2)
-        table.play("ada", "travel-tower-quay")
-        self.assertEqual((table.value("ada", "oil"), table.value("ada", "coin")), (1, 3))
-        self.replayed(table)
-        self.reloaded(table)
-
-    def test_requirement_14_object_owned_resources_and_independent_instances(self):
-        table = self.table({"items": [{
-            "id": "lamp", "label": "Lamp", "charges": 2, "starts": [{"who": "ada", "count": 2}, {"who": "bo"}],
-            "used": {"label": "Burn oil", "gives": [{"do": "clock", "track": "tide", "by": 1}]}}]})
-
-        def left(actor):
-            return [row["charges"] for row in table.panel(actor)["journey"]["items"]]
-
-        table.play("ada", "use-lamp")
-        self.assertEqual((left("ada"), left("bo")), ([1, 2], [2]))
-        table.play("bo", "use-lamp")
-        table.play("bo", "use-lamp")
-        self.assertEqual((left("ada"), left("bo")), ([1, 2], [0]))
-        with self.refused(table):
-            table.play("bo", "use-lamp")
-        self.assertEqual(table.clock(), 3)
-        self.reloaded(table)
 
 
 class Requirement16(Clauses):
@@ -728,4 +655,4 @@ class Requirement20(Clauses):
             table.play("bo", "travel-quay-tower")
 
 
-del Seated, Clauses
+del Clauses

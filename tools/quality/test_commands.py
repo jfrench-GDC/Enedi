@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from tools.quality.commands import UNBUILT, execute
 
@@ -86,7 +87,9 @@ class VerificationCommands(unittest.TestCase):
             self.assertEqual(payload["results"][0]["detail"], detail)
 
     def test_review_lists_open_requirements_without_forbidding_completion(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        # test_acceptance.py runs the register's evidence. This test reads the list.
+        held = patch("tools.quality.acceptance.check", return_value=[])
+        with held, tempfile.TemporaryDirectory() as tmp:
             code = execute("review", report_dir=Path(tmp))
             payload = json.loads((Path(tmp) / "review.json").read_text())
         self.assertEqual(code, 1)
