@@ -65,7 +65,7 @@ NOTARY_PROFILE=enedi-notary \
 packaging/macos/build-app.sh          # → dist/Enedi-<version>.dmg
 ```
 
-Without `CODESIGN_IDENTITY` the build is ad-hoc signed (runs locally, Gatekeeper blocks it elsewhere). Edit `packaging/content-allowlist.txt` to change what ships. CI secrets: `RUNE_TOKEN` (if Rune is private), `MACOS_CERT_P12`, `MACOS_CERT_PASSWORD`, `CODESIGN_IDENTITY`, `NOTARY_APPLE_ID`, `NOTARY_TEAM_ID`, `NOTARY_PASSWORD`.
+Without `CODESIGN_IDENTITY` the build is ad-hoc signed (runs locally, Gatekeeper blocks it elsewhere). With `PYTHON_STANDALONE`, the script also builds the Rust core into the bundled Python and runs `packaging/check-table.sh`, which starts Dicebound from the finished app and fails the build if it can't. Edit `packaging/content-allowlist.txt` to change what ships. CI secrets: `RUNE_TOKEN` (if Rune is private), `MACOS_CERT_P12`, `MACOS_CERT_PASSWORD`, `CODESIGN_IDENTITY`, `NOTARY_APPLE_ID`, `NOTARY_TEAM_ID`, `NOTARY_PASSWORD`.
 
 ## Browser build (wasm)
 
