@@ -90,6 +90,19 @@ impl Store {
         Ok(store)
     }
 
+    /// Open a file only to read it. It is not brought up to date.
+    pub(crate) fn look(path: &str) -> Result<Self, String> {
+        let conn = Connection::open(path).map_err(|err| err.to_string())?;
+        supported_schema(&conn, path)?;
+        Ok(Self {
+            conn,
+            path: path.to_string(),
+            mirror: None,
+            tx_hold: 0,
+            writer: None,
+        })
+    }
+
     fn configure(&self) -> Result<(), String> {
         if self.path != ":memory:" {
             self.conn

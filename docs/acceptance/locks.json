@@ -97,13 +97,13 @@
     ]
   },
   "R3": {
-    "acceptance_sha256": "bf2eec67d6182dc35999b74d4d68a7e8767d7a31f4767e3230efd9781a925385",
+    "acceptance_sha256": "7fc8252d6f1a761b2ca563061b584695460a9f79687f52c324ddb0dff6931935",
     "required_evidence": [
       "behavioural_test"
     ]
   },
   "R4": {
-    "acceptance_sha256": "f8de980f7938869f40cdf76205eedf9c394e1333c890b775681e0ce4dcee7c4c",
+    "acceptance_sha256": "3ef087229331373e54b38f2957e903b23427c3e19b24de8160bd5529dcc98378",
     "required_evidence": [
       "behavioural_test",
       "negative_control",
@@ -117,7 +117,7 @@
     ]
   },
   "R6": {
-    "acceptance_sha256": "8705514e349604086b9ea5d15bdb25e15cce47124df3759abcf09c64e87bcb77",
+    "acceptance_sha256": "5359ba939301b238a3bc15ffe0a264d3f90c46e2fee4b3ad0c95461e60f3ee60",
     "required_evidence": [
       "behavioural_test"
     ]
@@ -137,7 +137,7 @@
     ]
   },
   "24": {
-    "acceptance_sha256": "12086fcdc1fd55f5f00a666b0697a61bce69fe9fcfab6c29407aa4040a787eab",
+    "acceptance_sha256": "740a5e990e7cfba2d69adbd80a5bd44ccf53c01f2d3a38affc3a6525fedc94c7",
     "required_evidence": [
       "behavioural_test"
     ]

@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use enedi_core::catalogue_play::live::{LiveTable, Opening, Stop};
+use enedi_core::catalogue_play::live::{LiveTable, Opening};
 use enedi_core::scenario_seed::campaign_from_scenario;
 use enedi_core::store::Store;
 
@@ -21,8 +21,7 @@ fn open(scenario: &Path, database: &str) {
     });
     match table {
         Ok(_) => {}
-        Err(Stop::Elsewhere(why)) => panic!("it needs the Python worker: {why}"),
-        Err(Stop::Failed(why)) => panic!("{why}"),
+        Err(why) => panic!("{}", String::from(why)),
     }
 }
 

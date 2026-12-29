@@ -80,3 +80,32 @@ approvals:
       The browser reuse of a player id, a GM id, and every outstanding id is a
       browser_test beside the seated host test. The acceptance sentence is
       unchanged.
+  - id: R3
+    acceptance_sha256: 7fc8252d6f1a761b2ca563061b584695460a9f79687f52c324ddb0dff6931935
+    approver: jfrench-GDC
+    reason: >
+      Approved as written on 29 December 2026, with the text shown in
+      full. A save pinned to Python is refused with a plain message, and
+      its file is left unchanged. It no longer uses the legacy path.
+  - id: R4
+    acceptance_sha256: 3ef087229331373e54b38f2957e903b23427c3e19b24de8160bd5529dcc98378
+    approver: jfrench-GDC
+    reason: >
+      Approved as written on 29 December 2026, with the text shown in
+      full. The GM desk prompt stays on the host. A legacy pin is refused
+      before the first seat projection.
+  - id: R6
+    acceptance_sha256: 5359ba939301b238a3bc15ffe0a264d3f90c46e2fee4b3ad0c95461e60f3ee60
+    approver: jfrench-GDC
+    reason: >
+      Approved as written on 29 December 2026, with the text shown in
+      full. Rust is mandatory for every campaign. A save pinned to Python,
+      or played before saves named an executor, is refused and left
+      unchanged.
+  - id: "24"
+    acceptance_sha256: 740a5e990e7cfba2d69adbd80a5bd44ccf53c01f2d3a38affc3a6525fedc94c7
+    approver: jfrench-GDC
+    reason: >
+      Approved as written on 29 December 2026, with the text shown in
+      full. Every shipped, edited or copied game runs on Rust. Before-and-
+      after play against the Python rules is kept as recorded results.

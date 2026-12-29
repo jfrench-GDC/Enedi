@@ -361,7 +361,7 @@ fn stalls() -> Author {
 fn live(campaign: &str, a: &Author) {
     let engine = crate::hold::engine_root();
     let studio = env!("CARGO_MANIFEST_DIR");
-    let mut child = std::process::Command::new(crate::native_table::worker_python())
+    let mut child = std::process::Command::new(crate::native_table::test_python())
         .args(["-m", "tests.test_m2_studio_journeys", campaign])
         .env("DM_CONTENT", crate::hold::content_root())
         .env("DM_DATA", crate::hold::data_root())

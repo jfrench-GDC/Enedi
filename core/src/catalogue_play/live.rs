@@ -1,7 +1,7 @@
 //! A live table of a built-in game: the campaign, its transcript and its log,
 //! kept in the same database the Python table uses. Every play is saved whole or
-//! not at all. A request this host cannot answer leaves the save as it was, and
-//! the caller hands the table to the Python worker.
+//! not at all. A request this host cannot answer is refused and leaves the save
+//! as it was. So is a save that the Python rules began.
 
 use std::collections::BTreeSet;
 use std::io::{Cursor, Read};
@@ -15,8 +15,9 @@ use super::log;
 use super::own_book;
 use super::table::{now, Refusal, Table};
 use super::value::*;
-use crate::catalog_worker;
+use crate::game_files;
 use crate::host_store::{HostAction, SeatedIdentity};
+use crate::scenario_seed::scenario_is_catalog;
 use crate::store::Store;
 use crate::{content, gm_desk, media, scenario_check};
 
@@ -94,10 +95,26 @@ pub struct LiveTable {
     state: u64,
 }
 
-/// An error, or a game that the Python worker has to run.
+/// What a player reads about a save that only the Python rules could go on with.
+pub const OLD_SAVE: &str = "This game was made with an older version of Enedi and can no longer be played. Its save was left as it is. You can start a new game.";
+
+/// What someone reads when a save names rules that this version does not know.
+pub const UNKNOWN_SAVE: &str = "This game was made with a version of Enedi that this one does not \
+     know. Its save was left as it was. You can start a new game.";
+
+/// An error, or a save that only the Python rules could go on with.
 pub enum Stop {
-    Elsewhere(String),
+    Old,
     Failed(String),
+}
+
+impl From<Stop> for String {
+    fn from(stop: Stop) -> Self {
+        match stop {
+            Stop::Old => OLD_SAVE.into(),
+            Stop::Failed(why) => why,
+        }
+    }
 }
 
 impl From<String> for Stop {
@@ -109,11 +126,19 @@ impl From<String> for Stop {
 impl From<Refusal> for Stop {
     fn from(refusal: Refusal) -> Self {
         if refusal.missing {
-            Self::Elsewhere(refusal.reason)
+            Self::Failed(cannot(&refusal.reason))
         } else {
             Self::Failed(refusal.reason)
         }
     }
+}
+
+/// A gap in these rules, said to whoever met it.
+fn cannot(reason: &str) -> String {
+    let what = reason
+        .strip_suffix(" is not on this host yet")
+        .unwrap_or(reason);
+    format!("This version of Enedi cannot play {what}.")
 }
 
 /// One set of rules this host holds, by its name on the shelf.
@@ -136,7 +161,7 @@ fn held(name: &str) -> Result<Option<Value>, Stop> {
 /// from one.
 pub(super) fn rules(ruleset: &str) -> Result<Value, Stop> {
     let shipped = held(ruleset)?;
-    let path = catalog_worker::content_dir()
+    let path = game_files::content_dir()
         .join("rulesets")
         .join(format!("{ruleset}.json"));
     let bytes = std::fs::read(path).ok();
@@ -166,9 +191,9 @@ pub(super) fn rules(ruleset: &str) -> Result<Value, Stop> {
         .ok_or_else(|| refused("It is not on this computer, or it could not be read."))?;
     let protocol = truthy(&book["kernels"]) && !builtin;
     if !protocol && !builtin && truthy(&book["procedures"]["procedures"]) {
-        return Err(Stop::Elsewhere(format!(
-            "{ruleset}: rules with an engine of their own"
-        )));
+        return Err(refused(
+            "Its own procedures have to be attached to the scenario.",
+        ));
     }
     let families = usual()?;
     let mut base = match shipped.filter(|_| builtin) {
@@ -199,16 +224,17 @@ fn usual() -> Result<Value, Stop> {
     held("_families")?.ok_or_else(|| Stop::Failed("This build has no families.".into()))
 }
 
-/// What a built-in game asks of this scenario, or nothing when the Python
-/// builtins have to say.
-pub fn check(document: &Value) -> Option<Vec<String>> {
-    let rules = rules(&ruleset_of(document)).ok()?;
-    Some(super::check::issues(document, &rules["profile"]))
+/// What a built-in game asks of this scenario.
+pub fn check(document: &Value) -> Vec<String> {
+    match rules(&ruleset_of(document)) {
+        Ok(rules) => super::check::issues(document, &rules["profile"]),
+        Err(stop) => vec![stop.into()],
+    }
 }
 
 /// [`check`], with what a scene of these games would want for its things.
 pub fn advice(document: &Value) -> Vec<String> {
-    let mut out = check(document).unwrap_or_default();
+    let mut out = check(document);
     out.extend(super::check::advice(document));
     out
 }
@@ -228,11 +254,14 @@ impl LiveTable {
         let rules = rules(&ruleset_of(&document))?;
         let scenario = raw_text(&document["id"]);
 
-        let database = catalog_worker::catalog_database(opening.database);
+        if !opening.fresh {
+            old_game(opening.database, opening.table, &scenario, &rules)?;
+        }
+        let database = game_files::catalog_database(opening.database);
         if let Some(folder) = Path::new(&database).parent() {
             let _ = std::fs::create_dir_all(folder);
         }
-        catalog_worker::adopt_saved_tables(opening.database, &database)?;
+        game_files::adopt_saved_tables(opening.database, &database)?;
         let mut store = Store::open(&database)?;
         let mut id = opening.table.to_string();
         let mut saved = None;
@@ -382,8 +411,7 @@ impl LiveTable {
     }
 
     /// Answer one desk request, with what the GM has replied to it so far.
-    /// `Elsewhere` means nothing was changed and the Python worker may go on from
-    /// the save.
+    /// A failure changes nothing.
     pub fn request(&mut self, asked: &Value, replies: &[Value]) -> Result<Answer, Stop> {
         self.look_around();
         if asked["path"] == "/api/gm/world" {
@@ -431,7 +459,8 @@ impl LiveTable {
                 let waiting = "Waiting for the roll";
                 return Ok(Answer::Done(409, json!({"error": waiting})));
             }
-            return Err(Stop::Elsewhere(raw_text(&answer["reason"])));
+            let error = cannot(&raw_text(&answer["reason"]));
+            return Ok(Answer::Done(400, json!({"error": error})));
         }
         drop_key(&mut self.around, "told");
         let notes = answer["notes"].take();
@@ -643,31 +672,122 @@ fn waiting_row(store: &Store, id: &str) -> Result<Option<(i64, bool)>, String> {
     }
 }
 
-/// Whether a save holds a built-in game, and not only the place Studio keeps for
-/// one before it is played.
+/// Whether a save holds a built-in game, and not only the place a table keeps
+/// for one before it is played.
 fn begun(campaign: &Value) -> bool {
     campaign["runtime"].is_object() || truthy(&campaign["entities"])
 }
 
+/// Refuse a save that only the Python rules could go on with, before the table
+/// writes anything. Whatever else is wrong with the table is said as it opens.
+pub fn refuse_old(scenario: &Path, database: &str, table: &str) -> Result<(), String> {
+    if !scenario_is_catalog(scenario).unwrap_or(true) {
+        return match saved_as(database, table)? {
+            Some(None) => Err(OLD_SAVE.into()),
+            Some(Some(saved)) => {
+                pinned_here(&saved["procedure_state"])?;
+                if played_unpinned(&saved["procedure_state"]) {
+                    return Err(OLD_SAVE.into());
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        };
+    }
+    let path = scenario.to_string_lossy();
+    let Ok((Some(document), _)) = content::import_table_file(&path, content::TABLE_KEYS) else {
+        return Ok(());
+    };
+    match rules(&ruleset_of(&document)) {
+        Ok(rules) => old_game(database, table, &raw_text(&document["id"]), &rules)?,
+        Err(_) => return Ok(()),
+    }
+    Ok(())
+}
+
+/// The same for one built-in game, with its rules.
+fn old_game(database: &str, table: &str, scenario: &str, rules: &Value) -> Result<(), Stop> {
+    let beside = game_files::catalog_database(database);
+    let file = if Path::new(&beside).is_file() {
+        &beside
+    } else {
+        database
+    };
+    if !Path::new(file).is_file() {
+        return Ok(());
+    }
+    let id = Store::look(file)?.campaign_head(table, scenario);
+    let id = id.ok().flatten().unwrap_or_else(|| table.to_string());
+    match saved_as(file, &id)? {
+        Some(None) => Err(Stop::Old),
+        Some(Some(saved)) if saved["scenario_id"] == scenario && begun(&saved) => {
+            playable(&saved, rules)
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The campaign a file holds under this name. The inner nothing is one whose
+/// row is from before campaigns said which rules they pinned.
+fn saved_as(file: &str, id: &str) -> Result<Option<Option<Value>>, String> {
+    if !Path::new(file).is_file() {
+        return Ok(None);
+    }
+    let store = Store::look(file)?;
+    let held = store
+        .connection()
+        .query_row("SELECT 1 FROM campaigns WHERE id = ?1", [id], |_| Ok(()));
+    Ok(held.is_ok().then(|| store.load_snapshot(id).ok()))
+}
+
+/// A written game that was played before saves named their rules, so the Python
+/// procedures played it.
+fn played_unpinned(state: &Value) -> bool {
+    !truthy(&state["executor"])
+        && PLAYED.iter().any(|key| {
+            truthy(&state[*key]) && !(*key == "pending" && state[*key]["kind"] == "waiting_roll")
+        })
+}
+
+/// What a game leaves behind once something was played.
+const PLAYED: [&str; 11] = [
+    "values",
+    "done_procs",
+    "pending",
+    "zones",
+    "cards",
+    "dice",
+    "pool",
+    "blows",
+    "wounds",
+    "conditions",
+    "effects",
+];
+
 /// A save this host can go on with.
 pub(super) fn playable(campaign: &Value, rules: &Value) -> Result<(), Stop> {
-    let stop = |why: &str| Err(Stop::Elsewhere(why.to_string()));
+    pinned_here(&campaign["procedure_state"])?;
     let pin = &campaign["runtime"];
     let checks = super::start::pinned_checks(pin);
     let ours =
         checks["kind"] == "checks" && checks["executor"] == "rust" && checks["spec"].is_object();
     if !ours || pin.get("procedures").is_some() != rules["runtime"].get("procedures").is_some() {
-        return stop("a save from before its rules were pinned");
-    }
-    let executor = &campaign["procedure_state"]["executor"];
-    if !executor.is_null() && executor != "rust" {
-        return stop("a save pinned to the Python rules");
+        return Err(Stop::Old);
     }
     let pending = &campaign["procedure_state"]["pending"];
     if truthy(pending) && (pending["kind"] != "waiting_roll" || truthy(&pending["resume"])) {
-        return stop("a decision the Python table left open");
+        return Err(Stop::Old);
     }
     Ok(())
+}
+
+/// Whether the rules that a save names, if it names any, are the ones here.
+fn pinned_here(state: &Value) -> Result<(), Stop> {
+    match state["executor"].as_str().unwrap_or_default() {
+        "" | "rust" => Ok(()),
+        "python" => Err(Stop::Old),
+        _ => Err(Stop::Failed(UNKNOWN_SAVE.into())),
+    }
 }
 
 fn new_game_id(table: &str) -> String {

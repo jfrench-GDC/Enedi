@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import signal
 import subprocess
 import sys
 import time
@@ -158,42 +157,21 @@ def test_the_live_server_starts_the_native_host_for_a_catalogue_table(tmp_path):
         _stop(proc)
 
 
-def test_a_catalogue_table_goes_on_after_its_worker_stops(tmp_path):
+def test_a_save_on_the_python_rules_is_refused_and_left_alone(tmp_path):
     if not _host_ready():
         raise AssertionError("build enedi_host before this test")
-    # Only a save that was started on the Python rules still needs the worker.
-    save_on_the_python_rules(tmp_path / "t.sqlite", ROOT / "scenarios" / "nightmare_dicebound.yaml", "t")
-    env = os.environ.copy()
-    env.update(ENEDI_HOST_TOKEN="hosttok", ENEDI_GUEST_TOKEN="guesttok",
-               DM_PYTHON=sys.executable, DM_ENGINE_DIR=str(ROOT))
-    env.pop("DM_PROVIDER", None)
-    proc = subprocess.Popen(
-        [str(HOST), "--db", str(tmp_path / "t.sqlite"), "--campaign", "t",
-         "--scenario", str(ROOT / "scenarios" / "nightmare_dicebound.yaml")],
-        env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
-        start_new_session=True,
-    )
-
-    def world() -> dict:
-        request = urllib.request.Request(base + "/api/gm/world", headers={"Cookie": "dm_token=hosttok"})
-        with urllib.request.urlopen(request, timeout=30) as response:
-            return json.loads(response.read())
-
-    def workers() -> list[int]:
-        rows = subprocess.check_output(["ps", "-A", "-o", "pid=,ppid="], text=True).splitlines()
-        return [int(pid) for pid, parent in map(str.split, rows) if int(parent) == proc.pid]
-
-    try:
-        base = "http://" + proc.stdout.readline().split()[1]
-        before = world()
-        first = workers()
-        assert len(first) == 1
-        os.kill(first[0], signal.SIGKILL)
-        after = world()
-        assert after["scenario"] == before["scenario"]
-        assert len(workers()) == 1 and workers() != first
-    finally:
-        _stop(proc)
+    scenario = ROOT / "scenarios" / "nightmare_dicebound.yaml"
+    save_on_the_python_rules(tmp_path / "t.sqlite", scenario, "t")
+    before = {path.name: path.read_bytes() for path in tmp_path.iterdir()}
+    env = {**os.environ, "ENEDI_HOST_TOKEN": "hosttok", "ENEDI_GUEST_TOKEN": "guesttok",
+           "DM_ENGINE_DIR": str(ROOT)}
+    refused = subprocess.run(
+        [str(HOST), "--db", str(tmp_path / "t.sqlite"), "--campaign", "t", "--scenario", str(scenario)],
+        env=env, capture_output=True, text=True, timeout=60)
+    assert refused.returncode != 0
+    assert "can no longer be played" in refused.stderr
+    assert refused.stdout == ""
+    assert {path.name: path.read_bytes() for path in tmp_path.iterdir()} == before
 
 
 def test_the_cli_starts_the_native_host_instead_of_the_python_loop(tmp_path):

@@ -1,5 +1,4 @@
-//! Native table host process. Studio starts this for procedure and catalogue
-//! tables. A catalogue table also starts the Python builtins worker.
+//! Native table host process. Studio starts this for written and built-in games.
 //!
 //! `--validate`, `--import`, `--print-state` and `--demo` answer and exit.
 
@@ -21,7 +20,7 @@ fn main() {
     let mut resume = false;
     let mut links = false;
     let mut public_url = String::new();
-    let mut worker = Vec::new();
+    let mut options = Vec::new();
     let mut mode = String::new();
     let mut args = env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -35,11 +34,11 @@ fn main() {
             "--resume" => resume = true,
             "--print-links" => links = true,
             "--public-url" => public_url = args.next().unwrap_or(public_url),
-            // Only the catalogue worker reads these.
-            "--force" | "--non-deterministic" => worker.push(arg),
+            // Only a built-in game reads these.
+            "--force" | "--non-deterministic" => options.push(arg),
             "--play-source" => {
-                worker.push(arg);
-                worker.extend(args.next());
+                options.push(arg);
+                options.extend(args.next());
             }
             "--validate" | "--import" | "--print-state" | "--demo" => mode = arg,
             other => {
@@ -61,6 +60,15 @@ fn main() {
     if resume && !enedi_core::native_host::is_saved(&path, &campaign_id) {
         eprintln!("no saved table is called {campaign_id}");
         std::process::exit(1);
+    }
+    if !reset && !scenario.is_empty() {
+        let scenario = std::path::Path::new(&scenario);
+        if let Err(why) =
+            enedi_core::catalogue_play::live::refuse_old(scenario, &path, &campaign_id)
+        {
+            eprintln!("{why}");
+            std::process::exit(1);
+        }
     }
     if reset {
         if let Ok(mut store) = enedi_core::store::Store::open(&path) {
@@ -84,7 +92,7 @@ fn main() {
         && enedi_core::scenario_seed::scenario_is_catalog(std::path::Path::new(&scenario))
             .unwrap_or(true)
     {
-        host.start_catalog(&scenario, reset, dice.as_deref(), &worker)
+        host.start_catalog(&scenario, reset, dice.as_deref(), &options)
             .unwrap_or_else(|err| {
                 eprintln!("{err}");
                 std::process::exit(1);

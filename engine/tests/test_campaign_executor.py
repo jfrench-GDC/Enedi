@@ -23,6 +23,8 @@ from dmcore.procedures import ProcedureError, construct, document
 from dmcore.runtime import LIMITS, Archive, Host, _ensure_executor
 from dmcore.state import Campaign, Entity, StateStore
 
+from ._util import refused_unchanged
+
 
 def _document(*, player=False):
     mark = construct(
@@ -450,8 +452,8 @@ class SeatedCampaignTests(_Files, unittest.TestCase):
             self.assertEqual(procedure_play._campaign_executor(fresh), core_bridge.PYTHON)
             self.assertEqual(fresh.campaign.procedure_state["executor"], core_bridge.PYTHON)
 
-    def test_a_new_campaign_requires_rust_and_legacy_pins_stay(self):
-        """R6. A new campaign requires Rust. A Python pin and played progress with no executor stay on Python. An unknown pin is refused."""
+    def test_a_campaign_requires_rust_and_other_pins_are_refused(self):
+        """R6. A campaign requires Rust. A Python pin and played progress with no executor are refused in plain words and their files stay as they were. An unknown pin is refused."""
         self.assertEqual(core_bridge.for_new_campaign(), core_bridge.RUST)
         with hide_rust_core():
             with self.assertRaises(ProcedureError) as missing:
@@ -464,13 +466,11 @@ class SeatedCampaignTests(_Files, unittest.TestCase):
         procedure_play.perform(fresh, "pc", "mark")
         self.assertEqual(fresh.campaign.procedure_state["executor"], core_bridge.RUST)
 
-        pinned, _pinned_store = self._engine(
+        _pinned, pinned_store = self._engine(
             {"executor": core_bridge.PYTHON, "done_procs": ["mark"]}, name="r6-python",
         )
-        with patch.object(core_bridge, "for_new_campaign", return_value=core_bridge.RUST):
-            self.assertEqual(procedure_play._campaign_executor(pinned), core_bridge.PYTHON)
-            procedure_play.perform(pinned, "pc", "mark")
-        self.assertEqual(pinned.campaign.procedure_state["executor"], core_bridge.PYTHON)
+        pinned_store.close()
+        self.assertIn("older version of Enedi", refused_unchanged(pinned_store.path, "r6-python"))
 
         played, played_store = self._engine(name="r6-played")
         procedure_play.perform(played, "pc", "mark")
@@ -479,12 +479,10 @@ class SeatedCampaignTests(_Files, unittest.TestCase):
         state.pop("executor")
         played.campaign.procedure_state = state
         played_store.save(played.campaign)
-        restored, _opened = self._reload(played_store, "r6-played")
+        restored, opened = self._reload(played_store, "r6-played")
         self.assertNotIn("executor", restored.campaign.procedure_state)
-        with patch.object(core_bridge, "for_new_campaign", return_value=core_bridge.RUST):
-            self.assertEqual(procedure_play._campaign_executor(restored), core_bridge.PYTHON)
-            procedure_play.perform(restored, "pc", "mark")
-        self.assertEqual(restored.campaign.procedure_state["executor"], core_bridge.PYTHON)
+        opened.close()
+        self.assertIn("older version of Enedi", refused_unchanged(opened.path, "r6-played"))
 
         unknown, unknown_store = self._engine(
             {"executor": "rust-9", "done_procs": ["mark"]}, name="r6-unknown",
@@ -495,6 +493,8 @@ class SeatedCampaignTests(_Files, unittest.TestCase):
         saved = unknown_store.load_campaign("r6-unknown")
         self.assertEqual(saved.procedure_state["executor"], "rust-9")
         self.assertEqual(saved.procedure_state["done_procs"], ["mark"])
+        unknown_store.close()
+        self.assertIn("does not know", refused_unchanged(unknown_store.path, "r6-unknown"))
 
 
 if __name__ == "__main__":

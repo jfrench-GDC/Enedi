@@ -1,0 +1,188 @@
+//! A save that only the Python rules could go on with is refused, and its file is
+//! left as it was.
+
+use std::path::{Path, PathBuf};
+
+use enedi_core::catalogue_play::live::{
+    refuse_old, LiveTable, Opening, Stop, OLD_SAVE, UNKNOWN_SAVE,
+};
+use enedi_core::scenario_seed::campaign_from_scenario;
+use enedi_core::store::Store;
+use serde_json::{json, Value};
+
+const TABLE: &str = "ember-hollow";
+
+fn folder(name: &str) -> PathBuf {
+    let path = std::env::temp_dir().join(format!("enedi-old-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&path);
+    std::fs::create_dir_all(&path).unwrap();
+    path
+}
+
+fn shipped() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../engine/scenarios/ember_hollow.yaml")
+}
+
+fn written(folder: &Path) -> PathBuf {
+    let path = folder.join("dock.yaml");
+    let text = "id: dock\ntitle: Dock\nstarting_location: dock\nparty:\n- id: ada\nprocedures:\n- id: mark\n  player_action: true\n  steps:\n  - op: set\n    name: note\n    type: boolean\n    value: {lit: true}\n";
+    std::fs::write(&path, text).unwrap();
+    path
+}
+
+fn open(database: &str, fresh: bool) -> Result<(), String> {
+    let table = LiveTable::open(&Opening {
+        scenario: &shipped(),
+        database,
+        table: TABLE,
+        fresh,
+        seed: Some("5"),
+        options: &[],
+        ai: None,
+    });
+    table.map(drop).map_err(String::from)
+}
+
+/// Play nothing, then change the saved campaign as an older version left it.
+fn saved_with(database: &str, change: impl FnOnce(&mut Value)) {
+    open(database, false).unwrap();
+    let mut store = Store::open(&format!("{database}.catalog.sqlite")).unwrap();
+    let id = store.campaign_head(TABLE, TABLE).unwrap().unwrap();
+    let mut campaign = store.load_snapshot(&id).unwrap();
+    change(&mut campaign);
+    store.save_snapshot(&campaign).unwrap();
+    store.close().map_err(|err| err.1).unwrap();
+}
+
+/// Everything in the folder: a refusal may not even add a file.
+fn files(folder: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut found: Vec<_> = std::fs::read_dir(folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.is_file())
+        .map(|path| (path.clone(), std::fs::read(path).unwrap()))
+        .collect();
+    found.sort();
+    found
+}
+
+fn refused_and_kept(name: &str, change: impl FnOnce(&mut Value)) {
+    refused_and_kept_as(name, OLD_SAVE, |database| saved_with(database, change));
+}
+
+fn refused_and_kept_as(name: &str, why: &str, change: impl FnOnce(&str)) {
+    let folder = folder(name);
+    let database = folder.join("t.sqlite").to_string_lossy().into_owned();
+    open(&database, false).unwrap();
+    change(&database);
+    let before = files(&folder);
+    assert_eq!(refuse_old(&shipped(), &database, TABLE).unwrap_err(), why);
+    assert_eq!(open(&database, false).unwrap_err(), why);
+    assert!(before == files(&folder), "a refusal changed the save");
+    // A new game of the same scenario can still be started, beside the old one.
+    open(&database, true).unwrap();
+    open(&database, false).unwrap();
+}
+
+#[test]
+fn requirement_r6_a_save_pinned_to_python_is_refused_and_left_alone() {
+    refused_and_kept("pinned", |campaign| {
+        campaign["procedure_state"]["executor"] = json!("python");
+    });
+}
+
+#[test]
+fn a_save_from_before_its_rules_were_pinned_is_refused_and_left_alone() {
+    refused_and_kept_as("unpinned", OLD_SAVE, |database| {
+        let store = Store::open(&format!("{database}.catalog.sqlite")).unwrap();
+        store
+            .connection()
+            .execute("UPDATE campaigns SET runtime = NULL", [])
+            .unwrap();
+        store.close().map_err(|err| err.1).unwrap();
+    });
+}
+
+#[test]
+fn a_save_with_a_decision_the_python_table_left_open_is_refused_and_left_alone() {
+    refused_and_kept("open", |campaign| {
+        campaign["procedure_state"]["pending"] = json!({"kind": "choice", "decision": "d1"});
+    });
+}
+
+#[test]
+fn a_file_older_than_the_pins_is_refused_without_being_brought_up_to_date() {
+    let folder = folder("schema");
+    let database = folder.join("t.sqlite").to_string_lossy().into_owned();
+    saved_with(&database, |_| {});
+    let store = Store::open(&format!("{database}.catalog.sqlite")).unwrap();
+    store
+        .connection()
+        .execute_batch("ALTER TABLE campaigns DROP COLUMN runtime")
+        .unwrap();
+    store.close().map_err(|err| err.1).unwrap();
+    let before = files(&folder);
+    assert_eq!(open(&database, false).unwrap_err(), OLD_SAVE);
+    assert!(before == files(&folder), "a refusal changed the save");
+}
+
+#[test]
+fn an_unknown_pin_is_refused() {
+    refused_and_kept_as("unknown", UNKNOWN_SAVE, |database| {
+        saved_with(database, |campaign| {
+            campaign["procedure_state"]["executor"] = json!("future");
+        });
+    });
+}
+
+#[test]
+fn a_built_in_game_opens_for_the_first_time_beside_the_place_studio_keeps_for_it() {
+    let folder = folder("first");
+    let database = folder.join("t.sqlite").to_string_lossy().into_owned();
+    let place = campaign_from_scenario(&shipped(), TABLE).unwrap();
+    let mut store = Store::open(&database).unwrap();
+    store.save_snapshot(&place).unwrap();
+    store.close().map_err(|err| err.1).unwrap();
+    refuse_old(&shipped(), &database, TABLE).unwrap();
+    open(&database, false).unwrap();
+    // And it goes on from there.
+    open(&database, false).unwrap();
+}
+
+#[test]
+fn a_written_game_that_the_python_procedures_played_is_refused_and_left_alone() {
+    let folder = folder("written");
+    let database = folder.join("t.sqlite").to_string_lossy().into_owned();
+    let scenario = written(&folder);
+    let save = |state: Value| {
+        let mut campaign = campaign_from_scenario(&scenario, "dock").unwrap();
+        campaign["procedure_state"] = state;
+        let mut store = Store::open(&database).unwrap();
+        store.save_snapshot(&campaign).unwrap();
+        store.close().map_err(|err| err.1).unwrap();
+    };
+    for (state, why) in [
+        (json!({"executor": "python"}), OLD_SAVE),
+        (json!({"values": {"note": true}}), OLD_SAVE),
+        (json!({"pending": {"kind": "choice"}}), OLD_SAVE),
+        (json!({"executor": "rust-9"}), UNKNOWN_SAVE),
+    ] {
+        save(state.clone());
+        let before = files(&folder);
+        let refused = refuse_old(&scenario, &database, "dock").unwrap_err();
+        assert_eq!(refused, why, "{state}");
+        assert!(before == files(&folder), "a refusal changed the save");
+    }
+    for state in [
+        json!({}),
+        json!({"executor": "rust", "values": {"note": true}}),
+    ] {
+        save(state.clone());
+        refuse_old(&scenario, &database, "dock").unwrap_or_else(|err| panic!("{state}: {err}"));
+    }
+}
+
+#[test]
+fn an_old_save_is_a_reason_of_its_own() {
+    assert_eq!(String::from(Stop::Old), OLD_SAVE);
+}

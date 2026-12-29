@@ -5404,8 +5404,7 @@ _ENGINE_PLAY = {
     "/api/upgrade": lambda body: (Engine.spend_face_point, body.get("die"),
                                   int(body.get("face")), _said(body, "attribute")),
 }
-# Both servers answer these through table_request: the HTTP one below, and the
-# native host by way of its worker.
+# The HTTP server below answers these through table_request.
 TABLE_ROUTES = frozenset({
     *_NAMED_PLAY, *_PLAIN_PLAY, *_BARREL_PLAY, *_ENGINE_PLAY,
     "/api/round", "/api/use", "/api/force-exit", "/api/act", "/api/turn",
@@ -5555,57 +5554,6 @@ def worker_provider(manual: bool) -> Provider:
     return build_provider(name)
 
 
-def catalog_worker_main(args) -> int:
-    """JSON lines on stdin. Python builtins apply catalogue play. No HTTP."""
-    if args.db != ":memory:":
-        os.makedirs(os.path.dirname(os.path.abspath(args.db)) or ".", exist_ok=True)
-    try:
-        # The host leaves out --manual when a model runs the table. The model's
-        # settings are in the environment. With none running, a person does.
-        provider = worker_provider(args.manual)
-        app = build_app(
-            args.scenario, db=args.db, campaign_id=args.campaign,
-            provider=provider, seed=args.seed, reset=args.reset,
-            token="catalog-worker", manual=isinstance(provider, ScriptedProvider),
-            validate=True, force=args.force, play_source=args.play_source,
-            deterministic=not args.non_deterministic,
-        )
-    except (OSError, ValueError) as exc:
-        print(exc, file=sys.stderr)
-        return 1
-    try:
-        print("enedi-catalog-worker ready", flush=True)
-    except BrokenPipeError:
-        app.store.close()
-        return 0
-    try:
-        for line in sys.stdin:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                request = json.loads(line)
-            except json.JSONDecodeError:
-                try:
-                    print(json.dumps({"status": 400, "body": {"error": "bad worker request"}}), flush=True)
-                except BrokenPipeError:
-                    return 0
-                continue
-            if request.get("op") == "shutdown":
-                break
-            with app.lock:
-                status, body = catalog_dispatch(app, request)
-            try:
-                print(json.dumps({"status": status, "body": body}, ensure_ascii=False, default=str), flush=True)
-            except BrokenPipeError:
-                return 0
-    except BrokenPipeError:
-        return 0
-    finally:
-        app.store.close()
-    return 0
-
-
 def native_host_bin() -> str | None:
     """The native table host, when this checkout or install has built it."""
     named = os.environ.get("ENEDI_HOST") or ""
@@ -5625,7 +5573,7 @@ def native_host_bin() -> str | None:
 
 def table_ai_env(provider: str, *, model: str | None = None,
                  decider: str | None = None, manual: bool = False) -> dict[str, str]:
-    """The chosen GM, in the settings the native host and its worker read."""
+    """The chosen GM, in the settings the native host reads."""
     if manual:
         return {"DM_TABLE_MANUAL": "1"}
     env = {"DM_PROVIDER": provider, "DM_TABLE_MANUAL": ""}
@@ -5647,7 +5595,6 @@ def native_host_command(*flags: str, scenario: str, seed: int | None = None,
     engine = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
     env = os.environ.copy()
     env.update(ai or {})
-    env.setdefault("DM_PYTHON", sys.executable)
     env.setdefault("DM_ENGINE_DIR", engine)
     env.setdefault("DM_CONTENT", engine)
     if seed is not None:
@@ -5666,7 +5613,7 @@ def start_native_live(
     token: str | None,
     ai: dict[str, str] | None = None,
 ) -> int | None:
-    """Serve the live table from enedi_host. Python stays the catalogue worker."""
+    """Serve the live table from enedi_host."""
     import signal
     import subprocess
 
@@ -5734,22 +5681,7 @@ def main(argv: list[str] | None = None) -> int:
                    help="public base URL for WWW join/QR links "
                         "(e.g. https://table.example.com)")
     p.add_argument("--force", action="store_true", help="run despite scenario warnings")
-    p.add_argument(
-        "--catalog-worker",
-        action="store_true",
-        help="apply catalogue builtins for the native host; do not serve HTTP",
-    )
-    p.add_argument(
-        "--catalog-check",
-        action="store_true",
-        help="print what the catalogue builtins find wrong with the scenario",
-    )
     args = p.parse_args(argv)
-    if args.catalog_check:
-        print(json.dumps(load_scenario(args.scenario).builtin_issues()))
-        return 0
-    if args.catalog_worker:
-        return catalog_worker_main(args)
     flags = ["--play-source", args.play_source]
     flags += [name for name, on in (("--reset", args.reset), ("--force", args.force),
                                     ("--non-deterministic", args.non_deterministic)) if on]
