@@ -54,14 +54,14 @@ def test_stats_plays_the_same_games_without_python(name, tmp_path, monkeypatch):
     scenario = load_scenario(str(path))
     store = StateStore(str(theirs))
     expected = run_automated_playtests(
-        scenario, store, n_det=2, n_live=1, step_cap=40, use_llm=False,
+        scenario, store, n_det=2, n_live=0, step_cap=40, use_llm=False,
         manifest=feature_manifest(scenario.raw, scenario.ruleset))
     store.close()
     monkeypatch.setenv("DM_PYTHON", "/no/python/here")
     monkeypatch.setenv("DM_CONTENT", str(SCENARIOS.parent))
-    played = _ask(ours, "--cmd", "batch", "--scenario", str(path), "--n-det", "2", "--n-live", "1", "--step-cap", "40")
-    assert played["count"] == 3 and played["runs"][0]["steps"] > 1
-    for mine, other in list(zip(played["runs"], expected["runs"]))[:2]:
+    played = _ask(ours, "--cmd", "batch", "--scenario", str(path), "--n-det", "2", "--n-live", "0", "--step-cap", "40")
+    assert played["count"] == 2 and played["runs"][0]["steps"] > 1
+    for mine, other in zip(played["runs"], expected["runs"]):
         unlike = _differences({**mine, "campaign_id": ""}, {**other, "campaign_id": ""})
         unlike += _differences(_kept(ours, mine), _kept(theirs, other))
         assert not unlike, unlike[:8]
@@ -70,5 +70,9 @@ def test_stats_plays_the_same_games_without_python(name, tmp_path, monkeypatch):
         store = StateStore(str(theirs))
         assert replay_playthrough(store, other["campaign_id"])["ok"]
         store.close()
-    last = _ask(ours, "--cmd", "replay", "--scenario-id", scenario.id, "--campaign", played["runs"][2]["campaign_id"])
+    # A game whose dice are thrown anew each time is a different one here.
+    thrown = tmp_path / "thrown.sqlite"
+    (free,) = _ask(thrown, "--cmd", "batch", "--scenario", str(path), "--n-det", "0", "--n-live", "1",
+                   "--step-cap", "40")["runs"]
+    last = _ask(thrown, "--cmd", "replay", "--scenario-id", scenario.id, "--campaign", free["campaign_id"])
     assert last["reason"] == "non_deterministic"
