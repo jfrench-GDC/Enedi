@@ -16,7 +16,7 @@ use crate::knowledge::learned;
 
 /// What a GM may allow an AI GM to do. Revealing a fact is not on this list.
 pub const AI_PERMISSIONS: &[&str] = &["move", "objective"];
-const OBJECTIVE_STATUSES: &[&str] = &["open", "in_progress", "complete", "failed", "abandoned"];
+use crate::journeys::AIM_STATUSES as OBJECTIVE_STATUSES;
 
 /// Who is asking. The host decides this from the connection, never the body.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -338,6 +338,15 @@ pub fn learn(campaign: &mut Value, seat: &str, fact: &str) {
         row["known_by"] = json!(known);
     }
     unlock(campaign, seat, "learn", fact);
+}
+
+/// A rule set one of the adventure's aims, which can bring the story to its end.
+pub fn set_aim(campaign: &mut Value, name: &str, status: &str) {
+    let ours = rows(document(campaign), "objectives").any(|row| text(row, "name") == name);
+    if ours && OBJECTIVE_STATUSES.contains(&status) {
+        campaign["progress"]["objectives"][name] = json!(status);
+        settle_ending(campaign);
+    }
 }
 
 /// The fact ids this table holds, for a rule that teaches one.
@@ -743,12 +752,16 @@ pub(crate) fn foes_at(campaign: &Value, place: &str) -> Vec<(Value, bool)> {
                 "" => format!("enemy-{name}"),
                 id => id.to_string(),
             };
+            let template = match text(foe, "template") {
+                "" => text(foe, "template_id"),
+                named => named,
+            };
             let beaten = [text(fight, "id"), text(fight, "name"), &id, name]
                 .iter()
                 .any(|name| holds(defeated, name));
             let mut row = json!({"id": id, "name": if name.is_empty() { &id } else { name },
                 "kind": "enemy", "present": true, "location": place,
-                "hidden": flag(foe, "hidden"), "template": text(foe, "template")});
+                "hidden": flag(foe, "hidden"), "template": template});
             for (key, value) in crate::journeys::card(foe).as_object().into_iter().flatten() {
                 row[key] = value.clone();
             }
@@ -1080,6 +1093,7 @@ fn items_in_reach(campaign: &Value, seat: &str) -> Vec<Value> {
             at == here
                 && !here.is_empty()
                 && text(item, "held_by").is_empty()
+                && !used_up(campaign, text(item, "id"))
                 && holder(campaign, text(item, "id")).is_none()
                 && item_noticed(campaign, item, seat)
         })
@@ -1129,7 +1143,26 @@ fn item_text<'a>(campaign: &'a Value, id: &str) -> &'a str {
         .unwrap_or("")
 }
 
+/// The copies of an item that the adventure's rules handed out, once they have.
+/// They can be used up, lost or given away, so they say who holds it now.
+fn copies<'a>(campaign: &'a Value, item: &'a str) -> Option<impl Iterator<Item = &'a Value>> {
+    let kept = &campaign["session"]["journey"];
+    let ruled = rows(&campaign["scenario"]["play"], "items").any(|row| text(row, "id") == item);
+    let dealt = holds(&kept["opened"], &format!("item:{item}"))
+        || rows(document(campaign), "party").any(|sheet| {
+            holds(&kept["opened"], text(sheet, "id")) && crate::journeys::carries(sheet, item)
+        });
+    (ruled && dealt).then(|| rows(kept, "items").filter(move |row| text(row, "item") == item))
+}
+
+fn used_up(campaign: &Value, item: &str) -> bool {
+    copies(campaign, item).is_some_and(|mut left| left.next().is_none())
+}
+
 fn holder(campaign: &Value, item: &str) -> Option<String> {
+    if let Some(mut held) = copies(campaign, item) {
+        return held.next().map(|row| text(row, "owner").to_string());
+    }
     let taken = campaign
         .pointer("/progress/held")
         .and_then(|rows| rows.get(item))
@@ -1141,6 +1174,11 @@ fn holder(campaign: &Value, item: &str) -> Option<String> {
         .find(|row| text(row, "id") == item)
         .map(|row| text(row, "held_by"))
         .filter(|name| !name.is_empty())
+        .or_else(|| {
+            rows(document(campaign), "party")
+                .find(|sheet| crate::journeys::carries(sheet, item))
+                .map(|sheet| text(sheet, "id"))
+        })
         .map(str::to_string)
 }
 

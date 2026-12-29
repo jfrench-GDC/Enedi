@@ -39,7 +39,9 @@ pub fn campaign_from_parts(
         .unwrap_or(campaign_id);
     let seats = party_seats(source);
     // Before the stamp, which would make a player action of a helper that does not say.
-    let mut document = input_sources::lower(procedure_document(path, source, beside))?;
+    let document = procedure_document(path, source, beside);
+    let document = crate::journeys::bring(&document, source)?;
+    let mut document = input_sources::lower(document)?;
     stamp_player_actions(&mut document);
     let mut campaign = json!({
         "id": campaign_id,

@@ -35,6 +35,7 @@ const EDITABLE: &[&str] = &[
     "encounters",
     "journal",
     "reactions",
+    "play",
 ];
 
 pub const RULES_STAY: &str =

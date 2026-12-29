@@ -83,7 +83,7 @@ impl Studio {
                     self.sidebar.set_open(open);
                 }
             }
-            if self.surface == Surface::Board && self.section == Section::Stats {
+            if self.surface == Surface::Board && !self.shows_board_inspector() {
                 self.apply_stats_inspector_chrome(Section::Locations);
                 self.section = Section::Locations;
             }
@@ -733,20 +733,24 @@ impl Studio {
     }
 
     pub(super) fn apply_stats_inspector_chrome(&mut self, next: Section) {
+        // Stats and the adventure's own rules each fill the page.
+        let whole = |section| matches!(section, Section::Stats | Section::Rules);
         let was_stats = self.section == Section::Stats;
         let now_stats = next == Section::Stats;
-        if !was_stats && now_stats {
+        if was_stats && !now_stats {
+            self.stats_jobs.cancel_read();
+        }
+        if !whole(self.section) && whole(next) {
             self.stats_inspector_was_open = self.inspector.is_open();
             self.inspector.set_open(false);
-        } else if was_stats && !now_stats {
-            self.stats_jobs.cancel_read();
+        } else if whole(self.section) && !whole(next) {
             self.inspector.set_open(self.stats_inspector_was_open);
         }
     }
 
     /// Board RHSP is hidden for the entire Stats section (dashboard + detail).
     pub fn shows_board_inspector(&self) -> bool {
-        !(self.surface == Surface::Board && self.section == Section::Stats)
+        !(self.surface == Surface::Board && matches!(self.section, Section::Stats | Section::Rules))
     }
 
     pub fn select_stats_overview(&mut self) {

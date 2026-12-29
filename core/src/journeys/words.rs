@@ -188,6 +188,15 @@ pub(crate) fn effect(doc: &Value, effect: &Value) -> Option<String> {
             label(doc, "zones", &to)
         ),
         Effect::Table { table } => format!("rolls on {}", label(doc, "tables", &table)),
+        Effect::Aim { aim, status } => {
+            format!("sets the aim {aim} to {}", status.replace('_', " "))
+        }
+        Effect::Calm { foe } if foe.is_empty() => "makes the foe stand down".into(),
+        Effect::Calm { foe } => {
+            let name = label(doc, "fight/foes", &foe);
+            format!("makes {name} stand down")
+        }
+        Effect::End { outcome } => format!("ends the game: {outcome}"),
     })
 }
 

@@ -259,6 +259,11 @@ pub(crate) fn is_down(state: &State, actor: &str) -> bool {
     listed(state, "down", actor)
 }
 
+/// A foe that has fallen or stands down takes no turn and is no target.
+pub(crate) fn is_out(state: &State, actor: &str) -> bool {
+    is_down(state, actor) || listed(state, "calm", actor)
+}
+
 fn seen(state: &State, actor: &str) -> bool {
     let row = cast(state, actor);
     row.get("alive") != Some(&Value::Bool(false)) && row.get("hidden") != Some(&Value::Bool(true))
@@ -266,6 +271,9 @@ fn seen(state: &State, actor: &str) -> bool {
 
 /// The next foe beside this character that has moves and has not acted.
 pub(crate) fn ready_foe(book: &Journeys, state: &State, actor: &str) -> Option<String> {
+    if book.fight.as_ref()?.answers() {
+        return None;
+    }
     let place = place_of(book, state, actor);
     let mut ids: Vec<&String> = state
         .get("cast")
@@ -277,7 +285,7 @@ pub(crate) fn ready_foe(book: &Journeys, state: &State, actor: &str) -> Option<S
         .find(|id| {
             foe_of(book, state, id).is_some_and(|foe| !foe.moves.is_empty())
                 && seen(state, id)
-                && !is_down(state, id)
+                && !is_out(state, id)
                 && place_of(book, state, id) == place
                 && state
                     .get("acted")
@@ -781,5 +789,18 @@ pub(crate) fn open(book: &Journeys, doc: &Value, at: &mut Opening) {
             continue;
         }
         push_unique(at.state, "opened", &actor);
+    }
+    // Something picked up in the story is held here from then on.
+    let found = at.state.get("found").and_then(Value::as_object).cloned();
+    for (id, who) in found.into_iter().flatten() {
+        let mark = format!("item:{id}");
+        let Some(item) = book
+            .item(&id)
+            .filter(|_| !listed(at.state, "opened", &mark))
+        else {
+            continue;
+        };
+        add_copy(at.state, item, who.as_str().unwrap_or(""), false);
+        push_unique(at.state, "opened", &mark);
     }
 }

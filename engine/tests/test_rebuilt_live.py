@@ -50,14 +50,14 @@ class Desk:
 
 
 @contextmanager
-def table(folder, game):
+def table(folder, game, scenario_text=None):
     """The table program on a scenario beside the rebuilt rulebook."""
     for name in ("scenarios", "rulesets"):
         (folder / name).mkdir(exist_ok=True)
     book = json.loads((ROOT / "rulesets" / "rebuilt" / f"{game}.json").read_text(encoding="utf-8"))
     (folder / "rulesets" / f"{game}.json").write_text(json.dumps({"id": game, "name": game, **book}), "utf-8")
     scenario = folder / "scenarios" / "cellar.yaml"
-    scenario.write_text(SCENARIO.format(game=game), "utf-8")
+    scenario.write_text(scenario_text or SCENARIO.format(game=game), "utf-8")
     env = {**os.environ, "ENEDI_HOST_TOKEN": "hosttok", "ENEDI_GUEST_TOKEN": "guesttok",
            "DM_PYTHON": "/nowhere/python"}
     env.pop("DM_PROVIDER", None)

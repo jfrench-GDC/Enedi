@@ -187,6 +187,7 @@ fn board_changes(current: &Value, before: &Value, after: &Value) -> Result<Value
         "source_journal",
         "credit",
         "built_in",
+        "play",
     ];
     fields(
         &mut posted,
@@ -245,6 +246,12 @@ fn board_changes(current: &Value, before: &Value, after: &Value) -> Result<Value
                     .and_then(Value::as_bool)
                     .unwrap_or(false)
             ),
+        );
+    }
+    if before.get("play") != after.get("play") {
+        posted.insert(
+            "play".into(),
+            after.get("play").cloned().unwrap_or(json!({})),
         );
     }
     if before.get("places") != after.get("places") {

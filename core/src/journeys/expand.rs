@@ -1,7 +1,7 @@
 //! Each authored definition becomes one player procedure. The steps are the
 //! ones procedures already have, plus `journey` for state only a journey keeps.
 use super::state::{Guard, Scope};
-use super::{Check, Cost, Deed, Effect, Harm, Item, Journeys, Move, Need, Who};
+use super::{Answer, Check, Cost, Deed, Effect, Fight, Harm, Item, Journeys, Move, Need, Who};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
@@ -250,6 +250,9 @@ fn harm_steps(harm: &Harm, to: &str, names: &mut Names) -> Vec<Value> {
     let mut steps = Vec::new();
     let mut land = json!({"op": "journey", "do": "harm", "resource": harm.resource,
                           "amount": harm.amount, "to": to});
+    if !harm.twice.is_empty() {
+        land["twice"] = json!(harm.twice);
+    }
     if harm.own {
         let name = names.next();
         let by = if to == "target" { "self" } else { "foe" };
@@ -410,7 +413,13 @@ pub(super) fn aims_at_target(deed: &Deed) -> bool {
             }
         )
     };
+    let calms = |list: &[Effect]| {
+        list.iter()
+            .any(|effect| matches!(effect, Effect::Calm { foe } if foe.is_empty()))
+    };
     hits(&deed.gives)
+        || calms(&deed.gives)
+        || calms(&deed.success)
         || hits(&deed.success)
         || hits(&deed.failure)
         || deed.choose.iter().any(|pick| hits(&pick.gives))
@@ -498,6 +507,17 @@ fn foe_move(book: &Journeys, foe: &str, row: &Move, names: &mut Names) -> Value 
            "then": steps, "else": []})
 }
 
+/// Every move any foe could make. Only the one it has drawn plays.
+fn foe_moves(book: &Journeys, fight: &Fight, names: &mut Names) -> Vec<Value> {
+    let mut steps = Vec::new();
+    for foe in &fight.foes {
+        for one in &foe.moves {
+            steps.push(foe_move(book, &foe.id, one, names));
+        }
+    }
+    steps
+}
+
 fn fight(book: &Journeys, out: &mut Vec<Value>) {
     let Some(fight) = &book.fight else {
         return;
@@ -510,6 +530,25 @@ fn fight(book: &Journeys, out: &mut Vec<Value>) {
         }
         let hit = harm_steps(&attack.harm, "target", &mut names);
         steps.extend(body(book, &attack.deed, false, hit, &mut names));
+        // The foe's roll leaves its own result, so the attack's is put back.
+        let keep = |name: &str, from: &str| json!({"op": "set", "name": name, "type": "boolean", "value": {"ref": from}});
+        let judged = attack.deed.check.is_some();
+        let mut back = Vec::new();
+        if judged {
+            back.push(keep("landed", "success"));
+        }
+        back.push(json!({"op": "journey", "do": "foe", "answer": true}));
+        back.extend(foe_moves(book, fight, &mut names));
+        if judged {
+            back.push(keep("success", "landed"));
+        }
+        match attack.answered {
+            Answer::Never => {}
+            Answer::Hit if judged => steps.push(
+                json!({"op": "branch", "when": {"ref": "success"}, "then": back, "else": []}),
+            ),
+            _ => steps.extend(back),
+        }
         out.push(row(Made {
             kind: "attack",
             deed: &attack.deed,
@@ -521,15 +560,12 @@ fn fight(book: &Journeys, out: &mut Vec<Value>) {
             steps,
         }));
     }
-    if fight.foes.iter().any(|foe| !foe.moves.is_empty()) {
-        let mut names = Names::default();
+    for foe in &fight.foes {
+        out.extend(foe.moves.iter().filter_map(|one| foe_check(&foe.id, one)));
+    }
+    if !fight.answers() && fight.foes.iter().any(|foe| !foe.moves.is_empty()) {
         let mut steps = vec![json!({"op": "journey", "do": "foe"})];
-        for foe in &fight.foes {
-            for one in &foe.moves {
-                steps.push(foe_move(book, &foe.id, one, &mut names));
-                out.extend(foe_check(&foe.id, one));
-            }
-        }
+        steps.extend(foe_moves(book, fight, &mut Names::default()));
         let label = if fight.turn_label.trim().is_empty() {
             "Let a foe act".to_string()
         } else {

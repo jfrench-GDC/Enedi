@@ -4,6 +4,7 @@
 //! replay are the ones every procedure already uses. Nothing here reads a
 //! rule from a label, a name or a family.
 
+mod bring;
 pub(crate) mod chains;
 mod check;
 pub mod desk;
@@ -13,6 +14,8 @@ pub(crate) mod offer;
 pub(crate) mod state;
 mod words;
 
+pub(crate) use bring::carries;
+pub use bring::{bring, misshapen};
 pub use check::{diagnose, Problem};
 pub use expand::{expand, granted_procedures};
 pub use gather::gather;
@@ -120,7 +123,25 @@ pub enum Effect {
     Table {
         table: String,
     },
+    /// Set one of the adventure's aims, such as complete or failed.
+    Aim {
+        aim: String,
+        status: String,
+    },
+    /// The foe stops fighting without falling. Without a name it is the one
+    /// this is said or done to.
+    Calm {
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        foe: String,
+    },
+    /// The game is over, and this is how.
+    End {
+        outcome: String,
+    },
 }
+
+/// What an aim can be set to.
+pub const AIM_STATUSES: &[&str] = &["open", "in_progress", "complete", "failed", "abandoned"];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "is", rename_all = "snake_case", deny_unknown_fields)]
@@ -471,6 +492,10 @@ pub struct Harm {
     /// Adds the damage dice written on whoever strikes, such as `1d6+2`.
     #[serde(skip_serializing_if = "is_false")]
     pub own: bool,
+    /// Doubles the harm when the check ends with this result true, such as
+    /// `critical`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub twice: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -485,6 +510,26 @@ pub struct Attack {
     /// The attacker may pick one of the target's parts.
     #[serde(skip_serializing_if = "is_false")]
     pub aims: bool,
+    /// Whether the foe struck makes a move at once. Foes that answer take no
+    /// turn of their own.
+    #[serde(skip_serializing_if = "Answer::is_never")]
+    pub answered: Answer,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Answer {
+    #[default]
+    Never,
+    /// Only a blow that lands is answered.
+    Hit,
+    Always,
+}
+
+impl Answer {
+    fn is_never(&self) -> bool {
+        *self == Self::Never
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -568,6 +613,18 @@ pub struct Fight {
     /// Shown on the action that lets a foe take its turn.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub turn_label: String,
+    /// How the whole party loses. Empty lets play go on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub defeat: Option<Defeat>,
+}
+
+/// The game ends when this balance has run out for every character.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Defeat {
+    pub resource: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub says: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -724,6 +781,16 @@ pub struct Journeys {
     pub fight: Option<Fight>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cards: Option<Cards>,
+    /// The adventure's aims by name, filled by [`bring`] for its own rules.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub aims: Vec<String>,
+}
+
+impl Fight {
+    /// Whether foes strike back as they are struck, with no turn of their own.
+    pub(crate) fn answers(&self) -> bool {
+        self.attacks.iter().any(|row| !row.answered.is_never())
+    }
 }
 
 impl Journeys {

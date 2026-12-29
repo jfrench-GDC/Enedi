@@ -1384,6 +1384,12 @@ fn desk_state(
     } else {
         json!(visible_facts(&view))
     };
+    let own_name = party
+        .iter()
+        .find(|row| row["id"] == *session.seat)
+        .and_then(|row| row["name"].as_str())
+        .filter(|name| !name.is_empty())
+        .unwrap_or(&session.seat);
     let authored = authored_panel(campaign, &view, &session.seat, &session.role);
     let transcript = desk_transcript(&snapshot);
     let mut state = json!({
@@ -1397,7 +1403,7 @@ fn desk_state(
         "party": party,
         "pc": {
             "id": session.seat,
-            "name": session.seat,
+            "name": own_name,
         },
         "facts": facts,
         "location": {

@@ -171,7 +171,7 @@ pub(crate) fn may_aim(view: &Value, row: &Value, target: &str) -> bool {
     if aims == "seat" || (aims == "anyone" && seated) {
         return seated;
     }
-    if state::is_down(kept, target) {
+    if state::is_out(kept, target) {
         return false;
     }
     // Another player is an opponent when a commitment reads their pile, and so
@@ -289,6 +289,9 @@ pub(crate) fn summary(view: &Value) -> Option<Value> {
             (state::place_of(&book, kept, id) == here).then(|| {
                 let mut shown =
                     json!({"id": id, "name": row["name"], "down": state::is_down(kept, id)});
+                if state::listed(kept, "calm", id) {
+                    shown["calm"] = json!(true);
+                }
                 if read(&foe.health) {
                     shown["health"] = json!({"label": super::label(doc, "resources", &foe.health),
                                              "current": table.amount(&foe.health, id)});

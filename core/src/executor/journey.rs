@@ -68,7 +68,11 @@ fn shared_effect(runner: &Runner, effect: &Effect) -> bool {
         | Effect::Gain { who, .. }
         | Effect::Lose { who, .. }
         | Effect::Token { who, .. } => *who == Who::Party,
-        Effect::Learn { .. } | Effect::Climate { .. } => true,
+        Effect::Learn { .. }
+        | Effect::Climate { .. }
+        | Effect::Aim { .. }
+        | Effect::Calm { .. }
+        | Effect::End { .. } => true,
         Effect::Draw { to, .. } => {
             !crate::piles::zone_meta(&runner.doc, to).is_some_and(crate::piles::personal)
         }
@@ -405,6 +409,9 @@ impl Runner {
                         .saturating_add(faces.unwrap_or(0))
                         .saturating_add(int_or_zero(&self.local("own-plus")));
                 }
+                if truthy(step["twice"].as_str().map(|name| self.local(name)).as_ref()) {
+                    amount = amount.saturating_mul(2);
+                }
                 let resource = text("resource");
                 let aimed = text("to") == "target";
                 let who = if aimed { self.facing() } else { actor.clone() };
@@ -439,7 +446,7 @@ impl Runner {
                 self.keep("own-sides", json!(sides), "number");
                 self.keep("own-plus", json!(plus), "number");
             }
-            "foe" => self.foe_acts(&book, &actor)?,
+            "foe" => self.foe_acts(&book, &actor, step["answer"] == true)?,
             "defend" => return self.defend(&book, step, &actor),
             "shield" => {
                 let picked = json_str(&self.local("guard"));
@@ -621,6 +628,13 @@ impl Runner {
                     let step = json!({"op": "draw", "from": from, "to": to, "count": count});
                     self.as_actor(actor, |runner| runner.op_draw(&step).map(|_| ()))?;
                 }
+                Effect::Aim { aim, status } => {
+                    let source = self.top().map["id"].clone();
+                    self.events.push(json!({"id": "aim", "for": "scenario",
+                        "payload": {"aim": aim, "status": status}, "source": source}));
+                }
+                Effect::Calm { foe } => self.calm(foe),
+                Effect::End { outcome } => self.finish(outcome),
                 // Lowered to a roll and a `row` step wherever a player acts.
                 Effect::Table { .. } => return Err("Nobody can roll on that table here".into()),
             }
@@ -693,6 +707,32 @@ impl Runner {
         Ok(())
     }
 
+    /// The foe named, or the one this is done to, stops fighting.
+    fn calm(&mut self, foe: &str) {
+        let who: Vec<String> = if foe.is_empty() {
+            vec![self.facing()]
+        } else {
+            let cast = self.journey.get("cast").and_then(Value::as_object);
+            cast.into_iter()
+                .flatten()
+                .filter(|(id, row)| *id == foe || row["template"] == foe)
+                .map(|(id, _)| id.clone())
+                .collect()
+        };
+        for one in who.iter().filter(|one| !one.is_empty()) {
+            state::push_unique(&mut self.journey, "calm", one);
+        }
+    }
+
+    /// The first ending stays.
+    fn finish(&mut self, outcome: &str) {
+        if self.ended.is_null() {
+            self.ended = json!(outcome);
+            self.events
+                .push(json!({"id": outcome, "for": "scenario", "payload": {}}));
+        }
+    }
+
     /// A foe whose health has run out stays down and is no longer a target.
     fn fall(
         &mut self,
@@ -701,15 +741,24 @@ impl Runner {
         resource: &str,
         actor: &str,
     ) -> Result<(), String> {
-        let Some(foe) = state::foe_of(book, &self.journey, who).cloned() else {
-            return Ok(());
-        };
         let floor = self
             .resources
             .get(resource)
             .and_then(|row| row.get("min"))
             .and_then(i64_of)
             .unwrap_or(0);
+        let Some(foe) = state::foe_of(book, &self.journey, who).cloned() else {
+            let lost = book.fight.as_ref().and_then(|fight| fight.defeat.as_ref());
+            let party = state::party(&self.journey);
+            if let Some(lost) = lost.filter(|lost| lost.resource == resource) {
+                let spent = |one: &String| Table::amount(self, resource, one) <= floor;
+                if party.iter().any(|one| one == who) && party.iter().all(spent) {
+                    self.finish("lost");
+                    self.tell(&lost.says);
+                }
+            }
+            return Ok(());
+        };
         if foe.health != resource
             || state::is_down(&self.journey, who)
             || Table::amount(self, resource, who) > floor
@@ -855,8 +904,20 @@ impl Runner {
         Ok("next")
     }
 
-    fn foe_acts(&mut self, book: &Rc<Journeys>, actor: &str) -> Result<(), String> {
-        let foe = state::ready_foe(book, &self.journey, actor).ok_or("No foe is ready to act")?;
+    /// The next foe moves, or the one just struck answers.
+    fn foe_acts(&mut self, book: &Rc<Journeys>, actor: &str, back: bool) -> Result<(), String> {
+        let foe = if back {
+            self.facing()
+        } else {
+            state::ready_foe(book, &self.journey, actor).ok_or("No foe is ready to act")?
+        };
+        let still = state::foe_of(book, &self.journey, &foe)
+            .is_some_and(|row| !row.moves.is_empty() && !state::is_out(&self.journey, &foe));
+        if back && !still {
+            self.keep("foe", json!(""), "text");
+            self.keep("move", json!(""), "text");
+            return Ok(());
+        }
         let template = state::foe_of(book, &self.journey, &foe)
             .cloned()
             .ok_or("No foe is ready to act")?;
@@ -1318,7 +1379,7 @@ impl Runner {
             let seated = party.contains(&actor);
             if !seated
                 && (state::foe_of(&book, &self.journey, &actor).is_none()
-                    || state::is_down(&self.journey, &actor))
+                    || state::is_out(&self.journey, &actor))
             {
                 continue;
             }

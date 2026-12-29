@@ -426,6 +426,7 @@ impl Studio {
                 .first()
                 .map(|sheet| Selection::Sheet(sheet.id.clone())),
             Section::Stats => Some(Selection::StatsOverview),
+            Section::Rules => None,
         });
         self.selection = choice.flatten().unwrap_or(Selection::None);
         if self.section == Section::Stats {

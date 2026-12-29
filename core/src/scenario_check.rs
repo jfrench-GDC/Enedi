@@ -20,6 +20,7 @@ pub fn issues(document: &Value) -> Vec<String> {
     }
     aims(document, &mut out);
     journal(document, &mut out);
+    out.extend(crate::journeys::misshapen(document));
     if rows(document, "objectives").next().is_none() {
         out.push("warning: no objectives defined".into());
     }

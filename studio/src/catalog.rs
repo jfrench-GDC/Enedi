@@ -767,6 +767,7 @@ fn parse_scenario(path: &std::path::Path, text: &str, journal: Option<&str>) -> 
         threats: threats_of(map.get(Value::String("encounters".into()))),
         sheets: sheets_of(map.get(Value::String("party".into()))),
         reactions: reactions_of(map.get(Value::String("reactions".into()))),
+        play: document["play"].clone(),
     })
 }
 

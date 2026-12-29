@@ -26,6 +26,7 @@ pub(super) fn vestry_lamp() -> Scenario {
     Scenario {
         source_yaml: String::new(),
         source_journal: None,
+        play: Default::default(),
         id: "vestry-lamp".into(),
         title: "Vestry Lamp".into(),
         ruleset: "ember-lite".into(),

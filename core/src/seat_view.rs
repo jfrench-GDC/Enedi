@@ -201,6 +201,11 @@ fn journey(campaign: &Value, session: &Value, people: &[Value]) -> Value {
         .filter_map(|row| Some((row["id"].as_str()?.to_string(), row.clone())))
         .collect::<Map<_, _>>()
         .into();
+    if let Some(found) = campaign["progress"]["held"].as_object() {
+        if !found.is_empty() {
+            journey["found"] = json!(found);
+        }
+    }
     journey
 }
 
@@ -292,7 +297,8 @@ pub fn view(campaign: &Value, seat: &str, kind: &str, pending: &Value) -> Result
     Ok(view)
 }
 
-fn known_facts(campaign: &Value, seat: &str) -> Vec<Value> {
+/// The scenario facts one seat knows.
+pub fn known_facts(campaign: &Value, seat: &str) -> Vec<Value> {
     rows(campaign, "facts")
         .filter(|row| rows(row, "known_by").any(|name| name == seat))
         .map(|row| row["id"].clone())

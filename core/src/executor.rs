@@ -4883,9 +4883,18 @@ impl Runner {
                 .unwrap_or(Value::Null));
         }
         if let Some(name) = refer.strip_prefix("aim.resource.") {
-            let aim = self.aim.clone();
-            if aim.is_empty() {
-                return Err(format!("missing reference {refer}"));
+            let acting = frame.map["actor"].as_str().unwrap_or("table");
+            let mut aim = self.aim.clone();
+            if aim.is_empty() || aim == acting {
+                // A foe's own roll faces whoever it was called to strike.
+                let callers = std::iter::successors(frame.parent, |at| self.stack.get(*at)?.parent);
+                let mut callers =
+                    callers.filter_map(|at| self.stack.get(at)?.map["actor"].as_str());
+                match callers.find(|name| *name != acting) {
+                    Some(struck) => aim = struck.to_string(),
+                    None if aim.is_empty() => return Err(format!("missing reference {refer}")),
+                    None => {}
+                }
             }
             let name = name.to_string();
             return Ok(json!(self.amount(&name, &aim)?));

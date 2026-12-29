@@ -1,0 +1,188 @@
+//! An adventure's own talk, items, foes and events. They are written beside its
+//! places and people, and join the rulebook's when a table opens, so one book
+//! can run many adventures and holds none of their names.
+use super::{Journeys, Place, Start, VERSION};
+use serde_json::{json, Value};
+
+/// The lists an adventure may add to. An entry with an id the book already has
+/// takes that entry's place.
+const LISTS: &[&str] = &[
+    "rewards", "topics", "climates", "statuses", "tokens", "alarms", "beats", "tables", "slots",
+    "items",
+];
+const FIGHT: &[&str] = &["attacks", "defences", "foes"];
+
+fn rows<'a>(value: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
+    value[key].as_array().into_iter().flatten()
+}
+
+fn text<'a>(value: &'a Value, key: &str) -> &'a str {
+    value[key].as_str().unwrap_or("")
+}
+
+fn join(into: &mut Value, more: &Value) {
+    if !into.is_array() {
+        *into = json!([]);
+    }
+    let Some(list) = into.as_array_mut() else {
+        return;
+    };
+    for row in more.as_array().into_iter().flatten() {
+        match list.iter_mut().find(|held| held["id"] == row["id"]) {
+            Some(held) => *held = row.clone(),
+            None => list.push(row.clone()),
+        }
+    }
+}
+
+const RULES: &[&str] = &["resources", "tracks", "conditions"];
+
+/// What is wrong with the form of an adventure's own rules. What they name in
+/// the rulebook is checked where both are at hand.
+pub fn misshapen(scenario: &Value) -> Vec<String> {
+    let play = &scenario["play"];
+    if play.is_null() {
+        return Vec::new();
+    }
+    let Some(rows) = play.as_object() else {
+        return vec!["the adventure's own rules must be named lists".into()];
+    };
+    let mut out: Vec<String> = rows
+        .keys()
+        .filter(|key| *key != "fight" && ![LISTS, RULES].concat().contains(&key.as_str()))
+        .map(|key| format!("the adventure's own rules have no list named \"{key}\""))
+        .collect();
+    for key in play["fight"]
+        .as_object()
+        .into_iter()
+        .flat_map(|fight| fight.keys())
+    {
+        if !FIGHT.contains(&key.as_str()) {
+            out.push(format!(
+                "the adventure's own fights have no list named \"{key}\""
+            ));
+        }
+    }
+    if let Err(problem) = bring(&json!({}), scenario) {
+        out.push(format!(
+            "the adventure's own rules cannot be read: {problem}"
+        ));
+    }
+    out
+}
+
+/// The book's rules with what `scenario` adds under `play`.
+pub fn bring(doc: &Value, scenario: &Value) -> Result<Value, String> {
+    let play = &scenario["play"];
+    if play.is_null() {
+        return Ok(doc.clone());
+    }
+    let mut out = doc.clone();
+    for list in RULES {
+        if play[*list].is_array() {
+            join(&mut out[*list], &play[*list]);
+        }
+    }
+    let facts: Vec<Value> = rows(scenario, "facts")
+        .map(|row| json!({"id": row["id"], "label": row["text"]}))
+        .collect();
+    join(&mut out["facts"], &json!(facts));
+
+    if out["journeys"].is_null() {
+        out["journeys"] = json!({"version": VERSION});
+    }
+    let section = &mut out["journeys"];
+    for list in LISTS {
+        if play[*list].is_array() {
+            join(&mut section[*list], &play[*list]);
+        }
+    }
+    for list in FIGHT {
+        if play["fight"][*list].is_array() {
+            join(&mut section["fight"][*list], &play["fight"][*list]);
+        }
+    }
+    let mut book: Journeys =
+        serde_json::from_value(section.take()).map_err(|err| format!("play: {err}"))?;
+    book.aims = rows(scenario, "objectives")
+        .map(|row| text(row, "name").to_string())
+        .collect();
+    if book.travel.is_none() {
+        // The adventure's own places can be asked for. Its exits move the party.
+        book.places = rows(scenario, "locations")
+            .map(|row| Place {
+                id: text(row, "id").into(),
+                name: text(row, "name").into(),
+                ..Place::default()
+            })
+            .collect();
+    }
+    let mine = |list: &str, id: &str| rows(play, list).any(|row| row["id"] == id);
+    for item in &mut book.items {
+        if !mine("items", &item.id) {
+            continue;
+        }
+        if let Some(row) = rows(scenario, "items").find(|row| row["id"] == item.id) {
+            if item.label.is_empty() {
+                item.label = text(row, "name").into();
+            }
+        }
+        if item.starts.is_empty() {
+            item.starts = rows(scenario, "party")
+                .filter(|sheet| carries(sheet, &item.id))
+                .map(|sheet| Start {
+                    who: text(sheet, "id").into(),
+                    count: 1,
+                    worn: false,
+                })
+                .collect();
+        }
+    }
+    // An enemy of this adventure is played like any other, apart from what is
+    // written here.
+    if let Some(fight) = &mut book.fight {
+        let usual = fight.foes.iter().find(|foe| foe.others).cloned();
+        for foe in &mut fight.foes {
+            if foe.others || !rows(&play["fight"], "foes").any(|row| row["id"] == foe.id) {
+                continue;
+            }
+            if let Some(usual) = &usual {
+                if foe.health.is_empty() {
+                    foe.health = usual.health.clone();
+                }
+                if foe.starts.is_empty() && foe.reads.is_empty() {
+                    foe.starts = usual.starts.clone();
+                    foe.reads = usual.reads.clone();
+                }
+                if foe.moves.is_empty() {
+                    foe.moves = usual.moves.clone();
+                }
+                if foe.parts.is_empty() {
+                    foe.parts = usual.parts.clone();
+                }
+            }
+            if foe.label.is_empty() {
+                foe.label = enemy_name(scenario, &foe.id);
+            }
+        }
+    }
+    out["journeys"] = serde_json::to_value(&book).map_err(|err| err.to_string())?;
+    Ok(out)
+}
+
+/// Whether a character's written inventory names this item.
+pub(crate) fn carries(sheet: &Value, item: &str) -> bool {
+    rows(sheet, "inventory").any(|row| row.as_str().unwrap_or(text(row, "id")) == item)
+}
+
+fn enemy_name(scenario: &Value, id: &str) -> String {
+    rows(scenario, "encounters")
+        .flat_map(|fight| rows(fight, "enemies"))
+        .find(|row| {
+            ["id", "template", "template_id"]
+                .iter()
+                .any(|key| row[*key] == id)
+        })
+        .map(|row| text(row, "name").to_string())
+        .unwrap_or_default()
+}

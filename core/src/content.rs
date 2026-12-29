@@ -727,6 +727,7 @@ const SCENARIO_FIELDS: &[&str] = &[
     "case_variants",
     "quorum",
     "verb_phase",
+    "play",
 ];
 const JOURNAL_FIELDS: &[&str] = &["id", "title", "text", "unlock", "expands"];
 const UNLOCK_FIELDS: &[&str] = &[

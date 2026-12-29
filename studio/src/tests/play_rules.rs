@@ -546,3 +546,99 @@ fn one_foe_entry_stands_for_every_enemy_of_a_scenario() {
     assert_eq!(a.problems(), 0, "{doc}");
     reopen(&mut a);
 }
+
+const MOOR: &str = r#"id: moor
+title: The Moor
+ruleset: BOOK
+starting_location: gate
+locations:
+  - {id: gate, name: The Gate, description: A gate., exits: []}
+npcs:
+  - {id: old-tam, name: Old Tam, personality: Tired., location: gate}
+items:
+  - {id: horn, name: A cow horn, location: gate, kind: tool}
+facts:
+  - {id: ford, kind: world, text: Where the ford is., known_by: []}
+objectives:
+  - {name: Cross the moor, description: Get over it.}
+encounters:
+  - id: dogs
+    name: Dogs
+    trigger: They bark.
+    location: gate
+    enemies: [{id: grey-dog, name: Grey dog, hp: 3}]
+party:
+  - {id: ada, name: Ada, hp: 6, inventory: [horn]}
+"#;
+
+/// Everything here is written on the adventure's board, not in its rulebook.
+#[test]
+fn an_adventure_gets_its_own_talk_item_and_foe_on_its_board() {
+    let mut a = Author::blank("Moorland", &["Ada", "Bo"]);
+    a.tab("tracks");
+    let grit = a.value("resource", "Grit", 10, 6, false);
+    a.tab("play");
+    a.topic("fight");
+    a.name("play-journeys-fight-foes", "Anyone in the way");
+    let foe = "play-journeys-fight-foes-0";
+    a.click(&format!("{foe}-others"));
+    a.click(&format!("{foe}-health-{grit}"));
+    a.click(&format!("{foe}-reads-{grit}-hp"));
+    a.click("play-journeys-fight-defeat");
+    a.click(&format!("play-journeys-fight-defeat-resource-{grit}"));
+    let rules = a.doc();
+    assert_eq!(rules["journeys"]["fight"]["defeat"]["resource"], *grit);
+
+    let folder = std::env::temp_dir().join(format!("moor-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("moor.yaml");
+    let book = a.0.state.book.clone().unwrap();
+    std::fs::write(&path, MOOR.replace("BOOK", &book)).unwrap();
+    let scene = crate::catalog::read_scenario(&path).expect("a readable adventure");
+    a.0.state.scenarios.push(scene);
+    a.0.state.dirty = false;
+    a.0.state.open_scenario_board("moor");
+    a.0.state.set_section(model::Section::Rules.index());
+    a.0.invalidate();
+    settle(&mut a.0);
+
+    a.name("play-journeys-topics", "Ask the way");
+    let ask = "play-journeys-topics-0";
+    a.click(&format!("{ask}-person-old-tam"));
+    a.click(&format!("{ask}-gives-add-learn"));
+    a.click(&format!("{ask}-gives-add-aim"));
+    a.click(&format!("{ask}-gives-1-status-failed"));
+    a.topic("kit");
+    a.click("play-journeys-items-bind-horn");
+    let horn = "play-journeys-items-0";
+    a.click(&format!("{horn}-used"));
+    a.click(&format!("{horn}-used-gives-add-end"));
+    a.click(&format!("{horn}-used-gives-0-outcome-lost"));
+    a.topic("fight");
+    a.click("play-journeys-fight-foes-bind-grey-dog");
+    let dog = "play-journeys-fight-foes-0";
+    a.click(&format!("{dog}-falls-add-calm"));
+    a.click(&format!("{dog}-falls-0-foe-grey-dog"));
+    assert_eq!(a.problems(), 0);
+    a.shot(1280, 1000, "/tmp/story-rules.png");
+
+    let state = &a.0.state;
+    let scene = state.open_scenario().unwrap();
+    let gives = json!([
+        {"do": "learn", "fact": "ford"},
+        {"do": "aim", "aim": "Cross the moor", "status": "failed"}
+    ]);
+    assert_eq!(scene.play["topics"][0]["gives"], gives, "{}", scene.play);
+    assert_eq!(scene.play["topics"][0]["person"], "old-tam");
+    let ends = json!([{"do": "end", "outcome": "lost"}]);
+    assert_eq!(scene.play["items"][0]["used"]["gives"], ends);
+    let calms = json!([{"do": "calm", "foe": "grey-dog"}]);
+    assert_eq!(scene.play["fight"]["foes"][0]["falls"], calms);
+    assert_eq!(a.doc(), rules, "the rulebook is as it was");
+
+    let saved = crate::catalog::apply_board_in(scene, false, false, &folder).unwrap();
+    assert_eq!(saved["ok"], true, "{saved}");
+    let again = crate::catalog::read_scenario(&path).unwrap();
+    assert_eq!(again.play, scene.play, "it saves and opens the same");
+    let _ = std::fs::remove_dir_all(&folder);
+}

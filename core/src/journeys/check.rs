@@ -2,7 +2,7 @@
 //! and what to do about it.
 use super::chains::{endless_alarm, endless_arrival};
 use super::expand::{aims_at_target, expand};
-use super::{Boost, Check, Deed, Dice, Effect, Harm, Journeys, Need, Who, VERSION};
+use super::{Boost, Check, Deed, Dice, Effect, Harm, Journeys, Need, Who, AIM_STATUSES, VERSION};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -55,6 +55,8 @@ impl Report<'_> {
             "tables" => ("roll table", "Name one under World"),
             "tokens" => ("token", "Name one under World"),
             "rewards" => ("reward", "Name one under Growth"),
+            "aims" => ("aim", "Add one to the adventure"),
+            "foes" => ("foe", "Name one under Fights"),
             _ => ("entry", "Add it first"),
         };
         if id.trim().is_empty() {
@@ -218,6 +220,27 @@ impl Report<'_> {
                     }
                 }
                 Effect::Table { table } => self.known(&path, "tables", table),
+                Effect::Aim { aim, status } => {
+                    self.known(&path, "aims", aim);
+                    if !AIM_STATUSES.contains(&status.as_str()) {
+                        self.say(
+                            &path,
+                            "This does not say what becomes of the aim.",
+                            "Choose complete, failed or another status.",
+                        );
+                    }
+                }
+                Effect::Calm { foe } if foe.is_empty() => {}
+                Effect::Calm { foe } => self.known(&path, "foes", foe),
+                Effect::End { outcome } => {
+                    if outcome.trim().is_empty() {
+                        self.say(
+                            &path,
+                            "This does not say how the game ends.",
+                            "Choose won or lost, or write another outcome.",
+                        );
+                    }
+                }
             }
         }
     }
@@ -356,7 +379,24 @@ impl Report<'_> {
         }
     }
 
-    fn harm(&mut self, path: &str, harm: &Harm) {
+    /// The results an authored action ends with.
+    fn results(&self, action: &str) -> Vec<&str> {
+        let rows = self.doc["procedures"].as_array().into_iter().flatten();
+        rows.filter(|row| row["id"] == action)
+            .flat_map(|row| row["outputs"].as_array().into_iter().flatten())
+            .filter_map(|row| row["name"].as_str())
+            .collect()
+    }
+
+    fn harm(&mut self, path: &str, harm: &Harm, check: Option<&Check>) {
+        let uses = check.and_then(|check| check.uses.as_deref()).unwrap_or("");
+        if !harm.twice.is_empty() && !self.results(uses).contains(&harm.twice.as_str()) {
+            self.say(
+                path,
+                "The check does not end with the result that doubles this.",
+                "Use a check that gives it, or let the harm stay as it is.",
+            );
+        }
         self.known(path, "resources", &harm.resource);
         self.personal(path, &harm.resource);
         if let Some(dice) = &harm.dice {
@@ -544,6 +584,9 @@ pub fn diagnose(doc: &Value) -> Vec<Problem> {
     known.insert("tables", own(&mut book.tables.iter().map(|row| &row.id)));
     known.insert("tokens", own(&mut book.tokens.iter().map(|row| &row.id)));
     known.insert("rewards", own(&mut book.rewards.iter().map(|row| &row.id)));
+    known.insert("aims", own(&mut book.aims.iter()));
+    let foes = book.fight.iter().flat_map(|fight| &fight.foes);
+    known.insert("foes", own(&mut foes.map(|row| &row.id)));
     let mut report = Report {
         known,
         doc,
@@ -846,7 +889,7 @@ pub fn diagnose(doc: &Value) -> Vec<Problem> {
                     );
                 }
             }
-            report.harm(&format!("{at}.harm"), &row.harm);
+            report.harm(&format!("{at}.harm"), &row.harm, row.deed.check.as_ref());
             report.deed(&at, &row.deed, true, false);
         }
         for (index, row) in fight.defences.iter().enumerate() {
@@ -922,7 +965,7 @@ pub fn diagnose(doc: &Value) -> Vec<Problem> {
                     }
                 }
                 if let Some(harm) = &one.harm {
-                    report.harm(&at, harm);
+                    report.harm(&at, harm, one.check.as_ref());
                 }
                 report.effects(&at, &one.gives, Site::Chosen { target: true });
                 if one.answers.iter().any(|id| !defences.contains(id)) {
@@ -934,6 +977,10 @@ pub fn diagnose(doc: &Value) -> Vec<Problem> {
                 }
             }
             report.effects(&format!("{at}.falls"), &foe.falls, Site::Automatic);
+        }
+        if let Some(lost) = &fight.defeat {
+            report.known("fight.defeat", "resources", &lost.resource);
+            report.personal("fight.defeat", &lost.resource);
         }
     }
     cards(&book, doc, &mut report);

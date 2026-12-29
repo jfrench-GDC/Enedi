@@ -2012,6 +2012,7 @@ mod tests {
             file: String::new(),
             source_yaml: String::new(),
             source_journal: None,
+            play: Default::default(),
             description: String::new(),
             setup: String::new(),
             voice: String::new(),

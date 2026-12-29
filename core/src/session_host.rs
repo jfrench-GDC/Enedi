@@ -760,7 +760,7 @@ fn apply_attached(
     }
     // The rules start from the sheets and the scene, which the table knows and
     // a player's own request is never trusted for.
-    let session = match seat_view::session(campaign, session) {
+    let mut session = match seat_view::session(campaign, session) {
         Ok(session) => session,
         Err(err) => return refusal(state, "REFUSED", err, None),
     };
@@ -781,6 +781,11 @@ fn apply_attached(
             match seat_view::command_view(campaign, &actor, &target) {
                 Ok(view) => seen["view"] = view,
                 Err(err) => return refusal(state, "REFUSED", err, None),
+            }
+            // An action goes by what its own character knows, as its offer
+            // did. An answer goes on with what the action started from.
+            if seen["type"] == "play" {
+                session["facts"] = json!(seat_view::known_facts(campaign, &actor));
             }
         }
     }
@@ -841,6 +846,12 @@ fn apply_attached(
         {
             if let Some(learner) = &learner {
                 scenario_play::learn(&mut saved, learner, fact);
+            }
+        }
+        for event in applied["events"].as_array().into_iter().flatten() {
+            if event["id"] == "aim" && event["for"] == "scenario" {
+                let word = |key: &str| event["payload"][key].as_str().unwrap_or("");
+                scenario_play::set_aim(&mut saved, word("aim"), word("status"));
             }
         }
     }
@@ -2343,7 +2354,7 @@ fn bind_command(
             bound["inputs"]["actor"] = json!(seat);
         }
         if matches!(kind.as_str(), "answer" | "cancel") {
-            may_answer(state, campaign, &seat)?;
+            may_answer(state, campaign, seat)?;
             bound["actor"] = json!(seat);
         }
     }

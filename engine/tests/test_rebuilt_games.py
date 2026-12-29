@@ -8,6 +8,8 @@ from itertools import combinations_with_replacement, product
 from pathlib import Path
 
 from dmcore import engines
+from dmcore.engine import attack_hits
+from dmcore.rules import resolve_check
 from tests._util import FakeRoller
 from tests.test_m2_journeys import Seated, Table
 
@@ -105,6 +107,34 @@ class TinyD6(Rebuilt):
         table.engine.roller.queue = [5]
         table.play("ada", "hold-on")
         self.assertEqual(self.held(table)["hp"], 1)
+
+
+class EmberLite(Rebuilt):
+    """Each blow lands, misses, doubles and is answered as `attack_hits` says."""
+
+    def test_every_roll_ends_as_it_did_before(self):
+        party = [{"id": "ada", "name": "Ada", "hp": 900, "ac": 12, "to_hit": 2, "damage": "1d6+1",
+                  "abilities": {"WIS": 3}}]
+        table = self.table("ember-lite", rolls=[1], party=party,
+                           enemies=[_enemy(hp=900, ac=13, to_hit=4, damage="1d8")])
+        # The old Python table renames the sheet's abilities. The live one keeps them.
+        table.engine.campaign.entities["ada"].data["abilities"] = {"WIS": 3}
+        foe = lambda: table.panel("ada")["journey"]["foes"][0]["health"]["current"]
+        hp = lambda: table.engine.campaign.entities["ada"].data["hp"]
+        for natural in range(1, 21):
+            for back in (1, 7, 8, 20):
+                with self.subTest(natural=natural, back=back):
+                    lands = attack_hits(natural, 2, 13)
+                    held = foe(), hp()
+                    table.engine.roller.queue = [natural] + ([4] if lands else []) + [back, 3]
+                    result = table.play("ada", "attack-strike", target="thing")
+                    self.assertEqual(result["outputs"]["success"], lands)
+                    self.assertEqual(held[0] - foe(), 5 * (2 if natural == 20 else 1) * lands)
+                    answered = lands and attack_hits(back, 4, 12)
+                    self.assertEqual(held[1] - hp(), 3 * (2 if back == 20 else 1) * answered)
+            table.engine.roller.queue = [natural]
+            tested = table.play("ada", "test", "Wisdom")
+            self.assertEqual(tested["outputs"]["success"], resolve_check(natural, 3, 15).success)
 
 
 class ScenarioEnemies(Rebuilt):

@@ -2,7 +2,7 @@
 //! The driver below is the host's part and nothing more. It keeps the state a
 //! receipt returns and passes it back.
 use enedi_core::executor::{apply_command, resume};
-use enedi_core::journeys::{diagnose, expand, gather};
+use enedi_core::journeys::{bring, diagnose, expand, gather, misshapen};
 use enedi_core::offers::offers;
 use serde_json::{json, Map, Value};
 
@@ -1045,4 +1045,166 @@ fn the_acting_seat_is_told_that_its_roll_waits() {
     };
     assert_eq!(seen("ada"), "Waiting for the roll");
     assert_ne!(seen("bo"), "Waiting for the roll");
+}
+
+/// An adventure for the book that [`fighting`] writes.
+fn adventure() -> Value {
+    json!({
+        "party": [{"id": "ada", "inventory": ["bell"]}, {"id": "bo", "inventory": [{"id": "rope"}]}],
+        "objectives": [{"name": "Cross the bar"}],
+        "locations": [{"id": "here", "name": "Here"}],
+        "facts": [{"id": "ford", "text": "Where the ford is."}],
+        "items": [{"id": "bell", "name": "A hand bell"}],
+        "encounters": [{"name": "Eels", "enemies": [{"id": "old-eel", "name": "The old eel"}]}],
+        "play": {
+            "topics": [{"id": "sing", "person": "beast", "label": "Sing to it",
+                        "gives": [{"do": "calm"}, {"do": "learn", "fact": "ford"},
+                                  {"do": "aim", "aim": "Cross the bar", "status": "complete"}]}],
+            "items": [{"id": "bell", "used": {"label": "Ring it",
+                        "gives": [{"do": "end", "outcome": "won"}]}}],
+            "fight": {"foes": [{"id": "old-eel", "health": "grit", "starts": {"grit": 2}}]}
+        }
+    })
+}
+
+#[test]
+fn an_adventure_brings_its_own_talk_items_and_foes() {
+    let book = fighting();
+    assert_eq!(bring(&book, &json!({"party": []})).unwrap(), book);
+    let joined = bring(&book, &adventure()).unwrap();
+    let rules = &joined["journeys"];
+    assert_eq!(rules["aims"], json!(["Cross the bar"]));
+    assert_eq!(rules["places"][0]["id"], "here");
+    let ids = |rows: &Value| -> Vec<String> {
+        let rows = rows.as_array().unwrap().iter();
+        rows.map(|row| row["id"].as_str().unwrap().into()).collect()
+    };
+    assert_eq!(ids(&rules["items"]), ["hook", "bell"]);
+    assert_eq!(rules["items"][1]["label"], "A hand bell");
+    assert_eq!(rules["items"][1]["starts"][0]["who"], "ada");
+    assert_eq!(ids(&rules["fight"]["foes"]), ["eel", "old-eel"]);
+    assert_eq!(rules["fight"]["foes"][1]["label"], "The old eel");
+    assert_eq!(
+        book["journeys"].get("aims"),
+        None,
+        "the book keeps no names"
+    );
+
+    // The same id takes the place of the book's own entry.
+    let mut other = adventure();
+    other["play"]["items"][0]["id"] = json!("hook");
+    let rules = bring(&book, &other).unwrap()["journeys"].take();
+    assert_eq!(ids(&rules["items"]), ["hook"]);
+    assert!(rules["items"][0]["used"].is_object());
+
+    // Its form is checked as the adventure is saved.
+    assert_eq!(misshapen(&adventure()), Vec::<String>::new());
+    let mut other = adventure();
+    other["play"]["topix"] = json!([]);
+    other["play"]["fight"]["defeat"] = json!({});
+    other["play"]["items"][0]["worn"] = json!(true);
+    assert_eq!(misshapen(&other).len(), 3, "{:?}", misshapen(&other));
+
+    // A name the adventure does not have is said where it was written.
+    let mut other = adventure();
+    other["play"]["topics"][0]["gives"][2]["aim"] = json!("Cross the sea");
+    let found = json!(diagnose(&bring(&book, &other).unwrap())).to_string();
+    assert!(found.contains("The aim this uses is gone."), "{found}");
+    let mut other = adventure();
+    other["play"]["topics"][0]["gives"][2]["status"] = json!("sideways");
+    let found = json!(diagnose(&bring(&book, &other).unwrap())).to_string();
+    assert!(found.contains("what becomes of the aim"), "{found}");
+}
+
+#[test]
+fn a_foe_talked_down_an_aim_and_an_ending_are_kept() {
+    let mut desk = Desk::new(bring(&fighting(), &adventure()).unwrap()).with("beast", eel());
+    assert_eq!(desk.blocked("ada", "end-turn"), "A foe has not acted yet");
+    let body = desk.play("ada", "talk-sing", None, &[]).unwrap();
+    let aim = body["events"].as_array().unwrap().iter();
+    let aim = aim.clone().find(|row| row["id"] == "aim").unwrap();
+    assert_eq!(
+        aim["payload"],
+        json!({"aim": "Cross the bar", "status": "complete"})
+    );
+    assert_eq!(aim["for"], "scenario");
+    let foe = desk.panel("ada")["journey"]["foes"][0].clone();
+    assert_eq!((&foe["calm"], &foe["down"]), (&json!(true), &json!(false)));
+    assert_eq!(desk.blocked("ada", "attack-gaff"), "No available target");
+    desk.refuses("ada", "attack-gaff", Some("beast"));
+    desk.end_turn().expect("a calm foe holds nobody up");
+
+    assert!(desk.offer("bo", "use-bell").is_none(), "ada has the bell");
+    let body = desk.play("ada", "use-bell", None, &[]).unwrap();
+    assert_eq!(body["ended"], "won");
+}
+
+/// Foes that strike back, a blow that can land twice as hard, and a way to lose.
+fn answering(answered: &str) -> Value {
+    let roll = |calc: &str, face: i64| json!({"calc": calc, "of": [{"read": "die", "reading": "highest"}, {"lit": face}]});
+    let mut doc = fighting();
+    doc["procedures"].as_array_mut().unwrap().push(json!({
+        "id": "swing", "label": "Swing", "player_action": false,
+        "outputs": [{"name": "success", "type": "boolean"}, {"name": "critical", "type": "boolean"}],
+        "steps": [
+            {"op": "roll", "as": "die", "count": {"lit": 1}, "sides": 6, "mode": "sum"},
+            {"op": "set", "name": "success", "type": "boolean", "value": roll("gte", 3)},
+            {"op": "set", "name": "critical", "type": "boolean", "value": roll("eq", 6)}
+        ]
+    }));
+    let fight = &mut doc["journeys"]["fight"];
+    fight["attacks"][0] = json!({"id": "gaff", "label": "Gaff", "check": {"uses": "swing"},
+        "answered": answered, "harm": {"resource": "grit", "amount": 2, "twice": "critical"}});
+    fight["defences"] = json!([]);
+    fight["defeat"] = json!({"resource": "grit", "says": "The eels have you."});
+    doc
+}
+
+#[test]
+fn a_struck_foe_answers_and_the_last_to_fall_ends_the_game() {
+    let mut desk = Desk::new(answering("hit")).with("beast", eel());
+    let foe = |desk: &Desk| desk.panel("ada")["journey"]["foes"][0]["health"]["current"].clone();
+    assert!(desk.offer("ada", "foe-turn").is_none());
+    desk.end_turn().expect("a foe that answers takes no turn");
+
+    desk.rolls = vec![2];
+    let body = desk.play("ada", "attack-gaff", Some("beast"), &[]).unwrap();
+    assert_eq!(body["outputs"]["success"], false);
+    assert_eq!(
+        (foe(&desk), desk.value("ada", "grit")),
+        (json!(6), 6),
+        "a miss"
+    );
+    desk.rolls = vec![6];
+    let body = desk.play("ada", "attack-gaff", Some("beast"), &[]).unwrap();
+    assert_eq!(
+        body["outputs"]["success"], true,
+        "the attack keeps its result"
+    );
+    assert_eq!(
+        (foe(&desk), desk.value("ada", "grit")),
+        (json!(2), 3),
+        "twice as hard"
+    );
+    desk.rolls = vec![4];
+    desk.play("ada", "attack-gaff", Some("beast"), &[]).unwrap();
+    assert_eq!(foe(&desk), 0);
+    assert_eq!(desk.value("ada", "grit"), 3, "the fallen do not answer");
+
+    let mut desk = Desk::new(answering("always")).with("beast", eel());
+    desk.rolls = vec![1; 4];
+    for ended in [false, false, false, true] {
+        let who = if desk.value("ada", "grit") > 0 {
+            "ada"
+        } else {
+            "bo"
+        };
+        let body = desk.play(who, "attack-gaff", Some("beast"), &[]).unwrap();
+        assert_eq!(body["ended"] == "lost", ended, "{}", body["ended"]);
+    }
+
+    let mut doc = answering("hit");
+    doc["journeys"]["fight"]["attacks"][0]["harm"]["twice"] = json!("superb");
+    let found = json!(diagnose(&doc)).to_string();
+    assert!(found.contains("result that doubles this"), "{found}");
 }
