@@ -1886,13 +1886,25 @@ pub fn probe_sqlite_file(path: &str) -> Result<(String, i32), String> {
     if path.is_empty() || path == ":memory:" {
         return Err("Cannot probe an in-memory store".into());
     }
-    let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .map_err(|err| err.to_string())?;
-    conn.busy_timeout(Duration::from_millis(250))
-        .map_err(|err| err.to_string())?;
-    let integrity: String = conn
-        .query_row("PRAGMA integrity_check", [], |row| row.get(0))
-        .map_err(|err| format!("Backup integrity check failed: {err}"))?;
+    let check = |flags| -> rusqlite::Result<(Connection, String)> {
+        let conn = Connection::open_with_flags(path, flags)?;
+        conn.busy_timeout(Duration::from_millis(250))?;
+        let integrity = conn.query_row("PRAGMA integrity_check", [], |row| row.get(0))?;
+        Ok((conn, integrity))
+    };
+    // A finished copy is in WAL mode with no -wal file beside it. The SQLite that
+    // ships with macOS will not open such a file read-only. With no -wal file there
+    // is nothing to fold in, so opening it for writing leaves its contents alone.
+    let (conn, integrity) = match check(rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) {
+        Err(err)
+            if err.sqlite_error_code() == Some(rusqlite::ErrorCode::CannotOpen)
+                && !std::path::Path::new(&format!("{path}-wal")).exists() =>
+        {
+            check(rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
+        }
+        read => read,
+    }
+    .map_err(|err| format!("Backup integrity check failed: {err}"))?;
     if integrity != "ok" {
         return Err(format!("Backup integrity check failed: {integrity}"));
     }
