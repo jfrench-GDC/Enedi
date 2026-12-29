@@ -8809,6 +8809,155 @@ with tempfile.TemporaryDirectory() as directory:
         assert_eq!(scenario_disk(), before);
     }
 
+    /// Opens the desk on `state` with a new character in the builder.
+    fn building(rt: &mut Runtime<Studio>, state: &str) {
+        rt.set_wheel_glide(false);
+        rt.state.surface = model::Surface::Desk;
+        rt.state.desk_face = model::DeskFace::Player;
+        rt.state.table_state = Some(serde_json::from_str(state).unwrap());
+        chargen::sync(&mut rt.state);
+        chargen::start_from_pick(&mut rt.state);
+        rt.invalidate();
+        settle(rt);
+    }
+
+    /// Scrolls the page under `x` until a menu's button is clear of the foot of the
+    /// window, then presses it.
+    fn open_menu(rt: &mut Runtime<Studio>, menu: &str, x: f32) {
+        let trigger = format!("{menu}-trigger");
+        for _ in 0..30 {
+            let (_, y) = rt
+                .find(&trigger)
+                .unwrap_or_else(|| panic!("missing {trigger}"));
+            if y < 660.0 {
+                break;
+            }
+            rt.wheel(x, 420.0, -120.0);
+            rt.frame(1.0 / 60.0);
+        }
+        click(rt, &trigger);
+        settle(rt);
+    }
+
+    /// Presses a menu open and picks its nth option, both with the mouse.
+    fn pick_by_mouse(rt: &mut Runtime<Studio>, menu: &str, option: usize) {
+        open_menu(rt, menu, 500.0);
+        let option = format!("option{option}");
+        fully_inside(rt, &option, 1200.0, 760.0);
+        let (x, y) = rt.find(&option).unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        settle(rt);
+        assert!(rt.find(&option).is_none(), "{menu} stayed open");
+    }
+
+    #[test]
+    fn a_new_character_picks_a_weapon_and_armour_by_mouse() {
+        let mut rt = studio();
+        building(&mut rt, include_str!("../assets/demo/chargen-ember.json"));
+        click(&mut rt, "chargen-reset");
+        settle(&mut rt);
+        assert_eq!(rt.state.chargen.draft, serde_json::json!({}));
+        pick_by_mouse(&mut rt, "chargen-weapon", 1);
+        pick_by_mouse(&mut rt, "chargen-armour", 2);
+        assert_eq!(rt.state.chargen.draft["weapon"], "Short sword");
+        assert_eq!(rt.state.chargen.draft["armour"], "Mail");
+    }
+
+    #[test]
+    fn the_builder_keeps_its_fields_apart_beside_an_open_sidebar() {
+        let state = include_str!("../assets/demo/chargen-ember.json");
+        for (width, height) in [(1200.0, 760.0), (1440.0, 900.0)] {
+            for open in [false, true] {
+                let env = Env {
+                    system_dark: true,
+                    scale: 1.0,
+                };
+                let mut rt = Runtime::new(Studio::sample(), view, (width, height), env);
+                building(&mut rt, state);
+                rt.state.inspector.set_open(open);
+                rt.invalidate();
+                settle(&mut rt);
+                let rect = |key: &str| {
+                    rt.presented(key)
+                        .unwrap_or_else(|| panic!("missing {key}"))
+                        .0
+                };
+                let form = rect("chargen-form");
+                let right = form[0] + form[2];
+                for key in [
+                    "chargen-field-background",
+                    "chargen-field-look",
+                    "chargen-list-gear-0",
+                    "chargen-rate-abilities.DEX",
+                ] {
+                    let [x, _, w, _] = rect(key);
+                    assert!(w > 90.0 && x + w <= right, "{key} at {width}, {open}");
+                }
+                let (a, b) = (
+                    rect("chargen-rate-abilities.STR"),
+                    rect("chargen-rate-abilities.DEX"),
+                );
+                assert!(
+                    b[1] >= a[1] + a[3] || b[0] >= a[0] + a[2] + 40.0,
+                    "STR and DEX overlap at {width}, {open}: {a:?} {b:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_gm_moves_someone_by_mouse() {
+        let mut rt = studio();
+        demo::gm_foe(&mut rt.state);
+        rt.invalidate();
+        settle(&mut rt);
+        let id = rt.state.gm_world.as_ref().unwrap()["enemies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["alive"].as_bool().unwrap_or(true))
+            .and_then(|row| row["id"].as_str())
+            .unwrap()
+            .to_string();
+        let menu = format!("gm-place-{id}");
+        open_menu(&mut rt, &menu, 1050.0);
+        fully_inside(&rt, "option0", 1200.0, 760.0);
+    }
+
+    #[test]
+    fn return_sends_the_line_and_keeps_the_box_ready() {
+        let mut rt = studio();
+        rt.state.enter_surface(model::Surface::Desk);
+        rt.state.desk_face = model::DeskFace::Player;
+        rt.invalidate();
+        settle(&mut rt);
+        let (x, y) = rt.find("desk-dictate").unwrap();
+        rt.pointer_down(x - 90.0, y);
+        rt.pointer_up(x - 90.0, y);
+        rt.frame(1.0 / 60.0);
+        for line in ["look around", "open the door"] {
+            rt.paste(line);
+            rt.frame(1.0 / 60.0);
+            assert_eq!(rt.state.desk_line.text, line);
+            rt.key(KeyEvent {
+                key: rune::Key::Enter,
+                mods: rune::Mods::default(),
+            });
+            rt.frame(1.0 / 60.0);
+            assert_eq!(rt.state.desk_line.text, "");
+        }
+    }
+
+    #[test]
+    fn the_occupation_menu_picks_by_mouse() {
+        let mut rt = studio();
+        building(&mut rt, include_str!("../assets/demo/chargen-coc7.json"));
+        let before = rt.state.chargen.draft["occupation"].clone();
+        pick_by_mouse(&mut rt, "chargen-occupation", 0);
+        assert_ne!(rt.state.chargen.draft["occupation"], before);
+    }
+
     #[test]
     fn a_new_run_asks_who_you_are() {
         let mut rt = studio();
@@ -8857,6 +9006,79 @@ with tempfile.TemporaryDirectory() as directory:
         rt.state.table_state.as_mut().unwrap()["character_choice"] = serde_json::Value::Null;
         chargen::sync(&mut rt.state);
         assert!(rt.state.chargen.key.is_empty());
+    }
+
+    /// The builder with its sidebar shut and open. `cargo test shoot_character_builder -- --ignored`.
+    /// `DM_DEMO_STATES` names another folder of `chargen-*.json` table states to draw.
+    #[test]
+    #[ignore]
+    fn shoot_character_builder() {
+        use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer};
+        let demo = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/demo");
+        let dir = std::env::var("DM_DEMO_STATES").unwrap_or(demo.into());
+        let mut states = Vec::new();
+        for entry in std::fs::read_dir(dir).expect("states").flatten() {
+            let name = entry
+                .path()
+                .file_stem()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            if let Some(name) = name.strip_prefix("chargen-") {
+                states.push((
+                    name.to_string(),
+                    std::fs::read_to_string(entry.path()).unwrap(),
+                ));
+            }
+        }
+        let gpu = Gpu::headless();
+        std::fs::create_dir_all("/tmp/chargen").ok();
+        for (width, height) in [(1200u32, 760u32), (1440, 900)] {
+            let mut renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
+            let target = Offscreen::new(&gpu.device, width, height);
+            for (name, state) in &states {
+                for open in [false, true] {
+                    let env = Env {
+                        system_dark: true,
+                        scale: 1.0,
+                    };
+                    let size = (width as f32, height as f32);
+                    let mut rt = Runtime::new(Studio::sample(), view, size, env);
+                    building(&mut rt, state);
+                    rt.state.inspector.set_open(open);
+                    rt.invalidate();
+                    settle(&mut rt);
+                    let side = if open { "open" } else { "shut" };
+                    let mut shoot = |rt: &mut Runtime<Studio>, part: &str| {
+                        renderer.render_runtime_to_offscreen(&gpu.device, &gpu.queue, &target, rt);
+                        rune::render::write_png(
+                            std::path::Path::new(&format!(
+                                "/tmp/chargen/{name}-{width}-{side}-{part}.png"
+                            )),
+                            width,
+                            height,
+                            &target.read(&gpu.device),
+                        )
+                        .expect("png");
+                    };
+                    shoot(&mut rt, "top");
+                    for menu in ["chargen-weapon", "chargen-occupation"] {
+                        if rt.find(&format!("{menu}-trigger")).is_some() {
+                            open_menu(&mut rt, menu, 500.0);
+                            shoot(&mut rt, "menu");
+                            rt.state.audio_menu.clear();
+                            rt.invalidate();
+                        }
+                    }
+                    for part in ["middle", "end"] {
+                        let (x, y) = rt.find("chargen-form").expect("form");
+                        rt.wheel(x, y.clamp(300.0, 500.0), -480.0);
+                        settle(&mut rt);
+                        shoot(&mut rt, part);
+                    }
+                }
+            }
+        }
     }
 
     #[test]

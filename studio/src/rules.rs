@@ -2682,7 +2682,8 @@ fn ruling_field_group(
         .iter()
         .map(|section| (section_option(book, section), section.id.clone()))
         .collect();
-    control.child(
+    control.child(crate::pickers::keyed(
+        format!("ruling-group-{key}"),
         Select::new(&menu, &options)
             .appearance(SelectAppearance::Inline)
             .label("Group")
@@ -2705,9 +2706,8 @@ fn ruling_field_group(
                     s.move_ruling_field(&field_key, id);
                 }
             })
-            .build(k, layer)
-            .key(format!("ruling-group-{key}")),
-    )
+            .build(k, layer),
+    ))
 }
 
 fn section_option(book: &crate::model::Book, section: &crate::model::RulingSection) -> String {

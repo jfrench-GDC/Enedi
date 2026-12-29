@@ -1962,6 +1962,7 @@ fn composer(s: &Studio, k: &Kit) -> El {
                         .width(None)
                         .on_edit(|s: &mut Studio| &mut s.desk_line)
                         .on_change(|_s: &mut Studio, _| {})
+                        .on_submit(|s: &mut Studio, _| s.say_line())
                         .build(k),
                 )
                 .build(k)
