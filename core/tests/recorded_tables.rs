@@ -515,6 +515,21 @@ fn requirement_24_every_shipped_game_plays_a_whole_table_without_python() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// Git ends lines with `\r\n` on Windows. A shipped rulebook that was only saved that way
+/// is not an edited one.
+#[test]
+fn a_shipped_rulebook_with_windows_line_ends_plays_the_same() {
+    let name = "test_a_live_table_plays_without_python_and_saves_what_python_saves[vampire_smoke]";
+    let files = files("recorded_tables");
+    let mut games = files.iter().flat_map(|file| read(file));
+    let mut tape = games.find(|game| game.0.starts_with(name)).unwrap().1;
+    let shelf = Path::new(env!("CARGO_MANIFEST_DIR")).join("../engine/rulesets");
+    let book = std::fs::read_to_string(shelf.join("vampire-masquerade.json")).unwrap();
+    let book = book.replace("\r\n", "\n").replace('\n', "\r\n");
+    tape["files"]["rulesets/vampire-masquerade.json"] = json!(book);
+    assert!(play("windows-line-ends", &tape).unwrap() > 0);
+}
+
 /// The comparison leaves out new ids and times, and nothing else.
 #[test]
 fn a_different_save_is_noticed() {

@@ -165,10 +165,12 @@ pub fn rules(ruleset: &str) -> Result<Value, Stop> {
         .join("rulesets")
         .join(format!("{ruleset}.json"));
     let bytes = std::fs::read(path).ok();
-    let mark = bytes
-        .as_ref()
-        .map(|bytes| format!("{:x}", Sha256::digest(bytes)))
-        .unwrap_or_default();
+    // Git and some editors on Windows end each line with `\r\n`. The book is the same one.
+    let mark = bytes.as_ref().map(|bytes| {
+        let same: Vec<u8> = bytes.iter().copied().filter(|b| *b != b'\r').collect();
+        format!("{:x}", Sha256::digest(same))
+    });
+    let mark = mark.unwrap_or_default();
     let builtin = shipped
         .as_ref()
         .is_some_and(|rules| truthy(&rules["shipped"]));
@@ -196,6 +198,7 @@ pub fn rules(ruleset: &str) -> Result<Value, Stop> {
         ));
     }
     let families = usual()?;
+    let own = shipped.as_ref().filter(|_| !builtin).cloned();
     let mut base = match shipped.filter(|_| builtin) {
         Some(rules) => rules,
         None if protocol => own_book::protocol(&book, held("quorum")?, &families["families"])
@@ -208,6 +211,18 @@ pub fn rules(ruleset: &str) -> Result<Value, Stop> {
     };
     if !base.is_object() || base["profile"]["runtime_status"] == "book_only" {
         return Err(refused("Enedi has no engine for its family."));
+    }
+    // A shipped rulebook keeps its own cast and shelf when someone changes it.
+    if let Some(own) = own {
+        for key in ["premades", "kit", "genre"] {
+            base[key] = own[key].clone();
+        }
+        let start = if base["bare"].is_object() {
+            "bare"
+        } else {
+            "profile"
+        };
+        base[start]["kit"] = own["kit"].clone();
     }
     let named = json!({"id": ruleset, "name": book["name"], "family": base["profile"]["family"],
         "forked_from": book["forked_from"]});

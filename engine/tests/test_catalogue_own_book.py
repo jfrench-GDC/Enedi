@@ -70,6 +70,23 @@ def test_a_changed_shipped_rulebook_plays_without_python(game, tmp_path, monkeyp
     _plays(game, {**HOUSE, **CHANGED.get(game, {})}, tmp_path, monkeypatch)
 
 
+# Shipped as rulebook files, so an author changes the file itself. Each has its own cast and shelf.
+@pytest.mark.parametrize("change", ["word", "copy"])
+@pytest.mark.parametrize("game", ["contextbound", "relay-compact", "vampire-masquerade",
+                                  "world-of-darkness", "year-zero"])
+def test_a_shipped_rulebook_file_with_one_word_changed_plays_without_python(game, change, tmp_path, monkeypatch):
+    book = json.loads((systems.OVERLAY_DIR / f"{game}.json").read_text(encoding="utf-8"))
+    ruleset = game
+    if change == "copy":
+        ruleset = f"our-{game}"
+        cast = [{"id": row["id"], **row["draft"]} for row in premades(game)]
+        book |= {"name": "Ours", "forked_from": game, "characters": cast}
+        source = systems.PROFILES.get(game, {})
+        book |= {key: source[key] for key in ("check_program", "action_programs") if key in source}
+        book.pop("id")
+    _plays(ruleset, book | {"voice": "Short words."}, tmp_path, monkeypatch)
+
+
 RELAY = json.loads((systems.OVERLAY_DIR / "relay-compact.json").read_text(encoding="utf-8"))
 OPS = {"propose": "insert_warrant", "cite": "add_cites", "challenge": "open_challenge", "revise": "amend_warrant",
        "retrieve": "reveal_fact", "seal": "seal_frame", "pass": "wait"}

@@ -202,6 +202,19 @@ fn profile(id: &str, book: &Value, start: &Value, shelf: &Value, usual: &Value) 
     });
     if let Some(kit) = book.get("kit") {
         out["kit"] = shelves(kit, shelf);
+        if out["sheet"] == "storyteller" {
+            // These games have no light, armour or bonus to hit, whatever the file lists.
+            let usual = rows(&shelf["kinds"]);
+            let usual = usual
+                .iter()
+                .filter(|row| row["id"] == "items" || row["id"] == "enemies");
+            let usual: Vec<&Value> = usual.collect();
+            for kind in out["kit"]["kinds"].as_array_mut().into_iter().flatten() {
+                if let Some(same) = usual.iter().find(|row| row["id"] == kind["id"]) {
+                    kind["fields"] = same["fields"].clone();
+                }
+            }
+        }
     }
     if let Some(world) = book.get("world") {
         let mut whole = usual["world"].clone();
@@ -405,6 +418,18 @@ fn shelves(kit: &Value, shipped: &Value) -> Value {
             }
         }
         out[kind] = shelf;
+    }
+    // A check that an ability asks for has a number to beat, also where its author gave none.
+    for item in out["items"].as_object_mut().into_iter().flatten() {
+        let abilities = item.1.get_mut("abilities").and_then(Value::as_array_mut);
+        let checks = abilities.into_iter().flatten();
+        for check in checks.filter_map(|row| row.get_mut("check")?.as_object_mut()) {
+            for (key, usual) in [("dc", json!(10)), ("partial", json!(0)), ("tag", json!(""))] {
+                if check.get(key).is_none_or(Value::is_null) {
+                    check.insert(key.into(), usual);
+                }
+            }
+        }
     }
     out
 }
