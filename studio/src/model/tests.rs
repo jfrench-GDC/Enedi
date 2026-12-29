@@ -696,6 +696,12 @@ fn muted_table_consumes_cues_and_distinguishes_repeated_sounds() {
     studio.sync_sfx(&state);
     assert_ne!(studio.scene_sfx, first);
     assert!(studio.scene_shot_source.is_empty());
+    // A long game sends its latest lines only. A line that moved up is the same line.
+    let second = studio.scene_sfx.clone();
+    state["transcript"].as_array_mut().unwrap().remove(0);
+    state["transcript_before"] = serde_json::json!(1);
+    studio.sync_sfx(&state);
+    assert_eq!(studio.scene_sfx, second);
 }
 
 #[test]

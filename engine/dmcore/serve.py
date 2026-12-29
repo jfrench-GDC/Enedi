@@ -1315,7 +1315,9 @@ class App:
             for ab in card_abilities or []:
                 if not isinstance(ab, dict):
                     continue
-                cost = {str(k): int(v) for k, v in (ab.get("cost") or {}).items()}
+                # A kit may word its cost ("1 use"), which no pool pays.
+                paid = ab.get("cost") if isinstance(ab.get("cost"), dict) else {}
+                cost = {str(k): int(v) for k, v in paid.items()}
                 gaps = affordability_gaps(pool, cost)
                 rows.append({
                     "name": ab.get("name") or ab.get("id"),
@@ -1496,19 +1498,19 @@ class App:
                     ]
                     if isinstance(e.data.get("attack_choice"), dict):
                         row["attack_choice"] = e.data["attack_choice"]
-                authored = e.data.get("weak_points") or []
+                marks = e.data.get("weak_points") or []
                 seen = {
                     str(x) for x in (known_marks.get(e.id) or [])
                     if str(x).strip()
                 }
-                if isinstance(authored, list) and seen:
+                if isinstance(marks, list) and seen:
                     row["weak_points"] = [
                         {
                             "id": p.get("id"),
                             "name": p.get("name"),
                             "hint": p.get("hint"),
                         }
-                        for p in authored
+                        for p in marks
                         if isinstance(p, dict)
                         and str(p.get("id") or p.get("name") or "").strip() in seen
                     ]
@@ -2490,7 +2492,8 @@ class App:
                 ids.append(result["feature"])
             if kind == "look":
                 ids.extend(result.get("found_places") or [])
-            ids.extend(result.get("found") or [])
+            if isinstance(result.get("found"), list):
+                ids.extend(result["found"])  # a taken thing's "found" is its words, not ids
             if kind == "take" and result.get("item"):
                 ids.append(result["item"])
         self.engine.remember(self._pc().id, ids)
@@ -5312,7 +5315,7 @@ def _scenario_save(app: App, body: dict) -> tuple[int, dict]:
         revision = document_revision(app.scenario_path, current)
         if body.get("revision") != revision:
             return 409, {
-                "error": "The scenario changed. Copy any unsaved edits, then reopen the editor.",
+                "error": "This scenario changed on disk. Copy any unsaved edits, then reopen the editor.",
             }
         if dry:
             if not isinstance(posted, dict):
@@ -5346,7 +5349,7 @@ def _scenario_assist(app: App, body: dict) -> tuple[int, dict]:
         revision = document_revision(app.scenario_path, current)
         if body.get("revision") is not None and body.get("revision") != revision:
             return 409, {
-                "error": "The scenario changed. Copy any unsaved edits, then reopen the editor.",
+                "error": "This scenario changed on disk. Copy any unsaved edits, then reopen the editor.",
             }
         result = apply_scenario_ops(
             ops,
@@ -5433,7 +5436,12 @@ def table_request(app: App, path: str, body: dict, *, gm: bool,
         except EngineError as err:
             done = False, str(err)
     elif path == "/api/round":
-        return 200, app.commit_action(App.roll_round)
+        try:
+            return 200, app.commit_action(App.roll_round)
+        except EngineError as err:
+            app.transcript.append({"role": "system", "text": player_rejection(err),
+                                   "meta": {"kind": "rejection", "reason": str(err)}})
+            done = False, str(err)
     elif path == "/api/use":
         item, ability = _said(body, "item"), _said(body, "ability")
         if not item or not ability:

@@ -12,8 +12,12 @@ pub fn compare_state(left: &str, right: &str) -> Result<String, String> {
 
 pub fn fingerprint(snapshot: &str) -> Result<String, String> {
     let snapshot: Value = serde_json::from_str(snapshot).map_err(|err| err.to_string())?;
+    Ok(fingerprint_of(&snapshot).to_string())
+}
+
+pub(crate) fn fingerprint_of(snapshot: &Value) -> Value {
     let state = snapshot.get("state").cloned().unwrap_or(json!({}));
-    let body = json!({
+    json!({
         "values": or_empty_object(state.get("values")),
         "done_procs": or_empty_array(state.get("done_procs")),
         "conditions": or_empty_array(state.get("conditions")),
@@ -31,8 +35,7 @@ pub fn fingerprint(snapshot: &str) -> Result<String, String> {
         "seats": seats_of(snapshot.get("seat_source")),
         "rolls": or_empty_array(snapshot.get("rolls")),
         "facts": facts_of(snapshot.get("facts")),
-    });
-    Ok(body.to_string())
+    })
 }
 
 pub fn replay_step(step: &str) -> Result<String, String> {
@@ -73,7 +76,7 @@ pub fn replay_step(step: &str) -> Result<String, String> {
 
 /// A live table keeps only the rolls each step made, and how many came before
 /// them. Earlier rolls are in earlier rows, and the close compares every roll.
-fn rolls_since(mut actual: Value, recorded: &Value) -> Value {
+pub(crate) fn rolls_since(mut actual: Value, recorded: &Value) -> Value {
     let Some(before) = recorded.get("rolls_before").and_then(Value::as_u64) else {
         return actual;
     };

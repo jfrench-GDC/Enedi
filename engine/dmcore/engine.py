@@ -6901,7 +6901,8 @@ class Engine:
     def knife_state(self, actor: str = "pc") -> dict:
         """What the player may try for the knife right now (UI / website read this)."""
         ent = self._resolve(actor)
-        world = self._world_item("knife")
+        # A knife in a game without him is an item like any other.
+        world = self._world_item("knife") if self.campaign.entity("the-captain") is not None else None
         on_belt = bool(
             world is not None and world.data.get("held_by") == "the-captain"
             and self.captain_state(actor) == "here"

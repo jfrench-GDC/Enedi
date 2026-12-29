@@ -296,6 +296,42 @@ test("a scenario is exported from the browser", async ({ page, table }) => {
   expect(JSON.parse(readFileSync(await file.path(), "utf8")).locations).toHaveLength(2);
 });
 
+// Studio waits on some requests in the middle of a frame. Firefox runs queued tasks and messages
+// meanwhile, and one that woke Studio there stopped it with "RefCell already borrowed".
+test("nothing wakes Studio while it waits on a request", async ({ page, table }) => {
+  await page.goto(`${table.url}/app?k=host-token`);
+  await page.waitForFunction(() => !document.querySelector("#status"));
+  const ran = await page.evaluate(
+    () =>
+      new Promise<string[]>((done) => {
+        requestAnimationFrame(() => {
+          const seen: string[] = [];
+          let waiting = false;
+          const note = (name: string) => () => seen.push(waiting ? `${name} too early` : name);
+          const { port1, port2 } = new MessageChannel();
+          port1.onmessage = note("message");
+          port2.postMessage(null);
+          const { scheduler } = window as unknown as {
+            scheduler?: { postTask(run: () => void, options?: { signal: AbortSignal }): Promise<void> };
+          };
+          const calledOff = new AbortController();
+          if (scheduler) {
+            void scheduler.postTask(note("task"));
+            scheduler.postTask(note("task called off"), { signal: calledOff.signal }).catch(() => {});
+          }
+          const request = new XMLHttpRequest();
+          request.open("GET", "/api/library", false);
+          waiting = true;
+          request.send();
+          waiting = false;
+          calledOff.abort();
+          setTimeout(() => done([scheduler ? "" : "task", ...seen].filter(Boolean).sort()), 500);
+        });
+      }),
+  );
+  expect(ran).toEqual(["message", "task"]);
+});
+
 test("every page of Studio opens in a browser", async ({ page, table }) => {
   const broken: string[] = [];
   page.on("console", (line) => {

@@ -395,8 +395,9 @@ def object_request(method: str, path: str, query: str, body: bytes) -> tuple[int
 def relay(envelope: dict, origin: str = "") -> dict:
     """Forward one platform request: ``{method, url, headers: [[k, v]], body: base64|None}``.
 
-    Shop and social-sync calls run on the Rust owner. Other platform addresses
-    still relay to Neon Auth and the Data API.
+    ``DM_PLATFORM_STATE`` names the file of a practice shop, and shop and
+    social-sync calls then run on the Rust owner here. Otherwise they go to the
+    address asked for, like the calls to Neon Auth and the Data API.
     Returns ``{status, headers: [[k, v]], body: base64}`` for any upstream status,
     raises :class:`Refused` for a target off the platform and ``OSError`` when the
     platform cannot be reached.
@@ -415,7 +416,7 @@ def relay(envelope: dict, origin: str = "") -> dict:
             headers[pair[0]] = pair[1]
     raw = envelope.get("body")
     data = base64.b64decode(raw) if isinstance(raw, str) and raw else None
-    kind = _shop_or_sync(url)
+    kind = _shop_or_sync(url) if os.environ.get("DM_PLATFORM_STATE") else ""
     if kind:
         return _rust_platform(kind, method, url, headers, data, origin)
     request = urllib.request.Request(url, data=data, method=method, headers=headers)

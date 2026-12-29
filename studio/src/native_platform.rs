@@ -1,5 +1,6 @@
-//! In-process shop and social-sync calls. Studio uses this Rust path unless
-//! `DM_PLATFORM_SHOP` or `DM_PLATFORM_SYNC` names an HTTP host.
+//! A practice shop and social sync that run inside Studio, on a file. Studio
+//! uses them only when `DM_PLATFORM_STATE` names that file. Otherwise a package
+//! that was "sent" would never have left this computer.
 
 use std::fs;
 use std::path::PathBuf;
@@ -25,10 +26,15 @@ fn now_secs() -> i64 {
 }
 
 fn state_path() -> PathBuf {
-    if let Ok(path) = std::env::var("DM_PLATFORM_STATE") {
-        return PathBuf::from(path);
-    }
-    crate::hold::data_root().join("platform-native.json")
+    std::env::var_os("DM_PLATFORM_STATE")
+        .map(PathBuf::from)
+        .unwrap_or_default()
+}
+
+/// `name` is the variable that gives a service's address.
+fn uses_http(name: &str) -> bool {
+    let given = |name: &str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
+    given(name) || !given("DM_PLATFORM_STATE")
 }
 
 fn lock() -> &'static Mutex<()> {
@@ -37,15 +43,11 @@ fn lock() -> &'static Mutex<()> {
 }
 
 pub fn shop_uses_http() -> bool {
-    std::env::var("DM_PLATFORM_SHOP")
-        .ok()
-        .is_some_and(|url| !url.is_empty())
+    uses_http("DM_PLATFORM_SHOP")
 }
 
 pub fn sync_uses_http() -> bool {
-    std::env::var("DM_PLATFORM_SYNC")
-        .ok()
-        .is_some_and(|url| !url.is_empty())
+    uses_http("DM_PLATFORM_SYNC")
 }
 
 fn load_state() -> Result<Value, String> {
@@ -84,8 +86,8 @@ fn seed_account(state: &mut Value, session: &Session) {
     }
     accounts[&session.user_id] = json!({
         "name": session.name,
-        "email_verified": true,
-        "banned": false,
+        "email_verified": session.email_verified,
+        "banned": session.banned,
         "admin": session.is_admin_role(),
         "created_at": "2026-01-01T00:00:00Z",
         "approved": 0,
@@ -352,6 +354,8 @@ mod tests {
             email: format!("{id}@example.test"),
             name: id.into(),
             role: if admin { "admin".into() } else { String::new() },
+            banned: false,
+            email_verified: true,
         }
     }
 
@@ -436,6 +440,14 @@ mod tests {
         assert!(mine.iter().any(|row| row["item_id"] == "fog-chapel"));
         let _ = listings;
         let _ = fs::remove_dir_all(state.parent().unwrap());
+    }
+
+    #[test]
+    fn packages_go_to_the_real_shop_unless_a_practice_file_is_named() {
+        let _guard = with_state("address");
+        assert!(!shop_uses_http() && !sync_uses_http());
+        unsafe { std::env::remove_var("DM_PLATFORM_STATE") };
+        assert!(shop_uses_http() && sync_uses_http());
     }
 
     #[test]

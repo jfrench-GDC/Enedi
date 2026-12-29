@@ -124,11 +124,13 @@ Running `python -m pytest -q tests/test_m2*.py -k test_cp0` from engine with the
 
 A new campaign asks none of these to decide a check, a blow, an answer or an offer. Each row names what has to be true before it can be deleted.
 
+Since M4 a live table of a built-in game keeps its scene and its people in Rust (`core/src/catalogue_play`). The omen penalty, light tiers, glance flags, mark numbers, damage dice, hit points and the enemy's staged answer are all worked out there, with no Python process. `test_catalogue_live_table.py`, `test_catalogue_live_gm.py` and `test_catalogue_stats.py` run with no Python to start and compare every save and log row with the Python game. Python still opens three kinds of table: a game whose rulebook file was edited, a rules file with no places, and a save that is not pinned to Rust.
+
 | Kept | Why | Remove when |
 |---|---|---|
 | `engine/dmcore/engines/` and the Python branch of `system_check`, `attack`, `opposed_check`, `defence` and the action programs | Saves from before check pins resolve through them, and requirement 24 keeps them as the comparison baseline. `require_python_gameplay` guards each branch | No unpinned save is supported, and requirement 24 no longer names them |
 | `engine/dmcore/procedures.py` runner and `kernels.py` | Campaigns pinned to the Python executor, and the 461 tapes on both executors | No Python pin is supported |
-| Host inputs for Dicebound: the omen penalty summed from authored ailments, light tiers from places and carried lamps, glance flags and mark numbers | They are facts about the scene. The pinned procedures decide what the facts do | The scene and its people live in the native host (M4) |
-| `Engine.attack` damage dice, writing sheet hit points and staging the enemy's answer | The host owns entities and storage. Rust decides hit, critical, fumble, soak and defence | Entities move to the native host (M4) |
+| Host inputs for Dicebound: the omen penalty summed from authored ailments, light tiers from places and carried lamps, glance flags and mark numbers | They are facts about the scene. The pinned procedures decide what the facts do | Built-in tables no longer use them. The Python code goes when the three kinds of table above no longer open in Python |
+| `Engine.attack` damage dice, writing sheet hit points and staging the enemy's answer | The host owns entities and storage. Rust decides hit, critical, fumble, soak and defence | Built-in tables no longer use them. The Python code goes when the three kinds of table above no longer open in Python |
 | Quorum role bonus on the desk (`Engine._quorum_state`) | Display only. The Frame program decides the roll | The desk reads the bonus from the offer |
 | Rests, spell slots, level choices, pool refresh, the Amber auction and ORE between-session buying | No command plays them on any host. The module notes leave them to the table | Someone authors them. A blank Book can already author levelling, clocks and supplies |

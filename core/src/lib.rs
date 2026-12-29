@@ -8,10 +8,14 @@ pub mod assist;
 pub mod book_plan;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod catalog_worker;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod catalogue_play;
 mod catalogues;
 pub mod checks;
 pub mod clocks;
 mod compiler;
+#[cfg(not(target_arch = "wasm32"))]
+mod connections;
 pub mod content;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod desk_voice;
@@ -33,6 +37,7 @@ pub mod host_store;
 pub mod input_sources;
 pub mod journeys;
 pub mod kernel;
+pub mod kernel_document;
 pub mod knowledge;
 pub mod library;
 pub mod media;
@@ -50,6 +55,7 @@ pub mod pack_harvest;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod pack_launch;
 pub mod packages;
+pub mod past_commands;
 pub mod piles;
 pub mod platform;
 pub mod procedure_diagnose;
@@ -196,6 +202,19 @@ mod python {
         let value: Value =
             serde_json::from_str(document).map_err(|err| PyValueError::new_err(err.to_string()))?;
         Ok(knowledge::project(&value, seat, who).to_string())
+    }
+    /// Apply one action to a saved catalogue campaign. See `catalogue_play::act`.
+    #[pyfunction]
+    fn play_catalogue(request: &str) -> PyResult<String> {
+        let request: Value =
+            serde_json::from_str(request).map_err(|err| PyValueError::new_err(err.to_string()))?;
+        Ok(crate::catalogue_play::act(request).to_string())
+    }
+    /// Answer one Stats command, as Studio asks it. See `stats::query`.
+    #[pyfunction]
+    fn stats_query(db: &str, root: &str, args: Vec<String>) -> PyResult<String> {
+        let answer = crate::stats::query(db, root, &args).map_err(PyValueError::new_err)?;
+        Ok(answer.unwrap_or(Value::Null).to_string())
     }
     #[pyfunction]
     fn extract_pdf_text(path: &str, max_chars: usize) -> String {
@@ -484,6 +503,14 @@ mod python {
     #[pyfunction]
     fn resolve_kernel(request: &str) -> PyResult<String> {
         kernel::resolve(request).map_err(PyValueError::new_err)
+    }
+    /// The document a scenario's table plays when its rules are written as numbers.
+    #[pyfunction]
+    fn compile_kernels(book: &str, scenario: &str) -> PyResult<String> {
+        let (book, scenario): (Value, Value) = (decode(book)?, decode(scenario)?);
+        let mut document = crate::kernel_document::compile(&book).unwrap_or_default();
+        crate::kernel_document::deal(&mut document, &book, &scenario);
+        Ok(document.to_string())
     }
     #[pyfunction]
     fn resolve_check(request: &str) -> PyResult<String> {
@@ -973,6 +1000,8 @@ mod python {
         m.add_function(wrap_pyfunction!(import_scenario_file, m)?)?;
         m.add_function(wrap_pyfunction!(export_scenario, m)?)?;
         m.add_function(wrap_pyfunction!(knowledge_project, m)?)?;
+        m.add_function(wrap_pyfunction!(play_catalogue, m)?)?;
+        m.add_function(wrap_pyfunction!(stats_query, m)?)?;
         m.add_function(wrap_pyfunction!(extract_pdf_text, m)?)?;
         m.add_function(wrap_pyfunction!(classify_pack_path, m)?)?;
         m.add_function(wrap_pyfunction!(create_scenario_file, m)?)?;
@@ -1002,6 +1031,7 @@ mod python {
         m.add_function(wrap_pyfunction!(replay_logged, m)?)?;
         m.add_function(wrap_pyfunction!(complete_command, m)?)?;
         m.add_function(wrap_pyfunction!(resolve_kernel, m)?)?;
+        m.add_function(wrap_pyfunction!(compile_kernels, m)?)?;
         m.add_function(wrap_pyfunction!(resolve_check, m)?)?;
         m.add_function(wrap_pyfunction!(project_frame, m)?)?;
         m.add_function(wrap_pyfunction!(split_outputs, m)?)?;

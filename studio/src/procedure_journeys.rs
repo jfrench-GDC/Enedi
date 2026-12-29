@@ -2121,7 +2121,12 @@ fn try_place(s: &Studio, doc: &Value, id: &str) -> String {
 /// Piles as the table opens them, for a page that tries one written action.
 /// Whoever acts there holds the hand of the character chosen to act.
 pub(crate) fn dealt(s: &Studio, mut doc: Value) -> Value {
-    let table = document(s);
+    let mut table = document(s);
+    if let Some(table) = table.as_object_mut() {
+        // Only the opening piles are read here, so another action that has no
+        // number source yet does not matter.
+        table.remove("binding_version");
+    }
     let people = cast(s, &table);
     let picked = focus(s, "@try.actor");
     let actor = people

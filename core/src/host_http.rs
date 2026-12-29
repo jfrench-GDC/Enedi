@@ -9,12 +9,17 @@
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::rc::Rc;
+use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 
+use crate::connections::{body_time, read_before, Place, HEAD_TIME, READ_TIMEOUT, WRITE_TIMEOUT};
+use crate::platform::blobs::{content_type, Blobs};
+use crate::platform::neon::CHANGED_ELSEWHERE;
+use crate::platform::objects::ObjectStore;
 use crate::platform::{self, b64_decode, b64_encode, verify_object_url_for};
 use crate::table_host::{
     bind_host, cookie_token, if_none_match, join_links, join_url, revision_headers, stream_event,
@@ -88,6 +93,8 @@ impl Default for HostConfig {
 pub struct Host {
     pub config: HostConfig,
     pub platform_state: Value,
+    /// The state as this request last read it. Saving writes what differs.
+    read_state: Option<Value>,
     writes: Arc<Mutex<()>>,
     owns_store: bool,
     store_readable: bool,
@@ -99,6 +106,7 @@ impl Host {
         let mut host = Self {
             config,
             platform_state: json!({}),
+            read_state: None,
             writes: Arc::new(Mutex::new(())),
             owns_store: true,
             store_readable: true,
@@ -112,6 +120,7 @@ impl Host {
         Self {
             config: self.config.clone(),
             platform_state: self.platform_state.clone(),
+            read_state: None,
             writes: Arc::clone(&self.writes),
             owns_store: false,
             store_readable: self.store_readable,
@@ -195,12 +204,19 @@ impl Host {
                     return Err(err);
                 }
             };
-            if let Err(err) = crate::platform::neon::save_state(&mut client, &self.platform_state) {
+            let before = self.read_state.take();
+            let before = before.as_ref().unwrap_or(previous);
+            if let Err(err) =
+                crate::platform::neon::save_state(&mut client, before, &self.platform_state)
+            {
                 if file_written {
                     self.recover_previous_file(previous);
                 }
-                let _ = crate::platform::neon::save_state(&mut client, previous);
                 return Err(err);
+            }
+            // The events are in their table now.
+            if let Some(state) = self.platform_state.as_object_mut() {
+                state.remove("events");
             }
         }
         if file_written {
@@ -488,42 +504,13 @@ const MAX_JSON_BODY: usize = 16 * 1024 * 1024;
 const MAX_PORTRAIT_BODY: usize = 8 * 1024 * 1024;
 const MAX_LOOP_BODY: usize = 24 * 1024 * 1024;
 const MAX_TRANSCRIBE_BODY: usize = 25 * 1024 * 1024;
-const READ_TIMEOUT: Duration = Duration::from_secs(10);
-const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
-const REQUEST_DEADLINE: Duration = Duration::from_secs(10);
-const BODY_DEADLINE: Duration = Duration::from_secs(60);
-const MIN_BODY_BYTES_PER_SEC: u64 = 32 * 1024;
 const MAX_PROXY_RESPONSE: usize = MAX_OBJECT_BODY + 1024 * 1024;
 
-static OPEN_CONNECTIONS: AtomicUsize = AtomicUsize::new(0);
-
-struct ConnGuard;
-
-impl Drop for ConnGuard {
-    fn drop(&mut self) {
-        OPEN_CONNECTIONS.fetch_sub(1, Ordering::SeqCst);
-    }
-}
-
-fn claim_connection() -> bool {
-    loop {
-        let open = OPEN_CONNECTIONS.load(Ordering::SeqCst);
-        if open >= MAX_CONNECTIONS {
-            return false;
-        }
-        if OPEN_CONNECTIONS
-            .compare_exchange(open, open + 1, Ordering::SeqCst, Ordering::SeqCst)
-            .is_ok()
-        {
-            return true;
-        }
-    }
-}
-
 pub fn serve(listener: TcpListener, host: Arc<Mutex<Host>>) -> std::io::Result<()> {
+    let open = Arc::new(AtomicUsize::new(0));
     for stream in listener.incoming() {
         let stream = stream?;
-        if !claim_connection() {
+        let Some(place) = Place::claim(&open, MAX_CONNECTIONS) else {
             let mut busy = stream;
             let _ = busy.set_write_timeout(Some(WRITE_TIMEOUT));
             let _ = write_response(
@@ -531,10 +518,10 @@ pub fn serve(listener: TcpListener, host: Arc<Mutex<Host>>) -> std::io::Result<(
                 &json_response(503, json!({"error": "The host is busy."}), vec![]),
             );
             continue;
-        }
+        };
         let host = Arc::clone(&host);
         std::thread::spawn(move || {
-            let _guard = ConnGuard;
+            let _place = place;
             let _ = handle_client(stream, host);
         });
     }
@@ -544,7 +531,7 @@ pub fn serve(listener: TcpListener, host: Arc<Mutex<Host>>) -> std::io::Result<(
 pub fn handle_client(mut stream: TcpStream, host: Arc<Mutex<Host>>) -> std::io::Result<()> {
     stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
     let started = Instant::now();
-    let mut request = match read_request_head(&mut stream, started + REQUEST_DEADLINE)? {
+    let mut request = match read_request_head(&mut stream, started + HEAD_TIME)? {
         RequestHead::Ready(request) => request,
         RequestHead::Refuse(response) => return write_response(&mut stream, &response),
     };
@@ -1021,44 +1008,21 @@ fn body_read_deadline(started: Instant, request: &HttpRequest) -> Instant {
     let scaled_upload = is_object_write(&request.method, &request.path)
         || table_upload_limit(&request.path, &request.method).is_some();
     if !scaled_upload {
-        return started + BODY_DEADLINE;
+        return started + body_time(0);
     }
     let length = request
         .headers
         .get("content-length")
         .and_then(|v| v.parse::<u64>().ok())
         .unwrap_or(0);
-    let scaled = length.div_ceil(MIN_BODY_BYTES_PER_SEC);
-    started + Duration::from_secs(scaled.max(BODY_DEADLINE.as_secs()))
-}
-
-fn set_read_deadline(stream: &TcpStream, deadline: Instant) -> std::io::Result<()> {
-    let remaining = deadline.saturating_duration_since(Instant::now());
-    if remaining.is_zero() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::TimedOut,
-            "The request took too long.",
-        ));
-    }
-    stream.set_read_timeout(Some(remaining.min(READ_TIMEOUT)))
-}
-
-fn deadline_passed(deadline: Instant) -> bool {
-    Instant::now() >= deadline
+    started + body_time(length)
 }
 
 fn read_request_head(stream: &mut TcpStream, deadline: Instant) -> std::io::Result<RequestHead> {
     let mut buf = Vec::new();
     let mut tmp = [0u8; 1024];
     loop {
-        set_read_deadline(stream, deadline)?;
-        let n = stream.read(&mut tmp)?;
-        if deadline_passed(deadline) {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::TimedOut,
-                "The request took too long.",
-            ));
-        }
+        let n = read_before(stream, &mut tmp, deadline)?;
         if n == 0 {
             break;
         }
@@ -1123,27 +1087,13 @@ fn read_request_body(
         .unwrap_or(0);
     let mut tmp = [0u8; 1024];
     while request.body.len() < length {
-        if set_read_deadline(stream, deadline).is_err() {
-            return Err(json_response(
-                400,
-                json!({"error": "The request body was incomplete."}),
-                vec![],
-            ));
-        }
-        let n = stream.read(&mut tmp).map_err(|_| {
+        let n = read_before(stream, &mut tmp, deadline).map_err(|_| {
             json_response(
                 400,
                 json!({"error": "The request body was incomplete."}),
                 vec![],
             )
         })?;
-        if deadline_passed(deadline) {
-            return Err(json_response(
-                400,
-                json!({"error": "The request body was incomplete."}),
-                vec![],
-            ));
-        }
         if n == 0 {
             break;
         }
@@ -1222,13 +1172,13 @@ fn dispatch(host: &mut Host, request: &HttpRequest) -> HttpResponse {
         );
     }
     if request.path.starts_with("/object/") {
-        return object(host, request);
+        return object(host, request, &object_bytes(host));
     }
     if request.path == "/socialsync" || request.path == "/" && request.method == "POST" {
         return social(host, request);
     }
     if is_shop_route(&request.path) {
-        return shop(host, request);
+        return shop(host, request, &object_bytes(host), None);
     }
     text(404, "Not found.")
 }
@@ -1435,6 +1385,18 @@ fn object_origin(host: &Host) -> String {
     format!("http://127.0.0.1:{}", host.config.port)
 }
 
+/// Read what other hosts have saved since this one last did.
+fn refresh(host: &mut Host) -> Option<postgres::Client> {
+    if host.config.database_url.is_empty() {
+        return None;
+    }
+    let mut client = crate::platform::neon::connect(&host.config.database_url).ok()?;
+    let state = crate::platform::neon::load_state(&mut client).ok()?;
+    host.platform_state = crate::platform::neon::merge_loaded_state(&host.platform_state, &state);
+    host.read_state = Some(host.platform_state.clone());
+    Some(client)
+}
+
 fn attach_account(host: &mut Host, request: &HttpRequest) {
     if host.config.database_url.is_empty() {
         return;
@@ -1464,13 +1426,9 @@ fn attach_account(host: &mut Host, request: &HttpRequest) {
     ) else {
         return;
     };
-    let Ok(mut client) = crate::platform::neon::connect(&host.config.database_url) else {
+    let Some(mut client) = refresh(host) else {
         return;
     };
-    if let Ok(state) = crate::platform::neon::load_state(&mut client) {
-        host.platform_state =
-            crate::platform::neon::merge_loaded_state(&host.platform_state, &state);
-    }
     if let Ok(Some(profile)) = crate::platform::neon::seller_profile(&mut client, &claims.sub) {
         if !host.platform_state.is_object() {
             host.platform_state = json!({});
@@ -1485,27 +1443,75 @@ fn attach_account(host: &mut Host, request: &HttpRequest) {
     }
 }
 
-fn shop(host: &mut Host, request: &HttpRequest) -> HttpResponse {
+fn shop(host: &mut Host, request: &HttpRequest, blobs: &Bytes, ai: Option<Value>) -> HttpResponse {
     attach_account(host, request);
+    let reply = shop_service(host, request, "shop", blobs, ai);
+    platform_reply(host, reply, true)
+}
+
+fn shop_service(
+    host: &Host,
+    request: &HttpRequest,
+    op: &str,
+    blobs: &Bytes,
+    ai: Option<Value>,
+) -> Result<String, String> {
     let body: Value = serde_json::from_slice(&request.body).unwrap_or(json!({}));
     let mut headers = serde_json::Map::new();
     if let Some(auth) = request.headers.get("authorization") {
         headers.insert("authorization".into(), json!(auth));
     }
-    let reply = platform::platform_service(
+    let mut providers = providers(host);
+    if let Some(ai) = ai {
+        providers["ai"] = ai;
+    }
+    platform::platform_service_with(
         &json!({
-            "op": "shop",
+            "op": op,
             "route": shop_route(&request.path),
             "method": request.method,
             "now": now_secs(),
             "headers": headers,
             "body": body,
             "state": host.platform_state,
-            "providers": providers(host),
+            "providers": providers,
         })
         .to_string(),
-    );
-    platform_reply(host, reply, true)
+        blobs.clone(),
+    )
+}
+
+/// Ask the AI reviewer about a package that is about to be checked. This runs
+/// before the store is held, so other people's requests do not wait for it.
+fn ai_review(host: &Arc<Mutex<Host>>, request: &HttpRequest) -> Option<Value> {
+    if !matches!(
+        shop_route(&request.path),
+        "/submit/finish" | "/admin/recheck"
+    ) {
+        return None;
+    }
+    let setting = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
+    let (base, key) = match setting("SHOP_AI_KEY") {
+        Some(key) => (
+            setting("SHOP_AI_BASE_URL").unwrap_or_else(|| "https://api.openai.com".into()),
+            key,
+        ),
+        None => (
+            setting("NEON_AI_GATEWAY_BASE_URL")?,
+            setting("NEON_AI_GATEWAY_TOKEN")?,
+        ),
+    };
+    let model = setting("SHOP_AI_MODEL").unwrap_or_else(|| "gpt-5-mini".into());
+    let mut local = host
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+        .detached();
+    attach_account(&mut local, request);
+    let blobs = object_bytes(&local);
+    let reply = shop_service(&local, request, "ai_prompt", &blobs, None).ok()?;
+    let reply: Value = serde_json::from_str(&reply).ok()?;
+    (reply["ok"] == json!(true))
+        .then(|| platform::fetch::ask_reviewer(&base, &key, &model, &reply["result"]))
 }
 
 fn social(host: &mut Host, request: &HttpRequest) -> HttpResponse {
@@ -1519,6 +1525,7 @@ fn social(host: &mut Host, request: &HttpRequest) -> HttpResponse {
         headers.insert("authorization".into(), json!(auth));
     }
     if schedule_header_ok(host, request) {
+        refresh(host);
         if let Some(trigger) = request.headers.get("x-neon-trigger-invocation-id") {
             headers.insert("x-neon-trigger-invocation-id".into(), json!(trigger));
         }
@@ -1553,20 +1560,35 @@ fn schedule_header_ok(host: &Host, request: &HttpRequest) -> bool {
 }
 
 fn shop_unlocked(host: &Arc<Mutex<Host>>, request: &HttpRequest) -> HttpResponse {
-    mutate_unlocked(host, |local| shop(local, request))
+    let ai = ai_review(host, request);
+    mutate_unlocked(host, |local, blobs| shop(local, request, blobs, ai))
 }
 
 fn social_unlocked(host: &Arc<Mutex<Host>>, request: &HttpRequest) -> HttpResponse {
-    mutate_unlocked(host, |local| social(local, request))
+    mutate_unlocked(host, |local, _| social(local, request))
 }
 
 fn object_unlocked(host: &Arc<Mutex<Host>>, request: &HttpRequest) -> HttpResponse {
-    mutate_unlocked(host, |local| object(local, request))
+    mutate_unlocked(host, |local, blobs| object(local, request, blobs))
+}
+
+/// Bytes beside the state file or in the bucket. A host without a state file
+/// keeps them in the state itself.
+type Bytes = Option<Rc<Blobs>>;
+
+fn object_bytes(host: &Host) -> Bytes {
+    let path = &host.config.state_path;
+    (!path.is_empty()).then(|| {
+        Rc::new(Blobs::beside(
+            path,
+            ObjectStore::from_providers(&providers(host)),
+        ))
+    })
 }
 
 fn mutate_unlocked(
     host: &Arc<Mutex<Host>>,
-    run: impl FnOnce(&mut Host) -> HttpResponse,
+    run: impl FnOnce(&mut Host, &Bytes) -> HttpResponse,
 ) -> HttpResponse {
     let writes = {
         let host = host.lock().unwrap_or_else(|err| err.into_inner());
@@ -1585,28 +1607,44 @@ fn mutate_unlocked(
         }
         host.detached()
     };
-    let mut response = run(&mut local);
+    let blobs = object_bytes(&local);
+    let mut response = run(&mut local, &blobs);
     if response.status < 400 {
         let mut host = host.lock().unwrap_or_else(|err| err.into_inner());
         let previous = host.platform_state.clone();
         host.platform_state = local.platform_state;
-        if host.persist(&previous).is_err() {
+        host.read_state = local.read_state;
+        if let Err(message) = host.persist(&previous) {
             host.platform_state = previous;
-            return json_response(
-                503,
-                json!({"error": "The host store is unavailable."}),
-                vec![],
-            );
+            let (status, message) = if message == CHANGED_ELSEWHERE {
+                (409, message)
+            } else {
+                (503, "The host store is unavailable.".into())
+            };
+            return json_response(status, json!({ "error": message }), vec![]);
         }
-        if let Some(store) =
-            crate::platform::objects::ObjectStore::from_providers(&providers(&host))
-        {
-            if upload_local_objects(&host, &store).is_ok() {
+        let (config, state) = (host.config.clone(), providers(&host));
+        let held = blobs.is_none().then(|| host.platform_state.clone());
+        drop(host);
+        if let Some(blobs) = &blobs {
+            if blobs.flush().is_err() {
+                return json_response(
+                    503,
+                    json!({"error": "The upload could not be stored. Try again."}),
+                    vec![],
+                );
+            }
+        }
+        if let Some(store) = ObjectStore::from_providers(&state) {
+            let uploaded = held.is_none_or(|held| upload_local_objects(&held, &store).is_ok());
+            if uploaded {
+                let in_bucket = |key: &str| blobs.as_ref().is_none_or(|blobs| blobs.in_bucket(key));
                 rewrite_response_s3_gets(
                     &mut response,
                     &store,
-                    host.config.signing_secret.as_bytes(),
+                    config.signing_secret.as_bytes(),
                     now_secs(),
+                    &in_bucket,
                 );
             }
         }
@@ -1679,25 +1717,8 @@ fn rewrite_object_urls(value: &mut Value, origin: &str) {
     }
 }
 
-fn object_content_type(key: &str) -> &'static str {
-    if key.ends_with(".png") {
-        "image/png"
-    } else if key.ends_with(".jpg") || key.ends_with(".jpeg") {
-        "image/jpeg"
-    } else {
-        "application/zip"
-    }
-}
-
-fn upload_local_objects(
-    host: &Host,
-    store: &crate::platform::objects::ObjectStore,
-) -> Result<(), String> {
-    let Some(objects) = host
-        .platform_state
-        .get("objects")
-        .and_then(Value::as_object)
-    else {
+fn upload_local_objects(state: &Value, store: &ObjectStore) -> Result<(), String> {
+    let Some(objects) = state.get("objects").and_then(Value::as_object) else {
         return Ok(());
     };
     for (key, value) in objects {
@@ -1707,7 +1728,7 @@ fn upload_local_objects(
         let Some(bytes) = b64_decode(encoded) else {
             continue;
         };
-        store.put(key, &bytes, object_content_type(key))?;
+        store.put(key, &bytes, content_type(key))?;
     }
     Ok(())
 }
@@ -1722,14 +1743,15 @@ pub fn s3_expires_seconds(expires: i64, now: i64) -> i64 {
 
 fn rewrite_response_s3_gets(
     response: &mut HttpResponse,
-    store: &crate::platform::objects::ObjectStore,
+    store: &ObjectStore,
     secret: &[u8],
     now: i64,
+    in_bucket: &dyn Fn(&str) -> bool,
 ) {
     let Ok(mut value) = serde_json::from_slice::<Value>(&response.body) else {
         return;
     };
-    rewrite_s3_urls(&mut value, store, secret, now);
+    rewrite_s3_urls(&mut value, store, secret, now, in_bucket);
     response.body = value.to_string().into_bytes();
 }
 
@@ -1758,33 +1780,34 @@ fn signed_object_grant(secret: &[u8], url: &str, now: i64) -> Option<(String, St
 
 fn rewrite_s3_urls(
     value: &mut Value,
-    store: &crate::platform::objects::ObjectStore,
+    store: &ObjectStore,
     secret: &[u8],
     now: i64,
+    in_bucket: &dyn Fn(&str) -> bool,
 ) {
     match value {
         Value::String(text) => {
             if let Some((method, key, expires)) = signed_object_grant(secret, text, now) {
-                if method == "GET" {
+                if method == "GET" && in_bucket(&key) {
                     *text = store.presign(&method, &key, s3_expires_seconds(expires, now));
                 }
             }
         }
         Value::Array(items) => {
             for item in items {
-                rewrite_s3_urls(item, store, secret, now);
+                rewrite_s3_urls(item, store, secret, now, in_bucket);
             }
         }
         Value::Object(map) => {
             for child in map.values_mut() {
-                rewrite_s3_urls(child, store, secret, now);
+                rewrite_s3_urls(child, store, secret, now, in_bucket);
             }
         }
         _ => {}
     }
 }
 
-fn object(host: &mut Host, request: &HttpRequest) -> HttpResponse {
+fn object(host: &mut Host, request: &HttpRequest, blobs: &Bytes) -> HttpResponse {
     let key = request.path.trim_start_matches("/object/");
     let url = format!("https://packages.test/{key}?{}", request.query);
     let method = if request.method == "PUT" || request.method == "POST" {
@@ -1807,7 +1830,11 @@ fn object(host: &mut Host, request: &HttpRequest) -> HttpResponse {
         );
     }
     if request.method == "PUT" || request.method == "POST" {
-        let reply = platform::platform_service(
+        let mut body = json!({ "key": key });
+        if blobs.is_none() {
+            body["bytes_b64"] = json!(b64_encode(&request.body));
+        }
+        let reply = platform::platform_service_with(
             &json!({
                 "op": "shop",
                 "route": "/upload",
@@ -1815,11 +1842,16 @@ fn object(host: &mut Host, request: &HttpRequest) -> HttpResponse {
                 "now": now_secs(),
                 "state": host.platform_state,
                 "providers": providers(host),
-                "body": {"key": key, "bytes_b64": b64_encode(&request.body)},
+                "body": body,
             })
             .to_string(),
+            blobs.clone(),
         );
-        return platform_reply(host, reply, true);
+        let response = platform_reply(host, reply, true);
+        if let (Some(blobs), true) = (blobs, response.status < 400) {
+            blobs.put(key, request.body.clone());
+        }
+        return response;
     }
     if request.method != "GET" {
         return text(405, "GET or PUT only.");
@@ -1830,14 +1862,14 @@ fn object(host: &mut Host, request: &HttpRequest) -> HttpResponse {
         .and_then(|objects| objects.get(key))
         .and_then(Value::as_str)
         .and_then(b64_decode)
-        .or_else(|| {
-            crate::platform::objects::ObjectStore::from_providers(&providers(host))
-                .and_then(|store| store.get(key).ok())
+        .or_else(|| match blobs {
+            Some(blobs) => blobs.get(key),
+            None => ObjectStore::from_providers(&providers(host))?.get(key).ok(),
         });
     match stored {
         Some(bytes) => HttpResponse {
             status: 200,
-            headers: vec![("Content-Type".into(), object_content_type(key).into())],
+            headers: vec![("Content-Type".into(), content_type(key).into())],
             body: bytes,
         },
         None => json_response(404, json!({"error": "Not available."}), vec![]),
@@ -2224,7 +2256,7 @@ mod tests {
             "tampered": tampered_put,
             "upload_url": signed_put,
         });
-        rewrite_s3_urls(&mut result, &store, secret, now);
+        rewrite_s3_urls(&mut result, &store, secret, now, &|_| true);
         assert_eq!(result["title"], forged_put, "{result}");
         assert_eq!(result["item_id"], forged_delete, "{result}");
         assert_eq!(result["tampered"], tampered_put, "{result}");
@@ -2865,10 +2897,7 @@ mod tests {
     #[test]
     fn a_failed_database_load_does_not_overwrite_the_snapshot() {
         let _guard = postgres_guard();
-        let url = std::env::var("DATABASE_URL").unwrap_or_else(|_| {
-            "postgresql://ubuntu@/postgres?host=/var/run/postgresql&sslmode=disable".into()
-        });
-        let Ok(mut client) = crate::platform::neon::connect(&url) else {
+        let Some((url, mut client)) = crate::platform::test_database::open("host") else {
             return;
         };
         client
@@ -3009,10 +3038,7 @@ mod tests {
     #[test]
     fn an_object_read_retries_the_database_after_a_failed_load() {
         let _guard = postgres_guard();
-        let url = std::env::var("DATABASE_URL").unwrap_or_else(|_| {
-            "postgresql://ubuntu@/postgres?host=/var/run/postgresql&sslmode=disable".into()
-        });
-        let Ok(mut client) = crate::platform::neon::connect(&url) else {
+        let Some((url, mut client)) = crate::platform::test_database::open("host") else {
             return;
         };
         client
@@ -3108,10 +3134,7 @@ mod tests {
     #[test]
     fn an_unsigned_object_read_does_not_reload_the_database() {
         let _guard = postgres_guard();
-        let url = std::env::var("DATABASE_URL").unwrap_or_else(|_| {
-            "postgresql://ubuntu@/postgres?host=/var/run/postgresql&sslmode=disable".into()
-        });
-        let Ok(mut client) = crate::platform::neon::connect(&url) else {
+        let Some((url, mut client)) = crate::platform::test_database::open("host") else {
             return;
         };
         client
@@ -3168,10 +3191,7 @@ mod tests {
     #[test]
     fn a_failed_file_persist_does_not_leave_database_changes() {
         let _guard = postgres_guard();
-        let url = std::env::var("DATABASE_URL").unwrap_or_else(|_| {
-            "postgresql://ubuntu@/postgres?host=/var/run/postgresql&sslmode=disable".into()
-        });
-        let Ok(mut client) = crate::platform::neon::connect(&url) else {
+        let Some((url, mut client)) = crate::platform::test_database::open("host") else {
             return;
         };
         let state_path = temp_state_path();
@@ -3323,10 +3343,7 @@ mod tests {
     #[test]
     fn a_database_connect_failure_restores_the_previous_file() {
         let _guard = postgres_guard();
-        let url = std::env::var("DATABASE_URL").unwrap_or_else(|_| {
-            "postgresql://ubuntu@/postgres?host=/var/run/postgresql&sslmode=disable".into()
-        });
-        let Ok(mut client) = crate::platform::neon::connect(&url) else {
+        let Some((url, mut client)) = crate::platform::test_database::open("host") else {
             return;
         };
         let state_path = temp_state_path();
@@ -3427,12 +3444,7 @@ mod tests {
     }
 
     fn bak_recovery_host() -> Option<(std::path::PathBuf, Host, Value)> {
-        let url = std::env::var("DATABASE_URL").unwrap_or_else(|_| {
-            "postgresql://ubuntu@/postgres?host=/var/run/postgresql&sslmode=disable".into()
-        });
-        let Ok(mut client) = crate::platform::neon::connect(&url) else {
-            return None;
-        };
+        let (url, mut client) = crate::platform::test_database::open("host")?;
         let state_path = temp_state_path();
         std::fs::write(
             &state_path,
@@ -3465,10 +3477,7 @@ mod tests {
     #[test]
     fn a_failed_restore_does_not_keep_the_rejected_snapshot() {
         let _guard = postgres_guard();
-        let url = std::env::var("DATABASE_URL").unwrap_or_else(|_| {
-            "postgresql://ubuntu@/postgres?host=/var/run/postgresql&sslmode=disable".into()
-        });
-        let Ok(mut client) = crate::platform::neon::connect(&url) else {
+        let Some((url, mut client)) = crate::platform::test_database::open("host") else {
             return;
         };
         let state_path = temp_state_path();
@@ -4110,5 +4119,185 @@ mod tests {
             leftover.keys().all(|path| !path.contains("package.zip")),
             "a rolled-back persist must not leave the object in the bucket: {leftover:?}"
         );
+    }
+
+    fn post_json(port: u16, token: &str, path: &str, body: &Value) -> Value {
+        let body = body.to_string();
+        let reply = call(
+            port,
+            &format!(
+                "POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            ),
+        );
+        serde_json::from_str(reply.split_once("\r\n\r\n").unwrap().1).unwrap()
+    }
+
+    fn package(item: &str) -> Vec<u8> {
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        let manifest = json!({"kind": "scenario", "item_id": item, "main": "scenario.yaml"});
+        for (name, text) in [
+            ("enedi.json", manifest.to_string()),
+            ("scenario.yaml", "id: fog\ndescription: The lantern keeper of the fog chapel hums an old song on the steps.\n".into()),
+        ] {
+            zip.start_file(name, options).unwrap();
+            zip.write_all(text.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap().into_inner()
+    }
+
+    /// Start a submission and put its package on the host.
+    fn upload(port: u16, token: &str, item: &str, bytes: &[u8]) -> String {
+        let started = post_json(
+            port,
+            token,
+            "/submit/start",
+            &json!({
+                "kind": "scenario", "item_id": item, "title": item,
+                "package": {"bytes": bytes.len(), "sha256": crate::library::sha256_hex(bytes)},
+                "declarations": {"owns_rights": true, "ai_use": "none", "credits_sources": true, "accepts_terms": true},
+            }),
+        );
+        let put = ureq::put(started["upload_url"].as_str().unwrap())
+            .send_bytes(bytes)
+            .unwrap();
+        assert_eq!(put.status(), 200);
+        started["id"].as_str().unwrap().to_string()
+    }
+
+    fn kept_host(state_path: &std::path::Path) -> (u16, Arc<Mutex<Host>>) {
+        std::fs::write(
+            state_path,
+            json!({"accounts": {"seller-1": {"name": "Ada", "email_verified": true}}}).to_string(),
+        )
+        .unwrap();
+        start(HostConfig {
+            state_path: state_path.to_string_lossy().into_owned(),
+            ..HostConfig::default()
+        })
+    }
+
+    #[test]
+    fn package_bytes_stay_out_of_the_saved_state_and_wait_for_the_bucket() {
+        let _guard = s3_env_guard();
+        clear_s3_env();
+        let state_path = temp_state_path();
+        let folder = std::path::PathBuf::from(format!("{}.objects", state_path.display()));
+        let (port, host) = kept_host(&state_path);
+        let token = seller_token("seller-1");
+        let bytes = package("fog");
+        let id = upload(port, &token, "fog", &bytes);
+        let sent = post_json(port, &token, "/submit/finish", &json!({"id": id}));
+        assert_eq!(sent["status"], "pending", "{sent}");
+        let state = host.lock().unwrap().platform_state.clone();
+        assert!(!state.to_string().contains(&b64_encode(&bytes)));
+        assert!(state["submissions"][&id]["submitted_at"].is_string());
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+        let link = |port| {
+            post_json(port, &token, "/download", &json!({"id": id}))["url"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+        let fetch = |url: &str| {
+            let mut got = Vec::new();
+            let reply = ureq::get(url).call().unwrap();
+            reply.into_reader().read_to_end(&mut got).unwrap();
+            got
+        };
+        assert_eq!(fetch(&link(port)), bytes);
+
+        // A bucket that refuses the upload leaves the link on this host.
+        let (down, _) = start_fake_s3(true);
+        set_s3_env(&format!("http://127.0.0.1:{down}"));
+        assert_eq!(fetch(&link(port)), bytes);
+
+        // Once it takes them, the bytes move there and the link follows.
+        let (up, stored) = start_fake_s3(false);
+        set_s3_env(&format!("http://127.0.0.1:{up}"));
+        let moved = link(port);
+        clear_s3_env();
+        assert!(
+            moved.starts_with(&format!("http://127.0.0.1:{up}/shop/")),
+            "{moved}"
+        );
+        assert!(stored.lock().unwrap().values().any(|held| *held == bytes));
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(state_path.parent().unwrap());
+    }
+
+    #[test]
+    fn the_ai_reviewer_reads_a_package_before_it_goes_to_review() {
+        let _guard = s3_env_guard();
+        clear_s3_env();
+        let listener = listen("127.0.0.1", 0).unwrap();
+        let address = listener.local_addr().unwrap();
+        let (asked, questions) = std::sync::mpsc::channel();
+        thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let request = read_request(&mut stream);
+                asked.send(request).unwrap();
+                let answer =
+                    json!({"summary": "Fog.", "originality": "likely_copied", "quality": 2});
+                let body = json!({"choices": [{"message": {"content": answer.to_string()}}]});
+                let body = body.to_string();
+                let _ = stream.write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                );
+            }
+        });
+        std::env::set_var("SHOP_AI_KEY", "reviewer-key");
+        std::env::set_var("SHOP_AI_BASE_URL", format!("http://{address}"));
+        let state_path = temp_state_path();
+        let (port, host) = kept_host(&state_path);
+        let token = seller_token("seller-1");
+        let id = upload(port, &token, "fog", &package("fog"));
+        post_json(port, &token, "/submit/finish", &json!({"id": id}));
+        // Sending it again asks nobody.
+        post_json(port, &token, "/submit/finish", &json!({"id": id}));
+        std::env::remove_var("SHOP_AI_KEY");
+        std::env::remove_var("SHOP_AI_BASE_URL");
+        let question = questions.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(questions.try_recv().is_err());
+        assert!(question.contains("Bearer reviewer-key"));
+        assert!(
+            question.contains("The lantern keeper of the fog chapel"),
+            "{question}"
+        );
+        let state = host.lock().unwrap().platform_state.clone();
+        let check = &state["checks"][&id];
+        assert_eq!(check["ai"]["model"], "gpt-5-mini", "{check}");
+        assert!(check["flags"].to_string().contains("ai_copied"), "{check}");
+        assert!(!state.to_string().contains("reviewer-key"));
+        let _ = std::fs::remove_dir_all(state_path.parent().unwrap());
+    }
+
+    /// One whole request, head and body.
+    fn read_request(stream: &mut TcpStream) -> String {
+        let mut held = Vec::new();
+        let mut part = [0u8; 4096];
+        loop {
+            let read = stream.read(&mut part).unwrap_or(0);
+            held.extend_from_slice(&part[..read]);
+            let text = String::from_utf8_lossy(&held).into_owned();
+            let whole = text.split_once("\r\n\r\n").is_some_and(|(head, body)| {
+                head.lines()
+                    .find_map(|line| {
+                        line.to_lowercase()
+                            .strip_prefix("content-length: ")?
+                            .parse()
+                            .ok()
+                    })
+                    .is_none_or(|length: usize| body.len() >= length)
+            });
+            if whole || read == 0 {
+                return text;
+            }
+        }
     }
 }

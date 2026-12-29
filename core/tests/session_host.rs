@@ -934,6 +934,44 @@ fn a_saved_receipt_does_not_hold_the_receipts_before_it() {
 }
 
 #[test]
+fn a_campaign_remembers_every_command_across_later_ones_and_a_restart() {
+    let (dir, host, addr) = served_desk("enedi-host-history");
+    let (_, _, ada) = desk_call(addr, "dm_token=guest-token", "GET", "/api/state", "");
+    let (_, _, ada) = desk_call(addr, &ada, "POST", "/api/seats/claim", r#"{"seat":"ada"}"#);
+    for turn in 0..3 {
+        let act =
+            format!(r#"{{"type":"kernel_action","action":"mark","command_id":"cmd-{turn}"}}"#);
+        let (status, played, _) = desk_call(addr, &ada, "POST", "/api/act", &act);
+        assert_eq!(status, 200, "{played}");
+    }
+    let history = |host: &NativeHost| {
+        let log = host.snapshot()["campaigns"]["dock-campaign"]["session"]["command_log"].clone();
+        let mut rows: Vec<(i64, String)> = log
+            .as_object()
+            .unwrap()
+            .iter()
+            .map(|(id, row)| (row["seq"].as_i64().unwrap(), id.clone()))
+            .collect();
+        rows.sort();
+        rows
+    };
+    let kept = history(&host);
+    let names: Vec<(i64, &str)> = kept.iter().map(|(at, id)| (*at, id.as_str())).collect();
+    assert_eq!(names, [(1, "cmd-0"), (2, "cmd-1"), (3, "cmd-2")]);
+
+    // Neither a receipt nor a player's desk carries the history again.
+    let receipt = host.snapshot()["receipts"]["cmd-2"].to_string();
+    assert!(!receipt.contains("cmd-0"), "{receipt}");
+    let (_, seen, _) = desk_call(addr, &ada, "GET", "/api/state", "");
+    assert!(!seen.to_string().contains("command_log"), "{seen}");
+
+    let path = host.path.clone();
+    let opened = NativeHost::open(&path, "dock-campaign", json!({})).unwrap();
+    assert_eq!(history(&opened), kept);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_gm_secret_told_to_one_seat_reaches_that_seat_once() {
     let (dir, host, addr) = served_desk("enedi-host-gm-fact");
     let mut seats = Vec::new();

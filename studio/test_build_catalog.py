@@ -3,6 +3,7 @@
 import gzip
 import json
 import unittest
+import zipfile
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -11,7 +12,7 @@ from dmcore import book, kernels, systems
 from dmcore.book_plan import compile as compile_book
 from studio.build_catalog import (
     light_reading, preview_quorum, project, project_chapters, reset_studio_book, runtime_dump,
-    save_studio_book, written_book,
+    save_studio_book, table_rules, written_book,
 )
 
 
@@ -283,6 +284,10 @@ class TestStudioRules(unittest.TestCase):
         self.assertEqual(set(shipped), set(made))
         for key in made:
             self.assertTrue(settled(shipped[key]) == settled(made[key]), f"{key} is out of date")
+        with zipfile.ZipFile(path.parents[2] / "core" / "data" / "table_rules.zip") as shelf:
+            held = {Path(name).stem: json.loads(shelf.read(name)) for name in shelf.namelist()}
+        made = json.loads(json.dumps(table_rules()))
+        self.assertEqual(settled(held), settled(made), "the table rules are out of date")
 
     def test_pinned_check_and_card_piles_survive_save_and_reopen(self):
         with TemporaryDirectory() as directory, patch.object(systems, "OVERLAY_DIR", Path(directory)):

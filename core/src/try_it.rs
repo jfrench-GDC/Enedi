@@ -507,6 +507,46 @@ mod tests {
     }
 
     #[test]
+    fn a_try_reads_each_number_from_the_source_the_author_chose() {
+        let document = |source: Value| {
+            json!({
+                "version": 1, "binding_version": 2, "revision": "1",
+                "resources": [
+                    {"id": "force", "label": "Force", "min": 0, "max": 9, "initial": 4, "owner": "personal"},
+                    {"id": "store", "label": "Store", "min": 0, "max": 99, "initial": 0, "owner": "shared"}
+                ],
+                "values": [{"id": "limit", "label": "Limit", "type": "number", "initial": 7}],
+                "procedures": [
+                    {"id": "push", "label": "Push", "player_action": true, "outputs": [],
+                     "inputs": [source],
+                     "steps": [{"op": "adjust", "resource": "store", "amount": {"ref": "input.force"}}]},
+                    {"id": "unfinished", "label": "Unfinished", "player_action": true, "outputs": [],
+                     "inputs": [{"name": "force", "type": "number"}], "steps": []}
+                ]
+            })
+        };
+        let sample = |document: Value| {
+            dispatch(
+                &json!({"command": "sample", "procedure": "push", "seed": 1, "document": document}),
+            )
+        };
+        let chosen = sample(document(
+            json!({"name": "force", "type": "number", "source": {"ref": "value.limit"}}),
+        ));
+        assert_eq!(
+            chosen["result"]["changes"],
+            json!(["Store · 0 → 7"]),
+            "{chosen}"
+        );
+        let open = sample(document(json!({"name": "force", "type": "number"})));
+        assert!(open["result"].is_null(), "{open}");
+        assert_eq!(
+            open["diagnostics"][0]["path"],
+            "procedures.push.inputs.force.source"
+        );
+    }
+
+    #[test]
     fn a_try_reads_the_source_the_author_chose() {
         let slot = |source: Value| json!([{"name": "force", "type": "number", "source": source}]);
         let steps =

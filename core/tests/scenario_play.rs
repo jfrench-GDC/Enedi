@@ -66,6 +66,10 @@ struct Table {
 
 impl Table {
     fn open() -> Self {
+        Self::of(HARBOUR)
+    }
+
+    fn of(scenario: &str) -> Self {
         let dir = std::env::temp_dir().join(format!(
             "enedi-scenario-play-{}-{:?}",
             std::process::id(),
@@ -73,7 +77,7 @@ impl Table {
         ));
         std::fs::create_dir_all(&dir).unwrap();
         let path: PathBuf = dir.join("harbour.yaml");
-        std::fs::write(&path, HARBOUR).unwrap();
+        std::fs::write(&path, scenario).unwrap();
         let campaign = campaign_from_scenario(&path, "harbour").unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
         let mut table = Table {
@@ -185,6 +189,34 @@ fn requirement_21_a_rule_teaches_one_seat_and_opens_its_door_journal_and_links()
     table.does("ada", json!({"type": "move", "location": "vault"}));
     assert_eq!(table.campaign()["current_location"], "vault");
     assert!(table.view("bram").to_string().contains("ENTRY-VAULT"));
+}
+
+#[test]
+fn requirement_21_a_lesson_that_waits_for_the_gm_reaches_the_seat_that_asked() {
+    let ask = r#"
+- id: ask-leave
+  steps:
+  - {op: choice, as: n, type: number, participant: gm, prompt: How high?, external: {domain: {type: integer, min: 1, max: 100}, audience: gm, timeout: hold, continuation: resume}}
+  - {op: emit, event: learn, for: scenario, payload: {fact: tide-table}}
+"#;
+    let mut table = Table::of(&format!("{}{ask}", HARBOUR.trim_end()));
+    let play = |id: &str, actor: &str| json!({"type": "play", "id": id, "procedure": "ask-leave", "actor": actor, "inputs": {}});
+    let answer =
+        |id: &str| json!({"type": "answer", "id": id, "actor": "", "choice": {"value": 5}});
+
+    // A rule the GM runs for nobody teaches nobody.
+    table.ask(json!({"op": "submit", "connection_id": "gm", "command": play("p1", "")}));
+    table.ask(json!({"op": "submit", "connection_id": "gm", "command": answer("a1")}));
+    assert_eq!(table.campaign()["facts"][0]["known_by"], json!([]));
+
+    table.ask(json!({"op": "submit", "connection_id": "ada", "command": play("p2", "ada")}));
+    assert_eq!(table.view("ada")["facts"], json!([]));
+    table.ask(json!({"op": "submit", "connection_id": "gm", "command": answer("a2")}));
+    assert_eq!(table.campaign()["facts"][0]["known_by"], json!(["ada"]));
+    let ada = table.view("ada");
+    assert_eq!(names(&ada["facts"], "id"), ["tide-table"]);
+    assert_eq!(names(&ada["play"]["journal"], "id"), ["j-start", "j-tide"]);
+    assert_eq!(table.view("bram")["facts"], json!([]));
 }
 
 #[test]

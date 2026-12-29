@@ -668,7 +668,7 @@ fn submit(session: &Session, draft: Value, package: Package) -> Result<String, S
 /// is what lets them fetch this version again after a newer one replaces it.
 fn download(session: &Session, id: &str, route: &str) -> Result<Fetched, String> {
     let info = match shop_post(session, route, &json!({ "id": id }), false) {
-        // The deployed Node service has no `/install`.
+        // The service deployed before this one has no `/install`.
         Err(err) if route == "/install" && err == "Not found." => {
             shop_post(session, "/download", &json!({ "id": id }), false)?
         }
@@ -710,7 +710,7 @@ fn review_detail(session: &Session, id: &str) -> Result<(Option<Checks>, Vec<Eve
     .map_err(Fail::text)?;
     let events: Vec<Event> = platform::rows(
         &token,
-        &format!("shop_events?select=*&submission_id=eq.{id}&order=at.asc"),
+        &format!("shop_events?select=*&submission_id=eq.{id}&action=neq.installed&order=at.asc"),
     )
     .map_err(Fail::text)?;
     Ok((checks.into_iter().next(), events))

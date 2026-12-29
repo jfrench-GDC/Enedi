@@ -31,6 +31,48 @@ window.enediErrors = [];
     window.enediFailed = show;
 })();
 </script>
+<script>
+// Studio waits on some requests in place. Firefox runs the page's queued tasks and messages
+// meanwhile, and one that wakes Studio in the middle of a frame stops it. Hold them until the
+// frame that is waiting has finished.
+(() => {
+    let waiting = 0;
+    let over = Promise.resolve();
+    const send = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.send = function (...body) {
+        let done;
+        if (!waiting++) over = new Promise((resolve) => { done = resolve; });
+        try {
+            return send.apply(this, body);
+        } finally {
+            waiting--;
+            done?.();
+        }
+    };
+    const held = async () => { while (waiting) await over; };
+    if (window.scheduler?.postTask) {
+        const post = scheduler.postTask.bind(scheduler);
+        scheduler.postTask = (run, options) => post(async () => {
+            if (waiting) await held();
+            // Studio frees a task it has called off, so one that was held must not run then.
+            if (!options?.signal?.aborted) return run();
+        }, options);
+    }
+    const port = Object.getOwnPropertyDescriptor(MessagePort.prototype, 'onmessage');
+    const runs = new WeakMap();
+    Object.defineProperty(MessagePort.prototype, 'onmessage', {
+        ...port,
+        get() { return runs.get(this) ?? null; },
+        set(run) {
+            runs.set(this, run);
+            port.set.call(this, run && (async (event) => {
+                if (waiting) await held();
+                if (runs.get(this) === run) run.call(this, event);
+            }));
+        },
+    });
+})();
+</script>
 <script type="module">
 import init from './app.js';
 try {

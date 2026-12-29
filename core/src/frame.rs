@@ -220,7 +220,7 @@ fn valid(frame: &[Value]) -> bool {
     !frame.is_empty() && frame.iter().all(grounded)
 }
 
-fn digest(frame: &[Value]) -> String {
+pub(crate) fn digest(frame: &[Value]) -> String {
     let canonical: Vec<_> = frame.iter().map(|w| {
         let mut cites: Vec<_> = w["cites"].as_array().into_iter().flatten()
             .map(text).filter(|s| !s.is_empty()).collect();

@@ -5,6 +5,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
@@ -81,6 +82,19 @@ impl CatalogWorker {
         })
     }
 
+    /// Whether the process has ended. Its pipes close a moment before it does,
+    /// so `wait` is how long to give it.
+    pub fn stopped(&mut self, wait: Duration) -> bool {
+        let deadline = Instant::now() + wait;
+        while matches!(self.child.try_wait(), Ok(None)) {
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        true
+    }
+
     pub fn request(&self, body: Value) -> Result<(u16, Value), String> {
         let mut stdin = self.stdin.lock().map_err(|err| err.to_string())?;
         let mut stdout = self.stdout.lock().map_err(|err| err.to_string())?;
@@ -92,6 +106,9 @@ impl CatalogWorker {
         stdout
             .read_line(&mut line)
             .map_err(|err| format!("the catalogue worker stopped: {err}"))?;
+        if line.is_empty() {
+            return Err("the catalogue worker stopped".into());
+        }
         let reply: Value = serde_json::from_str(line.trim())
             .map_err(|err| format!("the catalogue worker sent a bad reply: {err}"))?;
         let status = reply.get("status").and_then(Value::as_u64).unwrap_or(500) as u16;
@@ -106,12 +123,12 @@ impl Drop for CatalogWorker {
             let _ = writeln!(stdin, "{}", json!({"op": "shutdown"}));
             let _ = stdin.flush();
         }
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        let deadline = Instant::now() + Duration::from_secs(2);
         loop {
             match self.child.try_wait() {
                 Ok(Some(_)) => return,
-                Ok(None) if std::time::Instant::now() < deadline => {
-                    std::thread::sleep(std::time::Duration::from_millis(20));
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(20));
                 }
                 _ => break,
             }
@@ -215,7 +232,7 @@ pub fn catalog_database(database: &str) -> String {
 
 /// Tables saved before the native host kept catalogue play in the main file.
 /// The worker starts from a copy of them, and the main file keeps its own.
-fn adopt_saved_tables(database: &str, catalog_db: &str) -> Result<(), String> {
+pub(crate) fn adopt_saved_tables(database: &str, catalog_db: &str) -> Result<(), String> {
     if Path::new(catalog_db).exists() || !Path::new(database).is_file() {
         return Ok(());
     }
@@ -244,6 +261,18 @@ fn adopt_saved_tables(database: &str, catalog_db: &str) -> Result<(), String> {
     std::fs::rename(&part, catalog_db).map_err(|err| failed(err.to_string()))
 }
 
+/// The folder whose scenarios and rulesets this table plays.
+pub(crate) fn content_dir() -> PathBuf {
+    let named = ["ENEDI_TABLE_CONTENT", "DM_CONTENT"]
+        .iter()
+        .find_map(|name| std::env::var(name).ok().filter(|path| !path.is_empty()));
+    match (named, HOME.get()) {
+        (Some(path), _) => PathBuf::from(path),
+        (None, Some(home)) => home.content.clone(),
+        (None, None) => engine_dir(),
+    }
+}
+
 fn python_program() -> String {
     if let Ok(path) = std::env::var("DM_PYTHON") {
         if !path.is_empty() {
@@ -256,7 +285,7 @@ fn python_program() -> String {
     "python3".into()
 }
 
-fn engine_dir() -> PathBuf {
+pub(crate) fn engine_dir() -> PathBuf {
     if let Ok(path) = std::env::var("DM_ENGINE_DIR") {
         let path = PathBuf::from(path);
         if path.is_dir() {
