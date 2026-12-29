@@ -354,7 +354,8 @@ impl Table {
         }
         if hostile && Self::alive(&self.campaign["entities"][foe]) {
             self.raise_threat(who);
-            if hit {
+            // Where a pool is rolled each round, foes answer when it is next rolled.
+            if hit && !self.pooled() {
                 self.stage_blow(who, foe)?;
             }
         }

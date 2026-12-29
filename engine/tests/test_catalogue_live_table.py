@@ -197,7 +197,8 @@ encounters:
 objectives:
 - {{name: Cross the yard, description: Reach the gate.}}
 """
-GAMES = ["d20", "fifth", "fourth", "gurps", "icrpg", "ore", "osr", "tiny", "fitd", "gumshoe", "amber"]
+GAMES = ["d20", "fifth", "fourth", "gurps", "icrpg", "ore", "osr", "tiny", "fitd", "gumshoe", "amber",
+         "dicebound"]
 
 
 def _scenario(name: str, tmp_path: Path) -> Path:
