@@ -160,12 +160,19 @@ pub(super) fn rules(ruleset: &str) -> Result<Value, Stop> {
     let book: Value = bytes
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .ok_or_else(|| elsewhere("rules this host does not have"))?;
-    if truthy(&book["kernels"]) || (!builtin && truthy(&book["procedures"])) {
+    let protocol = truthy(&book["kernels"]) && !builtin;
+    if !protocol && !builtin && truthy(&book["procedures"]["procedures"]) {
         return Err(elsewhere("rules with an engine of their own"));
     }
     let families = usual()?;
     let mut base = match shipped.filter(|_| builtin) {
         Some(rules) => rules,
+        None if protocol => own_book::protocol(&book, held("quorum")?, &families["families"])
+            .map_err(|why| {
+                Stop::Failed(format!(
+                    "The rulebook \u{201c}{ruleset}\u{201d} could not be used. {why}"
+                ))
+            })?,
         None => families["families"][text(&book["family"])].clone(),
     };
     if !base.is_object() {
@@ -209,7 +216,9 @@ impl LiveTable {
         let path = &opening.scenario.to_string_lossy();
         let (document, _) = content::import_table_file(path, content::TABLE_KEYS)
             .map_err(|err| format!("The scenario could not be read: {err}"))?;
-        let document = document.ok_or_else(|| Stop::Elsewhere("rules on their own".into()))?;
+        let document = document.ok_or_else(|| {
+            Stop::Failed("This file has rules and no places, so there is nowhere to play.".into())
+        })?;
         let rules = rules(&ruleset_of(&document))?;
         let scenario = raw_text(&document["id"]);
 

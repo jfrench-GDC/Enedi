@@ -86,13 +86,70 @@ pub(super) fn rules(id: &str, book: &Value, base: &Value, usual: &Value) -> Resu
     Ok(out)
 }
 
+/// What a book with its own protocol starts from: the debate the host has, with
+/// the moves, costs and ends the author wrote.
+pub(super) fn protocol(
+    book: &Value,
+    debate: Option<Value>,
+    families: &Value,
+) -> Result<Value, String> {
+    let own = &book["kernels"];
+    let written = &own["protocol"];
+    let mut base = debate
+        .filter(|_| written.is_object())
+        .ok_or("It has an engine this build does not play.")?;
+    // The host's own debate has a cast and things on its shelves. A book's own has none.
+    base["premades"] = json!([]);
+    let bare = &families["blank"];
+    let start = if base["bare"].is_object() {
+        "bare"
+    } else {
+        "profile"
+    };
+    base["kit"] = bare["kit"].clone();
+    base[start]["kit"] = bare["profile"]["kit"].clone();
+    base[start]["kernels"] = own.clone();
+    base[start]["kernel_host"] = own["host"].clone();
+    base[start]["runtime_status"] = json!("declarative");
+    base["shipped"] = json!(false);
+
+    let frame = &mut base["runtime"]["spec"]["frame"];
+    let known = rows(&frame["moves"]).to_vec();
+    let mut moves = Vec::new();
+    for row in rows(&written["moves"]) {
+        let by = if row["op"].is_null() { "id" } else { "op" };
+        let mut own = known
+            .iter()
+            .find(|held| held[by] == row[by])
+            .cloned()
+            .ok_or_else(|| format!("Nothing here plays the move {}.", quoted(&text(&row["id"]))))?;
+        own["id"] = row["id"].clone();
+        own["cost"] = row["cost"]["Attention"].clone();
+        own["discounts"] = json!(fields(&row["discounts"]));
+        moves.push(own);
+    }
+    frame["moves"] = json!(moves);
+    frame["scenario_drift"] = json!(false);
+    frame["ordered_batch"] = json!(true);
+    for ends in ["win", "lose"] {
+        for (key, value) in fields(&written[ends]) {
+            frame[key] = value;
+        }
+    }
+    crate::frame::project(&json!({"type": "validate", "program": frame}).to_string())
+        .map_err(|err| err.to_string())?;
+    Ok(base)
+}
+
 fn profile(id: &str, book: &Value, start: &Value, shelf: &Value, usual: &Value) -> Value {
     let mut out = start.clone();
     out["id"] = json!(id);
     if truthy(&book["name"]) {
         out["name"] = json!(cut(&raw_text(&book["name"]), 80));
     }
-    for flag in FLAGS {
+    // What a debate's desk has on it goes with its engine, not with the book.
+    let debate = out["runtime_status"] == "declarative";
+    for flag in FLAGS.iter().filter(|_| !debate).copied() {
         if let Some(on) = book.get(flag) {
             out[flag] = json!(truthy(on));
         }
@@ -186,6 +243,9 @@ fn profile(id: &str, book: &Value, start: &Value, shelf: &Value, usual: &Value) 
             }
         }
     }
+    if debate {
+        out["procedures_revision"] = json!(format!("{}-{id}", text(&out["family"])));
+    }
     if book["procedures_history"].is_array() {
         out["procedures_history"] = book["procedures_history"].clone();
     }
@@ -234,6 +294,13 @@ fn runtime(
         tune(&mut action.1["rules"], settings);
     }
     out["digest"] = json!(digest(&out["spec"]));
+    if profile["runtime_status"] == "declarative" {
+        // A protocol of the book's own is pinned whole, with its checks inside.
+        let mut pin = json!({"kind": "declarative", "spec": profile["kernels"],
+            "revision": digest(book), "check": out});
+        pin["digest"] = json!(digest(&pin));
+        return Ok(pin);
+    }
     if base[pool::PIN]["document"].is_object() {
         let document = own_pool::document(&base[pool::PIN]["document"], profile);
         out[pool::PIN]["digest"] = json!(digest(&document));

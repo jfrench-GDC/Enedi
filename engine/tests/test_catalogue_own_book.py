@@ -6,13 +6,19 @@ import json
 import os
 
 import pytest
+import yaml
 
 from dmcore import serve, systems
 from dmcore.creation import premades
+from dmcore.playtest_stats import feature_manifest
 from dmcore.provider import ScriptedProvider
+from dmcore.scenario import load_scenario
 from dmcore.serve import build_app
+from dmcore.state import StateStore
+from dmcore.synthetic_play import run_automated_playtests
 
 from . import test_catalogue_live_table as live
+from . import test_catalogue_stats as stats
 from .test_catalogue_play_parity import _differences
 
 FAMILY_BOOKS = {name: {"family": name, "sheet": sheet} for name, sheet in systems._AUTHORED_FAMILIES.items()}
@@ -62,6 +68,46 @@ def test_a_changed_shipped_rulebook_plays_without_python(game, tmp_path, monkeyp
     _plays(game, {**HOUSE, **CHANGED.get(game, {})}, tmp_path, monkeypatch)
 
 
+RELAY = json.loads((systems.OVERLAY_DIR / "relay-compact.json").read_text(encoding="utf-8"))
+OPS = {"propose": "insert_warrant", "cite": "add_cites", "challenge": "open_challenge", "revise": "amend_warrant",
+       "retrieve": "reveal_fact", "seal": "seal_frame", "pass": "wait"}
+
+
+def _relay(rename: bool) -> dict:
+    book = json.loads(json.dumps(RELAY)) | {"name": "Our Relay", "forked_from": "relay-compact"}
+    book.pop("id")
+    book["characters"] = [{"id": row["id"], **row["draft"]} for row in premades("quorum")]
+    if rename:
+        protocol = book["kernels"]["protocol"]
+        for move in protocol["moves"]:
+            move |= {"id": f"our_{move['id']}", "op": OPS[move["id"]], "cost": {"Attention": 1}}
+            move.pop("discounts", None)
+        protocol["win"] = {"min_seals": "all", "max_open_challenges": None}
+        protocol["lose"] = {"ticks_lte": 0, "drift_gte": 5}
+        book |= HOUSE
+    return book
+
+
+@pytest.mark.parametrize("renamed", [False, True], ids=["copied", "renamed"])
+def test_a_copied_debate_plays_without_python(renamed, tmp_path, monkeypatch):
+    named = "our_{}" if renamed else "{}"
+    throw = ("gm", "/api/act", {"type": "continue_roll"})
+    moves = []
+    for key, (move, words) in enumerate([
+            ("propose", {"text": "The bearing holds", "cites": ["seed-carrier"]}), ("retrieve", {}), ("pass", {}),
+            ("propose", {"text": "Nobody knows", "gap": True}), ("challenge", {}), ("seal", {}), ("pass", {})]):
+        body = {"type": named.format(move), "command_id": f"move-{key}", **words}
+        moves += [("gm", "/api/act", body), throw]
+    moves += [("player", "/api/turn", {"text": "Propose a warrant: It holds"}), throw]
+    scene = yaml.safe_load((live.SCENARIOS / "signal_accord.yaml").read_text(encoding="utf-8"))
+    # Alone at the table, each move ends a round.
+    scene |= {"ruleset": "our-relay", "party": scene["party"][:1],
+              "facts": [{**fact, "known_by": []} for fact in scene["facts"]]}
+    done = _plays("our-relay", _relay(renamed), tmp_path, monkeypatch,
+           yaml.safe_dump(scene, sort_keys=False), moves)
+    assert done >= {named.format(move) for move in ("propose", "pass", *([] if renamed else ["seal"]))}
+
+
 DICE_BOOKS = {
     "a_world": {"world": HOUSE["world"]},
     "numbers": CHANGED["dicebound"],
@@ -82,17 +128,66 @@ def test_a_changed_dice_game_writes_the_same_procedures(name, tmp_path, monkeypa
     assert not _differences(*pins)
 
 
-def _plays(ruleset: str, book: dict, tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize("name", ["d20", "pool", "storyteller", "dicebound", "debate"])
+def test_stats_plays_a_changed_rulebook_without_python(name, tmp_path, monkeypatch):
+    ruleset, book = f"my-{name}", {**FAMILY_BOOKS.get(name, {}), **HOUSE, **CHANGED.get(name, {})}
+    if name == "debate":
+        book = _relay(True)
+    elif name == "dicebound":
+        ruleset = name
+    else:
+        book |= _program(name)
+    _book(ruleset, book, tmp_path, monkeypatch)
+    monkeypatch.setenv("ENEDI_TABLE_CONTENT", str(tmp_path))
+    path = tmp_path / "yard.yaml"
+    path.write_text(live.FIGHT.format(ruleset=ruleset), encoding="utf-8")
+    ours, theirs = tmp_path / "rust.sqlite", tmp_path / "python.sqlite"
+    scenario = load_scenario(str(path))
+    store = StateStore(str(theirs))
+    expected = run_automated_playtests(
+        scenario, store, n_det=2, n_live=0, step_cap=30, use_llm=False,
+        manifest=feature_manifest(scenario.raw, scenario.ruleset))
+    store.close()
+    monkeypatch.setenv("DM_PYTHON", "/no/python/here")
+    played = stats._ask(ours, "--cmd", "batch", "--scenario", str(path), "--n-det", "2", "--n-live", "0", "--step-cap", "30")
+    assert len(played["runs"]) == 2 and played["runs"][0]["steps"] > 1
+    for mine, other in zip(played["runs"], expected["runs"]):
+        kept = [stats._kept(ours, mine), stats._kept(theirs, other)]
+        for save in kept:
+            if save["campaign"]["runtime"]["kind"] == "declarative":
+                assert save["campaign"]["runtime"].pop("revision") and save["campaign"]["runtime"].pop("digest")
+        assert not _differences({**mine, "campaign_id": ""}, {**other, "campaign_id": ""})
+        assert not _differences(*kept)
+        again = stats._ask(ours, "--cmd", "replay", "--scenario-id", scenario.id, "--campaign", mine["campaign_id"])
+        assert again["ok"], again
+
+
+def test_a_file_with_rules_and_no_places_is_refused(tmp_path):
+    path = tmp_path / "rules.yaml"
+    path.write_text("ruleset: d20\nsecret: hush\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="not imported"):
+        build_app(str(path), db=str(tmp_path / "python.sqlite"), campaign_id="table")
+    with pytest.raises(AssertionError, match="This file has rules and no places"):
+        with live._host(path, tmp_path / "table.sqlite"):
+            pass
+
+
+def _book(ruleset: str, book: dict, tmp_path, monkeypatch) -> None:
     books = tmp_path / "rulesets"
     books.mkdir()
     (books / f"{ruleset}.json").write_text(json.dumps(book), encoding="utf-8")
     monkeypatch.setattr(systems, "OVERLAY_DIR", books)
+
+
+def _plays(ruleset: str, book: dict, tmp_path, monkeypatch, scene: str = live.FIGHT, more: list = ()) -> set:
+    _book(ruleset, book, tmp_path, monkeypatch)
     path = tmp_path / "yard.yaml"
-    path.write_text(live.FIGHT.format(ruleset=ruleset), encoding="utf-8")
+    path.write_text(scene.format(ruleset=ruleset) if scene is live.FIGHT else scene, encoding="utf-8")
     app = build_app(str(path), db=str(tmp_path / "python.sqlite"), campaign_id="table", seed=5, manual=True,
                     provider=ScriptedProvider(), validate=True)
     app._hold_live_rolls()
     seat = app._party_pcs()[0].id
+    done = set()
     gm, player = live.Seat("host-of-this-test"), live.Seat("guest-of-this-test")
     monkeypatch.setitem(os.environ, "ENEDI_TABLE_CONTENT", str(tmp_path))
     with live._host(path, tmp_path / "table.sqlite", gm, player):
@@ -106,7 +201,7 @@ def _plays(ruleset: str, book: dict, tmp_path, monkeypatch) -> None:
         theirs = json.loads(json.dumps(theirs))
         for key in ("schema", "premades", "template", "ruleset_name"):
             assert not _differences((ours["character_choice"] or {}).get(key), (theirs["character_choice"] or {}).get(key)), key
-        for who, route, body in live._presses(app.scenario):
+        for who, route, body in [*live._presses(app.scenario), *more]:
             if route == "/api/character/check" or not body.get("id", True):
                 continue
             status, reply = {"gm": gm, "player": player}[who].ask(route, body)
@@ -114,7 +209,16 @@ def _plays(ruleset: str, book: dict, tmp_path, monkeypatch) -> None:
                       "seat": "" if who == "gm" else seat}
             expected, answer = serve.catalog_dispatch(app, wanted)
             assert (status, reply.get("error")) == (expected, answer.get("error")), (who, route, body)
+            if status == 200:
+                done.add(body.get("type"))
     app.store.close()
     ours, theirs = tmp_path / "table.sqlite.catalog.sqlite", tmp_path / "python.sqlite"
-    assert not _differences(live._saved(ours), live._saved(theirs))
+    saves = [live._saved(ours), live._saved(theirs)]
+    for save in saves:
+        runtime = save["campaign"]["runtime"]
+        if runtime["kind"] == "declarative":
+            # Each side marks the book it read in its own way, and seals the pin with that mark.
+            assert runtime.pop("revision") and runtime.pop("digest")
+    assert not _differences(*saves)
     assert not _differences(live._log(ours), live._log(theirs))
+    return done
