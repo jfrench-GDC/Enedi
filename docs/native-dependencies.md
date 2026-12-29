@@ -14,7 +14,7 @@ Each row was played side by side with the Python rules until both gave the same 
 | Scenes, travel, gear, talk, clocks, foes' turns, damage dice and hit points | `core/src/catalogue_play` | The same 175 games | `core/tests/recorded_play.rs` |
 | Dicebound's pools, omens, light and marks | `core/src/catalogue_play` | Every place of Nightmare Dicebound, and a yard fight | `core/tests/recorded_play.rs`, `core/tests/recorded_tables.rs` |
 | A whole table: what each screen shows, characters, the GM's powers, typed turns, commands sent twice, restarts, an edited scenario, the save and the play log | `core/src/catalogue_play/live.rs`, `core/src/native_host.rs` | 65 tables of all 23 shipped rulebooks | `core/tests/recorded_tables.rs` |
-| Rulebooks edited or copied from a shipped one | `core/src/catalogue_play` | 49 tables | `core/tests/recorded_tables.rs` |
+| Rulebooks edited or copied from a shipped one | `core/src/catalogue_play` | 52 tables | `core/tests/recorded_tables.rs` |
 | Games that Stats plays by itself, and their replay | `core/src/stats` | 21 games, each played twice and replayed | `core/tests/recorded_tables.rs` |
 | Procedure games | `core/src/executor.rs`, `core/src/session_host.rs` | 461 tapes | `core/tests/executor_tapes.rs` |
 
@@ -28,7 +28,6 @@ None of these is part of playing. [M6](plan.md#m6--retire-the-interpreter-safely
 |---|---|---|
 | The Python rules, which the engine tests still run and compare with | `engine/dmcore`, `engine/tests` | M6 |
 | The Python bindings of the Rust core, which those tests call | `core/src/lib.rs`, feature `python` | M6 |
-| The Python that the Mac app carries and no longer starts | `packaging/macos/build-app.sh` | M6 |
 | Making the shipped rules and Studio's catalogue from the Python rules | `studio/build_catalog.py` | M7 |
 | Quality checks, the acceptance register and the test runner | `tools`, `engine/scripts` | M7 |
 
