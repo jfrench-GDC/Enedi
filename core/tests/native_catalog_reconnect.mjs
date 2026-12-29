@@ -126,14 +126,13 @@ function button(page, name) {
   return page.getByRole("button", { name, exact: typeof name === "string" });
 }
 
-/** Press Continue for each roll the table stops on, and return the settled state. */
-async function continued(page) {
-  const late = Date.now() + 60000;
+/** The press that asked for a roll also throws it, so the state settles with no second press. */
+async function settled(page) {
+  const late = Date.now() + 15000;
   let state = await pageState(page);
   while (state.body.roll_continue) {
-    if (Date.now() > late) throw new Error("Continue never settled the roll");
-    const reply = await pressToSend(button(page, "Continue"), "/api/act");
-    if (!reply.ok()) throw new Error(`continue refused ${reply.status()}`);
+    if (Date.now() > late) throw new Error("the roll waited for a second press");
+    await page.waitForTimeout(50);
     state = await pageState(page);
   }
   return state;
@@ -189,7 +188,7 @@ try {
   for (let round = 0; round < 8; round++) {
     const reply = await pressToSend(button(player, /Roll|Next round/), "/api/round");
     if (!reply.ok()) throw new Error(`round refused ${reply.status()}`);
-    const state = await continued(player);
+    const state = await settled(player);
     foe = townsman(state.body);
     if (foe) break;
   }
@@ -199,7 +198,7 @@ try {
 
   const strikeReply = await pressToSend(button(player, /Strike Red Townsman/), "/api/strike");
   if (!strikeReply.ok()) throw new Error(`strike refused ${strikeReply.status()}`);
-  const afterStrike = await continued(player);
+  const afterStrike = await settled(player);
   const wounded = townsman(afterStrike.body);
   const woundedHp = hp(wounded);
   if (woundedHp == null || !(woundedHp < before)) {
