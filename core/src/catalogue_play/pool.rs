@@ -9,7 +9,7 @@ use super::table::{refuse, Play, Table};
 use super::value::*;
 
 /// Where saves keep the rules of these games.
-const PIN: &str = "dicebound";
+pub(super) const PIN: &str = "dicebound";
 const ATTRIBUTES: &[&str] = &["Brawn", "Finesse", "Vision", "Insight"];
 const DIE_NAMES: &[&str] = &[
     "iron", "glass", "bone", "ash", "ember", "slate", "oak", "steel",

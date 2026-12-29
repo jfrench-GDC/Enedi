@@ -10,6 +10,7 @@ use sha2::{Digest, Sha256};
 use super::creation;
 use super::live::Stop;
 use super::value::*;
+use super::{own_pool, pool};
 use crate::store;
 
 const FLAGS: [&str; 6] = [
@@ -69,10 +70,6 @@ pub(super) fn rules(id: &str, book: &Value, base: &Value, usual: &Value) -> Resu
     }
     let shipped = truthy(&base["shipped"]);
     let profile = profile(id, book, start, &base["kit"], usual);
-    if base["runtime"]["dicebound"].is_object() && profile["rules"] != start["rules"] {
-        // Its procedures are written out from its numbers.
-        return Err(Stop::Elsewhere(format!("{id}: a dice pool of its own")));
-    }
     let runtime = runtime(id, book, &profile, &base["runtime"], shipped)
         .map_err(|why| wrong(&format!("could not be used. {why}")))?;
     let mut out = json!({
@@ -236,10 +233,16 @@ fn runtime(
     for action in spec["actions"].as_object_mut().into_iter().flatten() {
         tune(&mut action.1["rules"], settings);
     }
-    out["digest"] = json!(format!(
-        "{:x}",
-        Sha256::digest(store::canonical_json(&out["spec"]))
-    ));
+    out["digest"] = json!(digest(&out["spec"]));
+    if base[pool::PIN]["document"].is_object() {
+        let document = own_pool::document(&base[pool::PIN]["document"], profile);
+        out[pool::PIN]["digest"] = json!(digest(&document));
+        out[pool::PIN]["document"] = document;
+        match own_pool::bargain(settings) {
+            Some(bargain) => out[pool::PIN]["bargain"] = bargain,
+            None => drop_key(&mut out[pool::PIN], "bargain"),
+        }
+    }
     if profile["procedures_origin"] == "authored" && out["procedures"].is_null() {
         let document = &profile["procedures"];
         if !rows(&document["procedures"]).is_empty() {
@@ -247,6 +250,10 @@ fn runtime(
         }
     }
     Ok(out)
+}
+
+fn digest(value: &Value) -> String {
+    format!("{:x}", Sha256::digest(store::canonical_json(value)))
 }
 
 fn tune(held: &mut Value, settings: &Value) {

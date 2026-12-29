@@ -30,6 +30,9 @@ CHANGED = {
     "pool": {"rules": {"attributes": ["Strength", "Wits"], "skills": ["Fight", "Endure", "Shoot"], "success_on": 5}},
     "ore": {"attributes": ["Body", "Mind"]},
     "brp": {"forked_from": "brp"},
+    "dicebound": {"rules": {
+        "attributes": ["Grit", "Finesse", "Insight"], "die_sides": 6, "face_cap": 2, "fist_attributes": ["Finesse"],
+        "fist_damage": 3, "crit_natural": 19, "crit_multiplier": 3, "recall_cost": {"Grit": 2}, "bargain_die": "coal", "bargain_seed": 9}},
     "fate": {"forked_from": "contextbound", "hands": True},
 }
 
@@ -57,6 +60,26 @@ def test_a_copied_rulebook_plays_without_python(family, changed, tmp_path, monke
 @pytest.mark.parametrize("game", ["d20", "coc7", "ember-lite", "contextbound", "storyteller", "dicebound"])
 def test_a_changed_shipped_rulebook_plays_without_python(game, tmp_path, monkeypatch):
     _plays(game, {**HOUSE, **CHANGED.get(game, {})}, tmp_path, monkeypatch)
+
+
+DICE_BOOKS = {
+    "a_world": {"world": HOUSE["world"]},
+    "numbers": CHANGED["dicebound"],
+    "words": {"name": "Ours"},
+    "light": {"rules": {"env_severity": {"dim": 0, "deep fog": 1, "fog": 1, "night": 4}, "env_sanity": {"night": -2, "lit": 1}}},
+    "free": {"rules": {"bargain_npc": "", "bargain": {}, "recall_cost": {}, "fist_attributes": ["Nothing"], "fumble_natural": 2}},
+    "party": {"starter_party": [{"name": "Ash", "dice": [{"id": "oak", "faces": [{"Brawn": 1}, "blank", 3]}]}]},
+}
+
+
+@pytest.mark.parametrize("name", sorted(DICE_BOOKS))
+def test_a_changed_dice_game_writes_the_same_procedures(name, tmp_path, monkeypatch):
+    """The game's own document is what Rust plays the pool by, so it is compared whole."""
+    _plays("dicebound", DICE_BOOKS[name], tmp_path, monkeypatch)
+    pins = []
+    for file in ("table.sqlite.catalog.sqlite", "python.sqlite"):
+        pins.append(live._campaign(tmp_path / file).runtime["dicebound"])
+    assert not _differences(*pins)
 
 
 def _plays(ruleset: str, book: dict, tmp_path, monkeypatch) -> None:

@@ -23,6 +23,7 @@ pub mod live;
 mod log;
 mod omens;
 mod own_book;
+mod own_pool;
 pub mod playtest;
 mod pool;
 mod pool_blows;
