@@ -566,7 +566,8 @@ class EvidenceExecution(unittest.TestCase):
             requirements, locks = _register(evidence)
             errors = validate(requirements, locks, {"approvals": []}, root, run_test=run)
         self.assertEqual(errors, [])
-        self.assertEqual(seen, list(evidence.values()))
+        # The tests run side by side, so only the browser ones have a fixed order.
+        self.assertCountEqual(seen, list(evidence.values()))
 
 
 def _register(evidence: dict[str, str]) -> tuple[dict, dict]:
