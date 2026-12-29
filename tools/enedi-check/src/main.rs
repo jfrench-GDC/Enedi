@@ -45,6 +45,10 @@ struct Quality {
     push: PushCfg,
 }
 
+/// The register runs every requirement's test and compiles Studio for some of them.
+/// On GitHub that takes 7 to 10 minutes.
+const ACCEPTANCE_LIMIT: Duration = Duration::from_secs(1200);
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 struct Budgets {
@@ -899,7 +903,7 @@ fn run_pre_commit_family(
             "acceptance",
             &argv,
             root,
-            Duration::from_secs(600),
+            ACCEPTANCE_LIMIT,
             true,
             report,
         );
@@ -1824,7 +1828,7 @@ fn push_tree(
             "acceptance",
             &argv,
             root,
-            Duration::from_secs(600),
+            ACCEPTANCE_LIMIT,
             true,
             &mut report,
         );

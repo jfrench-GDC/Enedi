@@ -64,7 +64,7 @@ jobs:
   enedi-check:
     runs-on: ubuntu-latest
     # The register compiles Studio for its requirement tests.
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
