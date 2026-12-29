@@ -5,11 +5,14 @@ the kit and travel journeys, which own those routes.
 """
 
 import unittest
+from copy import deepcopy
 
 from dmcore import core_bridge
+from tests._m2_clauses import Clauses, change as _change
 from tests._m2_projects import (
     action, adjust, book, branch, calc, lit, published, ref, resource, roll, seed_for, total,
 )
+from tests.test_m2_journeys import WORLD, _document
 
 
 @unittest.skipUnless(core_bridge.rust_available(), "the Rust core is not built")
@@ -101,6 +104,59 @@ class Requirement14(unittest.TestCase):
             table.refuse("bank")
             self.assertEqual(table.balance("coal"), 3)
             table.proof()
+
+
+class Requirement14Places(Clauses):
+    def oil(self, tower=4):
+        world = deepcopy(WORLD)
+        world["places"]["quay"]["connections"] = [{"to": "tower"}]
+        world["places"]["tower"]["holds"] = {"oil": tower}
+        document = {"travel": {"start": "quay"},
+                    "rewards": [{"id": "fill", "label": "Fill the lamp",
+                                 "cost": [{"resource": "oil", "amount": 2}],
+                                 "gives": [_change("grit", 1)]}]}
+        resources = _document({})["resources"] + [
+            {"id": "oil", "label": "Oil", "min": 0, "max": 9, "initial": 1, "owner": "location"}]
+        return document, {"world": world, "resources": resources}
+
+    def test_requirement_14_location_owned_resources(self):
+        document, more = self.oil()
+        table = self.table(document, **more)
+        self.assertEqual((table.value("ada", "oil"), table.value("bo", "oil")), (1, 1))
+        with self.refused(table):
+            table.play("ada", "reward-fill")
+        table.play("ada", "travel-quay-tower")
+        self.assertEqual((table.value("ada", "oil"), table.value("bo", "oil")), (4, 1))
+        table.play("ada", "reward-fill")
+        self.assertEqual((table.value("ada", "oil"), table.value("bo", "oil")), (2, 1))
+        # Whoever stands there finds what is left. Nobody carries it away.
+        table.play("bo", "travel-quay-tower")
+        self.assertEqual(table.value("bo", "oil"), 2)
+        table.play("ada", "travel-tower-quay")
+        self.assertEqual((table.value("ada", "oil"), table.value("ada", "coin")), (1, 3))
+        self.replayed(table)
+        self.reloaded(table)
+
+    def test_requirement_14_object_owned_resources_and_independent_instances(self):
+        table = self.table({"items": [{
+            "id": "lamp", "label": "Lamp", "charges": 2, "starts": [{"who": "ada", "count": 2}, {"who": "bo"}],
+            "used": {"label": "Burn oil", "gives": [{"do": "clock", "track": "tide", "by": 1}]}}]})
+
+        def left(actor):
+            return [row["charges"] for row in table.panel(actor)["journey"]["items"]]
+
+        table.play("ada", "use-lamp")
+        self.assertEqual((left("ada"), left("bo")), ([1, 2], [2]))
+        table.play("bo", "use-lamp")
+        table.play("bo", "use-lamp")
+        self.assertEqual((left("ada"), left("bo")), ([1, 2], [0]))
+        with self.refused(table):
+            table.play("bo", "use-lamp")
+        self.assertEqual(table.clock(), 3)
+        self.reloaded(table)
+
+
+del Clauses
 
 
 if __name__ == "__main__":
