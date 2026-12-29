@@ -9008,6 +9008,114 @@ with tempfile.TemporaryDirectory() as directory:
         assert!(rt.state.chargen.key.is_empty());
     }
 
+    /// The Play panel over real tables at small windows.
+    /// `DM_DEMO_STATES=folder cargo test shoot_play_panel -- --ignored` draws its `play-*.json`.
+    #[test]
+    #[ignore]
+    fn shoot_play_panel() {
+        use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer};
+        let demo = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/demo");
+        let dir = std::env::var("DM_DEMO_STATES").unwrap_or(demo.into());
+        let gpu = Gpu::headless();
+        std::fs::create_dir_all("/tmp/play-panel").ok();
+        for (width, height, scale) in [(1440u32, 900u32, 1u32), (1440, 900, 2), (1100, 640, 1)] {
+            let mut renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
+            let (w, h) = (width * scale, height * scale);
+            let target = Offscreen::new(&gpu.device, w, h);
+            for entry in std::fs::read_dir(&dir).expect("states").flatten() {
+                let name = entry
+                    .path()
+                    .file_stem()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned();
+                let Some(name) = name.strip_prefix("play-") else {
+                    continue;
+                };
+                let state = std::fs::read_to_string(entry.path()).unwrap();
+                let mut rt = playing(&state, (width as f32, height as f32), scale as f32);
+                renderer.render_runtime_to_offscreen(&gpu.device, &gpu.queue, &target, &mut rt);
+                rune::render::write_png(
+                    std::path::Path::new(&format!("/tmp/play-panel/{name}-{width}@{scale}.png")),
+                    w,
+                    h,
+                    &target.read(&gpu.device),
+                )
+                .expect("png");
+            }
+        }
+    }
+
+    /// Scrolls the Play panel's exits, actions and dice until `key` is in view.
+    fn scroll_foot_to(rt: &mut Runtime<Studio>, key: &str) {
+        rt.set_wheel_glide(false);
+        for _ in 0..40 {
+            let ([x, y, w, h], _) = rt.presented("play-foot").unwrap();
+            let ([_, top, _, tall], _) = rt.presented(key).unwrap();
+            if top >= y && top + tall <= y + h {
+                return;
+            }
+            let step = if top < y { 40.0 } else { -40.0 };
+            rt.wheel(x + w / 2.0, y + h / 2.0, step);
+            rt.frame(1.0 / 60.0);
+        }
+        panic!("{key} cannot be scrolled into view");
+    }
+
+    /// A player's desk on `state`, with the Play panel open.
+    fn playing(state: &str, (width, height): (f32, f32), scale: f32) -> Runtime<Studio> {
+        let env = Env {
+            system_dark: true,
+            scale,
+        };
+        let mut rt = Runtime::new(Studio::sample(), view, (width, height), env);
+        rt.set_wheel_glide(false);
+        rt.state.enter_surface(model::Surface::Desk);
+        rt.state.desk_face = model::DeskFace::Player;
+        rt.state.table_state = Some(serde_json::from_str(state).unwrap());
+        rt.state.inspector.set_open(true);
+        rt.invalidate();
+        settle(&mut rt);
+        rt
+    }
+
+    #[test]
+    fn a_short_window_keeps_every_play_action_in_reach() {
+        let dicebound = include_str!("../assets/demo/play-dicebound.json");
+        let coc7 = include_str!("../assets/demo/play-coc7.json");
+        // An ordinary screen (scale 1) also draws the interface larger.
+        for (width, height, scale) in [
+            (1440.0, 900.0, 1.0),
+            (1440.0, 900.0, 2.0),
+            (1100.0, 640.0, 1.0),
+            (1100.0, 640.0, 2.0),
+        ] {
+            // The table after its first round: the next one is always in view.
+            let mut rt = playing(dicebound, (width, height), scale);
+            fully_inside(&rt, "roll-pool", width, height);
+            let (x, y) = rt.find("roll-pool").unwrap();
+            assert!(rt.state.dice_until.is_none());
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(1.0 / 60.0);
+            assert!(rt.state.dice_until.is_some(), "{width}x{height}");
+
+            // A long list of skills scrolls to its end, and so does the dice pool.
+            for (state, end) in [(coc7, "roll-tray-split"), (dicebound, "dice-well-split")] {
+                let mut rt = playing(state, (width, height), scale);
+                let ([x, y, w, h], _) = rt.presented("play-foot").unwrap();
+                assert!(y >= 100.0 && y + h <= height + 0.5, "{width}x{height}");
+                for _ in 0..20 {
+                    rt.wheel(x + w / 2.0, y + h / 2.0, -120.0);
+                    rt.frame(1.0 / 60.0);
+                }
+                settle(&mut rt);
+                let ([_, line, _, _], _) = rt.presented(end).unwrap();
+                assert!(line < y + h, "{end} at {line} in {width}x{height}");
+            }
+        }
+    }
+
     /// The builder with its sidebar shut and open. `cargo test shoot_character_builder -- --ignored`.
     /// `DM_DEMO_STATES` names another folder of `chargen-*.json` table states to draw.
     #[test]
@@ -9806,6 +9914,7 @@ with tempfile.TemporaryDirectory() as directory:
         assert!(rt.find("attack-foe").is_none());
         assert!(rt.find("improvise-bottle-throw-foe").is_some());
         click(&mut rt, "ability-knife-cut");
+        scroll_foot_to(&mut rt, "ability-pour-3");
         click(&mut rt, "ability-pour-3");
         assert_eq!(rt.state.desk_ability.as_ref().unwrap().extra, 3);
         assert_eq!(
@@ -9813,9 +9922,8 @@ with tempfile.TemporaryDirectory() as directory:
             Some("foe")
         );
         assert!(rt.find("ability-commit").is_some());
-        // The confirm row sits under the bottom bar until the desk is scrolled to it.
-        rt.wheel(986.0, 420.0, 300.0);
-        rt.frame(1.0 / 60.0);
+        // The confirm row sits under the bottom bar until the panel is scrolled to it.
+        scroll_foot_to(&mut rt, "ability-cancel");
         click(&mut rt, "ability-cancel");
         assert!(rt.state.desk_ability.is_none());
         click(&mut rt, "rail-hands");

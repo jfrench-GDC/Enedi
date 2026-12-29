@@ -2014,6 +2014,9 @@ pub(crate) fn table_rail(s: &Studio, k: &Kit) -> El {
     rail(s, k)
 }
 
+/// What a short window leaves of the scene above the pinned controls.
+const SCENE_MIN_H: f32 = 120.0;
+
 fn rail(s: &Studio, k: &Kit) -> El {
     let tabs = if s.desk_face == DeskFace::Gm {
         gm_tabs(s)
@@ -2099,33 +2102,37 @@ fn rail(s: &Studio, k: &Kit) -> El {
     let pin_dice = play_page && pool && can_roll;
     let pin_tray = play_page && !pool && authored.is_none() && can_roll;
     let hits = play_page.then(|| pending_hits_well(s)).flatten();
-    let mut page = col()
-        .w_full()
-        .h_full()
-        .min_h(0.0)
-        .min_w(0.0)
-        .fill(shell::color("#121A24"))
-        .child(shell::scrolling(body).grow(1.0).min_w(0.0).min_h(0.0));
+    // Exits, actions and the dice sit under the scene. On a short window they scroll
+    // as one, and the button that moves the round on stays below them, always in view.
+    let mut foot = col().w_full();
+    let mut last: Option<El> = None;
     let split_play = pinned_notes.is_some() && pinned_actions.is_some();
+    let mut has_foot = pinned_notes.is_some() || pinned_actions.is_some();
     if let Some(notes) = pinned_notes {
-        page = page.child(notes.px(12.0).pt(10.0));
+        foot = foot.child(notes.px(12.0).pt(10.0));
     }
     if split_play {
-        page = page.child(pinned_split("play-split"));
+        foot = foot.child(pinned_split("play-split"));
     }
     if let Some(actions) = pinned_actions {
-        page = page.child(actions.px(12.0).pt(if split_play { 10.0 } else { 8.0 }));
+        foot = foot.child(actions.px(12.0).pt(if split_play { 10.0 } else { 8.0 }));
     }
     if let Some((result, key)) = hits {
-        page = page
+        let (well, on) = hits_well(s, k, result, key);
+        has_foot = true;
+        foot = foot
             .child(pinned_split("hits-well-split"))
-            .child(hits_well(s, k, result, key).px(12.0).pt(10.0).pb(12.0));
+            .child(well.px(12.0).pt(10.0));
+        last = Some(on);
     } else if pin_dice {
         if let Some(state) = state {
             let pc = state.get("pc").cloned().unwrap_or(Value::Null);
-            page = page
+            let (well, on) = dice_well(s, k, state, &pc);
+            has_foot = true;
+            foot = foot
                 .child(pinned_split("dice-well-split"))
-                .child(dice_well(s, k, state, &pc).px(12.0).pt(10.0).pb(12.0));
+                .child(well.px(12.0).pt(10.0));
+            last = Some(on);
         }
     } else if pin_tray {
         if let Some(state) = state {
@@ -2135,11 +2142,51 @@ fn rail(s: &Studio, k: &Kit) -> El {
                 .is_some_and(|pc| !pc.is_empty())
                 && state.get("system").is_some_and(Value::is_object);
             if seated {
-                page = page
+                has_foot = true;
+                foot = foot
                     .child(pinned_split("roll-tray-split"))
                     .child(roll_tray(s, k, state).px(12.0).pt(10.0).pb(12.0));
             }
         }
+    }
+    let mut page = col()
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .min_w(0.0)
+        .fill(shell::ink_deep())
+        .child(
+            col()
+                .w_full()
+                .h(0.0)
+                .grow(1.0)
+                .min_h(if has_foot { SCENE_MIN_H } else { 0.0 })
+                .min_w(0.0)
+                .child(shell::scrolling(body)),
+        );
+    if has_foot {
+        page = page.child(
+            col()
+                .key("play-foot")
+                .w_full()
+                .shrink()
+                .min_h(0.0)
+                .scroll(rune::ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(foot),
+        );
+    }
+    if let Some(on) = last {
+        page = page.child(
+            col()
+                .w_full()
+                .items_center()
+                .px(12.0)
+                .pt(8.0)
+                .pb(12.0)
+                .child(on),
+        );
     }
     row()
         .w_full()
@@ -10550,7 +10597,8 @@ pub fn pending_theater_sfx_kind(s: &Studio) -> DiceSfxKind {
     }
 }
 
-fn hits_well(s: &Studio, k: &Kit, result: &Value, key: String) -> El {
+/// A rolled pool's hits, and the button that puts them away.
+fn hits_well(s: &Studio, k: &Kit, result: &Value, key: String) -> (El, El) {
     let tumbling = s
         .theater_dice_until
         .is_some_and(|until| web_time::Instant::now() < until);
@@ -10571,17 +10619,15 @@ fn hits_well(s: &Studio, k: &Kit, result: &Value, key: String) -> El {
     if let Some(math) = theater_math(result) {
         well = well.child(shell::prose(k, &math));
     }
-    well.child(
-        Button::new("Continue")
-            .variant(ButtonVariant::Submit)
-            .disabled(tumbling)
-            .on_press(move |s: &mut Studio| {
-                s.desk_theater_seen[0] = Some(key.clone());
-            })
-            .build(k)
-            .key("hits-well-continue"),
-    )
-    .key("hits-well")
+    let on = Button::new("Continue")
+        .variant(ButtonVariant::Submit)
+        .disabled(tumbling)
+        .on_press(move |s: &mut Studio| {
+            s.desk_theater_seen[0] = Some(key.clone());
+        })
+        .build(k)
+        .key("hits-well-continue");
+    (well.key("hits-well"), on)
 }
 
 /// How a rolled die sits against the points still in the pool.
@@ -10778,7 +10824,8 @@ fn die_use_key(state: DieUse) -> &'static str {
     }
 }
 
-fn dice_well(s: &Studio, k: &Kit, state: &Value, pc: &Value) -> El {
+/// The round's dice, and the button that rolls the next pool.
+fn dice_well(s: &Studio, k: &Kit, state: &Value, pc: &Value) -> (El, El) {
     let shown = array(state, "last_shown");
     let (_, book_sides, _, _) = s.forge_shape();
     let round = pc.get("round").and_then(Value::as_i64).unwrap_or(0);
@@ -10856,12 +10903,10 @@ fn dice_well(s: &Studio, k: &Kit, state: &Value, pc: &Value) -> El {
         };
         well = well.child(shell::prose(k, hint));
     }
-    well = well.child(
-        play_face(k, &roll, "", true)
-            .on_press(|s: &mut Studio| s.begin_dice_roll())
-            .key("roll-pool"),
-    );
-    well
+    let next = play_face(k, &roll, "", true)
+        .on_press(|s: &mut Studio| s.begin_dice_roll())
+        .key("roll-pool");
+    (well, next)
 }
 
 fn pool_die_sides(pc: &Value, shown: &Value, fallback: usize) -> usize {

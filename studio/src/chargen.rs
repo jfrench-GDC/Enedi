@@ -3307,7 +3307,6 @@ fn list_edit(s: &Studio, k: &Kit, section: &Value) -> El {
             .max_w(520.0)
             .shrink();
         let mut line = row().w_full().gap(10.0).center_y();
-        let mut line = row().w_full().gap(10.0).center_y();
         if let Some(label) = label {
             line = line.child(label_el(k, &label).w(110.0));
         }
