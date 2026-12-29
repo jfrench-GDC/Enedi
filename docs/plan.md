@@ -105,7 +105,19 @@ Use [the family inventory](native-dependencies.md). Migrate one complete player 
 
 - [ ] Resolve live offer restrictions on family instruments, repeat rolls, explosions and non-self targets without weakening permission or visibility checks.
 - [ ] For each supported profile prove actual Rust routing, seeded success, miss, refusal, interruption, retry and reload with Python evaluation disabled. Compare legal actions, visible and hidden state, effects and history. Classify non-runnable books explicitly. Add a CI failure for an unclassified profile or fallback.
-- [ ] Run CP-01 through CP-09 on the installed runtime. Verify original dice, deckbuilding and cooperative projects alongside Dicebound.
+- [x] Run CP-01 through CP-09 on the installed runtime. Verify original dice, deckbuilding and cooperative projects alongside Dicebound.
+
+**Requirements 13 to 20 and 50 signed off.** Signed off by the product owner on 28 Dec 2026, for the version that reached `main` in `960e900`. Each entry in the [acceptance register](acceptance/requirements.yaml) names the tests that prove its clauses. The gate ran on Linux on the files of `eca9da3`, the commit that was merged. `rustc 1.99.1 (58cf8f9c3 2026-10-13)`. Python 3.13.18. Each step of `python tools/agent_ci.py` ran as its own command, several at a time, and each exited 0. The register entries were added after that run. The two journey tests for requirement 14 then moved, unchanged, into `engine/tests/test_requirement_14_resources.py`, so that one file proves all nine clauses.
+
+| Check | Result |
+| --- | --- |
+| Engine pytest from `engine/` | 2,597 passed, 0 failed, 2 skipped |
+| Rules pytest with `PYTHONPATH=engine` | 1,038 passed, 0 failed, 2 skipped |
+| Core `cargo test` | 416 passed, 0 failed |
+| Studio `cargo test` | 393 passed, 0 failed, 20 ignored |
+| `python engine/tools/record_procedure_tapes.py --check` and again with `--executor rust` | 461 of 461 matched on each executor |
+
+M2 as a whole stays open. Requirement 24 waits for the built-in games to stop asking the host for rules, which is M4 work. The unticked M2.0 and M2 items above were not part of this sign-off. The host still rolls damage dice and writes the sheet's hit points, as the [source audit](mechanics-audit.md) lists.
 
 ### After the current M2 routes land
 
