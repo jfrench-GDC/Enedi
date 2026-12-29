@@ -18,7 +18,7 @@ Baseline [main at a7ed53e](https://github.com/jfrench-GDC/Enedi/tree/a7ed53e5200
 
 ## Delivery order
 
-The M milestones below sequence the original P phases and numbered requirements. M labels are planning references. They do not replace the locked IDs or change their acceptance text. Track work by both milestone and requirement. M0 is signed off at eb0747607157c80852b5fdb6aeef80ebc04960de. M1 is signed off at 25f84b7e71181c6072c38861f51ef8e59469d6a1. M3 was signed off again at 8838b00de9fe274133be57e5400684bd3db15d78. Requirement 25 was reopened and then accepted against 1b5b811. M5 is signed off at 2aca6116edcf1ba6d18c33111f8458b36af2b8b9. M2, M4 and M6–M8 remain unsigned.
+The M milestones below sequence the original P phases and numbered requirements. M labels are planning references. They do not replace the locked IDs or change their acceptance text. Track work by both milestone and requirement. M0 is signed off at eb0747607157c80852b5fdb6aeef80ebc04960de. M1 is signed off at 25f84b7e71181c6072c38861f51ef8e59469d6a1. M3 was signed off again at 8838b00de9fe274133be57e5400684bd3db15d78. Requirement 25 was reopened and then accepted against 1b5b811. M5 was signed off again at 704de0d26c79cb603b5ca7421147fa9ac535fbc3. M2, M4 and M6–M8 remain unsigned.
 
 | Order | Deliverable | Existing work it advances |
 |---|---|---|
@@ -179,7 +179,7 @@ M4 is not signed off. Presence now persists with the campaign file. The native h
 
 ## M5 — Integrations, content and clients
 
-M5 is signed off in the record below. An independent review of `b679ccd` and a second look at the fixes found thirteen problems, which are fixed with a test for each behaviour. The reviewer then confirmed the signed commit. Requirements 21, 23, 27 and 28 each bind one test in `engine/tests/test_m5_requirements.py`, which runs the Rust proofs that name the requirement.
+M5 is signed off in the record below. An independent review of `b679ccd` and a second look at the fixes found thirteen problems, which are fixed with a test for each behaviour. The reviewer then confirmed the first signed commit. Requirements 21, 23, 27 and 28 each bind one test in `engine/tests/test_m5_requirements.py`, which runs the Rust proofs that name the requirement.
 
 - **AI, voice and media.** Rust builds the GM prompt, applies what a model proposes through the same checks as a person, and transcribes speech. A table with no model plays to its ending. A scenario's ending place now closes the story once no aim that a seat can see is open. The story is lost when none of those aims was met, and an ending that is reached stays. The player who spoke, or the GM, can stop a model's reply: the line stays, and a late reply is dropped. The browser microphone asks for permission, and it can be cancelled, refused and tried again.
 - **Content.** One reader and one writer serve the desktop, the browser and `enedi_content` in a terminal. A stale or failed save changes nothing. A PDF import names the text that it could not place.
@@ -194,7 +194,13 @@ What stays open by design: catalogue families keep their Python builtins (requir
 
 The third item stays unchecked because Studio still starts an interpreter for catalogue games. That part closes when those games' rules run in Rust. The rest of the item is in place.
 
-**M5 sign-off.** Signed off by the product owner on 28 Dec 2026, on `2aca6116edcf1ba6d18c33111f8458b36af2b8b9`. `rustc 1.99.1 (58cf8f9c3 2026-10-13)`. Python 3.13.18. On Linux, `python tools/agent_ci.py` from the repository root exited 0. Engine pytest: 2605 passed, 0 failed, 2 skipped (`tests/test_core_bridge.py`, skipped because the Rust core is installed, and `tests/test_m2_studio_journeys.py`, where Studio sends the book). Rules pytest: 1017 passed, 0 failed, 2 skipped. Core: 515 passed, 0 failed, with rustfmt and clippy clean. Studio: 429 passed, 0 failed, 19 ignored. Procedure tapes: 461/461 for Python and 461/461 for `--executor rust`. Browser tests in Chromium, Firefox and WebKit: 27 Studio pages, 51 desks and 9 live tables passed. GitHub passed every check on that commit, and its macOS Studio run passed its tests and built the package. This record is the commit after that SHA.
+**M5 signed off again on 29 Dec 2026.** The product owner signed `704de0d26c79cb603b5ca7421147fa9ac535fbc3`, which merged into `main` in #48. It covers what came after the first sign-off: the M2 fixes merged from #49, number sources on native tables and in Try It, tables that slowed down with every action, authored actions and sheet numbers on native tables, and a Studio desk that could lose the reply to an action.
+
+On Linux, `python tools/agent_ci.py` from the repository root exited 0 on `a22e7c0473c92d1b68cbf1fc8aab5618a6089856`. Engine pytest: 2631 passed, 0 failed, 2 skipped. Rules pytest: 1038 passed, 0 failed, 2 skipped. Core: 527 passed, 0 failed. Studio: 431 passed, 0 failed, 19 ignored. Procedure tapes: 461/461 for Python and 461/461 for `--executor rust`. The signed commit is the one after it and changes only Studio, whose tests were run again: 432 passed, 0 failed, 19 ignored. On the signed commit GitHub passed the browser tests in Chromium, Firefox and WebKit, the Windows and macOS rules core jobs, and the macOS Studio run that builds the package. `enedi-check` failed on the pull request for six older commits, which a comment on #48 lists.
+
+The branch moved onto the rewritten history of #49 on 28 Dec 2026. The first signed commit, `2aca611`, is `e4e886a` in `main`, with the same files.
+
+**Original M5 sign-off.** Signed off by the product owner on 28 Dec 2026, on `2aca6116edcf1ba6d18c33111f8458b36af2b8b9`. `rustc 1.99.1 (58cf8f9c3 2026-10-13)`. Python 3.13.18. On Linux, `python tools/agent_ci.py` from the repository root exited 0. Engine pytest: 2605 passed, 0 failed, 2 skipped (`tests/test_core_bridge.py`, skipped because the Rust core is installed, and `tests/test_m2_studio_journeys.py`, where Studio sends the book). Rules pytest: 1017 passed, 0 failed, 2 skipped. Core: 515 passed, 0 failed, with rustfmt and clippy clean. Studio: 429 passed, 0 failed, 19 ignored. Procedure tapes: 461/461 for Python and 461/461 for `--executor rust`. Browser tests in Chromium, Firefox and WebKit: 27 Studio pages, 51 desks and 9 live tables passed. GitHub passed every check on that commit, and its macOS Studio run passed its tests and built the package. This record is the commit after that SHA.
 
 ## M6 — Retire the interpreter safely
 
