@@ -351,6 +351,18 @@ fn a_reply_can_be_stopped_and_arrives_to_nobody() {
 }
 
 #[test]
+fn a_scripted_gm_answers_with_no_model() {
+    let gm = TableAi::from_settings(|name| (name == "DM_PROVIDER").then(|| "scripted".into()));
+    let table = table("scripted", gm);
+    let mut ada = Browser::seated(&table, "ada");
+    let (status, body) = ada.send("POST", "/api/turn", json!({"text": "I listen."}));
+    assert_eq!(status, 200, "{body}");
+    let (_, state) = ada.send("GET", "/api/state", Value::Null);
+    let holding = "The moment hangs. The group waits, and the world holds its breath.";
+    assert_eq!(spoken(&state).last(), Some(&line("gm", holding)), "{state}");
+}
+
+#[test]
 fn a_model_that_is_down_keeps_the_line_and_says_so() {
     let gone = {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
