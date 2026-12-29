@@ -1161,6 +1161,65 @@ fn answering(answered: &str) -> Value {
 }
 
 #[test]
+fn a_foes_turn_can_roll_a_check_that_reads_whoever_it_strikes() {
+    let mut doc = fighting();
+    doc["procedures"].as_array_mut().unwrap().push(json!({
+        "id": "lunge", "label": "Lunge", "player_action": false,
+        "outputs": [{"name": "success", "type": "boolean"}],
+        "steps": [
+            {"op": "roll", "as": "die", "count": {"lit": 1}, "sides": 6, "mode": "sum",
+             "against": {"ref": "aim.resource.grit"}},
+            {"op": "set", "name": "success", "type": "boolean",
+             "value": {"calc": "gte", "of": [{"read": "die", "reading": "margin"}, {"lit": 0}]}}
+        ]
+    }));
+    doc["journeys"]["fight"]["defences"] = json!([]);
+    doc["journeys"]["fight"]["foes"][0]["moves"] = json!([{"id": "lunge", "label": "Lunges",
+        "check": {"uses": "lunge"}, "harm": {"resource": "grit", "amount": 1}}]);
+    let mut desk = Desk::new(doc).with("beast", eel());
+    for (die, left) in [(5, 6), (6, 5), (5, 4)] {
+        desk.rolls = vec![die];
+        desk.play("ada", "foe-turn", None, &[]).unwrap();
+        assert_eq!(desk.value("ada", "grit"), left);
+        desk.end_turn().unwrap();
+    }
+}
+
+#[test]
+fn a_check_can_work_out_the_harm_itself() {
+    let mut doc = answering("never");
+    let swing = doc["procedures"]
+        .as_array_mut()
+        .unwrap()
+        .last_mut()
+        .unwrap();
+    swing["outputs"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"name": "force", "type": "number"}));
+    swing["steps"].as_array_mut().unwrap().push(json!(
+        {"op": "set", "name": "force", "type": "number",
+         "value": {"calc": "sub", "of": [{"read": "die", "reading": "highest"}, {"lit": 2}]}}));
+    let harm = json!({"resource": "grit", "amount": 0, "from": "force", "twice": "critical"});
+    let attack = doc["journeys"]["fight"]["attacks"][0]
+        .as_object_mut()
+        .unwrap();
+    attack.remove("answered");
+    doc["journeys"]["fight"]["attacks"][0]["harm"] = harm;
+    assert!(diagnose(&doc).is_empty(), "{}", json!(diagnose(&doc)));
+    let mut desk = Desk::new(doc.clone()).with("beast", eel());
+    let foe = |desk: &Desk| desk.panel("ada")["journey"]["foes"][0]["health"]["current"].clone();
+    for (die, left) in [(3, 5), (2, 5), (4, 3)] {
+        desk.rolls = vec![die];
+        desk.play("ada", "attack-gaff", Some("beast"), &[]).unwrap();
+        assert_eq!(foe(&desk), left);
+    }
+    doc["journeys"]["fight"]["attacks"][0]["harm"]["from"] = json!("critical");
+    let found = json!(diagnose(&doc)).to_string();
+    assert!(found.contains("the number this harm is"), "{found}");
+}
+
+#[test]
 fn a_struck_foe_answers_and_the_last_to_fall_ends_the_game() {
     let mut desk = Desk::new(answering("hit")).with("beast", eel());
     let foe = |desk: &Desk| desk.panel("ada")["journey"]["foes"][0]["health"]["current"].clone();

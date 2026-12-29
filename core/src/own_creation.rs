@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 use serde_json::{json, Value};
 
 use crate::creation_plan;
+use crate::gm_desk::random_face;
 
 /// What a new campaign keeps of its rulebook's character creation.
 pub fn seed(book: &Value) -> Value {
@@ -117,12 +118,24 @@ pub fn check(campaign: &Value, body: &Value) -> Result<Value, String> {
     if !body["sheet"].is_object() {
         return Err("a sheet is required".into());
     }
-    let mut result = creation_plan::check(plan, &body["sheet"]);
-    result["form"] = creation_plan::form(plan, &body["sheet"]);
+    let asked = word(body, "roll");
+    let sheet = if asked.is_empty() {
+        body["sheet"].clone()
+    } else {
+        creation_plan::roll(plan, &body["sheet"], asked, throw)?
+    };
+    let mut result = creation_plan::check(plan, &sheet);
+    result["form"] = creation_plan::form(plan, &sheet);
     Ok(
-        json!({"rev": body["rev"].as_i64().unwrap_or(0), "rolled": false,
-              "sheet": body["sheet"], "result": result}),
+        json!({"rev": body["rev"].as_i64().unwrap_or(0), "rolled": !asked.is_empty(),
+              "sheet": sheet, "result": result}),
     )
+}
+
+fn throw(count: i64, sides: i64) -> i64 {
+    (0..count)
+        .map(|_| random_face(sides).expect("the table needs an OS random source"))
+        .sum()
 }
 
 /// The seat takes its character. Its sheet replaces the one the scenario wrote.

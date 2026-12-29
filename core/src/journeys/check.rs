@@ -379,29 +379,37 @@ impl Report<'_> {
         }
     }
 
-    /// The results an authored action ends with.
-    fn results(&self, action: &str) -> Vec<&str> {
+    /// The results of one kind an authored action ends with.
+    fn results(&self, action: &str, kind: &str) -> Vec<&str> {
         let rows = self.doc["procedures"].as_array().into_iter().flatten();
         rows.filter(|row| row["id"] == action)
             .flat_map(|row| row["outputs"].as_array().into_iter().flatten())
+            .filter(|row| row["type"] == kind)
             .filter_map(|row| row["name"].as_str())
             .collect()
     }
 
     fn harm(&mut self, path: &str, harm: &Harm, check: Option<&Check>) {
         let uses = check.and_then(|check| check.uses.as_deref()).unwrap_or("");
-        if !harm.twice.is_empty() && !self.results(uses).contains(&harm.twice.as_str()) {
+        if !harm.twice.is_empty() && !self.results(uses, "boolean").contains(&harm.twice.as_str()) {
             self.say(
                 path,
                 "The check does not end with the result that doubles this.",
                 "Use a check that gives it, or let the harm stay as it is.",
             );
         }
+        if !harm.from.is_empty() && !self.results(uses, "number").contains(&harm.from.as_str()) {
+            self.say(
+                path,
+                "The check does not end with the number this harm is.",
+                "Use a check that gives it, or set an amount or dice here.",
+            );
+        }
         self.known(path, "resources", &harm.resource);
         self.personal(path, &harm.resource);
         if let Some(dice) = &harm.dice {
             self.dice(path, dice);
-        } else if harm.amount < 1 && !harm.own {
+        } else if harm.amount < 1 && !harm.own && harm.from.is_empty() {
             self.say(path, "This does no harm.", "Set an amount or dice.");
         }
     }

@@ -1421,7 +1421,7 @@ pub fn act_at_table(campaign: &Value, body: &Value) -> Result<Value, String> {
     }
 }
 
-fn random_face(sides: i64) -> Result<i64, String> {
+pub(crate) fn random_face(sides: i64) -> Result<i64, String> {
     let mut bytes = [0u8; 8];
     getrandom::getrandom(&mut bytes).map_err(|err| err.to_string())?;
     Ok((u64::from_le_bytes(bytes) % sides as u64) as i64 + 1)

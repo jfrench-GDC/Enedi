@@ -137,6 +137,40 @@ class EmberLite(Rebuilt):
             self.assertEqual(tested["outputs"]["success"], resolve_check(natural, 3, 15).success)
 
 
+class IndexCard(Rebuilt):
+    """One number for the whole room, and effort that wears a heart down."""
+
+    def test_every_roll_ends_as_it_did_before(self):
+        party = [{"id": "ada", "name": "Ada", "hp": 900, "ac": 12, "stats": {"DEX": 3},
+                  "effort_bonus": {"Guns": 1, "Ultimate": 2}}]
+        table = self.table("icrpg", rolls=[1], party=party,
+                           enemies=[_enemy(hp=900, ac=14, to_hit=2, damage="1d4+1")])
+        foe = lambda: table.panel("ada")["journey"]["foes"][0]["health"]["current"]
+        for natural in range(1, 21):
+            for odds, how in {"As hard as the room": {}, "Easy: 3 less to reach": {"easy": True},
+                              "Hard: 3 more to reach": {"hard": True}}.items():
+                with self.subTest(odds, natural=natural):
+                    table.engine.roller.queue = [natural]
+                    outputs = table.play("ada", "attempt", "Dexterity", odds)["outputs"]
+                    before = engines.icrpg.attempt(natural, 3, 12, **how)
+                    self.assertEqual(outputs, {"success": before.success, "ultimate": before.detail["ultimate"]})
+            with self.subTest("attack", natural=natural):
+                before = engines.icrpg.attempt(natural, 3, 14)
+                ultimate = before.detail["ultimate"]
+                work = engines.icrpg.effort(5, 1, ultimate=ultimate, ultimate_die=7 + 2).total * before.success
+                held = foe()
+                table.engine.roller.queue = [natural, 5, 7]
+                table.play("ada", "attack-strike", "Dexterity", "A gun (d8)", target="thing")
+                self.assertEqual(held - foe(), work)
+        table.engine.roller.queue = [10, 3]
+        table.play("ada", "foe-turn")
+        self.assertEqual(table.engine.campaign.entities["ada"].data["hp"], 896)
+        table.end_turn()
+        table.engine.roller.queue = [9]
+        table.play("ada", "foe-turn")
+        self.assertEqual(table.engine.campaign.entities["ada"].data["hp"], 896)
+
+
 class ScenarioEnemies(Rebuilt):
     """Any book can let one foe entry stand for the enemies a scenario brings."""
 

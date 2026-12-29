@@ -44,6 +44,9 @@ const FORMULAS: &[(&str, &str)] = &[
     ("any", "Any of these"),
     ("not", "The opposite"),
     ("die", "A die with a bonus"),
+    ("look", "Looked up in a table"),
+    ("text", "Words run together"),
+    ("lines", "Several lines as one list"),
 ];
 const SUMS: &[(&str, &str)] = &[
     ("add", "Add"),
@@ -232,8 +235,11 @@ fn known(plan: &Value) -> Known {
     };
     fn keep(rows: &mut Vec<(String, String)>, id: &str, label: &str) {
         if !id.is_empty() && !rows.iter().any(|(have, _)| have == id) {
-            let label = if label.is_empty() { id } else { label };
-            rows.push((id.into(), label.into()));
+            let label = match label {
+                "" => title(&id.replace(['_', '.'], " ")),
+                label => label.into(),
+            };
+            rows.push((id.into(), label));
         }
     }
     for part in list(plan, "sections") {
@@ -265,6 +271,109 @@ fn known(plan: &Value) -> Known {
     out
 }
 
+impl Known {
+    fn label(&self, id: &str) -> String {
+        [&self.values, &self.lists, &self.rated]
+            .into_iter()
+            .flatten()
+            .find(|(have, _)| have == id)
+            .map_or_else(|| title(id), |(_, label)| label.clone())
+    }
+
+    /// A formula in one plain line, so a page of them can be read before any
+    /// is opened.
+    fn say(&self, node: &Value) -> String {
+        let kind = kind_of(node);
+        let held = |key: &str| self.label(word(node, key));
+        let each = |key: &str| -> Vec<String> {
+            list(node, key).iter().map(|row| self.say(row)).collect()
+        };
+        match kind {
+            "ref" => held("ref"),
+            "has" => format!("{} has {}", held("has"), word(node, "name")),
+            "count" => format!("how many {}", held("count")),
+            "sum" => format!("the total of {}", held("sum")),
+            "if" => format!(
+                "{} if {}, otherwise {}",
+                self.say(&node["then"]),
+                self.say(&node["if"]),
+                self.say(&node["else"])
+            ),
+            "all" => each("all").join(" and "),
+            "any" => each("any").join(" or "),
+            "not" => format!("not ({})", self.say(&node["not"])),
+            "die" => format!("{} + {}", self.say(&node["die"]), self.say(&node["plus"])),
+            "look" => format!(
+                "from a table of {} rows, by {}",
+                list(node, "rows").len(),
+                self.say(&node["look"])
+            ),
+            "text" => each("text").join(""),
+            "lines" => each("lines").join(", "),
+            "calc" => {
+                let of = each("of");
+                let first = of.first().cloned().unwrap_or_default();
+                let rest = of.get(1..).unwrap_or_default().join(", ");
+                match word(node, "calc") {
+                    "add" => of.join(" + "),
+                    "sub" => of.join(" − "),
+                    "mul" => of.join(" × "),
+                    "div" => of.join(" ÷ "),
+                    "half" => format!("half of {first}"),
+                    "min" => format!("the smallest of {}", of.join(", ")),
+                    "max" => format!("the largest of {}", of.join(", ")),
+                    "cap" => format!("{first}, no more than {rest}"),
+                    how => {
+                        let how = SUMS.iter().find(|(id, _)| *id == how);
+                        let how = how.map_or("", |(_, label)| *label).to_lowercase();
+                        format!("{first} {how} {rest}")
+                    }
+                }
+            }
+            _ => shown(node.get("lit").unwrap_or(node)),
+        }
+    }
+}
+
+fn shown(held: &Value) -> String {
+    match held {
+        Value::String(text) => text.clone(),
+        Value::Bool(yes) => if *yes { "yes" } else { "no" }.into(),
+        Value::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
+/// Parts of the page that are folded away keep which of them are open here.
+fn unfold(s: &mut Studio, path: &str, open: bool) {
+    let key = format!("@making-open:{path}");
+    if open {
+        s.drafts.insert(key, TextEdit::new(""));
+    } else {
+        s.drafts.remove(&key);
+    }
+}
+
+fn unfolded(s: &Studio, path: &str) -> bool {
+    s.drafts.contains_key(&format!("@making-open:{path}"))
+}
+
+fn fold(s: &Studio, k: &Kit, path: &str, words: &str) -> El {
+    let (open, to) = (unfolded(s, path), path.to_string());
+    let mark = if open { "▾" } else { "▸" };
+    press(
+        k,
+        &format!("{mark} {words}"),
+        format!("{}-open", key(path)),
+        move |s| unfold(s, &to, !open),
+    )
+}
+
+/// The dice that fill in a rating or an answer.
+fn blank_dice() -> Value {
+    json!({"count": {"lit": 3}, "sides": {"lit": 6}, "plus": {"lit": 0}})
+}
+
 fn kind_of(node: &Value) -> &'static str {
     let found = FORMULAS
         .iter()
@@ -285,6 +394,10 @@ fn blank(kind: &str, known: &Known) -> Value {
         "all" | "any" => json!({kind: [{"calc": "gte", "of": [{"lit": 1}, {"lit": 1}]}]}),
         "not" => json!({"not": {"calc": "eq", "of": [{"lit": 1}, {"lit": 1}]}}),
         "die" => json!({"die": {"lit": "1d6"}, "plus": {"lit": 0}}),
+        "look" => json!({"look": {"ref": first(&known.values)},
+                         "rows": [{"at": 1, "use": {"lit": 0}}], "else": {"lit": 0}}),
+        "text" => json!({"text": [{"lit": "Words"}]}),
+        "lines" => json!({"lines": [{"lit": "A line"}]}),
         _ => json!({"lit": 0}),
     }
 }
@@ -319,9 +432,44 @@ impl Page<'_, '_> {
         typed(self.s, self.k, path, label, word(held, name))
     }
 
-    /// A value that may be fixed or worked out from the sheet.
+    /// Where the sheet keeps something. Studio names it, so it is folded away.
+    fn kept(&self, path: &str, held: &Value) -> El {
+        let now = word(held, "key");
+        let words = if now.is_empty() {
+            "Name it on the sheet".into()
+        } else {
+            format!("On the sheet this is {now}")
+        };
+        let mut body = col()
+            .w_full()
+            .gap(8.0)
+            .child(fold(self.s, self.k, path, &words));
+        if unfolded(self.s, path) {
+            body = body.child(self.words(path, "Kept on the sheet as", held));
+        }
+        body
+    }
+
+    /// A value that may be fixed or worked out from the sheet. One made of
+    /// other values shows as a sentence until it is opened.
     fn formula(&mut self, path: &str, label: &str, node: &Value) -> El {
         let kind = kind_of(node);
+        if !matches!(kind, "lit" | "ref") {
+            let mut line = format!("{label}: {}", self.known.say(node));
+            if line.chars().count() > 96 {
+                line = line.chars().take(95).chain(['…']).collect();
+            }
+            let head = fold(self.s, self.k, path, &line);
+            let mut body = col().w_full().min_w(0.0).gap(8.0).child(head);
+            if unfolded(self.s, path) {
+                body = body.child(self.workings(path, label, node, kind));
+            }
+            return body;
+        }
+        self.workings(path, label, node, kind)
+    }
+
+    fn workings(&mut self, path: &str, label: &str, node: &Value, kind: &str) -> El {
         let (k, s, at) = (self.k, self.s, path.to_string());
         let starts: Vec<(&str, Value)> = FORMULAS
             .iter()
@@ -338,6 +486,7 @@ impl Page<'_, '_> {
             move |s, id| {
                 let next = starts.iter().find(|(have, _)| *have == id);
                 rewrite(s, &at, next.map(|(_, value)| value.clone()));
+                unfold(s, &at, true);
             },
         );
         let mut body = inset().child(chooser);
@@ -385,7 +534,90 @@ impl Page<'_, '_> {
                     body = body.child(self.formula(&under(part), label, &node[part]));
                 }
             }
+            "text" | "lines" => {
+                body = body.child(self.several(&under(kind), list(node, kind), "piece"));
+            }
+            "look" => {
+                body = body
+                    .child(self.formula(&under("look"), "Look up", &node["look"]))
+                    .child(paper::support(
+                        self.k,
+                        "A number uses the last row it has reached. A word uses the row with that word.",
+                    ));
+                let rows = list(node, "rows");
+                for (at, held) in rows.iter().enumerate() {
+                    let path = format!("{path}/rows/{at}");
+                    body = body
+                        .child(
+                            inset()
+                                .child(self.literal(&format!("{path}/at"), "From, or word", held))
+                                .child(self.formula(&format!("{path}/use"), "Use", &held["use"])),
+                        )
+                        .child(remove(self.k, &path, "this row"));
+                }
+                let next = rows.last().and_then(|row| row["at"].as_i64());
+                let (to, next) = (
+                    format!("{path}/rows/{}", rows.len()),
+                    next.map_or(json!(""), |at| json!(at + 1)),
+                );
+                body = body
+                    .child(press(
+                        self.k,
+                        "Add a row",
+                        format!("{}-row", key(path)),
+                        move |s| rewrite(s, &to, Some(json!({"at": next, "use": {"lit": 0}}))),
+                    ))
+                    .child(self.formula(&under("else"), "When no row fits", &node["else"]));
+            }
             _ => body = body.child(self.fixed(path, node)),
+        }
+        body
+    }
+
+    /// What one row of a table answers to: a number or a word.
+    fn literal(&self, path: &str, label: &str, held: &Value) -> El {
+        let draft = format!("@making:{}:{path}", self.s.book.as_deref().unwrap_or(""));
+        let first = shown(&held["at"]);
+        let start = TextEdit::new(&first);
+        let edit = self.s.drafts.get(&draft).unwrap_or(&start);
+        let (edit_key, read_key, at) = (draft.clone(), draft, path.to_string());
+        rune_kit::Field::new()
+            .label(label)
+            .control(
+                rune_kit::TextInput::new(edit)
+                    .label(label)
+                    .width(None)
+                    .on_edit(move |s: &mut Studio| {
+                        if !s.drafts.contains_key(&edit_key) {
+                            s.drafts.insert(edit_key.clone(), TextEdit::new(&first));
+                        }
+                        s.draft_mut(&edit_key)
+                    })
+                    .on_change(move |s: &mut Studio, _| {
+                        let text = s.drafts.get(&read_key).map(|edit| edit.text.clone());
+                        write(s, &at, Some(plain(&text.unwrap_or_default())));
+                    })
+                    .build(self.k)
+                    .key(key(path)),
+            )
+            .build(self.k)
+    }
+
+    /// Dice the player rolls instead of choosing.
+    fn dice(&mut self, path: &str, label: &str, dice: &Value) -> El {
+        let on = dice.is_object();
+        let mut body = col().w_full().gap(8.0).child(switch(
+            self.k,
+            path,
+            label,
+            on,
+            Value::Null,
+            blank_dice(),
+        ));
+        if on {
+            for (part, label) in [("count", "Dice"), ("sides", "Sides"), ("plus", "Add")] {
+                body = body.child(self.formula(&format!("{path}/{part}"), label, &dice[part]));
+            }
         }
         body
     }
@@ -393,12 +625,7 @@ impl Page<'_, '_> {
     /// A number, a word, or yes and no. What is typed says which.
     fn fixed(&self, path: &str, node: &Value) -> El {
         let held = node.get("lit").unwrap_or(node);
-        let shown = match held {
-            Value::String(text) => text.clone(),
-            Value::Bool(yes) => if *yes { "yes" } else { "no" }.into(),
-            Value::Null => String::new(),
-            other => other.to_string(),
-        };
+        let shown = shown(held);
         let draft = format!(
             "@making:{}:{path}/lit",
             self.s.book.as_deref().unwrap_or("")
@@ -446,6 +673,8 @@ impl Page<'_, '_> {
             format!("{path}/{}", rows.len()),
             if what == "value" {
                 json!({"lit": 1})
+            } else if what == "piece" {
+                json!({"lit": "Words"})
             } else {
                 blank("not", self.known)
             },
@@ -498,11 +727,9 @@ impl Page<'_, '_> {
                     rewrite(s, &to, Some(json!({"key": held, id: value})));
                 },
             );
-            body = body.child(chooser).child(self.words(
-                &format!("{path}/key"),
-                "Kept on the sheet as",
-                gift,
-            ));
+            body = body
+                .child(chooser)
+                .child(self.to_what(&path, word(gift, "key"), how));
             body = body.child(if how == "add" {
                 self.words(&format!("{path}/add"), "Line to add", gift)
             } else {
@@ -519,6 +746,34 @@ impl Page<'_, '_> {
             "Give something",
             format!("{}-add", key(path)),
             move |s| rewrite(s, &to, Some(json!({"key": "", "by": {"lit": 1}}))),
+        ))
+    }
+
+    /// Pick what a gift changes by its name, or name something new.
+    fn to_what(&mut self, path: &str, now: &str, how: &str) -> El {
+        let mut rows = if how == "add" {
+            self.known.lists.clone()
+        } else {
+            self.known.values.clone()
+        };
+        if !now.is_empty() && !rows.iter().any(|(id, _)| id == now) {
+            rows.push((now.into(), self.known.label(now)));
+        }
+        let (at, label) = (
+            format!("{path}/key"),
+            if how == "add" { "To the list" } else { "To" },
+        );
+        let mut body = col().w_full().gap(8.0);
+        if !rows.is_empty() {
+            body = body.child(self.pick(&at, label, &rows, now));
+        }
+        let to = at.clone();
+        body.child(pickers::add_row(
+            self.k,
+            self.s,
+            &format!("{}-new", key(&at)),
+            "Or name something new",
+            move |s, name| rewrite(s, &to, Some(json!(crate::model::slug(&name)))),
         ))
     }
 
@@ -543,6 +798,19 @@ impl Page<'_, '_> {
         )
     }
 
+    /// What an option gives, in a line.
+    fn gives(&self, rows: &[Value]) -> String {
+        let one = |gift: &Value| {
+            let name = self.known.label(word(gift, "key"));
+            match (gift["add"].as_str(), gift["by"].is_null()) {
+                (Some(text), _) => format!("{text} in {name}"),
+                (_, false) => format!("{name} +{}", self.known.say(&gift["by"])),
+                _ => format!("{name} is {}", self.known.say(&gift["set"])),
+            }
+        };
+        rows.iter().map(one).collect::<Vec<_>>().join(", ")
+    }
+
     fn options(&mut self, path: &str, rows: &[Value]) -> El {
         let mut body = col()
             .w_full()
@@ -551,25 +819,17 @@ impl Page<'_, '_> {
         for (at, option) in rows.iter().enumerate() {
             let path = format!("{path}/{at}");
             let id = option.as_str().unwrap_or_else(|| word(option, "id"));
-            let open = self.s.drafts.contains_key(&format!("@making-open:{path}"));
-            let toggle = path.clone();
-            body = body.child(
-                Button::new(if open {
-                    format!("▾ {id}")
-                } else {
-                    format!("▸ {id}")
-                })
-                .variant(ButtonVariant::Ghost)
-                .on_press(move |s: &mut Studio| {
-                    let key = format!("@making-open:{toggle}");
-                    if s.drafts.remove(&key).is_none() {
-                        s.drafts.insert(key, TextEdit::new(""));
-                    }
-                })
-                .build(self.k)
-                .key(format!("{}-open", key(&path))),
-            );
-            if !open {
+            let gives = self.gives(list(option, "gives"));
+            let about = if gives.is_empty() {
+                word(option, "help")
+            } else {
+                &gives
+            };
+            let line = [id, about];
+            let line = line.into_iter().filter(|text| !text.is_empty());
+            let line = line.collect::<Vec<_>>().join(" · ");
+            body = body.child(fold(self.s, self.k, &path, &line));
+            if !unfolded(self.s, &path) {
                 continue;
             }
             // A bare word becomes a full option once it has something to say.
@@ -627,7 +887,7 @@ impl Page<'_, '_> {
                 .child(self.words(&format!("{path}/help"), "What the player reads", part));
         }
         if matches!(kind, "ratings" | "picks" | "list") {
-            body = body.child(self.words(&format!("{path}/key"), "Kept on the sheet as", part));
+            body = body.child(self.kept(&format!("{path}/key"), part));
         }
         match kind {
             "fields" => {
@@ -675,7 +935,45 @@ impl Page<'_, '_> {
                         );
                     },
                 ));
-                body = body.child(self.budget(&format!("{path}/budget"), &part["budget"]));
+                body = body
+                    .child(self.budget(&format!("{path}/budget"), &part["budget"]))
+                    .child(self.dice(
+                        &format!("{path}/dice"),
+                        "Players roll for these",
+                        &part["dice"],
+                    ));
+                if part["dice"].is_object() {
+                    let others: Vec<(String, String)> =
+                        std::iter::once((String::new(), "Nothing else".into()))
+                            .chain(
+                                self.known
+                                    .rated
+                                    .iter()
+                                    .filter(|(id, _)| id != word(part, "key"))
+                                    .cloned(),
+                            )
+                            .collect();
+                    body = body
+                        .child(self.words(
+                            &format!("{path}/roll_label"),
+                            "Words on the button",
+                            part,
+                        ))
+                        .child(switch(
+                            self.k,
+                            &format!("{path}/locked"),
+                            "Only the dice may change them",
+                            part["locked"] == true,
+                            Value::Null,
+                            json!(true),
+                        ))
+                        .child(self.pick(
+                            &format!("{path}/copies"),
+                            "The roll also fills in",
+                            &others,
+                            word(part, "copies"),
+                        ));
+                }
             }
             "picks" => {
                 body = body
@@ -703,7 +1001,7 @@ impl Page<'_, '_> {
                     body = body.child(
                         inset()
                             .child(self.words(&format!("{path}/label"), "Name", item))
-                            .child(self.words(&format!("{path}/key"), "Kept on the sheet as", item))
+                            .child(self.kept(&format!("{path}/key"), item))
                             .child(self.maybe(
                                 &format!("{path}/value"),
                                 "Work it out",
@@ -778,7 +1076,7 @@ impl Page<'_, '_> {
         let shape = word(field, "type");
         let mut body = inset()
             .child(self.words(&format!("{path}/label"), "Question", field))
-            .child(self.words(&format!("{path}/key"), "Kept on the sheet as", field))
+            .child(self.kept(&format!("{path}/key"), field))
             .child(self.pick(&format!("{path}/type"), "Answer", &own(ANSWERS), shape));
         let must = if shape == "choice" {
             field["required"] != false
@@ -814,7 +1112,12 @@ impl Page<'_, '_> {
                         &field["min"],
                         start.clone(),
                     ))
-                    .child(self.maybe(&format!("{path}/max"), "Highest", &field["max"], start));
+                    .child(self.maybe(&format!("{path}/max"), "Highest", &field["max"], start))
+                    .child(self.dice(
+                        &format!("{path}/dice"),
+                        "Players roll for it",
+                        &field["dice"],
+                    ));
             }
             _ => {}
         }

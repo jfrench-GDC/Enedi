@@ -20,6 +20,17 @@ def _plan(game):
     return json.loads((BOOKS / f"{game}.json").read_text(encoding="utf-8"))["creation"]
 
 
+def _held(new, old):
+    """What the new sheet has under the old one's names. A rating nobody raised
+    is written as nought, where the old sheet could leave it out."""
+    def trim(value, before):
+        if not isinstance(value, dict) or not isinstance(before, dict):
+            return value
+        return {name: held for name, held in value.items() if name in before or held}
+
+    return {key: trim(new.get(key), before) for key, before in old.items()}
+
+
 def _mistakes(draft):
     """The draft with one thing wrong or missing at a time."""
     yield {}
@@ -52,7 +63,7 @@ class RebuiltCreation(unittest.TestCase):
                     self.assertEqual(new["ok"], old["ok"], (new["issues"], old["issues"]))
                     if not old["ok"]:
                         continue
-                    self.assertEqual({key: new["sheet"].get(key) for key in old["sheet"]}, old["sheet"])
+                    self.assertEqual(_held(new["sheet"], old["sheet"]), old["sheet"])
                     # A finished sheet is read again whenever the player comes back to it.
                     again = core_bridge.creation_plan("check", plan, new["sheet"])
                     self.assertEqual(again, new)

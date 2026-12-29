@@ -492,6 +492,10 @@ pub struct Harm {
     /// Adds the damage dice written on whoever strikes, such as `1d6+2`.
     #[serde(skip_serializing_if = "is_false")]
     pub own: bool,
+    /// Adds a number the check ends with, such as `effort`, so the check can
+    /// work the harm out itself.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub from: String,
     /// Doubles the harm when the check ends with this result true, such as
     /// `critical`.
     #[serde(skip_serializing_if = "String::is_empty")]

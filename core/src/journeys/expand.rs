@@ -250,6 +250,9 @@ fn harm_steps(harm: &Harm, to: &str, names: &mut Names) -> Vec<Value> {
     let mut steps = Vec::new();
     let mut land = json!({"op": "journey", "do": "harm", "resource": harm.resource,
                           "amount": harm.amount, "to": to});
+    if !harm.from.is_empty() {
+        land["from"] = json!(harm.from);
+    }
     if !harm.twice.is_empty() {
         land["twice"] = json!(harm.twice);
     }

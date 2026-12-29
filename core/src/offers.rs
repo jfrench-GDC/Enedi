@@ -315,7 +315,8 @@ pub(crate) fn target_use(doc: &Value, row: &Value) -> TargetUse {
                     usage.sheet = true;
                     break;
                 }
-                if op == Some("call") {
+                // A foe's own roll faces the character it was called against.
+                if op == Some("call") && node["by"].is_null() {
                     if let Some(id) = node["procedure"].as_str().filter(|id| seen.insert(*id)) {
                         if let Some(helper) = doc["procedures"]
                             .as_array()

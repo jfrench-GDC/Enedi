@@ -67,6 +67,19 @@ pub(crate) fn at<'a>(sheet: &'a Value, path: &str) -> &'a Value {
     }
 }
 
+/// Write at a path such as `scores.STR`, which is one entry of `scores`.
+fn put(sheet: &mut Value, path: &str, value: Value) {
+    match path.split_once('.') {
+        Some((head, rest)) if sheet.get(path).is_none() => {
+            if !sheet[head].is_object() {
+                sheet[head] = json!({});
+            }
+            sheet[head][rest] = value;
+        }
+        _ => sheet[path] = value,
+    }
+}
+
 fn lines(value: &Value) -> Vec<String> {
     let text = |row: &Value| match row {
         Value::Object(row) => ["name", "text"]
@@ -162,6 +175,42 @@ fn value_of(node: &Value, sheet: &Value) -> Result<Value, String> {
             more => format!("{die}{more:+}"),
         }));
     }
+    // Several lines and lists as one list.
+    if map.contains_key("lines") {
+        let mut out = Vec::new();
+        for row in rows(node, "lines") {
+            let held = match row["ref"].as_str().map(|path| at(sheet, path)) {
+                Some(held) if held.is_array() => held.clone(),
+                _ => value_of(row, sheet)?,
+            };
+            match held {
+                Value::Array(_) => out.extend(lines(&held)),
+                Value::Null => {}
+                held => out.extend(Some(plain(&held)).filter(|text| !text.is_empty())),
+            }
+        }
+        return Ok(json!(out));
+    }
+    // Words and numbers run together, such as "Starting ability: Healer".
+    if map.contains_key("text") {
+        let parts = list("text")?;
+        return Ok(json!(parts.iter().map(plain).collect::<String>()));
+    }
+    // A table: the last row a number has reached, or the row a word names.
+    if map.contains_key("look") {
+        let found = value_of(&node["look"], sheet)?;
+        let row = match whole(&found) {
+            Some(n) => rows(node, "rows")
+                .iter()
+                .filter(|row| whole(&row["at"]).is_some_and(|at| at <= n))
+                .max_by_key(|row| whole(&row["at"])),
+            None => rows(node, "rows").iter().find(|row| row["at"] == found),
+        };
+        return match row {
+            Some(row) => value_of(&row["use"], sheet),
+            None => value_of(&node["else"], sheet),
+        };
+    }
     match map.get("calc").and_then(Value::as_str) {
         Some("in") => {
             let of = list("of")?;
@@ -171,6 +220,14 @@ fn value_of(node: &Value, sheet: &Value) -> Result<Value, String> {
         }
         Some(op) => executor::calc(op, &list("of")?, node["round"].as_str().unwrap_or("floor")),
         None => Err("unknown formula".into()),
+    }
+}
+
+fn plain(value: &Value) -> String {
+    match value {
+        Value::Null => String::new(),
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
     }
 }
 
@@ -222,16 +279,20 @@ impl Draft {
         for gift in rows(option, "gives") {
             let key = word(gift, "key");
             if let Some(text) = gift["add"].as_str() {
-                let mut held = lines(&self.sheet[key]);
+                let mut held = lines(at(&self.sheet, key));
                 held.retain(|line| line != text);
                 held.insert(0, text.into());
-                self.sheet[key] = json!(held);
+                put(&mut self.sheet, key, json!(held));
             } else if !gift["by"].is_null() {
                 let more = number(&gift["by"], &self.sheet, 0);
-                let held = whole(&self.sheet[key]).unwrap_or(0);
-                self.sheet[key] = json!((held + more).clamp(-MOST, MOST));
+                let held = whole(at(&self.sheet, key)).unwrap_or(0);
+                put(
+                    &mut self.sheet,
+                    key,
+                    json!((held + more).clamp(-MOST, MOST)),
+                );
             } else if let Ok(value) = value_of(&gift["set"], &self.sheet) {
-                self.sheet[key] = value;
+                put(&mut self.sheet, key, value);
             }
         }
     }
@@ -403,7 +464,7 @@ pub fn check(plan: &Value, sheet: &Value) -> Value {
     };
     // A sheet that was read before comes back with its numbers. They start again.
     for (key, start) in plan["starts"].as_object().into_iter().flatten() {
-        draft.sheet[key] = start.clone();
+        put(&mut draft.sheet, key, start.clone());
     }
     let name = word(&draft.sheet, "name").to_string();
     draft.sheet["name"] = json!(name);
@@ -481,7 +542,7 @@ pub fn check(plan: &Value, sheet: &Value) -> Value {
                         continue;
                     }
                     match value_of(&item["value"], &draft.sheet) {
-                        Ok(value) => draft.sheet[word(item, "key")] = value,
+                        Ok(value) => put(&mut draft.sheet, word(item, "key"), value),
                         Err(why) => {
                             draft.issue(format!(
                                 "{} could not be worked out: {why}.",
@@ -503,6 +564,54 @@ pub fn check(plan: &Value, sheet: &Value) -> Value {
     }
     json!({"ok": draft.issues.is_empty(), "sheet": draft.sheet, "issues": draft.issues,
            "budgets": draft.budgets})
+}
+
+/// Whether dice fill in some of this part.
+fn rolls(section: &Value) -> bool {
+    section["dice"].is_object()
+        || rows(section, "fields")
+            .iter()
+            .any(|field| field["dice"].is_object())
+}
+
+/// Throw the dice one part of the form is filled in by. The faces
+/// come from `throw`, so a table's own dice decide.
+pub fn roll(
+    plan: &Value,
+    sheet: &Value,
+    asked: &str,
+    mut throw: impl FnMut(i64, i64) -> i64,
+) -> Result<Value, String> {
+    let read = check(plan, sheet)["sheet"].take();
+    let mut out = json!(sheet.as_object().cloned().unwrap_or_default());
+    let mut cast = |dice: &Value| {
+        let count = number(&dice["count"], &read, 1).clamp(1, 100);
+        let sides = number(&dice["sides"], &read, 6).clamp(2, 1000);
+        json!(throw(count, sides) + number(&dice["plus"], &read, 0))
+    };
+    let asked = rows(plan, "sections")
+        .iter()
+        .find(|row| word(row, "id") == asked && rolls(row) && applies(row, &read));
+    let Some(section) = asked else {
+        return Err("There is nothing to roll here.".into());
+    };
+    if section["dice"].is_object() {
+        let mut held = Map::new();
+        for item in rows(section, "items") {
+            held.insert(word(item, "name").into(), cast(&section["dice"]));
+        }
+        for key in [word(section, "key"), word(section, "copies")] {
+            if !key.is_empty() {
+                out[key] = Value::Object(held.clone());
+            }
+        }
+    }
+    for field in rows(section, "fields") {
+        if field["dice"].is_object() && applies(field, &read) {
+            out[word(field, "key")] = cast(&field["dice"]);
+        }
+    }
+    Ok(out)
 }
 
 /// The form a builder draws, with every limit worked out for this draft.
@@ -528,6 +637,9 @@ pub fn form(plan: &Value, sheet: &Value) -> Value {
                         }
                     }
                 }
+            }
+            if rolls(&section) {
+                section["roll"] = json!(true);
             }
             if section["kind"] == "picks" {
                 let names: Vec<Value> = rows(&section, "options")
@@ -662,6 +774,9 @@ pub fn faults(plan: &Value) -> Vec<Fault> {
             for key in ["when", "min", "max"] {
                 formulas.push((format!("{path}.{key}"), &field[key]));
             }
+            for part in ["count", "sides", "plus"] {
+                formulas.push((format!("{path}.dice.{part}"), &field["dice"][part]));
+            }
             lists.push((path, field));
         }
         if kind == "picks" {
@@ -697,6 +812,14 @@ pub fn faults(plan: &Value) -> Vec<Fault> {
                     formulas.push((format!("{path}.by"), &gift["by"]));
                     formulas.push((format!("{path}.set"), &gift["set"]));
                 }
+            }
+        }
+        if section["dice"].is_object() {
+            for part in ["count", "sides", "plus"] {
+                formulas.push((format!("{path}.dice.{part}"), &section["dice"][part]));
+            }
+            if word(section, "id").is_empty() {
+                fault(&format!("{path}.id"), "name the part these dice fill in");
             }
         }
         if section["budget"].is_object() {
@@ -741,7 +864,24 @@ fn wrong(node: &Value, known: &BTreeSet<String>) -> Option<String> {
     if map.contains_key("lit") {
         return None;
     }
-    let parts: &[&str] = if map.contains_key("if") {
+    if map.contains_key("look") {
+        let missing = rows(node, "rows").iter().any(|row| row["at"].is_null());
+        if missing || rows(node, "rows").is_empty() {
+            return Some("give the table a row, and each row what it is for".into());
+        }
+        return wrong(&node["look"], known)
+            .or_else(|| wrong(&node["else"], known))
+            .or_else(|| {
+                rows(node, "rows")
+                    .iter()
+                    .find_map(|row| wrong(&row["use"], known))
+            });
+    }
+    let parts: &[&str] = if map.contains_key("lines") {
+        &["lines"]
+    } else if map.contains_key("text") {
+        &["text"]
+    } else if map.contains_key("if") {
         &["if", "then", "else"]
     } else if map.contains_key("not") {
         &["not"]
@@ -843,6 +983,50 @@ mod tests {
         assert_eq!(shown["sections"].as_array().map(Vec::len), Some(4));
         assert_eq!(shown["sections"][2]["max"], json!(6));
         assert_eq!(shown["sections"][2]["options"], json!(["Rope"]));
+    }
+
+    #[test]
+    fn tables_lists_words_and_dice_fill_in_a_sheet() {
+        let plan = json!({"version": 1, "starts": {"bonus.STR": 0}, "sections": [
+            {"id": "who", "title": "Who", "kind": "fields", "fields": [
+                {"key": "die", "type": "number", "label": "Die", "min": 1, "max": 8,
+                 "dice": {"count": 1, "sides": {"lit": 8}}},
+                {"key": "kin", "type": "choice", "label": "Kin", "options": [
+                    {"id": "Orc", "gives": [{"key": "bonus.STR", "by": 2}]}]}]},
+            {"id": "rolled", "title": "Rolled", "kind": "ratings", "key": "rolled", "copies": "scores",
+             "dice": {"count": 3, "sides": 6}, "items": [{"name": "STR", "min": 3, "max": 18}]},
+            {"id": "scores", "title": "Scores", "kind": "ratings", "key": "scores",
+             "items": [{"name": "STR", "min": 3, "max": 18}]},
+            {"id": "sums", "title": "Sums", "kind": "derived", "items": [
+                {"key": "mods.STR", "value": {"look": {"ref": "scores.STR"}, "rows": [
+                    {"at": 3, "use": {"lit": -3}}, {"at": 9, "use": {"lit": 0}}, {"at": 13, "use": {"lit": 1}}]}},
+                {"key": "small", "value": {"look": {"ref": "kin"}, "rows": [
+                    {"at": "Gnome", "use": {"lit": true}}], "else": {"lit": false}}},
+                {"key": "notes", "value": {"lines": [
+                    {"text": [{"lit": "Kin: "}, {"ref": "kin"}]}, {"ref": "gear"}, {"lit": ""}]}}]},
+            {"id": "gear", "title": "Gear", "kind": "list", "key": "gear"},
+        ]});
+        assert_eq!(faults(&plan), []);
+        let draft = json!({"kin": "Orc", "gear": ["Rope", "Lamp"]});
+        let draft = roll(&plan, &draft, "rolled", |count, sides| count * sides - 4).unwrap();
+        let draft = roll(&plan, &draft, "who", |_, sides| sides).unwrap();
+        assert_eq!(roll(&plan, &draft, "gear", |_, _| 1).ok(), None);
+        let read = check(&plan, &draft);
+        assert_eq!(read["issues"], json!([]));
+        let sheet = &read["sheet"];
+        assert_eq!(
+            (&sheet["die"], &sheet["rolled"]),
+            (&json!(8), &json!({"STR": 14}))
+        );
+        assert_eq!(sheet["mods"], json!({"STR": 1}));
+        assert_eq!(
+            (&sheet["bonus"], &sheet["small"]),
+            (&json!({"STR": 2}), &json!(false))
+        );
+        assert_eq!(sheet["notes"], json!(["Kin: Orc", "Rope", "Lamp"]));
+        assert_eq!(check(&plan, sheet), read);
+        let broken = json!({"look": {"lit": 1}, "rows": [{"use": {"lit": 1}}]});
+        assert!(wrong(&broken, &BTreeSet::new()).is_some());
     }
 
     #[test]

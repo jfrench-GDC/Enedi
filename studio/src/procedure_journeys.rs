@@ -72,8 +72,8 @@ enum Field {
         &'static str,
         &'static [(&'static str, &'static str)],
     ),
-    /// A true or false result of the check beside this, such as `critical`.
-    Outcome(&'static str, &'static str),
+    /// A result of one type that the check beside this ends with, such as `critical`.
+    Outcome(&'static str, &'static str, &'static str),
     /// A part the author switches on.
     Part(&'static str, &'static str, fn() -> Value, &'static [Field]),
     List(
@@ -475,7 +475,8 @@ const HARM: &[Field] = &[
     Number("amount", "Harm", 0, 999),
     Part("dice", "Roll for it", blank_dice, DICE),
     Flag("own", "Add the damage dice written on whoever strikes"),
-    Outcome("twice", "Doubled when the check gives"),
+    Outcome("from", "Add a number the check gives", "number"),
+    Outcome("twice", "Doubled when the check gives", "boolean"),
 ];
 fn blank_harm() -> Value {
     json!({"resource": "", "amount": 1})
@@ -1581,7 +1582,7 @@ fn field(
                 write(s, &to, Some(json!(id)));
             })
         }
-        Outcome(key, label) => {
+        Outcome(key, label, kind) => {
             let to = at(key);
             let now = held[key].as_str().unwrap_or("").to_string();
             // The check is a neighbour of the harm it settles.
@@ -1590,7 +1591,7 @@ fn field(
             let list: Vec<(String, String)> = rows_of(&doc["procedures"])
                 .filter(|row| uses.is_string() && row["id"] == uses)
                 .flat_map(|row| rows_of(&row["outputs"]))
-                .filter(|row| row["type"] == "boolean" && row["name"] != "success")
+                .filter(|row| row["type"] == *kind && row["name"] != "success")
                 .filter_map(|row| row["name"].as_str())
                 .map(|name| (name.to_string(), pretty(name)))
                 .collect();

@@ -24,7 +24,17 @@ fn press_key(rt: &mut Runtime<Studio>, key: &str) {
 /// Open a dropdown and pick its row.
 fn choose(rt: &mut Runtime<Studio>, key: &str, row: usize) {
     press_key(rt, &format!("{key}-trigger"));
-    click(rt, &format!("option{row}"));
+    let option = format!("option{row}");
+    // A long list scrolls inside itself.
+    let top = rt.find(&format!("{key}-trigger")).unwrap().1;
+    for _ in 0..40 {
+        match rt.find(&option) {
+            Some((x, y)) if y > top + 200.0 => rt.wheel(x, top + 80.0, -60.0),
+            _ => break,
+        }
+        rt.frame(1.0 / 60.0);
+    }
+    click(rt, &option);
     settle(rt);
 }
 
@@ -74,7 +84,7 @@ fn write_form(rt: &mut Runtime<Studio>) {
     press_key(rt, "making-sections-0-fields-1-options-0-open");
     let gift = "making-sections-0-fields-1-options-0-gives";
     press_key(rt, &format!("{gift}-add"));
-    write(rt, &format!("{gift}-0-key"), "hp");
+    add(rt, &format!("{gift}-0-key-new"), "hp");
     write(rt, &format!("{gift}-0-by-lit"), "6");
     write(rt, "making-starts-hp-start", "2");
     press(rt, rune::Key::Enter);
@@ -82,6 +92,7 @@ fn write_form(rt: &mut Runtime<Studio>) {
 
     press_key(rt, "making-add-ratings");
     write(rt, "making-sections-1-title", "Nerve");
+    press_key(rt, "making-sections-1-key-open");
     write(rt, "making-sections-1-key", "nerve");
     add(rt, "making-sections-1-new", "Calm");
     add(rt, "making-sections-1-new", "Grit");
@@ -115,6 +126,48 @@ fn a_blank_book_writes_a_character_form_and_makes_a_character_with_it() {
     assert_eq!(read["sheet"]["depth"], 30);
 }
 
+/// Scores are rolled, a table turns one into a bonus, and lines make a list.
+#[test]
+fn a_blank_book_rolls_ratings_and_looks_a_number_up() {
+    let mut rt = blank_book();
+    press_key(&mut rt, "making-start");
+    press_key(&mut rt, "making-add-ratings");
+    add(&mut rt, "making-sections-1-new", "Might");
+    write(&mut rt, "making-sections-1-items-0-max-lit", "18");
+    press_key(&mut rt, "making-sections-1-dice");
+    write(&mut rt, "making-sections-1-dice-count-lit", "2");
+    press_key(&mut rt, "making-sections-1-locked");
+
+    press_key(&mut rt, "making-add-derived");
+    add(&mut rt, "making-sections-2-new", "Bonus");
+    let value = "making-sections-2-items-0-value";
+    choose(&mut rt, &format!("{value}-how"), 11);
+    choose(&mut rt, &format!("{value}-look-ref"), 1);
+    write(&mut rt, &format!("{value}-rows-0-at"), "3");
+    press_key(&mut rt, &format!("{value}-row"));
+    write(&mut rt, &format!("{value}-rows-1-at"), "9");
+    write(&mut rt, &format!("{value}-rows-1-use-lit"), "2");
+    add(&mut rt, "making-sections-2-new", "Notes");
+    let notes = "making-sections-2-items-1-value";
+    choose(&mut rt, &format!("{notes}-how"), 13);
+    write(&mut rt, &format!("{notes}-lines-0-lit"), "Steady");
+
+    let plan = plan(&rt);
+    assert_eq!(enedi_core::creation_plan::faults(&plan), [], "{plan}");
+    let rolled = |face: i64| {
+        let empty = json!({"name": "Ada"});
+        let draft = enedi_core::creation_plan::roll(&plan, &empty, "ratings-1", |_, _| face);
+        let read = enedi_core::creation_plan::check(&plan, &draft.unwrap());
+        assert_eq!(read["issues"], json!([]));
+        read["sheet"].clone()
+    };
+    assert_eq!(rolled(8)["bonus"], 0);
+    assert_eq!(rolled(9)["bonus"], 2);
+    assert_eq!(rolled(9)["notes"], json!(["Steady"]));
+    assert_eq!(plan["sections"][1]["dice"]["count"], json!({"lit": 2}));
+    assert_eq!(plan["sections"][1]["locked"], true);
+}
+
 #[test]
 fn an_unfinished_form_says_what_to_repair() {
     let mut rt = blank_book();
@@ -134,7 +187,7 @@ fn an_unfinished_form_says_what_to_repair() {
 fn the_rebuilt_games_open_in_the_editor_unchanged() {
     let mut rt = blank_book();
     let id = rt.state.book.clone().unwrap();
-    for game in ["tiny", "ember-lite"] {
+    for game in ["tiny", "ember-lite", "icrpg"] {
         let path = crate::hold::engine_root().join(format!("rulesets/rebuilt/{game}.json"));
         let book: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         let held = rt.state.books.iter_mut().find(|row| row.id == id).unwrap();

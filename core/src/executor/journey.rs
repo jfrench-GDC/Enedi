@@ -409,6 +409,9 @@ impl Runner {
                         .saturating_add(faces.unwrap_or(0))
                         .saturating_add(int_or_zero(&self.local("own-plus")));
                 }
+                if let Some(name) = step["from"].as_str() {
+                    amount = amount.saturating_add(int_or_zero(&self.local(name)));
+                }
                 if truthy(step["twice"].as_str().map(|name| self.local(name)).as_ref()) {
                     amount = amount.saturating_mul(2);
                 }
