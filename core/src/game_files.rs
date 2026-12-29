@@ -85,7 +85,7 @@ pub(crate) fn engine_dir() -> PathBuf {
         if let Some(dir) = exe.parent() {
             for rel in ["engine", "../engine", "../../engine", "../../../engine"] {
                 let candidate = dir.join(rel);
-                if candidate.join("dmcore").is_dir() {
+                if candidate.join("scenarios").is_dir() {
                     return candidate;
                 }
             }
