@@ -1299,7 +1299,7 @@ pub mod tests {
         studio
     }
 
-    fn read_desk(studio: &mut crate::model::Studio, ready: fn(&crate::model::Studio) -> bool) {
+    fn read_desk(studio: &mut crate::model::Studio, ready: impl Fn(&crate::model::Studio) -> bool) {
         let started = Instant::now();
         while !ready(studio) {
             assert!(
@@ -1355,6 +1355,54 @@ pub mod tests {
         let gm = desk_http(port, &host, true, "GET", "/api/state", None).unwrap();
         assert!(gm["party_sheets"].is_array(), "{gm}");
         assert_eq!(gm["access"], "gm");
+
+        // One press on the roll button throws the dice and starts the round.
+        let round = |studio: &crate::model::Studio| {
+            let state = studio.table_state.as_ref().unwrap();
+            assert!(state["roll_continue"] != true, "{state}");
+            state["pc"]["round"].as_i64().unwrap_or(0)
+        };
+        assert_eq!(round(&studio), 0);
+        studio.begin_dice_roll();
+        assert!(studio.dice_until.is_some());
+        read_desk(&mut studio, |studio| {
+            studio.table_state.as_ref().unwrap()["pc"]["round"] == 1
+        });
+        assert_eq!(round(&studio), 1);
+        let shown = studio.table_state.as_ref().unwrap()["last_shown"].clone();
+        assert_eq!(shown.as_array().map(Vec::len), Some(4), "{shown}");
+
+        // A roll that waited before the press is thrown by the roll button too.
+        desk_http(port, &host, false, "POST", "/api/round", Some(&json!({}))).expect("a round");
+        studio.table_state = None;
+        read_desk(&mut studio, |studio| studio.table_state.is_some());
+        assert_eq!(studio.table_state.as_ref().unwrap()["roll_continue"], true);
+        studio.begin_dice_roll();
+        read_desk(&mut studio, |studio| {
+            studio.table_state.as_ref().unwrap()["roll_continue"] != true
+        });
+        assert_eq!(round(&studio), 2);
+
+        // So does any other button that rolls. Looking harder costs Vision.
+        let vision = |studio: &crate::model::Studio| {
+            studio.table_state.as_ref().unwrap()["pc"]["pool"]["Vision"]
+                .as_i64()
+                .unwrap_or(0)
+        };
+        for next in 3..20 {
+            if vision(&studio) > 0 {
+                break;
+            }
+            studio.begin_dice_roll();
+            read_desk(&mut studio, |studio| round(studio) == next);
+        }
+        let before = studio.table_state.as_ref().unwrap()["last_gate"].clone();
+        studio.desk_act("/api/look", json!({}));
+        read_desk(&mut studio, |studio| {
+            studio.table_state.as_ref().unwrap()["last_gate"] != before
+        });
+        round(&studio);
+        assert!(crate::desk::pending_theater_roll(&studio).is_some());
 
         let mut waiting = Value::Null;
         for _ in 0..8 {
