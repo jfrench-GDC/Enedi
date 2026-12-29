@@ -112,6 +112,7 @@ pub(super) fn protocol(
     base[start]["kernel_host"] = own["host"].clone();
     base[start]["runtime_status"] = json!("declarative");
     base["shipped"] = json!(false);
+    base["genre"] = bare["genre"].clone();
 
     let frame = &mut base["runtime"]["spec"]["frame"];
     let known = rows(&frame["moves"]).to_vec();
@@ -618,7 +619,7 @@ fn layout(profile: &Value, posted: &Value) -> Value {
             let kind = &profile["runtime_status"];
             (kind == "declarative" || kind == "procedures") && !truthy(&profile["quorum"])
         }
-        "own dice" => profile["sheet"] == "dice" && truthy(&profile["pool"]),
+        "own dice" => profile["id"] == pool::PIN && truthy(&profile["pool"]),
         flag => truthy(&profile[flag]),
     };
     let mut out = json!({});

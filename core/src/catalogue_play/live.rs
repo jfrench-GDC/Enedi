@@ -156,13 +156,19 @@ pub(super) fn rules(ruleset: &str) -> Result<Value, Stop> {
             return Ok(shipped.unwrap_or_default());
         }
     }
-    let elsewhere = |why: &str| Stop::Elsewhere(format!("{ruleset}: {why}"));
+    let refused = |why: &str| {
+        Stop::Failed(format!(
+            "The rulebook \u{201c}{ruleset}\u{201d} cannot be played. {why}"
+        ))
+    };
     let book: Value = bytes
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .ok_or_else(|| elsewhere("rules this host does not have"))?;
+        .ok_or_else(|| refused("It is not on this computer, or it could not be read."))?;
     let protocol = truthy(&book["kernels"]) && !builtin;
     if !protocol && !builtin && truthy(&book["procedures"]["procedures"]) {
-        return Err(elsewhere("rules with an engine of their own"));
+        return Err(Stop::Elsewhere(format!(
+            "{ruleset}: rules with an engine of their own"
+        )));
     }
     let families = usual()?;
     let mut base = match shipped.filter(|_| builtin) {
@@ -175,8 +181,8 @@ pub(super) fn rules(ruleset: &str) -> Result<Value, Stop> {
             })?,
         None => families["families"][text(&book["family"])].clone(),
     };
-    if !base.is_object() {
-        return Err(elsewhere("a family this host does not have"));
+    if !base.is_object() || base["profile"]["runtime_status"] == "book_only" {
+        return Err(refused("Enedi has no engine for its family."));
     }
     let named = json!({"id": ruleset, "name": book["name"], "family": base["profile"]["family"],
         "forked_from": book["forked_from"]});

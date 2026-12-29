@@ -23,6 +23,8 @@ from .test_catalogue_play_parity import _differences
 
 FAMILY_BOOKS = {name: {"family": name, "sheet": sheet} for name, sheet in systems._AUTHORED_FAMILIES.items()}
 HOUSE = {
+    # A rulebook of any family may say this, and still plays by its own family.
+    "pool": True,
     "name": "House Rules", "voice": "Short words.", "art": "own.yaml|cover.jpg", "notes": "Ours.",
     "labels": {"look": "Peer"}, "wait": {"narration": "Hold on."}, "credit": {"designer": " Ada "},
     "journal": ["help", "gear", "nonsense"], "rail": {"play": "Go", "hands": None},
@@ -106,6 +108,48 @@ def test_a_copied_debate_plays_without_python(renamed, tmp_path, monkeypatch):
     done = _plays("our-relay", _relay(renamed), tmp_path, monkeypatch,
            yaml.safe_dump(scene, sort_keys=False), moves)
     assert done >= {named.format(move) for move in ("propose", "pass", *([] if renamed else ["seal"]))}
+
+
+def test_the_desk_of_a_copied_debate_has_the_same_calendar_and_names(tmp_path, monkeypatch):
+    _book("our-relay", _relay(False), tmp_path, monkeypatch)
+    path = tmp_path / "yard.yaml"
+    path.write_text(live.FIGHT.format(ruleset="our-relay"), encoding="utf-8")
+    app = build_app(str(path), db=str(tmp_path / "python.sqlite"), campaign_id="table", seed=5, manual=True,
+                    provider=ScriptedProvider(), validate=True)
+    asked = {"method": "GET", "path": "/api/gm/world", "seat": "", "gm": True, "body": None}
+    expected = serve.catalog_dispatch(app, asked)[1]
+    app.store.close()
+    gm = live.Seat("host-of-this-test")
+    monkeypatch.setitem(os.environ, "ENEDI_TABLE_CONTENT", str(tmp_path))
+    with live._host(path, tmp_path / "table.sqlite", gm):
+        _, told = gm.ask("/api/gm/world")
+    assert told["genre"] == expected["genre"] == "fantasy"
+    assert told["desk"]["calendar"]["months"] == expected["desk"]["calendar"]["months"]
+
+
+@pytest.mark.parametrize("ruleset, book, why", [
+    ("my-game", None, "not on this computer"),
+    ("my-game", '{"family": ', "could not be read"),
+    ("my-game", '{"name": "Mine"}', "no engine for its family"),
+    ("my-game", '{"family": "nobody-has-this"}', "no engine for its family"),
+    ("my-game", '{"family": "blank", "sheet": "written"}', "no engine for its family"),
+    ("my-game", '{"family": "dicebound", "sheet": "dice", "forked_from": "dicebound"}', "no engine for its family"),
+], ids=["deleted", "cut-off", "no-family", "unknown-family", "written", "plain-copy"])
+def test_a_rulebook_that_cannot_be_played_is_refused(ruleset, book, why, tmp_path, monkeypatch):
+    books = tmp_path / "rulesets"
+    books.mkdir()
+    if book is not None:
+        (books / f"{ruleset}.json").write_text(book, encoding="utf-8")
+    monkeypatch.setattr(systems, "OVERLAY_DIR", books)
+    path = tmp_path / "yard.yaml"
+    path.write_text(live.FIGHT.format(ruleset=ruleset), encoding="utf-8")
+    with pytest.raises((ValueError, KeyError)):
+        build_app(str(path), db=str(tmp_path / "python.sqlite"), campaign_id="table", manual=True,
+                  provider=ScriptedProvider(), validate=True)
+    monkeypatch.setitem(os.environ, "ENEDI_TABLE_CONTENT", str(tmp_path))
+    with pytest.raises(AssertionError, match=f"“{ruleset}” cannot be played.*{why}"):
+        with live._host(path, tmp_path / "table.sqlite"):
+            pass
 
 
 DICE_BOOKS = {
