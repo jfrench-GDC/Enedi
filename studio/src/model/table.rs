@@ -536,95 +536,94 @@ impl Studio {
     }
 
     pub fn take_desk_note(&mut self) -> bool {
-        match crate::table::take_note() {
-            Some(note) => {
-                if let Some(state) = note.state {
-                    if self
+        let notes = crate::table::take_notes();
+        let any = !notes.is_empty();
+        for note in notes {
+            if let Some(state) = note.state {
+                if self
+                    .table_state
+                    .as_ref()
+                    .and_then(|old| old.pointer("/pc/pending_attack"))
+                    != state.pointer("/pc/pending_attack")
+                    || self
                         .table_state
                         .as_ref()
-                        .and_then(|old| old.pointer("/pc/pending_attack"))
-                        != state.pointer("/pc/pending_attack")
-                        || self
-                            .table_state
-                            .as_ref()
-                            .and_then(|old| old.pointer("/last_incoming/event_id"))
-                            != state.pointer("/last_incoming/event_id")
-                    {
-                        self.desk_reaction = None;
-                    }
-                    if self
-                        .table_state
-                        .as_ref()
-                        .and_then(|old| old.get("campaign_id"))
-                        != state.get("campaign_id")
-                    {
-                        self.desk_terminal_dismissed = false;
-                        self.desk_reset_confirm = false;
-                        self.desk_theater_seen = [None, None];
-                        self.theater_dice_mark = None;
-                        self.theater_dice_until = None;
-                        self.desk_ability = None;
-                        self.forge_seeded = false;
-                        self.rail_pulse.clear();
-                        self.rail_ack.clear();
-                        self.rail_snap = None;
-                    }
-                    let mark = dice_mark_of(&state);
-                    if !mark.is_empty() && mark != self.dice_mark {
-                        let already_tumbling = self
-                            .dice_until
-                            .is_some_and(|until| web_time::Instant::now() < until);
-                        self.dice_mark = mark;
-                        // Roll button starts the tumble immediately; a late
-                        // reply only refreshes faces unless nothing is spinning.
-                        if !already_tumbling {
-                            self.start_dice_tumble();
-                        }
-                    }
-                    self.table_state = Some(state);
-                    crate::desk::sync_rail_notices(self);
-                    crate::chargen::sync(self);
-                    self.seed_forge();
-                    if crate::desk::creating(self) {
-                        self.inspector.set_open(true);
-                    }
-                    self.sync_scene_audio();
+                        .and_then(|old| old.pointer("/last_incoming/event_id"))
+                        != state.pointer("/last_incoming/event_id")
+                {
+                    self.desk_reaction = None;
                 }
-                if let Some(world) = note.gm {
-                    if self
-                        .gm_world
-                        .as_ref()
-                        .and_then(|old| old.get("campaign_id"))
-                        != world.get("campaign_id")
-                    {
-                        self.gm.pick = None;
-                        self.gm.note = None;
-                        self.gm.battle_at.clear();
-                        self.gm.battle_token = None;
-                    }
-                    self.gm_world = Some(world);
+                if self
+                    .table_state
+                    .as_ref()
+                    .and_then(|old| old.get("campaign_id"))
+                    != state.get("campaign_id")
+                {
+                    self.desk_terminal_dismissed = false;
+                    self.desk_reset_confirm = false;
+                    self.desk_theater_seen = [None, None];
+                    self.theater_dice_mark = None;
+                    self.theater_dice_until = None;
+                    self.desk_ability = None;
+                    self.forge_seeded = false;
+                    self.rail_pulse.clear();
+                    self.rail_ack.clear();
+                    self.rail_snap = None;
                 }
-                if let Some(message) = note.message.filter(|_| self.desk_face == DeskFace::Gm) {
-                    self.show_flash(message);
-                }
-                if let Some(err) = note.error {
-                    if note.acted {
-                        let dropped = err.contains("did not answer") || err.contains("stopped");
-                        crate::commands::settle_last(!dropped);
+                let mark = dice_mark_of(&state);
+                if !mark.is_empty() && mark != self.dice_mark {
+                    let already_tumbling = self
+                        .dice_until
+                        .is_some_and(|until| web_time::Instant::now() < until);
+                    self.dice_mark = mark;
+                    // Roll button starts the tumble immediately; a late
+                    // reply only refreshes faces unless nothing is spinning.
+                    if !already_tumbling {
+                        self.start_dice_tumble();
                     }
-                    self.status = err;
-                    if let Some(line) = note.unsaid {
-                        // Anything typed meanwhile stays.
-                        if self.desk_line.text.trim().is_empty() {
-                            self.desk_line = TextEdit::new(&line);
-                        }
-                    }
-                } else if note.acted {
-                    crate::commands::settle_last(true);
                 }
-                true
+                self.table_state = Some(state);
+                crate::desk::sync_rail_notices(self);
+                crate::chargen::sync(self);
+                self.seed_forge();
+                if crate::desk::creating(self) {
+                    self.inspector.set_open(true);
+                }
+                self.sync_scene_audio();
             }
-            None => false,
+            if let Some(world) = note.gm {
+                if self
+                    .gm_world
+                    .as_ref()
+                    .and_then(|old| old.get("campaign_id"))
+                    != world.get("campaign_id")
+                {
+                    self.gm.pick = None;
+                    self.gm.note = None;
+                    self.gm.battle_at.clear();
+                    self.gm.battle_token = None;
+                }
+                self.gm_world = Some(world);
+            }
+            if let Some(message) = note.message.filter(|_| self.desk_face == DeskFace::Gm) {
+                self.show_flash(message);
+            }
+            if let Some(err) = note.error {
+                if note.acted {
+                    let dropped = err.contains("did not answer") || err.contains("stopped");
+                    crate::commands::settle_last(!dropped);
+                }
+                self.status = err;
+                if let Some(line) = note.unsaid {
+                    // Anything typed meanwhile stays.
+                    if self.desk_line.text.trim().is_empty() {
+                        self.desk_line = TextEdit::new(&line);
+                    }
+                }
+            } else if note.acted {
+                crate::commands::settle_last(true);
+            }
         }
+        any
     }
 }
