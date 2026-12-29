@@ -79,7 +79,7 @@ mod tests {
             json!({"role": "gm", "text": "The fog holds.", "meta": {"kind": "glance"}}),
             system("roll_round", "Rolled iron → Brawn 1."),
             system("enemy_attack", "Red Townsman strikes: hit, 2 damage."),
-            json!({"role": "gm", "text": "The gut turns.", "meta": {"kind": "omen", "d20": 13}}),
+            json!({"role": "gm", "text": "The gut turns.", "meta": {"kind": "omen"}}),
             waits,
             system("strike", "Bare fist: miss."),
             system("rejection", "You have an incoming attack to resolve first."),
