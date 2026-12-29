@@ -6,16 +6,21 @@
 //! hands out download links; listings, a seller's own submissions and the
 //! review queue are read through the Data API under row-level security.
 
-use std::collections::BTreeSet;
-use std::io::{Cursor, Read, Write};
-use std::path::{Path, PathBuf};
+use std::collections::BTreeMap;
+use std::io::Read;
+use std::path::PathBuf;
 use std::time::Duration;
 use web_time::Instant;
 
+pub use enedi_core::library::Installed;
+use enedi_core::library::{
+    Fetched, Library, MAX_PACKAGE, Package, Shelf, Source, Wanted, package_ruleset,
+    package_scenario, sha256_hex, write_file,
+};
+use enedi_core::packages::{Dependency, Pin, listing_key};
 use rune::TextEdit;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 use crate::model::{Book, Credits, Scenario, Studio, Surface};
 use crate::platform::{self, Apply, Fail, Session};
@@ -23,15 +28,6 @@ use crate::platform::{self, Apply, Fail, Session};
 use crate::ureq;
 
 const FRESH: Duration = Duration::from_secs(120);
-const MAX_PACKAGE: usize = 100 * 1024 * 1024;
-const MAX_UNPACKED: u64 = 300 * 1024 * 1024;
-const MAX_FILES: usize = 2000;
-/// What the store accepts inside a package. PDFs and web pages stay out.
-pub const ALLOWED: &[&str] = &[
-    "yaml", "yml", "json", "md", "txt", "png", "jpg", "jpeg", "webp", "gif", "ogg", "mp3", "wav",
-    "m4a", "aac", "flac", "webm",
-];
-const IMAGES: &[&str] = &["png", "jpg", "jpeg", "webp", "gif"];
 
 pub const AI_USES: [(&str, &str); 3] = [
     ("none", "No AI"),
@@ -190,19 +186,6 @@ pub struct Event {
     pub at: String,
 }
 
-/// A community item added to this machine.
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
-#[serde(default)]
-pub struct Installed {
-    pub listing_key: String,
-    pub submission_id: String,
-    pub version: i64,
-    pub kind: String,
-    pub local_id: String,
-    pub file: String,
-    pub title: String,
-}
-
 // ---- State --------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -321,6 +304,10 @@ pub struct Store {
     pub queue: Vec<Submission>,
     pub reports: Vec<Report>,
     pub installed: Vec<Installed>,
+    /// The versions saved campaigns play, by the scenario's listing key.
+    pub pins: BTreeMap<String, Pin>,
+    /// Earlier versions kept on this computer, by listing key.
+    pub kept: BTreeMap<String, Vec<i64>>,
     /// Community listing open in the Shop inspector.
     pub pick: Option<String>,
     pub review_tab: ReviewTab,
@@ -346,6 +333,8 @@ impl Store {
             queue: Vec::new(),
             reports: Vec::new(),
             installed: load_installed(),
+            pins: BTreeMap::new(),
+            kept: BTreeMap::new(),
             pick: None,
             review_tab: ReviewTab::Pending,
             review_pick: None,
@@ -419,11 +408,37 @@ impl Default for Store {
 
 // ---- Local files ----------------------------------------------------------------
 
+/// This machine's library folders.
+pub(crate) fn shelf() -> Shelf {
+    let scenarios = crate::hold::scenarios_dir();
+    Shelf {
+        art: crate::audio::beside_kind(crate::assets::LIBRARY, "art")
+            .unwrap_or_else(|| scenarios.join("library.art")),
+        rulesets: crate::hold::rulesets_dir(),
+        kept: crate::hold::data_root().join("editions"),
+        scenarios,
+    }
+}
+
+fn picture(owner: &str, name: &str) -> Option<PathBuf> {
+    crate::audio::picture_path(owner, name)
+}
+
+fn scenario_source(scene: &Scenario) -> Source {
+    Source {
+        id: scene.id.clone(),
+        title: scene.title.clone(),
+        file: scene.file.clone(),
+        art: scene.art.clone(),
+        ruleset: scene.ruleset.clone(),
+    }
+}
+
 fn installed_path() -> PathBuf {
     crate::hold::data_root().join("community.json")
 }
 
-fn load_installed() -> Vec<Installed> {
+pub(crate) fn load_installed() -> Vec<Installed> {
     if cfg!(test) {
         return Vec::new();
     }
@@ -464,486 +479,6 @@ pub fn cover_path(submission_id: &str) -> Option<PathBuf> {
 
 pub fn cover(submission_id: &str, width: f32) -> Option<rune::Pixels> {
     cover_path(submission_id).and_then(|path| crate::pictures::open_at(&path, width))
-}
-
-fn ext(path: &str) -> String {
-    Path::new(path)
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase()
-}
-
-pub fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
-}
-
-// ---- Packages -------------------------------------------------------------------
-
-pub struct Package {
-    pub bytes: Vec<u8>,
-    pub sha256: String,
-    pub files: usize,
-    pub skipped: Vec<String>,
-}
-
-struct Packer {
-    files: Vec<(String, Vec<u8>)>,
-    skipped: Vec<String>,
-    names: BTreeSet<String>,
-}
-
-impl Packer {
-    fn new() -> Self {
-        Self {
-            files: Vec::new(),
-            skipped: Vec::new(),
-            names: BTreeSet::new(),
-        }
-    }
-
-    fn add(&mut self, name: String, bytes: Vec<u8>) {
-        if self.names.insert(name.clone()) {
-            self.files.push((name, bytes));
-        }
-    }
-
-    fn add_file(&mut self, name: String, path: &Path) {
-        if !ALLOWED.contains(&ext(&name).as_str()) {
-            self.skipped.push(name);
-            return;
-        }
-        if let Ok(bytes) = std::fs::read(path) {
-            self.add(name, bytes);
-        }
-    }
-
-    /// Every file under `dir`, named `prefix/relative/path`.
-    fn add_dir(&mut self, dir: &Path, prefix: &str) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        let mut entries: Vec<_> = entries.flatten().collect();
-        entries.sort_by_key(|entry| entry.file_name());
-        for entry in entries {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if name.starts_with('.') || name.ends_with(".bak") || name.ends_with(".lock") {
-                continue;
-            }
-            let path = entry.path();
-            if path.is_dir() {
-                self.add_dir(&path, &format!("{prefix}/{name}"));
-            } else {
-                self.add_file(format!("{prefix}/{name}"), &path);
-            }
-        }
-    }
-
-    fn finish(self, manifest: Value) -> Result<Package, String> {
-        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        let options = zip::write::SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Deflated);
-        let fail = |err: &dyn std::fmt::Display| format!("Could not build the package: {err}");
-        zip.start_file("enedi.json", options)
-            .map_err(|e| fail(&e))?;
-        zip.write_all(manifest.to_string().as_bytes())
-            .map_err(|e| fail(&e))?;
-        for (name, bytes) in &self.files {
-            zip.start_file(name.as_str(), options)
-                .map_err(|e| fail(&e))?;
-            zip.write_all(bytes).map_err(|e| fail(&e))?;
-        }
-        let bytes = zip.finish().map_err(|e| fail(&e))?.into_inner();
-        if bytes.len() > MAX_PACKAGE {
-            return Err(
-                "The package is over 100 MB. Remove large audio or art and try again.".into(),
-            );
-        }
-        Ok(Package {
-            sha256: sha256_hex(&bytes),
-            files: self.files.len(),
-            skipped: self.skipped,
-            bytes,
-        })
-    }
-}
-
-/// `owner.yaml|name.png` references in a document: (start, end, owner, name).
-pub fn picture_refs(text: &str) -> Vec<(usize, usize, String, String)> {
-    let mut out = Vec::new();
-    let bytes = text.as_bytes();
-    let owner_char = |c: u8| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.');
-    let name_char = |c: u8| {
-        !c.is_ascii_whitespace() && !matches!(c, b'"' | b'\'' | b'|' | b',' | b']' | b'}' | b'\\')
-    };
-    let mut at = 0;
-    while let Some(found) = text[at..].find('|') {
-        let bar = at + found;
-        at = bar + 1;
-        let mut start = bar;
-        while start > 0 && owner_char(bytes[start - 1]) {
-            start -= 1;
-        }
-        let owner = &text[start..bar];
-        if !(owner.ends_with(".yaml") || owner.ends_with(".yml")) || owner.len() < 6 {
-            continue;
-        }
-        let mut end = bar + 1;
-        while end < bytes.len() && name_char(bytes[end]) {
-            end += 1;
-        }
-        let name = &text[bar + 1..end];
-        if IMAGES.contains(&ext(name).as_str()) && !name.contains('/') {
-            out.push((start, end, owner.to_string(), name.to_string()));
-        }
-    }
-    out
-}
-
-/// Package a saved custom scenario: its YAML, the folders beside it, and any
-/// art it borrows from elsewhere (copied in and pointed at the new copy).
-pub fn package_scenario(scene: &Scenario) -> Result<Package, String> {
-    if scene.file.is_empty() {
-        return Err("Save the scenario before submitting it.".into());
-    }
-    let dir = crate::hold::scenarios_dir();
-    let path = dir.join(&scene.file);
-    let mut yaml = std::fs::read_to_string(&path)
-        .map_err(|_| "Save the scenario before submitting it.".to_string())?;
-    let stem = Path::new(&scene.file)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or_default()
-        .to_string();
-    let mut packer = Packer::new();
-    let mut cover = None;
-    for (start, end, owner, name) in picture_refs(&yaml).into_iter().rev() {
-        let local = format!("{stem}.art/{name}");
-        if owner != scene.file {
-            if let Some(source) = crate::audio::picture_path(&owner, &name) {
-                packer.add_file(local.clone(), &source);
-                yaml.replace_range(start..end, &format!("{}|{name}", scene.file));
-            }
-        }
-        if scene.art.ends_with(&format!("|{name}")) {
-            cover = Some(local);
-        }
-    }
-    if let Ok(entries) = std::fs::read_dir(&dir) {
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if name.starts_with(&format!("{stem}.")) && entry.path().is_dir() {
-                packer.add_dir(&entry.path(), &name);
-            }
-        }
-    }
-    if let Some(found) = &cover {
-        if !packer.names.contains(found) {
-            if let Some((owner, name)) = scene.art.split_once('|') {
-                if let Some(source) = crate::audio::picture_path(owner, name) {
-                    packer.add_file(found.clone(), &source);
-                }
-            }
-        }
-    }
-    packer.add(scene.file.clone(), yaml.into_bytes());
-    packer.finish(json!({
-        "format": 1,
-        "kind": "scenario",
-        "item_id": scene.id,
-        "title": scene.title,
-        "main": scene.file,
-        "ruleset": scene.ruleset,
-        "cover": cover,
-    }))
-}
-
-/// Package a saved custom rule set and the pictures it points at.
-pub fn package_ruleset(book: &Book) -> Result<Package, String> {
-    let file = format!("{}.json", book.id);
-    let path = crate::hold::rulesets_dir().join(&file);
-    let text = std::fs::read_to_string(&path)
-        .map_err(|_| "Save the rule set before submitting it.".to_string())?;
-    let mut packer = Packer::new();
-    let mut cover = None;
-    for (_, _, owner, name) in picture_refs(&text) {
-        if let Some(source) = crate::audio::picture_path(&owner, &name) {
-            let local = format!("{}.art/{name}", book.id);
-            packer.add_file(local.clone(), &source);
-            if book.art.ends_with(&format!("|{name}")) {
-                cover = Some(local);
-            }
-        }
-    }
-    packer.add(file.clone(), text.into_bytes());
-    packer.finish(json!({
-        "format": 1,
-        "kind": "ruleset",
-        "item_id": book.id,
-        "title": book.name,
-        "main": file,
-        "cover": cover,
-    }))
-}
-
-// ---- Install --------------------------------------------------------------------
-
-#[derive(Debug)]
-pub struct Unpacked {
-    pub manifest: Value,
-    pub files: Vec<(String, Vec<u8>)>,
-}
-
-/// Open a downloaded package, refusing anything unsafe.
-pub fn unpack(bytes: &[u8]) -> Result<Unpacked, String> {
-    let mut archive = zip::ZipArchive::new(Cursor::new(bytes))
-        .map_err(|_| "The download is not a readable package.".to_string())?;
-    if archive.len() > MAX_FILES + 1 {
-        return Err("The package holds too many files.".into());
-    }
-    let mut total = 0u64;
-    let mut manifest = None;
-    let mut files = Vec::new();
-    for i in 0..archive.len() {
-        let mut entry = archive
-            .by_index(i)
-            .map_err(|_| "The package is damaged.".to_string())?;
-        if entry.is_dir() {
-            continue;
-        }
-        let name = entry
-            .name()
-            .map_err(|_| "The package has an unreadable file name.".to_string())?
-            .into_owned();
-        if name.starts_with('/')
-            || name.contains('\\')
-            || name.split('/').any(|part| part.is_empty() || part == "..")
-        {
-            return Err(format!("The package has an unsafe path ({name})."));
-        }
-        total += entry.size();
-        if total > MAX_UNPACKED {
-            return Err("The package is too large once unpacked.".into());
-        }
-        let mut data = Vec::with_capacity(entry.size() as usize);
-        entry
-            .read_to_end(&mut data)
-            .map_err(|_| "The package is damaged.".to_string())?;
-        if name == "enedi.json" {
-            manifest = serde_json::from_slice::<Value>(&data).ok();
-        } else if ALLOWED.contains(&ext(&name).as_str()) {
-            files.push((name, data));
-        }
-    }
-    let manifest = manifest
-        .filter(|m| {
-            m.get("main")
-                .and_then(Value::as_str)
-                .is_some_and(|main| !main.is_empty())
-        })
-        .ok_or("The package has no manifest.")?;
-    Ok(Unpacked { manifest, files })
-}
-
-fn safe_stem(raw: &str) -> String {
-    let stem: String = raw
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                c.to_ascii_lowercase()
-            } else {
-                '-'
-            }
-        })
-        .collect::<String>()
-        .trim_matches('-')
-        .chars()
-        .take(60)
-        .collect();
-    if stem.is_empty() {
-        "community".into()
-    } else {
-        stem
-    }
-}
-
-fn write_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)
-            .map_err(|err| format!("Could not write to your library: {err}"))?;
-    }
-    std::fs::write(path, bytes).map_err(|err| format!("Could not write to your library: {err}"))
-}
-
-/// Rewrite the top-level `id:` of a scenario document.
-fn set_yaml_id(yaml: &str, id: &str) -> String {
-    let mut done = false;
-    yaml.lines()
-        .map(|line| {
-            if !done && line.starts_with("id:") {
-                done = true;
-                format!("id: {id}")
-            } else {
-                line.to_string()
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-        + "\n"
-}
-
-fn yaml_id(yaml: &str) -> String {
-    yaml.lines()
-        .find_map(|line| line.strip_prefix("id:"))
-        .map(|rest| rest.trim().trim_matches(['"', '\'']).to_string())
-        .unwrap_or_default()
-}
-
-/// Where an install goes: reuse the earlier copy's name, else a free one.
-pub struct Placement {
-    pub stem: String,
-    pub id: String,
-}
-
-/// Pick a file stem and id that don't collide with anything on this machine.
-pub fn place(
-    wanted: &str,
-    previous: Option<&Installed>,
-    taken_ids: &BTreeSet<String>,
-    taken_files: &BTreeSet<String>,
-) -> Placement {
-    if let Some(previous) = previous {
-        let stem = Path::new(&previous.file)
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or(&previous.local_id)
-            .to_string();
-        return Placement {
-            stem,
-            id: previous.local_id.clone(),
-        };
-    }
-    let base = safe_stem(wanted);
-    let mut n = 1;
-    loop {
-        let candidate = match n {
-            1 => base.clone(),
-            2 => format!("{base}-community"),
-            _ => format!("{base}-community-{}", n - 1),
-        };
-        if !taken_ids.contains(&candidate) && !taken_files.contains(&candidate) {
-            return Placement {
-                stem: candidate.clone(),
-                id: candidate,
-            };
-        }
-        n += 1;
-    }
-}
-
-/// Write a scenario package into the scenarios folder. Returns the YAML file name.
-pub fn install_scenario(
-    package: &Unpacked,
-    placement: &Placement,
-    dir: &Path,
-) -> Result<String, String> {
-    let main = package
-        .manifest
-        .get("main")
-        .and_then(Value::as_str)
-        .ok_or("The package names no scenario file.")?;
-    let old_stem = Path::new(main)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .ok_or("The package names no scenario file.")?;
-    let (_, yaml) = package
-        .files
-        .iter()
-        .find(|(name, _)| name == main)
-        .ok_or("The scenario file is missing from the package.")?;
-    let yaml = String::from_utf8_lossy(yaml).into_owned();
-    let file = format!("{}.yaml", placement.stem);
-    let mut text = yaml.replace(&format!("{main}|"), &format!("{file}|"));
-    if yaml_id(&text) != placement.id {
-        text = set_yaml_id(&text, &placement.id);
-    }
-    for (name, data) in &package.files {
-        if name == main {
-            continue;
-        }
-        let Some((folder, rest)) = name.split_once('/') else {
-            continue;
-        };
-        let Some(kind) = folder.strip_prefix(&format!("{old_stem}.")) else {
-            continue;
-        };
-        if kind.is_empty() || !kind.chars().all(|c| c.is_ascii_alphanumeric()) {
-            continue;
-        }
-        write_file(
-            &dir.join(format!("{}.{kind}", placement.stem)).join(rest),
-            data,
-        )?;
-    }
-    write_file(&dir.join(&file), text.as_bytes())?;
-    Ok(file)
-}
-
-/// Write a rule set package: its JSON beside the other rule sets and its
-/// pictures on the shared library shelf, renamed so nothing is overwritten.
-pub fn install_ruleset(
-    package: &Unpacked,
-    placement: &Placement,
-    rulesets: &Path,
-    art: &Path,
-) -> Result<String, String> {
-    let main = package
-        .manifest
-        .get("main")
-        .and_then(Value::as_str)
-        .ok_or("The package names no rule set file.")?;
-    let (_, raw) = package
-        .files
-        .iter()
-        .find(|(name, _)| name == main)
-        .ok_or("The rule set file is missing from the package.")?;
-    let mut text = String::from_utf8_lossy(raw).into_owned();
-    let old_id = Path::new(main)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or_default();
-    for (name, data) in &package.files {
-        let Some(picture) = name.strip_prefix(&format!("{old_id}.art/")) else {
-            continue;
-        };
-        if picture.contains('/') || !IMAGES.contains(&ext(picture).as_str()) {
-            continue;
-        }
-        let stored = format!("{}-{picture}", placement.id);
-        write_file(&art.join(&stored), data)?;
-        for (start, end, _, ref_name) in picture_refs(&text).into_iter().rev() {
-            if ref_name == picture {
-                text.replace_range(start..end, &format!("{}|{stored}", crate::assets::LIBRARY));
-            }
-        }
-    }
-    let mut value: Value = serde_json::from_str(&text)
-        .map_err(|_| "The rule set file is not valid JSON.".to_string())?;
-    if let Some(map) = value.as_object_mut() {
-        map.insert("id".into(), json!(placement.id));
-        map.remove("built_in");
-    }
-    let file = format!("{}.json", placement.id);
-    write_file(
-        &rulesets.join(&file),
-        serde_json::to_string_pretty(&value)
-            .unwrap_or_default()
-            .as_bytes(),
-    )?;
-    Ok(file)
 }
 
 // ---- Requests -------------------------------------------------------------------
@@ -1129,13 +664,16 @@ fn submit(session: &Session, draft: Value, package: Package) -> Result<String, S
     Ok(id)
 }
 
-struct Download {
-    bytes: Vec<u8>,
-    version: i64,
-}
-
-fn download(session: &Session, id: &str) -> Result<Download, String> {
-    let info = shop_post(session, "/download", &json!({ "id": id }), false)?;
+/// Fetch a package. `/install` also records that this account owns it, which
+/// is what lets them fetch this version again after a newer one replaces it.
+fn download(session: &Session, id: &str, route: &str) -> Result<Fetched, String> {
+    let info = match shop_post(session, route, &json!({ "id": id }), false) {
+        // The deployed Node service has no `/install`.
+        Err(err) if route == "/install" && err == "Not found." => {
+            shop_post(session, "/download", &json!({ "id": id }), false)?
+        }
+        other => other?,
+    };
     let url = info
         .get("url")
         .and_then(Value::as_str)
@@ -1148,9 +686,17 @@ fn download(session: &Session, id: &str) -> Result<Download, String> {
     if sha256_hex(&bytes) != expected {
         return Err("The download didn't match its checksum. Try again.".into());
     }
-    Ok(Download {
+    let text = |row: &Value, name: &str| row.get(name).and_then(Value::as_str).map(str::to_string);
+    Ok(Fetched {
         bytes,
         version: info.get("version").and_then(Value::as_i64).unwrap_or(1),
+        needs: info
+            .get("dependencies")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|row| Some((text(row, "listing_key")?, text(row, "id")?)))
+            .collect(),
     })
 }
 
@@ -1168,6 +714,47 @@ fn review_detail(session: &Session, id: &str) -> Result<(Option<Checks>, Vec<Eve
     )
     .map_err(Fail::text)?;
     Ok((checks.into_iter().next(), events))
+}
+
+/// Take up what changed on disk. A failed add can still have added a rule set
+/// it needed, so the list is saved either way.
+fn library_changed(library: Library, done: Result<String, String>) -> Apply {
+    let read: Vec<Scenario> = library
+        .installed
+        .iter()
+        .filter(|row| row.kind == "scenario")
+        .filter_map(|row| crate::catalog::read_scenario(&library.shelf.scenarios.join(&row.file)))
+        .collect();
+    let books: Vec<Book> = crate::catalog::rules()
+        .1
+        .into_iter()
+        .filter(|book| {
+            library
+                .installed
+                .iter()
+                .any(|row| row.kind == "ruleset" && row.local_id == book.id)
+        })
+        .collect();
+    Box::new(move |s: &mut Studio| {
+        for scene in read {
+            match s.scenarios.iter_mut().find(|row| row.id == scene.id) {
+                Some(row) => *row = scene,
+                None => s.scenarios.push(scene),
+            }
+        }
+        for book in books {
+            match s.books.iter_mut().find(|row| row.id == book.id) {
+                Some(row) => *row = book,
+                None => s.books.push(book),
+            }
+        }
+        let store = &mut s.platform.store;
+        store.working = false;
+        store.installed = library.installed;
+        save_installed(&store.installed);
+        s.refresh_pins();
+        s.show_flash(done.unwrap_or_else(|err| err));
+    })
 }
 
 // ---- Studio ---------------------------------------------------------------------
@@ -1271,6 +858,15 @@ impl Studio {
         );
     }
 
+    /// A page has no library folder of its own to pack from or install into, so
+    /// it says where that is done and starts nothing.
+    fn needs_desktop(&mut self) -> bool {
+        if cfg!(target_arch = "wasm32") {
+            self.show_flash("Open Studio on your computer to publish or install.");
+        }
+        cfg!(target_arch = "wasm32")
+    }
+
     pub(crate) fn open_submit(
         &mut self,
         kind: &str,
@@ -1279,6 +875,9 @@ impl Studio {
         summary: &str,
         credit: &Credits,
     ) {
+        if self.needs_desktop() {
+            return;
+        }
         let me = self.account.name.trim().to_string();
         let credits = if credit.is_empty() {
             Credits::owned_by(&me)
@@ -1370,13 +969,27 @@ impl Studio {
                 .iter()
                 .find(|scene| scene.id == item_id)
                 .ok_or("Scenario not found.".to_string())
-                .and_then(package_scenario)
+                .and_then(|scene| {
+                    let needs = self.ruleset_needs(&scene.ruleset, &session.user_id)?;
+                    package_scenario(&scenario_source(scene), &needs, &shelf(), &picture, &|id| {
+                        self.built_in_ruleset(id)
+                    })
+                })
         } else {
             self.books
                 .iter()
                 .find(|book| book.id == item_id)
                 .ok_or("Rule set not found.".to_string())
-                .and_then(package_ruleset)
+                .and_then(|book| {
+                    let source = Source {
+                        id: book.id.clone(),
+                        title: book.name.clone(),
+                        file: format!("{}.json", book.id),
+                        art: book.art.clone(),
+                        ruleset: String::new(),
+                    };
+                    package_ruleset(&source, &shelf(), &picture)
+                })
         };
         let Some(draft) = self.platform.store.submit.as_mut() else {
             return;
@@ -1460,119 +1073,215 @@ impl Studio {
     pub fn pick_community(&mut self, id: &str) {
         self.shop_pick = None;
         self.platform.store.pick = Some(id.to_string());
+        self.refresh_pins();
+    }
+
+    fn built_in_ruleset(&self, id: &str) -> bool {
+        self.books.iter().any(|book| book.id == id && book.built_in)
+    }
+
+    /// The Shop listing a scenario's rule set comes from. A built-in one needs
+    /// no listing.
+    fn ruleset_needs(&self, ruleset: &str, me: &str) -> Result<Vec<Dependency>, String> {
+        if ruleset.is_empty() || self.built_in_ruleset(ruleset) {
+            return Ok(Vec::new());
+        }
+        let store = &self.platform.store;
+        let title = self
+            .books
+            .iter()
+            .find(|book| book.id == ruleset)
+            .map_or(ruleset, |book| book.name.as_str())
+            .to_string();
+        let need = |item_id: &str, listing_key: String, version: i64| Dependency {
+            kind: "ruleset".into(),
+            item_id: item_id.into(),
+            listing_key,
+            version,
+            id: ruleset.into(),
+            title: title.clone(),
+        };
+        if let Some(row) = store
+            .installed
+            .iter()
+            .find(|row| row.kind == "ruleset" && row.local_id == ruleset && !row.item_id.is_empty())
+        {
+            return Ok(vec![need(
+                &row.item_id,
+                row.listing_key.clone(),
+                row.version,
+            )]);
+        }
+        let approved = store
+            .mine
+            .iter()
+            .filter(|row| {
+                row.kind == "ruleset" && row.item_id == ruleset && row.status == "approved"
+            })
+            .map(|row| row.version)
+            .max()
+            .ok_or_else(|| {
+                format!(
+                    "This plays on your rule set {title}. Submit that first. \
+                     Once it is approved, submit the scenario."
+                )
+            })?;
+        Ok(vec![need(
+            ruleset,
+            listing_key(me, "ruleset", ruleset),
+            approved,
+        )])
+    }
+
+    fn library(&self) -> Library {
+        let store = &self.platform.store;
+        Library {
+            shelf: shelf(),
+            installed: store.installed.clone(),
+            listed: store
+                .listings
+                .iter()
+                .map(|row| (row.listing_key.clone(), row.id.clone()))
+                .collect(),
+            scenario_ids: self.scenarios.iter().map(|row| row.id.clone()).collect(),
+            ruleset_ids: self.books.iter().map(|book| book.id.clone()).collect(),
+            built_in: self
+                .books
+                .iter()
+                .filter(|book| book.built_in)
+                .map(|book| book.id.clone())
+                .collect(),
+        }
     }
 
     /// Add an approved community item (or try one under review, for admins).
     pub fn install_community(&mut self, submission_id: &str) {
+        if self.needs_desktop() {
+            return;
+        }
         let Some(session) = self.platform.session.clone() else {
             return;
         };
         let store = &self.platform.store;
-        let (kind, item_id, title, listing_key) =
-            if let Some(listing) = store.listing(submission_id) {
-                (
-                    listing.kind.clone(),
-                    listing.item_id.clone(),
-                    listing.title.clone(),
-                    listing.listing_key.clone(),
-                )
-            } else if let Some(row) = store.queue.iter().find(|row| row.id == submission_id) {
-                (
-                    row.kind.clone(),
-                    row.item_id.clone(),
-                    row.title.clone(),
-                    format!("review:{}", row.id),
-                )
-            } else {
-                return;
-            };
+        let want = if let Some(listing) = store.listing(submission_id) {
+            Wanted {
+                submission_id: listing.id.clone(),
+                listing_key: listing.listing_key.clone(),
+                kind: listing.kind.clone(),
+                item_id: listing.item_id.clone(),
+                title: listing.title.clone(),
+                least: 1,
+                route: "/install",
+            }
+        } else if let Some(row) = store.queue.iter().find(|row| row.id == submission_id) {
+            Wanted {
+                submission_id: row.id.clone(),
+                listing_key: format!("review:{}", row.id),
+                kind: row.kind.clone(),
+                item_id: row.item_id.clone(),
+                title: row.title.clone(),
+                least: 1,
+                route: "/download",
+            }
+        } else {
+            return;
+        };
         if store.working {
             return;
         }
-        let previous = store
+        let mut library = self.library();
+        self.platform.store.working = true;
+        self.show_flash(format!("Adding {}…", want.title));
+        self.platform.run(move || {
+            let result = library.add(&want, &|id, route| download(&session, id, route));
+            let done = result.map(|_| format!("{} is in your library.", want.title));
+            library_changed(library, done)
+        });
+    }
+
+    /// Put an earlier version kept on this computer back in the library.
+    /// Saved campaigns stay on the version they were started on.
+    pub fn roll_back_community(&mut self, listing_key: &str, version: i64) {
+        if self.platform.store.working {
+            return;
+        }
+        let mut library = self.library();
+        let key = listing_key.to_string();
+        self.platform.store.working = true;
+        self.platform.run(move || {
+            let result = library.roll_back(&key, version);
+            let done = result.map(|row| format!("{} is back to version {version}.", row.title));
+            library_changed(library, done)
+        });
+    }
+
+    /// Read which version each installed scenario's saved campaign plays, and
+    /// which earlier versions are still here.
+    pub fn refresh_pins(&mut self) {
+        let shelf = shelf();
+        let store = &mut self.platform.store;
+        store.kept = store
             .installed
             .iter()
-            .find(|row| row.listing_key == listing_key)
-            .cloned();
-        let taken_ids: BTreeSet<String> = match kind.as_str() {
-            "scenario" => self
-                .scenarios
+            .map(|row| {
+                let mut versions = shelf.versions(&row.listing_key);
+                versions.retain(|version| *version != row.version);
+                (row.listing_key.clone(), versions)
+            })
+            .collect();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let database = crate::table::campaign_database();
+            store.pins = store
+                .installed
                 .iter()
-                .map(|scene| scene.id.clone())
-                .collect(),
-            _ => self.books.iter().map(|book| book.id.clone()).collect(),
-        };
-        let mut taken_files: BTreeSet<String> = BTreeSet::new();
-        let folder = if kind == "scenario" {
-            crate::hold::scenarios_dir()
-        } else {
-            crate::hold::rulesets_dir()
-        };
-        if let Ok(entries) = std::fs::read_dir(&folder) {
-            for entry in entries.flatten() {
-                if let Some(stem) = entry.path().file_stem().and_then(|s| s.to_str()) {
-                    taken_files.insert(stem.to_string());
-                }
-            }
+                .filter(|row| row.kind == "scenario")
+                .filter_map(|row| {
+                    let saved = enedi_core::library::saved_campaign(&database, &row.local_id)?;
+                    let pin = enedi_core::packages::campaign_pin(&saved)?;
+                    Some((row.listing_key.clone(), pin))
+                })
+                .collect();
         }
-        let placement = place(&item_id, previous.as_ref(), &taken_ids, &taken_files);
-        let id = submission_id.to_string();
-        self.platform.store.working = true;
-        self.show_flash(format!("Adding {title}…"));
-        self.platform.run(move || {
-            let result = download(&session, &id).and_then(|got| {
-                let package = unpack(&got.bytes)?;
-                let file = if kind == "scenario" {
-                    install_scenario(&package, &placement, &crate::hold::scenarios_dir())?
-                } else {
-                    let art = crate::audio::beside_kind(crate::assets::LIBRARY, "art").ok_or("No library art shelf.")?;
-                    install_ruleset(&package, &placement, &crate::hold::rulesets_dir(), &art)?
-                };
-                let scene = (kind == "scenario")
-                    .then(|| crate::catalog::read_scenario(&crate::hold::scenarios_dir().join(&file)))
-                    .flatten();
-                let book = (kind == "ruleset")
-                    .then(|| crate::catalog::rules().1.into_iter().find(|book| book.id == placement.id))
-                    .flatten();
-                if scene.is_none() && book.is_none() {
-                    return Err("It downloaded, but Studio couldn't open it. Report it so the seller can fix it.".into());
-                }
-                Ok((file, got.version, scene, book))
+    }
+
+    /// Move the saved campaign of an installed scenario to the installed
+    /// version. A refusal leaves the campaign on the version it had.
+    pub fn upgrade_campaign(&mut self, listing_key: &str) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let store = &self.platform.store;
+            let Some(row) = store
+                .installed
+                .iter()
+                .find(|row| row.listing_key == listing_key)
+                .cloned()
+            else {
+                return;
+            };
+            if self
+                .desk
+                .as_ref()
+                .is_some_and(|desk| desk.scenario_id == row.local_id)
+                || crate::table::launching()
+            {
+                self.show_flash("Close the table before changing this campaign's version.");
+                return;
+            }
+            let moved = crate::native_table::upgrade_campaign(
+                &crate::table::campaign_database(),
+                &row,
+                &store.installed,
+                &shelf(),
+            );
+            self.refresh_pins();
+            self.show_flash(match moved {
+                Ok(()) => format!("Your campaign now plays version {}.", row.version),
+                Err(err) => err,
             });
-            Box::new(move |s: &mut Studio| {
-                s.platform.store.working = false;
-                match result {
-                    Ok((file, version, scene, book)) => {
-                        if let Some(scene) = scene {
-                            match s.scenarios.iter_mut().find(|row| row.id == scene.id) {
-                                Some(row) => *row = scene,
-                                None => s.scenarios.push(scene),
-                            }
-                        }
-                        if let Some(book) = book {
-                            match s.books.iter_mut().find(|row| row.id == book.id) {
-                                Some(row) => *row = book,
-                                None => s.books.push(book),
-                            }
-                        }
-                        let store = &mut s.platform.store;
-                        store.installed.retain(|row| row.listing_key != listing_key);
-                        store.installed.push(Installed {
-                            listing_key,
-                            submission_id: id,
-                            version,
-                            kind,
-                            local_id: placement.id,
-                            file,
-                            title: title.clone(),
-                        });
-                        save_installed(&store.installed);
-                        s.show_flash(format!("{title} is in your library."));
-                    }
-                    Err(err) => s.show_flash(err),
-                }
-            }) as Apply
-        });
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = listing_key;
     }
 
     /// Open what an installed community item became on this machine.
@@ -1901,137 +1610,7 @@ impl Studio {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn temp(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("enedi-store-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
-    fn zip_of(files: &[(&str, &[u8])]) -> Vec<u8> {
-        let mut packer = Packer::new();
-        let mut manifest = json!({});
-        for (name, bytes) in files {
-            if *name == "enedi.json" {
-                manifest = serde_json::from_slice(bytes).unwrap();
-            } else {
-                packer.add(name.to_string(), bytes.to_vec());
-            }
-        }
-        packer.finish(manifest).unwrap().bytes
-    }
-
-    #[test]
-    fn picture_references_are_found_in_yaml_and_json() {
-        let text = "art: scene.yaml|cover.png\nicon: \"library.yaml|wolf.jpg\"\nnote: a|b and x.yaml|notes.txt";
-        let refs = picture_refs(text);
-        let names: Vec<_> = refs
-            .iter()
-            .map(|(_, _, owner, name)| format!("{owner}|{name}"))
-            .collect();
-        assert_eq!(names, vec!["scene.yaml|cover.png", "library.yaml|wolf.jpg"]);
-        let (start, end, ..) = &refs[1];
-        assert_eq!(&text[*start..*end], "library.yaml|wolf.jpg");
-    }
-
-    #[test]
-    fn installs_never_overwrite_and_updates_reuse_their_place() {
-        let ids: BTreeSet<String> = ["fog-chapel".to_string()].into();
-        let files: BTreeSet<String> = ["fog-chapel-community".to_string()].into();
-        let fresh = place("Fog Chapel!", None, &ids, &files);
-        assert_eq!(fresh.id, "fog-chapel-community-2");
-        let previous = Installed {
-            local_id: "fog-chapel-x".into(),
-            file: "fog-chapel-x.yaml".into(),
-            ..Installed::default()
-        };
-        let again = place("fog-chapel", Some(&previous), &ids, &files);
-        assert_eq!(
-            (again.stem.as_str(), again.id.as_str()),
-            ("fog-chapel-x", "fog-chapel-x")
-        );
-        assert_eq!(safe_stem("../../etc"), "etc");
-    }
-
-    #[test]
-    fn scenario_packages_install_under_a_new_name() {
-        let dir = temp("scenario");
-        let manifest = br#"{"kind":"scenario","item_id":"fog","main":"fog.yaml"}"#;
-        let yaml = b"id: fog\ntitle: Fog\nart: fog.yaml|cover.png\n";
-        let bytes = zip_of(&[
-            ("enedi.json", manifest),
-            ("fog.yaml", yaml),
-            ("fog.art/cover.png", b"png"),
-            ("other/x.png", b"no"),
-        ]);
-        let package = unpack(&bytes).unwrap();
-        let file = install_scenario(
-            &package,
-            &Placement {
-                stem: "fog-community".into(),
-                id: "fog-community".into(),
-            },
-            &dir,
-        )
-        .unwrap();
-        assert_eq!(file, "fog-community.yaml");
-        let text = std::fs::read_to_string(dir.join(&file)).unwrap();
-        assert!(
-            text.contains("id: fog-community")
-                && text.contains("art: fog-community.yaml|cover.png"),
-            "{text}"
-        );
-        assert!(dir.join("fog-community.art/cover.png").is_file());
-        assert!(!dir.join("other").exists());
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn ruleset_packages_rename_their_id_and_pictures() {
-        let dir = temp("ruleset");
-        let art = dir.join("library.art");
-        let manifest = br#"{"kind":"ruleset","item_id":"dicebound","main":"dicebound.json"}"#;
-        let json = br#"{"id":"dicebound","built_in":true,"art":"library.yaml|cover.png"}"#;
-        let bytes = zip_of(&[
-            ("enedi.json", manifest),
-            ("dicebound.json", json),
-            ("dicebound.art/cover.png", b"png"),
-        ]);
-        let package = unpack(&bytes).unwrap();
-        let placement = Placement {
-            stem: "dicebound-community".into(),
-            id: "dicebound-community".into(),
-        };
-        let file = install_ruleset(&package, &placement, &dir, &art).unwrap();
-        let value: Value =
-            serde_json::from_str(&std::fs::read_to_string(dir.join(file)).unwrap()).unwrap();
-        assert_eq!(value["id"], "dicebound-community");
-        assert!(
-            value.get("built_in").is_none(),
-            "an install never claims to be catalog content"
-        );
-        assert_eq!(value["art"], "library.yaml|dicebound-community-cover.png");
-        assert!(art.join("dicebound-community-cover.png").is_file());
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn unsafe_packages_are_refused() {
-        assert!(unpack(b"not a zip").is_err());
-        let manifest: &[u8] = br#"{"main":"a.yaml"}"#;
-        let evil = zip_of(&[("enedi.json", manifest), ("../escape.yaml", b"x")]);
-        assert!(unpack(&evil).unwrap_err().contains("unsafe path"));
-        let no_manifest = zip_of(&[("a.yaml", b"x")]);
-        assert!(unpack(&no_manifest).is_err());
-        let skipped = unpack(&zip_of(&[
-            ("enedi.json", manifest),
-            ("run.sh", b"rm"),
-            ("a.yaml", b"x"),
-        ]))
-        .unwrap();
-        assert_eq!(skipped.files.len(), 1);
-    }
+    use enedi_core::library::{Placement, install_scenario, unpack};
 
     #[test]
     fn declarations_are_required_before_anything_uploads() {
@@ -2103,7 +1682,10 @@ mod tests {
             .unwrap()
             .flatten()
             .map(|entry| entry.file_name().to_string_lossy().into_owned())
-            .find(|name| IMAGES.contains(&ext(name).as_str()))
+            .find(|name| {
+                name.rsplit_once('.')
+                    .is_some_and(|(_, ext)| ["png", "jpg", "webp"].contains(&ext))
+            })
             .expect("a library picture");
         let yaml = format!(
             "id: store-probe\ntitle: The Lamplighter's Debt\nruleset: ember-lite\nart: library.yaml|{picture}\n\
@@ -2116,7 +1698,14 @@ mod tests {
         let scene = crate::catalog::read_scenario(&dir.join("store-probe.yaml"))
             .expect("probe scenario reads");
 
-        let package = package_scenario(&scene).expect("package");
+        let package = package_scenario(
+            &scenario_source(&scene),
+            &[],
+            &shelf(),
+            &super::picture,
+            &|_| true,
+        )
+        .expect("package");
         let unpacked = unpack(&package.bytes).unwrap();
         let names: Vec<&str> = unpacked
             .files
@@ -2201,7 +1790,7 @@ mod tests {
         assert!(!listing.listing_key.is_empty());
         assert!(listing.has_cover, "the cover was stored");
 
-        let got = download(&session, &id).expect("download");
+        let got = download(&session, &id, "/install").expect("download");
         let package = unpack(&got.bytes).unwrap();
         let installs =
             std::env::temp_dir().join(format!("enedi-live-install-{}", std::process::id()));
@@ -2210,7 +1799,7 @@ mod tests {
             stem: "store-probe-community".into(),
             id: "store-probe-community".into(),
         };
-        let file = install_scenario(&package, &placement, &installs).expect("install");
+        let file = install_scenario(&package, &placement, &[], &installs).expect("install");
         let installed =
             crate::catalog::read_scenario(&installs.join(&file)).expect("installed scenario reads");
         assert_eq!(installed.id, "store-probe-community");

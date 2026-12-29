@@ -98,6 +98,7 @@ impl Studio {
         self.rules_value_drafts
             .insert((false, key.to_string()), TextEdit::new(&text));
         self.dirty = true;
+        self.invalidate_try_evidence();
     }
 
     /// Change one entry of a table value (`labels`, `env_severity`, …).

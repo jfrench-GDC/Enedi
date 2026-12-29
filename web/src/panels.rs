@@ -1510,6 +1510,23 @@ mod tests {
     }
 
     #[test]
+    fn hands_required_families_paint_a_section_even_on_an_empty_sheet() {
+        for (family, body) in [
+            ("gumshoe", "class=\"hand\""),
+            ("fate", "Fate points"),
+            ("fourth", "Healing surges"),
+        ] {
+            let html = hands(&json!({"system": {"family": family, "hands": true}, "pc": {}}))
+                .unwrap_or_else(|| panic!("{family} painted no hands"));
+            assert!(html.starts_with("<div class=\"seen\">"), "{family}: {html}");
+            assert!(html.contains("<div class=\"who\">"), "{family}: {html}");
+            assert!(html.contains(body), "{family}: {html}");
+            assert!(!html.contains("No hands panel"), "{family}: {html}");
+        }
+        assert_eq!(hands(&json!({"system": {"family": "gumshoe"}})), None);
+    }
+
+    #[test]
     fn each_family_paints_you_pack_and_play() {
         for family in FAMILIES {
             let system = json!({"family": family, "hands": true});

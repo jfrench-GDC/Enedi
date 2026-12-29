@@ -441,6 +441,18 @@ impl Store {
         })
     }
 
+    /// Drop saved presence for one campaign. The campaign snapshot stays.
+    pub fn clear_session_host(&mut self, campaign_id: &str) -> Result<(), String> {
+        self.with_write(|conn| {
+            conn.execute(
+                "DELETE FROM session_host WHERE campaign_id=?1",
+                [campaign_id],
+            )
+            .map_err(|err| err.to_string())?;
+            Ok(())
+        })
+    }
+
     pub fn list_scenario_versions(&self, scenario_id: &str) -> Result<Vec<Value>, String> {
         let mut stmt = self
             .conn

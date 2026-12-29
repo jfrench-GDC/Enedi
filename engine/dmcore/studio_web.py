@@ -1,8 +1,8 @@
 """What Studio's browser build asks of the table that served it.
 
-The desktop app runs Python beside itself for the scenario shelf, the rules
-catalog, saves and checks; in the browser the table runs the same scripts on
-the host and answers over ``/api/studio/*``. Browsers also refuse to send the
+The desktop app reads and saves the host's scenarios, rules and pictures itself;
+in the browser the table does it with the same Rust code and answers over
+``/api/studio/*``. Browsers also refuse to send the
 ``Origin`` and ``Cookie`` headers Neon Auth needs and hide its ``Set-Cookie``
 replies, so platform calls go through :func:`relay`, which forwards only to the
 Enedi platform addresses this table is configured with.
@@ -13,8 +13,6 @@ from __future__ import annotations
 import base64
 import json
 import os
-import subprocess
-import sys
 import time
 import urllib.error
 import urllib.request
@@ -32,19 +30,12 @@ PLATFORM = {
 }
 RELAY_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE"})
 RELAY_LIMIT = 16 * 1024 * 1024
+ASSET_LIMIT = 24 * 1024 * 1024
 MAX_OBJECT_BYTES = 100 * 1024 * 1024
+RELAY_TIMEOUT = 300
 # Hop-by-hop and framing headers belong to each leg, not the request.
 _DROPPED = frozenset({"host", "content-length", "connection", "accept-encoding",
                       "transfer-encoding", "keep-alive", "upgrade", "te", "trailer"})
-
-CATALOG_ACTIONS = frozenset({"--save", "--reset", "--check-character", "--check-kernels",
-                             "--preview-kernels", "--preview-quorum", "--light-reading"})
-CATALOG_WRITES = frozenset({"--save", "--reset"})
-PACK_ACTIONS = frozenset({"--scan", "--commit", "--save-queue"})
-PICTURE_KINDS = ("art", "portraits", "icons")
-PICTURE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
-                 ".gif": "image/gif", ".webp": "image/webp"}
-SCRIPT_TIMEOUT = 300
 
 
 class Refused(ValueError):
@@ -429,7 +420,7 @@ def relay(envelope: dict, origin: str = "") -> dict:
         return _rust_platform(kind, method, url, headers, data, origin)
     request = urllib.request.Request(url, data=data, method=method, headers=headers)
     try:
-        reply = _OPENER.open(request, timeout=SCRIPT_TIMEOUT)
+        reply = _OPENER.open(request, timeout=RELAY_TIMEOUT)
     except urllib.error.HTTPError as status:
         reply = status
     with reply:
@@ -443,129 +434,126 @@ def relay(envelope: dict, origin: str = "") -> dict:
 
 # -- the host's files --
 
-def _scenario_name(name: str) -> str:
-    name = str(name or "")
-    if not name or Path(name).name != name or not name.endswith((".yaml", ".yml")):
-        raise Refused("pick a scenario file from the library")
-    return name
+def _core():
+    try:
+        import enedi_core
+    except ImportError as err:
+        raise Refused("The host's library needs enedi_core, which is not installed.") from err
+    return enedi_core
+
+
+def _library(name: str, *args, root: Path | None = None) -> dict:
+    """The host's library is read and saved by the Rust core, for every host."""
+    reply = json.loads(getattr(_core(), name)(str(root or paths.scenarios_dir()), *args))
+    if reply.get("error"):
+        raise Refused(reply["error"])
+    return reply
 
 
 def scenario_files() -> dict:
     """Every scenario document, as text; Studio parses them as it does on the desktop."""
-    root = paths.scenarios_dir()
-    files = []
-    for path in sorted(root.glob("*.y*ml")) if root.is_dir() else []:
-        if path.suffix in (".yaml", ".yml") and path.is_file():
-            try:
-                files.append({"file": path.name, "text": path.read_text(encoding="utf-8")})
-            except (OSError, UnicodeDecodeError):
-                continue
-    return {"files": files}
+    return _library("scenario_shelf")
 
 
 def scenario_file(name: str) -> dict:
-    name = _scenario_name(name)
-    path = paths.scenarios_dir() / name
-    if not path.is_file():
-        raise Refused("that scenario is not in the library")
-    return {"file": name, "text": path.read_text(encoding="utf-8")}
+    return _library("scenario_open", str(name or ""))
 
 
-def picture(owner: str = "", name: str = "", path: str = "") -> Path | None:
-    """A picture beside a scenario: ``owner.yaml|name`` resolved as Studio does
-    (``*.art``, ``*.art/rulesets``, ``*.portraits``, ``*.icons``), or a path inside
-    one of those folders."""
-    root = paths.scenarios_dir().resolve()
-    if path:
-        target = (root / unquote(path)).resolve()
-        if root not in target.parents or target.suffix.lower() not in PICTURE_TYPES:
-            return None
-        folder = target.relative_to(root).parts[0]
-        if Path(folder).suffix.lstrip(".") not in PICTURE_KINDS:
-            return None
-        return target if target.is_file() else None
+def write_scenario(body: dict) -> dict:
+    """Save scenario text the browser already authored. The core checks it first."""
+    return _library("scenario_save", json.dumps(body))
+
+
+def copy_scenario(body: dict) -> dict:
+    """Copy a whole scenario, its journal and its files under a new id."""
+    return _library("scenario_copy", json.dumps(body))
+
+
+def import_scenario(body: dict) -> dict:
+    """Bring a scenario file on this computer into the library."""
+    return _library("scenario_import", json.dumps(body))
+
+
+def remove_scenario(body: dict) -> dict:
+    return _library("scenario_remove", json.dumps(body))
+
+
+def rules_files() -> dict:
+    """The host's own ruleset files, as text; Studio reads them as it does on the desktop."""
+    return _library("rules_shelf", root=paths.rulesets_dir())
+
+
+def write_rules(body: dict) -> dict:
+    return _library("rules_save", json.dumps(body), root=paths.rulesets_dir())
+
+
+def remove_rules(body: dict) -> dict:
+    return _library("rules_remove", json.dumps(body), root=paths.rulesets_dir())
+
+
+def asset_files() -> dict:
+    """What is on every scenario's shelves: pictures, sounds, papers and their notes."""
+    return _library("asset_index")
+
+
+def asset(path: str, span: str) -> tuple[int, str, dict, bytes]:
+    """One shelf file, or the part of it a ``Range`` header names."""
+    status, mime, headers, body = _core().asset_part(str(paths.scenarios_dir()), path, span)
+    return status, mime, dict(headers), body
+
+
+def write_asset(path: str, data: bytes) -> dict:
+    return _library("asset_save", path, data)
+
+
+def copy_asset(body: dict) -> dict:
+    return _library("asset_copy", json.dumps(body))
+
+
+def remove_asset(body: dict) -> dict:
+    return _library("asset_remove", json.dumps(body))
+
+
+def pack_folder(raw: str) -> dict:
+    root = Path(raw).expanduser()
+    if ".." in root.parts:
+        raise Refused("That pack path is not allowed.")
+    files = []
+    if root.is_file():
+        files.append({"path": root.name, "name": root.name, "size": root.stat().st_size})
+        return {"files": files}
+    if not root.is_dir():
+        raise Refused(f"Not a folder or file: {root}")
+    for path in sorted(root.rglob("*")):
+        if not path.is_file():
+            continue
+        rel = path.relative_to(root).as_posix()
+        files.append({"path": rel, "name": path.name, "size": path.stat().st_size})
+    return {"files": files}
+
+
+def pack_file(root: str, rel: str) -> dict:
+    if not rel or ".." in Path(rel).parts or rel.startswith("/") or "\\" in rel:
+        raise Refused("That pack path is not allowed.")
+    base = Path(root).expanduser()
+    path = base if base.is_file() else base / rel
+    data = path.read_bytes()
+    if data.startswith(b"%PDF"):
+        return {"path": rel, "base64": base64.b64encode(data).decode("ascii")}
     try:
-        owner = _scenario_name(owner)
-    except Refused:
-        return None
-    if (not name or any(mark in name for mark in "/\\|") or name in (".", "..")
-            or Path(name).suffix.lower() not in PICTURE_TYPES):
-        return None
-    stem = Path(owner).stem
-    for kind in PICTURE_KINDS:
-        folder = root / f"{stem}.{kind}"
-        for candidate in (folder / name, *((folder / "rulesets" / name,) if kind == "art" else ())):
-            if candidate.is_file():
-                return candidate
-    return None
+        return {"path": rel, "text": data.decode("utf-8")}
+    except UnicodeDecodeError:
+        return {"path": rel, "base64": base64.b64encode(data).decode("ascii")}
 
 
-def picture_type(path: Path) -> str:
-    return PICTURE_TYPES[path.suffix.lower()]
-
-
-# -- host tools --
-
-def build_catalog_script() -> Path:
-    """Bundled beside the engine, or in ``studio/`` in a checkout (as Studio looks)."""
-    bundled = paths.ENGINE_DIR / "build_catalog.py"
-    return bundled if bundled.is_file() else paths.ENGINE_DIR.parent / "studio" / "build_catalog.py"
-
-
-def _run(args: list[str], payload=None):
-    env = {**os.environ, "PYTHONPATH": str(paths.ENGINE_DIR), "PYTHONDONTWRITEBYTECODE": "1"}
-    stdin = None if payload is None else json.dumps(payload).encode("utf-8")
-    try:
-        done = subprocess.run([sys.executable, *args], input=stdin, capture_output=True,
-                              cwd=paths.ENGINE_DIR, env=env, timeout=SCRIPT_TIMEOUT)
-    except subprocess.TimeoutExpired:
-        raise Refused("the host took too long to answer") from None
-    if done.returncode != 0:
-        error = done.stderr.decode("utf-8", "replace").strip()
-        raise Refused(error.splitlines()[-1] if error else "the host tool failed")
-    try:
-        return json.loads(done.stdout or b"null")
-    except json.JSONDecodeError:
-        raise Refused("the host tool sent an unreadable reply") from None
-
-
-def rules_catalog():
-    return _run([str(build_catalog_script())])
-
-
-def catalog(action: str, payload):
-    if action not in CATALOG_ACTIONS:
-        raise Refused("that catalog action is not available")
-    return _run([str(build_catalog_script()), action], payload if payload is not None else {})
-
-
-def author(body: dict):
-    return _run(["-m", "dmcore.studio_author", "--root", str(paths.scenarios_dir())], body)
-
-
-def pack(action: str, payload):
-    if action not in PACK_ACTIONS:
-        raise Refused("that pack action is not available")
-    return _run(["-m", "dmcore.pack_import", action], payload if payload is not None else {})
-
-
-def create_scenario(body: dict) -> dict:
-    from . import pack_import
-
-    path = pack_import.create_scenario_file(
-        scenario_id=str(body.get("scenario_id") or "imported-pack"),
-        title=str(body.get("title") or "Imported Pack"),
-        ruleset=str(body.get("ruleset") or "ember-lite"),
-        scenarios_dir=paths.scenarios_dir(),
-    )
-    return {"ok": True, "path": str(path), "file": path.name, "id": path.stem}
-
-
-def writes(route: str, body: dict) -> bool:
-    """Whether a ``/api/studio`` POST changes the host's files (host-only) or only reads."""
-    if route == "catalog":
-        return str(body.get("action") or "") in CATALOG_WRITES
-    if route == "author":
-        payload = body if isinstance(body, dict) else {}
-        return not payload.get("dry")
-    return route in ("create-scenario", "pack")
+# Every ``/api/studio`` POST changes the host's files, so all of them are for the host.
+WRITES = {
+    "scenario": write_scenario,
+    "scenario-copy": copy_scenario,
+    "scenario-import": import_scenario,
+    "scenario-remove": remove_scenario,
+    "rules": write_rules,
+    "rules-reset": remove_rules,
+    "asset-copy": copy_asset,
+    "asset-remove": remove_asset,
+}

@@ -24,6 +24,34 @@ pub fn extract_pdf_text(path: &str, max_chars: usize) -> String {
     }
 }
 
+/// Extract text from PDF bytes the host already read. The browser pack path
+/// uses this so conversion stays in process.
+pub fn extract_pdf_text_bytes(bytes: &[u8], max_chars: usize) -> String {
+    match extract_pdf_bytes_inner(bytes, max_chars) {
+        Ok(text) => json!({ "ok": true, "text": text }).to_string(),
+        Err(diagnostics) => refused(diagnostics),
+    }
+}
+
+fn extract_pdf_bytes_inner(bytes: &[u8], max_chars: usize) -> Result<String, Vec<Diagnostic>> {
+    if !bytes.starts_with(b"%PDF") {
+        return Err(vec![diagnostic(
+            "/",
+            "UNREADABLE",
+            "this file is not a PDF. Nothing was extracted.",
+        )]);
+    }
+    let text = pdf_extract::extract_text_from_mem(bytes).map_err(|err| {
+        vec![diagnostic(
+            "/",
+            "UNREADABLE",
+            format!("could not extract PDF text: {err} Nothing was extracted."),
+        )]
+    })?;
+    let limit = if max_chars == 0 { 120_000 } else { max_chars };
+    Ok(text.chars().take(limit).collect())
+}
+
 fn extract_pdf_text_inner(path: &str, max_chars: usize) -> Result<String, Vec<Diagnostic>> {
     let file = Path::new(path);
     if !file.is_file() {
@@ -215,7 +243,7 @@ fn refused(diagnostics: Vec<Diagnostic>) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use serde_json::Value;
 
@@ -261,11 +289,23 @@ mod tests {
     }
 
     fn lantern_ferry_pdf() -> Vec<u8> {
-        let stream = "BT /F1 24 Tf 40 80 Td (Lantern Ferry) Tj ET\n";
+        pdf("BT /F1 24 Tf 40 80 Td (Lantern Ferry) Tj ET\n")
+    }
+
+    /// A one-page PDF that writes each line under the last.
+    pub fn pdf_of(lines: &[&str]) -> Vec<u8> {
+        let rows: String = lines
+            .iter()
+            .map(|line| format!("({line}) Tj 0 -30 Td "))
+            .collect();
+        pdf(&format!("BT /F1 12 Tf 20 380 Td {rows}ET\n"))
+    }
+
+    fn pdf(stream: &str) -> Vec<u8> {
         let objects = [
             "1 0 obj<< /Type /Catalog /Pages 2 0 R >>endobj\n".to_string(),
             "2 0 obj<< /Type /Pages /Kids [3 0 R] /Count 1 >>endobj\n".to_string(),
-            "3 0 obj<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 144] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>endobj\n".to_string(),
+            "3 0 obj<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 400] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>endobj\n".to_string(),
             format!(
                 "4 0 obj<< /Length {} >>stream\n{stream}endstream\nendobj\n",
                 stream.len()

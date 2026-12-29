@@ -882,6 +882,40 @@ fn temporary_repo_directories_do_not_collide() {
 }
 
 #[test]
+fn a_module_shared_from_another_crate_is_part_of_the_snapshot() {
+    let dir = scratch();
+    init_repo(&dir);
+    for name in ["desk", "web"] {
+        fs::create_dir_all(dir.join(name).join("src")).unwrap();
+        fs::write(
+            dir.join(name).join("Cargo.toml"),
+            format!("[package]\nname = \"{name}\"\nversion = \"0.0.0\"\nedition = \"2021\"\n"),
+        )
+        .unwrap();
+    }
+    fs::write(dir.join("web/src/lib.rs"), "//! Web.\npub mod recording;\n").unwrap();
+    fs::write(
+        dir.join("web/src/recording.rs"),
+        "//! Recording.\n\npub fn start() -> i32 {\n    1\n}\n",
+    )
+    .unwrap();
+    let desk = "#[path = \"../../web/src/recording.rs\"]\nmod recording;\n";
+    fs::write(dir.join("desk/src/lib.rs"), format!("//! Desk.\n{desk}")).unwrap();
+    assert!(git(&dir, &["add", "desk", "web"]).status.success());
+    commit_staged(&dir, "Record two crates that share a module.", None);
+    fs::write(
+        dir.join("desk/src/lib.rs"),
+        format!("//! Desk.\n//! A formatted note.\n{desk}"),
+    )
+    .unwrap();
+    assert!(git(&dir, &["add", "desk/src/lib.rs"]).status.success());
+    let root = dir.to_str().unwrap();
+    let staged = stripped(&dir, &["--root", root, "pre-commit"], &[]);
+    let staged_text = output_text(&staged);
+    assert!(staged.status.success(), "{staged_text}");
+}
+
+#[test]
 fn a_comment_only_edit_of_a_crate_root_includes_nested_modules() {
     let dir = scratch();
     init_repo(&dir);

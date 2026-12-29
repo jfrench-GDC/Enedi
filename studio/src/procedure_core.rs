@@ -420,6 +420,14 @@ fn preview_procedure(input: &Value, document: &Value) -> Result<String, String> 
     Ok(format!("Ran · {status} · {outputs}"))
 }
 
+/// What the author chose for this test. The rule itself is compared by its basis.
+fn answers_of(mut input: Value) -> Value {
+    if let Some(input) = input.as_object_mut() {
+        input.remove("document");
+    }
+    input
+}
+
 fn run(s: &mut Studio, id: &str) {
     let key = preview_key(s, id, "native");
     let input = match inputs(s, id) {
@@ -430,10 +438,12 @@ fn run(s: &mut Studio, id: &str) {
         }
     };
     let message = resolve(&input).unwrap_or_else(|e| format!("Cannot rehearse this draft · {e}"));
+    let answers = answers_of(input);
+    let rule = s.procedure_basis(id);
     remember(
         s,
         &key,
-        &json!({"input":input,"message":message}).to_string(),
+        &json!({"answers":answers,"rule":rule,"message":message}).to_string(),
     );
 }
 
@@ -616,11 +626,12 @@ pub(super) fn controls(s: &Studio, k: &Kit, proc: &Value) -> Option<El> {
         .get(&saved)
         .and_then(|v| serde_json::from_str::<Value>(&v.text).ok())
     {
-        let current = inputs(s, &id).is_ok_and(|input| input == result["input"]);
+        let current = result["rule"] == s.procedure_basis(&id)
+            && inputs(s, &id).is_ok_and(|input| answers_of(input) == result["answers"]);
         let message = if current {
             result["message"].as_str().unwrap_or("")
         } else {
-            "Inputs changed. Run again."
+            "The rule or an answer changed. Run again."
         };
         panel = panel.child(shell::prose(k, message).key(if current {
             "native-result"

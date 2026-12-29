@@ -14,6 +14,8 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
 use crate::executor::{apply_command, between_actions};
+use crate::scenario_play::{self, Authority};
+use crate::seat_view;
 
 #[derive(Clone, Debug, PartialEq)]
 struct HostState {
@@ -89,6 +91,8 @@ struct Request {
     guest_token: Value,
     #[serde(default)]
     connection_token: Value,
+    #[serde(default)]
+    saved: Value,
 }
 
 pub fn session_host(request: &str) -> Result<String, String> {
@@ -118,6 +122,9 @@ pub(crate) fn session_host_value(request: Value) -> Result<Value, String> {
             &request.command,
             &request.session,
         ),
+        "scenario" => scenario_command(&state, &request.connection_id, &request.command),
+        #[cfg(not(target_arch = "wasm32"))]
+        "desk" => desk_command(&state, &request.connection_id, &request.command),
         "prompt" => prompt(&state, &request.connection_id, &request.seat, &request.role),
         "project" => project_view(&state, &request.connection_id, &request.seat, &request.role),
         "join" => join(
@@ -151,8 +158,21 @@ pub(crate) fn session_host_value(request: Value) -> Result<Value, String> {
             &request.claim_id,
             &request.role,
         ),
+        "release" => release_seat(&state, &request.connection_id, &request.seat),
         "tokens" => set_tokens(&state, &request.host_token, &request.guest_token),
-        "transcript" => append_transcript(&state, &request.connection_id, &request.text),
+        "rotate" => rotate_invite(&state, &request.guest_token),
+        "launch" => launch(
+            &state,
+            &request.campaign_id,
+            &request.campaign,
+            &request.saved,
+        ),
+        "transcript" => append_transcript(
+            &state,
+            &request.connection_id,
+            &request.text,
+            request.role.as_str() == Some("gm"),
+        ),
         "fail_save" => fail_save(&state),
         "cancel" => cancel_pending(&state, &request.connection_id, &request.command),
         "shutdown" => shutdown(&state),
@@ -512,6 +532,195 @@ fn submit(state: &HostState, connection_id: &Value, command: &Value, session: &V
     }
 }
 
+/// Change scenario state from one connection. The connection decides who is
+/// asking. A GM connection may lower itself to the AI GM with `by: "ai"`, and
+/// nothing in the command can raise a player.
+fn scenario_command(state: &HostState, connection_id: &Value, command: &Value) -> Value {
+    if state.shutdown {
+        return refusal(
+            state,
+            "SHUTDOWN",
+            "this table has shut down; a command is not applied".into(),
+            None,
+        );
+    }
+    let (connection_id, campaign_id, campaign) = match session_campaign(state, connection_id) {
+        Ok(found) => found,
+        Err(body) => return body,
+    };
+    let Some(id) = command
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+    else {
+        return refusal(
+            state,
+            "COMMAND_ID",
+            "a scenario command needs an id".into(),
+            Some("id"),
+        );
+    };
+    let role = role_for(state, &connection_id, &Value::Null);
+    let seat = bound_player_seat(state, &connection_id, campaign).unwrap_or_default();
+    let by = match (role.as_str(), command.get("by").and_then(Value::as_str)) {
+        ("gm", Some("ai")) => Authority::Ai,
+        ("gm", _) => Authority::Gm,
+        _ => Authority::Seat(&seat),
+    };
+    if let Some(stored) = state.receipts.get(id) {
+        // Two seats may not share an id, so a guess cannot read another's receipt.
+        let same = stored.get("command") == Some(command)
+            && stored.get("connection_id") == Some(&json!(connection_id));
+        if !same {
+            return refusal(
+                state,
+                "COMMAND_CONFLICT",
+                "this command id already stored a different payload".into(),
+                None,
+            );
+        }
+        let view = project_campaign(campaign, &seat, &role);
+        return ok(
+            "DUPLICATE",
+            "this command was already applied".into(),
+            state,
+            Some(&view),
+            Some(campaign_id),
+            Some(&connection_id),
+            false,
+        );
+    }
+    if campaign.get("pending").is_some_and(|row| !row.is_null()) && by != Authority::Gm {
+        return refusal(
+            state,
+            "PENDING",
+            "finish the action that is waiting first".into(),
+            None,
+        );
+    }
+    let saved = match scenario_play::apply(campaign, command, by) {
+        Ok(saved) => saved,
+        Err(message) => return refusal(state, "REFUSED", message, None),
+    };
+    let mut next = state.clone();
+    next.previous = Some(next.campaigns.clone());
+    if next.fail_next_save {
+        next.fail_next_save = false;
+        return refusal(
+            &next,
+            "SAVE_FAILED",
+            "the save failed; the previous campaign remains and this command is not a replay step"
+                .into(),
+            None,
+        );
+    }
+    next.campaigns
+        .insert(campaign_id.to_string(), saved.clone());
+    next.receipts.insert(
+        id.to_string(),
+        json!({"kind": "scenario", "connection_id": connection_id, "command": command}),
+    );
+    let view = project_campaign(&saved, &seat, &role);
+    ok(
+        "APPLIED",
+        "this connection changed the scenario".into(),
+        &next,
+        Some(&view),
+        Some(campaign_id),
+        Some(&connection_id),
+        true,
+    )
+}
+
+/// Use the GM's own desk: notes, calendar, dice, maps, the player screen, sound.
+/// It never touches the rules, so a waiting decision does not hold it up.
+#[cfg(not(target_arch = "wasm32"))]
+fn desk_command(state: &HostState, connection_id: &Value, command: &Value) -> Value {
+    if state.shutdown {
+        return refusal(
+            state,
+            "SHUTDOWN",
+            "this table has shut down; a command is not applied".into(),
+            None,
+        );
+    }
+    let (connection_id, campaign_id, campaign) = match session_campaign(state, connection_id) {
+        Ok(found) => found,
+        Err(body) => return body,
+    };
+    if role_for(state, &connection_id, &Value::Null) != "gm" {
+        return refusal(
+            state,
+            "ROLE_DENIED",
+            "the GM desk is for the host".into(),
+            None,
+        );
+    }
+    let Some(id) = command["id"].as_str().filter(|id| !id.is_empty()) else {
+        return refusal(
+            state,
+            "COMMAND_ID",
+            "a desk command needs an id".into(),
+            Some("id"),
+        );
+    };
+    let answer = |code: &str, state: &HostState, out: &Value, applied: bool| {
+        let mut body = ok(
+            code,
+            "the GM used the desk".into(),
+            state,
+            None,
+            Some(campaign_id),
+            Some(&connection_id),
+            applied,
+        );
+        body["result"] = out.clone();
+        body
+    };
+    if let Some(stored) = state.receipts.get(id) {
+        if stored["command"] != *command || stored["connection_id"] != json!(connection_id) {
+            return refusal(
+                state,
+                "COMMAND_CONFLICT",
+                "this command id already stored a different payload".into(),
+                None,
+            );
+        }
+        return answer("DUPLICATE", state, &stored["result"], false);
+    }
+    let done = match crate::gm_desk::act_at_table(campaign, &command["power"]) {
+        Ok(done) => done,
+        Err(message) => return refusal(state, "REFUSED", message, None),
+    };
+    let mut next = state.clone();
+    next.previous = Some(next.campaigns.clone());
+    if next.fail_next_save {
+        next.fail_next_save = false;
+        return refusal(
+            &next,
+            "SAVE_FAILED",
+            "the save failed; the desk is as it was before".into(),
+            None,
+        );
+    }
+    let mut saved = campaign.clone();
+    saved["gm_desk"] = done["desk"].clone();
+    next.campaigns.insert(campaign_id.to_string(), saved);
+    for line in done["say"].as_array().into_iter().flatten() {
+        next.transcript.push(json!({
+            "connection_id": connection_id, "role": line["role"], "text": line["text"],
+        }));
+    }
+    next.receipts.insert(
+        id.to_string(),
+        json!({
+            "kind": "desk", "connection_id": connection_id, "command": command,
+            "result": done["out"],
+        }),
+    );
+    answer("APPLIED", &next, &done["out"], true)
+}
+
 fn apply_attached(
     state: &HostState,
     connection_id: &str,
@@ -524,6 +733,8 @@ fn apply_attached(
     if command.get("schema").is_none() {
         command["schema"] = json!(1);
     }
+    // The table says which facts exist. A client's own list is not read.
+    command["facts"] = json!(scenario_play::fact_ids(campaign));
     if let Some(id) = command.get("id").and_then(Value::as_str) {
         if let Some(stored) = state.receipts.get(id) {
             let same = stored.get("command") == Some(&command)
@@ -539,7 +750,32 @@ fn apply_attached(
             );
         }
     }
-    let mut applied = match apply_command(&session.to_string(), &command.to_string()) {
+    // A choice that an ending rule still waits for can be answered.
+    let waiting = campaign.get("pending").is_some_and(|row| !row.is_null());
+    if scenario_play::over(campaign)
+        && !waiting
+        && role_for(state, connection_id, &Value::Null) != "gm"
+    {
+        return refusal(state, "REFUSED", scenario_play::OVER.into(), None);
+    }
+    // The rules start from the sheets and the scene, which the table knows and
+    // a player's own request is never trusted for.
+    let session = match seat_view::session(campaign, session) {
+        Ok(session) => session,
+        Err(err) => return refusal(state, "REFUSED", err, None),
+    };
+    let mut seen = command.clone();
+    if matches!(seen["type"].as_str(), Some("play" | "answer")) {
+        let actor = seen["actor"].as_str().unwrap_or("").to_string();
+        let target = seen["target"].as_str().unwrap_or("").to_string();
+        if campaign["scenario"].is_object() && scenario_play::seats(campaign).contains(&actor) {
+            match seat_view::command_view(campaign, &actor, &target) {
+                Ok(view) => seen["view"] = view,
+                Err(err) => return refusal(state, "REFUSED", err, None),
+            }
+        }
+    }
+    let mut applied = match apply_command(&session.to_string(), &seen.to_string()) {
         Ok(body) => match serde_json::from_str::<Value>(&body) {
             Ok(value) => value,
             Err(err) => {
@@ -572,8 +808,22 @@ fn apply_attached(
             }
             object.insert("session".into(), session);
         }
-        if let Some(status) = applied.get("status") {
-            object.insert("status".into(), status.clone());
+    }
+    if let Err(err) = seat_view::write_sheets(&mut saved) {
+        return refusal(state, "REFUSED", err, None);
+    }
+    seat_view::keep_journey(&mut saved);
+    scenario_play::settle_rule(&mut saved);
+    if applied.get("status").and_then(Value::as_str) == Some("completed") {
+        let actor = command.get("actor").and_then(Value::as_str).unwrap_or("");
+        for fact in applied
+            .pointer("/receipt/grants")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+        {
+            scenario_play::learn(&mut saved, actor, fact);
         }
     }
     if next.fail_next_save {
@@ -1088,6 +1338,111 @@ fn claim_seat(
     )
 }
 
+/// Open a held seat. The host may free any seat, and a player only their own.
+fn release_seat(state: &HostState, connection_id: &Value, seat: &Value) -> Value {
+    let connection_id = match id_text(connection_id, "connection_id", state) {
+        Ok(id) => id,
+        Err(body) => return body,
+    };
+    let seat = match id_text(seat, "seat", state) {
+        Ok(id) => id,
+        Err(body) => return body,
+    };
+    if !state.connections.contains_key(connection_id) {
+        return no_session(state);
+    }
+    let held = state.seats.get(seat);
+    let own = held.is_some_and(|held| {
+        held.get("connection_id").and_then(Value::as_str) == Some(connection_id)
+    });
+    if !own && role_for(state, connection_id, &Value::Null) != "gm" {
+        return refusal(state, "DENIED", "open /gm to free seats".into(), None);
+    }
+    if held.is_none() {
+        return refusal(
+            state,
+            "SEAT_OPEN",
+            "that seat is already open".into(),
+            Some("seat"),
+        );
+    }
+    let mut next = state.clone();
+    next.seats.remove(seat);
+    ok(
+        "RELEASED",
+        "freed the seat".into(),
+        &next,
+        None,
+        state.connections.get(connection_id).map(String::as_str),
+        Some(connection_id),
+        false,
+    )
+}
+
+/// Replace the guest invite. Every player needs the new link, and a seat they
+/// held is still theirs when they open it.
+fn rotate_invite(state: &HostState, guest_token: &Value) -> Value {
+    let guest_token = match id_text(guest_token, "guest_token", state) {
+        Ok(token) => token,
+        Err(body) => return body,
+    };
+    let mut next = state.clone();
+    next.tokens.insert("guest".into(), json!(guest_token));
+    next.tokens.insert("rotated".into(), json!(true));
+    let guests: Vec<String> = next
+        .connections
+        .keys()
+        .filter(|id| role_for(state, id, &Value::Null) != "gm")
+        .cloned()
+        .collect();
+    for id in guests {
+        next.connections.remove(&id);
+        next.roles.remove(&id);
+        next.connection_tokens.remove(&id);
+        next.connection_claims.remove(&id);
+        next.lobby.retain(|row| row.as_str() != Some(id.as_str()));
+    }
+    ok(
+        "ROTATED",
+        "replaced the guest invite".into(),
+        &next,
+        None,
+        None,
+        None,
+        false,
+    )
+}
+
+/// Put another campaign on this table. Everyone stays connected, and a seat
+/// stays claimed when the new party has it. `saved` is that campaign's earlier
+/// session, when the table goes back to one.
+fn launch(state: &HostState, campaign_id: &Value, campaign: &Value, saved: &Value) -> Value {
+    let earlier = match parse_state(saved) {
+        Ok(earlier) => earlier,
+        Err(err) => return refusal(state, "INVALID_STATE", err, Some("saved")),
+    };
+    let resumed = campaign_id
+        .as_str()
+        .and_then(|id| earlier.campaigns.get(id))
+        .cloned();
+    let campaign = resumed.as_ref().unwrap_or(campaign);
+    let mut next = state.clone();
+    let party = party_seats(campaign);
+    next.seats
+        .retain(|seat, _| party.iter().any(|name| name == seat));
+    next.receipts = earlier.receipts;
+    next.transcript = earlier.transcript;
+    next.turn_order = Vec::new();
+    next.fail_next_save = false;
+    let mut body = save(&next, campaign_id, campaign);
+    if body.get("ok") == Some(&json!(true)) {
+        // An undo must not bring back the campaign that left the table.
+        body["state"]["previous"] = Value::Null;
+        body["code"] = json!("LAUNCHED");
+    }
+    body
+}
+
 fn set_tokens(state: &HostState, host_token: &Value, guest_token: &Value) -> Value {
     let mut next = state.clone();
     if let Some(token) = host_token.as_str() {
@@ -1107,7 +1462,12 @@ fn set_tokens(state: &HostState, host_token: &Value, guest_token: &Value) -> Val
     )
 }
 
-fn append_transcript(state: &HostState, connection_id: &Value, text: &Value) -> Value {
+fn append_transcript(
+    state: &HostState,
+    connection_id: &Value,
+    text: &Value,
+    narrated: bool,
+) -> Value {
     match session_campaign(state, connection_id) {
         Ok((connection_id, campaign_id, _)) => {
             let text = text.as_str().unwrap_or("").trim();
@@ -1120,10 +1480,13 @@ fn append_transcript(state: &HostState, connection_id: &Value, text: &Value) -> 
                 );
             }
             let mut next = state.clone();
-            next.transcript.push(json!({
-                "connection_id": connection_id,
-                "text": text,
-            }));
+            let mut line = json!({"connection_id": connection_id, "text": text});
+            if narrated {
+                line["role"] = json!("gm");
+            } else if let Some(seat) = claimed_seat(state, &connection_id) {
+                line["seat"] = json!(seat);
+            }
+            next.transcript.push(line);
             let mut body = ok(
                 "TRANSCRIPT",
                 "recorded the transcript line".into(),
@@ -1442,7 +1805,13 @@ fn command_session(campaign: &Value, _session: &Value) -> Option<Value> {
         }
     }
     if campaign.get("document").is_some() {
-        return Some(campaign.clone());
+        let mut session = campaign.clone();
+        if let Some(object) = session.as_object_mut() {
+            // The scenario is not a rules input, and a result echoes its session.
+            object.remove("scenario");
+            object.remove("progress");
+        }
+        return Some(session);
     }
     if let Some(document) = campaign
         .get("runtime")
@@ -2180,6 +2549,7 @@ fn project_campaign(campaign: &Value, seat: &str, role: &str) -> Value {
     let catalog = fact_catalog(campaign, campaign);
     let mut view = redact_value(campaign, seat, &catalog);
     hide_piles(&mut view, campaign, seat);
+    scenario_play::redact(&mut view, campaign, seat);
     view
 }
 
@@ -2862,6 +3232,7 @@ fn is_secret_key(key: &str) -> bool {
             | "gm_secret"
             | "gm_secrets"
             | "unrevealed"
+            | "gm_desk"
             | "host_token"
             | "guest_token"
     )
@@ -2875,7 +3246,7 @@ fn redact_facts(value: &Value, seat: &str, catalog: &[Value]) -> Value {
         facts
             .iter()
             .filter_map(|fact| resolved_fact(fact, catalog))
-            .filter(|fact| fact_visible(fact, seat))
+            .filter(|fact| crate::knowledge::visible_fact(fact, seat))
             .map(|fact| redact_value(&fact, seat, catalog))
             .collect(),
     )
@@ -2896,21 +3267,6 @@ fn resolved_fact(fact: &Value, catalog: &[Value]) -> Option<Value> {
         return Some(fact.clone());
     }
     None
-}
-
-fn fact_visible(fact: &Value, seat: &str) -> bool {
-    if fact.as_str().is_some() {
-        return false;
-    }
-    if fact.get("kind").and_then(Value::as_str) == Some("gm_secret") {
-        return false;
-    }
-    match fact.get("known_by") {
-        Some(Value::Array(known)) => known.iter().any(|who| who.as_str() == Some(seat)),
-        Some(Value::String(who)) => who == seat || who == "all",
-        None => true,
-        _ => false,
-    }
 }
 
 fn public_seats(seats: &Map<String, Value>) -> Map<String, Value> {
@@ -3158,7 +3514,7 @@ mod tests {
         assert_eq!(played["result"]["status"], "completed");
         assert_eq!(
             played["state"]["campaigns"]["dock-campaign"]["status"],
-            "completed"
+            "active"
         );
         assert_eq!(played["result"]["session"]["done_procs"], json!(["mark"]));
         let again = call(json!({
@@ -4359,6 +4715,37 @@ mod tests {
         assert_eq!(
             projected["state"]["campaigns"]["live-campaign"]["runtime"]["document"]["facts"],
             declarations
+        );
+
+        let mut learned_secret = campaign.clone();
+        learned_secret["facts"][1]["known_by"] = json!(["ada"]);
+        let ada_secret = call(json!({
+            "op": "join",
+            "state": state_of(&call(json!({
+                "op": "save",
+                "campaign_id": "secret-campaign",
+                "campaign": learned_secret,
+            }))),
+            "connection_id": "ada-secret",
+            "campaign_id": "secret-campaign",
+            "seat": "ada",
+            "claim_id": "claim-ada-secret",
+        }));
+        let secret_view = call(json!({
+            "op": "project",
+            "state": state_of(&ada_secret),
+            "connection_id": "ada-secret",
+        }));
+        assert_eq!(secret_view["code"], "PROJECTED", "{secret_view}");
+        assert!(
+            !secret_view["view"].to_string().contains("hidden-fact"),
+            "{secret_view}"
+        );
+        assert!(
+            !secret_view["view"]
+                .to_string()
+                .contains("the bell is under the dock"),
+            "{secret_view}"
         );
 
         let mut no_root = campaign.clone();

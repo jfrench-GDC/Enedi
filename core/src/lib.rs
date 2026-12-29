@@ -2,16 +2,28 @@
 //! executor walks a campaign procedure. A check's margin is [`resolution`].
 #[cfg(not(target_arch = "wasm32"))]
 pub mod archive;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod asset_file;
 pub mod assist;
+pub mod book_plan;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod catalog_worker;
 mod catalogues;
 pub mod checks;
 pub mod clocks;
 mod compiler;
 pub mod content;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod desk_voice;
 pub mod disclosure;
 pub mod document;
 pub mod executor;
 pub mod frame;
+pub mod gm_context;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod gm_desk;
+#[cfg(not(target_arch = "wasm32"))]
+mod gm_words;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod graph_mirror;
 #[cfg(not(target_arch = "wasm32"))]
@@ -21,11 +33,15 @@ pub mod host_store;
 pub mod input_sources;
 pub mod journeys;
 pub mod kernel;
+pub mod knowledge;
+pub mod library;
 pub mod media;
 pub mod migration;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod mirror;
 pub mod model;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod native_desk;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod native_host;
 pub mod offers;
@@ -33,6 +49,7 @@ pub mod pack;
 pub mod pack_harvest;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod pack_launch;
+pub mod packages;
 pub mod piles;
 pub mod platform;
 pub mod procedure_diagnose;
@@ -43,17 +60,35 @@ mod python_persist;
 pub mod rehearsal;
 pub mod replay;
 pub mod resolution;
+pub mod rule_words;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod rules_file;
+pub mod scenario_check;
+pub mod scenario_edit;
+pub mod scenario_file;
+pub mod scenario_play;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod scenario_seed;
+pub mod seat_view;
 pub mod session_host;
 pub mod sheet;
+pub mod source;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod stats;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod store;
 mod symbol_dice;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod table_ai;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod table_cli;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod table_host;
+pub mod try_it;
 pub mod voice;
+pub mod wav;
 pub mod wave3;
+pub mod yaml_out;
 pub use compiler::{compile, Report};
 use model::Ruleset;
 pub use model::AUTHORING_FORMAT;
@@ -122,7 +157,7 @@ pub fn compile_json(source: &str) -> Result<String, serde_json::Error> {
 #[cfg(feature = "python")]
 mod python {
     use super::*;
-    use pyo3::{exceptions::PyValueError, prelude::*};
+    use pyo3::{exceptions::PyValueError, prelude::*, types::PyBytes};
 
     #[pyfunction]
     fn compile_authoring(source: &str) -> PyResult<String> {
@@ -157,6 +192,12 @@ mod python {
         content::export_scenario(document, encoding)
     }
     #[pyfunction]
+    fn knowledge_project(document: &str, seat: &str, who: &str) -> PyResult<String> {
+        let value: Value =
+            serde_json::from_str(document).map_err(|err| PyValueError::new_err(err.to_string()))?;
+        Ok(knowledge::project(&value, seat, who).to_string())
+    }
+    #[pyfunction]
     fn extract_pdf_text(path: &str, max_chars: usize) -> String {
         pack::extract_pdf_text(path, max_chars)
     }
@@ -188,6 +229,140 @@ mod python {
     fn save_pack_queue(request: &str) -> String {
         crate::pack_launch::save_queue(request)
     }
+    #[pyfunction]
+    fn rules_shelf(root: &str) -> String {
+        crate::rules_file::shelf(std::path::Path::new(root)).to_string()
+    }
+
+    /// `error` is set when nothing was saved.
+    #[pyfunction]
+    fn rules_save(root: &str, body: &str) -> String {
+        serde_json::from_str(body)
+            .map_err(|err| err.to_string())
+            .and_then(|body| crate::rules_file::save(std::path::Path::new(root), &body))
+            .unwrap_or_else(|error| json!({ "error": error }))
+            .to_string()
+    }
+
+    /// `error` is set when nothing was removed.
+    #[pyfunction]
+    fn rules_remove(root: &str, body: &str) -> String {
+        serde_json::from_str(body)
+            .map_err(|err| err.to_string())
+            .and_then(|body| crate::rules_file::remove(std::path::Path::new(root), &body))
+            .unwrap_or_else(|error| json!({ "error": error }))
+            .to_string()
+    }
+
+    #[pyfunction]
+    fn asset_index(root: &str) -> String {
+        crate::asset_file::index(std::path::Path::new(root)).to_string()
+    }
+
+    /// The status, type, headers and bytes a host answers with.
+    type AssetPart<'py> = (
+        u16,
+        &'static str,
+        Vec<(String, String)>,
+        Bound<'py, PyBytes>,
+    );
+
+    #[pyfunction]
+    fn asset_part<'py>(
+        py: Python<'py>,
+        root: &str,
+        path: &str,
+        range: &str,
+    ) -> PyResult<AssetPart<'py>> {
+        crate::asset_file::part(std::path::Path::new(root), path, range)
+            .map(|part| {
+                let body = PyBytes::new(py, &part.body);
+                (part.status, part.content_type, part.headers, body)
+            })
+            .map_err(PyValueError::new_err)
+    }
+
+    /// `error` is set when nothing was saved.
+    #[pyfunction]
+    fn asset_save(root: &str, path: &str, bytes: &[u8]) -> String {
+        crate::asset_file::save(std::path::Path::new(root), path, bytes)
+            .unwrap_or_else(|error| json!({ "error": error }))
+            .to_string()
+    }
+
+    /// `error` is set when nothing was copied.
+    #[pyfunction]
+    fn asset_copy(root: &str, body: &str) -> String {
+        serde_json::from_str(body)
+            .map_err(|err| err.to_string())
+            .and_then(|body| crate::asset_file::copy(std::path::Path::new(root), &body))
+            .unwrap_or_else(|error| json!({ "error": error }))
+            .to_string()
+    }
+
+    /// `error` is set when nothing was removed.
+    #[pyfunction]
+    fn asset_remove(root: &str, body: &str) -> String {
+        serde_json::from_str(body)
+            .map_err(|err| err.to_string())
+            .and_then(|body| crate::asset_file::remove(std::path::Path::new(root), &body))
+            .unwrap_or_else(|error| json!({ "error": error }))
+            .to_string()
+    }
+
+    /// `error` is set when nothing was removed.
+    #[pyfunction]
+    fn scenario_remove(root: &str, body: &str) -> String {
+        serde_json::from_str(body)
+            .map_err(|err| err.to_string())
+            .and_then(|body| crate::scenario_file::remove(std::path::Path::new(root), &body))
+            .unwrap_or_else(|error| json!({ "error": error }))
+            .to_string()
+    }
+
+    #[pyfunction]
+    fn scenario_shelf(root: &str) -> String {
+        crate::scenario_file::shelf(std::path::Path::new(root)).to_string()
+    }
+
+    /// `error` is set when the library refused.
+    #[pyfunction]
+    fn scenario_open(root: &str, name: &str) -> String {
+        crate::scenario_file::open(std::path::Path::new(root), name)
+            .unwrap_or_else(|error| json!({ "error": error }))
+            .to_string()
+    }
+
+    /// `error` is set when nothing was copied.
+    #[pyfunction]
+    fn scenario_copy(root: &str, body: &str) -> String {
+        serde_json::from_str(body)
+            .map_err(|err| err.to_string())
+            .and_then(|body| crate::scenario_file::copy(std::path::Path::new(root), &body))
+            .unwrap_or_else(|error| json!({ "error": error }))
+            .to_string()
+    }
+
+    /// `error` is set when nothing was imported.
+    #[pyfunction]
+    fn scenario_import(root: &str, body: &str) -> String {
+        serde_json::from_str(body)
+            .map_err(|err| err.to_string())
+            .and_then(|body| crate::scenario_file::import(std::path::Path::new(root), &body))
+            .unwrap_or_else(|error| json!({ "error": error }))
+            .to_string()
+    }
+
+    /// `error` is set when nothing was saved.
+    #[pyfunction]
+    fn scenario_save(root: &str, body: &str) -> String {
+        serde_json::from_str(body)
+            .map_err(|err| err.to_string())
+            .and_then(|body| crate::scenario_file::save(std::path::Path::new(root), &body))
+            .unwrap_or_else(|error| json!({ "error": error }))
+            .to_string()
+    }
+
     #[pyfunction]
     fn commit_pack(request: &str) -> String {
         crate::pack_launch::commit_pack(request)
@@ -346,9 +521,21 @@ mod python {
         out.map(|value| value.to_string())
             .map_err(PyValueError::new_err)
     }
+    /// The plan for a rule book's typed entries.
+    #[pyfunction]
+    fn plan_book(book: &str, owners: &str, revision: &str) -> PyResult<String> {
+        let owners =
+            serde_json::from_str(owners).map_err(|err| PyValueError::new_err(err.to_string()))?;
+        Ok(crate::book_plan::compile(&decode(book)?, &owners, revision).to_string())
+    }
     #[pyfunction]
     fn project_frame(request: &str) -> PyResult<String> {
         frame::project(request).map_err(PyValueError::new_err)
+    }
+    #[pyfunction]
+    #[pyo3(name = "gm_desk")]
+    fn run_gm_desk(request: &str) -> PyResult<String> {
+        super::gm_desk::gm_desk(request).map_err(PyValueError::new_err)
     }
     #[pyfunction]
     fn decide_clock(request: &str) -> PyResult<String> {
@@ -775,12 +962,27 @@ mod python {
         m.add_function(wrap_pyfunction!(import_scenario, m)?)?;
         m.add_function(wrap_pyfunction!(import_scenario_file, m)?)?;
         m.add_function(wrap_pyfunction!(export_scenario, m)?)?;
+        m.add_function(wrap_pyfunction!(knowledge_project, m)?)?;
         m.add_function(wrap_pyfunction!(extract_pdf_text, m)?)?;
         m.add_function(wrap_pyfunction!(classify_pack_path, m)?)?;
         m.add_function(wrap_pyfunction!(create_scenario_file, m)?)?;
         m.add_function(wrap_pyfunction!(scan_pack, m)?)?;
         m.add_function(wrap_pyfunction!(save_pack_queue, m)?)?;
         m.add_function(wrap_pyfunction!(commit_pack, m)?)?;
+        m.add_function(wrap_pyfunction!(scenario_shelf, m)?)?;
+        m.add_function(wrap_pyfunction!(rules_shelf, m)?)?;
+        m.add_function(wrap_pyfunction!(rules_save, m)?)?;
+        m.add_function(wrap_pyfunction!(rules_remove, m)?)?;
+        m.add_function(wrap_pyfunction!(asset_index, m)?)?;
+        m.add_function(wrap_pyfunction!(asset_part, m)?)?;
+        m.add_function(wrap_pyfunction!(asset_save, m)?)?;
+        m.add_function(wrap_pyfunction!(asset_copy, m)?)?;
+        m.add_function(wrap_pyfunction!(asset_remove, m)?)?;
+        m.add_function(wrap_pyfunction!(scenario_remove, m)?)?;
+        m.add_function(wrap_pyfunction!(scenario_open, m)?)?;
+        m.add_function(wrap_pyfunction!(scenario_save, m)?)?;
+        m.add_function(wrap_pyfunction!(scenario_copy, m)?)?;
+        m.add_function(wrap_pyfunction!(scenario_import, m)?)?;
         m.add_function(wrap_pyfunction!(round_trip, m)?)?;
         m.add_function(wrap_pyfunction!(start, m)?)?;
         m.add_function(wrap_pyfunction!(resume, m)?)?;
@@ -793,9 +995,11 @@ mod python {
         m.add_function(wrap_pyfunction!(resolve_check, m)?)?;
         m.add_function(wrap_pyfunction!(project_frame, m)?)?;
         m.add_function(wrap_pyfunction!(split_outputs, m)?)?;
+        m.add_function(wrap_pyfunction!(run_gm_desk, m)?)?;
         m.add_function(wrap_pyfunction!(decide_clock, m)?)?;
         m.add_function(wrap_pyfunction!(seat_offers, m)?)?;
         m.add_function(wrap_pyfunction!(author_journeys, m)?)?;
+        m.add_function(wrap_pyfunction!(plan_book, m)?)?;
         m.add_function(wrap_pyfunction!(compare_state, m)?)?;
         m.add_function(wrap_pyfunction!(fingerprint, m)?)?;
         m.add_function(wrap_pyfunction!(replay_step, m)?)?;

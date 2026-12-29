@@ -1355,7 +1355,8 @@ fn run_rustfmt(
 /// changed file fails a comment-only edit of a crate root because the sibling
 /// modules are absent. The snapshot therefore contains every tracked Rust file
 /// in that file's crate, read from the same view, and rustfmt checks only the
-/// paths that changed.
+/// paths that changed. A module that the crate takes from another crate by a
+/// `path` attribute is included too.
 fn materialize(root: &Path, view: &View, changes: &[Change]) -> Result<Option<PathBuf>, String> {
     if matches!(view, View::Worktree) {
         return Ok(None);
@@ -1372,6 +1373,18 @@ fn materialize(root: &Path, view: &View, changes: &[Change]) -> Result<Option<Pa
             }
         }
         expand_modules(root, view, &change.path, &mut files)?;
+    }
+    // A crate can share a module of another crate through a `path` attribute.
+    let mut shared = Vec::new();
+    for path in &files {
+        if let Ok(text) = file_text(root, path, view) {
+            shared.extend(path_modules(path, &text));
+        }
+    }
+    for path in shared {
+        if blob_exists(root, view, &path) {
+            expand_modules(root, view, &path, &mut files)?;
+        }
     }
     for path in &files {
         let bytes = match file_bytes(root, path, view) {
@@ -1478,6 +1491,31 @@ fn expand_modules(
         }
     }
     Ok(())
+}
+
+/// The files that `#[path = "..."]` names, from the repository root.
+fn path_modules(file: &str, text: &str) -> Vec<String> {
+    let parent = Path::new(file).parent().unwrap_or(Path::new(""));
+    text.lines()
+        .filter_map(|line| {
+            let named = line
+                .trim()
+                .strip_prefix("#[path = \"")?
+                .strip_suffix("\"]")?;
+            let mut parts: Vec<&str> = Vec::new();
+            let joined = parent.join(named).to_string_lossy().replace('\\', "/");
+            for part in joined.split('/') {
+                match part {
+                    "" | "." => {}
+                    ".." => {
+                        parts.pop()?;
+                    }
+                    part => parts.push(part),
+                }
+            }
+            Some(parts.join("/"))
+        })
+        .collect()
 }
 
 fn module_names(text: &str) -> Vec<String> {
@@ -1947,7 +1985,10 @@ fn fmt_changed(
     let rust: Vec<Change> = files
         .iter()
         .filter(|path| {
-            prefixes.iter().any(|prefix| path.starts_with(prefix)) && path.ends_with(".rs")
+            // A push of several commits lists a file that a later one moved or removed.
+            prefixes.iter().any(|prefix| path.starts_with(prefix))
+                && path.ends_with(".rs")
+                && root.join(path).is_file()
         })
         .map(|path| Change {
             status: 'M',
@@ -2538,12 +2579,30 @@ fn is_structured(path: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{conflict_markers, load_quality, reject_oversized};
+    use super::{conflict_markers, fmt_changed, load_quality, reject_oversized, Clock, Report};
     use std::fs;
     use std::thread;
+    use std::time::Duration;
 
     fn scratch(name: &str) -> std::path::PathBuf {
         crate::tempdir::unique_dir(&format!("enedi-check-{name}")).unwrap()
+    }
+
+    #[test]
+    fn a_push_formats_the_files_it_leaves_and_skips_the_ones_it_moved() {
+        let root = std::env::temp_dir().join(format!("enedi-check-fmt-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("core/src")).unwrap();
+        std::fs::write(root.join("core/src/new.rs"), "fn  untidy( ){}\n").unwrap();
+        let clock = Clock::new(Duration::from_secs(60));
+        let failed = |paths: &[&str]| {
+            let files: Vec<String> = paths.iter().map(|path| path.to_string()).collect();
+            let mut report = Report::new();
+            fmt_changed(&root, &files, &["core/"], &clock, &mut report);
+            report.finish() != 0
+        };
+        assert!(!failed(&["core/src/old.rs"]));
+        assert!(failed(&["core/src/old.rs", "core/src/new.rs"]));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

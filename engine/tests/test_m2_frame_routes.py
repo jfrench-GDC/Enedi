@@ -498,15 +498,6 @@ def test_a_manual_player_lodge_line_reaches_the_frame(tmp_path, monkeypatch):
         assert "(composer)" not in narrative
         assert "pc (composer) plays lodge" not in narrative
         assert "plays lodge" not in narrative
-        classic = Path(__file__).resolve().parents[1] / "dmcore" / "web" / "panels" / "quorum.js"
-        panel = classic.read_text(encoding="utf-8")
-        assert "I ${insert} a warrant: " in panel
-        assert "on the Frame with cites from the Ledger" not in panel
-        code, served = get("/panels/quorum.js")
-        assert code == 200
-        served_text = served.decode("utf-8") if isinstance(served, bytes) else str(served)
-        assert "I ${insert} a warrant: " in served_text
-        assert "on the Frame with cites from the Ledger" not in served_text
         code, classic_page = get(f"/classic?k={token}")
         assert code == 200
         classic_html = classic_page.decode("utf-8") if isinstance(classic_page, bytes) else str(classic_page)

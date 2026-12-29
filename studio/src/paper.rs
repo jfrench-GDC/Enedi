@@ -43,21 +43,28 @@ fn rule() -> Color {
 
 fn art() -> Option<rune::Pixels> {
     static FILE: OnceLock<Option<PathBuf>> = OnceLock::new();
-    let path = FILE
-        .get_or_init(|| {
-            let dir = std::env::temp_dir().join("enedi-studio");
-            std::fs::create_dir_all(&dir).ok()?;
-            let path = dir.join("slipway.jpg");
-            let fresh = std::fs::metadata(&path)
-                .map(|m| m.len() as usize == SLIPWAY.len())
-                .unwrap_or(false);
-            if !fresh {
-                std::fs::write(&path, SLIPWAY).ok()?;
-            }
-            Some(path)
-        })
-        .as_ref()?;
-    crate::pictures::open(path)
+    crate::pictures::open(FILE.get_or_init(packaged_art).as_ref()?)
+}
+
+/// The image cache reads files, so the packaged art becomes one.
+#[cfg(not(target_arch = "wasm32"))]
+fn packaged_art() -> Option<PathBuf> {
+    let dir = std::env::temp_dir().join("enedi-studio");
+    std::fs::create_dir_all(&dir).ok()?;
+    let path = dir.join("slipway.jpg");
+    let fresh = std::fs::metadata(&path)
+        .map(|m| m.len() as usize == SLIPWAY.len())
+        .unwrap_or(false);
+    if !fresh {
+        std::fs::write(&path, SLIPWAY).ok()?;
+    }
+    Some(path)
+}
+
+/// A page has no files. Its cache reads addresses.
+#[cfg(target_arch = "wasm32")]
+fn packaged_art() -> Option<PathBuf> {
+    crate::net::object_url(SLIPWAY).ok().map(Into::into)
 }
 
 /// The illustrated header. The art is an edge-to-edge cover; a left-to-right shade keeps the

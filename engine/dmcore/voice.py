@@ -48,6 +48,9 @@ MODEL_FILES = (
     "joiner.int8.onnx",
     "tokens.txt",
 )
+# Some releases of the model keep the encoder's numbers in a file beside it. The
+# encoder cannot load without that file, so it is installed when present.
+MODEL_COMPANIONS = ("encoder.int8.weights",)
 MAX_AUDIO_BYTES = 25 * 1024 * 1024  # ~5 minutes of phone audio
 MAX_SECONDS = 300
 
@@ -107,7 +110,7 @@ def install_archive(archive: str | Path, dest: str | Path) -> None:
             if not member.isfile():
                 continue
             name = Path(member.name).name
-            if name not in MODEL_FILES or name in found:
+            if name not in MODEL_FILES + MODEL_COMPANIONS or name in found:
                 continue
             source = bundle.extractfile(member)
             if source is None:

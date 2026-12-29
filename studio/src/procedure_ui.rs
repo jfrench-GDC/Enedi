@@ -5,11 +5,9 @@
 //! values it reads. Try It resolves the open procedure. Profile values live on
 //! their own list and name the procedures that mention them.
 
-use std::io::Write;
-use std::process::Stdio;
 use std::sync::Mutex;
 
-use rune::{El, col, el, row, text};
+use rune::{El, col, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 use serde_json::{Value, json};
 
@@ -2602,15 +2600,21 @@ fn preview_controls(s: &Studio, k: &Kit, proc: &Value) -> El {
         }
     }
     let ruleset = s.book.clone().unwrap_or_default();
-    let key = preview_key(s, &id, "result");
+    let tested = s.try_evidence(&id);
     panel = panel.child(press(k, "Run this case", "try-case", true, move |s| {
         try_it(s, &ruleset, &id)
     }));
-    if let Some(result) = s.drafts.get(&key) {
+    if let Some((result, current)) = tested {
         panel = panel
             .child(crate::paper::hairline())
             .child(crate::paper::label(k, "Last result"));
-        for line in result.text.lines() {
+        if !current {
+            panel = panel.child(
+                crate::paper::support(k, "The rule changed after this test. Run it again.")
+                    .key("try-result-stale"),
+            );
+        }
+        for line in result.lines() {
             panel = panel.child(crate::paper::support(k, line));
         }
     }
@@ -2940,13 +2944,14 @@ fn read_source(s: &mut Studio) {
             payload["recorded_file"] = json!(hit.file);
         }
     }
-    let body = match ask(&payload) {
-        Ok(body) => body,
-        Err(error) => {
-            note(&error);
-            return;
-        }
-    };
+    let body = enedi_core::source::resolve_source(
+        payload.get("document").unwrap_or(&json!({})),
+        &procedure,
+        payload.get("mechanics").unwrap_or(&json!({})),
+        payload.get("step").and_then(Value::as_str),
+        payload.get("recorded_file").and_then(Value::as_str),
+        &crate::hold::engine_root(),
+    );
     if body.get("error").is_some() {
         note("This procedure has no source.");
         return;
@@ -4769,8 +4774,7 @@ pub fn try_it(s: &mut Studio, ruleset: &str, procedure: &str) {
         Ok(body) => render_sample(&body),
         Err(error) => error,
     };
-    let key = preview_key(s, procedure, "result");
-    remember(s, &key, &result);
+    s.keep_try_evidence(procedure, &result);
     note(&result);
 }
 
@@ -5679,28 +5683,10 @@ fn ask(payload: &Value) -> Result<Value, String> {
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let root = crate::hold::engine_root();
-        let mut command = crate::hold::python_command();
-        command.arg("-m").arg("dmcore.procedures");
-        command.current_dir(&root);
-        command.env("PYTHONPATH", &root);
-        command.env("PYTHONIOENCODING", "utf-8");
-        command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = command.spawn().map_err(|error| error.to_string())?;
-        if let Some(mut stdin) = child.stdin.take() {
-            stdin
-                .write_all(&serde_json::to_vec(payload).unwrap_or_default())
-                .ok();
+        let body = enedi_core::try_it::dispatch(payload);
+        if let Some(error) = body.get("error").and_then(Value::as_str) {
+            return Err(error.to_string());
         }
-        let output = child
-            .wait_with_output()
-            .map_err(|error| error.to_string())?;
-        if !output.status.success() {
-            return Err(String::from_utf8_lossy(&output.stderr).trim().to_string());
-        }
-        serde_json::from_slice(&output.stdout).map_err(|error| error.to_string())
+        Ok(body)
     }
 }

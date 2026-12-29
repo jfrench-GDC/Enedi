@@ -155,6 +155,28 @@ pub fn store(key: &str, value: Option<&str>) -> Result<(), String> {
     .map_err(js_error)
 }
 
+/// The page's `sessionStorage`: command ids that must survive a reload of this tab.
+#[cfg(target_arch = "wasm32")]
+pub fn session_stored(key: &str) -> Option<String> {
+    web_sys::window()?
+        .session_storage()
+        .ok()??
+        .get_item(key)
+        .ok()?
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn session_store(key: &str, value: Option<&str>) -> Result<(), String> {
+    let storage = web_sys::window()
+        .and_then(|window| window.session_storage().ok().flatten())
+        .ok_or("This browser keeps no session storage for the page.")?;
+    match value {
+        Some(value) => storage.set_item(key, value),
+        None => storage.remove_item(key),
+    }
+    .map_err(js_error)
+}
+
 /// Leave this page for another table's address.
 #[cfg(target_arch = "wasm32")]
 pub fn go_to(url: &str) -> Result<(), String> {
@@ -208,6 +230,36 @@ pub fn open_tab(url: &str) -> Result<(), String> {
         .open_with_url_and_target(url, "_blank")
         .map_err(js_error)?;
     Ok(())
+}
+
+/// Hand the browser a text file to save.
+#[cfg(target_arch = "wasm32")]
+pub fn download(name: &str, text: &str) -> Result<(), String> {
+    use wasm_bindgen::JsCast;
+    let document = web_sys::window()
+        .and_then(|window| window.document())
+        .ok_or("No browser window.")?;
+    let parts = js_sys::Array::of1(&text.into());
+    let blob = web_sys::Blob::new_with_str_sequence(&parts).map_err(js_error)?;
+    let url = web_sys::Url::create_object_url_with_blob(&blob).map_err(js_error)?;
+    let link: web_sys::HtmlAnchorElement = document
+        .create_element("a")
+        .map_err(js_error)?
+        .dyn_into()
+        .map_err(|_| "The browser could not save the file.")?;
+    link.set_href(&url);
+    link.set_download(name);
+    link.click();
+    let _ = web_sys::Url::revoke_object_url(&url);
+    Ok(())
+}
+
+/// An address for bytes the page already holds. It lasts as long as the page.
+#[cfg(target_arch = "wasm32")]
+pub fn object_url(bytes: &[u8]) -> Result<String, String> {
+    let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(bytes));
+    let blob = web_sys::Blob::new_with_u8_array_sequence(&parts).map_err(js_error)?;
+    web_sys::Url::create_object_url_with_blob(&blob).map_err(js_error)
 }
 
 #[cfg(target_arch = "wasm32")]

@@ -2386,6 +2386,10 @@ fn screen(k: &Kit, panel: &Value) -> El {
             format!("{name} is down")
         } else {
             let health = &row["health"];
+            // The author keeps this number from the table unless it is public.
+            if health.is_null() {
+                return name.to_string();
+            }
             format!(
                 "{name}: {} {}",
                 health["current"],

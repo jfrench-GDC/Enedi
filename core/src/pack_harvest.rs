@@ -526,6 +526,150 @@ pub fn harvest_adventure_body(text: &str, enemies: &Value, title_hint: &str) -> 
     result
 }
 
+/// The parts of a PDF's text that `document` does not hold, in reading order.
+/// Lines that stand together are one part, across the blank lines between them.
+pub fn unplaced(text: &str, document: &Value) -> Vec<String> {
+    let held = format!(" {} ", spoken(document));
+    let there = |line: &str| {
+        let said = words_of(line);
+        said.is_empty() || held.contains(&format!(" {said} "))
+    };
+    let mut parts: Vec<Vec<String>> = vec![Vec::new()];
+    for line in clean_pdf_lines(text) {
+        if line.is_empty() {
+            continue;
+        }
+        let name = parse_part(&line)
+            .or_else(|| parse_area(&line))
+            .or_else(|| parse_encounter(&line))
+            .map(|(_, name)| name);
+        if there(&line) || name.is_some_and(|name| there(&name)) {
+            parts.push(Vec::new());
+        } else if let Some(part) = parts.last_mut() {
+            part.push(line);
+        }
+    }
+    parts
+        .into_iter()
+        .map(|part| part.join(" "))
+        .filter(|part| part.split_whitespace().count() > 1)
+        .collect()
+}
+
+/// Every text in `value`, as [`words_of`] reads it, with a bar between texts so
+/// that a match cannot run from one into the next.
+fn spoken(value: &Value) -> String {
+    match value {
+        Value::String(text) => words_of(text),
+        Value::Array(rows) => rows.iter().map(spoken).collect::<Vec<_>>().join(" | "),
+        Value::Object(rows) => rows.values().map(spoken).collect::<Vec<_>>().join(" | "),
+        _ => String::new(),
+    }
+}
+
+fn words_of(text: &str) -> String {
+    text.to_lowercase()
+        .split(|ch: char| !ch.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Why nothing was read from a PDF, given what the extractor reported.
+pub fn pdf_fault(extracted: &Value) -> String {
+    let said = extracted["diagnostics"][0]["message"].as_str();
+    match said.filter(|_| extracted["ok"] != true) {
+        Some(message) => format!("The PDF could not be read: {message}"),
+        None => "No extractable text (scanned PDF?).".into(),
+    }
+}
+
+/// Mark on each PDF row what the scan could not place in `document`. `texts`
+/// holds the row's place in the queue and the text read from it.
+pub fn note_unplaced(queue: &mut Value, texts: &[(usize, String)], limit: usize, document: &Value) {
+    let creatures = queue["kit"]["enemies"]
+        .as_object()
+        .or_else(|| queue["kit"]["tables"]["enemies"].as_object())
+        .is_some_and(|rows| !rows.is_empty());
+    for (at, text) in texts {
+        // Stat blocks that were read become the kit's creatures instead.
+        let end = find_ascii_ci(text, "monster/npc statistics", 0).filter(|_| creatures);
+        let parts = unplaced(&text[..end.unwrap_or(text.len())], document);
+        let row = &mut queue["rows"][*at];
+        let mut issues = row["issues"].as_array().cloned().unwrap_or_default();
+        if text.chars().count() >= limit {
+            issues.push(json!(format!(
+                "Only the first {limit} characters were read. Split the PDF to import the rest."
+            )));
+        }
+        issues.extend(unplaced_words(&parts).map(Value::String));
+        row["issues"] = json!(issues);
+        row["payload"]["unplaced"] = json!(parts);
+    }
+}
+
+fn unplaced_words(parts: &[String]) -> Option<String> {
+    let named: Vec<String> = parts
+        .iter()
+        .take(3)
+        .map(|part| {
+            let start: Vec<&str> = part.split_whitespace().take(6).collect();
+            format!("\u{201c}{}\u{2026}\u{201d}", start.join(" "))
+        })
+        .collect();
+    let count = match parts.len() {
+        0 => return None,
+        1 => "1 part of the text is".to_string(),
+        many => format!("{many} parts of the text are"),
+    };
+    let more = if parts.len() > 3 { ", and more" } else { "" };
+    Some(format!(
+        "{count} not in the scenario: {}{more}. Copy what you need from the PDF.",
+        named.join(", ")
+    ))
+}
+
+/// What the author should know about a pack that was imported as `document`.
+pub fn import_warnings(queue: &Value, document: &Value) -> Vec<String> {
+    let mut warnings = Vec::new();
+    for row in queue["rows"].as_array().into_iter().flatten() {
+        if row["action"] != "pdf" || row["selected"] != true {
+            continue;
+        }
+        let parts: Vec<String> = row["payload"]["unplaced"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter(|part| !unplaced(part, document).is_empty())
+            .map(str::to_string)
+            .collect();
+        if let Some(words) = unplaced_words(&parts) {
+            let file = row["source"].as_str().unwrap_or("The PDF");
+            warnings.push(format!("{file}: {words}"));
+        }
+    }
+    let stock: Vec<&str> = document["locations"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|place| {
+            matches!(
+                (place["id"].as_str(), place["name"].as_str()),
+                (Some("start"), Some("Starting Place")) | (Some("hub"), Some("Crossroads"))
+            )
+        })
+        .filter_map(|place| place["name"].as_str())
+        .collect();
+    if !stock.is_empty() {
+        warnings.push(format!(
+            "The pack names too few places, so the scenario starts with stock ones: {}. Rename or replace them.",
+            stock.join(" and ")
+        ));
+    }
+    warnings
+}
+
 pub fn body_harvest_to_ops(harvest: &Value) -> Vec<Value> {
     let locations = harvest["locations"].as_array().cloned().unwrap_or_default();
     if locations.is_empty() {

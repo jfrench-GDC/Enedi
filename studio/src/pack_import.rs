@@ -393,7 +393,10 @@ impl Studio {
         if folder {
             tx.open_folder(options, answer);
         } else {
-            tx.open_file(options.filter("PDF", &["pdf"]), answer);
+            tx.open_file(
+                options.filter("PDF or scenario", &["pdf", "yaml", "yml", "json"]),
+                answer,
+            );
         }
     }
 
@@ -401,6 +404,10 @@ impl Studio {
         let source = self.pack_source.text.trim().to_string();
         if source.is_empty() {
             self.status = "Paste a folder or PDF path first.".into();
+            return;
+        }
+        if crate::scenario_exchange::is_scenario_file(&source) {
+            self.import_scenario_file(&source);
             return;
         }
         let ruleset = if self.pack_ruleset.trim().is_empty() {
@@ -624,6 +631,15 @@ impl Studio {
                     self.open_scenario_board(&id);
                 } else {
                     self.status = "Scenario created.".into();
+                }
+                let warnings: Vec<&str> = result["warnings"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|row| row.as_str())
+                    .collect();
+                if !warnings.is_empty() {
+                    self.status = warnings.join(" ");
                 }
             }
             Err(err) => self.status = err,

@@ -1,6 +1,6 @@
 //! The scenario inspector. Each entity keeps the fields the original editor writes.
 
-use rune::{El, FileDialogOptions, SurfaceFit, Tx, col, el, icon, row, text};
+use rune::{El, SurfaceFit, Tx, col, el, icon, row, text};
 use rune_kit::{
     Button, ButtonVariant, Field, Kit, Select, SelectAppearance, Slider, TextArea, TextInput,
 };
@@ -128,6 +128,7 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         Selection::Fact(id) => ("Fact", id.clone(), &["Basics", "Visibility"]),
         Selection::Aim(_) => ("Aim", String::new(), &["Basics", "Visibility"]),
         Selection::Sheet(id) => ("Character", id.clone(), &["Basics", "Sheet"]),
+        Selection::Reaction(id) => ("Reaction", id.clone(), &["Basics"]),
         Selection::Scenario(id) => ("Scenario", id.clone(), &["Basics", "Opening"]),
         _ if s.open_scenario().is_some() => ("Scenario", String::new(), &["Basics", "Opening"]),
         _ => {
@@ -381,6 +382,11 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
             )),
         (Selection::Sheet(_), "Basics") => body.child(line(k, s, "Name", "name")),
         (Selection::Sheet(_), _) => body.child(sheet_fields(s, k)),
+        (Selection::Reaction(_), _) => body
+            .child(line(k, s, "Name", "name"))
+            .child(line(k, s, "Cost in dice points, such as Brawn 1", "cost"))
+            .child(line(k, s, "Defence", "defence"))
+            .child(area(k, s, "Text", "text")),
         (_, "Opening") => body
             .child(place_choice(k, s, layer, "Starting location", "starting"))
             .child(area(k, s, "Opening, read aloud", "setup"))
@@ -451,6 +457,7 @@ fn draft_actions(s: &Studio, k: &Kit) -> El {
             | Selection::Item(_)
             | Selection::Threat(_)
             | Selection::Sheet(_)
+            | Selection::Reaction(_)
             | Selection::Fact(_)
             | Selection::Aim(_)
     );
@@ -783,6 +790,12 @@ fn bed_triggers(s: &Studio, k: &Kit, overlay: &mut Vec<El>, bed: &str) -> El {
                 ))),
         );
     }
+    if count > 0 {
+        column = column.child(shell::prose(
+            k,
+            "The table does not play triggers yet. Remove them before you save.",
+        ));
+    }
     column
 }
 
@@ -1083,26 +1096,88 @@ fn lines(s: &Studio, k: &Kit) -> El {
 }
 
 fn sheet_fields(s: &Studio, k: &Kit) -> El {
-    let Some(sheet) = s.open_scenario().and_then(|scene| match &s.selection {
-        Selection::Sheet(id) => scene.sheets.iter().find(|sheet| sheet.id == *id),
-        _ => None,
-    }) else {
+    use crate::sheet_parts::{Parts, entry_button, parts};
+    let Some(sheet) = s.selected_sheet() else {
         return col();
     };
-    let fields: Vec<(String, bool)> = sheet
-        .fields
-        .iter()
-        .map(|field| (field.key.clone(), field.long))
-        .collect();
     let mut column = col().w_full().gap(8.0);
-    for (key, long) in fields {
-        let label = key.replace('_', " ");
-        let draft = format!("sheet.{key}");
-        column = if long {
-            column.child(area_owned(k, s, &label, draft))
-        } else {
-            column.child(line_owned(k, s, &label, draft))
+    for field in &sheet.fields {
+        let label = field.key.replace('_', " ");
+        let draft = format!("sheet.{}", field.key);
+        column = match parts(field) {
+            Parts::Plain if !field.long => column.child(line_owned(k, s, &label, draft)),
+            Parts::Plain | Parts::Json => column.child(area_owned(k, s, &label, draft)),
+            Parts::Lines(_) => column.child(area_owned(
+                k,
+                s,
+                &format!("{label}, one on each line"),
+                draft,
+            )),
+            Parts::Dice(dice) => {
+                let mut group = column.child(shell::kicker(k, &label));
+                for (die, _) in dice {
+                    let key = format!("{draft}.={die}");
+                    group = group.child(line_owned(k, s, &format!("{die} faces"), key));
+                }
+                group
+            }
+            Parts::Named(rows) => {
+                let mut group = column.child(shell::kicker(k, &label));
+                for (name, _) in rows {
+                    let (field, entry) = (field.key.clone(), name.clone());
+                    group = group.child(
+                        row()
+                            .w_full()
+                            .gap(8.0)
+                            .items_end()
+                            .child(
+                                line_owned(k, s, &name, format!("{draft}.={name}"))
+                                    .grow(1.0)
+                                    .min_w(0.0),
+                            )
+                            .child(entry_button(
+                                k,
+                                "Remove",
+                                format!("drop-{draft}-{name}"),
+                                move |s| s.remove_sheet_entry(&field, &entry),
+                            )),
+                    );
+                }
+                let key = field.key.clone();
+                group.child(
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .items_end()
+                        .child(
+                            line_owned(k, s, "Another, as Name: value", format!("{draft}.+"))
+                                .grow(1.0)
+                                .min_w(0.0),
+                        )
+                        .child(entry_button(k, "Add", format!("add-{draft}"), move |s| {
+                            s.add_sheet_entry(&key)
+                        })),
+                )
+            }
         };
+    }
+    let missing = s.missing_sheet_fields();
+    if !missing.is_empty() {
+        let names: Vec<String> = missing
+            .iter()
+            .map(|field| field.key.replace('_', " "))
+            .collect();
+        column = column
+            .child(shell::prose(
+                k,
+                &format!("This ruleset's characters also have: {}.", names.join(", ")),
+            ))
+            .child(entry_button(
+                k,
+                "Add these fields",
+                "add-sheet-fields".into(),
+                |s| s.add_missing_sheet_fields(),
+            ));
     }
     column
 }
@@ -1267,21 +1342,8 @@ fn audio_field(
     column.child(
         Button::new("Upload a loop")
             .variant(ButtonVariant::Ghost)
-            .on_press_tx(move |_s: &mut Studio, tx: &mut Tx| {
-                let key = upload_key.clone();
-                let options = FileDialogOptions {
-                    title: "Upload a loop".into(),
-                    ..Default::default()
-                }
-                .filter(
-                    "Audio",
-                    &["mp3", "ogg", "wav", "m4a", "aac", "flac", "webm"],
-                );
-                tx.open_file(options, move |s: &mut Studio, result, _| {
-                    if let Ok(Some(path)) = result {
-                        s.store_loop(&key, path);
-                    }
-                });
+            .on_press_tx(move |s: &mut Studio, tx: &mut Tx| {
+                s.pick_loop(&upload_key, tx);
             })
             .build(k)
             .key(format!("upload-{file_key}")),
@@ -1949,6 +2011,7 @@ mod tests {
             ruleset: String::new(),
             file: String::new(),
             source_yaml: String::new(),
+            source_journal: None,
             description: String::new(),
             setup: String::new(),
             voice: String::new(),
@@ -1979,6 +2042,7 @@ mod tests {
             aims: vec![],
             threats: vec![],
             sheets: vec![],
+            reactions: Vec::new(),
         }];
         s.choose_scenario("inspector-test");
         s.select_place("here");

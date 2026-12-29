@@ -164,7 +164,24 @@ pub fn frame(s: &Studio, cx: &mut Cx<Studio>, k: &Kit, sidebar: El, main: El, in
     if !phone {
         page = page.child(sidebar);
     }
-    let page = page.child(main.grow(1.0).min_h(0.0).min_w(0.0).clip_soft(0.0));
+    let mut trailing = actions(s, k);
+    let main = main.grow(1.0).min_h(0.0).min_w(0.0).clip_soft(0.0);
+    let page = if phone && matches!(s.surface, Surface::Board | Surface::Rules) {
+        // A document has more actions than a phone's toolbar holds, so they get their own lines.
+        let lines = trailing.w_full().wrap().px(12.0).py(6.0);
+        trailing = row();
+        page.child(
+            col()
+                .w_full()
+                .h_full()
+                .min_h(0.0)
+                .min_w(0.0)
+                .child(lines)
+                .child(main),
+        )
+    } else {
+        page.child(main)
+    };
     let title = match s.ruleset_crumb() {
         Some((ruleset, page)) => {
             let back = crate::find::back_label(s);
@@ -218,7 +235,6 @@ pub fn frame(s: &Studio, cx: &mut Cx<Studio>, k: &Kit, sidebar: El, main: El, in
             .truncate_fade()
             .selection_enabled(false),
     };
-    let mut trailing = actions(s, k);
     if phone && attach_inspector {
         let (label, help) = if s.phone_side {
             ("Story", "Back to the main pane")
@@ -251,8 +267,8 @@ pub fn frame(s: &Studio, cx: &mut Cx<Studio>, k: &Kit, sidebar: El, main: El, in
     if s.surface != Surface::Rules || s.book.is_none() {
         split = split.toolbar_in_panel();
     }
-    // At the table the navigation starts folded, so its toggle stays in reach.
-    if s.surface != Surface::Desk {
+    // At the table and on a phone the navigation starts folded, so its toggle stays in reach.
+    if s.surface != Surface::Desk && !phone {
         split = split.hide_sidebar_toggle();
     }
     if let Some(inspector) = inspector {
@@ -1426,6 +1442,26 @@ pub fn small_caps(k: &Kit, size: f32) -> TextStyle {
     }
 }
 
+/// What the last action said. A refused save on a rules page shows here too.
+fn toolbar_note(s: &Studio, k: &Kit) -> Option<El> {
+    let summary = toolbar_status(&s.status);
+    if summary.is_empty() {
+        return None;
+    }
+    // Prefer room for Check/Save over a long status; full text stays in the inspector.
+    let status_cap = if s.dirty { 140.0 } else { 220.0 };
+    Some(
+        text(summary)
+            .font(k.ty.small)
+            .color(status_color(&s.status))
+            .max_w(status_cap)
+            .min_w(0.0)
+            .truncate_fade()
+            .help(s.status.clone())
+            .key("toolbar-status"),
+    )
+}
+
 /// Toolbar for an open ruleset: status, Find, Undo, Redo, Project, Save, Try It.
 fn workbench_actions(s: &Studio, k: &Kit) -> El {
     let mut band = row()
@@ -1444,6 +1480,7 @@ fn workbench_actions(s: &Studio, k: &Kit) -> El {
             .truncate_fade()
             .key("toolbar-unsaved"),
     );
+    band = band.children(toolbar_note(s, k));
     if crate::find::available(s) {
         band = band.child(
             Button::new("Find")
@@ -1541,22 +1578,8 @@ fn actions(s: &Studio, k: &Kit) -> El {
                 .key("toolbar-unsaved"),
         );
     }
-    if document && !s.status.is_empty() {
-        let summary = toolbar_status(&s.status);
-        if !summary.is_empty() {
-            // Prefer room for Check/Save over a long status; full text stays in the inspector.
-            let status_cap = if s.dirty { 140.0 } else { 220.0 };
-            band = band.child(
-                text(summary)
-                    .font(k.ty.small)
-                    .color(status_color(&s.status))
-                    .max_w(status_cap)
-                    .min_w(0.0)
-                    .truncate_fade()
-                    .help(s.status.clone())
-                    .key("toolbar-status"),
-            );
-        }
+    if document {
+        band = band.children(toolbar_note(s, k));
     }
     if let Some(label) = crate::find::back_label(s).filter(|_| {
         s.surface == Surface::Board || (s.surface == Surface::Rules && s.book.is_none())
@@ -1636,6 +1659,12 @@ fn actions(s: &Studio, k: &Kit) -> El {
             .build(k)
             .key("check"),
     );
+    let band = if s.surface == Surface::Board && s.scenario.is_some() {
+        band.child(export_button(k, "Export YAML", "yaml"))
+            .child(export_button(k, "Export JSON", "json"))
+    } else {
+        band
+    };
     if locked {
         let copy_id = match s.surface {
             Surface::Rules => s.book.clone().unwrap_or_default(),
@@ -1680,6 +1709,15 @@ fn actions(s: &Studio, k: &Kit) -> El {
         ));
     }
     band
+}
+
+fn export_button(k: &Kit, label: &'static str, encoding: &'static str) -> El {
+    Button::new(label)
+        .variant(ButtonVariant::Outline)
+        .help("Save this scenario as a file you can import again")
+        .on_press(move |s: &mut Studio| s.export_scenario(encoding))
+        .build(k)
+        .key(format!("export-{encoding}"))
 }
 
 /// Pending "New campaign?" confirm — toast + Play button label, never sticky chrome.

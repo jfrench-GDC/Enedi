@@ -22,6 +22,13 @@ jobs:
       - name: Acceptance record
         run: python -m tools.quality.commands verify-acceptance
 
+      # Firefox starts sound only when the machine has an audio device.
+      - name: Silent sound device
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink
       - name: Browser journeys
         run: python -m tools.quality.commands verify-browser
       - uses: actions/upload-artifact@v4
@@ -31,9 +38,33 @@ jobs:
           path: build/quality
           if-no-files-found: warn
 
+  live-tables:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      HAS_RUNE_TOKEN: ${{ secrets.RUNE_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      # Rune is a git dependency. Set RUNE_TOKEN if that repository is private.
+      - name: Git access for Rune
+        if: env.HAS_RUNE_TOKEN == 'true'
+        run: git config --global url."https://x-access-token:${{ secrets.RUNE_TOKEN }}@github.com/".insteadOf "https://github.com/"
+      - uses: ./.github/actions/setup-acceptance
+      - name: Native host
+        run: cargo build --locked --manifest-path core/Cargo.toml --bin enedi_host
+      - name: Player and GM pages
+        run: bash studio/web/build.sh
+      - name: Two players and a GM in Chromium, Firefox and WebKit
+        working-directory: e2e
+        run: npx playwright test --config tables.config.ts
+      - name: Studio's library, board and rules in the three browsers
+        working-directory: e2e
+        run: npx playwright test --config playwright.studio.config.ts
+
   enedi-check:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # The register compiles Studio for its requirement tests.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:

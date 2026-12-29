@@ -1458,3 +1458,25 @@ def test_an_unsupported_import_still_names_the_repair(tmp_path):
         raise AssertionError("an exit to an unknown place was imported")
     assert "was not imported" in message
     assert "/locations/0/exits/0" in message or "hollow" in message
+
+
+def test_a_name_that_python_reads_as_a_boolean_or_a_number_stays_a_name():
+    import yaml
+
+    document = {
+        "id": "bell",
+        "title": "No",
+        "ruleset": "hearth-kit",
+        "starting_location": "on",
+        "locations": [
+            {"id": "on", "name": "12:30", "exits": ["off"]},
+            {"id": "off", "name": "2026-12-28", "exits": ["on"]},
+        ],
+    }
+    sent = json.loads(enedi_core.export_scenario(json.dumps(document), "yaml"))
+    assert sent["ok"] is True, sent
+    held = yaml.safe_load(sent["body"])
+    assert held["title"] == "No"
+    assert held["starting_location"] == "on"
+    assert [row["name"] for row in held["locations"]] == ["12:30", "2026-12-28"]
+    assert held["locations"][0]["exits"] == ["off"]

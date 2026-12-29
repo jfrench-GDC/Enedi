@@ -1,22 +1,80 @@
 //! Native table host. Two clients talk to one saved campaign.
 //!
 //! The host restores session presence from the campaign file, applies attached
-//! procedure commands, and projects each seat. It does not start Python.
+//! procedure commands, and projects each seat. A catalogue table asks a Python
+//! worker to apply glance, take, strike, and the other builtins.
 
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
 
-use crate::session_host::session_host;
+use crate::catalog_worker::CatalogWorker;
+use crate::content;
+use crate::scenario_edit;
+use crate::scenario_file::{self, Expect};
+use crate::scenario_seed::{campaign_from_parts, campaign_from_scenario, scenario_is_catalog};
+use crate::session_host::session_host_value;
 use crate::store::Store;
+use crate::table_ai::TableAi;
 
 pub struct NativeHost {
     pub path: String,
     pub campaign_id: String,
     state: Mutex<Value>,
+    catalog: Mutex<Option<CatalogWorker>>,
+    /// What each seat last read from the worker, shown while it is narrating.
+    catalog_views: Mutex<BTreeMap<String, Value>>,
+    ai: Option<TableAi>,
+    public_url: String,
+    lan: bool,
+    turn: AtomicBool,
+    asked: Mutex<Option<Asked>>,
+    running: Mutex<Running>,
+}
+
+/// What is on the table, and what it takes to put it there again.
+#[derive(Default, Clone)]
+struct Running {
+    scenario: Option<PathBuf>,
+    /// The campaign the table was started with, when no file describes it.
+    seed: Option<Value>,
+    dice: Option<String>,
+    worker: Vec<String>,
+}
+
+/// Which campaign a launch puts on the table.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Launch {
+    /// The one this table last played from that scenario, if there is one.
+    Resume,
+    Fresh,
+    /// Another start of the scenario already on the table.
+    NewGame,
+}
+
+/// One turn with the model. The table takes the next when this is dropped.
+pub struct PendingTurn<'a>(&'a NativeHost);
+
+/// The turn whose reply has not come yet: who said the line, and how to stop
+/// waiting for it.
+struct Asked {
+    seat: String,
+    stop: Sender<Option<Value>>,
+}
+
+impl Drop for PendingTurn<'_> {
+    fn drop(&mut self) {
+        self.0.forget_reply();
+        self.0.turn.store(false, Ordering::Release);
+    }
 }
 
 impl NativeHost {
@@ -36,8 +94,18 @@ impl NativeHost {
             .get("campaigns")
             .and_then(|campaigns| campaigns.get(campaign_id))
             .is_some();
+        let seed = campaign_carries_session(&campaign).then(|| campaign.clone());
         if !already {
-            let campaign = lift_campaign(saved_campaign(path, campaign_id).unwrap_or(campaign));
+            // A Studio seed carries the authored campaign, including secrets the
+            // catalog snapshot does not store. An empty host stub still loads
+            // the saved snapshot when one exists.
+            let stored = saved_campaign(path, campaign_id);
+            let campaign = if campaign_carries_session(&campaign) {
+                campaign
+            } else {
+                stored.unwrap_or(campaign)
+            };
+            let campaign = lift_campaign(campaign);
             let saved = call(json!({
                 "op": "save",
                 "state": state,
@@ -66,7 +134,422 @@ impl NativeHost {
             path: path.to_string(),
             campaign_id: campaign_id.to_string(),
             state: Mutex::new(state),
+            catalog: Mutex::new(None),
+            catalog_views: Mutex::new(BTreeMap::new()),
+            ai: None,
+            public_url: String::new(),
+            lan: false,
+            turn: AtomicBool::new(false),
+            asked: Mutex::new(None),
+            running: Mutex::new(Running {
+                seed,
+                ..Running::default()
+            }),
         })
+    }
+
+    /// Let a model run this table. Without one, a person does.
+    pub fn with_ai(mut self, ai: Option<TableAi>) -> Self {
+        self.ai = ai;
+        self
+    }
+
+    /// The scenario file this table plays. Its sounds and portraits are beside it.
+    /// `seeded` says the campaign came from Studio and not from the file.
+    pub fn with_scenario(self, scenario: &str, seeded: bool) -> Self {
+        if !scenario.is_empty() {
+            if let Ok(mut running) = self.running.lock() {
+                running.scenario = Some(PathBuf::from(scenario));
+                if !seeded {
+                    running.seed = None;
+                }
+            }
+        }
+        self
+    }
+
+    /// Where a guest can reach this table: a public address, or the local network.
+    pub fn with_invites(mut self, public_url: &str, lan: bool) -> Self {
+        self.public_url = public_url.to_string();
+        self.lan = lan;
+        self
+    }
+
+    /// The link to send a guest. `host_header` is how the host reached the desk.
+    pub fn invite(&self, host_header: &str, port: u16) -> String {
+        let lan = self.lan_ips();
+        crate::table_host::join_url(
+            &self.public_url,
+            host_header,
+            port,
+            "",
+            &self.guest_token(),
+            &lan,
+        )
+    }
+
+    /// Addresses on the local network, when the table is open to it.
+    pub fn lan_ips(&self) -> Vec<String> {
+        if self.lan {
+            crate::table_host::lan_ips()
+        } else {
+            Vec::new()
+        }
+    }
+
+    pub fn public_url(&self) -> &str {
+        &self.public_url
+    }
+
+    pub fn table_ai(&self) -> Option<&TableAi> {
+        self.ai.as_ref()
+    }
+
+    /// Start a turn, unless one is already waiting for the model.
+    pub fn begin_turn(&self) -> Option<PendingTurn<'_>> {
+        self.turn
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+            .then(|| PendingTurn(self))
+    }
+
+    pub fn turn_pending(&self) -> bool {
+        self.turn.load(Ordering::Acquire)
+    }
+
+    /// Wait for `ask`, which `seat` started. `None` when someone stopped it: the
+    /// reply may still come, and nobody reads it.
+    pub fn wait_for_reply(
+        &self,
+        seat: &str,
+        ask: impl FnOnce() -> Value + Send + 'static,
+    ) -> Option<Value> {
+        let (stop, heard) = channel();
+        let answer = stop.clone();
+        *self.asked.lock().unwrap_or_else(|err| err.into_inner()) = Some(Asked {
+            seat: seat.to_string(),
+            stop,
+        });
+        std::thread::spawn(move || {
+            // A fault in the request reads as a model that did not answer.
+            let reply = std::panic::catch_unwind(std::panic::AssertUnwindSafe(ask));
+            let _ = answer.send(Some(reply.unwrap_or(Value::Null)));
+        });
+        let reply = heard.recv().ok().flatten();
+        // From here the reply is being applied, so it is too late to stop it.
+        if self.forget_reply() {
+            reply
+        } else {
+            None
+        }
+    }
+
+    fn forget_reply(&self) -> bool {
+        let mut asked = self.asked.lock().unwrap_or_else(|err| err.into_inner());
+        asked.take().is_some()
+    }
+
+    /// Stop waiting for the model. The seat that spoke may, and so may the GM.
+    /// False when no reply is awaited, or it is not theirs to stop.
+    pub fn stop_reply(&self, seat: &str, gm: bool) -> bool {
+        let mut asked = self.asked.lock().unwrap_or_else(|err| err.into_inner());
+        if !asked.as_ref().is_some_and(|turn| gm || turn.seat == seat) {
+            return false;
+        }
+        asked
+            .take()
+            .is_some_and(|turn| turn.stop.send(None).is_ok())
+    }
+
+    /// Whether this seat may stop the reply the table waits for, or could stop
+    /// one to its own line.
+    pub fn may_stop_reply(&self, seat: &str, gm: bool) -> bool {
+        let asked = self.asked.lock().unwrap_or_else(|err| err.into_inner());
+        match asked.as_ref() {
+            Some(turn) => gm || turn.seat == seat,
+            None => self.ai.is_some() && !gm && !self.turn_pending(),
+        }
+    }
+
+    pub fn remember_catalog_view(&self, key: String, view: &Value) {
+        if let Ok(mut views) = self.catalog_views.lock() {
+            views.insert(key, view.clone());
+        }
+    }
+
+    pub fn catalog_view(&self, key: &str) -> Option<Value> {
+        self.catalog_views.lock().ok()?.get(key).cloned()
+    }
+
+    pub fn start_catalog(
+        &self,
+        scenario: &str,
+        reset: bool,
+        seed: Option<&str>,
+        extra: &[String],
+    ) -> Result<(), String> {
+        let worker = CatalogWorker::start(
+            std::path::Path::new(scenario),
+            &self.path,
+            &self.campaign_id,
+            reset,
+            seed,
+            self.ai.is_none(),
+            extra,
+        )?;
+        *self.catalog.lock().map_err(|err| err.to_string())? = Some(worker);
+        if let Ok(mut running) = self.running.lock() {
+            running.dice = seed.map(str::to_string);
+            running.worker = extra.to_vec();
+        }
+        Ok(())
+    }
+
+    /// The scenario file on the table, when the table has one.
+    pub fn scenario(&self) -> Option<PathBuf> {
+        self.running.lock().ok()?.scenario.clone()
+    }
+
+    /// Where this table's session log goes: beside its save file.
+    pub fn session_log_path(&self) -> PathBuf {
+        let scope = format!("{:x}", Sha256::digest(self.campaign_id.as_bytes()));
+        PathBuf::from(format!("{}.campaigns", self.path))
+            .join(scope)
+            .join("session-log.md")
+    }
+
+    /// A table started with another scenario than the one it saved goes to the
+    /// new one. The saved campaign waits for its own scenario to come back.
+    pub fn follow_scenario(&self) -> Result<(), String> {
+        let Some(path) = self.scenario() else {
+            return Ok(());
+        };
+        let wanted = self
+            .running_seed()
+            .map_or_else(|| campaign_from_scenario(&path, &self.campaign_id), Ok)?;
+        let mut state = self.state.lock().map_err(|err| err.to_string())?;
+        let current = state["campaigns"][&self.campaign_id].clone();
+        match (scenario_id(&current), scenario_id(&wanted)) {
+            (Some(saved), Some(wanted_id)) if saved != wanted_id => {
+                let next = self.next_state(&state, wanted, Launch::Resume)?;
+                persist(&self.path, &self.campaign_id, &next)?;
+                *state = next;
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn running_seed(&self) -> Option<Value> {
+        self.running.lock().ok()?.seed.clone()
+    }
+
+    /// Put a scenario on the table, or start its game again. The campaign that
+    /// leaves stays saved, and the players keep their connections. Refused
+    /// launches leave the table as it was.
+    pub fn launch(&self, scenario: Option<&Path>, launch: Launch) -> Result<(), String> {
+        let running = self.running.lock().map_err(|err| err.to_string())?.clone();
+        let path = scenario.map(Path::to_path_buf).or(running.scenario.clone());
+        let campaign = match (&path, &running.seed) {
+            (_, Some(seed)) if launch == Launch::NewGame => seed.clone(),
+            (Some(path), _) => campaign_from_scenario(path, &self.campaign_id)?,
+            _ => return Err("This table has no scenario to start again.".into()),
+        };
+        let campaign = lift_campaign(campaign);
+        let mut state = self.state.lock().map_err(|err| err.to_string())?;
+        let next = self.next_state(&state, campaign, launch)?;
+        persist(&self.path, &self.campaign_id, &next)?;
+        if let Err(err) = self.launch_catalog(path.as_deref(), launch, &running) {
+            persist(&self.path, &self.campaign_id, &state)?;
+            return Err(err);
+        }
+        *state = next;
+        if let Ok(mut views) = self.catalog_views.lock() {
+            views.clear();
+        }
+        if let Ok(mut running) = self.running.lock() {
+            if launch != Launch::NewGame {
+                running.seed = None;
+            }
+            running.scenario = path;
+        }
+        Ok(())
+    }
+
+    /// The scenario file on the table, for the GM's design sheet.
+    pub fn read_scenario(&self) -> Result<Value, String> {
+        let path = self.scenario().ok_or(NO_SCENARIO)?;
+        let held = running_source(&path)?;
+        let (document, _) = scenario_parts(&held)?;
+        let mut reply = scenario_edit::check(&document);
+        reply["revision"] = json!(held.revision());
+        Ok(reply)
+    }
+
+    /// Save a GM's edit to the scenario file and go on playing with it. The
+    /// reply says what must be repaired when the edit is not a scenario. Any
+    /// refusal leaves the file and the game as they were.
+    pub fn save_scenario(&self, body: &Value) -> Result<Value, String> {
+        let path = self.scenario().ok_or(NO_SCENARIO)?;
+        let held = running_source(&path)?;
+        let revision = held.revision();
+        if body["revision"].as_str() != Some(revision.as_str()) {
+            return Err(scenario_file::CHANGED.into());
+        }
+        let posted = &body["document"];
+        if !posted.is_object() {
+            return Err("The editor sent no scenario.".into());
+        }
+        let (current, beside) = scenario_parts(&held)?;
+        let merged = scenario_edit::merge(&current, posted);
+        let mut reply = scenario_edit::check(&merged);
+        if body["dry"] == json!(true) || reply["ok"] != json!(true) {
+            return Ok(reply);
+        }
+        if current["built_in"] == json!(true) {
+            return Err(scenario_edit::READ_ONLY.into());
+        }
+        let source = scenario_edit::written(&held, &current, &merged, &beside)?;
+
+        let mut state = self.state.lock().map_err(|err| err.to_string())?;
+        let live = &state["campaigns"][&self.campaign_id];
+        if crate::packages::campaign_pin(live).is_some() {
+            return Err("This scenario came from the Shop. Make a copy to edit it.".into());
+        }
+        let started = Some(&live["scenario"])
+            .filter(|scenario| scenario.is_object())
+            .unwrap_or(&current);
+        let seed = |scenario: &Value| {
+            campaign_from_parts(&path, Some(scenario.clone()), &beside, &self.campaign_id)
+        };
+        let next = scenario_edit::follow(live, &seed(started)?, &seed(&merged)?)?;
+        let saved = call(json!({
+            "op": "save",
+            "state": *state,
+            "campaign_id": self.campaign_id,
+            "campaign": next,
+        }))?;
+        if saved["ok"] != json!(true) {
+            return Err(saved["message"]
+                .as_str()
+                .unwrap_or("The scenario was not saved.")
+                .to_string());
+        }
+        let mut next = saved["state"].clone();
+        // An undo must not bring back the scenario from before the edit.
+        next["previous"] = Value::Null;
+
+        let revision = scenario_file::write(&path, &source, Expect::Revision(&revision))?;
+        if let Err(err) = persist(&self.path, &self.campaign_id, &next) {
+            scenario_file::write(&path, &held, Expect::Revision(&revision))?;
+            return Err(err);
+        }
+        *state = next;
+        if let Ok(mut running) = self.running.lock() {
+            // A new game starts from the edited file.
+            running.seed = None;
+        }
+        reply["revision"] = json!(revision);
+        Ok(reply)
+    }
+
+    fn next_state(&self, state: &Value, campaign: Value, launch: Launch) -> Result<Value, String> {
+        let current = &state["campaigns"][&self.campaign_id];
+        let shelf = |id: &str| format!("{}--{id}", self.campaign_id);
+        if let Some(leaving) = scenario_id(current) {
+            persist(&self.path, &shelf(leaving), state)?;
+        }
+        if launch != Launch::Resume {
+            // The game that ends keeps a name of its own.
+            let ended = crate::native_desk::fresh_id("ended");
+            persist(&self.path, &shelf(&ended), state)?;
+        }
+        let saved = match scenario_id(&campaign) {
+            Some(id) if launch == Launch::Resume => call(json!({
+                "op": "restore", "path": self.path, "campaign_id": shelf(id),
+            }))?["state"]
+                .clone(),
+            _ => Value::Null,
+        };
+        let reply = call(json!({
+            "op": "launch",
+            "state": state,
+            "campaign_id": self.campaign_id,
+            "campaign": campaign,
+            "saved": saved,
+        }))?;
+        if reply.get("ok") == Some(&json!(true)) {
+            Ok(reply["state"].clone())
+        } else {
+            Err(reply["message"]
+                .as_str()
+                .unwrap_or("that scenario did not start")
+                .to_string())
+        }
+    }
+
+    /// The worker keeps catalogue play, so it changes table too.
+    fn launch_catalog(
+        &self,
+        path: Option<&Path>,
+        launch: Launch,
+        running: &Running,
+    ) -> Result<(), String> {
+        let mut slot = self.catalog.lock().map_err(|err| err.to_string())?;
+        let catalog = match path {
+            Some(path) => scenario_is_catalog(path)?,
+            None => slot.is_some(),
+        };
+        if !catalog {
+            *slot = None;
+            return Ok(());
+        }
+        if let Some(worker) = slot.as_ref() {
+            let request = if launch == Launch::NewGame {
+                json!({"method": "POST", "path": "/api/reset", "gm": true, "body": {}})
+            } else {
+                let file = path
+                    .and_then(Path::file_name)
+                    .and_then(|name| name.to_str());
+                json!({"method": "POST", "path": "/api/launch", "gm": true, "body": {
+                    "file": file, "fresh": launch == Launch::Fresh,
+                }})
+            };
+            let (status, body) = worker.request(request)?;
+            return if status == 200 {
+                Ok(())
+            } else {
+                Err(body["error"]
+                    .as_str()
+                    .unwrap_or("that scenario did not start")
+                    .to_string())
+            };
+        }
+        let Some(path) = path else {
+            return Ok(());
+        };
+        *slot = Some(CatalogWorker::start(
+            path,
+            &self.path,
+            &self.campaign_id,
+            launch != Launch::Resume,
+            running.dice.as_deref(),
+            self.ai.is_none(),
+            &running.worker,
+        )?);
+        Ok(())
+    }
+
+    pub fn has_catalog(&self) -> bool {
+        self.catalog.lock().ok().is_some_and(|slot| slot.is_some())
+    }
+
+    pub fn catalog_request(&self, body: Value) -> Result<(u16, Value), String> {
+        let slot = self.catalog.lock().map_err(|err| err.to_string())?;
+        let Some(worker) = slot.as_ref() else {
+            return Err("this table is not a catalogue campaign".into());
+        };
+        worker.request(body)
     }
 
     pub fn has_table_tokens(&self) -> bool {
@@ -78,6 +561,56 @@ impl NativeHost {
             .and_then(|tokens| tokens.get("host"))
             .and_then(Value::as_str)
             .is_some_and(|token| !token.is_empty())
+    }
+
+    pub fn guest_token_matches(&self, token: &str) -> bool {
+        if token.is_empty() {
+            return false;
+        }
+        self.guest_token() == token
+    }
+
+    pub fn host_token_matches(&self, token: &str) -> bool {
+        if token.is_empty() {
+            return false;
+        }
+        self.host_token() == token
+    }
+
+    pub fn guest_token(&self) -> String {
+        self.token_named("guest")
+    }
+
+    pub fn host_token(&self) -> String {
+        self.token_named("host")
+    }
+
+    fn token_named(&self, name: &str) -> String {
+        let Ok(state) = self.state.lock() else {
+            return String::new();
+        };
+        state
+            .get("tokens")
+            .and_then(|tokens| tokens.get(name))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    }
+
+    pub fn snapshot(&self) -> Value {
+        self.state
+            .lock()
+            .map(|state| state.clone())
+            .unwrap_or(Value::Null)
+    }
+
+    /// The table as a desk shows it: the snapshot without its receipts, which
+    /// only answer a repeated command.
+    pub fn table(&self) -> Value {
+        self.state
+            .lock()
+            .map(|state| for_one_request(&state, &Value::Null))
+            .unwrap_or(Value::Null)
     }
 
     pub fn request(&self, body: Value) -> Result<Value, String> {
@@ -97,17 +630,38 @@ impl NativeHost {
             }
             strip_client_fields(&mut request);
         }
-        request["state"] = state.clone();
         if request.get("campaign_id").is_none() {
             request["campaign_id"] = json!(self.campaign_id);
         }
         if request.get("path").is_none() {
             request["path"] = json!(self.path);
         }
-        let response = call(request.clone())?;
-        if let Some(next) = response.get("state") {
-            persist(&self.path, &self.campaign_id, next)?;
-            *state = next.clone();
+        // These replace the receipts or show them, so they need them all.
+        let whole = matches!(
+            request["op"].as_str(),
+            Some("save" | "launch" | "persist" | "restore" | "reconnect")
+        );
+        let held = if whole {
+            state.clone()
+        } else {
+            for_one_request(&state, &request)
+        };
+        let mut asked = request.clone();
+        asked["state"] = held.clone();
+        let mut response = call(asked)?;
+        if let Some(mut next) = response.get_mut("state").map(Value::take) {
+            // A request that changed nothing writes nothing.
+            if next != held {
+                if !whole {
+                    keep_receipts(&mut next, &state);
+                }
+                next["previous"] = Value::Null;
+                persist(&self.path, &self.campaign_id, &next)?;
+                *state = next;
+            }
+            if !client {
+                response["state"] = state.clone();
+            }
         }
         if client {
             Ok(client_payload(response, &state, &request))
@@ -117,9 +671,85 @@ impl NativeHost {
     }
 }
 
+/// Whether this file holds a table under this name.
+pub fn is_saved(path: &str, campaign_id: &str) -> bool {
+    if !std::path::Path::new(path).is_file() {
+        return false;
+    }
+    let hosted = call(json!({"op": "restore", "path": path, "campaign_id": campaign_id}))
+        .is_ok_and(|reply| {
+            reply
+                .pointer("/state/campaigns")
+                .and_then(|campaigns| campaigns.get(campaign_id))
+                .is_some()
+        });
+    hosted || saved_campaign(path, campaign_id).is_some() || has_head(path, campaign_id)
+}
+
+/// The Python server saved each fresh start under its own name and kept the
+/// table's name as a pointer to the latest.
+fn has_head(path: &str, slot: &str) -> bool {
+    Store::open(path).is_ok_and(|store| {
+        store
+            .connection()
+            .query_row(
+                "SELECT 1 FROM campaign_heads WHERE slot = ?1",
+                [slot],
+                |_| Ok(()),
+            )
+            .is_ok()
+    })
+}
+
+/// Which scenario a campaign plays. A campaign without one is never put aside
+/// for another.
+fn scenario_id(campaign: &Value) -> Option<&str> {
+    campaign
+        .pointer("/scenario/id")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty() && !id.contains(char::is_whitespace))
+}
+
+const NO_SCENARIO: &str = "This table was not started from a scenario file.";
+
+/// A table file's scenario, and what it carries beside it.
+/// The running scenario's file. The game goes on from its save without it.
+fn running_source(path: &Path) -> Result<scenario_file::Source, String> {
+    if !path.is_file() {
+        return Err(
+            "This table's scenario file is no longer in the library, so it cannot be edited. The game goes on from its save."
+                .into(),
+        );
+    }
+    scenario_file::read(path)
+}
+
+fn scenario_parts(held: &scenario_file::Source) -> Result<(Value, Map<String, Value>), String> {
+    let journal = held.journal.as_ref().map(|(_, text)| text.as_str());
+    let (scenario, beside) = content::table_text(&held.text, journal)?;
+    Ok((scenario.ok_or(NO_SCENARIO)?, beside))
+}
+
 fn saved_campaign(path: &str, campaign_id: &str) -> Option<Value> {
     let store = Store::open(path).ok()?;
     store.load_snapshot(campaign_id).ok()
+}
+
+fn campaign_carries_session(campaign: &Value) -> bool {
+    campaign.get("title").is_some()
+        || campaign.get("secret").is_some()
+        || campaign
+            .get("seats")
+            .and_then(Value::as_array)
+            .is_some_and(|rows| !rows.is_empty())
+        || campaign
+            .get("facts")
+            .and_then(Value::as_array)
+            .is_some_and(|rows| !rows.is_empty())
+        || campaign
+            .pointer("/document/procedures")
+            .and_then(Value::as_array)
+            .is_some_and(|rows| !rows.is_empty())
 }
 
 fn lift_campaign(mut campaign: Value) -> Value {
@@ -138,26 +768,39 @@ fn lift_campaign(mut campaign: Value) -> Value {
 }
 
 fn persist(path: &str, campaign_id: &str, state: &Value) -> Result<(), String> {
-    let saved = call(json!({
-        "op": "persist",
-        "state": state,
-        "path": path,
-        "campaign_id": campaign_id,
-    }))?;
-    if saved.get("ok") == Some(&json!(true)) {
-        Ok(())
-    } else {
-        Err(saved
-            .get("message")
-            .and_then(Value::as_str)
-            .unwrap_or("could not persist session presence")
-            .to_string())
-    }
+    Store::open(path)?.save_session_host(campaign_id, &state.to_string())
 }
 
 fn call(request: Value) -> Result<Value, String> {
-    let body = session_host(&request.to_string())?;
-    serde_json::from_str(&body).map_err(|err| err.to_string())
+    session_host_value(request)
+}
+
+/// The table as one request needs it: everything but the campaign as it was
+/// before the last change, and the receipts of other commands.
+fn for_one_request(state: &Value, request: &Value) -> Value {
+    let mut out = Map::new();
+    for (key, value) in state.as_object().into_iter().flatten() {
+        let kept = match key.as_str() {
+            "previous" => Value::Null,
+            "receipts" => {
+                let id = request.pointer("/command/id").and_then(Value::as_str);
+                let receipt = id.and_then(|id| Some((id.to_string(), value.get(id)?.clone())));
+                Value::Object(receipt.into_iter().collect())
+            }
+            _ => value.clone(),
+        };
+        out.insert(key.clone(), kept);
+    }
+    Value::Object(out)
+}
+
+/// Put the receipts a request did not see back in front of the ones it made.
+fn keep_receipts(next: &mut Value, state: &Value) {
+    let mut all = state["receipts"].as_object().cloned().unwrap_or_default();
+    if let Some(Value::Object(made)) = next.get_mut("receipts").map(Value::take) {
+        all.extend(made);
+    }
+    next["receipts"] = Value::Object(all);
 }
 
 fn strip_client_fields(request: &mut Value) {
@@ -174,15 +817,23 @@ fn authorize(state: &Value, request: &Value) -> Option<Value> {
     match op {
         "authenticate" | "join" => None,
         "reconnect" => authorize_reconnect(state, request),
-        "tokens" | "save" | "fail_save" | "shutdown" | "persist" | "restore" => {
-            require_role(state, request, "gm")
-        }
+        "tokens" | "rotate" | "launch" | "save" | "fail_save" | "shutdown" | "persist"
+        | "restore" => require_role(state, request, "gm"),
         _ => require_any_role(state, request),
     }
 }
 
 fn authorize_reconnect(state: &Value, request: &Value) -> Option<Value> {
-    require_any_role(state, request)?;
+    // A seat claim outlives the invite it came with, so once the invite was
+    // replaced the player must show the new one.
+    if state.pointer("/tokens/rotated") == Some(&json!(true))
+        && state.pointer("/tokens/guest") != request.get("token")
+        && !gm_host_reconnect(state, request)
+    {
+        if let Some(denied) = require_role(state, request, "gm") {
+            return Some(denied);
+        }
+    }
     let seat = request.get("seat").and_then(Value::as_str).unwrap_or("");
     let claim_id = request
         .get("claim_id")
@@ -231,6 +882,18 @@ fn authorize_reconnect(state: &Value, request: &Value) -> Option<Value> {
     if holds_private_seat_claim {
         return None;
     }
+    if require_any_role(state, request).is_none() || gm_host_reconnect(state, request) {
+        None
+    } else {
+        require_any_role(state, request)
+    }
+}
+
+fn gm_host_reconnect(state: &Value, request: &Value) -> bool {
+    let connection_id = request
+        .get("connection_id")
+        .and_then(Value::as_str)
+        .unwrap_or("");
     let role = state
         .get("roles")
         .and_then(|roles| roles.get(connection_id))
@@ -241,11 +904,7 @@ fn authorize_reconnect(state: &Value, request: &Value) -> Option<Value> {
         .and_then(Value::as_str)
         .unwrap_or("");
     let given = request.get("token").and_then(Value::as_str).unwrap_or("");
-    if role == Some("gm") && !host.is_empty() && given == host {
-        None
-    } else {
-        Some(denied(state, "this connection is not authenticated"))
-    }
+    role == Some("gm") && !host.is_empty() && given == host
 }
 
 fn require_any_role(state: &Value, request: &Value) -> Option<Value> {
@@ -258,7 +917,7 @@ fn require_any_role(state: &Value, request: &Value) -> Option<Value> {
         .and_then(|roles| roles.get(connection_id))
         .and_then(Value::as_str);
     if role != Some("gm") && role != Some("player") {
-        return Some(denied(state, "this connection is not authenticated"));
+        return Some(denied("this connection is not authenticated"));
     }
     require_connection_token(state, request, connection_id)
 }
@@ -273,10 +932,7 @@ fn require_role(state: &Value, request: &Value, needed: &str) -> Option<Value> {
         .and_then(|roles| roles.get(connection_id))
         .and_then(Value::as_str);
     if role != Some(needed) {
-        return Some(denied(
-            state,
-            "this connection cannot run that host operation",
-        ));
+        return Some(denied("this connection cannot run that host operation"));
     }
     require_connection_token(state, request, connection_id)
 }
@@ -295,19 +951,17 @@ fn require_connection_token(state: &Value, request: &Value, connection_id: &str)
         None
     } else {
         Some(denied(
-            state,
             "this request is not bound to the authenticated connection",
         ))
     }
 }
 
-fn denied(state: &Value, message: &str) -> Value {
+fn denied(message: &str) -> Value {
     json!({
         "ok": false,
         "applied": false,
         "code": "DENIED",
         "message": message,
-        "state": state,
     })
 }
 
@@ -326,7 +980,7 @@ fn client_payload(mut response: Value, state: &Value, request: &Value) -> Value 
         if response.get("view").is_some() && !connection_id.is_empty() {
             let projected = call(json!({
                 "op": "project",
-                "state": state,
+                "state": for_one_request(state, request),
                 "connection_id": connection_id,
             }))
             .ok();
@@ -425,23 +1079,306 @@ pub fn serve_forever(host: Arc<NativeHost>, listener: TcpListener) {
 }
 
 fn handle(host: Arc<NativeHost>, mut stream: TcpStream) -> Result<(), String> {
-    let request = read_http_request(&mut stream)?;
+    let http = read_http(&mut stream, |head| {
+        crate::native_desk::upload_limit(&host, head)
+    })?;
+    if let Some(reply) = crate::native_desk::handle(&host, &http) {
+        return write_desk(&mut stream, reply);
+    }
+    if let Some(page) = join_page(&host, &http) {
+        return write_http(&mut stream, page.status, page.content_type, &page.body);
+    }
+    let request = json_request(&http)?;
     let response = host.client_request(request)?;
     let payload = response.to_string();
-    let reply = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-        payload.len(),
-        payload
+    write_http(&mut stream, 200, "application/json", payload.as_bytes())
+}
+
+pub struct HttpMessage {
+    pub method: String,
+    pub path: String,
+    pub query: String,
+    pub headers: String,
+    /// The body as text. A recording is only whole in `raw`.
+    pub body: String,
+    pub raw: Vec<u8>,
+}
+
+struct HttpPage {
+    status: u16,
+    content_type: &'static str,
+    body: Vec<u8>,
+}
+
+fn write_http(
+    stream: &mut TcpStream,
+    status: u16,
+    content_type: &str,
+    body: &[u8],
+) -> Result<(), String> {
+    write_desk(
+        stream,
+        crate::native_desk::DeskReply {
+            status,
+            content_type: content_type.to_string(),
+            body: body.to_vec(),
+            cookies: Vec::new(),
+            extra: Vec::new(),
+        },
+    )
+}
+
+fn write_desk(stream: &mut TcpStream, reply: crate::native_desk::DeskReply) -> Result<(), String> {
+    let reason = match reply.status {
+        200 => "OK",
+        206 => "Partial Content",
+        400 => "Bad Request",
+        403 => "Forbidden",
+        404 => "Not Found",
+        409 => "Conflict",
+        413 => "Content Too Large",
+        416 => "Range Not Satisfiable",
+        502 => "Bad Gateway",
+        _ => "Error",
+    };
+    let mut headers = format!(
+        "HTTP/1.1 {} {reason}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n",
+        reply.status,
+        reply.content_type,
+        reply.body.len()
     );
+    for cookie in &reply.cookies {
+        headers.push_str("Set-Cookie: ");
+        headers.push_str(cookie);
+        headers.push_str("\r\n");
+    }
+    for (name, value) in &reply.extra {
+        headers.push_str(name);
+        headers.push_str(": ");
+        headers.push_str(value);
+        headers.push_str("\r\n");
+    }
+    headers.push_str("\r\n");
     stream
-        .write_all(reply.as_bytes())
+        .write_all(headers.as_bytes())
+        .map_err(|err| err.to_string())?;
+    stream
+        .write_all(&reply.body)
         .map_err(|err| err.to_string())?;
     Ok(())
 }
 
-fn read_http_request(stream: &mut TcpStream) -> Result<Value, String> {
+fn join_page(host: &NativeHost, http: &HttpMessage) -> Option<HttpPage> {
+    if !http.method.eq_ignore_ascii_case("GET") {
+        return None;
+    }
+    if http.path != "/join" && http.path != "/" && http.path != "/play" {
+        return None;
+    }
+    if http.path != "/join" && query_value(&http.query, "k").is_none() {
+        return None;
+    }
+    let token = query_value(&http.query, "k").unwrap_or("");
+    if !host.guest_token_matches(token) {
+        return Some(HttpPage {
+            status: 403,
+            content_type: "text/html; charset=utf-8",
+            body: DENIED_PAGE.as_bytes().to_vec(),
+        });
+    }
+    Some(HttpPage {
+        status: 200,
+        content_type: "text/html; charset=utf-8",
+        body: PLAYER_PAGE.as_bytes().to_vec(),
+    })
+}
+
+fn query_value<'a>(query: &'a str, name: &str) -> Option<&'a str> {
+    query.split('&').find_map(|pair| {
+        let (key, value) = pair.split_once('=')?;
+        (key == name && !value.is_empty()).then_some(value)
+    })
+}
+
+const PLAYER_PAGE: &str = r##"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Join table</title>
+<style>
+  html, body { margin: 0; min-height: 100%; background: #F5E8D0; color: #181511; }
+  body { font: 17px/1.45 Alegreya, Georgia, serif; max-width: 28rem; margin: 0 auto; padding: 2rem 1.25rem 3rem; }
+  h1, h2 { font-family: "IM Fell English", Georgia, serif; font-weight: 400; }
+  h1 { font-size: 2rem; margin: 0 0 0.4rem; }
+  p.sub { color: #5C5348; margin: 0 0 1.25rem; }
+  .err { color: #851F1B; margin: 0 0 1rem; }
+  .seats { display: flex; flex-direction: column; gap: 0.6rem; }
+  button.seat { text-align: left; width: 100%; min-height: 44px; border: 1px solid #181511; background: #FBF3E4; color: #181511; padding: 0.75rem 1rem; cursor: pointer; }
+  button.seat:disabled { color: #5C5348; border-color: #5C5348; cursor: default; }
+  button.seat.yours, button.seat.yours:disabled { color: #181511; border-color: #851F1B; }
+  button.seat:focus { outline: 2px solid #851F1B; outline-offset: 2px; }
+  #view { margin-top: 1.5rem; }
+  #view li { margin: 0.35rem 0; }
+</style>
+</head>
+<body>
+  <h1>Join the table</h1>
+  <p class="sub">Pick an open seat. You see only what that seat may know.</p>
+  <p class="err" id="err" hidden></p>
+  <div class="seats" id="seats"></div>
+  <div id="view" hidden>
+    <h2 id="seat-name"></h2>
+    <ul id="facts"></ul>
+  </div>
+<script>
+const token = new URLSearchParams(location.search).get("k") || "";
+const storeKey = "enedi-guest";
+const saved = (() => { try { return JSON.parse(sessionStorage.getItem(storeKey) || "null"); } catch (err) { return null; } })();
+const connectionId = (saved && saved.connectionId) || ("guest-" + (crypto.randomUUID ? crypto.randomUUID() : String(Date.now())));
+let connectionToken = (saved && saved.connectionToken) || "";
+let claimed = (saved && saved.claimed) || "";
+let claimId = (saved && saved.claimId) || ("claim-" + connectionId);
+function remember() {
+  sessionStorage.setItem(storeKey, JSON.stringify({connectionId, connectionToken, claimed, claimId}));
+}
+function showError(message) {
+  const err = document.getElementById("err");
+  err.hidden = !message;
+  err.textContent = message || "";
+}
+async function post(body) {
+  const response = await fetch("/", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(body)
+  });
+  return response.json();
+}
+function visibleFacts(view) {
+  const facts = Array.isArray(view && view.facts) ? view.facts : [];
+  return facts.filter(fact => fact && fact.kind !== "gm_secret" && fact.text);
+}
+async function refresh() {
+  const lobby = await post({op: "lobby", connection_id: connectionId, connection_token: connectionToken});
+  if (!lobby.ok) { showError(lobby.message || "The lobby is closed."); return; }
+  const seats = lobby.seats || {};
+  const order = Array.isArray(lobby.turn_order) ? lobby.turn_order : Object.keys(seats);
+  const root = document.getElementById("seats");
+  root.replaceChildren();
+  order.forEach(id => {
+    const held = seats[id] && seats[id].claimed;
+    const button = document.createElement("button");
+    button.className = "seat";
+    button.type = "button";
+    button.textContent = claimed === id ? id + " — yours" : (held ? id + " — taken" : id);
+    button.disabled = Boolean(held);
+    if (claimed === id) button.classList.add("yours");
+    button.addEventListener("click", () => claim(id));
+    root.appendChild(button);
+  });
+  if (claimed) {
+    const projected = await post({op: "project", connection_id: connectionId, connection_token: connectionToken});
+    if (!projected.ok) { showError(projected.message || "This seat cannot see the table."); return; }
+    const view = projected.view || {};
+    document.getElementById("view").hidden = false;
+    document.getElementById("seat-name").textContent = claimed;
+    const facts = document.getElementById("facts");
+    facts.replaceChildren();
+    visibleFacts(view).forEach(fact => {
+      const item = document.createElement("li");
+      item.textContent = fact.text;
+      facts.appendChild(item);
+    });
+  }
+}
+async function claim(seat) {
+  const reply = await post({
+    op: "claim",
+    connection_id: connectionId,
+    connection_token: connectionToken,
+    seat,
+    claim_id: claimId
+  });
+  if (!reply.ok) { showError(reply.message || "That seat is not open."); return; }
+  claimed = seat;
+  remember();
+  showError("");
+  await refresh();
+}
+async function start() {
+  if (!token) { showError("Open the tokenised URL printed by the server."); return; }
+  const joined = await post({
+    op: "join",
+    connection_id: connectionId,
+    token,
+    connection_token: connectionToken || undefined,
+    seat: claimed || undefined,
+    claim_id: claimed ? claimId : undefined
+  });
+  if (!joined.ok) {
+    const recovered = claimed ? await post({
+      op: "reconnect",
+      connection_id: connectionId,
+      connection_token: connectionToken,
+      seat: claimed,
+      claim_id: claimId,
+      token
+    }) : joined;
+    if (!recovered.ok) { showError(joined.message || recovered.message || "That invite does not open this table."); return; }
+    connectionToken = recovered.connection_token || connectionToken;
+    remember();
+    await refresh();
+    return;
+  }
+  connectionToken = joined.connection_token || connectionToken;
+  remember();
+  await refresh();
+}
+start();
+</script>
+</body>
+</html>
+"##;
+
+const DENIED_PAGE: &str = r##"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Join table</title>
+<style>
+  html, body { margin: 0; min-height: 100%; background: #F5E8D0; color: #181511; }
+  body { font: 17px/1.45 Alegreya, Georgia, serif; max-width: 28rem; margin: 0 auto; padding: 2rem 1.25rem 3rem; }
+  h1 { font-family: "IM Fell English", Georgia, serif; font-weight: 400; font-size: 2rem; margin: 0 0 0.4rem; }
+  p { color: #851F1B; }
+</style>
+</head>
+<body>
+  <h1>Join the table</h1>
+  <p>That invite does not open this table. Open the tokenised URL printed by the server.</p>
+</body>
+</html>
+"##;
+
+fn json_request(http: &HttpMessage) -> Result<Value, String> {
+    if http.body.trim().is_empty() {
+        Ok(json!({"op": "lobby", "connection_id": "table"}))
+    } else {
+        serde_json::from_str(http.body.trim()).map_err(|err| err.to_string())
+    }
+}
+
+const MAX_BODY: usize = 1_000_000;
+
+/// Read one request. `limit` sees the request before its body is read, so a
+/// large body is taken only from someone the table knows.
+fn read_http(
+    stream: &mut TcpStream,
+    limit: impl FnOnce(&HttpMessage) -> usize,
+) -> Result<HttpMessage, String> {
     let mut buf = Vec::new();
-    let mut chunk = [0u8; 1024];
+    let mut chunk = [0u8; 16 * 1024];
     let header_end = loop {
         let n = stream.read(&mut chunk).map_err(|err| err.to_string())?;
         if n == 0 {
@@ -454,16 +1391,39 @@ fn read_http_request(stream: &mut TcpStream) -> Result<Value, String> {
         if let Some(index) = buf.windows(4).position(|window| window == b"\r\n\r\n") {
             break Some(index + 4);
         }
-        if buf.len() > 1_000_000 {
+        if buf.len() > MAX_BODY {
             return Err("the request is too large".into());
         }
     };
     let Some(header_end) = header_end else {
-        return Ok(json!({"op": "lobby", "connection_id": "table"}));
+        return Ok(HttpMessage {
+            method: "GET".into(),
+            path: "/".into(),
+            query: String::new(),
+            headers: String::new(),
+            body: String::new(),
+            raw: Vec::new(),
+        });
     };
-    let headers = String::from_utf8_lossy(&buf[..header_end]);
+    let headers = String::from_utf8_lossy(&buf[..header_end]).into_owned();
+    let line = headers.lines().next().unwrap_or("");
+    let mut parts = line.split_whitespace();
+    let method = parts.next().unwrap_or("GET").to_string();
+    let target = parts.next().unwrap_or("/");
+    let (path, query) = target
+        .split_once('?')
+        .map(|(path, query)| (path.to_string(), query.to_string()))
+        .unwrap_or_else(|| (target.to_string(), String::new()));
     let length = content_length(&headers).unwrap_or(0);
-    if length > 1_000_000 {
+    let mut http = HttpMessage {
+        method,
+        path,
+        query,
+        headers,
+        body: String::new(),
+        raw: Vec::new(),
+    };
+    if length > MAX_BODY && length > limit(&http) {
         return Err("the request is too large".into());
     }
     while buf.len() < header_end + length {
@@ -472,23 +1432,18 @@ fn read_http_request(stream: &mut TcpStream) -> Result<Value, String> {
             break;
         }
         buf.extend_from_slice(&chunk[..n]);
-        if buf.len() > 1_000_000 {
-            return Err("the request is too large".into());
-        }
     }
-    let body = if length == 0 {
-        String::from_utf8_lossy(&buf[header_end..])
-            .trim()
-            .to_string()
+    let end = if length == 0 {
+        buf.len()
     } else {
-        let end = (header_end + length).min(buf.len());
-        String::from_utf8_lossy(&buf[header_end..end]).to_string()
+        (header_end + length).min(buf.len())
     };
-    if body.trim().is_empty() {
-        Ok(json!({"op": "lobby", "connection_id": "table"}))
-    } else {
-        serde_json::from_str(body.trim()).map_err(|err| err.to_string())
+    http.raw = buf[header_end..end].to_vec();
+    if length <= MAX_BODY {
+        let text = String::from_utf8_lossy(&http.raw);
+        http.body = if length == 0 { text.trim() } else { &text }.to_string();
     }
+    Ok(http)
 }
 
 fn content_length(headers: &str) -> Option<usize> {

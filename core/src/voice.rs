@@ -17,6 +17,10 @@ pub const MODEL_FILES: &[&str] = &[
     "joiner.int8.onnx",
     "tokens.txt",
 ];
+/// Some releases of the model keep the encoder's numbers in a file beside it.
+/// The encoder cannot load without that file, so it is installed when present.
+pub const MODEL_COMPANIONS: &[&str] = &["encoder.int8.weights"];
+pub const MODEL_URL: &str = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-unified-en-0.6b-int8-non-streaming.tar.bz2";
 pub const MAX_AUDIO_BYTES: usize = 25 * 1024 * 1024;
 pub const MAX_SECONDS: u32 = 300;
 
@@ -72,7 +76,9 @@ pub fn install_archive(archive: &Path, dest: &Path) -> Result<(), String> {
             .and_then(|n| n.to_str())
             .unwrap_or("")
             .to_string();
-        if !MODEL_FILES.contains(&name.as_str()) || found.iter().any(|seen| seen == &name) {
+        let wanted =
+            MODEL_FILES.contains(&name.as_str()) || MODEL_COMPANIONS.contains(&name.as_str());
+        if !wanted || found.iter().any(|seen| seen == &name) {
             continue;
         }
         let target = dest.join(&name);
@@ -147,6 +153,11 @@ pub fn read_wav_samples(path: &Path) -> Result<(Vec<f32>, u32), String> {
     let mut file = File::open(path).map_err(|e| e.to_string())?;
     let mut bytes = Vec::new();
     file.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    wav_samples(&bytes)
+}
+
+/// Read a 16-bit WAV as one channel of samples and its rate.
+pub fn wav_samples(bytes: &[u8]) -> Result<(Vec<f32>, u32), String> {
     if bytes.len() < 44 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
         return Err("could not read that recording (unexpected WAV layout)".into());
     }
@@ -324,7 +335,7 @@ fn suffix_for(content_type: &str) -> &'static str {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn which_ffmpeg() -> Option<String> {
+pub(crate) fn which_ffmpeg() -> Option<String> {
     let path = std::env::var_os("PATH")?;
     for dir in std::env::split_paths(&path) {
         let candidate = dir.join("ffmpeg");

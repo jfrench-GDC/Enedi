@@ -327,16 +327,27 @@ requirements:
   required_evidence:
   - behavioural_test
   evidence:
-    behavioural_test: engine/tests/test_m3_persistence.py::M3PersistenceHost::test_the_host_adapts_rust_persistence_without_owning_sql_writes
+    behavioural_test: engine/tests/test_native_desk_parity.py::test_requirement_26_an_attached_rules_table_plays_saves_and_restarts_without_python
   status: partial
-  notes: The live host now opens one Rust connection and saves through NativeStore. A live native connection refuses Python SQL writes. A missing native store cannot write a live campaign file through Python. The production graph mirror dual-writes through a Rust adapter. Play evidence walks the committed campaign in Rust. Playtest inspection reads run on that store. Replay apply stays on the host because R5 requires the host walk. The locked sentence still requires a thin host adapter, and M4 owns session orchestration. M3 is signed off. This requirement stays partial.
+  notes: A table with attached rules plays, saves and restarts on the native host with no Python. The named test puts a trap where the interpreter would be, and the trap stays untouched until a catalogue table opens. Rust also decides the GM desk for both kinds of table. The live host saves through NativeStore and a live connection refuses Python SQL writes. Requirement 24 keeps Dicebound, Ember, BRP/CoC and the other catalogue families on Python builtins, so a Python worker still decides their play. Whether that worker counts as the thin adapter this sentence asks for is the product owner's decision, so this requirement stays partial.
+
 - id: '27'
   title: Break up Studio's large application model into focused modules
   acceptance:
   - Break up Studio's large application model into focused modules.
   required_evidence:
   - behavioural_test
-  status: open
+  evidence:
+    behavioural_test: engine/tests/test_m5_requirements.py::test_requirement_27_the_studio_model_works_across_its_parts
+  status: complete
+  notes: >-
+    The model is split by subject into the files in studio/src/model. The bound
+    test adds places, features, people, items, threats, sheets, facts, aims,
+    clocks and sounds to a scenario, saves it, keeps a draft whose save was
+    refused, opens it again and plays it on the native host. The browser tests
+    in e2e/tests/studio-pages.spec.ts write and save in Wasm. The
+    independent review is done, and M5 was signed off on 28 December 2026.
+
 - id: '28'
   title: Consolidate saving, loading, importing, migration and version handling
   acceptance:
@@ -344,9 +355,16 @@ requirements:
   required_evidence:
   - behavioural_test
   evidence:
-    behavioural_test: engine/tests/test_m3_persistence.py::M3PersistenceHost::test_file_backed_versions_and_archive_commit_through_rust
-  status: partial
-  notes: Live saves, v1 migration, missing action and roller columns, content versions, historical revision encoding, timestamp ordering, backup integrity, crash recovery at each write boundary, campaign import through the Rust store, and multi-seat recovery through both readers now run on the live Rust store. Replay apply stays on the host because R5 requires the host walk. YAML, JSON, PDF, and pack conversion stay on the M5 import path. After a successful import, Scenario.from_dict keeps the rows the file wrote and does not fill kit templates or invent a missing title, ruleset, or display name. The locked sentence still covers saving, loading, importing, migration and version handling together. M3 is signed off. This requirement stays partial.
+    behavioural_test: engine/tests/test_m5_requirements.py::test_requirement_28_one_way_to_save_load_import_and_version
+  status: complete
+  notes: >-
+    The bound test runs the M3 store tests (saves, migration, versions, archives
+    and recovery) and the M5 proofs: import, export in YAML and JSON, copy, pack
+    conversion, publication, install, pinned versions, stale and failed writes,
+    the terminal, and an edit during play. The replay of a catalogue game still
+    walks the log in the Python host, which R5 asks for. The independent
+    review is done, and M5 was signed off on 28 December 2026.
+
 - id: '29'
   title: Remove duplicated indexing, compilation, availability and status calculations
   acceptance:
@@ -534,7 +552,18 @@ requirements:
   - Prevention of unauthorised information grants.
   required_evidence:
   - behavioural_test
-  status: open
+  evidence:
+    behavioural_test: engine/tests/test_m5_requirements.py::test_requirement_21_the_scenario_is_played_by_every_seat
+  status: complete
+  notes: >-
+    The bound test runs eight Rust proofs on a table with attached rules. They
+    cover state, facts for each seat, objectives, exits and people, discovery,
+    journal entries that a rule unlocks, the human GM's reveals, the AI GM's two
+    permissions, what a spectator sees, and refused grants. The last one plays a
+    whole game to its ending with no model. A catalogue game keeps its own
+    Python rules for these, as requirement 24 says. The independent
+    review is done, and M5 was signed off on 28 December 2026.
+
 - id: '23'
   title: Book and Engine integration
   acceptance:
@@ -547,7 +576,18 @@ requirements:
   - Invalidate affected test evidence.
   required_evidence:
   - behavioural_test
-  status: open
+  evidence:
+    behavioural_test: engine/tests/test_m5_requirements.py::test_requirement_23_the_book_reads_the_rule_the_engine_runs
+  status: complete
+  notes: >-
+    The bound test runs the proofs in core and in Studio. An older book becomes
+    one procedure document and its prose. One entry moves into Engine and undo
+    puts it back. Every executable field changes the sentence. One edit changes
+    the words and the play, and marks only the evidence that rests on it. A
+    single entry whose roll shape Engine cannot express is refused with the
+    reason. The independent review is done, and M5
+    was signed off on 28 December 2026.
+
 - id: '32'
   title: Overview
   acceptance:
@@ -800,7 +840,10 @@ requirements:
   - Intentional campaign upgrades.
   required_evidence:
   - behavioural_test
-  status: open
+  evidence:
+    behavioural_test: cargo:core/tests/packages.rs::requirement_53_a_package_goes_from_seller_to_a_campaign_that_keeps_its_version
+  status: partial
+  notes: The named test takes one rule set and one scenario from the seller's files through the Shop service into a buyer's library, then updates, rolls back and moves a saved campaign on the native host. The live store has not been exercised, and the product owner has not signed this off.
 - id: '54'
   title: Final release approval
   acceptance:

@@ -159,7 +159,7 @@ pub fn start_player() {
     spawn_local(async {
         match check_protocol().await {
             Ok(()) => {
-                load_voice().await;
+                crate::mic::load().await;
                 load_player().await;
             }
             Err(message) => {
@@ -782,7 +782,12 @@ async fn send_gm_turn() {
     if let Some(commit) = by_id("commit").and_then(|el| el.dyn_into::<HtmlElement>().ok()) {
         let _ = commit.set_attribute("disabled", "");
     }
-    match api("/api/turn", Some(serde_json::json!({ "text": text }))).await {
+    match api(
+        "/api/turn",
+        Some(serde_json::json!({ "text": text, "as": "gm" })),
+    )
+    .await
+    {
         Ok(state) => {
             GM.with(|desk| desk.borrow_mut().state = Some(state));
             render_gm();
@@ -910,37 +915,6 @@ async fn player_run_then_reload(path: &str, body: serde_json::Value) {
     load_player().await;
 }
 
-fn can_record_in_page() -> bool {
-    bind::window().is_secure_context()
-}
-
-fn set_mic_disabled(disabled: bool) {
-    if let Some(button) =
-        by_id("mic").and_then(|el| el.dyn_into::<web_sys::HtmlButtonElement>().ok())
-    {
-        button.set_disabled(disabled);
-    }
-}
-
-async fn load_voice() {
-    let status = match fetch_json("/api/voice", "GET", None).await {
-        Ok((code, data)) if code < 400 => data,
-        _ => crate::voice::unreachable_voice(),
-    };
-    let can_record = can_record_in_page();
-    // The Wasm desk does not capture audio yet. Keep Voice disabled until it does.
-    let recorder_wired = false;
-    set_text(
-        "mic-note",
-        &crate::voice::voice_note(&status, can_record, recorder_wired),
-    );
-    set_mic_disabled(!crate::voice::voice_mic_enabled(
-        &status,
-        can_record,
-        recorder_wired,
-    ));
-}
-
 async fn load_player() {
     if PLAYER.with(|desk| desk.borrow().busy) {
         return;
@@ -1044,7 +1018,8 @@ fn render_player() {
             mode
         }
     });
-    let story = crate::story::scene_html(&state, &mode);
+    let mut story = crate::story::scene_html(&state, &mode);
+    story.push_str(&crate::story::ending_html(&state));
     let dice = pool_dice(&state);
     let (resources, authored_actions) = ui::authored_play(&state, true);
     let mut actions = authored_actions;

@@ -451,6 +451,7 @@ class Scenario:
         # references
         for enc in self.encounters.values():
             issues.extend(self._validate_encounter(enc))
+            issues.extend(self._validate_enemies(enc))
         for f in self.facts:
             issues.extend(self._validate_fact(f))
         issues.extend(self._validate_environments())
@@ -466,6 +467,25 @@ class Scenario:
         issues.extend(self._validate_journal())
         if not self.objectives:
             issues.append("warning: no objectives defined")
+        return issues
+
+    def builtin_issues(self) -> list[str]:
+        """What the Python builtins ask of a scenario. The native host checks the
+        rest itself, in ``core/src/scenario_check.rs``."""
+        issues: list[str] = []
+        try:
+            _resolve_runtime(self.ruleset)
+        except ValueError as exc:
+            issues.append(str(exc))
+        for enc in self.encounters.values():
+            issues.extend(self._validate_enemies(enc))
+        issues.extend(self._validate_environments())
+        issues.extend(self._validate_clocks())
+        if self.ruleset == "dicebound":
+            issues.extend(self._validate_dice())
+        issues.extend(self._validate_reactions())
+        issues.extend(self._validate_verb_phase())
+        issues.extend(self._validate_knife_mentions())
         return issues
 
     def _validate_journal(self) -> list[str]:
@@ -797,6 +817,10 @@ class Scenario:
             issues.append(f"encounter {enc.name!r} references unknown location {enc.location!r}")
         if not enc.enemies and not enc.trigger:
             issues.append(f"encounter {enc.name!r} has no enemies and no trigger")
+        return issues
+
+    def _validate_enemies(self, enc: Encounter) -> list[str]:
+        issues: list[str] = []
         from .engines import family_for
         storyteller = family_for(getattr(self, "ruleset", "") or "") == "storyteller"
         for e in enc.enemies:

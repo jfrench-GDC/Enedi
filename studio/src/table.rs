@@ -1,17 +1,16 @@
-//! Starts the table server and talks to it for the studio desks.
+//! Starts the native table host and talks to it for the studio desks.
 //!
-//! The engines stay in `dmcore`. The player and GM faces are drawn in the studio.
-//! The browser build only talks to the table that served it; it never starts one.
+//! The player and GM faces are drawn in the studio. The browser build only
+//! talks to the table that served it; it never starts one.
 #![cfg_attr(target_arch = "wasm32", allow(dead_code))]
 
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
-use std::process::{Child, Stdio};
+use std::process::Child;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
-use web_time::Instant;
 
 use serde_json::Value;
 
@@ -24,6 +23,8 @@ pub struct Desk {
     log: Option<Arc<Mutex<String>>>,
     /// A browser page opened at the table's GM address; the server's GM cookie grants the role.
     gm_page: bool,
+    /// Studio started or joined the native host, not `dmcore.serve`.
+    native: bool,
 }
 
 impl Desk {
@@ -39,6 +40,43 @@ impl Desk {
 
     pub fn is_guest(&self) -> bool {
         self.host.is_none() && !self.gm_page
+    }
+
+    pub fn is_native(&self) -> bool {
+        self.native
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn native(
+        scenario_id: String,
+        port: u16,
+        token: String,
+        child: Child,
+        launch: Launch,
+        log: Arc<Mutex<String>>,
+    ) -> Self {
+        Self {
+            scenario_id,
+            port,
+            token,
+            host: Some((child, launch)),
+            log: Some(log),
+            gm_page: false,
+            native: true,
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn guest_native(scenario_id: String, port: u16, token: String) -> Self {
+        Self {
+            scenario_id,
+            port,
+            token,
+            host: None,
+            log: None,
+            gm_page: false,
+            native: true,
+        }
     }
 
     pub fn is_gm_page(&self) -> bool {
@@ -61,6 +99,9 @@ impl Desk {
     }
 
     pub fn switch(&mut self, file: &str, scenario_id: &str, fresh: bool) -> Result<(), String> {
+        if self.native {
+            return Err("Start the native table again to change campaigns.".into());
+        }
         let body = serde_json::json!({ "file": file, "fresh": fresh });
         #[cfg(not(target_arch = "wasm32"))]
         request(
@@ -81,6 +122,21 @@ impl Desk {
 
 impl Drop for Desk {
     fn drop(&mut self) {
+        if self.native {
+            if let Some((child, _)) = self.host.as_mut() {
+                #[cfg(not(target_arch = "wasm32"))]
+                crate::native_table::shutdown_host(self.port, child);
+                #[cfg(target_arch = "wasm32")]
+                {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+            } else {
+                #[cfg(not(target_arch = "wasm32"))]
+                crate::native_table::forget_token(self.port, &self.token);
+            }
+            return;
+        }
         if let Some((child, _)) = self.host.as_mut() {
             let _ = child.kill();
             let _ = child.wait();
@@ -105,7 +161,7 @@ fn private_host(host: &str) -> bool {
     )
 }
 
-fn parse_local_invite(invite: &str) -> Result<(u16, &str), String> {
+pub(crate) fn parse_local_invite(invite: &str) -> Result<(u16, &str), String> {
     let error =
         || "Paste a Studio guest invite from this LAN (http://ip:port/join?k=…).".to_string();
     let rest = invite.trim().strip_prefix("http://").ok_or_else(error)?;
@@ -140,6 +196,7 @@ pub fn page() -> Desk {
             crate::net::page_path().as_str(),
             "/gm" | "/edit" | "/app" | "/studio" | "/rules"
         ),
+        native: false,
     }
 }
 
@@ -154,6 +211,12 @@ pub fn running_file() -> Option<String> {
 }
 
 pub fn join_local(invite: &str) -> Result<Desk, String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        if let Ok(desk) = crate::native_table::join(invite) {
+            return Ok(desk);
+        }
+    }
     let (port, token) = parse_local_invite(invite)?;
     let roster = request_with_timeout(
         port,
@@ -176,6 +239,7 @@ pub fn join_local(invite: &str) -> Result<Desk, String> {
         host: None,
         log: None,
         gm_page: false,
+        native: false,
     })
 }
 
@@ -204,69 +268,48 @@ fn table_bind_host(lan: bool) -> &'static str {
     }
 }
 
-/// Arguments for the native table host. Studio still starts the Python desks
-/// until those desks speak this host. The token is not an argument.
+/// Arguments for the native table host. The token is not an argument.
 pub fn native_host_args(database: &str, campaign_id: &str, bind: &str) -> Vec<String> {
-    vec![
-        "--db".to_string(),
-        database.to_string(),
-        "--campaign".to_string(),
-        campaign_id.to_string(),
-        "--bind".to_string(),
-        bind.to_string(),
-    ]
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        crate::native_table::native_host_args(database, campaign_id, bind, None, false)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        vec![
+            "--db".to_string(),
+            database.to_string(),
+            "--campaign".to_string(),
+            campaign_id.to_string(),
+            "--bind".to_string(),
+            bind.to_string(),
+        ]
+    }
 }
 
-/// Arguments for `dmcore.serve`. The token travels in `DM_TABLE_TOKEN`, never on the command line.
-pub fn serve_args(file: &str, port: u16, launch: &Launch) -> Vec<String> {
-    let mut args = vec![
-        "-m".to_string(),
-        "dmcore.serve".to_string(),
-        "--scenario".to_string(),
-        crate::hold::scenarios_dir()
-            .join(file)
-            .to_string_lossy()
-            .into_owned(),
-        "--host".to_string(),
-        table_bind_host(launch.lan).to_string(),
-        "--port".to_string(),
-        port.to_string(),
-        "--force".to_string(),
-        "--role-scoped".to_string(),
-        "--db".to_string(),
-        crate::hold::data_root()
-            .join("studio.sqlite")
-            .to_string_lossy()
-            .into_owned(),
-        "--provider".to_string(),
-        launch.provider.clone(),
-    ];
-    if !launch.model.is_empty() {
-        args.push("--model".into());
-        args.push(launch.model.clone());
-    }
-    if launch.provider == "routed" && !launch.decider.is_empty() {
-        args.push("--decider".into());
-        args.push(launch.decider.clone());
-    }
-    if launch.manual {
-        args.push("--manual".into());
-    }
-    args
+pub fn cancel_start() {
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::native_table::cancel_start();
+}
+
+/// The file Studio's own campaigns are saved in.
+pub fn campaign_database() -> String {
+    crate::hold::data_root()
+        .join("studio.sqlite")
+        .to_string_lossy()
+        .into_owned()
 }
 
 pub fn start(file: &str, scenario_id: &str, launch: &Launch, fresh: bool) -> Result<Desk, String> {
-    start_in(
-        file,
-        scenario_id,
-        launch,
-        fresh,
-        crate::hold::data_root()
-            .join("studio.sqlite")
-            .to_string_lossy()
-            .as_ref(),
-        None,
-    )
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        return crate::native_table::start(file, scenario_id, launch, fresh, &campaign_database());
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (file, scenario_id, launch, fresh);
+        Err("The browser desk does not start a table.".into())
+    }
 }
 
 fn started_slot() -> &'static Mutex<Option<Result<Desk, String>>> {
@@ -301,104 +344,22 @@ pub fn take_started() -> Option<Result<Desk, String>> {
         .take()
 }
 
-fn private_token() -> Result<String, String> {
+pub(crate) fn private_token() -> Result<String, String> {
     let mut secret = [0u8; 24];
     getrandom::fill(&mut secret)
         .map_err(|err| format!("Could not generate a private table token: {err}"))?;
     Ok(secret.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
 fn start_in(
     file: &str,
     scenario_id: &str,
     launch: &Launch,
     fresh: bool,
     database: &str,
-    seed: Option<u32>,
 ) -> Result<Desk, String> {
-    let engine_dir = crate::hold::engine_root();
-    let scenario = crate::hold::scenarios_dir().join(file);
-    if !scenario.is_file() {
-        return Err(format!("{file} is not in the scenario folder."));
-    }
-    let port = free_port()?;
-    let token = private_token()?;
-    let mut child = crate::hold::python_command();
-    let mut args = serve_args(file, port, launch);
-    if let Some(index) = args.iter().position(|arg| arg == "--db") {
-        args[index + 1] = database.to_string();
-    }
-    child.args(args).current_dir(&engine_dir);
-    if fresh {
-        child.arg("--reset");
-    }
-    if let Some(seed) = seed {
-        child.arg("--seed").arg(seed.to_string());
-    }
-    child.env("DM_TABLE_TOKEN", &token);
-    if !launch.ollama_url.is_empty() {
-        child.env("DM_OLLAMA_URL", &launch.ollama_url);
-    }
-    if !launch.api_url.is_empty() {
-        child.env("DM_OPENAI_URL", &launch.api_url);
-    }
-    if !launch.api_key.is_empty() {
-        child.env("DM_OPENAI_KEY", &launch.api_key);
-    }
-    let mut child = child
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|err| format!("The table server did not start: {err}"))?;
-
-    let log = Arc::new(Mutex::new(String::new()));
-    if let Some(stderr) = child.stderr.take() {
-        let log = Arc::clone(&log);
-        thread::spawn(move || {
-            let mut stderr = stderr;
-            let mut buf = String::new();
-            let _ = stderr.read_to_string(&mut buf);
-            if let Ok(mut slot) = log.lock() {
-                *slot = buf;
-            }
-        });
-    }
-
-    let deadline = Instant::now() + Duration::from_secs(40);
-    let addr: SocketAddr = format!("127.0.0.1:{port}")
-        .parse()
-        .map_err(|_| format!("Bad port {port}"))?;
-    loop {
-        if let Some(status) = child.try_wait().map_err(|err| err.to_string())? {
-            let detail = log
-                .lock()
-                .ok()
-                .and_then(|text| {
-                    text.lines()
-                        .rev()
-                        .find(|line| !line.trim().is_empty())
-                        .map(str::to_string)
-                })
-                .unwrap_or_else(|| format!("the server stopped ({status})"));
-            return Err(detail);
-        }
-        if TcpStream::connect_timeout(&addr, Duration::from_millis(200)).is_ok() {
-            return Ok(Desk {
-                scenario_id: scenario_id.to_string(),
-                port,
-                token,
-                host: Some((child, launch.clone())),
-                log: Some(log),
-                gm_page: false,
-            });
-        }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err("The table server did not open a port.".into());
-        }
-        thread::sleep(Duration::from_millis(150));
-    }
+    crate::native_table::start(file, scenario_id, launch, fresh, database)
 }
 
 /// A finished table read. `error` is the engine's refusal.
@@ -409,6 +370,10 @@ pub struct DeskNote {
     /// The GM world, read alongside the state on the GM face.
     pub gm: Option<Value>,
     pub message: Option<String>,
+    /// True when this note is the reply to a desk action, not a plain refresh.
+    pub acted: bool,
+    /// The line that got no reply, for the box it was typed in.
+    pub unsaid: Option<String>,
 }
 
 /// A scenario document fetched or saved for the in-play editor.
@@ -432,7 +397,8 @@ struct Job {
 
 struct Inbox {
     queue: Mutex<Vec<Job>>,
-    pending: Mutex<Option<DeskNote>>,
+    /// Finished reads the desk has not seen yet, oldest first.
+    pending: Mutex<Vec<DeskNote>>,
     editor: Mutex<Option<EditorNote>>,
     /// Path and body of the table action currently in flight.
     inflight: Mutex<Option<(String, String)>>,
@@ -445,7 +411,7 @@ fn inbox() -> &'static Inbox {
     static INBOX: OnceLock<Inbox> = OnceLock::new();
     INBOX.get_or_init(|| Inbox {
         queue: Mutex::new(Vec::new()),
-        pending: Mutex::new(None),
+        pending: Mutex::new(Vec::new()),
         editor: Mutex::new(None),
         inflight: Mutex::new(None),
         cookies: Mutex::new(String::new()),
@@ -461,8 +427,29 @@ pub fn clear_seat() {
         cookies.clear();
     }
     if let Ok(mut pending) = box_.pending.lock() {
-        *pending = None;
+        pending.clear();
     }
+}
+
+/// Ask the table to stop waiting for the model. This does not queue behind the
+/// line it stops, whose own request then ends and brings the desk up to date.
+pub fn stop_turn(port: u16, token: &str, gm: bool) {
+    let token = token.to_string();
+    #[cfg(not(target_arch = "wasm32"))]
+    thread::spawn(move || {
+        crate::native_table::desk_http(
+            port,
+            &token,
+            gm,
+            "POST",
+            "/api/turn/stop",
+            Some(&Value::Null),
+        )
+    });
+    #[cfg(target_arch = "wasm32")]
+    crate::net::spawn(async move {
+        let _ = call(port, &token, gm, "POST", "/api/turn/stop", Some("{}")).await;
+    });
 }
 
 pub fn busy() -> bool {
@@ -589,12 +576,23 @@ pub fn kick(port: u16, token: &str, gm: bool, action: Option<(String, Value)>) -
     true
 }
 
-pub fn take_note() -> Option<DeskNote> {
-    inbox()
-        .pending
-        .lock()
-        .unwrap_or_else(|err| err.into_inner())
-        .take()
+/// Every finished read since the last call, oldest first.
+pub fn take_notes() -> Vec<DeskNote> {
+    std::mem::take(
+        &mut *inbox()
+            .pending
+            .lock()
+            .unwrap_or_else(|err| err.into_inner()),
+    )
+}
+
+/// Leave a note for the desk. A newer read takes the place of an unseen plain
+/// one, but never of a reply to an action: its refusal is said only once.
+fn leave(pending: &mut Vec<DeskNote>, note: DeskNote) {
+    if note.state.is_some() {
+        pending.pop_if(|last| !last.acted && last.error.is_none() && last.message.is_none());
+    }
+    pending.push(note);
 }
 
 fn start_worker() {
@@ -638,21 +636,35 @@ async fn drain() {
                     .unwrap_or_else(|err| err.into_inner()) = Some(action);
             }
         }
-        let note = run_job(&job).await;
+        let mut note = run_job(&job).await;
+        note.acted = job.action.is_some();
+        note.unsaid = job
+            .action
+            .as_ref()
+            .filter(|(path, _)| path == "/api/turn" && note.error.is_some())
+            .and_then(|(_, body)| serde_json::from_str::<Value>(body).ok())
+            .and_then(|body| body["text"].as_str().map(str::to_owned));
         *inbox()
             .inflight
             .lock()
             .unwrap_or_else(|err| err.into_inner()) = None;
         if job.editor != 1 && job.generation == inbox().generation.load(Ordering::SeqCst) {
-            *inbox()
-                .pending
-                .lock()
-                .unwrap_or_else(|err| err.into_inner()) = Some(note);
+            leave(
+                &mut inbox()
+                    .pending
+                    .lock()
+                    .unwrap_or_else(|err| err.into_inner()),
+                note,
+            );
         }
     }
 }
 
 async fn run_job(job: &Job) -> DeskNote {
+    #[cfg(not(target_arch = "wasm32"))]
+    if crate::native_table::looks_native(job.port) {
+        return native_job(job);
+    }
     if job.editor == 1 {
         let document = call(job.port, &job.token, job.gm, "GET", "/api/scenario", None).await;
         let audio = call(job.port, &job.token, job.gm, "GET", "/api/audio", None).await;
@@ -685,6 +697,8 @@ async fn run_job(job: &Job) -> DeskNote {
     if let Some((path, body)) = &job.action {
         match ask(job.port, &job.token, job.gm, "POST", path, Some(body)).await {
             Ok(value) => {
+                #[cfg(target_arch = "wasm32")]
+                crate::commands::settle_last(true);
                 if job.editor == 0
                     && value.get("system").is_some()
                     && value.get("transcript").is_some()
@@ -718,6 +732,8 @@ async fn run_job(job: &Job) -> DeskNote {
                 }
             }
             Err(err) => {
+                #[cfg(target_arch = "wasm32")]
+                crate::commands::settle_last(true);
                 if job.editor == 2 && job.generation == inbox().generation.load(Ordering::SeqCst) {
                     *inbox().editor.lock().unwrap_or_else(|err| err.into_inner()) =
                         Some(EditorNote {
@@ -753,6 +769,135 @@ async fn run_job(job: &Job) -> DeskNote {
         },
     };
     with_world(job, note).await
+}
+
+/// Read or save the scenario on a native table for the design sheet.
+#[cfg(not(target_arch = "wasm32"))]
+fn native_editor(job: &Job) -> EditorNote {
+    let ask = |method: &str, path: &str, body: Option<&Value>| {
+        crate::native_table::desk_http(job.port, &job.token, job.gm, method, path, body)
+    };
+    let answer = match &job.action {
+        Some((path, body)) => {
+            let body = serde_json::from_str(body).unwrap_or(Value::Null);
+            ask("POST", path, Some(&body))
+        }
+        None => ask("GET", "/api/scenario", None),
+    };
+    let mut note = EditorNote {
+        document: None,
+        revision: None,
+        files: Vec::new(),
+        error: None,
+        saved: false,
+    };
+    match answer {
+        Ok(mut value) => {
+            note.revision = value["revision"].as_str().map(str::to_owned);
+            note.document = value.get_mut("document").map(Value::take);
+            note.saved = job.action.is_some();
+        }
+        Err(error) => note.error = Some(error),
+    }
+    if job.action.is_none() {
+        note.files = ask("GET", "/api/audio", None)
+            .map(|value| audio_names(&value))
+            .unwrap_or_default();
+    }
+    note
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn native_job(job: &Job) -> DeskNote {
+    if job.editor != 0 {
+        let note = native_editor(job);
+        if job.generation == inbox().generation.load(Ordering::SeqCst) {
+            *inbox().editor.lock().unwrap_or_else(|err| err.into_inner()) = Some(note);
+        }
+        if job.editor == 1 {
+            return DeskNote::default();
+        }
+    }
+    let http_state =
+        crate::native_table::desk_http(job.port, &job.token, job.gm, "GET", "/api/state", None);
+    if http_state.is_ok() {
+        if let Some((path, body)) = job.action.as_ref().filter(|_| job.editor == 0) {
+            let parsed = serde_json::from_str(body).unwrap_or(Value::Null);
+            match crate::native_table::desk_http(
+                job.port,
+                &job.token,
+                job.gm,
+                "POST",
+                path,
+                Some(&parsed),
+            ) {
+                Ok(state) if state.get("system").is_some() || state.get("pc").is_some() => {
+                    return DeskNote {
+                        state: Some(state.clone()),
+                        gm: job.gm.then_some(state),
+                        ..DeskNote::default()
+                    };
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    return DeskNote {
+                        error: Some(error),
+                        state: crate::native_table::desk_http(
+                            job.port,
+                            &job.token,
+                            job.gm,
+                            "GET",
+                            "/api/state",
+                            None,
+                        )
+                        .ok(),
+                        ..DeskNote::default()
+                    };
+                }
+            }
+        }
+        return match crate::native_table::desk_http(
+            job.port,
+            &job.token,
+            job.gm,
+            "GET",
+            "/api/state",
+            None,
+        ) {
+            Ok(state) => DeskNote {
+                state: Some(state.clone()),
+                gm: job.gm.then_some(state),
+                ..DeskNote::default()
+            },
+            Err(error) => DeskNote {
+                error: Some(error),
+                ..DeskNote::default()
+            },
+        };
+    }
+    if let Some((path, body)) = &job.action {
+        let parsed = serde_json::from_str(body).unwrap_or(Value::Null);
+        if let Err(error) =
+            crate::native_table::act_desk(job.port, &job.token, job.gm, path, &parsed)
+        {
+            return DeskNote {
+                error: Some(error),
+                state: crate::native_table::project_desk(job.port, &job.token, job.gm).ok(),
+                ..DeskNote::default()
+            };
+        }
+    }
+    match crate::native_table::project_desk(job.port, &job.token, job.gm) {
+        Ok(state) => DeskNote {
+            state: Some(state.clone()),
+            gm: job.gm.then_some(state),
+            ..DeskNote::default()
+        },
+        Err(error) => DeskNote {
+            error: Some(error),
+            ..DeskNote::default()
+        },
+    }
 }
 
 /// The GM face reads the whole world beside the table state.
@@ -967,6 +1112,65 @@ pub fn transcribe_audio(port: u16, token: &str, mime: &str, data: &[u8]) -> Resu
         .ok_or_else(|| "No speech was transcribed.".into())
 }
 
+/// Send a WAV clip off the frame. A dropped receiver is a cancel: the words are
+/// thrown away when they come.
+pub fn transcribe_later(
+    port: u16,
+    token: String,
+    wav: Vec<u8>,
+) -> std::sync::mpsc::Receiver<Result<String, String>> {
+    let (send, receive) = std::sync::mpsc::channel();
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::net::background(move || {
+        let _ = send.send(transcribe_audio(port, &token, "audio/wav", &wav));
+    });
+    #[cfg(target_arch = "wasm32")]
+    {
+        // The page's own cookies name the person, so the port and token are not used.
+        let _ = (port, token);
+        crate::net::spawn(async move {
+            let said =
+                crate::net::fetch("POST", "/api/transcribe", Some(("audio/wav", &wav))).await;
+            let _ = send.send(said.and_then(|(_, body)| transcript_of(&body)));
+        });
+    }
+    receive
+}
+
+/// The words in a dictation reply, or the table's reason for having none.
+#[cfg(any(test, target_arch = "wasm32"))]
+fn transcript_of(body: &str) -> Result<String, String> {
+    let reply: Value = serde_json::from_str(body)
+        .map_err(|_| "The table sent a reply the desk could not read.".to_string())?;
+    let field = |name: &str| {
+        reply
+            .get(name)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned)
+    };
+    match field("error") {
+        Some(error) => Err(error),
+        None => field("text").ok_or_else(|| "No speech was transcribed.".into()),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_dictation_reply_gives_words_or_the_tables_reason() {
+    assert_eq!(
+        transcript_of(r#"{"ok":true,"text":" I look. "}"#),
+        Ok("I look.".into())
+    );
+    assert_eq!(
+        transcript_of(r#"{"ok":false,"error":"the recording was empty"}"#),
+        Err("the recording was empty".into())
+    );
+    assert!(transcript_of(r#"{"ok":true,"text":" "}"#).is_err());
+    assert!(transcript_of("<html>").is_err());
+}
+
 fn parse_http(raw: &[u8]) -> Result<Value, TableRefusal> {
     let text = String::from_utf8_lossy(raw);
     let Some((head, body)) = text.split_once("\r\n\r\n") else {
@@ -1070,15 +1274,6 @@ fn audio_names(value: &Value) -> Vec<String> {
     names
 }
 
-fn free_port() -> Result<u16, String> {
-    let listener =
-        std::net::TcpListener::bind("127.0.0.1:0").map_err(|err| format!("No free port: {err}"))?;
-    listener
-        .local_addr()
-        .map(|addr| addr.port())
-        .map_err(|err| format!("No free port: {err}"))
-}
-
 #[cfg(test)]
 mod live_tests {
     use super::*;
@@ -1140,43 +1335,8 @@ mod live_tests {
         ] {
             assert!(parse_local_invite(invite).is_err(), "{invite}");
         }
-        let args = serve_args(
-            "scene.yaml",
-            9,
-            &Launch {
-                provider: "scripted".into(),
-                model: String::new(),
-                decider: String::new(),
-                ollama_url: String::new(),
-                api_url: String::new(),
-                api_key: String::new(),
-                manual: false,
-                lan: false,
-            },
-        );
-        let host = |args: &[String]| {
-            args.iter()
-                .position(|arg| arg == "--host")
-                .and_then(|i| args.get(i + 1))
-                .cloned()
-        };
-        assert_eq!(host(&args).as_deref(), Some("127.0.0.1"));
-        assert!(!args.iter().any(|arg| arg == "--token" || arg == "token"));
-        let lan = serve_args(
-            "scene.yaml",
-            9,
-            &Launch {
-                provider: "scripted".into(),
-                model: String::new(),
-                decider: String::new(),
-                ollama_url: String::new(),
-                api_url: String::new(),
-                api_key: String::new(),
-                manual: false,
-                lan: true,
-            },
-        );
-        assert_eq!(host(&lan).as_deref(), Some("0.0.0.0"));
+        assert_eq!(table_bind_host(false), "127.0.0.1");
+        assert_eq!(table_bind_host(true), "0.0.0.0");
         let native = native_host_args("studio.sqlite", "table", "127.0.0.1:0");
         assert_eq!(
             native,
@@ -1192,22 +1352,260 @@ mod live_tests {
         assert!(!native.iter().any(|arg| arg == "--token" || arg == "token"));
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
-    #[ignore = "requires Python with the engine dependencies installed"]
-    fn dicebound_transport_switch_and_resume() {
-        struct Workspace(std::path::PathBuf);
-        impl Drop for Workspace {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(&self.0);
-            }
-        }
-        let root = Workspace(std::env::temp_dir().join(format!(
-            "studio-dicebound-{}-{}",
-            std::process::id(),
-            web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).unwrap().as_nanos(),
-        )));
-        std::fs::create_dir(&root.0).unwrap();
-        let db = root.0.join("campaign.sqlite");
+    fn a_procedure_scenario_and_a_catalog_scenario_both_use_the_native_host() {
+        crate::native_table::tests::a_procedure_scenario_and_a_catalog_scenario_both_use_the_native_host();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn studio_launches_a_catalog_table_on_the_native_host() {
+        crate::native_table::tests::studio_launches_a_catalog_table_on_the_native_host();
+    }
+
+    #[test]
+    fn studio_starts_the_native_host_for_a_catalog_table() {
+        crate::native_table::tests::studio_starts_the_native_host_for_a_catalog_table();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn studio_catalog_table_keeps_play_across_a_restart() {
+        crate::native_table::tests::studio_catalog_table_keeps_play_across_a_restart();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_saved_campaign_stays_on_its_version_until_it_is_moved() {
+        crate::native_table::tests::a_saved_campaign_stays_on_its_version_until_it_is_moved();
+    }
+
+    #[test]
+    fn studio_catalog_table_plays_a_round_and_keeps_it_across_a_restart() {
+        crate::native_table::tests::studio_catalog_table_plays_a_round_and_keeps_it_across_a_restart();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn studio_join_link_serves_the_desk_without_the_account_overlay() {
+        crate::native_table::tests::studio_join_link_serves_the_desk_without_the_account_overlay();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn studio_launches_the_native_host_and_keeps_player_secrets_out() {
+        crate::native_table::tests::studio_launches_the_native_host_and_keeps_player_secrets_out();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn two_local_guests_keep_separate_seats() {
+        crate::native_table::tests::two_local_guests_keep_separate_seats();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn studio_procedure_tables_reconnect_across_a_restart() {
+        crate::native_table::tests::studio_procedure_tables_reconnect_across_a_restart();
+    }
+
+    /// One scenario through the parts of the Studio model: written on the board,
+    /// saved, kept when a save is refused, opened again, and played.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn requirement_27_a_scenario_is_written_saved_reopened_and_played() {
+        use crate::catalog::{apply_board_in, read_scenario};
+        use crate::model::Studio;
+
+        let root = std::env::temp_dir().join(format!("studio-model-27-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("rulesets")).unwrap();
+        std::fs::write(
+            root.join("rulesets/harbour.json"),
+            r#"{"id": "harbour", "procedures": {"procedures": [{"id": "mark", "steps": []}]}}"#,
+        )
+        .unwrap();
+        let path = root.join("pier.yaml");
+        std::fs::write(
+            &path,
+            "id: pier\ntitle: Pier\nruleset: harbour\nstarting_location: quay\n\
+             locations:\n- {id: quay, name: Quay}\nparty:\n- {id: ada, name: Ada}\n",
+        )
+        .unwrap();
+        let open = || {
+            let mut studio = Studio::sample();
+            let mut scene = read_scenario(&path).expect("the file opens");
+            scene.built_in = false;
+            studio.scenarios = vec![scene];
+            studio.open_scenario_board("pier");
+            studio
+        };
+        let save =
+            |studio: &Studio| apply_board_in(studio.open_scenario().unwrap(), false, false, &root);
+
+        // A second window opens the file before the first one saves it.
+        let mut late = open();
+        let mut studio = open();
+        studio.add_place();
+        studio.set_draft("name", "The Boathouse");
+        let place = studio.open_scenario().unwrap().places[1].id.clone();
+        studio.connect("quay", &place);
+        studio.add_layer();
+        studio.add_clock();
+        studio.set_draft("clock.0.text", "A bell rings.");
+        studio.add_feature_here();
+        studio.select_place(&place);
+        studio.add_person();
+        studio.set_draft("name", "Mara");
+        studio.add_item();
+        studio.set_draft("name", "A ledger");
+        studio.add_weapon();
+        studio.add_threat();
+        studio.set_draft("enemies", r#"[{"id": "rat", "name": "Rat", "hp": 2}]"#);
+        studio.add_sheet();
+        studio.add_aim();
+        studio.set_draft("name", "Cross the water");
+        studio.add_fact();
+        studio.set_draft("text", "The tide turns at nine.");
+        assert!(studio.has_unsaved());
+        let saved = save(&studio).expect("the first window saves");
+        assert_eq!(saved["ok"], true, "{saved}");
+        let written = std::fs::read_to_string(&path).unwrap();
+
+        late.select_place("quay");
+        late.set_draft("name", "Lost Quay");
+        let refused = save(&late);
+        assert!(
+            !refused.as_ref().is_ok_and(|reply| reply["ok"] == true),
+            "{refused:?}"
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), written);
+        assert_eq!(late.open_scenario().unwrap().places[0].name, "Lost Quay");
+
+        let again = open();
+        let scene = again.open_scenario().unwrap();
+        assert_eq!(scene.places[1].name, "The Boathouse");
+        assert_eq!(scene.places[0].exits, [place.clone()]);
+        assert_eq!(scene.facts[0].text, "The tide turns at nine.");
+        assert_eq!(scene.people[0].name, "Mara");
+        assert_eq!(scene.aims[0].name, "Cross the water");
+        let count = |scene: &crate::model::Scenario| {
+            let place = &scene.places[1];
+            let rows = [place.layers.len(), place.clock.len(), place.features.len()];
+            let lists = [scene.items.len(), scene.threats.len(), scene.sheets.len()];
+            (rows, lists)
+        };
+        assert_eq!(count(scene), count(studio.open_scenario().unwrap()));
+        assert_eq!(count(scene), ([1, 1, 1], [2, 1, 2]));
+
+        let desk = crate::native_table::tests::start_pier(&path, &root.join("pier.sqlite"));
+        let ask = |method: &str, path: &str, body: Option<&Value>| {
+            crate::native_table::desk_http(desk.port, desk.token(), true, method, path, body)
+        };
+        let moved = serde_json::json!({"location": place});
+        ask("POST", "/api/move", Some(&moved)).expect("the party walks through the new door");
+        let state = ask("GET", "/api/state", None).unwrap();
+        assert_eq!(state["location"]["id"], place, "{state}");
+        drop(desk);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_later_read_does_not_hide_the_reply_to_an_action() {
+        let read = |turn: u64| DeskNote {
+            state: Some(serde_json::json!({"turn": turn})),
+            ..DeskNote::default()
+        };
+        let mut pending = Vec::new();
+        leave(&mut pending, read(1));
+        leave(
+            &mut pending,
+            DeskNote {
+                error: Some("The GM was stopped.".into()),
+                unsaid: Some("I listen at the door.".into()),
+                acted: true,
+                ..read(2)
+            },
+        );
+        leave(&mut pending, read(3));
+        leave(&mut pending, read(4));
+        let turns: Vec<_> = pending
+            .iter()
+            .map(|note| note.state.as_ref().unwrap()["turn"].clone())
+            .collect();
+        assert_eq!(turns, [2, 4], "only plain reads give way");
+        assert_eq!(pending[0].error.as_deref(), Some("The GM was stopped."));
+        assert_eq!(pending[0].unsaid.as_deref(), Some("I listen at the door."));
+    }
+
+    #[test]
+    fn requirement_28_the_design_sheet_saves_on_a_table_with_attached_rules() {
+        let root = std::env::temp_dir().join(format!("studio-design-28-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let scenario = root.join("pier.yaml");
+        std::fs::write(
+            &scenario,
+            "id: pier\ntitle: Pier\nstarting_location: quay\nlocations:\n- {id: quay, name: Quay}\n\
+             party:\n- {id: ada, name: Ada}\nprocedures:\n- id: mark\n  steps: []\n",
+        )
+        .unwrap();
+        let desk = crate::native_table::tests::start_pier(&scenario, &root.join("pier.sqlite"));
+        let mut job = Job {
+            generation: 0,
+            port: desk.port,
+            token: desk.token().to_string(),
+            gm: true,
+            action: None,
+            editor: 1,
+        };
+        let opened = native_editor(&job);
+        assert_eq!(opened.error, None);
+        let mut document = opened.document.unwrap();
+        document["locations"][0]["name"] = serde_json::json!("The Long Pier");
+        let save = |document: &Value, revision: &Option<String>| {
+            Some((
+                "/api/scenario".to_string(),
+                serde_json::json!({"document": document, "revision": revision}).to_string(),
+            ))
+        };
+        job.editor = 2;
+        job.action = save(&document, &opened.revision);
+        let saved = native_editor(&job);
+        assert!(
+            saved.saved && saved.revision != opened.revision,
+            "{:?}",
+            saved.error
+        );
+        assert!(
+            std::fs::read_to_string(&scenario)
+                .unwrap()
+                .contains("The Long Pier")
+        );
+
+        // The sheet that was open before the save cannot write over it.
+        let stale = native_editor(&job);
+        assert!(!stale.saved);
+        assert!(stale.error.unwrap().contains("changed on disk"));
+        let state = crate::native_table::desk_http(
+            desk.port,
+            desk.token(),
+            true,
+            "GET",
+            "/api/state",
+            None,
+        )
+        .unwrap();
+        assert!(state.to_string().contains("The Long Pier"), "{state}");
+        drop(desk);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn catalog_tables_start_on_the_native_host() {
         let launch = Launch {
             provider: "scripted".into(),
             model: String::new(),
@@ -1215,198 +1613,28 @@ mod live_tests {
             ollama_url: String::new(),
             api_url: String::new(),
             api_key: String::new(),
-            manual: false,
+            manual: true,
             lan: false,
         };
-        let file = "nightmare_dicebound.yaml";
-        let scenarios = crate::hold::source_tree().join("../engine/scenarios");
-        let fixture = root.0.join(file);
-        std::fs::copy(scenarios.join(file), &fixture).unwrap();
-        std::fs::copy(
-            scenarios.join("minster_journal.yaml"),
-            root.0.join("minster_journal.yaml"),
-        )
-        .unwrap();
-        let mut scene = crate::catalog::read_scenario(&fixture).unwrap();
-        let before = std::fs::read(&fixture).unwrap();
-        scene.title = "Dicebound Studio parity playtest".into();
-        let checked = crate::catalog::apply_board_in(&scene, true, false, &root.0).unwrap();
-        assert_eq!(checked["ok"], true, "{checked}");
-        assert_eq!(std::fs::read(&fixture).unwrap(), before);
-        let saved = crate::catalog::apply_board_in(&scene, false, false, &root.0).unwrap();
-        assert_eq!(saved["ok"], true, "{saved}");
-        let mut desk = start_in(
-            fixture.to_str().unwrap(),
-            &scene.id,
-            &launch,
-            false,
-            db.to_str().unwrap(),
-            Some(23),
-        )
-        .unwrap();
-        let get = |desk: &Desk| {
-            request(desk.port, desk.token(), true, "GET", "/api/state", None)
-                .map_err(|err| err.message)
+        let root = std::env::temp_dir().join(format!(
+            "studio-catalog-table-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
-        };
-        let initial = get(&desk);
-        let campaign_id = initial["campaign_id"].clone();
-        assert_eq!(initial["scenario"], scene.title);
-        assert_eq!(initial["scenario_revision"], saved["revision"]);
-        let post = |path: &str, body: &str| {
-            request(desk.port, desk.token(), false, "POST", path, Some(body))
-                .map_err(|err| err.message)
-                .unwrap()
-        };
-        post("/api/character", r#"{"skip":true,"hp":15,"sanity":10}"#);
-        let glanced = post("/api/glance", "{}");
-        assert!(
-            glanced["ground"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|entry| entry["id"] == "lantern")
-        );
-        let taken = post("/api/take", r#"{"item":"lantern"}"#);
-        assert!(
-            taken["pc"]["hands"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|entry| entry["id"] == "lantern")
-        );
-        let stowed = post("/api/unequip", r#"{"item":"lantern"}"#);
-        assert!(
-            !stowed["pc"]["hands"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|entry| entry["id"] == "lantern")
-        );
-        let equipped = post("/api/equip", r#"{"item":"lantern"}"#);
-        assert!(
-            equipped["pc"]["hands"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|entry| entry["id"] == "lantern")
-        );
-        let journal_row = |state: &Value| {
-            state["journal_codex"]["scenario"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|entry| entry["id"] == "scenario:dock-arrival")
-                .cloned()
-                .unwrap()
-        };
-        assert_eq!(journal_row(&equipped)["status"], "new");
-        let reviewed = post("/api/journal/review", r#"{"id":"scenario:dock-arrival"}"#);
-        assert_eq!(journal_row(&reviewed)["status"], "reviewed");
-        let examined = post("/api/examine", r#"{"feature":"barrel"}"#);
-        assert_eq!(examined["pc"]["face_points"], 1);
-        post("/api/talk", r#"{"topic":"stay"}"#);
-        let round = post("/api/round", "{}");
-        assert_eq!(round["pc"]["round"], 1);
-        let foe = round["enemies"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| row["name"] == "Red Townsman")
-            .unwrap();
-        let strike = serde_json::json!({"target": foe["id"], "attribute": "Brawn"});
-        let attacked = post("/api/strike", &strike.to_string());
-        assert_eq!(attacked["pc"]["pool"]["Brawn"], 2);
-        assert_eq!(attacked["pc"]["pending_attack"]["would_hit"], true);
-        let blocked = post("/api/react", r#"{"reaction":"block"}"#);
-        assert_eq!(blocked["pc"]["pool"]["Brawn"], 1);
-        assert_eq!(blocked["pc"]["pending_attack"]["would_hit"], false);
-        let resolved = post("/api/resolve", "{}");
-        assert!(resolved["pc"]["pending_attack"].is_null());
-        assert_eq!(resolved["last_attack"]["damage"], 0);
-        let upgraded = post(
-            "/api/upgrade",
-            r#"{"die":"iron","face":4,"attribute":"Brawn"}"#,
-        );
-        assert_eq!(upgraded["pc"]["dice"][0]["faces"][4]["Brawn"], 1);
-        assert_eq!(upgraded["pc"]["face_points"], 0);
-        let port = desk.port;
-        desk.switch("the_haunting.yaml", "the-haunting", true)
-            .unwrap();
-        assert_ne!(get(&desk)["campaign_id"], campaign_id);
-        desk.switch(file, &scene.id, false).unwrap();
-        assert_eq!(desk.port, port);
-        assert_eq!(get(&desk)["transcript"], upgraded["transcript"]);
-        drop(desk);
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let db = root.join("campaign.sqlite");
         let desk = start_in(
-            fixture.to_str().unwrap(),
-            &scene.id,
+            "nightmare_dicebound.yaml",
+            "minster-requiem",
             &launch,
-            false,
+            true,
             db.to_str().unwrap(),
-            None,
         )
-        .unwrap();
-        let restarted = get(&desk);
-        assert_eq!(restarted["campaign_id"], campaign_id);
-        assert_eq!(restarted["scenario_revision"], saved["revision"]);
-        assert_eq!(restarted["pc"]["round"], upgraded["pc"]["round"]);
-        assert_eq!(restarted["pc"]["hands"], upgraded["pc"]["hands"]);
-        assert_eq!(restarted["pc"]["dice"], upgraded["pc"]["dice"]);
-        assert_eq!(journal_row(&restarted)["status"], "reviewed");
-        assert_eq!(restarted["transcript"], upgraded["transcript"]);
-
-        // A separate guest connection uses the join credential and must claim a seat
-        // before receiving any view of Signal Accord's table.
-        let mut desk = desk;
-        desk.switch("signal_accord.yaml", "signal-accord", true)
-            .unwrap();
-        clear_seat();
-        let host_state = get(&desk);
-        let invite = host_state["join_url"].as_str().unwrap();
-        let host_link = format!("http://127.0.0.1:{}/join?k={}", desk.port, desk.token());
-        assert!(join_local(&host_link).is_err());
-        let guest = join_local(invite).unwrap();
-        let guest_state = || {
-            crate::net::block_on(call(
-                guest.port,
-                guest.token(),
-                false,
-                "GET",
-                "/api/state",
-                None,
-            ))
-            .unwrap()
-        };
-        let unseated = guest_state();
-        assert_eq!(unseated["seated"], false);
-        let seat = unseated["seats"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| row["open"] == true)
-            .unwrap()["id"]
-            .clone();
-        let claim = serde_json::json!({"seat": seat}).to_string();
-        let guest_post = |path| {
-            crate::net::block_on(call(
-                guest.port,
-                guest.token(),
-                false,
-                "POST",
-                path,
-                Some(&claim),
-            ))
-            .unwrap()
-        };
-        guest_post("/api/seats/claim");
-        assert_eq!(guest_state()["pc"]["id"], seat);
-        guest_post("/api/seats/claim");
-        assert!(guest_state().get("party_sheets").is_none());
-        guest_post("/api/seats/release");
-        assert_eq!(guest_state()["seated"], false);
-        drop(guest);
-        clear_seat();
-        assert_eq!(get(&desk)["campaign_id"], host_state["campaign_id"]);
+        .expect("catalog table starts");
+        assert!(desk.native);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -11,8 +11,10 @@ mod cards;
 mod catalog;
 mod chargen;
 mod checks;
+mod commands;
 mod community;
 mod compiler_status;
+mod creation_check;
 mod demo;
 mod design;
 mod desk;
@@ -37,9 +39,13 @@ mod login;
 mod model;
 #[cfg(feature = "native")]
 mod native_platform;
+#[cfg(not(target_arch = "wasm32"))]
+mod native_table;
 mod net;
 mod news;
 mod odds;
+#[cfg(target_arch = "wasm32")]
+mod pack_browser;
 mod pack_import;
 mod pages;
 mod paper;
@@ -52,10 +58,15 @@ mod procedure_ui;
 #[cfg(feature = "native")]
 mod recording;
 #[cfg(not(feature = "native"))]
-#[path = "web/recording.rs"]
+#[path = "../../web/src/recording.rs"]
 mod recording;
 mod review;
 mod rules;
+mod rules_catalog;
+mod scenario_author;
+mod scenario_exchange;
+mod sheet_parts;
+mod shelf_files;
 mod shell;
 mod stats;
 mod stats_jobs;
@@ -144,7 +155,15 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         .child(shell::frame(s, cx, &k, sidebar, main, inspector))
         .children(layer)
         .on_layout_tx(|s: &mut Studio, size, tx: &mut Tx| {
-            if cfg!(test) || s.display_fit {
+            // The navigation would take over half of a phone, so it folds on arrival there.
+            let phone = s.phone.get();
+            if phone && !s.phone_folded {
+                s.sidebar.set_open(false);
+            }
+            s.phone_folded = phone;
+            // A browser owns its window: asking for a size there only stretches the page
+            // below its bottom edge.
+            if cfg!(any(test, target_arch = "wasm32")) || s.display_fit {
                 return;
             }
             s.display_fit = true;
@@ -187,9 +206,15 @@ fn on_key(s: &mut Studio, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if matches!(&ev.key, rune::Key::Escape)
         && s.surface == model::Surface::Desk
-        && s.desk_recording.is_some()
+        && (s.desk_recording.is_some() || s.desk_transcription.is_some())
     {
         s.cancel_recording();
+        return true;
+    }
+    if matches!(&ev.key, rune::Key::Escape) && s.starting_table.is_some() {
+        crate::table::cancel_start();
+        s.starting_table = None;
+        s.status = "The table start was cancelled.".into();
         return true;
     }
     if find::on_key(s, ev, tx) || find::on_slash(s, ev, tx) {
@@ -332,6 +357,10 @@ fn poll(s: &mut Studio, _time: f64, tx: &mut Tx) -> bool {
     if s.platform.busy() {
         tx.wake_after(std::time::Duration::from_millis(100));
     }
+    let uploaded = s.take_uploads();
+    if !s.uploads.is_empty() {
+        tx.wake_after(std::time::Duration::from_millis(60));
+    }
     let voice = s.take_transcription();
     let recording = s.poll_recording();
     if s.desk_transcription.is_some() || s.desk_recording.is_some() {
@@ -345,6 +374,7 @@ fn poll(s: &mut Studio, _time: f64, tx: &mut Tx) -> bool {
     let world = s.world_test_poll();
     playing
         || world
+        || uploaded
         || desk
         || checking
         || models
@@ -364,14 +394,22 @@ fn start_state() -> Studio {
     Studio::sample()
 }
 
+/// A join link already authenticated the page. The Studio account overlay stays off.
+fn skip_join_account_gate(s: &mut Studio) {
+    s.welcome = None;
+    s.platform.gate = false;
+}
+
 /// In the browser, Studio opens at the desk of the table that served the page
-/// (`/gm` opens the GM face), behind the same sign-in as the desktop app. The
-/// first-run sheet is skipped: it picks the GM for tables this computer starts,
-/// and the page's table already has the GM its host chose.
+/// (`/gm` opens the GM face), and at the library, the board or the rules for
+/// the host's own pages. A join link is enough to play: the table token
+/// already authenticated this page, so the Studio account gate stays off.
+/// The first-run sheet is skipped: it picks the GM for tables this computer
+/// starts, and the page's table already has the GM its host chose.
 #[cfg(target_arch = "wasm32")]
 fn start_state() -> Studio {
     let mut s = Studio::sample();
-    s.welcome = None;
+    skip_join_account_gate(&mut s);
     let mut desk = crate::table::page();
     let gm = desk.is_gm_page();
     let running = crate::table::running_file().and_then(|file| {
@@ -409,6 +447,17 @@ fn start_state() -> Studio {
     } else {
         model::DeskFace::Player
     });
+    match crate::net::page_path().as_str() {
+        "/app" | "/studio" => s.show_library(),
+        "/rules" => s.show_rules_book_or_shelf(),
+        "/edit" => {
+            if s.table.scenario.is_some() {
+                s.scenario = s.table.scenario.clone();
+            }
+            s.open_board();
+        }
+        _ => {}
+    }
     s
 }
 
@@ -890,6 +939,31 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_join_link_desk_does_not_open_the_sign_in_overlay() {
+        let mut rt = studio();
+        rt.state.platform.gate = true;
+        rt.state.show_play();
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(
+            rt.find("login-screen").is_some(),
+            "desktop Studio still opens on the account gate"
+        );
+        skip_join_account_gate(&mut rt.state);
+        rt.state.show_desk(model::DeskFace::Player);
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(
+            rt.find("login-screen").is_none(),
+            "a join link is enough to play; the account overlay stays off"
+        );
+        assert!(
+            !rt.state.platform.gated(),
+            "the join-link desk is not waiting for a Studio account"
+        );
+    }
+
     fn submission(id: &str, status: &str, risk: &str) -> store::Submission {
         store::Submission {
             id: id.into(),
@@ -1063,6 +1137,33 @@ mod tests {
             rt.find("community-update").is_some(),
             "a newer approved version offers an update"
         );
+
+        let store = &mut rt.state.platform.store;
+        store.installed[0].version = 2;
+        store.kept.insert("k1".into(), vec![1]);
+        store.pins.insert(
+            "k1".into(),
+            enedi_core::packages::Pin {
+                scenario: enedi_core::packages::Edition {
+                    listing_key: "k1".into(),
+                    version: 1,
+                    ..Default::default()
+                },
+                dependencies: Vec::new(),
+            },
+        );
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(rt.find("community-update").is_none());
+        assert!(rt.find("community-roll-back-1").is_some());
+        assert!(
+            rt.find("community-upgrade-campaign").is_some(),
+            "a campaign on an earlier version can be moved on purpose"
+        );
+        rt.state.platform.store.pins.clear();
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(rt.find("community-upgrade-campaign").is_none());
     }
 
     #[test]
@@ -2443,6 +2544,284 @@ mod tests {
             !stored.contains("Bring a lamp"),
             "advice is not compiled into the procedure"
         );
+        let generated = rt
+            .state
+            .generated_reading()
+            .into_iter()
+            .find(|section| section.id == "search")
+            .expect("search stays on the book");
+        assert!(
+            generated.generated.contains("sets total to 2"),
+            "the generated explanation follows the changed rule: {}",
+            generated.generated
+        );
+        assert_eq!(generated.owner, "procedures.search");
+    }
+
+    /// A rule written as a topic or an alarm has its own words in the Book, and
+    /// they open where it is edited.
+    #[test]
+    fn requirement_23_a_topic_and_an_alarm_are_read_in_the_book() {
+        use serde_json::json;
+        let mut rt = studio();
+        rt.state.show_my_rules();
+        rt.state.draft_family = "blank".into();
+        rt.state.draft_name = rune::TextEdit::new("One Tide");
+        rt.state.write_ruleset();
+        rt.state.set_mechanic(
+            "procedures",
+            json!({
+                "version": 1, "revision": "1", "procedures": [],
+                "tracks": [{"id": "doom", "label": "Doom", "min": 0, "max": 4, "owner": "shared"}],
+                "journeys": {
+                    "version": 1,
+                    "topics": [{"id": "tide", "label": "Ask about the tide", "person": "mara",
+                                "gives": [{"do": "clock", "track": "doom", "by": 1}]}],
+                    "alarms": [{"id": "bell", "label": "The bell", "track": "doom", "at": 4,
+                                "gives": [], "resets": true}],
+                },
+            }),
+        );
+        let sections = rt.state.generated_reading();
+        for (kind, says) in [
+            ("derived", "raises Doom by 1"),
+            ("automatic", "when Doom reaches 4"),
+        ] {
+            let section = sections.iter().find(|section| section.kind == kind);
+            let section = section.expect(kind);
+            assert!(section.generated.contains(says), "{}", section.generated);
+            rt.state.open_reading(kind, &section.id);
+            assert_eq!(rt.state.draft_mut("@engine.value_section").text, "play");
+        }
+    }
+
+    /// One changed number: the readable rule follows it, the play changes, and only
+    /// the advice and the test that belong to that rule are marked, also after a save.
+    #[test]
+    fn requirement_23_one_edit_reaches_its_words_its_play_and_only_its_evidence() {
+        use model::DesignTool;
+        use serde_json::json;
+        let mut rt = studio();
+        rt.state.show_my_rules();
+        rt.state.draft_family = "blank".into();
+        rt.state.draft_name = rune::TextEdit::new("One Edit");
+        rt.state.write_ruleset();
+        rt.state.set_mechanic("target", json!(1));
+        rt.state.set_mechanic("price", json!(2));
+        rt.state.set_mechanic(
+            "procedures",
+            json!({
+                "version": 1, "revision": "1",
+                "resources": [{"id": "gold", "label": "Gold", "min": 0, "max": 9, "initial": 5, "owner": "personal"}],
+                "values": [
+                    {"id": "target", "label": "Target", "type": "number", "initial": 1},
+                    {"id": "price", "label": "Price", "type": "number", "initial": 2},
+                ],
+                "procedures": [
+                    {"id": "search", "label": "Search", "actor": "self", "player_action": true, "inputs": [],
+                     "outputs": [{"name": "success", "type": "boolean"}],
+                     "steps": [
+                        {"op": "roll", "as": "die", "count": {"lit": 1}, "sides": 20, "mode": "sum",
+                         "against": {"ref": "value.target"}},
+                        {"op": "set", "name": "success", "type": "boolean", "value": {
+                            "calc": "gte", "of": [{"read": "die", "reading": "margin"}, {"lit": 0}]}},
+                     ]},
+                    {"id": "shop", "label": "Shop", "actor": "self", "player_action": true, "inputs": [],
+                     "outputs": [],
+                     "steps": [{"op": "adjust", "resource": "gold", "amount": {
+                        "calc": "sub", "of": [{"lit": 0}, {"ref": "value.price"}]}}]},
+                ],
+            }),
+        );
+        let found = |rt: &Runtime<Studio>| {
+            procedure_ui::sample_procedure(&rt.state, "one-edit", "search").expect("play")["result"]
+                ["outputs"]["success"]
+                .clone()
+        };
+        for (id, words) in [("search", "Bring a lamp."), ("shop", "Haggle first.")] {
+            rt.state.draft_mut(&format!("@book.note.{id}")).text = words.into();
+            rt.state.write_book_note(id);
+            procedure_ui::try_it(&mut rt.state, "one-edit", id);
+            assert!(rt.state.try_evidence(id).expect("a result").1);
+        }
+        rt.state.show_design(DesignTool::Book);
+        rt.invalidate();
+        settle(&mut rt);
+        assert!(rt.find("book-tested-search").is_some());
+        assert!(rt.find("book-stale-search").is_none());
+        assert_eq!(found(&rt), true);
+
+        rt.state.set_mechanic("target", json!(21));
+        rt.invalidate();
+        settle(&mut rt);
+        let words = |rt: &Runtime<Studio>, id: &str| {
+            let sections = rt.state.generated_reading();
+            let section = sections.iter().find(|section| section.id == id);
+            section.expect("a section").generated.clone()
+        };
+        assert!(words(&rt, "search").contains("against Target (21)"));
+        assert!(words(&rt, "shop").contains("Price (2)"));
+        assert_eq!(found(&rt), false, "the edit changes the play");
+        assert!(rt.find("book-stale-search").is_some());
+        assert!(rt.find("book-untested-search").is_some());
+        assert!(!rt.state.advice_is_stale("shop"));
+        assert!(rt.state.try_evidence("shop").expect("a result").1);
+
+        let dir = std::env::temp_dir().join(format!("studio-one-edit-{}", std::process::id()));
+        let book = crate::rules_catalog::in_overlay(&dir, || {
+            let mut book = rt.state.open_book_doc().unwrap().clone();
+            book.revision = String::new();
+            crate::rules_catalog::save(&book, false).expect("saved");
+            let (_, books, _) = crate::rules_catalog::load().expect("loaded");
+            books
+                .into_iter()
+                .find(|book| book.id == "one-edit")
+                .unwrap()
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+        *rt.state
+            .books
+            .iter_mut()
+            .find(|held| held.id == "one-edit")
+            .unwrap() = book;
+        assert_eq!(rt.state.advice_text("search"), "Bring a lamp.");
+        assert!(rt.state.advice_is_stale("search"));
+        assert!(!rt.state.advice_is_stale("shop"));
+
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "book-confirm-search");
+        settle(&mut rt);
+        assert!(rt.find("book-stale-search").is_none());
+        click(&mut rt, "book-test-search");
+        settle(&mut rt);
+        assert!(rt.state.try_evidence("search").expect("a result").1);
+    }
+
+    #[test]
+    fn requirement_23_an_entry_moves_to_the_engine_and_undo_puts_it_back() {
+        use serde_json::json;
+        let mut rt = studio();
+        rt.state.show_my_rules();
+        rt.state.draft_family = "blank".into();
+        rt.state.draft_name = rune::TextEdit::new("Moved Rule");
+        rt.state.write_ruleset();
+        rt.state.show_design(model::DesignTool::Book);
+        rt.state.add_rule_chapter("resolution");
+        rt.state.add_rule_entry(model::EntryKind::Resolution);
+        let id = rt.state.selected_rule_entry().unwrap().id.clone();
+        for (key, text) in [("die-sides", "20"), ("die-count", "1"), ("target", "12")] {
+            let field = match key {
+                "die-sides" => model::RuleField::DieSides,
+                "die-count" => model::RuleField::DieCount,
+                _ => model::RuleField::Target,
+            };
+            rt.state.set_draft(&field.key(), text);
+            rt.state.write_rule_field(field);
+        }
+        rt.state.body_edit = rune::TextEdit::new("Climb when it matters.");
+        rt.state.write_body();
+        rt.state.inspector.set_open(true);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "entry-move-to-engine");
+        settle(&mut rt);
+        let entry = rt.state.selected_rule_entry().unwrap().clone();
+        assert_eq!(entry.kind, "rule");
+        assert_eq!(entry.text, "Climb when it matters.");
+        assert!(entry.details.die_sides.is_empty() && entry.details.target.is_empty());
+        let document = rt.state.mechanic("procedures").unwrap();
+        assert_eq!(document["procedures"][0]["steps"][0]["sides"], 20);
+        assert_eq!(
+            document["presents"]["studio_book"][&id]["entry"],
+            id.as_str()
+        );
+        assert!(rt.find("entry-move-to-engine").is_none());
+        assert!(!rt.state.passage_is_stale("resolution", &id));
+        let played = procedure_ui::sample_procedure(&rt.state, "moved-rule", &id).expect("play");
+        assert!(
+            played["result"]["outputs"]["success"].is_boolean(),
+            "{played}"
+        );
+
+        rt.state.undo_book();
+        assert_eq!(
+            rt.state.selected_rule_entry().unwrap().details.die_sides,
+            "20"
+        );
+        assert!(
+            rt.state
+                .mechanic("procedures")
+                .is_none_or(|doc| { doc["procedures"].as_array().is_none_or(Vec::is_empty) })
+        );
+        rt.state.redo_book();
+        assert_eq!(rt.state.selected_rule_entry().unwrap().kind, "rule");
+
+        // The rule now changes in Engine alone. Its wording is flagged, and undo
+        // does not write the rule a second time.
+        let mut changed = rt.state.mechanic("procedures").unwrap();
+        changed["procedures"][0]["steps"][0]["against"] = json!({"lit": 15});
+        rt.state.set_mechanic("procedures", changed.clone());
+        assert!(rt.state.passage_is_stale("resolution", &id));
+        rt.invalidate();
+        settle(&mut rt);
+        assert!(rt.find("entry-passage-stale").is_some());
+        rt.state.undo_book();
+        assert_eq!(rt.state.mechanic("procedures").unwrap(), changed);
+        assert_eq!(rt.state.selected_rule_entry().unwrap().kind, "rule");
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "entry-passage-fits");
+        assert!(!rt.state.passage_is_stale("resolution", &id));
+    }
+
+    #[test]
+    fn a_changed_rule_drops_the_try_it_result_that_belonged_to_the_previous_rule() {
+        use rune::TextEdit;
+        let mut rt = studio();
+        rt.state.show_my_rules();
+        rt.state.draft_name = TextEdit::new("Evidence Book");
+        rt.state.write_ruleset();
+        rt.state.set_mechanic(
+            "procedures",
+            serde_json::json!({
+                "version": 1,
+                "procedures": [{
+                    "id": "search",
+                    "label": "Search",
+                    "steps": [{"op": "set", "name": "total", "value": {"lit": 1}}]
+                }]
+            }),
+        );
+        let book = rt.state.book.clone().expect("open book");
+        rt.state
+            .draft_mut(&format!("@try.{book}.search.result"))
+            .text = "Resolved. total 1".into();
+        rt.state.set_mechanic(
+            "procedures",
+            serde_json::json!({
+                "version": 1,
+                "procedures": [{
+                    "id": "search",
+                    "label": "Search",
+                    "steps": [{"op": "set", "name": "total", "value": {"lit": 2}}]
+                }]
+            }),
+        );
+        assert!(
+            rt.state
+                .drafts
+                .get(&format!("@try.{book}.search.result"))
+                .is_none(),
+            "the previous Try It result is gone"
+        );
+        let generated = rt
+            .state
+            .generated_reading()
+            .into_iter()
+            .find(|section| section.id == "search")
+            .expect("search");
+        assert!(generated.generated.contains("sets total to 2"));
     }
 
     #[test]
@@ -3653,6 +4032,19 @@ mod tests {
                     || card.get("id").and_then(|id| id.as_str()) == Some("card-1")),
             "Draw a card fills from Engine values, not Kit: {draw}"
         );
+    }
+
+    #[test]
+    fn a_phone_folds_the_navigation_and_keeps_its_toggle() {
+        let mut rt = studio();
+        assert!(rt.state.sidebar.is_open());
+        rt.set_viewport((390.0, 844.0), 2.0);
+        settle(&mut rt);
+        assert!(!rt.state.sidebar.is_open(), "the page has the whole phone");
+        rt.state.sidebar.set_open(true);
+        rt.invalidate();
+        settle(&mut rt);
+        assert!(rt.state.sidebar.is_open(), "opened by hand, it stays");
     }
 
     /// Piles, cards, and a scene target on Engine values and the procedure.
@@ -5521,11 +5913,13 @@ mod tests {
             ));
             let _ = std::fs::remove_dir_all(&overlay);
             std::fs::create_dir(&overlay).expect("overlay");
-            let saved = crate::catalog::save_book_in_overlay(&overlay, &book);
+            let saved = crate::rules_catalog::in_overlay(&overlay, || {
+                crate::catalog::save_rules(&book, false).expect("save")
+            });
             assert_eq!(saved.id, book_id, "{family}");
             drop(rt);
             let mut fresh = Studio::sample();
-            fresh.books = crate::catalog::books_in_overlay(&overlay);
+            fresh.books = crate::rules_catalog::in_overlay(&overlay, crate::catalog::rules).1;
             let mut rt = Runtime::new(
                 fresh,
                 view,
@@ -6972,7 +7366,7 @@ mod tests {
         use std::process::Stdio;
         let engine = crate::hold::engine_root();
         let studio = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let mut command = crate::hold::python_command();
+        let mut command = std::process::Command::new("python3");
         command
             .arg("-c")
             .arg(PLAY_EDITOR_BOOK)
@@ -7008,7 +7402,7 @@ json.dump(play_editor_book(json.load(sys.stdin)), sys.stdout)
         use std::process::Stdio;
         let engine = crate::hold::engine_root();
         let studio = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let mut command = crate::hold::python_command();
+        let mut command = std::process::Command::new("python3");
         command
             .arg("-c")
             .arg(PLAY_BLANK_TABLE)
@@ -7044,7 +7438,7 @@ json.dump(play_blank_table(json.load(sys.stdin)), sys.stdout)
         use std::process::Stdio;
         let engine = crate::hold::engine_root();
         let studio = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let mut command = crate::hold::python_command();
+        let mut command = std::process::Command::new("python3");
         command
             .arg("-c")
             .arg(SAVE_TWICE)
@@ -7115,7 +7509,7 @@ with tempfile.TemporaryDirectory() as directory:
         use std::process::Stdio;
         let engine = crate::hold::engine_root();
         let studio = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let mut command = crate::hold::python_command();
+        let mut command = std::process::Command::new("python3");
         command
             .arg("-c")
             .arg(script)
@@ -7144,7 +7538,7 @@ with tempfile.TemporaryDirectory() as directory:
         use std::process::Stdio;
         let engine = crate::hold::engine_root();
         let studio = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let mut command = crate::hold::python_command();
+        let mut command = std::process::Command::new("python3");
         command
             .arg("-c")
             .arg(PLAY_PILE_GAME)
@@ -8461,6 +8855,33 @@ with tempfile.TemporaryDirectory() as directory:
         rt.state.table_state.as_mut().unwrap()["character_choice"] = serde_json::Value::Null;
         chargen::sync(&mut rt.state);
         assert!(rt.state.chargen.key.is_empty());
+    }
+
+    #[test]
+    fn a_procedure_table_says_where_the_party_is_and_offers_the_scenario() {
+        let mut rt = studio();
+        rt.state.surface = model::Surface::Desk;
+        rt.state.desk_face = model::DeskFace::Player;
+        rt.state.table_state = Some(serde_json::json!({
+            "scenario": "The Harbour",
+            "ruleset": "harbour-rules",
+            "seat": "ada",
+            "location": {
+                "name": "The Quay",
+                "description": "Wet boards.",
+                "exits": [{"id": "lane", "name": "Unknown", "known": false}]
+            },
+            "pc": {"name": "Ada"},
+            "places": [{"id": "crate", "name": "A crate"}],
+            "ground": [{"id": "lamp", "name": "Lamp"}],
+            "authored": {"actions": [], "resources": [], "tracks": []},
+            "transcript": []
+        }));
+        rt.invalidate();
+        rt.frame(0.0);
+        for key in ["block-scene", "exit-lane", "examine-crate", "take-lamp"] {
+            assert!(rt.find(key).is_some(), "missing {key}");
+        }
     }
 
     #[test]

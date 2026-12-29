@@ -16,7 +16,7 @@ const TYPES: &[&str] = &[
     "token",
     "condition",
 ];
-const SCOPES: &[&str] = &[
+pub(crate) const SCOPES: &[&str] = &[
     "procedure",
     "parent",
     "turn",
@@ -26,11 +26,11 @@ const SCOPES: &[&str] = &[
 ];
 const LIFETIMES: &[&str] = &["temporary", "retained", "persistent"];
 const VISIBILITY: &[&str] = &["public", "owner", "selected", "gm"];
-const OWNERS: &[&str] = &[
+pub(crate) const OWNERS: &[&str] = &[
     "personal", "shared", "party", "opponent", "location", "global",
 ];
-const TARGETS: &[&str] = &["self", "ally", "opponent", "object", "everyone", "random"];
-const OPS: &[&str] = &[
+pub(crate) const TARGETS: &[&str] = &["self", "ally", "opponent", "object", "everyone", "random"];
+pub(crate) const OPS: &[&str] = &[
     "roll",
     "read",
     "compare",
@@ -870,6 +870,11 @@ fn walk_steps(
             continue;
         }
         unknown(map, &at, &step_keys(op), diags);
+        for key in ["steps", "then", "else"] {
+            if step.get(key).is_some_and(|nested| !nested.is_array()) {
+                diags.push(diag(&format!("{at}.{key}"), "steps are a list"));
+            }
+        }
         match op {
             "roll" => {
                 let count = step
@@ -1495,7 +1500,9 @@ fn value_type(
                 diags.push(diag(path, &format!("{roll} is not a captured result")));
             }
         }
-        let reading = map.get("reading").and_then(Value::as_str).unwrap_or("sum");
+        let reading = map
+            .get("reading")
+            .map_or("sum", |name| name.as_str().unwrap_or(""));
         if !READINGS.contains(&reading) {
             diags.push(diag(&format!("{path}.reading"), "unknown reading"));
         }
@@ -1698,7 +1705,7 @@ fn sheet_binding(sheet: Option<&Value>, path: &str, diags: &mut Vec<Diagnostic>)
     diags.push(diag(path, "unknown sheet binding"));
 }
 
-fn step_keys(op: &str) -> Vec<&'static str> {
+pub(crate) fn step_keys(op: &str) -> Vec<&'static str> {
     let extra: &[&str] = match op {
         "roll" => &[
             "count",

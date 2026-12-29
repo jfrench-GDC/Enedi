@@ -35,6 +35,9 @@ fn sidebar(s: &Studio, k: &Kit) -> El {
         Section::Flow => side
             .section(fact_section(s, k, scene))
             .section(aim_section(s, k, scene)),
+        Section::Sheets if s.scenario_has_reactions() => side
+            .section(sheet_section(s, k, scene))
+            .section(reaction_section(s, k, scene)),
         Section::Sheets => side.section(sheet_section(s, k, scene)),
         Section::Stats => return crate::stats::sidebar(s, k),
     };
@@ -191,6 +194,25 @@ fn sheet_section(s: &Studio, k: &Kit, scene: &crate::model::Scenario) -> Sidebar
                 .on_select(move |s: &mut Studio, _| s.select_sheet(&id))
                 .build(k)
                 .key(format!("sheet-{}", sheet.id)),
+        );
+    }
+    section
+}
+
+fn reaction_section(s: &Studio, k: &Kit, scene: &crate::model::Scenario) -> SidebarSection {
+    let mut section = SidebarSection::new("Reactions")
+        .count(scene.reactions.len())
+        .action(add_button(k, "Add", "add-reaction", |s: &mut Studio| {
+            s.add_reaction()
+        }));
+    for reaction in &scene.reactions {
+        let id = reaction.id.clone();
+        section = section.row(
+            SidebarRow::new(reaction.name.clone())
+                .selected(s.selection == Selection::Reaction(reaction.id.clone()))
+                .on_select(move |s: &mut Studio, _| s.select_reaction(&id))
+                .build(k)
+                .key(format!("reaction-{}", reaction.id)),
         );
     }
     section
@@ -1974,6 +1996,8 @@ mod tests {
             ruleset: String::new(),
             file: String::new(),
             source_yaml: String::new(),
+            source_journal: None,
+            reactions: Vec::new(),
             description: String::new(),
             setup: String::new(),
             voice: String::new(),

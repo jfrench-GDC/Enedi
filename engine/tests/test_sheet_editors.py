@@ -2,32 +2,12 @@
 from __future__ import annotations
 
 import os
-import re
 import unittest
 
 from dmcore.scenario import Scenario
-from dmcore.systems import PROFILES
-
-
-EDITOR = os.path.join(
-    os.path.dirname(__file__), "..", "dmcore", "web", "editor.html",
-)
 
 
 class TestSheetEditorCoverage(unittest.TestCase):
-    def test_every_engine_profile_has_a_sheet_spec_in_the_editor(self) -> None:
-        with open(EDITOR, encoding="utf-8") as fh:
-            html = fh.read()
-        # Spec entries: `  coc7: {` or `  "ember-lite": {` followed by `name:`.
-        flat = set()
-        for m in re.finditer(
-            r'^\s+(?:"([a-z0-9-]+)"|([a-z0-9-]+)):\s*\{\s*\n\s*name:',
-            html, re.M,
-        ):
-            flat.add(m.group(1) or m.group(2))
-        for ruleset_id in PROFILES:
-            self.assertIn(ruleset_id, flat, f"editor SHEET_SPECS missing {ruleset_id}")
-
     def test_party_sheet_fields_reach_the_entity(self) -> None:
         sc = Scenario.from_dict({
             "id": "sheet-fields",

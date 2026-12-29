@@ -169,7 +169,7 @@ pub fn export_saved(document: &str, encoding: &str) -> String {
         // importer does not read back.
         "yaml" => serde_json::to_value(&saved)
             .map_err(|err| err.to_string())
-            .and_then(|value| serde_yaml::to_string(&value).map_err(|err| err.to_string())),
+            .and_then(|value| crate::yaml_out::to_string(&value)),
         _ => unreachable!("encoding is checked above"),
     };
     match body {
@@ -703,6 +703,7 @@ const SCENARIO_FIELDS: &[&str] = &[
     "title",
     "ruleset",
     "description",
+    "genre",
     "setup",
     "voice",
     "starting_location",
@@ -889,8 +890,11 @@ const FEATURE_FIELDS: &[&str] = &[
     "pool",
 ];
 const CHECK_FIELDS: &[&str] = &["ability", "dc", "partial", "tag"];
+/// The kinds of story the GM desk has names, weather and shops for.
+pub const GENRES: &[&str] = &["fantasy", "gothic", "1920s", "modern", "wasteland", "scifi"];
 const SCENARIO_PROSE: &[&str] = &[
     "description",
+    "genre",
     "setup",
     "voice",
     "ending_location",
@@ -1157,22 +1161,113 @@ pub fn import_scenario_file(path: &str) -> String {
             )])
         }
     };
-    match parse_text(&text).and_then(load_scenario) {
-        Ok(mut document) => {
-            if let Err(diagnostics) = merge_journal_file(&mut document, path) {
-                return refused(diagnostics);
-            }
-            serde_json::to_string(&json!({
-                "ok": true,
-                "document": document,
-            }))
-            .expect("scenario file import report")
-        }
+    match parse_text(&text).and_then(|value| scenario_with(value, beside_file(path))) {
+        Ok(document) => serde_json::to_string(&json!({
+            "ok": true,
+            "document": document,
+        }))
+        .expect("scenario file import report"),
         Err(diagnostics) => refused(diagnostics),
     }
 }
 
-fn merge_journal_file(document: &mut Value, path: &str) -> Result<(), Vec<Diagnostic>> {
+/// The keys a table file may carry beside its scenario.
+pub const TABLE_KEYS: &[&str] = &["procedures", "document", "secret"];
+
+/// Read a scenario and its sibling journal from text already in hand, so a page
+/// that cannot open a file reads the same document the desktop does. `journal`
+/// is the text of the file `journal_file` names.
+pub fn import_scenario_parts(text: &str, journal: Option<&str>) -> String {
+    match parse_text(text).and_then(|value| scenario_with(value, |_| missing_journal(journal))) {
+        Ok(document) => serde_json::to_string(&json!({"ok": true, "document": document}))
+            .expect("scenario import report"),
+        Err(diagnostics) => refused(diagnostics),
+    }
+}
+
+/// A table file from text already in hand: its scenario, and what it carries beside it.
+pub fn table_text(
+    text: &str,
+    journal: Option<&str>,
+) -> Result<(Option<Value>, Map<String, Value>), String> {
+    table_parts(text, TABLE_KEYS, |_| missing_journal(journal))
+}
+
+/// Check text that is about to become a table file. A refusal says what to repair.
+pub fn check_table_text(text: &str, journal: Option<&str>) -> Result<(), String> {
+    table_text(text, journal).map(|_| ())
+}
+
+fn missing_journal(journal: Option<&str>) -> Result<String, String> {
+    journal
+        .map(str::to_string)
+        .ok_or_else(|| "it was not given with the scenario.".into())
+}
+
+/// Read a scenario file for a table. `lifted` names the keys a table file may
+/// carry beside the scenario. They are returned as written and are not imported.
+/// A file with table keys and no places is a table without a scenario.
+pub fn import_table_file(
+    path: &str,
+    lifted: &[&str],
+) -> Result<(Option<Value>, Map<String, Value>), String> {
+    let text = std::fs::read_to_string(path).map_err(|err| format!("{path}: {err}"))?;
+    table_parts(&text, lifted, beside_file(path))
+}
+
+fn table_parts(
+    text: &str,
+    lifted: &[&str],
+    journal: impl Fn(&str) -> Result<String, String>,
+) -> Result<(Option<Value>, Map<String, Value>), String> {
+    let mut value = parse_text(text).map_err(|problems| spoken(&problems))?;
+    let mut beside = Map::new();
+    if let Some(object) = value.as_object_mut() {
+        for key in lifted {
+            if let Some(found) = object.remove(*key) {
+                beside.insert((*key).to_string(), found);
+            }
+        }
+        if !beside.is_empty() && !object.contains_key("locations") {
+            beside.append(object);
+            return Ok((None, beside));
+        }
+    }
+    let document = scenario_with(value, journal).map_err(|problems| spoken(&problems))?;
+    Ok((Some(document), beside))
+}
+
+/// Opens a file beside this scenario. The caller has checked that it is one name.
+fn beside_file(path: &str) -> impl Fn(&str) -> Result<String, String> + '_ {
+    move |name| {
+        let folder = std::path::Path::new(path)
+            .parent()
+            .unwrap_or_else(|| std::path::Path::new("."));
+        std::fs::read_to_string(folder.join(name)).map_err(|err| err.to_string())
+    }
+}
+
+fn scenario_with(
+    value: Value,
+    journal: impl Fn(&str) -> Result<String, String>,
+) -> Result<Value, Vec<Diagnostic>> {
+    let mut document = load_scenario(value)?;
+    merge_journal_file(&mut document, journal)?;
+    Ok(document)
+}
+
+fn spoken(problems: &[Diagnostic]) -> String {
+    problems
+        .iter()
+        .map(|problem| format!("{}: {}", problem.path, problem.message))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn merge_journal_file(
+    document: &mut Value,
+    read: impl Fn(&str) -> Result<String, String>,
+) -> Result<(), Vec<Diagnostic>> {
     let Some(name) = document
         .get("journal_file")
         .and_then(Value::as_str)
@@ -1188,11 +1283,7 @@ fn merge_journal_file(document: &mut Value, path: &str) -> Result<(), Vec<Diagno
             "journal_file must be a file name beside this scenario. This file was not imported.",
         )]);
     }
-    let sibling = std::path::Path::new(path)
-        .parent()
-        .unwrap_or_else(|| std::path::Path::new("."))
-        .join(name);
-    let text = std::fs::read_to_string(&sibling).map_err(|err| {
+    let text = read(name).map_err(|err| {
         vec![diagnostic(
             "/journal_file",
             "UNREADABLE",
@@ -1256,7 +1347,7 @@ pub fn export_scenario(document: &str, encoding: &str) -> String {
     };
     let body = match encoding {
         "json" => serde_json::to_string(&saved).map_err(|err| err.to_string()),
-        "yaml" => serde_yaml::to_string(&saved).map_err(|err| err.to_string()),
+        "yaml" => crate::yaml_out::to_string(&saved),
         _ => unreachable!("encoding is checked above"),
     };
     match body {
@@ -1332,6 +1423,18 @@ fn scenario_shape(value: &mut Value) -> Option<Diagnostic> {
             return Some(problem);
         }
         drop_if_blank(object, key);
+    }
+    if let Some(genre) = object.get("genre").and_then(Value::as_str) {
+        if !GENRES.contains(&genre) {
+            return Some(diagnostic(
+                "/genre",
+                "UNSUPPORTED_GENRE",
+                format!(
+                    "unknown genre \"{genre}\". Use {}. This file was not imported.",
+                    GENRES.join(", ")
+                ),
+            ));
+        }
     }
     drop_if_null(object, "built_in");
     if let Some(problem) = optional_bool(object, "built_in") {
@@ -1729,7 +1832,7 @@ fn feature_sounds(feature: &mut Map<String, Value>, path: &str) -> Option<Diagno
     None
 }
 
-fn sibling_file_name(name: &str) -> bool {
+pub(crate) fn sibling_file_name(name: &str) -> bool {
     let path = std::path::Path::new(name);
     path.file_name().and_then(|file| file.to_str()) == Some(name)
         && !name.contains(':')
@@ -2078,6 +2181,10 @@ fn fact_list(object: &mut Map<String, Value>) -> Option<Diagnostic> {
             return Some(problem);
         }
         drop_if_blank(fact, "kind");
+        // Older Studio versions wrote "fact" for a fact about the world.
+        if fact.get("kind").and_then(Value::as_str) == Some("fact") {
+            fact.insert("kind".into(), json!("world"));
+        }
         match fact.get("kind").and_then(Value::as_str) {
             None => {}
             Some(kind) if FACT_KINDS.contains(&kind) => {}
@@ -3651,6 +3758,12 @@ mod tests {
             refused_person["diagnostics"][0]["path"],
             "/facts/0/known_by/0"
         );
+
+        let mut older = with_cold(with_maren(corridor()));
+        older["facts"][0]["kind"] = json!("fact");
+        let opened = parsed(&import_scenario(&older.to_string()));
+        assert_eq!(opened["ok"], json!(true), "{opened}");
+        assert_eq!(opened["document"]["facts"][0]["kind"], "world");
 
         let mut kind = with_cold(with_maren(corridor()));
         kind["facts"][0]["kind"] = json!("rumour");

@@ -19,7 +19,8 @@ concurrency:
 jobs:
   test-and-package:
     runs-on: macos-latest
-    timeout-minutes: 90
+    # Tests take about 75 minutes on a cold cache, and packaging builds release after them.
+    timeout-minutes: 150
     env:
       HAS_RUNE_TOKEN: ${{ secrets.RUNE_TOKEN != '' }}
       HAS_CERT: ${{ secrets.MACOS_CERT_P12 != '' }}
@@ -84,9 +85,7 @@ jobs:
         working-directory: studio
         run: cargo fmt --check
 
-      - name: Studio tests
-        run: python tools/agent_ci.py --studio
-
+      # The join link test opens this build in a browser.
       - name: Studio for browsers
         working-directory: studio
         run: |
@@ -95,7 +94,11 @@ jobs:
           rustup target add wasm32-unknown-unknown
           version=$(python3 -c 'import tomllib; print(next(p["version"] for p in tomllib.load(open("Cargo.lock","rb"))["package"] if p["name"]=="wasm-bindgen"))')
           cargo install wasm-bindgen-cli --version "$version" --locked
-          cargo build --locked --target wasm32-unknown-unknown --no-default-features
+          cargo metadata --locked --format-version 1 > /dev/null
+          bash web/build.sh
+
+      - name: Studio tests
+        run: python tools/agent_ci.py --studio
 
       - name: Import signing certificate
         if: env.HAS_CERT == 'true'

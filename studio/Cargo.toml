@@ -24,7 +24,6 @@ rune-kit = { git = "https://github.com/anomalyco/rune", rev = "f80b6982dee46f375
 qrcode = { version = "0.14", default-features = false }
 keyring = { version = "3", features = ["apple-native", "windows-native"], optional = true }
 ureq = { version = "2", optional = true }
-zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
 sha2 = "0.10"
 web-time = "1"
 
@@ -40,7 +39,10 @@ wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
 base64 = "0.22"
-web-sys = { version = "0.3", features = ["Window", "Location", "Storage", "Headers", "Request", "RequestInit", "RequestMode", "RequestCredentials", "Response", "XmlHttpRequest", "XmlHttpRequestResponseType"] }
+web-sys = { version = "0.3", features = ["Window", "Location", "Storage", "Headers", "Request", "RequestInit", "RequestMode", "RequestCredentials", "Response", "XmlHttpRequest", "XmlHttpRequestResponseType", "Document", "Element", "Node", "HtmlElement", "Navigator", "MediaDevices", "MediaStream", "MediaStreamConstraints", "MediaStreamTrack", "BaseAudioContext", "AudioContext", "AudioNode", "AudioDestinationNode", "MediaStreamAudioSourceNode", "ScriptProcessorNode", "AudioProcessingEvent", "AudioBuffer", "DomException", "Blob", "Url", "HtmlAnchorElement"] }
+
+[build-dependencies]
+flate2 = "1"
 
 # Cargo does not inherit patches from a git dependency. Keep this list and rev
 # aligned with Rune's workspace Cargo.toml when the pin moves.
