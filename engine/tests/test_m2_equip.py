@@ -31,9 +31,6 @@ def _hands(engine):
 class PythonEquip(unittest.TestCase):
     """The catalog decision, recorded before the procedures route plays it."""
 
-    def test_dicebound_stays_a_python_builtin(self):
-        self.assertEqual(systems.resolve_runtime("dicebound"), {"kind": "builtin"})
-
     def test_readying_the_lantern_holds_it_and_waits_one_round(self):
         _, engine, _ = dock(armed=True)
         pc = engine._resolve("pc")

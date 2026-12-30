@@ -10,7 +10,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from .test_catalogue_live_table import Seat, _host, _saved, _scenario
+from dmcore import serve
+from dmcore.provider import SCRIPTED_HOLDING, ScriptedProvider
+from dmcore.serve import build_app
+
+from .test_catalogue_live_table import Seat, _host, _log, _saved, _scenario
+from .test_catalogue_play_parity import _differences
 
 DECIDER, NARRATOR = "small-judge", "teller"
 
@@ -219,3 +224,48 @@ def test_the_question_to_a_small_model_names_no_real_place(tmp_path):
         assert '{"type":"glance"' in shapes
         for real in ("the-causeway", "lantern", "barrel", "ashward", "jamersons-letter", "the-captain"):
             assert real not in shapes
+
+
+@pytest.mark.parametrize("name", ["ember_hollow", "nightmare_dicebound", "signal_accord", "the_haunting"])
+def test_with_no_model_a_scripted_gm_answers_every_line(name, tmp_path):
+    """What Studio calls Offline. The table still does what a line plainly asks for."""
+    path = _scenario(name, tmp_path)
+    app = build_app(str(path), db=str(tmp_path / "python.sqlite"), campaign_id="table", seed=5, manual=False,
+                    provider=ScriptedProvider(), validate=True)
+    app._hold_live_rolls()
+    seat = app._party_pcs()[0].id
+    lines = ["I look around", *(f"I go to {place.name}" for place in app.scenario.locations.values()),
+             "What is this place?", "Propose a warrant: It holds", "I wait"]
+    host, player = Seat("host-of-this-test"), Seat("guest-of-this-test")
+    held = 0
+
+    def both(route, body):
+        asked = {"method": "POST", "path": route, "body": body, "gm": False, "seat": seat}
+        expected, theirs = serve.catalog_dispatch(app, asked)
+        status, ours = player.ask(route, body)
+        assert (status, ours.get("error")) == (expected, theirs.get("error")), (route, body)
+        return ours
+
+    def told(state):
+        return [(row["role"], row.get("text"), row.get("bubbles")) for row in state["transcript"]]
+
+    with _host(path, tmp_path / "table.sqlite", host, player, gm={"DM_PROVIDER": "scripted"}):
+        assert player.ask("/api/seats/claim", {"seat": seat})[0] == 200
+        assert player.ask("/api/state")[1]["gm_mode"] == "ai"
+        for line in lines:
+            both("/api/turn", {"text": line})
+            for _ in range(6):
+                state = player.ask("/api/state")[1]
+                if not state["waiting"]:
+                    break
+                both("/api/act", {"type": "continue_roll"})
+            asked = {"method": "GET", "path": "/api/state", "seat": seat, "gm": False}
+            expected = json.loads(json.dumps(serve.catalog_dispatch(app, asked)[1]))
+            # The first line names the game, which each table numbers its own way.
+            assert told(state)[1:] == told(expected)[1:], line
+            held += SCRIPTED_HOLDING in _said(state)
+    app.store.close()
+    assert held
+    saves = [tmp_path / "table.sqlite.catalog.sqlite", tmp_path / "python.sqlite"]
+    assert not _differences(*map(_saved, saves))
+    assert not _differences(*map(_log, saves))

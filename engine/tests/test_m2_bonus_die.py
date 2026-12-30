@@ -54,10 +54,6 @@ def _digit(face: int) -> int:
 class PythonBonusDie(unittest.TestCase):
     """The catalog decision, recorded before the procedures route plays it."""
 
-    def test_call_of_cthulhu_and_brp_stay_python_builtins(self):
-        self.assertEqual(systems.resolve_runtime("coc7"), {"kind": "builtin"})
-        self.assertEqual(systems.resolve_runtime("brp"), {"kind": "builtin"})
-
     def test_a_bonus_die_keeps_the_lower_tens_digit_including_the_zero_face(self):
         engine = _investigators()
         engine.roller = FakeRoller([10, 4, 6])

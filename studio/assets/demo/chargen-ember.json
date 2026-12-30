@@ -1,0 +1,507 @@
+{
+ "scenario": "Ember Hollow",
+ "system": {
+  "id": "ember-lite",
+  "name": "Ember-Lite",
+  "attributes": [
+   "STR",
+   "DEX",
+   "WIS",
+   "INT",
+   "CHA"
+  ]
+ },
+ "character_choice": {
+  "ruleset": "ember-lite",
+  "ruleset_name": "Ember-Lite",
+  "template": "ember",
+  "schema": {
+   "title": "Adventurer",
+   "summary": "Nine ability points (0–3 each), a weapon and armour; HP, AC and to-hit follow.",
+   "sections": [
+    {
+     "id": "identity",
+     "title": "Adventurer",
+     "kind": "fields",
+     "fields": [
+      {
+       "key": "name",
+       "label": "Name",
+       "type": "text",
+       "placeholder": "Your adventurer's name"
+      },
+      {
+       "key": "concept",
+       "label": "Concept",
+       "type": "text",
+       "placeholder": "Who they are in a line"
+      },
+      {
+       "key": "class",
+       "label": "Calling",
+       "type": "text",
+       "placeholder": "Warden, hedge-witch, scout …"
+      },
+      {
+       "key": "background",
+       "label": "Background",
+       "type": "longtext",
+       "placeholder": "Where they come from and why they are here"
+      },
+      {
+       "key": "look",
+       "label": "Look",
+       "type": "longtext",
+       "placeholder": "What people notice first"
+      }
+     ]
+    },
+    {
+     "id": "abilities",
+     "title": "Abilities",
+     "kind": "ratings",
+     "key": "abilities",
+     "signed": true,
+     "items": [
+      {
+       "name": "STR",
+       "min": 0,
+       "max": 3,
+       "step": 1
+      },
+      {
+       "name": "DEX",
+       "min": 0,
+       "max": 3,
+       "step": 1
+      },
+      {
+       "name": "WIS",
+       "min": 0,
+       "max": 3,
+       "step": 1
+      },
+      {
+       "name": "INT",
+       "min": 0,
+       "max": 3,
+       "step": 1
+      },
+      {
+       "name": "CHA",
+       "min": 0,
+       "max": 3,
+       "step": 1
+      }
+     ]
+    },
+    {
+     "id": "kit",
+     "title": "Weapon & armour",
+     "kind": "fields",
+     "fields": [
+      {
+       "key": "weapon",
+       "label": "Weapon",
+       "type": "choice",
+       "options": [
+        {
+         "id": "Dagger",
+         "label": "Dagger",
+         "help": "1d4 + DEX"
+        },
+        {
+         "id": "Short sword",
+         "label": "Short sword",
+         "help": "1d6 + DEX"
+        },
+        {
+         "id": "Mace",
+         "label": "Mace",
+         "help": "1d6 + STR"
+        },
+        {
+         "id": "Spear",
+         "label": "Spear",
+         "help": "1d6 + STR"
+        },
+        {
+         "id": "Longsword",
+         "label": "Longsword",
+         "help": "1d8 + STR"
+        },
+        {
+         "id": "Warhammer",
+         "label": "Warhammer",
+         "help": "1d8 + STR"
+        },
+        {
+         "id": "Shortbow",
+         "label": "Shortbow",
+         "help": "1d6 + DEX"
+        },
+        {
+         "id": "Sling",
+         "label": "Sling",
+         "help": "1d4 + DEX"
+        },
+        {
+         "id": "Staff",
+         "label": "Staff",
+         "help": "1d6 + STR"
+        }
+       ]
+      },
+      {
+       "key": "armour",
+       "label": "Armour",
+       "type": "choice",
+       "options": [
+        {
+         "id": "None",
+         "label": "None",
+         "help": "AC +0"
+        },
+        {
+         "id": "Leather",
+         "label": "Leather",
+         "help": "AC +1"
+        },
+        {
+         "id": "Mail",
+         "label": "Mail",
+         "help": "AC +2"
+        },
+        {
+         "id": "Leather and shield",
+         "label": "Leather and shield",
+         "help": "AC +2"
+        },
+        {
+         "id": "Mail and shield",
+         "label": "Mail and shield",
+         "help": "AC +3"
+        }
+       ]
+      }
+     ]
+    },
+    {
+     "id": "derived",
+     "title": "Derived",
+     "kind": "derived",
+     "items": [
+      {
+       "key": "max_hp",
+       "label": "HP"
+      },
+      {
+       "key": "ac",
+       "label": "AC"
+      },
+      {
+       "key": "to_hit",
+       "label": "To hit"
+      },
+      {
+       "key": "damage",
+       "label": "Damage"
+      }
+     ]
+    },
+    {
+     "id": "gear",
+     "title": "Gear",
+     "kind": "list",
+     "key": "gear",
+     "min": 0,
+     "max": 10
+    }
+   ],
+   "template": "ember",
+   "ruleset": "ember-lite",
+   "buildable": true
+  },
+  "premades": [
+   {
+    "id": "bram-holloway",
+    "name": "Bram Holloway",
+    "concept": "Road-warden who stayed when the road emptied",
+    "draft": {
+     "name": "Bram Holloway",
+     "class": "Warden",
+     "concept": "Road-warden who stayed when the road emptied",
+     "abilities": {
+      "STR": 3,
+      "DEX": 1,
+      "WIS": 2,
+      "INT": 1,
+      "CHA": 2
+     },
+     "weapon": "Longsword",
+     "armour": "Mail and shield",
+     "background": "Twenty years keeping the king's road; the king is gone and the road is not.",
+     "look": "Grey beard, dented helm, kind eyes.",
+     "gear": [
+      "Warden's horn",
+      "Rope (50 ft)",
+      "Three torches",
+      "Trail rations (5 days)"
+     ]
+    },
+    "sheet": {
+     "id": "bram-holloway",
+     "name": "Bram Holloway",
+     "class": "Warden",
+     "concept": "Road-warden who stayed when the road emptied",
+     "abilities": {
+      "STR": 3,
+      "DEX": 1,
+      "WIS": 2,
+      "INT": 1,
+      "CHA": 2
+     },
+     "weapon": "Longsword",
+     "armour": "Mail and shield",
+     "background": "Twenty years keeping the king's road; the king is gone and the road is not.",
+     "look": "Grey beard, dented helm, kind eyes.",
+     "gear": [
+      "Warden's horn",
+      "Rope (50 ft)",
+      "Three torches",
+      "Trail rations (5 days)"
+     ],
+     "max_hp": 14,
+     "hp": 14,
+     "ac": 14,
+     "to_hit": 3,
+     "damage": "1d8+3"
+    },
+    "issues": [],
+    "budgets": [
+     {
+      "label": "Ability points",
+      "used": 9,
+      "total": 9,
+      "section": "abilities"
+     }
+    ]
+   }
+  ],
+  "written": null,
+  "draft": null
+ },
+ "sheet_schema": {
+  "title": "Adventurer",
+  "summary": "Nine ability points (0–3 each), a weapon and armour; HP, AC and to-hit follow.",
+  "sections": [
+   {
+    "id": "identity",
+    "title": "Adventurer",
+    "kind": "fields",
+    "fields": [
+     {
+      "key": "name",
+      "label": "Name",
+      "type": "text",
+      "placeholder": "Your adventurer's name"
+     },
+     {
+      "key": "concept",
+      "label": "Concept",
+      "type": "text",
+      "placeholder": "Who they are in a line"
+     },
+     {
+      "key": "class",
+      "label": "Calling",
+      "type": "text",
+      "placeholder": "Warden, hedge-witch, scout …"
+     },
+     {
+      "key": "background",
+      "label": "Background",
+      "type": "longtext",
+      "placeholder": "Where they come from and why they are here"
+     },
+     {
+      "key": "look",
+      "label": "Look",
+      "type": "longtext",
+      "placeholder": "What people notice first"
+     }
+    ]
+   },
+   {
+    "id": "abilities",
+    "title": "Abilities",
+    "kind": "ratings",
+    "key": "abilities",
+    "signed": true,
+    "items": [
+     {
+      "name": "STR",
+      "min": 0,
+      "max": 3,
+      "step": 1
+     },
+     {
+      "name": "DEX",
+      "min": 0,
+      "max": 3,
+      "step": 1
+     },
+     {
+      "name": "WIS",
+      "min": 0,
+      "max": 3,
+      "step": 1
+     },
+     {
+      "name": "INT",
+      "min": 0,
+      "max": 3,
+      "step": 1
+     },
+     {
+      "name": "CHA",
+      "min": 0,
+      "max": 3,
+      "step": 1
+     }
+    ]
+   },
+   {
+    "id": "kit",
+    "title": "Weapon & armour",
+    "kind": "fields",
+    "fields": [
+     {
+      "key": "weapon",
+      "label": "Weapon",
+      "type": "choice",
+      "options": [
+       {
+        "id": "Dagger",
+        "label": "Dagger",
+        "help": "1d4 + DEX"
+       },
+       {
+        "id": "Short sword",
+        "label": "Short sword",
+        "help": "1d6 + DEX"
+       },
+       {
+        "id": "Mace",
+        "label": "Mace",
+        "help": "1d6 + STR"
+       },
+       {
+        "id": "Spear",
+        "label": "Spear",
+        "help": "1d6 + STR"
+       },
+       {
+        "id": "Longsword",
+        "label": "Longsword",
+        "help": "1d8 + STR"
+       },
+       {
+        "id": "Warhammer",
+        "label": "Warhammer",
+        "help": "1d8 + STR"
+       },
+       {
+        "id": "Shortbow",
+        "label": "Shortbow",
+        "help": "1d6 + DEX"
+       },
+       {
+        "id": "Sling",
+        "label": "Sling",
+        "help": "1d4 + DEX"
+       },
+       {
+        "id": "Staff",
+        "label": "Staff",
+        "help": "1d6 + STR"
+       }
+      ]
+     },
+     {
+      "key": "armour",
+      "label": "Armour",
+      "type": "choice",
+      "options": [
+       {
+        "id": "None",
+        "label": "None",
+        "help": "AC +0"
+       },
+       {
+        "id": "Leather",
+        "label": "Leather",
+        "help": "AC +1"
+       },
+       {
+        "id": "Mail",
+        "label": "Mail",
+        "help": "AC +2"
+       },
+       {
+        "id": "Leather and shield",
+        "label": "Leather and shield",
+        "help": "AC +2"
+       },
+       {
+        "id": "Mail and shield",
+        "label": "Mail and shield",
+        "help": "AC +3"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "derived",
+    "title": "Derived",
+    "kind": "derived",
+    "items": [
+     {
+      "key": "max_hp",
+      "label": "HP"
+     },
+     {
+      "key": "ac",
+      "label": "AC"
+     },
+     {
+      "key": "to_hit",
+      "label": "To hit"
+     },
+     {
+      "key": "damage",
+      "label": "Damage"
+     }
+    ]
+   },
+   {
+    "id": "gear",
+    "title": "Gear",
+    "kind": "list",
+    "key": "gear",
+    "min": 0,
+    "max": 10
+   }
+  ],
+  "template": "ember",
+  "ruleset": "ember-lite",
+  "buildable": true
+ },
+ "pc": {
+  "id": "pc",
+  "name": "Traveller",
+  "hp": 8,
+  "max_hp": 8
+ }
+}

@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from dmcore import core_bridge, procedures, systems
-from dmcore.blank_play import NATIVE_STILL, advantage_document
+from dmcore.blank_play import advantage_document
 from dmcore.contract import compile_profile
 from dmcore.dice import Roller, roller_from_campaign
 from dmcore.engine import Engine, EngineError
@@ -68,14 +68,6 @@ def _sheet(engine, actor):
 
 class PythonAdvantage(unittest.TestCase):
     """The catalog decision, recorded before the procedures route plays it."""
-
-    def test_fifth_stays_a_python_builtin(self):
-        self.assertEqual(systems.resolve_runtime("fifth"), {"kind": "builtin"})
-        self.assertEqual(systems.resolve_runtime("fourth"), {"kind": "builtin"})
-        self.assertEqual(systems.resolve_runtime("d20"), {"kind": "builtin"})
-        self.assertEqual(systems.resolve_runtime("ember-lite"), {"kind": "builtin"})
-        self.assertIn("catalog fifth resolves as a built-in engine", NATIVE_STILL)
-        self.assertIn("Engine.system_check still rolls the second d20", NATIVE_STILL)
 
     def test_a_tie_keeps_the_higher_die_and_one_point_under_changes_nothing_else(self):
         engine = _table()
