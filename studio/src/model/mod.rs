@@ -94,7 +94,6 @@ pub struct Studio {
     pub(crate) trail: Vec<crate::find::Return>,
     pub stats_n_det: i32,
     pub stats_n_live: i32,
-    pub stats_use_llm: bool,
     /// Whether the board inspector was open before entering Stats (restored on leave).
     pub stats_inspector_was_open: bool,
     pub books: Vec<Book>,
@@ -511,7 +510,6 @@ impl Studio {
             trail: Vec::new(),
             stats_n_det: 5,
             stats_n_live: 5,
-            stats_use_llm: false,
             stats_inspector_was_open: true,
             books,
             book: None,

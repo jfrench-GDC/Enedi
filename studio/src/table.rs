@@ -23,7 +23,7 @@ pub struct Desk {
     log: Option<Arc<Mutex<String>>>,
     /// A browser page opened at the table's GM address; the server's GM cookie grants the role.
     gm_page: bool,
-    /// Studio started or joined the native host, not `dmcore.serve`.
+    /// Studio started or joined the native host.
     native: bool,
 }
 

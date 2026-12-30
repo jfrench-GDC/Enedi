@@ -1,7 +1,6 @@
 //! Edits to a ruleset's world catalog (climates, statuses, surfaces, trigger kinds, clock
 //! types and ops) as data, one change at a time. The World screen reads and writes the same
-//! catalog the engine reads, so there is no JSON to type. Defaults mirror
-//! `engine/dmcore/world.py`.
+//! catalog the table reads, so there is no JSON to type.
 
 use rune_kit::NumberFieldState;
 use serde_json::{Map, Value, json};

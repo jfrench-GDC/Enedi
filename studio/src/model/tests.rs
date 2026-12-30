@@ -148,7 +148,6 @@ fn stats_section_index_and_replay_flag_gate() {
     let mut studio = Studio::sample();
     studio.stats_n_det = 2;
     studio.stats_n_live = 2;
-    studio.stats_use_llm = false;
     studio.select_stats_overview();
     assert_eq!(studio.section, Section::Stats);
     assert!(matches!(studio.selection, Selection::StatsOverview));

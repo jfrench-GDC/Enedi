@@ -759,11 +759,11 @@ mod tests {
         }
     }
 
-    // ---- parity with the web player -----------------------------------------------------
+    // ---- parity with the website -----------------------------------------------------
     //
-    // `engine/dmcore/web/dice.js` draws the same dice. Both are held to one fixture,
-    // `engine/tests/fixtures/dice-golden.json`, so a change to either side fails until
-    // the other agrees. Regenerate with `DICE_GOLDEN_WRITE=1 cargo test dice_golden`.
+    // `web/src/dice.rs` draws the same dice for the website. Both are held to one
+    // fixture, `engine/tests/fixtures/dice-golden.json`, so a change to either side
+    // fails until the other agrees. Regenerate with `DICE_GOLDEN_WRITE=1 cargo test dice_golden`.
 
     fn r2(x: f32) -> f64 {
         ((x as f64) * 100.0).round() / 100.0

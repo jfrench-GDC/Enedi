@@ -678,23 +678,6 @@ fn act_seat(seat: NativeSeat, port: u16, path: &str, body: &Value) -> Result<Val
             "seat": body.get("seat").or_else(|| body.get("id")).cloned().unwrap_or(Value::Null),
             "claim_id": body.get("claim_id").cloned().unwrap_or(json!(seat.connection_id)),
         }),
-        "/api/cancel" | "/api/decision/cancel" => json!({
-            "op": "cancel",
-            "connection_id": seat.connection_id,
-            "connection_token": seat.connection_token,
-            "command": body,
-        }),
-        "/api/shutdown" => json!({
-            "op": "shutdown",
-            "connection_id": seat.connection_id,
-            "connection_token": seat.connection_token,
-        }),
-        "/api/act" | "/api/gm/act" if procedure_body(body) => json!({
-            "op": "submit",
-            "connection_id": seat.connection_id,
-            "connection_token": seat.connection_token,
-            "command": body,
-        }),
         _ if procedure_body(body) => json!({
             "op": "submit",
             "connection_id": seat.connection_id,
@@ -1426,11 +1409,6 @@ pub mod tests {
         assert_eq!(roll["dice"].as_array().unwrap().len(), 4, "{roll}");
         assert!(rt.state.theater_dice_until.is_some(), "the dice tumble");
         assert!(rt.find("rolled-die-0-3").is_some());
-        if let Ok(path) = std::env::var("ENEDI_SHOW_ROLL") {
-            std::thread::sleep(Duration::from_millis(2100));
-            settle(&mut rt);
-            crate::tests::paint_studio(&mut rt, 1440, 900, &path);
-        }
 
         // Some deeds cost Vision, so the rounds go by until a die shows it.
         while number(&rt.state, "vision") == 0 {
@@ -1915,17 +1893,10 @@ pub mod tests {
         let played = ask(&["--cmd", "replay", "--campaign", game]);
         assert_eq!(played["ok"], true, "{played}");
 
-        let edit = "import sqlite3, sys
-db = sqlite3.connect(sys.argv[1])
-done = db.execute(\"DELETE FROM action_log WHERE campaign_id = ? AND seq < 6\", sys.argv[2:])
-db.commit()
-print(done.rowcount)";
-        let done = std::process::Command::new(test_python())
-            .args(["-c", edit, db.to_str().unwrap(), game])
-            .output()
-            .unwrap();
-        assert!(done.status.success(), "{done:?}");
-        assert_ne!(String::from_utf8_lossy(&done.stdout).trim(), "0");
+        let store = enedi_core::store::Store::open(db.to_str().unwrap()).unwrap();
+        let cut = "DELETE FROM action_log WHERE campaign_id = ?1 AND seq < 6";
+        assert_ne!(store.connection().execute(cut, [game]).unwrap(), 0);
+        drop(store);
         let changed = ask(&["--cmd", "replay", "--campaign", game]);
         assert_ne!(changed["ok"], true, "{changed}");
     }
@@ -2425,7 +2396,7 @@ print(done.rowcount)";
         let player_cancel = act(
             guest.port,
             false,
-            "/api/cancel",
+            "/api/act",
             &json!({"type": "cancel", "schema": 1, "id": "cmd-cancel-player"}),
         );
         assert!(
@@ -2438,7 +2409,7 @@ print(done.rowcount)";
         let cancelled = act(
             desk.port,
             true,
-            "/api/cancel",
+            "/api/act",
             &json!({"type": "cancel", "schema": 1, "id": "cmd-cancel"}),
         );
         assert!(cancelled.is_ok(), "{cancelled:?}");

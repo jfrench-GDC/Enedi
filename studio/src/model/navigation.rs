@@ -379,23 +379,12 @@ impl Studio {
                 {
                     take(&mut ids, rows);
                 }
-                if let Some(rows) = book
-                    .mechanics
-                    .get("catalogue")
-                    .and_then(|value| value.as_array())
-                {
-                    take(&mut ids, rows);
-                }
                 ids.len()
             },
             values: book
                 .mechanics
                 .iter()
-                .filter(|(key, value)| {
-                    key.as_str() != "procedures"
-                        && key.as_str() != "catalogue"
-                        && typed_setting(value)
-                })
+                .filter(|(key, value)| key.as_str() != "procedures" && typed_setting(value))
                 .count(),
             characters: book.characters.len()
                 + book
