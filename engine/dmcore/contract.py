@@ -123,6 +123,7 @@ _FIELDS = {
     "attribute": ("text", "text"),
     "auto_hit": ("number", "number"),
     "auto_miss": ("number", "number"),
+    "penalty": ("resource", "reference"),
     "cost": ("number", "number"),
     "defence": ("number", "number"),
     "blow": ("text", "text"),

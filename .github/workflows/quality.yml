@@ -152,6 +152,7 @@ jobs:
             core
             platform/services
           save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
       - name: The function that Neon runs
         run: |
           sh platform/services/build-wasm.sh
@@ -174,6 +175,7 @@ jobs:
             core
             platform/services
           save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
       - name: Rust decisions
         run: |
           cargo test --locked --manifest-path platform/services/Cargo.toml
