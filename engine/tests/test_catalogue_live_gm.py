@@ -195,6 +195,37 @@ def test_nobody_chose_a_model_so_a_person_runs_the_table(tmp_path):
         assert status == 200 and state["gm_mode"] == "human"
 
 
+@pytest.mark.parametrize("provider", ["ollama", "routed"])
+@pytest.mark.parametrize("said, kind", [("I look around", "glance"), ("I wait", "")])
+def test_a_model_does_not_walk_a_player_who_only_looks(provider, said, kind, tmp_path):
+    with _table(tmp_path, provider, name="nightmare_dicebound") as (model, _host, player, _database):
+        before = player.ask("/api/state")[1]
+        walk = {"type": "move", "location": "the-causeway"}
+        model.replies = [{"narration": "You climb to the causeway.", "actions": [walk]},
+                         {"narration": "The lamp swings over wet boards.", "actions": []}]
+        status, state = player.ask("/api/turn", {"text": said})
+        assert status == 200, state
+        assert state["location"]["id"] == before["location"]["id"] == "the-dock"
+        # The walk would have cost a round, and the fog there a point of Sanity and an omen.
+        assert state["pc"]["sanity"] == before["pc"]["sanity"] and not state["last_omen"]
+        assert "The lamp swings" in _said(state) and "climb to the causeway" not in _said(state)
+        kinds = [(row.get("meta") or {}).get("kind") for row in state["transcript"]]
+        assert "move" not in kinds and (not kind or kind in kinds)
+
+        model.replies = [{"narration": "", "actions": [walk]}, {"narration": "Stone stairs.", "actions": []}]
+        status, state = player.ask("/api/turn", {"text": "I look around, then walk up to the causeway"})
+        assert status == 200 and state["location"]["id"] == "the-causeway", state
+
+
+def test_the_question_to_a_small_model_names_no_real_place(tmp_path):
+    with _table(tmp_path, "routed", name="nightmare_dicebound") as (model, _host, player, _database):
+        player.ask("/api/turn", {"text": "I wait"})
+        shapes = model.asked[0]["messages"][0]["content"].split("GAME STATE\n")[0]
+        assert '{"type":"glance"' in shapes
+        for real in ("the-causeway", "lantern", "barrel", "ashward", "jamersons-letter", "the-captain"):
+            assert real not in shapes
+
+
 @pytest.mark.parametrize("name", ["ember_hollow", "nightmare_dicebound", "signal_accord", "the_haunting"])
 def test_with_no_model_a_scripted_gm_answers_every_line(name, tmp_path):
     """What Studio calls Offline. The table still does what a line plainly asks for."""
