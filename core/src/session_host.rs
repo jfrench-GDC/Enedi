@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
-use crate::executor::{apply_command, between_actions};
+use crate::executor::{apply_command, between_actions, remember_refusal};
 use crate::scenario_play::{self, Authority};
 use crate::seat_view;
 
@@ -754,6 +754,10 @@ fn apply_attached(
         if let Some(stored) = state.receipts.get(id) {
             let same = stored.get("command") == Some(&command)
                 || stored.get("payload") == Some(&command_payload(&command));
+            if same && stored["kind"] == "refusal" {
+                let why = stored["message"].as_str().unwrap_or("").to_string();
+                return refusal(state, "REFUSED", why, None);
+            }
             if same {
                 return duplicate_receipt(state, connection_id, campaign, stored);
             }
@@ -795,7 +799,9 @@ fn apply_attached(
         if campaign["scenario"].is_object() && scenario_play::seats(campaign).contains(&actor) {
             match seat_view::command_view(campaign, &actor, &target) {
                 Ok(view) => seen["view"] = view,
-                Err(err) => return refusal(state, "REFUSED", err, None),
+                Err(err) => {
+                    return keep_refusal(state, campaign_id, &session, &command, &seen, err)
+                }
             }
             // An action goes by what its own character knows, as its offer
             // did. An answer goes on with what the action started from.
@@ -817,9 +823,7 @@ fn apply_attached(
                 return refusal(state, "APPLY_FAILED", err.to_string(), None);
             }
         },
-        Err(err) => {
-            return refusal(state, "REFUSED", err, None);
-        }
+        Err(err) => return keep_refusal(state, campaign_id, &session, &command, &seen, err),
     };
     if let Some(actor) = command
         .get("actor")
@@ -903,6 +907,36 @@ fn apply_attached(
         }
     }
     body
+}
+
+/// Say why the rules refused a command, and store that answer under its id. The
+/// refusal and its place in the log are saved together, and nothing else changes.
+fn keep_refusal(
+    state: &HostState,
+    campaign_id: &str,
+    session: &Value,
+    command: &Value,
+    seen: &Value,
+    why: String,
+) -> Value {
+    let Some(id) = command["id"].as_str().filter(|id| !id.is_empty()) else {
+        return refusal(state, "REFUSED", why, None);
+    };
+    let mut next = state.clone();
+    let Some(campaign) = next.campaigns.get_mut(campaign_id) else {
+        return refusal(state, "REFUSED", why, None);
+    };
+    let mut session = remember_refusal(session, seen, &why);
+    tidy_log(&mut session);
+    if !campaign["session"].is_object() {
+        campaign["session"] = json!({});
+    }
+    campaign["session"]["command_log"] = session["command_log"].take();
+    next.receipts.insert(
+        id.to_string(),
+        json!({"kind": "refusal", "payload": command_payload(command), "message": why}),
+    );
+    refusal(&next, "REFUSED", why, None)
 }
 
 /// Put what the rules made of the table back in the campaign.
@@ -1898,8 +1932,16 @@ fn is_procedure_command(command: &Value) -> bool {
     )
 }
 
+/// The play so far, once somebody has made a move. A refusal is kept before that,
+/// and a session that holds nothing else is not play.
+pub(crate) fn begun(campaign: &Value) -> Option<&Value> {
+    let session = campaign["session"].as_object()?;
+    let played = session.keys().any(|key| key != "command_log");
+    (played || session.is_empty()).then(|| &campaign["session"])
+}
+
 fn command_session(campaign: &Value, _session: &Value) -> Option<Value> {
-    if let Some(session) = campaign.get("session") {
+    if let Some(session) = begun(campaign) {
         if session.get("document").is_some() {
             return Some(session.clone());
         }
@@ -1917,6 +1959,10 @@ fn command_session(campaign: &Value, _session: &Value) -> Option<Value> {
             // The scenario is not a rules input, and a result echoes its session.
             object.remove("scenario");
             object.remove("progress");
+            let refused = object.remove("session");
+            if let Some(log) = refused.as_ref().and_then(|kept| kept.get("command_log")) {
+                object.insert("command_log".into(), log.clone());
+            }
         }
         return Some(session);
     }
@@ -4291,6 +4337,51 @@ mod tests {
     }
 
     #[test]
+    fn a_refusal_is_kept_and_answers_the_same_request_again() {
+        let saved = call(json!({
+            "op": "save", "campaign_id": "dock-campaign", "campaign": procedure_campaign(),
+        }));
+        let attached = call(json!({
+            "op": "attach", "state": state_of(&saved), "connection_id": "ada",
+            "campaign_id": "dock-campaign",
+        }));
+        let attached = claim_attached(&attached, "ada", "ada");
+        let ask = |state: &Value, id: &str, inputs: Value| {
+            call(json!({
+                "op": "submit", "state": state, "connection_id": "ada",
+                "command": {"type": "play", "schema": 1, "id": id, "procedure": "later",
+                    "actor": "ada", "inputs": inputs},
+            }))
+        };
+        let first = ask(&state_of(&attached), "one", json!({}));
+        assert_eq!(first["code"], "REFUSED", "{first}");
+        let row = &first["state"]["campaigns"]["dock-campaign"]["session"]["command_log"]["one"];
+        assert_eq!(
+            (&row["seq"], &row["status"]),
+            (&json!(1), &json!("refused"))
+        );
+        assert_eq!(row["reason"], first["message"]);
+        assert_eq!(row["receipt"]["id"], "one");
+
+        // The table can do it now, and the old request still gets its old answer.
+        let mut richer = state_of(&first);
+        let table = &mut richer["campaigns"]["dock-campaign"];
+        let mut later = table["document"]["procedures"][0].clone();
+        later["id"] = json!("later");
+        let rules = table["document"]["procedures"].as_array_mut();
+        rules.unwrap().push(later);
+        let again = ask(&richer, "one", json!({}));
+        assert_eq!(again["message"], first["message"], "{again}");
+        assert_eq!(state_of(&again), richer);
+        let other = ask(&richer, "one", json!({"n": 1}));
+        assert_eq!(other["code"], "COMMAND_CONFLICT", "{other}");
+        let paid = ask(&richer, "two", json!({}));
+        assert_eq!(paid["code"], "APPLIED", "{paid}");
+        let log = &paid["state"]["campaigns"]["dock-campaign"]["session"]["command_log"];
+        assert_eq!(log["two"]["seq"], 2);
+    }
+
+    #[test]
     fn a_caller_session_cannot_replace_the_authored_document() {
         let attached = call(json!({
             "op": "attach",
@@ -4327,9 +4418,10 @@ mod tests {
             refused["state"]["campaigns"]["dock-campaign"]["document"],
             procedure_campaign()["document"]
         );
-        assert!(refused["state"]["campaigns"]["dock-campaign"]
-            .get("session")
-            .is_none());
+        // Only the refusal is kept, and none of the caller's rules.
+        let kept = &refused["state"]["campaigns"]["dock-campaign"]["session"];
+        assert_eq!(kept.as_object().unwrap().len(), 1, "{kept}");
+        assert_eq!(kept["command_log"]["cmd-rewrite"]["status"], "refused");
         let played = call(json!({
             "op": "apply",
             "state": state_of(&attached),
