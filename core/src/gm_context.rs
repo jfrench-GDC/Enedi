@@ -16,7 +16,7 @@ use crate::provider::{
     assemble_messages, gate_actions, ground_speech, phrase_in_sentence, HISTORY,
 };
 use crate::scenario_play;
-use crate::scene_graph::{notes, Familiar, SceneGraph, Seen};
+use crate::scene_graph::{self, notes, Familiar, SceneGraph, Seen};
 use crate::table_facts::{self, seat_name};
 use crate::typed_line;
 
@@ -103,6 +103,7 @@ pub fn prompt_to<'a>(
         person.map(|person| (&*graph, person)),
     );
     let mut state = told(campaign, &graph, person);
+    let unheard = scene_graph::unheard(line, &state.to_lowercase());
     if let Some(person) = person {
         let hidden = hidden(campaign, transcript, line, Some((&graph, person)));
         state.push_str(&recalled(&graph, person, line, &past, &hidden));
@@ -114,10 +115,11 @@ pub fn prompt_to<'a>(
     };
     let asked = match outcome {
         Some(outcome) => format!(
-            "{speaker}\n\n{}\n{}{}",
+            "{speaker}\n\n{}\n{}{}{}",
             came_of_it(campaign, outcome),
             bounds(campaign, &graph, person),
-            elsewhere(&graph, line, person)
+            elsewhere(&graph, line, person),
+            strangers(&graph, &unheard, person)
         ),
         None => speaker,
     };
@@ -153,11 +155,39 @@ fn elsewhere(graph: &SceneGraph, line: &str, person: Option<&str>) -> String {
     let mut note = format!("\n[Not here, and not able to hear or answer: {who}.");
     if person.is_none() {
         note.push_str(&format!(
-            " If the player asks about {who}, say only that {who} is not here, and that the \
-             player cannot tell from here how {who} is now."
+            " If the player asks where or how {who} is, say only that {who} is not here, and \
+             that the player cannot tell from here how {who} is now. If the player asks who \
+             {who} is, say only what GAME STATE says of {who}."
         ));
     }
     note + "]"
+}
+
+/// A line may name someone that nobody ever spoke of. Said by name, since a small
+/// model plays along with a daughter who never was.
+fn strangers(graph: &SceneGraph, unheard: &[String], person: Option<&str>) -> String {
+    if unheard.is_empty() {
+        return String::new();
+    }
+    let who = unheard.join(" or ");
+    let Some(person) = person else {
+        return format!("\n[The player knows nothing of {who}. If asked, say only that.]");
+    };
+    let name = graph.name(person);
+    let ties: Vec<String> = graph
+        .people_known(person)
+        .into_iter()
+        .filter(|row| !row.tie.is_empty())
+        .map(|row| format!("{} ({})", row.name, row.tie.trim_end_matches('.')))
+        .collect();
+    let ties = match ties.is_empty() {
+        true => String::new(),
+        false => format!(" {name} is truly tied to {}.", ties.join(", ")),
+    };
+    format!(
+        "\n[{name} has never heard the name {who} before now, and has no family or friend called \
+         {who}. {name} says so, and tells nothing about {who}.{ties}]"
+    )
 }
 
 /// Who may speak and of what, said again beside the line. A small model holds to
@@ -187,8 +217,8 @@ fn bounds(campaign: &Value, graph: &SceneGraph, person: Option<&str>) -> String 
             "[Answer as {name}. All that {name} knows: {known}.{own} If that does not answer the \
              player, {name} says so, in character, and guesses nothing. The player may be wrong or \
              lying: {name} has never heard of a person, a thing or a deed that is not listed here \
-             or in GAME STATE, not even one the player calls family of {name}, and says so. If the player speaks of doing something, {name} does not say \
-             that it would fail or be refused.]"
+             or in GAME STATE, and says so. If the player speaks of doing something, {name} does \
+             not say that it would fail or be refused.]"
         );
     }
     let mut counts = Vec::new();
@@ -623,13 +653,18 @@ fn told(campaign: &Value, graph: &SceneGraph, person: Option<&str>) -> String {
             people(&mut lines, campaign, graph, person);
         }
         None => {
-            section(&mut lines, "Carried", list(&open, "held"), |row| {
-                format!(
-                    "{}: {}",
-                    seat_name(campaign, text(row, "seat")),
-                    text(row, "name")
-                )
-            });
+            section(
+                &mut lines,
+                "Picked up and carried, so no longer lying anywhere",
+                list(&open, "held"),
+                |row| {
+                    format!(
+                        "{}: {}",
+                        seat_name(campaign, text(row, "seat")),
+                        text(row, "name")
+                    )
+                },
+            );
             people(&mut lines, campaign, graph, person);
             standings(&mut lines, graph);
         }
@@ -764,7 +799,7 @@ fn sight(lines: &mut Vec<String>, campaign: &Value, graph: &SceneGraph, name: &s
             .map(|(slot, items)| format!("{slot}: {}", table_facts::on_show(items)))
             .collect();
         if seen.is_empty() {
-            seen.push("nothing in their hands that stands out".into());
+            seen.push("nothing to notice in their hands".into());
         }
         seen.extend(
             [looks.hurt, looks.states.as_str()]
@@ -814,7 +849,7 @@ fn acquainted(lines: &mut Vec<String>, graph: &SceneGraph, person: &str) {
             let at = match (graph.stands_here(&row.id), row.home.as_str()) {
                 (true, _) => ", who is here".to_string(),
                 (_, "") => String::new(),
-                (_, home) => format!(", usually found at {home}"),
+                (_, home) => format!(", at {home} most days"),
             };
             format!("  - {}{at}{tie}{feels}", row.name)
         }));
@@ -824,10 +859,10 @@ fn acquainted(lines: &mut Vec<String>, graph: &SceneGraph, person: &str) {
         lines.push(format!("Places {name} knows:"));
         lines.extend(places.iter().map(|(id, well)| {
             let how = match well {
-                Familiar::Home => "where they are usually found",
+                Familiar::Home => "where they are most days",
                 Familiar::Well => "known well",
                 Familiar::Been => "they have been there",
-                Familiar::Near => "one step from there",
+                Familiar::Near => "the next place along",
                 Familiar::HeardOf => "known by name",
             };
             let more = match graph.thinks_of(person, id).as_str() {
@@ -984,7 +1019,7 @@ fn way(row: &Value) -> String {
     let name = if row["known"] == json!(true) {
         text(row, "name").to_string()
     } else {
-        "a way nobody has taken, so do not name it".to_string()
+        "a way that is still unknown to them, so do not name it".to_string()
     };
     let shut = match (row["locked"] == json!(true), text(row, "hint")) {
         (false, _) => String::new(),

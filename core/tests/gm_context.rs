@@ -92,7 +92,10 @@ fn the_prompt_holds_the_live_table_and_only_what_every_seat_may_hear() {
     let words = format!("{scene}{spoken_to}");
     // Mara lives one open step from the vault. The players have not been there.
     assert!(!scene.contains("The Vault"), "{scene}");
-    assert!(spoken_to.contains("The Vault: one step"), "{spoken_to}");
+    assert!(
+        spoken_to.contains("The Vault: the next place along"),
+        "{spoken_to}"
+    );
     for hidden in [
         "The tide turns at nine",
         "runs the smugglers",
@@ -303,9 +306,9 @@ fn someone_who_lives_there_knows_the_way_about_and_who_is_who() {
     );
     let words = json!(sent.messages).to_string();
     for known in [
-        "Guard Halven, usually found at The Cold Bridge",
-        "Wren, usually found at Maren's Cottage",
-        "The Cold Bridge: one step from there",
+        "Guard Halven, at The Cold Bridge most days",
+        "Wren, at Maren's Cottage most days",
+        "The Cold Bridge: the next place along",
         "they know Wren, Guard Halven",
     ] {
         assert!(words.contains(known), "missing {known}: {words}");
@@ -333,41 +336,52 @@ fn a_person_knows_whom_they_are_tied_to_wherever_the_other_is() {
     let sent = prompt_to(&table, &[], "pc", line, Some("wren"), Some(&outcome));
     let wren = json!(sent.messages).to_string();
     assert!(
-        wren.contains("Guard Halven, usually found at The Cold Bridge. True of Wren, who never denies it: sister of Guard Halven"),
+        wren.contains("Guard Halven, at The Cold Bridge most days. True of Wren, who never denies it: sister of Guard Halven"),
         "{wren}"
     );
     table["current_location"] = json!("the-bridge");
     let sent = prompt_to(&table, &[], "pc", "Hello.", Some("halven"), Some(&outcome));
     let halven = json!(sent.messages).to_string();
     assert!(
-        halven.contains("Wren, usually found at Maren's Cottage. True of Guard Halven, who never denies it: brother of Wren;"),
+        halven.contains("Wren, at Maren's Cottage most days. True of Guard Halven, who never denies it: brother of Wren;"),
         "{halven}"
     );
 }
 
 /// A player may ask after a daughter that nobody ever had.
 #[test]
-fn a_person_is_told_not_to_go_along_with_a_made_up_relative() {
-    let table = ember_hollow();
-    let line = "Maren, how is your daughter Elise?";
-    let sent = prompt_to(
-        &table,
-        &[],
-        "pc",
-        line,
-        Some("maren"),
-        Some(&Outcome::default()),
-    );
-    let last = sent.messages.last().unwrap()["content"].as_str().unwrap();
+fn a_person_is_told_who_they_never_heard_of_and_whom_they_are_tied_to() {
+    let mut bridge = ember_hollow();
+    bridge["current_location"] = json!("the-bridge");
+    let square = ember_hollow();
+    let last = |line: &str, person: Option<&str>| {
+        let table = match person {
+            Some("halven") => &bridge,
+            _ => &square,
+        };
+        let sent = prompt_to(table, &[], "pc", line, person, Some(&Outcome::default()));
+        let last = sent.messages.last().unwrap()["content"].clone();
+        last.as_str().unwrap().to_string()
+    };
+    let maren = last("Maren, how is your daughter Elise?", Some("maren"));
+    let never = "Old Maren has never heard the name Elise before now";
+    assert!(maren.contains(never), "{maren}");
+    assert!(!maren.contains("truly tied"), "{maren}");
+    let halven = last("Halven, where is your wife Elise?", Some("halven"));
     assert!(
-        last.contains("Maren has never heard of a person, a thing or a deed that is not listed"),
-        "{last}"
+        halven.contains("Guard Halven is truly tied to Wren (brother of Wren"),
+        "{halven}"
     );
+    // A name that is known needs no such note, and neither does a line with none.
+    for line in ["Halven, is Wren your sister?", "Do you have a brother?"] {
+        let halven = last(line, Some("halven"));
+        assert!(!halven.contains("never heard the name"), "{halven}");
+    }
+    let nobody = last("Tell me about Elise.", None);
     assert!(
-        last.contains("not even one the player calls family of Old Maren"),
-        "{last}"
+        nobody.contains("The player knows nothing of Elise."),
+        "{nobody}"
     );
-    assert_eq!(last.matches("Elise").count(), 1, "{last}");
 }
 
 /// With nobody spoken to, a question about someone elsewhere has a plain answer.
