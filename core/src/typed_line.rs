@@ -324,15 +324,22 @@ pub fn with_the_thing_named(
 ) -> Option<usize> {
     let names = |choice: &Choice| shared(line, choice, &[]).0 > 0;
     let pick = &choices[at];
-    if !pick.command["target"].is_string() || names(pick) || hedged(line) {
+    // A model may also pick a rule for deeds of any kind, which has no target.
+    let deed = pick.command["type"] == "play" && !is_topic(campaign, pick);
+    if !deed || names(pick) || hedged(line) {
         return None;
     }
+    let aim = &pick.command["target"];
+    let strikes = |row: &Choice| {
+        let target = &row.command["target"];
+        target.is_string() && (aim.is_null() || target == aim)
+    };
     let only = |fits: &dyn Fn(&Choice) -> bool| {
         let mut found = choices.iter().enumerate().filter(|(_, row)| fits(row));
         let first = found.next()?.0;
         found.next().is_none().then_some(first)
     };
-    only(&|row| row.command["target"] == pick.command["target"] && names(row))
+    only(&|row| strikes(row) && names(row))
         .or_else(|| only(&|row| row.blocked != DONE && names(row) && is_equip(campaign, row)))
 }
 
@@ -688,6 +695,8 @@ mod tests {
         assert_eq!(meant("I would not swing the board.", &stowed), None);
         let in_hand = [blow("Swing the nail board"), blow("Bare fist")];
         assert_eq!(meant(line, &in_hand), Some(0));
+        let any = [in_hand[0].clone(), choice("Attempt something")];
+        assert_eq!(meant(line, &any), Some(0));
         // A thing that is only lying near is not in anyone's hand.
         let near = [choice("Take The Nail Board"), blow("Bare fist")];
         assert_eq!(meant(line, &near), None);
