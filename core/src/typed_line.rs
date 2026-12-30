@@ -538,7 +538,7 @@ fn asks_about_someone(line: &str) -> bool {
     asks && !words.iter().any(of_the_scene)
 }
 
-/// Whether a line asks after a deed of the past, where the choice is another
+/// Whether a line asks when, or after a deed of the past, where the choice is another
 /// question: "Did you take anything from the Hollow?" is not "Ask what waits in
 /// the Hollow". A small model passes it on the one name they share.
 pub fn asks_another(line: &str, choice: &Choice) -> bool {
@@ -561,11 +561,17 @@ pub fn asks_another(line: &str, choice: &Choice) -> bool {
     let past = line_words
         .iter()
         .any(|word| matches!(word.as_str(), "did" | "have" | "has" | "had"));
+    // "What happens when I go in?" does not ask for a time.
+    let when = |words: &[String]| words.iter().any(|word| word == "when");
+    let asks_when = when(&label) != when(&line_words)
+        && line_words
+            .iter()
+            .find(|word| queries(std::slice::from_ref(*word)))
+            .is_some_and(|word| word == "when");
     label.first().is_some_and(|word| word == "ask")
         && queries(&label)
         && only_asks(line)
-        && past
-        && !queries(&line_words)
+        && (asks_when || past && !queries(&line_words))
 }
 
 /// Whether a line asks to hear something once more, so that the same words are
@@ -786,9 +792,14 @@ mod tests {
         let fires = choice("Ask why the fires died");
         let other = "Maren, did anyone cross the bridge just now?";
         assert!(asks_another(other, &fires));
+        assert!(asks_another("When was the last fire lit?", &waits));
+        assert!(!asks_another("How did the fires die?", &fires));
+        let begun = choice("Ask when the cold began");
+        assert!(!asks_another("When did the cold begin?", &begun));
         for same in [
             "What waits in the Hollow?",
             "Have you seen what waits in the Hollow?",
+            "What happens when I go into the Hollow?",
             "Can you tell me about the Hollow?",
             "I ask her about the Hollow.",
         ] {
