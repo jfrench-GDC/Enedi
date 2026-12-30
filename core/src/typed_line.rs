@@ -524,6 +524,8 @@ fn asks_about_someone(line: &str) -> bool {
         || says(&["what", "happened", "to"])
         || match words[..] {
             ["who", "is" | "s" | "was" | "are" | "were", ..] | ["why", _, ..] => true,
+            ["when" | "where" | "how", "did", what, ..] => what != "it",
+            ["when", "was" | "were", ..] => true,
             ["did" | "does", whom, _, ..] => !matches!(whom, "the" | "it" | "a" | "an" | "any"),
             _ => false,
         };
@@ -737,6 +739,10 @@ mod tests {
             "Does Wren have a secret?",
             "Did Wren take anything from the Hollow?",
             "What happened to Elise?",
+            "When did the cold begin?",
+            "Where did Elise go?",
+            "How did the fires die?",
+            "When was the bell hung?",
         ] {
             assert!(asks_about_someone(asked), "{asked}");
         }
@@ -750,6 +756,10 @@ mod tests {
             "Did I hit him?",
             "Does the door open?",
             "Did it work?",
+            "How did it go?",
+            "How did I do?",
+            "Where is the bridge?",
+            "When can I roll?",
             "I ring the bell.",
             "How hurt am I?",
         ] {
