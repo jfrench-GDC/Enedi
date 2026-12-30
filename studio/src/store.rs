@@ -8,7 +8,7 @@
 
 use std::collections::BTreeMap;
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 use web_time::Instant;
 
@@ -18,11 +18,13 @@ use enedi_core::library::{
     package_scenario, sha256_hex, write_file,
 };
 use enedi_core::packages::{Dependency, Pin, listing_key};
+use enedi_core::platform::currency::{self, Currency};
 use rune::TextEdit;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::model::{Book, Credits, Scenario, Studio, Surface};
+use crate::money;
 use crate::platform::{self, Apply, Fail, Session};
 #[cfg(not(feature = "native"))]
 use crate::ureq;
@@ -53,6 +55,8 @@ pub struct Listing {
     pub item_id: String,
     pub title: String,
     pub summary: String,
+    pub price_minor: i64,
+    pub price_currency: String,
     pub credits: Credits,
     pub version: i64,
     pub owner_name: String,
@@ -73,6 +77,8 @@ pub struct Submission {
     pub item_id: String,
     pub title: String,
     pub summary: String,
+    pub price_minor: i64,
+    pub price_currency: String,
     pub credits: Credits,
     pub declarations: Value,
     pub version: i64,
@@ -232,6 +238,9 @@ pub struct SubmitDraft {
     pub item_id: String,
     pub title: TextEdit,
     pub summary: TextEdit,
+    /// What the seller plans to ask, in `currency`. Empty means free.
+    pub price: TextEdit,
+    pub currency: &'static Currency,
     pub designer: TextEdit,
     pub author: TextEdit,
     pub publisher: TextEdit,
@@ -255,6 +264,24 @@ impl SubmitDraft {
             publisher: self.publisher.text.trim().to_string(),
             developer: self.developer.text.trim().to_string(),
         }
+    }
+
+    /// Carry the listing's words into the item itself, so whoever installs it
+    /// sees them too. A description the item already has stays as it is, since
+    /// the listing may show only its first paragraph. True when anything changed.
+    fn carry_into(
+        &self,
+        title: &mut String,
+        description: &mut String,
+        credit: &mut Credits,
+    ) -> bool {
+        let before = (title.clone(), description.clone(), credit.clone());
+        *title = self.title.text.trim().to_string();
+        if description.trim().is_empty() {
+            *description = self.summary.text.trim().to_string();
+        }
+        *credit = self.credits();
+        before != (title.clone(), description.clone(), credit.clone())
     }
 
     /// The declarations the store requires, or what is missing.
@@ -621,10 +648,23 @@ fn fetch_covers(session: &Session, ids: Vec<String>) {
     }
 }
 
+/// A shop released before planned prices ignores one. Say so before anything
+/// uploads, so that a price is never lost without a word.
+fn keeps_price(sent: &Value, started: &Value) -> Result<(), String> {
+    let kept = ["price_minor", "price_currency"]
+        .iter()
+        .all(|name| started[*name] == sent[*name]);
+    if kept || sent["price_minor"].as_i64().unwrap_or(0) == 0 {
+        return Ok(());
+    }
+    Err("The Shop can't keep a planned price yet. Clear the price to submit without one.".into())
+}
+
 fn submit(session: &Session, draft: Value, package: Package) -> Result<String, String> {
     let mut body = draft;
     body["package"] = json!({ "bytes": package.bytes.len(), "sha256": package.sha256 });
     let started = shop_post(session, "/submit/start", &body, false)?;
+    keeps_price(&body, &started)?;
     let id = started
         .get("id")
         .and_then(Value::as_str)
@@ -884,11 +924,20 @@ impl Studio {
         } else {
             credit.clone()
         };
-        let previous = self
-            .platform
-            .store
-            .latest_mine(kind, item_id)
-            .map(|row| row.declarations.clone());
+        let sent = self.platform.store.latest_mine(kind, item_id);
+        let summary = sent
+            .map(|row| row.summary.trim())
+            .filter(|text| !text.is_empty())
+            .unwrap_or(summary)
+            .to_string();
+        let priced = sent.filter(|row| row.price_minor > 0);
+        let currency = priced
+            .and_then(|row| currency::find(&row.price_currency))
+            .unwrap_or_else(|| money::home(&self.account));
+        let price = priced
+            .map(|row| currency.plain(row.price_minor))
+            .unwrap_or_default();
+        let previous = sent.map(|row| row.declarations.clone());
         let declared = |key: &str| {
             previous
                 .as_ref()
@@ -905,7 +954,9 @@ impl Studio {
             kind: kind.into(),
             item_id: item_id.into(),
             title: TextEdit::new(title),
-            summary: TextEdit::new(summary),
+            summary: TextEdit::new(&summary),
+            price: TextEdit::new(&price),
+            currency,
             designer: TextEdit::new(&credits.designer),
             author: TextEdit::new(&credits.author),
             publisher: TextEdit::new(&credits.publisher),
@@ -936,6 +987,43 @@ impl Studio {
         self.platform.store.submit = None;
     }
 
+    /// Save the submit sheet's title, description and credits in the item being sent.
+    fn keep_listing_words(&mut self, scenarios: &Path) -> Result<(), String> {
+        let Some(draft) = self.platform.store.submit.as_ref() else {
+            return Ok(());
+        };
+        if draft.kind == "scenario" {
+            let Some(at) = self.scenarios.iter().position(|s| s.id == draft.item_id) else {
+                return Ok(());
+            };
+            let mut scene = self.scenarios[at].clone();
+            if !draft.carry_into(&mut scene.title, &mut scene.description, &mut scene.credit) {
+                return Ok(());
+            }
+            let reply = crate::catalog::apply_board_in(&scene, false, false, scenarios)?;
+            if reply["ok"] != true {
+                let issues = reply["issues"].as_array().into_iter().flatten();
+                return Err(issues
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(" "));
+            }
+            self.scenarios[at] = crate::catalog::read_scenario(&scenarios.join(&scene.file))
+                .ok_or("The saved scenario did not open again.")?;
+        } else {
+            let Some(at) = self.books.iter().position(|b| b.id == draft.item_id) else {
+                return Ok(());
+            };
+            let mut book = self.books[at].clone();
+            if !draft.carry_into(&mut book.name, &mut book.says, &mut book.credit) {
+                return Ok(());
+            }
+            self.books[at] = crate::catalog::save_rules(&book, false)?;
+        }
+        self.load_fields();
+        Ok(())
+    }
+
     pub fn send_submission(&mut self) {
         let Some(session) = self.platform.session.clone() else {
             self.show_flash("Sign in to submit to the store.");
@@ -947,8 +1035,11 @@ impl Studio {
         if draft.sending {
             return;
         }
-        let declarations = match draft.declarations() {
-            Ok(value) => value,
+        let checked = draft
+            .declarations()
+            .and_then(|value| Ok((value, draft.currency.read(&draft.price.text)?)));
+        let (declarations, price) = match checked {
+            Ok(checked) => checked,
             Err(err) => {
                 if let Some(draft) = self.platform.store.submit.as_mut() {
                     draft.error = err;
@@ -964,6 +1055,8 @@ impl Studio {
             };
         let packaged = if dirty_here {
             Err("Save your changes first, then submit.".to_string())
+        } else if let Err(err) = self.keep_listing_words(&crate::hold::scenarios_dir()) {
+            Err(format!("The title and credits were not saved. {err}"))
         } else if kind == "scenario" {
             self.scenarios
                 .iter()
@@ -1006,6 +1099,8 @@ impl Studio {
             "item_id": item_id,
             "title": draft.title.text.trim(),
             "summary": draft.summary.text.trim(),
+            "price_minor": price,
+            "price_currency": draft.currency.code,
             "credits": draft.credits(),
             "declarations": declarations,
         });
@@ -1613,12 +1708,67 @@ mod tests {
     use enedi_core::library::{Placement, install_scenario, unpack};
 
     #[test]
+    fn the_listing_words_are_saved_in_the_scenario_that_is_sent() {
+        let root = std::env::temp_dir().join(format!("studio-listing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let file = root.join("untitled-scenario.yaml");
+        std::fs::write(
+            &file,
+            "id: untitled-scenario\ntitle: Untitled scenario\nruleset: dicebound\nstarting_location: start\nlocations:\n- id: start\n  name: Bedroom\nauthor: Justin\n",
+        )
+        .unwrap();
+        let mut s = Studio::sample();
+        s.scenarios
+            .push(crate::catalog::read_scenario(&file).unwrap());
+        s.open_submit_scenario("untitled-scenario");
+        let draft = s.platform.store.submit.as_mut().unwrap();
+        assert_eq!(draft.title.text, "Untitled scenario");
+        draft.title = TextEdit::new("Test Scenario");
+        draft.summary = TextEdit::new("Five rooms and a locked door.");
+        draft.designer = TextEdit::new("Mira");
+        s.keep_listing_words(&root).unwrap();
+
+        let saved = crate::catalog::read_scenario(&file).unwrap();
+        assert_eq!(saved.title, "Test Scenario");
+        assert_eq!(saved.description, "Five rooms and a locked door.");
+        assert_eq!(saved.credit.designer, "Mira");
+        assert_eq!(saved.credit.author, "Justin");
+        assert_eq!(saved.places[0].name, "Bedroom");
+        let held = s.scenarios.iter().find(|row| row.id == saved.id).unwrap();
+        assert_eq!(held.title, "Test Scenario");
+
+        // A shorter pitch in the Shop leaves the scenario's own description alone,
+        // and is still there when the sheet is opened again.
+        let draft = s.platform.store.submit.as_mut().unwrap();
+        draft.summary = TextEdit::new("Escape the house.");
+        let before = std::fs::read(&file).unwrap();
+        s.keep_listing_words(&root).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+        s.platform.store.mine.push(Submission {
+            kind: "scenario".into(),
+            item_id: "untitled-scenario".into(),
+            status: "pending".into(),
+            summary: "Escape the house.".into(),
+            ..Submission::default()
+        });
+        s.open_submit_scenario("untitled-scenario");
+        let draft = s.platform.store.submit.as_ref().unwrap();
+        assert_eq!(draft.title.text, "Test Scenario");
+        assert_eq!(draft.summary.text, "Escape the house.");
+        assert_eq!(draft.designer.text, "Mira");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn declarations_are_required_before_anything_uploads() {
         let mut draft = SubmitDraft {
             kind: "scenario".into(),
             item_id: "fog".into(),
             title: TextEdit::new("Fog"),
             summary: TextEdit::new(""),
+            price: TextEdit::new(""),
+            currency: currency::fallback(),
             designer: TextEdit::new(""),
             author: TextEdit::new("Mira"),
             publisher: TextEdit::new(""),
@@ -1824,6 +1974,22 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&installs);
         let _ = std::fs::remove_file(dir.join("store-probe.yaml"));
+    }
+
+    #[test]
+    fn a_shop_that_drops_the_price_is_refused_before_the_upload() {
+        let sent = json!({ "price_minor": 450, "price_currency": "GBP" });
+        let kept = json!({ "id": "a", "price_minor": 450, "price_currency": "GBP" });
+        assert!(keeps_price(&sent, &kept).is_ok());
+        let err = keeps_price(&sent, &json!({ "id": "a" })).unwrap_err();
+        assert!(err.contains("planned price"), "{err}");
+        assert!(
+            keeps_price(
+                &json!({ "price_minor": 0, "price_currency": "GBP" }),
+                &json!({ "id": "a" })
+            )
+            .is_ok()
+        );
     }
 
     #[test]

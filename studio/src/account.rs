@@ -66,6 +66,9 @@ pub struct Account {
     /// Google Drive OAuth access token for Pack Import (local prefs only).
     #[serde(default)]
     pub google_drive_token: String,
+    /// The currency prices are shown in. Empty follows this computer's region.
+    #[serde(default)]
+    pub currency: String,
 }
 
 impl Default for Account {
@@ -80,6 +83,7 @@ impl Default for Account {
             api_model: String::new(),
             api_key: String::new(),
             google_drive_token: String::new(),
+            currency: String::new(),
         }
     }
 }
@@ -338,7 +342,7 @@ fn http_get(url: &str) -> Result<String, String> {
     Ok(body.to_string())
 }
 
-pub fn page(s: &Studio, k: &Kit) -> (El, El, El) {
+pub fn page(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> (El, El, El) {
     let home = match s.account.home {
         ModelHome::Local => 0,
         ModelHome::Api => 1,
@@ -356,6 +360,19 @@ pub fn page(s: &Studio, k: &Kit) -> (El, El, El) {
             &s.account_name,
             |s| &mut s.account_name,
             false,
+        ))
+        .child(crate::money::picker(
+            s,
+            k,
+            layer,
+            "account-currency",
+            "Show prices in",
+            Some(crate::money::local()),
+            crate::money::chosen(&s.account),
+            |s, currency| {
+                s.account.currency = currency.map_or("", |found| found.code).into();
+                s.keep_account();
+            },
         ));
 
     let mut gm = col()

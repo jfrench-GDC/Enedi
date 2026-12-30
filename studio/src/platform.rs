@@ -547,6 +547,7 @@ pub struct Platform {
     pub opened: Option<String>,
     pub users: crate::users::Users,
     pub store: crate::store::Store,
+    pub rates: crate::money::Rates,
     fetched: Option<Instant>,
     pending: usize,
     tx: Sender<Outcome>,
@@ -555,11 +556,17 @@ pub struct Platform {
 
 impl Platform {
     pub fn new() -> Self {
+        Self::restored(load_session())
+    }
+
+    /// Start from the sign-in saved last time. Its role shows the Admin pages at
+    /// once; the server still decides what they may do, and News reads it again.
+    pub(crate) fn restored(session: Option<Session>) -> Self {
         let (tx, rx) = mpsc::channel();
         Self {
             feed: load_cached_feed(),
-            session: load_session(),
-            admin: false,
+            admin: session.as_ref().is_some_and(Session::is_admin_role),
+            session,
             note: String::new(),
             account_note: String::new(),
             loading: false,
@@ -578,6 +585,7 @@ impl Platform {
             opened: None,
             users: crate::users::Users::default(),
             store: crate::store::Store::new(),
+            rates: crate::money::Rates::default(),
             fetched: None,
             pending: 0,
             tx,

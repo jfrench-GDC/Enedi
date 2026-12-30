@@ -1,4 +1,4 @@
-//! Scenario board Stats — filterable aggregate dashboard + playthrough table + detail.
+//! Scenario board Playtest page: filterable aggregate dashboard + playthrough table + detail.
 
 use rune::{El, Family, TextStyle, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, Field, Kit};
@@ -39,6 +39,11 @@ pub(crate) struct Jobs {
 }
 
 impl Jobs {
+    #[cfg(test)]
+    pub(crate) fn fail(&mut self, error: &str) {
+        self.error = Some(error.into());
+    }
+
     pub(crate) fn cancel_read(&mut self) {
         self.pending = None;
         if let Some(reader) = &self.reader {
@@ -53,7 +58,7 @@ impl Jobs {
             match Reader::start(self.wake.clone()) {
                 Ok(reader) => self.reader = Some(reader),
                 Err(err) => {
-                    self.error = Some(format!("Could not start Stats worker: {err}"));
+                    self.error = Some(format!("Could not start the Playtest worker: {err}"));
                     return;
                 }
             }
@@ -240,7 +245,9 @@ fn finish_read(s: &mut Studio, id: u64, result: stats_jobs::Result) -> bool {
 fn try_job(receiver: &Receiver<stats_jobs::Result>) -> Option<stats_jobs::Result> {
     match receiver.try_recv() {
         Ok(result) => Some(result),
-        Err(TryRecvError::Disconnected) => Some(Err("Stats job stopped unexpectedly.".into())),
+        Err(TryRecvError::Disconnected) => {
+            Some(Err("The playtest job stopped unexpectedly.".into()))
+        }
         Err(TryRecvError::Empty) => None,
     }
 }
@@ -265,7 +272,7 @@ pub fn poll(s: &mut Studio) -> bool {
             Err(TryRecvError::Disconnected) => {
                 s.stats_jobs.reader = None;
                 if s.stats_jobs.pending.take().is_some() {
-                    s.stats_jobs.error = Some("Stats worker stopped. Try Refresh.".into());
+                    s.stats_jobs.error = Some("The Playtest worker stopped. Try Refresh.".into());
                     changed = true;
                 }
                 break;
@@ -340,8 +347,8 @@ pub fn sidebar(s: &Studio, k: &Kit) -> El {
         .min_h(0.0)
         .padding(12.0)
         .gap(14.0)
-        .fill(shell::color("#0B121C"))
-        .border_sides([0.0, 1.0, 0.0, 0.0], shell::color("#E8DCC8").alpha(0.10));
+        .fill(shell::ink())
+        .border_sides([0.0, 1.0, 0.0, 0.0], shell::bone().alpha(0.10));
 
     if let Selection::Playthrough(id) = &s.selection {
         let id = id.clone();
@@ -422,7 +429,7 @@ fn rail_divider(key: &str) -> El {
     el().key(key)
         .w_full()
         .h(1.0)
-        .fill(shell::color("#E8DCC8").alpha(0.12))
+        .fill(shell::bone().alpha(0.12))
 }
 
 fn filter_group(
@@ -438,8 +445,8 @@ fn filter_group(
         .gap(8.0)
         .padding(10.0)
         .radius(8.0)
-        .fill(shell::color("#121A24"))
-        .border(1.0, shell::color("#E8DCC8").alpha(0.10))
+        .fill(shell::ink_deep())
+        .border(1.0, shell::bone().alpha(0.10))
         .child(shell::kicker(k, title));
 
     let mut chips = col().w_full().gap(6.0);
@@ -490,9 +497,9 @@ fn dashboard_page(s: &Studio, k: &Kit) -> El {
 
     if let Some(error) = &s.stats_jobs.error {
         let text = if s.stats_dashboard.is_some() {
-            format!("Could not refresh Stats. Showing the last loaded data. {error}")
+            format!("Could not refresh Playtest. Showing the last loaded data. {error}")
         } else {
-            format!("Could not load Stats. {error}")
+            format!("Could not load Playtest. {error}")
         };
         page = page.child(shell::prose(k, &text));
     }
@@ -529,16 +536,13 @@ fn scorecard_header(s: &Studio, k: &Kit, empty: bool) -> El {
         .unwrap_or_else(|| "Scenario".into());
     let focused = s.stats_focus_campaign.is_some();
     let (pill, pill_fill) = if s.stats_jobs.pending.is_some() {
-        ("UPDATING…".to_string(), shell::color("#1C2633"))
+        ("UPDATING…".to_string(), shell::ink_raise())
     } else if s.stats_jobs.error.is_some() {
         ("REFRESH FAILED".to_string(), shell::color("#6B3A2A"))
     } else if empty {
-        ("NO DATA".to_string(), shell::color("#2a2622"))
+        ("NO DATA".to_string(), shell::ink_raise())
     } else if focused {
-        (
-            "FOCUSED RUN".to_string(),
-            shell::color("#C6A15A").alpha(0.28),
-        )
+        ("FOCUSED RUN".to_string(), shell::brass().alpha(0.28))
     } else {
         let runs = s
             .stats_dashboard
@@ -566,8 +570,8 @@ fn scorecard_header(s: &Studio, k: &Kit, empty: bool) -> El {
         .items_center()
         .padding(14.0)
         .radius(8.0)
-        .fill(shell::color("#121A24"))
-        .border(1.0, shell::color("#E8DCC8").alpha(0.12))
+        .fill(shell::ink_deep())
+        .border(1.0, shell::bone().alpha(0.12))
         .child(
             col()
                 .gap(2.0)
@@ -599,7 +603,7 @@ fn scorecard_header(s: &Studio, k: &Kit, empty: bool) -> El {
             .py(6.0)
             .radius(999.0)
             .fill(pill_fill)
-            .border(1.0, shell::color("#E8DCC8").alpha(0.16))
+            .border(1.0, shell::bone().alpha(0.16))
             .shrink(),
     )
 }
@@ -736,8 +740,8 @@ fn chip(k: &Kit, role: &str, value: &str) -> El {
                 .px(8.0)
                 .py(4.0)
                 .radius(6.0)
-                .fill(shell::color("#1C2633"))
-                .border(1.0, shell::color("#E8DCC8").alpha(0.14))
+                .fill(shell::ink_raise())
+                .border(1.0, shell::bone().alpha(0.14))
                 .shrink(),
         )
 }
@@ -889,8 +893,8 @@ fn kpi_card(
         .gap(6.0)
         .padding(14.0)
         .radius(8.0)
-        .fill(shell::color("#121A24"))
-        .border(1.0, shell::color("#E8DCC8").alpha(0.12))
+        .fill(shell::ink_deep())
+        .border(1.0, shell::bone().alpha(0.12))
         .child(
             row()
                 .w_full()
@@ -904,7 +908,7 @@ fn kpi_card(
                             weight: 650.0,
                             ..k.ty.small
                         })
-                        .color(shell::brass())
+                        .color(shell::dark_kicker())
                         .shrink(),
                 ),
         )
@@ -928,6 +932,9 @@ fn kpi_card(
                     ..k.ty.small
                 })
                 .color(shell::muted())
+                .wrap()
+                .w_full()
+                .min_w(0.0)
                 .pt(4.0),
         )
 }
@@ -986,8 +993,8 @@ fn chart_panel(k: &Kit, title: &str, subtitle: &str, body: El) -> El {
         .gap(8.0)
         .padding(14.0)
         .radius(8.0)
-        .fill(shell::color("#121A24"))
-        .border(1.0, shell::color("#E8DCC8").alpha(0.10))
+        .fill(shell::ink_deep())
+        .border(1.0, shell::bone().alpha(0.10))
         .child(shell::kicker(k, title))
         .child(
             text(subtitle.to_owned())
@@ -996,7 +1003,10 @@ fn chart_panel(k: &Kit, title: &str, subtitle: &str, body: El) -> El {
                     weight: 500.0,
                     ..k.ty.small
                 })
-                .color(shell::muted()),
+                .color(shell::muted())
+                .wrap()
+                .w_full()
+                .min_w(0.0),
         )
         .child(body)
 }
@@ -1034,6 +1044,9 @@ fn routes_body(k: &Kit, dash: &serde_json::Value) -> El {
                     ..k.ty.small
                 })
                 .color(shell::muted())
+                .wrap()
+                .w_full()
+                .min_w(0.0)
                 .pt(6.0),
         );
     }
@@ -1106,10 +1119,10 @@ fn outcome_stack(k: &Kit, dash: &serde_json::Value) -> El {
                 .h(18.0)
                 .radius(4.0)
                 .clip_soft(0.0)
-                .fill(shell::color("#2a2622"))
+                .fill(shell::ink_raise())
                 .child(el().h_full().grow(w / sum).fill(shell::color("#6B8F71")))
                 .child(el().h_full().grow(l / sum).fill(shell::color("#B85C38")))
-                .child(el().h_full().grow(i / sum).fill(shell::brass().alpha(0.55))),
+                .child(el().h_full().grow(i / sum).fill(shell::dark_kicker())),
         )
         .child(legend_row(
             k,
@@ -1127,7 +1140,7 @@ fn outcome_stack(k: &Kit, dash: &serde_json::Value) -> El {
             k,
             "Incomplete",
             &format!("{incomplete_n} · {incomplete}%"),
-            shell::brass(),
+            shell::dark_kicker(),
         ))
 }
 
@@ -1227,7 +1240,7 @@ fn meter_row_value(
                             weight: 650.0,
                             ..k.ty.small
                         })
-                        .color(shell::brass()),
+                        .color(shell::dark_kicker()),
                 ),
         )
         .child(
@@ -1236,7 +1249,7 @@ fn meter_row_value(
                 .h(8.0)
                 .radius(4.0)
                 .clip_soft(0.0)
-                .fill(shell::color("#2a2622"))
+                .fill(shell::ink_raise())
                 .child(el().h_full().grow(fill).fill(fill_color))
                 .child(el().h_full().grow(rest)),
         )
@@ -1249,8 +1262,8 @@ fn scorecard_plate(k: &Kit, title: &str, body: El) -> El {
         .gap(8.0)
         .padding(12.0)
         .radius(8.0)
-        .fill(shell::color("#121A24"))
-        .border(1.0, shell::color("#E8DCC8").alpha(0.10))
+        .fill(shell::ink_deep())
+        .border(1.0, shell::bone().alpha(0.10))
         .child(shell::kicker(k, title))
         .child(body)
 }
@@ -1266,7 +1279,7 @@ fn versions_table(k: &Kit, dash: &serde_json::Value) -> El {
         .w_full()
         .gap(0.0)
         .radius(6.0)
-        .border(1.0, shell::color("#E8DCC8").alpha(0.10))
+        .border(1.0, shell::bone().alpha(0.10))
         .clip_soft(0.0)
         .child(table_header(
             k,
@@ -1307,7 +1320,7 @@ fn playthrough_table(s: &Studio, k: &Kit, dash: &serde_json::Value) -> El {
         .w_full()
         .gap(0.0)
         .radius(6.0)
-        .border(1.0, shell::color("#E8DCC8").alpha(0.10))
+        .border(1.0, shell::bone().alpha(0.10))
         .clip_soft(0.0)
         .child(table_header(
             k,
@@ -1396,16 +1409,16 @@ fn playthrough_table(s: &Studio, k: &Kit, dash: &serde_json::Value) -> El {
             .on_press(move |studio: &mut Studio| studio.focus_stats_campaign(&cid));
 
         let fill = if selected {
-            shell::color("#C6A15A").alpha(0.18)
+            shell::brass().alpha(0.18)
         } else if zebra {
-            shell::color("#101820")
+            shell::ink()
         } else {
-            shell::color("#0E1520")
+            shell::ink_deep()
         };
         table = table.child(
             cells
                 .fill(fill)
-                .border_sides([0.0, 0.0, 1.0, 0.0], shell::color("#E8DCC8").alpha(0.08))
+                .border_sides([0.0, 0.0, 1.0, 0.0], shell::bone().alpha(0.08))
                 .key(format!("stats-row-{id}")),
         );
     }
@@ -1449,7 +1462,7 @@ fn outcome_pill(k: &Kit, outcome: &str) -> El {
         "won" => ("WON".to_string(), shell::color("#3D5A45")),
         "lost" => ("LOST".to_string(), shell::color("#6B3A2A")),
         "incomplete" | "active" => ("INCOMPLETE".to_string(), shell::color("#3A3428")),
-        other => (other.to_uppercase(), shell::color("#2a2622")),
+        other => (other.to_uppercase(), shell::ink_raise()),
     };
     text(label)
         .font(TextStyle {
@@ -1462,7 +1475,7 @@ fn outcome_pill(k: &Kit, outcome: &str) -> El {
         .py(3.0)
         .radius(4.0)
         .fill(fill)
-        .border(1.0, shell::color("#E8DCC8").alpha(0.12))
+        .border(1.0, shell::bone().alpha(0.12))
         .shrink()
 }
 
@@ -1473,8 +1486,8 @@ fn table_header(k: &Kit, labels: &[&str], grows: &[f32]) -> El {
         .items_center()
         .px(10.0)
         .py(8.0)
-        .fill(shell::color("#1C2633"))
-        .border_sides([0.0, 0.0, 1.0, 0.0], shell::color("#E8DCC8").alpha(0.12));
+        .fill(shell::ink_raise())
+        .border_sides([0.0, 0.0, 1.0, 0.0], shell::bone().alpha(0.12));
     for (label, grow) in labels.iter().zip(grows.iter()) {
         line = line.child(
             text((*label).to_owned())
@@ -1483,7 +1496,7 @@ fn table_header(k: &Kit, labels: &[&str], grows: &[f32]) -> El {
                     weight: 700.0,
                     ..k.ty.small
                 })
-                .color(shell::brass())
+                .color(shell::dark_kicker())
                 .grow(*grow)
                 .min_w(0.0)
                 .truncate_fade(),
@@ -1500,11 +1513,11 @@ fn table_data_row(k: &Kit, values: &[&str], grows: &[f32], zebra: bool) -> El {
         .px(10.0)
         .py(7.0)
         .fill(if zebra {
-            shell::color("#101820")
+            shell::ink()
         } else {
-            shell::color("#0E1520")
+            shell::ink_deep()
         })
-        .border_sides([0.0, 0.0, 1.0, 0.0], shell::color("#E8DCC8").alpha(0.08));
+        .border_sides([0.0, 0.0, 1.0, 0.0], shell::bone().alpha(0.08));
     for (value, grow) in values.iter().zip(grows.iter()) {
         line = line.child(cell_text(k, value).grow(*grow).min_w(0.0));
     }
@@ -1539,8 +1552,8 @@ fn batch_controls(s: &Studio, k: &Kit) -> El {
         .gap(10.0)
         .padding(12.0)
         .radius(8.0)
-        .fill(shell::color("#121A24"))
-        .border(1.0, shell::color("#E8DCC8").alpha(0.10))
+        .fill(shell::ink_deep())
+        .border(1.0, shell::bone().alpha(0.10))
         .child(section_title(k, "Automated playtests"))
         .child(
             row()
@@ -1696,7 +1709,7 @@ fn timeline_table(k: &Kit, doc: &serde_json::Value) -> El {
         .w_full()
         .gap(0.0)
         .radius(8.0)
-        .border(1.0, shell::color("#E8DCC8").alpha(0.10))
+        .border(1.0, shell::bone().alpha(0.10))
         .child(table_header(k, &["Kind", "Type"], &[0.6, 1.4]));
     for row in timeline.iter().take(60) {
         let kind = row.get("kind").and_then(|v| v.as_str()).unwrap_or("?");
@@ -1717,7 +1730,7 @@ fn rolls_table(k: &Kit, doc: &serde_json::Value) -> El {
         .w_full()
         .gap(0.0)
         .radius(8.0)
-        .border(1.0, shell::color("#E8DCC8").alpha(0.10))
+        .border(1.0, shell::bone().alpha(0.10))
         .child(table_header(
             k,
             &["Purpose", "Formula", "Total", "Outcome"],

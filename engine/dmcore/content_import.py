@@ -49,7 +49,7 @@ def export_saved(document: dict, encoding: str) -> dict:
 
 
 def import_scenario(text: str) -> dict:
-    """Read a scenario file. A missing start or unreachable place is refused."""
+    """Read a scenario file. A missing start is refused."""
     return _report("import_scenario", text)
 
 

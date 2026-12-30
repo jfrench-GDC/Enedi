@@ -1,4 +1,4 @@
-//! Background jobs for Studio Stats. Dashboard, list, versions, dossier,
+//! Background jobs for Studio's Playtest page. Dashboard, list, versions, dossier,
 //! replay, and batch read or write the campaign file in process.
 
 use rune::Waker;
@@ -12,7 +12,7 @@ fn native_query(args: &[String]) -> Result {
     #[cfg(target_arch = "wasm32")]
     {
         let _ = args;
-        Err("Stats reads the native campaign file.".into())
+        Err("Playtest reads the native campaign file.".into())
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -27,7 +27,7 @@ fn native_query(args: &[String]) -> Result {
             args,
         ) {
             Ok(Some(value)) => Ok(value),
-            Ok(None) => Err("Stats does not know that command.".into()),
+            Ok(None) => Err("Playtest does not know that command.".into()),
             Err(error) => Err(error),
         }
     }
@@ -100,7 +100,7 @@ impl Reader {
         *self.pending.lock().unwrap() = Some((id, args));
         match self.notify.try_send(()) {
             Ok(()) | Err(mpsc::TrySendError::Full(())) => Ok(()),
-            Err(mpsc::TrySendError::Disconnected(())) => Err("Stats worker stopped.".into()),
+            Err(mpsc::TrySendError::Disconnected(())) => Err("The Playtest worker stopped.".into()),
         }
     }
 

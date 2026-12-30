@@ -2,6 +2,37 @@
 
 use super::*;
 
+/// Drop every exit, door and position that names a place no longer in the draft.
+/// The answer names who and what stood there, since they now stand nowhere.
+fn forget_place(scene: &mut Scenario, id: &str) -> String {
+    for place in &mut scene.places {
+        place.exits.retain(|exit| exit != id);
+        place.doors.retain(|door| door.to != id);
+    }
+    if scene.ending == id {
+        scene.ending.clear();
+    }
+    let mut left = Vec::new();
+    for person in scene.people.iter_mut().filter(|row| row.place == id) {
+        person.place.clear();
+        left.push(person.name.clone());
+    }
+    for item in scene.items.iter_mut().filter(|row| row.at == id) {
+        item.at.clear();
+        item.feature.clear();
+        left.push(item.name.clone());
+    }
+    for threat in scene.threats.iter_mut().filter(|row| row.place == id) {
+        threat.place.clear();
+        left.push(threat.name.clone());
+    }
+    if left.is_empty() {
+        String::new()
+    } else {
+        format!(" Now without a place: {}.", left.join(", "))
+    }
+}
+
 impl Studio {
     pub fn select_feature(&mut self, place: &str, id: &str) {
         self.selection = Selection::Feature {
@@ -331,6 +362,7 @@ impl Studio {
             }
         }
         let selection = self.selection.clone();
+        let mut left = String::new();
         let Some(scene) = self.open_scenario_mut() else {
             return;
         };
@@ -367,16 +399,33 @@ impl Studio {
             Selection::Aim(index) => edit(&mut scene.aims, Some(*index), step),
             _ => None,
         };
+        if let (Selection::Place(id), None, Some(_)) = (&selection, step, moved_to) {
+            left = forget_place(scene, id);
+        }
         let Some(index) = moved_to else {
             self.status = "There is no row in that direction.".into();
             return;
         };
         if step.is_none() {
-            if matches!(&selection, Selection::Place(id) if *id == self.focus) {
-                self.focus.clear();
+            self.status = "Removed from the draft. Check references before saving.".into();
+            if let Selection::Place(id) = &selection {
+                if *id == self.focus {
+                    self.focus.clear();
+                }
+                // A link still on offer would lead to the place that is gone.
+                let names = |link: &Option<(String, String)>| {
+                    link.as_ref()
+                        .is_some_and(|(from, to)| from == id || to == id)
+                };
+                if names(&self.board_reverse) {
+                    self.board_reverse = None;
+                }
+                if names(&self.graph_edge) {
+                    self.graph_edge = None;
+                }
+                self.status = format!("Removed the place and the exits that led to it.{left}");
             }
             self.selection = Selection::None;
-            self.status = "Removed from the draft. Check references before saving.".into();
         } else {
             if matches!(selection, Selection::Aim(_)) {
                 self.selection = Selection::Aim(index);

@@ -242,9 +242,38 @@ pub struct Item {
 }
 
 impl Item {
-    /// Weapons, tools, and improvised gear. The editor keeps these off the key-item list.
+    /// Weapons, tools and armour are listed on Gear, and every other item on Items.
     pub fn is_gear(&self) -> bool {
-        matches!(self.kind.as_str(), "weapon" | "tool" | "improvised")
+        matches!(
+            self.kind.as_str(),
+            "weapon" | "tool" | "armor" | "improvised"
+        )
+    }
+
+    /// The kinds an author may choose between, as id and label. Each list keeps to its
+    /// own tab, so a choice never takes the item off the tab it is on.
+    pub fn kinds(&self) -> &'static [(&'static str, &'static str)] {
+        if self.is_gear() {
+            &[("weapon", "Weapon"), ("tool", "Tool"), ("armor", "Armor")]
+        } else {
+            &[
+                ("document", "Document"),
+                ("clue", "Clue"),
+                ("collectable", "Collectable"),
+                ("consumable", "Consumable"),
+                ("generic", "Generic"),
+            ]
+        }
+    }
+
+    /// What its card on the map is headed with.
+    pub fn card_kind(&self) -> &'static str {
+        match self.kind.as_str() {
+            "weapon" | "improvised" => "Weapon",
+            "tool" => "Tool",
+            "armor" => "Armor",
+            _ => "Item",
+        }
     }
 }
 

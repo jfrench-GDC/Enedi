@@ -131,7 +131,7 @@ fn item_section(s: &Studio, k: &Kit, scene: &crate::model::Scenario, gear: bool)
         .collect();
     let (title, add) = if gear {
         (
-            "Weapons",
+            "Gear",
             add_button(k, "Add", "add-weapon", |s: &mut Studio| s.add_weapon()),
         )
     } else {
@@ -454,11 +454,11 @@ fn camera_bar(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         strip = strip.child(view.build(k, layer));
     }
 
-    if s.board_reverse.is_some() {
+    if s.section == Section::Locations && s.board_reverse.is_some() {
         strip = strip.child(
-            Button::new("Link back")
-                .variant(ButtonVariant::Submit)
-                .help("Finish the two-way link")
+            Button::new("Add the way back")
+                .variant(ButtonVariant::Outline)
+                .help("The new link goes one way. Press to let players come back too.")
                 .on_press(|s: &mut Studio| s.board_accept_reverse())
                 .build(k)
                 .key("board-link-back"),
@@ -622,7 +622,7 @@ fn section_bar(s: &Studio, k: &Kit) -> El {
         (4, "Flow"),
         (7, "Rules"),
         (5, "Sheets"),
-        (6, "Stats"),
+        (6, "Playtest"),
     ] {
         let on = s.section.index() == index;
         bar = bar.child(
@@ -642,7 +642,7 @@ fn section_bar(s: &Studio, k: &Kit) -> El {
 
 fn inspector(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
     if !s.shows_board_inspector() {
-        // Stats owns the full main pane; RHSP is omitted via shows_board_inspector.
+        // Playtest owns the full main pane; RHSP is omitted via shows_board_inspector.
         return col().key("stats-no-inspector").w(0.0).h_full();
     }
     // The inspector owns its rail + scrolling page, like the desk RHSP.
@@ -1334,7 +1334,7 @@ fn lay_inside(s: &Studio, scene: &Scenario, focus: &str) -> Laid {
             y: 0.0,
             w: 220.0,
             h: 84.0,
-            kind: if item.is_gear() { "Weapon" } else { "Item" },
+            kind: item.card_kind(),
             mark: None,
             title: item.name.clone(),
             detail: brief(&item.note),
@@ -1485,7 +1485,7 @@ fn item_nodes(s: &Studio, scene: &crate::model::Scenario, gear: bool) -> Vec<Not
         .iter()
         .filter(|item| item.is_gear() == gear)
         .map(|item| Note {
-            kind: if gear { "Weapon" } else { "Item" },
+            kind: item.card_kind(),
             title: item.name.clone(),
             detail: if item.at.is_empty() {
                 brief(&item.note)
@@ -2187,6 +2187,36 @@ mod tests {
         assert_eq!(forward.ops.len(), both.ops.len() + 1);
         assert_eq!(reverse.ops.len(), both.ops.len() + 1);
         assert_ne!(forward.ops.last(), reverse.ops.last());
+    }
+
+    #[test]
+    fn the_way_back_is_offered_on_the_places_tab_only() {
+        use rune::{Env, Runtime};
+
+        let mut s = Studio::sample();
+        s.scenarios = vec![scene(vec![place("a", &[], &[]), place("b", &[], &[])])];
+        s.choose_scenario(&s.scenarios[0].id.clone());
+        s.section = Section::Locations;
+        s.board_begin_connect("a", (0.0, 0.0));
+        s.board_try_complete_connect("b");
+        let mut rt = Runtime::new(
+            s,
+            |s, _| {
+                let k = Kit::neutral(true);
+                let (_, main, _) = panes(s, &k, &mut vec![]);
+                main
+            },
+            (1100.0, 640.0),
+            Env {
+                system_dark: true,
+                scale: 1.0,
+            },
+        );
+        rt.frame(0.0);
+        assert!(rt.find("board-link-back").is_some());
+        rt.state.section = Section::Items;
+        rt.frame(0.0);
+        assert!(rt.find("board-link-back").is_none());
     }
 
     #[test]
