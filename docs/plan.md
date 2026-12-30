@@ -229,6 +229,10 @@ The branch moved onto the rewritten history of #49 on 28 Dec 2026. The first sig
 
 [Save versions](save-versions.md) lists every executor and every form of the save file, and `core/tests/save_versions.rs` tries them all. The recorded results are in `core/tests/recorded*`, `engine/tests/golden` and `engine/tests/fixtures`. The Python rules, the PyO3 bindings, the wheel, the requirements files, the Python server and the older browser desks are gone. The app package holds `enedi_host` and no interpreter, and its build copies only the files named in `packaging/content-allowlist.txt`. [The ownership ledger](ownership.md) names the Rust owner of each part, and [the retired Python tests](python-test-retirement.md) the replacement of each test. `engine/tests/test_nothing_left_over.py` holds R3, R4 and 30.
 
+**M6 gate run, 30 Dec 2026, waiting for sign-off.** On Linux, `python tools/agent_ci.py` from the repository root exited 0 on `8e1a6115b6bd00d4162e49d7934ea026e79496da`. `rustc 1.99.1 (58cf8f9c3 2026-10-13)`. Python 3.13.18, which runs the tests and holds no rules. Website: 6 passed. Engine pytest: 663 passed and 1 skipped, with 8,287 subtests. The skipped one plays a book that Studio's own tests send to it, and it ran inside those. Core: 679 passed. Studio: 504 passed, 27 ignored: 24 draw pictures for a person to look at and 3 ask the live services. Requirement tests of M5: 4 passed. None failed. `main` at `bbbc5e5`, with the live knowledge graph, was merged afterwards in `99a3ebe`. There the core tests, core clippy and `python -m tools.quality.acceptance` passed again.
+
+Limits of this run: it did not build the Mac app. GitHub's Mac machines build and test it after a merge to `main`. The files that go into the app were copied here by the allowlist, held no Python, and started a table.
+
 ## M7 — Port the tools that build and verify Enedi
 
 - [ ] Port engine scripts, core and host integration tests, tape recording and replay, Studio catalogue generation, design-system generation, site builds, asset checks and vendor synchronisation to Rust. Preserve existing examples, artwork, generated formats and licences.
