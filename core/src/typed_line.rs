@@ -453,8 +453,36 @@ pub fn named<'a>(people: &'a [(String, String)], line: &str) -> Vec<&'a str> {
         .collect()
 }
 
-/// The one person here whom a line names, if it names just one.
+/// The person here whom a line calls by name before or after the rest of it:
+/// "Wren, how hurt is Halven?" is said to Wren.
+pub fn called<'a>(people: &'a [(String, String)], line: &str) -> Option<&'a str> {
+    let hails = |part: &str| {
+        let [id] = named(people, part)[..] else {
+            return None;
+        };
+        let (_, name) = people.iter().find(|(at, _)| at == id)?;
+        let name = name.to_lowercase();
+        let own: Vec<&str> = name.split_whitespace().collect();
+        let only_calls = part
+            .to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .all(|word| own.contains(&word) || HAILS.contains(&word));
+        only_calls.then_some(id)
+    };
+    let (first, _) = line.split_once(',')?;
+    let (_, last) = line.rsplit_once(',')?;
+    hails(first).or_else(|| hails(last))
+}
+
+/// What may stand beside a name that is called.
+const HAILS: &[&str] = &["hey", "hi", "hello", "so", "well", "ok", "okay", "please"];
+
+/// The one person here whom a line calls, or names if it names just one.
 pub fn addressed(people: &[(String, String)], line: &str) -> Option<String> {
+    if let Some(id) = called(people, line) {
+        return Some(id.to_string());
+    }
     match named(people, line)[..] {
         [one] => Some(one.to_string()),
         _ => None,
@@ -467,7 +495,7 @@ pub fn you(campaign: &Value, people: &[(String, String)], line: &str) -> Option<
     let calls = line
         .to_lowercase()
         .split(|c: char| !c.is_alphanumeric())
-        .any(|word| matches!(word, "you" | "your"));
+        .any(|word| matches!(word, "you" | "your" | "yourself"));
     if !calls && !asks_about_someone(line) {
         return None;
     }
@@ -480,8 +508,9 @@ pub fn you(campaign: &Value, people: &[(String, String)], line: &str) -> Option<
 }
 
 /// Whether a line asks after someone or something, as one asks a person: "Who
-/// is Wren?" or "Tell me about the bell." What is there to see, and the
-/// player's own character, are the narrator's to tell.
+/// is Wren?", "Why did the fires die?" or "Tell me about the bell." What is
+/// there to see, how a deed went and the player's own character are the
+/// narrator's to tell, and so is a plain thing: "Does the door open?"
 fn asks_about_someone(line: &str) -> bool {
     let line = line.to_lowercase().replace(['\'', '\u{2019}'], " ");
     let words: Vec<&str> = line
@@ -492,7 +521,12 @@ fn asks_about_someone(line: &str) -> bool {
     let asks = says(&["tell", "me", "about"])
         || says(&["tell", "me", "more", "about"])
         || says(&["tell", "me", "who"])
-        || matches!(words[..], ["who", "is" | "s" | "was" | "are" | "were", ..]);
+        || says(&["what", "happened", "to"])
+        || match words[..] {
+            ["who", "is" | "s" | "was" | "are" | "were", ..] | ["why", _, ..] => true,
+            ["did" | "does", whom, _, ..] => !matches!(whom, "the" | "it" | "a" | "an" | "any"),
+            _ => false,
+        };
     let of_the_scene = |word: &&str| {
         matches!(
             *word,
@@ -500,6 +534,36 @@ fn asks_about_someone(line: &str) -> bool {
         ) || matches!(*word, "room" | "place" | "scene" | "surroundings" | "area")
     };
     asks && !words.iter().any(of_the_scene)
+}
+
+/// Whether a line asks after a deed of the past, where the choice is another
+/// question: "Did you take anything from the Hollow?" is not "Ask what waits in
+/// the Hollow". A small model passes it on the one name they share.
+pub fn asks_another(line: &str, choice: &Choice) -> bool {
+    let words = |text: &str| -> Vec<String> {
+        text.to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .map(String::from)
+            .collect()
+    };
+    let queries = |words: &[String]| {
+        words.iter().any(|word| {
+            matches!(
+                word.as_str(),
+                "what" | "who" | "why" | "where" | "when" | "how" | "which"
+            )
+        })
+    };
+    let (label, line_words) = (words(&choice.label), words(line));
+    let past = line_words
+        .iter()
+        .any(|word| matches!(word.as_str(), "did" | "have" | "has" | "had"));
+    label.first().is_some_and(|word| word == "ask")
+        && queries(&label)
+        && only_asks(line)
+        && past
+        && !queries(&line_words)
 }
 
 /// Whether a line asks to hear something once more, so that the same words are
@@ -514,7 +578,7 @@ pub fn asks_to_hear_again(line: &str) -> bool {
 }
 
 /// Whether a line asks how someone is faring, which the table answers and no
-/// character does: "How hurt is he, and how hurt am I?"
+/// character does unless the line calls them: "How hurt is he, and how hurt am I?"
 pub fn asks_how_it_stands(line: &str) -> bool {
     let line = line.to_lowercase();
     let words: Vec<&str> = line
@@ -669,6 +733,10 @@ mod tests {
             "Who is Wren?",
             "who's wren",
             "Can you tell me more about the bell?",
+            "Why did the fires die?",
+            "Does Wren have a secret?",
+            "Did Wren take anything from the Hollow?",
+            "What happened to Elise?",
         ] {
             assert!(asks_about_someone(asked), "{asked}");
         }
@@ -678,6 +746,10 @@ mod tests {
             "Who am I?",
             "Tell me about this room.",
             "Tell me what I see.",
+            "Why can't I open it?",
+            "Did I hit him?",
+            "Does the door open?",
+            "Did it work?",
             "I ring the bell.",
             "How hurt am I?",
         ] {
@@ -690,6 +762,29 @@ mod tests {
         assert_eq!(to(&one).as_deref(), Some("maren"));
         assert_eq!(to(&two), None);
         assert_eq!(you(&table, &one, "What do I see?"), None);
+        let own = you(&table, &one, "Tell me about yourself.");
+        assert_eq!(own.as_deref(), Some("maren"));
+    }
+
+    #[test]
+    fn a_question_of_the_past_is_not_the_one_on_offer() {
+        let waits = choice("Ask what waits in the Hollow");
+        assert!(asks_another(
+            "Did you take anything from the Hollow?",
+            &waits
+        ));
+        let fires = choice("Ask why the fires died");
+        let other = "Maren, did anyone cross the bridge just now?";
+        assert!(asks_another(other, &fires));
+        for same in [
+            "What waits in the Hollow?",
+            "Have you seen what waits in the Hollow?",
+            "Can you tell me about the Hollow?",
+            "I ask her about the Hollow.",
+        ] {
+            assert!(!asks_another(same, &waits), "{same}");
+        }
+        assert!(!asks_another("Did you ring it?", &choice("Ring the bell")));
     }
 
     #[test]
@@ -843,5 +938,22 @@ mod tests {
         assert_eq!(to("Maren, who is there?").as_deref(), Some("maren"));
         assert_eq!(to("I wave at Maren and Halven."), None);
         assert_eq!(to("I walk on."), None);
+        // Whoever is called is spoken to, whoever else the line is about.
+        for line in [
+            "Maren, how hurt is Halven?",
+            "Hey Old Maren, how hurt is Halven?",
+            "How hurt is Halven, Maren?",
+        ] {
+            assert_eq!(called(&people, line), Some("maren"), "{line}");
+            assert_eq!(to(line).as_deref(), Some("maren"), "{line}");
+        }
+        for line in [
+            "How hurt is Halven?",
+            "I hit Halven, how hurt is he?",
+            "How hurt is Halven, and how hurt am I?",
+            "Maren and Halven, listen.",
+        ] {
+            assert_eq!(called(&people, line), None, "{line}");
+        }
     }
 }

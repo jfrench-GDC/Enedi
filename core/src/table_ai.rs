@@ -467,7 +467,10 @@ fn play_line(
         person = typed_line::addressed(&people, said.line)
             .or(reading.to)
             .or_else(|| typed_line::you(now, &people, said.line))
-            .filter(|_| !typed_line::asks_how_it_stands(said.line));
+            .filter(|_| {
+                !typed_line::asks_how_it_stands(said.line)
+                    || typed_line::called(&people, said.line).is_some()
+            });
         let done: Vec<&Choice> = tried.iter().map(|(_, done)| done).collect();
         let mut picked = reading.choice;
         // The words name another thing than the pick strikes with.
@@ -475,7 +478,8 @@ fn play_line(
             picked.and_then(|at| typed_line::with_the_thing_named(now, said.line, at, &choices));
         picked = named.or(picked);
         if let Some(choice) = picked.map(|at| &choices[at]) {
-            let known = choice.blocked == typed_line::DONE;
+            let known =
+                choice.blocked == typed_line::DONE || typed_line::asks_another(said.line, choice);
             // Taking a thing in hand strikes nobody, so it needs no second look.
             let in_hand = named.is_some() && !choice.command["target"].is_string();
             let mut meant = !known && (in_hand || typed_line::plainly(said.line, choice, &done));
