@@ -50,6 +50,9 @@ pub(crate) struct Guard {
     pub scope: Scope,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub needs: Vec<Need>,
+    /// Out of reach, and not merely refused, until the needs hold.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub quiet: bool,
     /// An item that has to fit its slot, a market that must have something the
     /// buyer can pay for, and a pile that must have space.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -142,10 +145,13 @@ pub(crate) fn here<'a>(book: &'a Journeys, state: &State, actor: &str) -> Option
     book.place(&place_of(book, state, actor))
 }
 
-/// A climate an effect has set holds everywhere until another replaces it.
+/// A climate an effect has set holds until another replaces it: at the place it
+/// was set for, or else everywhere.
 pub(crate) fn climate_of(book: &Journeys, state: &State, actor: &str) -> String {
     state
-        .get("climate")
+        .get("weather")
+        .and_then(|rows| rows.get(place_of(book, state, actor)))
+        .or_else(|| state.get("climate"))
         .and_then(Value::as_str)
         .filter(|id| !id.is_empty())
         .map(str::to_string)
@@ -512,7 +518,10 @@ pub(crate) fn refusal(
         .iter()
         .find(|need| !met(book, table, actor, target, need))
     {
-        return Some(super::describe(doc, need));
+        return Some(match guard.quiet {
+            true => String::new(),
+            false => super::describe(doc, need),
+        });
     }
     if let Some(reason) = guard
         .fits

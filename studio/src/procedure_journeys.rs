@@ -41,6 +41,10 @@ enum From {
     Defences,
     Aims,
     Foes,
+    /// Things to find, encounters and people an adventure has written.
+    Features,
+    Encounters,
+    Cast,
     /// Actions that roll, by the id they play under.
     Rolls,
 }
@@ -72,6 +76,8 @@ enum Field {
         &'static str,
         &'static [(&'static str, &'static str)],
     ),
+    /// An answer for each question the check beside this asks.
+    Settled(&'static str, &'static str),
     /// A result of one type that the check beside this ends with, such as `critical`.
     Outcome(&'static str, &'static str, &'static str),
     /// A part the author switches on.
@@ -165,7 +171,10 @@ const EFFECTS: &[Kind] = &[
         title: "Change the climate",
         needs: Some(From::Climates),
         blank: |id| json!({"do": "climate", "climate": id}),
-        fields: &[One("climate", "Climate", From::Climates, false)],
+        fields: &[
+            One("climate", "Climate", From::Climates, false),
+            One("place", "Where (none is everywhere)", From::Places, true),
+        ],
         rolls: false,
     },
     Kind {
@@ -235,6 +244,41 @@ const EFFECTS: &[Kind] = &[
         fields: &[
             One("aim", "Aim", From::Aims, false),
             Choice("status", "It becomes", AIM_STATUSES),
+        ],
+        rolls: false,
+    },
+    Kind {
+        tag: "find",
+        title: "Find or open something",
+        needs: Some(From::Features),
+        blank: |id| json!({"do": "find", "feature": id}),
+        fields: &[One("feature", "Thing at a place", From::Features, false)],
+        rolls: false,
+    },
+    Kind {
+        tag: "bring",
+        title: "Begin an encounter",
+        needs: Some(From::Encounters),
+        blank: |id| json!({"do": "bring", "fight": id}),
+        fields: &[
+            One("fight", "Encounter", From::Encounters, false),
+            One(
+                "place",
+                "At (none is where this happens)",
+                From::Places,
+                true,
+            ),
+        ],
+        rolls: false,
+    },
+    Kind {
+        tag: "send",
+        title: "Send someone away",
+        needs: Some(From::Cast),
+        blank: |id| json!({"do": "send", "person": id}),
+        fields: &[
+            One("person", "Who", From::Cast, false),
+            One("place", "To (none leaves the story)", From::Places, true),
         ],
         rolls: false,
     },
@@ -419,6 +463,7 @@ const CHECK: &[Field] = &[
         From::Actions,
         true,
     ),
+    Settled("settled", "What the check asks, settled here"),
     Part("dice", "Roll these dice", blank_dice, DICE),
     Many("plus", "Add these numbers", From::Resources),
     Number("against", "Reach at least", -999, 999),
@@ -430,6 +475,7 @@ const AIMED_CHECK: &[Field] = &[
         From::Actions,
         true,
     ),
+    Settled("settled", "What the check asks, settled here"),
     Part("dice", "Roll these dice", blank_dice, DICE),
     Many("plus", "Add these numbers", From::Resources),
     Number("against", "Reach at least", -999, 999),
@@ -443,6 +489,7 @@ const FOE_CHECK: &[Field] = &[
         From::Actions,
         true,
     ),
+    Settled("settled", "What the check asks, settled here"),
     Part("dice", "Roll these dice", blank_dice, DICE),
     Many("plus", "Add the foe's", From::Resources),
     Number("against", "Reach at least", -999, 999),
@@ -510,6 +557,7 @@ macro_rules! deed {
             Kinds("failure", "On a failure", true),
             List("choose", "The player picks one", "+ Option", blank_pick, PICK),
             Text("says", "Words shown at the table"),
+            Flag("quiet", "Keep it out of sight until its needs are met"),
             Number("limit", "Times each character may do this (0 is no limit)", 0, 99),
         ]
     };
@@ -654,6 +702,17 @@ const SETS: &[Set] = &[
         alone: false,
     },
     Set {
+        at: "doings",
+        topic: "world",
+        title: "Things to do",
+        note: "Something that can be done at a place, or anywhere when you choose none. It can cost something, ask for a roll and change the story.",
+        add: "Name something to do",
+        blank: || json!({}),
+        fields: deed!(CHECK, One("place", "Where", From::Places, true)),
+        aims: false,
+        alone: false,
+    },
+    Set {
         at: "climates",
         topic: "world",
         title: "Climates",
@@ -732,9 +791,10 @@ const SETS: &[Set] = &[
         fields: &[
             Text("label", "Name"),
             Number("turns", "Every this many turns", 1, 999),
-            Flag("once", "Only once, on that turn"),
+            Flag("once", "Only once, from that turn on"),
             Kinds("needs", "Only while", false),
             Kinds("gives", "What happens", true),
+            Text("says", "Words shown at the table"),
         ],
         aims: false,
         alone: true,
@@ -1052,9 +1112,11 @@ fn telling(scene: &Scenario) -> Value {
         "play": if scene.play.is_null() { json!({}) } else { scene.play.clone() },
         "facts": rows(scene.facts.iter().map(|row| json!({"id": row.id, "text": row.text})).collect()),
         "objectives": rows(scene.aims.iter().map(|row| json!({"name": row.name})).collect()),
-        "locations": rows(scene.places.iter().map(|row| json!({"id": row.id, "name": row.name})).collect()),
+        "locations": rows(scene.places.iter().map(|row| json!({"id": row.id, "name": row.name,
+            "features": row.features.iter().map(|row| json!({"id": row.id, "name": row.name})).collect::<Vec<_>>()})).collect()),
         "items": rows(scene.items.iter().map(|row| json!({"id": row.id, "name": row.name})).collect()),
-        "encounters": rows(scene.threats.iter().map(|row| json!({"enemies": enemies(row)})).collect()),
+        "encounters": rows(scene.threats.iter().map(|row| json!({"id": row.id, "name": row.name, "enemies": enemies(row)})).collect()),
+        "npcs": rows(scene.people.iter().map(|row| json!({"id": row.id, "name": row.name})).collect()),
     })
 }
 
@@ -1163,6 +1225,28 @@ fn write(s: &mut Studio, path: &str, value: Option<Value>) {
     if !editable(s) {
         return;
     }
+    // Answers belong to the check they settle, and none settled is no record.
+    let asked = path
+        .rsplit_once('/')
+        .filter(|(all, _)| all.ends_with("/settled"));
+    let value = value.filter(|value| asked.is_none() || *value != json!(""));
+    if let Some(check) = path.strip_suffix("/uses") {
+        let held = read(s, check);
+        if !held["settled"].is_null() && Some(&held["uses"]) != value.as_ref() {
+            write(s, &format!("{check}/settled"), None);
+        }
+    } else if let (None, Some((all, name))) = (&value, asked) {
+        let held = read(s, all);
+        if held
+            .as_object()
+            .is_none_or(|row| row.keys().all(|key| key == name))
+        {
+            if !held.is_null() {
+                write(s, all, None);
+            }
+            return;
+        }
+    }
     if story(s).is_some() {
         if let Some(scene) = s.open_scenario_mut() {
             let steps: Vec<&str> = own_path(path).split('/').collect();
@@ -1254,6 +1338,7 @@ fn options(s: &Studio, doc: &Value, from: From) -> Vec<(String, String)> {
         From::Tracks => named(&doc["tracks"]),
         From::Facts => named(&doc["facts"]),
         From::Statuses => named(&doc["conditions"]),
+        From::Climates if story(s).is_some() => named(&play["climates"]),
         From::Climates => {
             let mut list = named(&s.world_view()["climates"]);
             more(&mut list, named(&play["climates"]));
@@ -1266,6 +1351,9 @@ fn options(s: &Studio, doc: &Value, from: From) -> Vec<(String, String)> {
             .map(|name| (name.to_string(), name.to_string()))
             .collect(),
         From::Foes => named(&play["fight"]["foes"]),
+        From::Features => named(&play["features"]),
+        From::Encounters => named(&play["encounters"]),
+        From::Cast => named(&play["people"]),
         From::Items => named(&play["items"]),
         From::Rewards => named(&play["rewards"]),
         From::Tokens => named(&play["tokens"]),
@@ -1359,6 +1447,9 @@ fn home(from: From) -> &'static str {
         From::Defences => "No defences yet. Name one above.",
         From::Aims => "An adventure names its aims on its Flow tab.",
         From::Foes => "No foes yet. Name one under Fight.",
+        From::Features => "Add something to a place on the adventure's Places tab.",
+        From::Encounters => "Add an encounter to the adventure first.",
+        From::Cast => "Add someone to the adventure first.",
     }
 }
 
@@ -1622,6 +1713,34 @@ fn field(
                 write(s, &to, Some(json!(id)));
             })
         }
+        Settled(key, label) => {
+            let asked = questions(doc, &held["uses"]);
+            if asked.is_empty() {
+                return col();
+            }
+            let mut body = col().w_full().gap(8.0).child(paper::label(k, label));
+            for (name, prompt, answers) in asked {
+                let to = format!("{}/{name}", at(key));
+                let now = held[key][&name].as_str().unwrap_or("").to_string();
+                let Some(mut answers) = answers else {
+                    // Answers read from a character are named as the sheet names them.
+                    let label = format!("{prompt} (empty lets the player choose)");
+                    body = body.child(typed(s, k, &to, &label, &now));
+                    continue;
+                };
+                answers.insert(0, (String::new(), "The player chooses".into()));
+                body = body.child(chips(
+                    k,
+                    &to.clone(),
+                    &prompt,
+                    &answers,
+                    &[now],
+                    "",
+                    move |s, id| write(s, &to, (!id.is_empty()).then(|| json!(id))),
+                ));
+            }
+            body
+        }
         Outcome(key, label, kind) => {
             let to = at(key);
             let now = held[key].as_str().unwrap_or("").to_string();
@@ -1663,7 +1782,12 @@ fn field(
             ));
             if on {
                 let mut inner = nested();
+                // A check from the Engine page brings its own dice and numbers.
+                let borrowed = held[key]["uses"].is_string();
                 for spec in *fields {
+                    if borrowed && !matches!(spec, One("uses", ..) | Settled(..)) {
+                        continue;
+                    }
                     inner = inner.child(field(s, k, doc, &at(key), &held[key], spec, site));
                 }
                 body = body.child(inner);
@@ -1716,6 +1840,34 @@ fn field(
 }
 
 /// Every rule that rolls and can be raised, by the id it plays under.
+/// What a check asks the player, by the name of the answer. The answers are
+/// `None` where they come from the character's own sheet.
+type Question = (String, String, Option<Vec<(String, String)>>);
+
+fn questions(doc: &Value, uses: &Value) -> Vec<Question> {
+    fn look(steps: &Value, out: &mut Vec<Question>) {
+        for step in rows_of(steps) {
+            let name = step["as"].as_str().unwrap_or("");
+            if step["op"] == "choice" && !name.is_empty() && !out.iter().any(|row| row.0 == name) {
+                let own = rows_of(&step["options"]).any(|row| !row["each"].is_null());
+                let prompt = step["prompt"].as_str().unwrap_or(name).to_string();
+                let answers = (!own).then(|| named(&step["options"]));
+                if own || answers.as_ref().is_some_and(|rows| !rows.is_empty()) {
+                    out.push((name.into(), prompt, answers));
+                }
+            }
+            for key in ["then", "else", "steps"] {
+                look(&step[key], out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for row in rows_of(&doc["procedures"]).filter(|row| uses.is_string() && row["id"] == *uses) {
+        look(&row["steps"], &mut out);
+    }
+    out
+}
+
 fn rolls(doc: &Value) -> Vec<(String, String)> {
     let Ok(expanded) = journeys::expand(doc) else {
         return Vec::new();

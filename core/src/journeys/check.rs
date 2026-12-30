@@ -59,6 +59,9 @@ impl Report<'_> {
             "rewards" => ("reward", "Name one under Growth"),
             "aims" => ("aim", "Add one to the adventure"),
             "foes" => ("foe", "Name one under Fights"),
+            "features" => ("thing to find", "Add one to a place in the adventure"),
+            "people" => ("character", "Add one to the adventure"),
+            "encounters" => ("encounter", "Add one to the adventure"),
             _ => ("entry", "Add it first"),
         };
         if id.trim().is_empty() {
@@ -203,7 +206,12 @@ impl Report<'_> {
                     }
                 }
                 Effect::Go { place } => self.known(&path, "places", place),
-                Effect::Climate { climate } => self.known(&path, "climates", climate),
+                Effect::Climate { climate, place } => {
+                    self.known(&path, "climates", climate);
+                    if !place.is_empty() {
+                        self.known(&path, "places", place);
+                    }
+                }
                 Effect::Gain { item, .. } | Effect::Lose { item, .. } => {
                     self.known(&path, "items", item)
                 }
@@ -230,6 +238,19 @@ impl Report<'_> {
                             "This does not say what becomes of the aim.",
                             "Choose complete, failed or another status.",
                         );
+                    }
+                }
+                Effect::Find { feature } => self.known(&path, "features", feature),
+                Effect::Bring { fight, place } => {
+                    self.known(&path, "encounters", fight);
+                    if !place.is_empty() {
+                        self.known(&path, "places", place);
+                    }
+                }
+                Effect::Send { person, place } => {
+                    self.known(&path, "people", person);
+                    if !place.is_empty() {
+                        self.known(&path, "places", place);
                     }
                 }
                 Effect::Calm { foe } if foe.is_empty() => {}
@@ -265,6 +286,16 @@ impl Report<'_> {
                     rows.iter()
                         .any(|row| row.get("name").and_then(Value::as_str) == Some("success"))
                 });
+            for (name, answer) in &check.settled {
+                let asked = row.is_some_and(|row| asks(&row["steps"], name, answer));
+                if row.is_some() && !asked {
+                    self.say(
+                        &path,
+                        "The check no longer asks what this settles, or has no such answer.",
+                        "Choose the answer again, or let the player choose.",
+                    );
+                }
+            }
             if row.is_some() && !decides {
                 self.say(
                     &path,
@@ -475,6 +506,9 @@ pub(super) fn each_effect(book: &Journeys, see: &mut dyn FnMut(&str, &Effect)) {
     for row in &book.topics {
         deed("topics", &row.deed, see);
     }
+    for row in &book.doings {
+        deed("doings", &row.deed, see);
+    }
     for row in &book.climates {
         list("climates", &row.each_turn, see);
     }
@@ -613,6 +647,15 @@ pub fn diagnose(doc: &Value) -> Vec<Problem> {
     known.insert("tokens", own(&mut book.tokens.iter().map(|row| &row.id)));
     known.insert("rewards", own(&mut book.rewards.iter().map(|row| &row.id)));
     known.insert("aims", own(&mut book.aims.iter()));
+    known.insert(
+        "features",
+        own(&mut book.features.iter().map(|row| &row.id)),
+    );
+    known.insert("people", own(&mut book.people.iter().map(|row| &row.id)));
+    known.insert(
+        "encounters",
+        own(&mut book.encounters.iter().map(|row| &row.id)),
+    );
     let foes = book.fight.iter().flat_map(|fight| &fight.foes);
     known.insert("foes", own(&mut foes.map(|row| &row.id)));
     let mut report = Report {
@@ -690,6 +733,13 @@ pub fn diagnose(doc: &Value) -> Vec<Problem> {
             );
         }
         report.deed(&at, &topic.deed, true, false);
+    }
+    for (index, doing) in book.doings.iter().enumerate() {
+        let at = format!("doings.{index}");
+        if !doing.place.is_empty() {
+            report.known(&at, "places", &doing.place);
+        }
+        report.deed(&at, &doing.deed, false, false);
     }
     let untended = (book.alarms.iter().enumerate())
         .map(|(index, row)| (format!("alarms.{index}"), &row.gives))
@@ -806,7 +856,7 @@ pub fn diagnose(doc: &Value) -> Vec<Problem> {
             report.need(&format!("{at}.needs.{need}"), rule, false);
         }
         report.effects(&format!("{at}.gives"), &row.gives, Site::Automatic);
-        if row.gives.is_empty() {
+        if row.gives.is_empty() && row.says.trim().is_empty() {
             report.say(
                 &at,
                 "Nothing happens on this schedule.",
@@ -1258,4 +1308,18 @@ fn cards(book: &Journeys, doc: &Value, report: &mut Report) {
             );
         }
     }
+}
+/// Whether some step asks for `name` and could take `answer`. A choice made from
+/// a character's own numbers is only known at the table.
+fn asks(steps: &Value, name: &str, answer: &str) -> bool {
+    steps.as_array().into_iter().flatten().any(|step| {
+        let here = step["op"] == "choice"
+            && step["as"] == *name
+            && step["options"].as_array().into_iter().flatten().any(|row| {
+                !row["each"].is_null() || row["id"] == *answer || row["label"] == *answer
+            });
+        here || ["then", "else", "steps"]
+            .iter()
+            .any(|key| asks(&step[*key], name, answer))
+    })
 }

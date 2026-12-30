@@ -105,7 +105,7 @@ fn sample(payload: &Value) -> Value {
     let seed = payload.get("seed").and_then(Value::as_i64).unwrap_or(1);
     let mut session = json!({
         "document": document,
-        "seed_state": {"state": seed},
+        "seed_state": crate::executor::fair_dice(seed),
     });
     if let Some(force) = payload.get("force") {
         session["force"] = force.clone();

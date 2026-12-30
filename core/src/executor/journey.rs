@@ -72,11 +72,15 @@ fn shared_effect(runner: &Runner, effect: &Effect) -> bool {
         | Effect::Climate { .. }
         | Effect::Aim { .. }
         | Effect::Calm { .. }
+        | Effect::Bring { .. }
+        | Effect::Send { .. }
         | Effect::End { .. } => true,
         Effect::Draw { to, .. } => {
             !crate::piles::zone_meta(&runner.doc, to).is_some_and(crate::piles::personal)
         }
-        Effect::Go { .. } | Effect::Grant { .. } | Effect::Table { .. } => false,
+        Effect::Go { .. } | Effect::Grant { .. } | Effect::Find { .. } | Effect::Table { .. } => {
+            false
+        }
     }
 }
 
@@ -147,8 +151,9 @@ impl Runner {
             },
         );
         // Each command starts where the last one left the shuffle, so a pile
-        // is not put back in the same order every time.
-        if let Some(state) = self.journey.get("rng") {
+        // is not put back in the same order every time. A live table's own dice
+        // are saved with its session and go on from there.
+        if let Some(state) = self.journey.get("rng").filter(|_| !self.rng.fair) {
             self.rng = super::Rng::from_value(&json!({"state": state}));
         }
     }
@@ -614,8 +619,12 @@ impl Runner {
                     let enter = dest.enter.clone();
                     self.apply_effects(book, &enter, actor, None, depth + 1)?;
                 }
-                Effect::Climate { climate } => {
+                Effect::Climate { climate, place } if place.is_empty() => {
+                    self.journey.remove("weather");
                     self.journey.insert("climate".into(), json!(climate));
+                }
+                Effect::Climate { climate, place } => {
+                    *state::nested(&mut self.journey, "weather", place) = json!(climate);
                 }
                 Effect::Gain { item, who } => {
                     let made = book.item(item).ok_or("That item is gone")?;
@@ -655,6 +664,21 @@ impl Runner {
                     let source = self.top().map["id"].clone();
                     self.events.push(json!({"id": "aim", "for": "scenario",
                         "payload": {"aim": aim, "status": status}, "source": source}));
+                }
+                Effect::Find { feature } => {
+                    let source = self.top().map["id"].clone();
+                    self.events.push(json!({"id": "find", "for": "scenario",
+                        "payload": {"feature": feature}, "source": source}));
+                }
+                Effect::Bring { fight, place } => {
+                    let source = self.top().map["id"].clone();
+                    self.events.push(json!({"id": "bring", "for": "scenario",
+                        "payload": {"fight": fight, "place": place}, "source": source}));
+                }
+                Effect::Send { person, place } => {
+                    let source = self.top().map["id"].clone();
+                    self.events.push(json!({"id": "send", "for": "scenario",
+                        "payload": {"person": person, "place": place}, "source": source}));
                 }
                 Effect::Calm { foe } => self.calm(foe),
                 Effect::End { outcome } => self.finish(outcome),
@@ -1444,8 +1468,9 @@ impl Runner {
         let round = state::round(&self.journey) + 1;
         self.journey.insert("round".into(), json!(round));
         for beat in &book.beats {
+            let mark = format!("beat {}", beat.id);
             let due = if beat.once {
-                round == beat.turns
+                round >= beat.turns && !state::listed(&self.journey, "rung", &mark)
             } else {
                 beat.turns > 0 && round % beat.turns == 0
             };
@@ -1457,6 +1482,13 @@ impl Runner {
                     .iter()
                     .all(|need| state::met(&book, runner, actor, "", need))
             };
+            if !party.iter().any(|actor| ready(self, actor)) {
+                continue;
+            }
+            if beat.once {
+                state::push_unique(&mut self.journey, "rung", &mark);
+            }
+            self.tell(&beat.says);
             for effect in &beat.gives {
                 let one = std::slice::from_ref(effect);
                 if shared_effect(self, effect) {

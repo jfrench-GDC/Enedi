@@ -93,6 +93,7 @@ pub fn begin(campaign: &mut Value) {
             unlock(campaign, &seat, "learn", &fact);
         }
     }
+    see(campaign);
 }
 
 /// Apply one scenario command. An error names the reason and changes nothing.
@@ -347,6 +348,73 @@ pub fn set_aim(campaign: &mut Value, name: &str, status: &str) {
         campaign["progress"]["objectives"][name] = json!(status);
         settle_ending(campaign);
     }
+}
+
+/// A rule found or opened something for this seat.
+pub fn find(campaign: &mut Value, seat: &str, feature: &str) {
+    if every_feature(campaign).any(|row| text(row, "id") == feature) {
+        remember(campaign, "found", seat, feature);
+        unlock(campaign, seat, "examine", feature);
+    }
+}
+
+/// An encounter begins. Without a place its foes stand where the party is.
+pub fn bring(campaign: &mut Value, fight: &str, place: &str) {
+    if !rows(document(campaign), "encounters").any(|row| text(row, "id") == fight) {
+        return;
+    }
+    let here = match place {
+        "" => text(campaign, "current_location"),
+        place => place,
+    }
+    .to_string();
+    campaign["progress"]["moved"][fight] = json!(here);
+    see(campaign);
+}
+
+/// The party sees the enemies that stand where it is.
+fn see(campaign: &mut Value) {
+    let here = text(campaign, "current_location").to_string();
+    let fights: Vec<String> = rows(document(campaign), "encounters")
+        .filter(|row| !here.is_empty() && stands(campaign, row) == here)
+        .map(|row| text(row, "id").to_string())
+        .collect();
+    for fight in fights {
+        push(&mut campaign["progress"]["met"], &fight);
+        for seat in seats(campaign) {
+            for name in foe_names(campaign, &fight) {
+                unlock(campaign, &seat, "see_enemy", &name);
+            }
+        }
+    }
+}
+
+/// Someone in the story goes to a place. Without one they leave it.
+pub fn send(campaign: &mut Value, person: &str, place: &str) {
+    if rows(document(campaign), "npcs").any(|row| text(row, "id") == person) {
+        campaign["progress"]["moved"][person] = json!(place);
+    }
+}
+
+/// Where a person or an encounter stands: where a rule moved it, or where the
+/// author put it.
+fn stands<'a>(campaign: &'a Value, row: &'a Value) -> &'a str {
+    campaign["progress"]["moved"][text(row, "id")]
+        .as_str()
+        .unwrap_or(text(row, "location"))
+}
+
+/// The same rows with where they stand now.
+fn placed(campaign: &Value, list: &str) -> Vec<Value> {
+    rows(document(campaign), list)
+        .map(|row| {
+            let mut now = row.clone();
+            if !campaign["progress"]["moved"][text(row, "id")].is_null() {
+                now["location"] = json!(stands(campaign, row));
+            }
+            now
+        })
+        .collect()
 }
 
 /// The fact ids this table holds, for a rule that teaches one.
@@ -643,9 +711,9 @@ pub fn world(campaign: &Value) -> Value {
         })
         .collect();
     let defeated = campaign["progress"]["defeated"].clone();
-    let encounters: Vec<Value> = rows(doc, "encounters")
-        .map(|row| {
-            let mut row = row.clone();
+    let encounters: Vec<Value> = placed(campaign, "encounters")
+        .into_iter()
+        .map(|mut row| {
             let beaten = [text(&row, "id"), text(&row, "name")]
                 .iter()
                 .any(|name| holds(&defeated, name));
@@ -655,7 +723,7 @@ pub fn world(campaign: &Value) -> Value {
         .collect();
     json!({
         "locations": locations,
-        "npcs": doc.get("npcs").cloned().unwrap_or(json!([])),
+        "npcs": placed(campaign, "npcs"),
         "items": doc.get("items").cloned().unwrap_or(json!([])),
         "encounters": encounters,
         "facts": facts,
@@ -735,7 +803,7 @@ pub fn people_here(campaign: &Value) -> Vec<&Value> {
 /// The people the scenario puts in one place.
 pub(crate) fn people_at<'a>(campaign: &'a Value, place: &str) -> Vec<&'a Value> {
     rows(document(campaign), "npcs")
-        .filter(|row| text(row, "location") == place && !place.is_empty())
+        .filter(|row| stands(campaign, row) == place && !place.is_empty())
         .collect()
 }
 
@@ -744,7 +812,7 @@ pub(crate) fn foes_at(campaign: &Value, place: &str) -> Vec<(Value, bool)> {
     let defeated = &campaign["progress"]["defeated"];
     let mut out = Vec::new();
     for fight in rows(document(campaign), "encounters")
-        .filter(|row| text(row, "location") == place && !place.is_empty())
+        .filter(|row| stands(campaign, row) == place && !place.is_empty())
     {
         for foe in rows(fight, "enemies") {
             let name = text(foe, "name");
@@ -864,6 +932,7 @@ fn arrive(next: &mut Value, to: &str) {
         remember(next, "known_places", &seat, to);
         unlock(next, &seat, "enter", to);
     }
+    see(next);
 }
 
 fn examine(next: &mut Value, command: &Value, by: Authority) -> Result<(), String> {
@@ -1151,7 +1220,9 @@ fn copies<'a>(campaign: &'a Value, item: &'a str) -> Option<impl Iterator<Item =
     let dealt = holds(&kept["opened"], &format!("item:{item}"))
         || rows(document(campaign), "party").any(|sheet| {
             holds(&kept["opened"], text(sheet, "id")) && crate::journeys::carries(sheet, item)
-        });
+        })
+        // A rule handed it over.
+        || rows(kept, "items").any(|row| text(row, "item") == item);
     (ruled && dealt).then(|| rows(kept, "items").filter(move |row| text(row, "item") == item))
 }
 

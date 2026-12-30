@@ -789,6 +789,12 @@ fn apply_attached(
             }
         }
     }
+    if session["seed_state"]["fair"] != true {
+        // The first roll at this table. A campaign that names its own dice keeps
+        // them, so the same start gives the same game.
+        let seed = campaign["seed"].as_i64().or_else(drawn_seed).unwrap_or(1);
+        session["seed_state"] = crate::executor::fair_dice(seed);
+    }
     let mut applied = match apply_command(&session.to_string(), &seen.to_string()) {
         Ok(body) => match serde_json::from_str::<Value>(&body) {
             Ok(value) => value,
@@ -849,9 +855,21 @@ fn apply_attached(
             }
         }
         for event in applied["events"].as_array().into_iter().flatten() {
-            if event["id"] == "aim" && event["for"] == "scenario" {
-                let word = |key: &str| event["payload"][key].as_str().unwrap_or("");
-                scenario_play::set_aim(&mut saved, word("aim"), word("status"));
+            let word = |key: &str| event["payload"][key].as_str().unwrap_or("");
+            match event["id"].as_str().filter(|_| event["for"] == "scenario") {
+                Some("aim") => scenario_play::set_aim(&mut saved, word("aim"), word("status")),
+                Some("find") => {
+                    if let Some(learner) = &learner {
+                        scenario_play::find(&mut saved, learner, word("feature"));
+                    }
+                }
+                Some("bring") => {
+                    scenario_play::bring(&mut saved, word("fight"), word("place"));
+                }
+                Some("send") => {
+                    scenario_play::send(&mut saved, word("person"), word("place"));
+                }
+                _ => {}
             }
         }
     }
@@ -1721,6 +1739,20 @@ fn no_session(state: &HostState) -> Value {
         "no session is attached to this connection; attach it to a saved campaign before submitting a command".into(),
         None,
     )
+}
+
+/// A seed nobody can foresee.
+#[cfg(not(target_arch = "wasm32"))]
+fn drawn_seed() -> Option<i64> {
+    let mut bytes = [0u8; 8];
+    getrandom::getrandom(&mut bytes).ok()?;
+    Some(i64::from_le_bytes(bytes))
+}
+
+/// No table is hosted in a browser.
+#[cfg(target_arch = "wasm32")]
+fn drawn_seed() -> Option<i64> {
+    None
 }
 
 fn refusal(state: &HostState, code: &str, message: String, field: Option<&str>) -> Value {

@@ -517,6 +517,12 @@ fn blocked(view: &Value, actor: &str, row: &Value) -> Result<String, String> {
     if let Some(reason) = crate::journeys::offer::reason(view, actor, row) {
         return Ok(reason);
     }
+    for need in row["must"].as_array().into_iter().flatten() {
+        let label = need["label"].as_str().unwrap_or("");
+        if !label.is_empty() && matches!(truth(view, actor, row, &need["when"]), Ok(false)) {
+            return Ok(format!("This takes {label}"));
+        }
+    }
     if let Some(available) = row.get("available").filter(|node| !node.is_null()) {
         match truth(view, actor, row, available) {
             Ok(false) => return Ok("Requirement not met".into()),
@@ -1368,7 +1374,7 @@ fn resolve(view: &Value, actor: &str, row: &Value, reference: &str) -> Result<Va
             .ok_or_else(|| format!("missing reference {reference}"));
     }
     if reference == crate::journeys::FOES_NEAR {
-        let book = crate::journeys::Journeys::of(view)?;
+        let book = crate::journeys::Journeys::shared(view)?;
         let near = (book.as_ref().zip(view["journey"].as_object()))
             .map(|(book, state)| crate::journeys::state::foes_near(book, state, actor));
         return Ok(json!(near.unwrap_or(0)));
@@ -1477,10 +1483,10 @@ pub(crate) fn amount(view: &Value, resource: &str, actor: &str) -> i64 {
         .and_then(Value::as_str)
         .unwrap_or("personal");
     let book = (owner == "location")
-        .then(|| crate::journeys::Journeys::of(view).ok().flatten())
+        .then(|| crate::journeys::Journeys::shared(view).ok().flatten())
         .flatten();
     let state = view.get("journey").and_then(Value::as_object);
-    let keeper = crate::journeys::state::keeper(book.as_ref(), state, owner, actor);
+    let keeper = crate::journeys::state::keeper(book.as_deref(), state, owner, actor);
     let key = py_key(&[json!(keeper), json!(resource)]);
     if let Some(value) = view
         .get("values")

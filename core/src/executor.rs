@@ -15,21 +15,42 @@ type Obj = Map<String, Value>;
 
 struct Rng {
     state: i64,
+    /// A live table's dice. The recorded games were made with the first
+    /// generator, whose low digits run in short circles: four d4 rolled round
+    /// after round show the same four faces.
+    fair: bool,
+}
+
+/// The dice a live table starts with.
+pub(crate) fn fair_dice(seed: i64) -> Value {
+    json!({"state": seed, "fair": true})
 }
 
 impl Rng {
     fn from_seed(seed: i64) -> Self {
         Self {
             state: (seed & 0x7fff_ffff).max_or_one(),
+            fair: false,
         }
     }
     fn from_value(value: &Value) -> Self {
         let state = value.get("state").and_then(i64_of).unwrap_or(1);
         Self {
             state: if state == 0 { 1 } else { state },
+            fair: value["fair"] == true,
         }
     }
     fn face(&mut self, sides: i64) -> i64 {
+        if self.fair {
+            // SplitMix64. The high half of the product picks the face, so every
+            // digit of the draw counts.
+            self.state = self.state.wrapping_add(0x9e37_79b9_7f4a_7c15u64 as i64);
+            let mut drawn = self.state as u64;
+            drawn = (drawn ^ (drawn >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            drawn = (drawn ^ (drawn >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            drawn ^= drawn >> 31;
+            return ((u128::from(drawn) * sides.max(1) as u128) >> 64) as i64 + 1;
+        }
         self.state = (1_103_515_245i64
             .wrapping_mul(self.state)
             .wrapping_add(12_345))
@@ -44,8 +65,29 @@ impl Rng {
         }
     }
     fn to_value(&self) -> Value {
+        if self.fair {
+            return fair_dice(self.state);
+        }
         json!({"state": self.state})
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_live_table_rolls_different_faces_each_round() {
+    let mut dice = Rng::from_value(&fair_dice(7));
+    let mut seen = BTreeSet::new();
+    let mut shown = [0; 4];
+    for _ in 0..1000 {
+        let round: Vec<i64> = (0..4).map(|_| dice.face(4)).collect();
+        for face in &round {
+            shown[*face as usize - 1] += 1;
+        }
+        seen.insert(round);
+        dice = Rng::from_value(&dice.to_value());
+    }
+    assert!(seen.len() > 200, "{} of 256 rounds came up", seen.len());
+    assert!(shown.iter().all(|n| (900..=1100).contains(n)), "{shown:?}");
 }
 
 trait OrOne {
@@ -705,6 +747,10 @@ fn play_body(session: &str, command: &Value) -> Result<Value, String> {
         .cloned()
     {
         session_owned["seats"] = seats;
+    }
+    // Whoever the last action was aimed at or said to is not part of this one.
+    if let Some(session) = session_owned.as_object_mut() {
+        session.remove("aim");
     }
     let submitted = session_owned
         .pointer("/document/procedures")
@@ -1497,7 +1543,7 @@ impl Runner {
     }
 
     fn new(doc: Value, seed: i64) -> Result<Self, String> {
-        let book = crate::journeys::Journeys::of(&doc)?.map(Rc::new);
+        let book = crate::journeys::Journeys::shared(&doc)?;
         let doc = if book.is_some() {
             crate::journeys::expand(&doc)?
         } else {
@@ -2864,6 +2910,26 @@ impl Runner {
         rows
     }
 
+    /// The answer whoever called this rule has already given, when it is open.
+    fn settled(&self, step: &Value) -> Option<Value> {
+        let answer = &self.top().map.get("settled")?[step["as"].as_str()?];
+        let rows = step["options"].as_array()?;
+        let row = rows
+            .iter()
+            .find(|row| !answer.is_null() && (row["id"] == *answer || row["label"] == *answer))?;
+        Some(row["id"].clone())
+    }
+
+    /// A number the caller asked for that this character does not have. It counts
+    /// as nothing, so the player cannot answer with a better one.
+    fn settled_without(&self, step: &Value) -> Option<Value> {
+        let name = &self.top().map.get("settled")?[step["as"].as_str()?];
+        let mut rows = step["options"].as_array()?.iter();
+        let own = rows.clone().any(|row| !row["each"].is_null())
+            && !rows.any(|row| row["id"] == *name || row["label"] == *name);
+        (own && name.is_string()).then(|| name.clone())
+    }
+
     fn op_choice(&mut self, step: &Value) -> Result<&'static str, String> {
         let key = self.key_of(self.stack.len() - 1);
         if self.mem_phase(&key) == "done" {
@@ -2874,9 +2940,32 @@ impl Runner {
                 let value = self.queue.remove(0);
                 self.mem_set(&key, "value", value);
             } else {
-                let step = self.open_answers(step)?;
-                self.pause_choice(&step, &key);
-                return Ok("wait");
+                let open = self.open_answers(step);
+                match open.as_ref().ok().and_then(|open| self.settled(open)) {
+                    Some(answer) => self.mem_set(&key, "value", json!({"option": answer})),
+                    None => {
+                        if let Some(name) = self.settled_without(step) {
+                            // Named for the player, but not on this character's sheet.
+                            if let Some(said) = step["name_as"].as_str() {
+                                self.bind(said, name, "entity", "procedure", "temporary", "public");
+                            }
+                            if let Some(own) = step["as"].as_str() {
+                                self.bind(
+                                    own,
+                                    json!(0),
+                                    "number",
+                                    "procedure",
+                                    "temporary",
+                                    "public",
+                                );
+                            }
+                            self.mem_set(&key, "phase", json!("done"));
+                            return Ok("next");
+                        }
+                        self.pause_choice(&open?, &key);
+                        return Ok("wait");
+                    }
+                }
             }
         }
         if simultaneous_seats(step).len() >= 2 {
@@ -3093,7 +3182,7 @@ impl Runner {
         };
         self.ensure_actor(&actor);
         let parent = Some(self.stack.len() - 1);
-        let child = self.open(&proc, &Value::Object(inputs), &actor, parent)?;
+        let mut child = self.open(&proc, &Value::Object(inputs), &actor, parent)?;
         if child.map.get("status").and_then(Value::as_str) == Some("refused") {
             self.mem_set(&key, "phase", json!("done"));
             if let Some(name) = step.get("as").and_then(Value::as_str) {
@@ -3110,6 +3199,9 @@ impl Runner {
         }
         self.mem_set(&key, "phase", json!("called"));
         self.top_mut().map.insert("waiting_call".into(), json!(key));
+        if !step["settled"].is_null() {
+            child.map.insert("settled".into(), step["settled"].clone());
+        }
         self.stack.push(child);
         Ok("call")
     }

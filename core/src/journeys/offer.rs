@@ -51,7 +51,7 @@ pub(crate) fn seat(view: &Value) -> Result<Cow<'_, Value>, String> {
     if view.get("journeys").is_none_or(Value::is_null) || view.get("journey_doc").is_some() {
         return Ok(Cow::Borrowed(view));
     }
-    let Some(book) = Journeys::of(view)? else {
+    let Some(book) = Journeys::shared(view)? else {
         return Ok(Cow::Borrowed(view));
     };
     let mut view = view.clone();
@@ -113,7 +113,7 @@ pub(crate) fn seat(view: &Value) -> Result<Cow<'_, Value>, String> {
 
 /// `None` when the guard holds. An empty reason means out of reach.
 pub(crate) fn refusal(view: &Value, actor: &str, node: &Value) -> Result<Option<String>, String> {
-    let Some(book) = Journeys::of(view)? else {
+    let Some(book) = Journeys::shared(view)? else {
         return Err("This table has no journeys".into());
     };
     let guard: Guard =
@@ -147,9 +147,7 @@ pub(crate) fn hidden(view: &Value, actor: &str, row: &Value) -> bool {
 }
 
 pub(crate) fn reason(view: &Value, actor: &str, row: &Value) -> Option<String> {
-    refusal(view, actor, row.pointer("/available/journey")?)
-        .ok()
-        .flatten()
+    refusal(view, actor, guard_of(row)?).ok().flatten()
 }
 
 /// Whether this row may be aimed at that actor. Rows that are not from a
@@ -158,7 +156,7 @@ pub(crate) fn may_aim(view: &Value, row: &Value, target: &str) -> bool {
     let Some(aims) = row.pointer("/journey/aims").and_then(Value::as_str) else {
         return true;
     };
-    let Ok(Some(book)) = Journeys::of(view) else {
+    let Ok(Some(book)) = Journeys::shared(view) else {
         return false;
     };
     let empty = Map::new();
@@ -189,7 +187,7 @@ pub(crate) fn may_aim(view: &Value, row: &Value, target: &str) -> bool {
 }
 
 pub(crate) fn foe_waits(view: &Value) -> bool {
-    let Ok(Some(book)) = Journeys::of(view) else {
+    let Ok(Some(book)) = Journeys::shared(view) else {
         return false;
     };
     view["journey"]
@@ -199,7 +197,7 @@ pub(crate) fn foe_waits(view: &Value) -> bool {
 
 /// Piles this seat may read, card by card. A pile set face down gives a count.
 pub(crate) fn cards_shown(view: &Value, zone: &str, cards: &Value) -> Option<Value> {
-    let book = Journeys::of(view).ok()??;
+    let book = Journeys::shared(view).ok()??;
     let gm = view["kind"] == "gm";
     let shown = book.cards.as_ref()?;
     if !gm && shown.face_down.iter().any(|id| id == zone) {
@@ -236,7 +234,7 @@ pub(crate) fn cards_shown(view: &Value, zone: &str, cards: &Value) -> Option<Val
 /// What this seat knows about its own journey. Another seat's kit, a foe's
 /// next move and a face-down pile are not in it.
 pub(crate) fn summary(view: &Value) -> Option<Value> {
-    let book = Journeys::of(view).ok()??;
+    let book = Journeys::shared(view).ok()??;
     let kept = view["journey"].as_object()?;
     let actor = view["actor"].as_str()?;
     let doc = &view["journey_doc"];

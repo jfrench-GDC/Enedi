@@ -24,7 +24,9 @@ pub(crate) use words::{describe, effect, guard, label};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 pub const VERSION: i64 = 1;
 
@@ -88,8 +90,11 @@ pub enum Effect {
     Go {
         place: String,
     },
+    /// Everywhere, or only at one place.
     Climate {
         climate: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        place: String,
     },
     Gain {
         item: String,
@@ -133,6 +138,22 @@ pub enum Effect {
     Calm {
         #[serde(default, skip_serializing_if = "String::is_empty")]
         foe: String,
+    },
+    /// Something at a place is found or opened, with whatever lay behind it.
+    Find {
+        feature: String,
+    },
+    /// An encounter begins. Its foes stand at a place, or where this happens.
+    Bring {
+        fight: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        place: String,
+    },
+    /// Someone in the story goes to a place, or leaves it when none is named.
+    Send {
+        person: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        place: String,
     },
     /// The game is over, and this is how.
     End {
@@ -251,6 +272,10 @@ pub struct Check {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub plus: Vec<String>,
     pub against: i64,
+    /// Questions of the check in `uses` that are settled here, by the name of
+    /// the answer. The player is asked the rest.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub settled: BTreeMap<String, String>,
     /// A balance of the chosen target added to the number to reach.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opposed: Option<String>,
@@ -291,6 +316,9 @@ pub struct Deed {
     /// Words the author wrote for the table to show.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub says: String,
+    /// Not shown until its requirements hold, so it gives nothing away.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub quiet: bool,
     /// Times each character may do this. Zero is no limit.
     #[serde(skip_serializing_if = "is_zero")]
     pub limit: i64,
@@ -333,6 +361,24 @@ pub struct Topic {
     pub deed: Deed,
     /// The story character this is said to. Never matched by name.
     pub person: String,
+}
+
+/// Something that can be done at a place, or anywhere when it names none.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Doing {
+    #[serde(flatten)]
+    pub deed: Deed,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub place: String,
+}
+
+/// Something an adventure has written, by its id and the name it shows.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Named {
+    pub id: String,
+    pub name: String,
 }
 
 /// Raises an authored number on every roll, or on one named rule.
@@ -406,13 +452,16 @@ pub struct Alarm {
 pub struct Beat {
     pub id: String,
     pub label: String,
-    /// Every this many turns, or once when `once` is set.
+    /// Every this many turns. With `once`, a single time, as soon as this many
+    /// have passed and its needs hold.
     pub turns: i64,
     #[serde(skip_serializing_if = "is_false")]
     pub once: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub needs: Vec<Need>,
     pub gives: Vec<Effect>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub says: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -802,6 +851,8 @@ pub struct Journeys {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub topics: Vec<Topic>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub doings: Vec<Doing>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub climates: Vec<Climate>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub statuses: Vec<Status>,
@@ -824,6 +875,13 @@ pub struct Journeys {
     /// The adventure's aims by name, filled by [`bring`] for its own rules.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub aims: Vec<String>,
+    /// Its things to find and its encounters, filled the same way.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub features: Vec<Named>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub encounters: Vec<Named>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub people: Vec<Named>,
 }
 
 impl Fight {
@@ -842,6 +900,28 @@ impl Journeys {
                 .map(Some)
                 .map_err(|err| format!("journeys: {err}")),
         }
+    }
+
+    /// The same section, read once for all the questions asked about one table.
+    /// A desk asks for every action it shows, and reading a whole adventure
+    /// each time made one press take a third of a second.
+    pub fn shared(doc: &Value) -> Result<Option<Rc<Self>>, String> {
+        thread_local! {
+            static LAST: RefCell<Option<(Value, Rc<Journeys>)>> = const { RefCell::new(None) };
+        }
+        let Some(section) = doc.get("journeys").filter(|section| !section.is_null()) else {
+            return Ok(None);
+        };
+        LAST.with_borrow_mut(|last| {
+            if let Some((read, book)) = last {
+                if read == section {
+                    return Ok(Some(book.clone()));
+                }
+            }
+            let book = Self::of(doc)?.map(Rc::new);
+            *last = book.clone().map(|book| (section.clone(), book));
+            Ok(book)
+        })
     }
 
     pub fn place(&self, id: &str) -> Option<&Place> {

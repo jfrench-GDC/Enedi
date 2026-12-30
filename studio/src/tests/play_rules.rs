@@ -770,3 +770,91 @@ fn an_adventure_gets_its_own_talk_item_and_foe_on_its_board() {
     assert_eq!(again.play, scene.play, "it saves and opens the same");
     let _ = std::fs::remove_dir_all(&folder);
 }
+
+/// Things to do, the answers a check is given, and what an adventure can set going.
+#[test]
+fn an_adventure_adds_things_to_do_and_settles_what_a_check_asks() {
+    let mut a = Author::blank("Fenland", &["Ada"]);
+    a.0.state.set_mechanic(
+        "procedures",
+        json!({"procedures": [{
+            "id": "try", "label": "Try it", "actor": "self", "inputs": [], "player_action": true,
+            "outputs": [{"name": "success", "type": "boolean"}],
+            "steps": [
+                {"op": "choice", "as": "odds", "type": "number", "prompt": "How hard is it?", "options": [
+                    {"id": "easy", "label": "Easy", "value": 1},
+                    {"id": "hard", "label": "Hard", "value": 5}]},
+                {"op": "roll", "as": "die", "count": {"lit": 1}, "sides": 6, "mode": "sum", "modifiers": []},
+                {"op": "set", "name": "success", "type": "boolean",
+                 "value": {"calc": "gte", "of": [{"ref": "die"}, {"ref": "odds"}]}}
+            ]
+        }]}),
+    );
+    let folder = std::env::temp_dir().join(format!("fen-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("fen.yaml");
+    let book = a.0.state.book.clone().unwrap();
+    let text = MOOR.replace("BOOK", &book).replace(
+        "exits: []}",
+        "exits: [], features: [{id: stone, name: A flat stone, description: Mossy.}]}",
+    );
+    std::fs::write(&path, text).unwrap();
+    let scene = crate::catalog::read_scenario(&path).expect("a readable adventure");
+    a.0.state.scenarios.push(scene);
+    a.0.state.dirty = false;
+    a.0.state.open_scenario_board("moor");
+    a.0.state.set_section(model::Section::Rules.index());
+    a.0.invalidate();
+    settle(&mut a.0);
+
+    a.topic("world");
+    a.name("play-journeys-climates", "Fog");
+    a.name("play-journeys-beats", "Fog rolls in");
+    a.words("play-journeys-beats-0-says", "Fog comes in.");
+    press(&mut a.0, rune::Key::Enter);
+    a.click("play-journeys-beats-0-gives-add-climate");
+    a.click("play-journeys-beats-0-gives-0-place-gate");
+    a.name("play-journeys-doings", "Lift the stone");
+    let lift = "play-journeys-doings-0";
+    a.click(&format!("{lift}-place-gate"));
+    a.click(&format!("{lift}-quiet"));
+    a.click(&format!("{lift}-check"));
+    a.click(&format!("{lift}-check-uses-try"));
+    assert!(
+        !a.shows(&format!("{lift}-check-against")),
+        "that check brings its own numbers"
+    );
+    a.click(&format!("{lift}-check-settled-odds-hard"));
+    a.click(&format!("{lift}-success-add-find"));
+    a.click(&format!("{lift}-success-add-bring"));
+    a.click(&format!("{lift}-success-add-send"));
+    a.shot(1280, 1800, "/tmp/things-to-do.png");
+    assert_eq!(a.problems(), 0);
+
+    let play = |a: &Author| a.0.state.open_scenario().unwrap().play.clone();
+    let made = play(&a);
+    assert_eq!(made["beats"][0]["says"], "Fog comes in.");
+    let fog = json!([{"do": "climate", "climate": "fog", "place": "gate"}]);
+    assert_eq!(made["beats"][0]["gives"], fog, "{made}");
+    let deed = &made["doings"][0];
+    assert_eq!(
+        (&deed["place"], &deed["quiet"]),
+        (&json!("gate"), &json!(true))
+    );
+    assert_eq!(deed["check"]["settled"], json!({"odds": "hard"}));
+    let gives = json!([
+        {"do": "find", "feature": "stone"},
+        {"do": "bring", "fight": "dogs"},
+        {"do": "send", "person": "old-tam"}
+    ]);
+    assert_eq!(deed["success"], gives);
+
+    a.click(&format!("{lift}-check-settled-odds-"));
+    assert_eq!(play(&a)["doings"][0]["check"]["settled"], Value::Null);
+    assert_eq!(
+        a.problems(),
+        0,
+        "handing the question back leaves nothing behind"
+    );
+    let _ = std::fs::remove_dir_all(&folder);
+}

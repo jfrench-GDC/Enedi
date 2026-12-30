@@ -67,7 +67,11 @@ fn check_steps(check: &Check) -> Vec<Value> {
     let mut steps =
         vec![json!({"op": "set", "name": "success", "type": "boolean", "value": {"lit": false}})];
     if let Some(uses) = &check.uses {
-        steps.push(json!({"op": "call", "procedure": uses, "as": "check"}));
+        let mut call = json!({"op": "call", "procedure": uses, "as": "check"});
+        if !check.settled.is_empty() {
+            call["settled"] = json!(check.settled);
+        }
+        steps.push(call);
         return steps;
     }
     let dice = check
@@ -198,6 +202,7 @@ fn row(made: Made) -> Value {
         mut steps,
     } = made;
     guard.needs.extend(deed.needs.iter().cloned());
+    guard.quiet = deed.quiet;
     if deed.limit > 0 {
         guard.scope.limit = Some((deed.id.clone(), deed.limit));
     }
@@ -752,6 +757,54 @@ pub fn granted_procedures(book: &Journeys) -> BTreeSet<String> {
     out
 }
 
+/// What a character must have before a check whose questions are already
+/// answered can start: what the check itself asks, and what each settled answer
+/// asks. Without this a player short of the answer would be asked for another.
+fn settled_needs(procedures: &[Value], steps: &Value) -> Vec<(String, Value)> {
+    let mut out = Vec::new();
+    for call in steps.as_array().into_iter().flatten() {
+        let Some(settled) = call["settled"].as_object().filter(|rows| !rows.is_empty()) else {
+            continue;
+        };
+        let Some(check) = procedures.iter().find(|row| row["id"] == call["procedure"]) else {
+            continue;
+        };
+        if on_the_sheet(&check["available"]) {
+            out.push((String::new(), check["available"].clone()));
+        }
+        for step in check["steps"].as_array().into_iter().flatten() {
+            let Some(answer) = step["as"].as_str().and_then(|name| settled.get(name)) else {
+                continue;
+            };
+            let options = step["options"].as_array().into_iter().flatten();
+            for row in options.filter(|row| row["id"] == *answer || row["label"] == *answer) {
+                if on_the_sheet(&row["when"]) {
+                    let label = row["label"].as_str().unwrap_or("").to_string();
+                    out.push((label, row["when"].clone()));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Whether a condition reads nothing but the character's own balances, so it
+/// can be told before the check has begun.
+fn on_the_sheet(node: &Value) -> bool {
+    fn clean(node: &Value) -> bool {
+        match node {
+            Value::Object(map) => map.iter().all(|(key, value)| match key.as_str() {
+                "ref" => value.as_str().is_some_and(|id| id.starts_with("resource.")),
+                "read" | "journey" => false,
+                _ => clean(value),
+            }),
+            Value::Array(rows) => rows.iter().all(clean),
+            _ => true,
+        }
+    }
+    !node.is_null() && clean(node)
+}
+
 /// The document the table runs. A document with no journeys is unchanged, and
 /// expanding twice changes nothing more.
 pub fn expand(doc: &Value) -> Result<Value, String> {
@@ -776,6 +829,18 @@ pub fn expand(doc: &Value) -> Result<Value, String> {
         });
         said["journey"]["with"] = json!(topic.person);
         rows.push(said);
+    }
+    for doing in &book.doings {
+        rows.push(row(Made {
+            kind: "do",
+            deed: &doing.deed,
+            guard: scoped(Scope {
+                at: (!doing.place.is_empty()).then(|| doing.place.clone()),
+                ..Scope::default()
+            }),
+            aim: Aim::Nobody,
+            steps: body(&book, &doing.deed, false, Vec::new(), &mut Names::default()),
+        }));
     }
     for reward in &book.rewards {
         rows.push(row(Made {
@@ -810,6 +875,18 @@ pub fn expand(doc: &Value) -> Result<Value, String> {
             Some(own) => json!({"all": [gate, own]}),
             None => gate,
         };
+    }
+    for made in &mut rows {
+        let must = settled_needs(&all, &made["steps"]);
+        if must.is_empty() {
+            continue;
+        }
+        let mut whole = vec![made["available"].take()];
+        whole.extend(must.iter().map(|(_, when)| when.clone()));
+        made["available"] = json!({"all": whole});
+        made["must"] = (must.into_iter())
+            .map(|(label, when)| json!({"label": label, "when": when}))
+            .collect();
     }
     all.extend(rows);
     out["procedures"] = Value::Array(all);

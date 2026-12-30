@@ -1,14 +1,14 @@
 //! An adventure's own talk, items, foes and events. They are written beside its
 //! places and people, and join the rulebook's when a table opens, so one book
 //! can run many adventures and holds none of their names.
-use super::{Journeys, Place, Start, VERSION};
+use super::{Journeys, Named, Place, Start, VERSION};
 use serde_json::{json, Value};
 
 /// The lists an adventure may add to. An entry with an id the book already has
 /// takes that entry's place.
 const LISTS: &[&str] = &[
-    "rewards", "topics", "climates", "statuses", "tokens", "alarms", "beats", "tables", "slots",
-    "items",
+    "rewards", "topics", "doings", "climates", "statuses", "tokens", "alarms", "beats", "tables",
+    "slots", "items",
 ];
 const FIGHT: &[&str] = &["attacks", "defences", "foes"];
 
@@ -140,10 +140,25 @@ pub fn bring(doc: &Value, scenario: &Value) -> Result<Value, String> {
     book.aims = rows(scenario, "objectives")
         .map(|row| text(row, "name").to_string())
         .collect();
+    let named = |row: &Value| Named {
+        id: text(row, "id").into(),
+        name: text(row, "name").into(),
+    };
+    book.features = rows(scenario, "locations")
+        .flat_map(|place| rows(place, "features"))
+        .map(named)
+        .collect();
+    book.people = rows(scenario, "npcs").map(named).collect();
+    book.encounters = rows(scenario, "encounters").map(named).collect();
     if book.travel.is_none() {
         // The adventure's own places can be asked for. Its exits move the party.
+        let known = |id: &str| book.climates.iter().any(|row| row.id == id);
         book.places = rows(scenario, "locations")
             .map(|row| Place {
+                climate: Some(text(row, "environment"))
+                    .filter(|id| known(id))
+                    .unwrap_or_default()
+                    .into(),
                 id: text(row, "id").into(),
                 name: text(row, "name").into(),
                 ..Place::default()
