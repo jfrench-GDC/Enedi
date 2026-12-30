@@ -4,7 +4,6 @@
     python3 site/sync_vendor.py --check    # report what is stale, change nothing (check_assets.py runs this too)
 
 Sources (read, never edited)                                      ->  vendored copy
-  engine/dmcore/web/dice.js                                    ->  assets/enedi/vendor/dice.js       (byte for byte)
   engine/scenarios/library.art/rulesets/<slug>.png             ->  assets/enedi/library/<slug>.webp  (resized, WebP)
   engine/scenarios/nightmare_dicebound.audio/<track>.mp3       ->  assets/enedi/audio/<track>.mp3    (byte for byte)
   brand/enedi/icon.svg                                            ->  assets/enedi/brand/icon.svg       (byte for byte)
@@ -25,7 +24,6 @@ SITE = Path(__file__).resolve().parent
 ROOT = SITE.parent
 OUT = SITE / "assets" / "enedi"
 
-DICE = (ROOT / "engine" / "dmcore" / "web" / "dice.js", OUT / "vendor" / "dice.js")
 ICON = (ROOT / "brand" / "enedi" / "icon.svg", OUT / "brand" / "icon.svg")
 COVERS_SRC = ROOT / "engine" / "scenarios" / "library.art" / "rulesets"
 COVERS_OUT = OUT / "library"
@@ -67,7 +65,7 @@ def cover_bytes(slug: str) -> bytes:
 
 def plan() -> list[tuple[Path, Path, object]]:
     """(source, destination, how to make the bytes) for every vendored file."""
-    items = [(DICE[0], DICE[1], lambda s=DICE[0]: s.read_bytes()), (ICON[0], ICON[1], lambda s=ICON[0]: s.read_bytes())]
+    items = [(ICON[0], ICON[1], lambda s=ICON[0]: s.read_bytes())]
     for slug in cover_names():
         items.append((COVERS_SRC / f"{slug}.png", COVERS_OUT / f"{slug}.webp", lambda s=slug: cover_bytes(s)))
     for name in audio_names():

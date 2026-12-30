@@ -1,10 +1,8 @@
-//! Player-desk dice. Geometry, engraving, wear, and face content match
-//! `engine/dmcore/web/dice.js` and the shared golden fixture.
+//! The demo's dice. Geometry, engraving, and wear match Studio's dice through
+//! the shared golden fixture.
 
-use serde_json::Value;
 use std::sync::OnceLock;
 
-use crate::dice_icons;
 use crate::html::esc;
 
 pub type P2 = [f64; 2];
@@ -825,148 +823,13 @@ pub fn burst_rays(face: &[P2], c: P2) -> Vec<(P2, P2)> {
         .collect()
 }
 
-pub struct Swatch {
-    pub fill: (&'static str, f64),
-    pub rim: (&'static str, f64),
-    pub caption: &'static str,
-    pub caption_tint: (&'static str, f64),
-    pub content_opacity: f64,
-    pub burst: Option<(&'static str, f64)>,
-}
-
 /// Design tokens from `design/DESIGN.md`. Dice paint uses these, not the
 /// retired cream, navy, and brass hexes.
 pub const BONE: &str = "#F5E8D0";
-pub const BONE_2: &str = "#FBF3E4";
+
 pub const INK: &str = "#181511";
-pub const OXBLOOD: &str = "#851F1B";
-pub const MUTED_ON_PAPER: &str = "#5C5348";
-pub const MUTED_ON_INK: &str = "#C9BBA8";
-pub const KICKER: &str = "#C4AA88";
-pub const READING_SOFT: &str = "#715F4D";
+
 pub const DANGER_ON_PAPER: &str = "#8E241C";
-
-pub fn swatches(spend: &str) -> Swatch {
-    match spend {
-        "spent" => Swatch {
-            fill: (MUTED_ON_INK, 1.0),
-            rim: (MUTED_ON_PAPER, 0.75),
-            caption: "Used",
-            caption_tint: (READING_SOFT, 1.0),
-            content_opacity: 0.4,
-            burst: None,
-        },
-        "spending" => Swatch {
-            fill: (BONE_2, 1.0),
-            rim: (OXBLOOD, 1.0),
-            caption: "Spending",
-            caption_tint: (DANGER_ON_PAPER, 1.0),
-            content_opacity: 1.0,
-            burst: Some((OXBLOOD, 1.0)),
-        },
-        "partial" => Swatch {
-            fill: (KICKER, 1.0),
-            rim: (OXBLOOD, 0.85),
-            caption: "Part used",
-            caption_tint: (DANGER_ON_PAPER, 1.0),
-            content_opacity: 0.72,
-            burst: None,
-        },
-        _ => Swatch {
-            fill: (BONE, 1.0),
-            rim: (INK, 0.55),
-            caption: "",
-            caption_tint: (BONE, 1.0),
-            content_opacity: 1.0,
-            burst: None,
-        },
-    }
-}
-
-pub fn paint(spend: &str) -> (Color, Color, f64) {
-    let s = swatches(spend);
-    (
-        parse_color_alpha(s.fill.0, s.fill.1),
-        parse_color_alpha(s.rim.0, s.rim.1),
-        s.content_opacity,
-    )
-}
-
-fn parse_color_alpha(hex: &str, alpha: f64) -> Color {
-    with_alpha(parse_color(hex), alpha)
-}
-
-#[derive(Clone, Debug)]
-pub enum FaceContent {
-    Number { text: String },
-    Fate { text: String },
-    Marks(Vec<(String, i64)>),
-    Blank,
-    Text { text: String },
-}
-
-pub fn face_content(face: &Value) -> FaceContent {
-    match face {
-        Value::Number(n) => FaceContent::Number {
-            text: n.to_string(),
-        },
-        Value::String(text) => {
-            let t = text.trim();
-            if t == "+" {
-                FaceContent::Fate { text: "+".into() }
-            } else if t == "-" || t == "\u{2212}" {
-                FaceContent::Fate {
-                    text: "\u{2212}".into(),
-                }
-            } else if t.chars().all(|c| c.is_ascii_digit()) && !t.is_empty() {
-                FaceContent::Number { text: t.into() }
-            } else {
-                FaceContent::Blank
-            }
-        }
-        Value::Object(map) => {
-            let marks: Vec<(String, i64)> = map
-                .iter()
-                .filter(|(k, _)| k.as_str() != "raw")
-                .filter_map(|(k, v)| {
-                    let n = v
-                        .as_i64()
-                        .or_else(|| v.as_f64().map(|n| n as i64))
-                        .unwrap_or(0);
-                    if n > 0 {
-                        Some((k.clone(), n))
-                    } else {
-                        None
-                    }
-                })
-                .collect();
-            if marks.is_empty() {
-                FaceContent::Blank
-            } else {
-                FaceContent::Marks(marks)
-            }
-        }
-        _ => FaceContent::Blank,
-    }
-}
-
-pub fn face_wear(ailment: &Value) -> &'static str {
-    let does = ailment.get("does").and_then(Value::as_str).unwrap_or("");
-    if does == "curse-blank" {
-        "cursed"
-    } else if does.starts_with("damage-face:") {
-        if ["Vision", "Resolve", "Insight"]
-            .iter()
-            .any(|n| does.contains(n))
-        {
-            "dulled"
-        } else {
-            "cracked"
-        }
-    } else {
-        "none"
-    }
-}
 
 fn pt(p: P2) -> String {
     format!("{},{}", round2(p[0]), round2(p[1]))
@@ -978,26 +841,6 @@ fn round2(x: f64) -> f64 {
     (x * 100.0).round() / 100.0
 }
 
-fn icon_path(attr: &str) -> &'static str {
-    match attr.to_ascii_lowercase().as_str() {
-        "brawn" => dice_icons::BRAWN,
-        "finesse" => dice_icons::FINESSE,
-        "vision" => dice_icons::VISION,
-        "insight" | "resolve" => dice_icons::INSIGHT,
-        _ => dice_icons::EMPTY,
-    }
-}
-
-fn mark_icon(attr: &str, x: f64, y: f64, size: f64, ink: &str) -> String {
-    format!(
-        "<g transform=\"translate({} {}) scale({})\" fill=\"{ink}\"><path fill-rule=\"evenodd\" d=\"{}\"/></g>",
-        round2(x - size / 2.0),
-        round2(y - size / 2.0),
-        ((size / 24.0) * 10000.0).round() / 10000.0,
-        icon_path(attr)
-    )
-}
-
 fn reading_scale(fam: &str) -> f64 {
     match fam {
         "d4" | "d20" => 0.78,
@@ -1007,7 +850,7 @@ fn reading_scale(fam: &str) -> f64 {
     }
 }
 
-fn content_svg(body: &Model, content: &FaceContent, ink: &str, opacity: f64, fam: &str) -> String {
+fn content_svg(body: &Model, text: &str, ink: &str, opacity: f64, fam: &str) -> String {
     let face = body
         .facets
         .iter()
@@ -1017,46 +860,16 @@ fn content_svg(body: &Model, content: &FaceContent, ink: &str, opacity: f64, fam
     let c = body.reading;
     let room = inradius(face, c);
     let attrs = format!("class=\"face\" opacity=\"{opacity}\"");
-    match content {
-        FaceContent::Marks(marks) => {
-            let mut flat = Vec::new();
-            for (attr, n) in marks {
-                for _ in 0..(*n).min(3) {
-                    flat.push(attr.as_str());
-                }
-            }
-            let size = clamp(
-                room * 1.5 / (1.0_f64).max((flat.len().min(3) as f64) * 0.72),
-                7.0,
-                34.0,
-            );
-            let gap = size * 0.78;
-            let x0 = c[0] - gap * (flat.len() as f64 - 1.0) / 2.0;
-            let icons = flat
-                .iter()
-                .enumerate()
-                .map(|(i, attr)| mark_icon(attr, x0 + gap * i as f64, c[1], size, ink))
-                .collect::<String>();
-            format!("<g {attrs}>{icons}</g>")
-        }
-        FaceContent::Blank => format!(
-            "<g {attrs}>{}</g>",
-            mark_icon("empty", c[0], c[1], clamp(room * 1.2, 7.0, 26.0), ink)
-        ),
-        FaceContent::Number { text } | FaceContent::Fate { text } | FaceContent::Text { text } => {
-            let scale = reading_scale(fam);
-            let size = clamp(room * 1.5 * scale, 8.0, 44.0)
-                / (1.0 + 0.32 * (text.len() as f64 - 1.0).max(0.0));
-            format!(
-                "<text {attrs} x=\"{}\" y=\"{}\" text-anchor=\"middle\" dominant-baseline=\"central\" fill=\"{ink}\" font-size=\"{}\" font-weight=\"750\" font-family=\"var(--font-sans, Outfit, sans-serif)\" data-final=\"{}\">{}</text>",
-                round2(c[0]),
-                round2(c[1]),
-                round2(size),
-                esc(text),
-                esc(text)
-            )
-        }
-    }
+    let size = clamp(room * 1.5 * reading_scale(fam), 8.0, 44.0)
+        / (1.0 + 0.32 * (text.len() as f64 - 1.0).max(0.0));
+    format!(
+        "<text {attrs} x=\"{}\" y=\"{}\" text-anchor=\"middle\" dominant-baseline=\"central\" fill=\"{ink}\" font-size=\"{}\" font-weight=\"750\" font-family=\"var(--font-sans, Outfit, sans-serif)\" data-final=\"{}\">{}</text>",
+        round2(c[0]),
+        round2(c[1]),
+        round2(size),
+        esc(text),
+        esc(text)
+    )
 }
 
 pub struct Draw {
@@ -1071,7 +884,7 @@ pub struct Draw {
     pub curse: String,
     pub small: bool,
     pub ink: String,
-    pub content: Option<FaceContent>,
+    pub content: Option<String>,
     pub opacity: f64,
 }
 
@@ -1241,7 +1054,7 @@ pub fn svg(o: &Draw) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use serde_json::{json, Value};
 
     fn r2(x: f64) -> f64 {
         (x * 100.0).round() / 100.0
@@ -1334,25 +1147,6 @@ mod tests {
         };
         assert_ne!(svg(&cracked), svg(&Draw::default()));
         assert_eq!(parse_pattern("sparkles"), "solid");
-        assert_eq!(face_wear(&json!({"does": "curse-blank"})), "cursed");
-        assert_eq!(face_wear(&json!({"does": "damage-face:Brawn"})), "cracked");
-        assert_eq!(face_wear(&json!({"does": "damage-face:Vision"})), "dulled");
-    }
-
-    #[test]
-    fn spend_swatches_use_design_tokens() {
-        let open = swatches("open");
-        assert_eq!(open.fill.0, BONE);
-        assert_eq!(open.rim.0, INK);
-        let spent = swatches("spent");
-        assert_eq!(spent.fill.0, MUTED_ON_INK);
-        assert_eq!(spent.rim.0, MUTED_ON_PAPER);
-        let spending = swatches("spending");
-        assert_eq!(spending.rim.0, OXBLOOD);
-        assert_eq!(swatches("partial").caption_tint.0, DANGER_ON_PAPER);
-        assert_eq!(Draw::default().fill, BONE);
-        assert_eq!(Draw::default().ink, INK);
-        assert_eq!(Draw::default().curse, DANGER_ON_PAPER);
     }
 
     fn close(path: &str, a: &Value, b: &Value, off: &mut Vec<String>) {

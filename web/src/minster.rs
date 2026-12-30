@@ -168,9 +168,7 @@ fn paint_die(id: &str, face: &str, player: bool) {
         } else {
             "obsidian".into()
         },
-        content: Some(crate::dice::FaceContent::Text {
-            text: face.to_string(),
-        }),
+        content: Some(face.to_string()),
         ..crate::dice::Draw::default()
     };
     host.set_inner_html(&crate::dice::svg(&draw));
