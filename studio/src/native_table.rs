@@ -997,6 +997,11 @@ fn prepare_campaign(
     if let Some(pin) = pin {
         campaign["package"] = json!(pin);
     }
+    if fresh {
+        let title = campaign["title"].as_str().unwrap_or(campaign_id);
+        let folder = crate::backups::folder_for(database);
+        enedi_core::campaign_backup::keep_before_new(database, campaign_id, title, &folder)?;
+    }
     let seed = seed_path(database, campaign_id);
     if let Some(parent) = seed.parent() {
         std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
@@ -1193,7 +1198,7 @@ pub mod tests {
     use super::*;
     use crate::table::Launch;
 
-    fn host_bin() -> PathBuf {
+    pub(crate) fn host_bin() -> PathBuf {
         let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let debug = manifest.join("../core/target/debug/enedi_host");
         if !debug.is_file() {
@@ -1213,7 +1218,7 @@ pub mod tests {
         debug
     }
 
-    fn launch() -> Launch {
+    pub(crate) fn launch() -> Launch {
         Launch {
             provider: "scripted".into(),
             model: String::new(),
@@ -1683,7 +1688,7 @@ pub mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    fn held_lantern(state: &Value) -> bool {
+    pub(crate) fn held_lantern(state: &Value) -> bool {
         let hands = state["pc"]["hands"].as_array().cloned().unwrap_or_default();
         let inventory = state["pc"]["inventory"]
             .as_array()
@@ -2429,7 +2434,7 @@ print(done.rowcount)";
         reply
     }
 
-    fn write_dock(root: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    pub(crate) fn write_dock(root: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
         std::fs::create_dir_all(root).unwrap();
         let scenario = root.join("dock.yaml");
         std::fs::write(
@@ -2440,7 +2445,7 @@ print(done.rowcount)";
         (scenario, root.join("table.sqlite"))
     }
 
-    fn temp_root(prefix: &str) -> std::path::PathBuf {
+    pub(crate) fn temp_root(prefix: &str) -> std::path::PathBuf {
         std::env::temp_dir().join(format!(
             "{prefix}-{}-{}",
             std::process::id(),
