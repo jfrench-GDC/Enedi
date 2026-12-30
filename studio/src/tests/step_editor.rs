@@ -1,0 +1,186 @@
+//! A blank book's steps, authored one press at a time through the step editor.
+use super::*;
+use serde_json::{Value, json};
+
+const AT: &str = "w3-step-house-check-1";
+
+fn press_key(rt: &mut Runtime<Studio>, key: &str) {
+    click(rt, key);
+    settle(rt);
+}
+
+/// Choose from a folded list.
+fn choose(rt: &mut Runtime<Studio>, key: &str, id: &str) {
+    press_key(rt, key);
+    press_key(rt, &format!("{key}/{id}"));
+}
+
+fn write(rt: &mut Runtime<Studio>, key: &str, words: &str) {
+    press_key(rt, key);
+    press(rt, rune::Key::End);
+    for _ in 0..24 {
+        press(rt, rune::Key::Backspace);
+    }
+    type_into(rt, words);
+    settle(rt);
+}
+
+fn doc(rt: &Runtime<Studio>) -> Value {
+    rt.state.mechanic("procedures").unwrap()
+}
+
+fn steps(rt: &Runtime<Studio>) -> Value {
+    doc(rt)["procedures"][0]["steps"].clone()
+}
+
+fn house() -> Runtime<Studio> {
+    let mut rt = studio();
+    rt.state.show_my_rules();
+    rt.state.draft_family = "blank".into();
+    rt.state.draft_name = rune::TextEdit::new("Step House");
+    rt.state.write_ruleset();
+    rt.state.show_design(model::DesignTool::Engine);
+    rt.invalidate();
+    settle(&mut rt);
+    press_key(&mut rt, "procedure-new-check");
+    rt
+}
+
+fn publishes(rt: &Runtime<Studio>) -> Value {
+    let reopened = save_book(&rt.state.open_book_doc().unwrap().clone());
+    assert_eq!(reopened["compiled"]["ok"], true, "{}", reopened["compiled"]);
+    reopened["book"]["mechanics"]["procedures"].clone()
+}
+
+#[test]
+fn a_blank_book_puts_a_named_condition_on_another_character() {
+    let mut rt = house();
+    choose(&mut rt, &format!("{AT}/add-step"), "condition");
+    press_key(&mut rt, "engine-step-2");
+    let step = format!("{AT}/steps/2");
+    press_key(&mut rt, &format!("{step}/new-condition"));
+    write(&mut rt, &format!("{step}/condition-1-name"), "Soaked");
+    assert!(
+        rt.find(&format!("{step}/target/other")).is_none(),
+        "another character needs permission first"
+    );
+    press_key(&mut rt, &format!("{step}/permit"));
+    choose(&mut rt, &format!("{step}/target"), "other");
+    choose(&mut rt, &format!("{step}/duration"), "rounds");
+    press_key(
+        &mut rt,
+        &format!("{step}/duration-length/stepper/increment"),
+    );
+    let saved = publishes(&rt);
+    assert_eq!(
+        saved["conditions"],
+        json!([{"id": "condition-1", "label": "Soaked", "other_write": true}])
+    );
+    assert_eq!(
+        saved["procedures"][0]["steps"][2],
+        json!({"op": "condition", "id": "condition-1", "target": "other", "duration": {"rounds": 2}})
+    );
+}
+
+#[test]
+fn a_blank_book_gives_back_what_a_cancelled_action_cost() {
+    let mut rt = house();
+    choose(&mut rt, &format!("{AT}/add-step"), "cancel");
+    press_key(&mut rt, "engine-step-2");
+    let step = format!("{AT}/steps/2");
+    assert_eq!(steps(&rt)[2]["refund"], json!(["cost", "staged"]));
+    press_key(&mut rt, &format!("{step}/refund-staged"));
+    press_key(&mut rt, &format!("{step}/stop"));
+    assert_eq!(
+        publishes(&rt)["procedures"][0]["steps"][2],
+        json!({"op": "cancel", "refund": ["cost"], "stop": false}),
+        "the rules read a list of what to give back"
+    );
+}
+
+#[test]
+fn a_blank_book_repeats_steps_and_edits_them_in_place() {
+    let mut rt = house();
+    choose(&mut rt, &format!("{AT}/add-step"), "repeat");
+    press_key(&mut rt, "engine-step-2");
+    let step = format!("{AT}/steps/2");
+    press_key(&mut rt, &format!("{step}/max/stepper/increment"));
+    choose(&mut rt, &format!("{step}/steps/add-step"), "set");
+    choose(&mut rt, &format!("{step}/steps/add-step"), "choice");
+    press_key(&mut rt, &format!("{step}/steps/1/expand"));
+    write(&mut rt, &format!("{step}/steps/1/prompt"), "Press on?");
+    write(
+        &mut rt,
+        &format!("{step}/steps/1/options/0/label"),
+        "Press on",
+    );
+    press_key(&mut rt, &format!("{step}/steps/1/options"));
+    press_key(&mut rt, &format!("{step}/steps/1/up"));
+    press_key(&mut rt, &format!("{step}/stop_when"));
+    let repeat = publishes(&rt)["procedures"][0]["steps"][2].clone();
+    assert_eq!(repeat["max"], 3);
+    assert_eq!(repeat["stop_when"]["lit"], true);
+    assert_eq!(repeat["steps"][1]["op"], "set", "{repeat}");
+    let choice = &repeat["steps"][0];
+    assert_eq!(choice["prompt"], "Press on?");
+    assert_eq!(choice["options"][0]["label"], "Press on");
+    assert_eq!(choice["options"].as_array().map(Vec::len), Some(3));
+}
+
+/// Each step the rules run opens with a control for each of its fields.
+#[test]
+fn every_step_draws_every_field_it_lists() {
+    let mut rt = house();
+    let mut book = json!({
+        "version": 1, "binding_version": 2, "revision": "every-step",
+        "resources": [{"id": "grit", "label": "Grit", "owner": "personal", "min": 0, "max": 9, "initial": 3}],
+        "tracks": [{"id": "tide", "label": "Tide", "min": 0, "max": 6, "initial": 0}],
+        "zones": [{"id": "deck", "label": "Deck"}, {"id": "hand", "label": "Hand"}],
+        "cards": [{"id": "one", "icons": {"sun": 1}}, {"id": "two"}],
+        "conditions": [{"id": "wet", "label": "Wet"}],
+        "dice": [{"id": "bone", "cap": 3, "faces": [{"Tide": 1}, {}]}],
+    });
+    let ops = enedi_core::procedure_diagnose::OPS;
+    let steps: Vec<Value> = ops
+        .iter()
+        .map(|op| crate::procedure_ui::fresh_step(op, &book))
+        .collect();
+    book["procedures"] = json!([{"id": "check-1", "label": "Check", "steps": steps}]);
+    rt.state.set_mechanic("procedures", book);
+    for (index, op) in ops.iter().enumerate() {
+        rt.state.set_draft("@engine.step", &index.to_string());
+        rt.state
+            .set_draft(&format!("{AT}/steps/{index}/more"), "open");
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+        let missing: Vec<&str> = crate::procedure_ui::step_fields(op)
+            .into_iter()
+            // A resource change names a track only in an older book.
+            .filter(|key| *op != "adjust" || *key != "track")
+            .filter(|key| rt.find(&format!("{AT}/steps/{index}/{key}")).is_none())
+            .collect();
+        assert!(missing.is_empty(), "{op} draws no {missing:?}");
+    }
+}
+
+/// Pictures of the longest editors, for a person to look at.
+#[test]
+#[ignore = "writes pictures; run it by name with ENEDI_SHOT_DIR set"]
+fn step_editor_pictures() {
+    let out = std::env::var("ENEDI_SHOT_DIR").unwrap();
+    let mut rt = house();
+    for (index, op) in ["condition", "effect", "strike", "repeat"]
+        .iter()
+        .enumerate()
+    {
+        choose(&mut rt, &format!("{AT}/add-step"), op);
+        press_key(&mut rt, &format!("engine-step-{}", index + 2));
+        for (width, height) in [(1200, 760), (430, 900)] {
+            rt.set_viewport((width as f32, height as f32), 1.0);
+            paint_studio(&mut rt, width, height, &format!("{out}/{op}-{width}.png"));
+        }
+        rt.set_viewport((1200.0, 760.0), 1.0);
+        rt.invalidate();
+        settle(&mut rt);
+    }
+}
