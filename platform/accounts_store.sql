@@ -115,9 +115,12 @@ create table if not exists public.catalog_fingerprints (
   updated_at  timestamptz not null default now()
 );
 
--- What the seller plans to ask, in US cents. Nothing is charged: 0 means free.
-alter table public.shop_submissions add column if not exists price_cents integer not null default 0
-  check (price_cents between 0 and 99999);
+-- What the seller plans to ask, in the smallest unit of their own currency (pence, whole yen).
+-- Nothing is charged: 0 means free. Studio converts it to the buyer's currency for display.
+alter table public.shop_submissions add column if not exists price_minor integer not null default 0
+  check (price_minor between 0 and 1000000000);
+alter table public.shop_submissions add column if not exists price_currency text not null default 'USD'
+  check (price_currency ~ '^[A-Z]{3}$');
 
 create index if not exists shop_submissions_status_idx on public.shop_submissions (status, submitted_at);
 create index if not exists shop_submissions_owner_idx on public.shop_submissions (owner_id, kind, item_id);
@@ -167,7 +170,7 @@ select distinct on (s.owner_id, s.kind, s.item_id)
   s.id, s.kind, s.item_id, s.title, s.summary, s.credits, s.version,
   s.owner_name, s.package_bytes, s.package_sha256, (s.cover_key <> '') as has_cover, s.approved_at,
   md5(s.owner_id || '/' || s.kind || '/' || s.item_id) as listing_key,
-  s.price_cents
+  s.price_minor, s.price_currency
 from public.shop_submissions s
 where s.status = 'approved'
 order by s.owner_id, s.kind, s.item_id, s.version desc;

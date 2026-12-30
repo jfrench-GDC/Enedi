@@ -147,8 +147,7 @@ pub fn start(
     let declarations = clean_declarations(body.get("declarations").unwrap_or(&json!({})))
         .map_err(|err| HttpError::new(422, err.0))?;
     let credits = clean_credits(body.get("credits").unwrap_or(&json!({})));
-    let price = clean_price(body.get("price_cents").unwrap_or(&Value::Null))
-        .map_err(|err| HttpError::new(422, err.0))?;
+    let (price, currency) = clean_price(body).map_err(|err| HttpError::new(422, err.0))?;
     let owner = who.get("id").and_then(Value::as_str).unwrap_or("");
     let version = state
         .submissions
@@ -190,7 +189,8 @@ pub fn start(
                         json!({
                             "id": requested,
                             "version": existing.get("version"),
-                            "price_cents": existing.get("price_cents"),
+                            "price_minor": existing.get("price_minor"),
+                            "price_currency": existing.get("price_currency"),
                             "upload_url": sign_object_url_for(secret, key, now + 1800, "PUT"),
                         }),
                     ));
@@ -218,7 +218,8 @@ pub fn start(
             "summary": body.get("summary").and_then(Value::as_str).unwrap_or("").chars().take(4000).collect::<String>(),
             "credits": credits,
             "declarations": declarations,
-            "price_cents": price,
+            "price_minor": price,
+            "price_currency": currency,
             "version": version,
             "status": "draft",
             "risk": "",
@@ -235,7 +236,8 @@ pub fn start(
         json!({
             "id": id,
             "version": version,
-            "price_cents": price,
+            "price_minor": price,
+            "price_currency": currency,
             "upload_url": sign_object_url_for(secret, &key, now + 1800, "PUT"),
         }),
     ))
@@ -854,7 +856,8 @@ pub fn player_view(state: &PlatformState) -> Value {
                 "title": row.get("title"),
                 "summary": row.get("summary"),
                 "credits": row.get("credits"),
-                "price_cents": row.get("price_cents"),
+                "price_minor": row.get("price_minor"),
+                "price_currency": row.get("price_currency"),
                 "version": row.get("version"),
                 "listing_key": key_of(row),
                 "owner_name": row.get("owner_name"),

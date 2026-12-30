@@ -41,8 +41,8 @@ pub struct Credits {
     pub developer: String,
 }
 
-pub fn clean_price(price: &Value) -> Result<i64, Rejected> {
-    core::clean_price(price)
+pub fn clean_price(body: &Value) -> Result<(i64, &'static str), Rejected> {
+    core::clean_price(body)
 }
 
 pub fn clean_credits(c: &Value) -> Credits {

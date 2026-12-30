@@ -195,19 +195,22 @@ test('banned and unverified sellers are rejected by the WASM decision path', asy
 });
 
 test('a planned price is kept, and one out of range is refused', async () => {
-  const start = (price) => rustCall('shop.decide_start', {
+  const start = (price, currency) => rustCall('shop.decide_start', {
     caller: { id: 'seller', ...profile },
     body: {
       kind: 'scenario',
       item_id: 'fog-chapel',
       title: 'Fog',
-      price_cents: price,
+      price_minor: price,
+      price_currency: currency,
       package: { bytes: 12, sha256: 'ab'.repeat(32) },
       declarations: { owns_rights: true, ai_use: 'none', credits_sources: true, accepts_terms: true },
     },
   });
-  assert.equal((await start(450)).price_cents, 450);
-  assert.equal((await start(undefined)).price_cents, 0);
+  const plan = await start(450, 'GBP');
+  assert.deepEqual([plan.price_minor, plan.price_currency], [450, 'GBP']);
+  assert.equal((await start(undefined)).price_minor, 0);
+  await assert.rejects(() => start(450, 'gold'), (err) => err.status === 422 && /currency/.test(err.message));
   await assert.rejects(() => start(-1), (err) => err.status === 422 && /planned price/.test(err.message));
 });
 

@@ -267,13 +267,13 @@ fn trade(
     })?;
     let listed = db
         .query_opt(
-            "select price_cents from public.shop_listings where id::text = $1",
+            "select price_minor, price_currency from public.shop_listings where id::text = $1",
             &[&v1],
         )
         .map_err(said)?
-        .map(|row| row.get::<_, i32>(0));
-    ensure(listed == Some(450), || {
-        format!("The listing shows {listed:?} as the planned price, not 450 cents.")
+        .map(|row| (row.get::<_, i32>(0), row.get::<_, String>(1)));
+    ensure(listed == Some((450, "GBP".into())), || {
+        format!("The listing shows {listed:?} as the planned price, not 450 pence.")
     })?;
     step("restarted the shop, and the reviewer approved version 1 with its planned price");
     fetch(&host, buyer, keys, &v1, &first)?;
@@ -620,14 +620,16 @@ fn sell(shop: &Shop, seller: &Account, item: &str, package: &[u8]) -> Outcome<St
             "item_id": item,
             "title": "Shop check",
             "summary": "Made by the shop check on a copy of the store.",
-            "price_cents": 450,
+            "price_minor": 450,
+            "price_currency": "GBP",
             "declarations": {"owns_rights": true, "ai_use": "none", "credits_sources": true, "accepts_terms": true},
             "package": {"bytes": package.len(), "sha256": sha256_hex(package)},
         }),
     )?;
-    ensure(started["price_cents"] == 450, || {
-        "The shop did not keep the planned price.".into()
-    })?;
+    ensure(
+        started["price_minor"] == 450 && started["price_currency"] == "GBP",
+        || "The shop did not keep the planned price.".into(),
+    )?;
     let id = started["id"].as_str().unwrap_or("").to_string();
     let upload = started["upload_url"].as_str().unwrap_or("");
     let reply = finish(

@@ -494,15 +494,12 @@ fn checks_view(k: &Kit, checks: &Checks) -> El {
 
 fn declarations_view(k: &Kit, sub: &Submission) -> El {
     let ai = sub.declared("ai_use");
-    let price = crate::store::price_label(sub.price_cents);
+    let price = crate::money::asked(sub.price_minor, &sub.price_currency);
     let mut column = section(k, "Seller declared")
         .child(
             meta(
                 k,
-                &format!(
-                    "Planned price: {}",
-                    price.map_or("free".into(), |price| format!("{price} (USD)"))
-                ),
+                &format!("Planned price: {}", price.unwrap_or("free".into())),
             )
             .key("review-price"),
         )

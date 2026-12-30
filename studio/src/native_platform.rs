@@ -268,7 +268,8 @@ fn listing_row(row: &Value) -> Value {
         "item_id": row.get("item_id"),
         "title": row.get("title"),
         "summary": row.get("summary"),
-        "price_cents": row.get("price_cents").and_then(Value::as_i64).unwrap_or(0),
+        "price_minor": row.get("price_minor").and_then(Value::as_i64).unwrap_or(0),
+        "price_currency": text("price_currency"),
         "credits": row.get("credits"),
         "version": row.get("version"),
         "owner_name": row.get("owner_name"),
@@ -504,12 +505,15 @@ mod tests {
             "id": "a", "owner_id": "seller-1", "kind": "scenario", "item_id": "fog-chapel",
             "title": "Fog", "summary": "", "credits": {}, "owner_name": "Ada", "version": 3,
             "package_bytes": 10, "package_sha256": "x", "cover_key": "x/cover.png",
-            "price_cents": 450,
+            "price_minor": 450, "price_currency": "GBP",
         });
         let listing: crate::store::Listing = serde_json::from_value(listing_row(&row)).unwrap();
         assert_eq!((listing.version, listing.package_bytes), (3, 10));
         assert!(listing.has_cover);
-        assert_eq!(listing.price_cents, 450);
+        assert_eq!(
+            (listing.price_minor, listing.price_currency.as_str()),
+            (450, "GBP")
+        );
         assert_eq!(
             listing.listing_key,
             enedi_core::packages::listing_key("seller-1", "scenario", "fog-chapel")

@@ -4,8 +4,9 @@ use rune::{El, TextEdit, col, row, text};
 use rune_kit::{Button, ButtonVariant, Field, Kit, SegmentedControl, Switch, TextArea, TextInput};
 
 use crate::model::Studio;
+use crate::money;
 use crate::shell;
-use crate::store::{AI_USES, Installed, Listing, REASONS, SubmitDraft, price_label};
+use crate::store::{AI_USES, Installed, Listing, REASONS, SubmitDraft};
 
 /// Covers for approved community work of one kind (`scenario` or `ruleset`).
 pub fn shelf(s: &Studio, k: &Kit, kind: &str) -> El {
@@ -142,7 +143,7 @@ pub fn panel(s: &Studio, k: &Kit, kind: &str) -> Option<El> {
                         .w_full()
                         .key("community-add"),
                 )
-                .child(shell::prose(k, &free_line(listing.price_cents)).key("community-price"));
+                .child(shell::prose(k, &free_line(s, listing)).key("community-price"));
         }
     }
     if let Some(mine) = installed {
@@ -161,10 +162,10 @@ pub fn panel(s: &Studio, k: &Kit, kind: &str) -> Option<El> {
 }
 
 /// Nothing is charged, so a planned price is always shown as one for later.
-pub fn free_line(price_cents: i64) -> String {
+pub fn free_line(s: &Studio, listing: &Listing) -> String {
     let free = "Free while the store is in early access.";
-    match price_label(price_cents) {
-        Some(price) => format!("{free} The seller plans to ask {price} (USD) later."),
+    match money::shown(s, listing.price_minor, &listing.price_currency) {
+        Some(price) => format!("{free} The seller plans to ask {price} later."),
         None => free.into(),
     }
 }
@@ -409,6 +410,7 @@ fn unreachable_draft() -> SubmitDraft {
         title: TextEdit::new(""),
         summary: TextEdit::new(""),
         price: TextEdit::new(""),
+        currency: enedi_core::platform::currency::fallback(),
         designer: TextEdit::new(""),
         author: TextEdit::new(""),
         publisher: TextEdit::new(""),
@@ -437,7 +439,7 @@ no bulk AI-generated content. Every submission is checked against the catalog an
 sellers and reviewed by a person before it appears in the Shop.";
 
 /// Right-hand sheet: package one of your items for store review.
-pub fn submit_sheet(s: &Studio, k: &Kit, window: (f32, f32)) -> Option<El> {
+pub fn submit_sheet(s: &Studio, k: &Kit, window: (f32, f32), layer: &mut Vec<El>) -> Option<El> {
     let store = &s.platform.store;
     let draft = store.submit.as_ref()?;
     let kind_label = if draft.kind == "scenario" {
@@ -496,17 +498,32 @@ pub fn submit_sheet(s: &Studio, k: &Kit, window: (f32, f32)) -> Option<El> {
         ))
         .child(draft_input(
             k,
-            "Planned price in US dollars",
+            "Planned price",
             "Leave empty for free",
             &draft.price,
             "submit-price",
             |s| submit_edit(s, |d| &mut d.price),
         ))
+        .child(money::picker(
+            s,
+            k,
+            layer,
+            "submit-currency",
+            "Price currency",
+            None,
+            Some(draft.currency),
+            |s, currency| {
+                if let (Some(draft), Some(currency)) = (s.platform.store.submit.as_mut(), currency)
+                {
+                    draft.currency = currency;
+                }
+            },
+        ))
         .child(
             shell::prose(
                 k,
-                "Players see this price on the listing. Nobody is charged and nothing is paid out: \
-everything stays free while the store is in early access.",
+                "Players see this converted to their own currency. Nobody is charged and nothing \
+is paid out: everything stays free while the store is in early access.",
             )
             .key("submit-price-note"),
         )
