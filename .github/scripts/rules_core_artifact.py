@@ -40,7 +40,7 @@ def build_body(pytest_log: Path, tapes_log: Path, sha: str, runner: str) -> str:
         _tail(tapes_log),
         "```",
         "",
-        "Windows runs the same checks. This note is the macOS run that built the wheel.",
+        "Windows runs the same checks. This note is the Linux run that built the wheel.",
         "",
     ])
 
@@ -85,7 +85,7 @@ def main() -> None:
     parser.add_argument("--pytest", type=Path, required=True)
     parser.add_argument("--tapes", type=Path, required=True)
     parser.add_argument("--sha", required=True)
-    parser.add_argument("--runner", default="macos-latest")
+    parser.add_argument("--runner", default="ubuntu-latest")
     parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""))
     parser.add_argument("--pr", default="")
     parser.add_argument("--name", default="Rules core")
