@@ -58,7 +58,7 @@ Shared patterns and the token generator live in `design/system/`. Read that cata
 
 ## Verification you already have
 
-The agent gate is `python tools/agent_ci.py` from the repository root. `--all` is the default. Run that before you call a result green. A narrower pytest path does not count as green. An open pytest from the repository root is not the Studio suite: that suite runs with working directory `engine/`. A skipped Studio `cargo test`, and pytest against an already-installed `enedi-core` wheel, are not this gate. The script runs the commands below, with the working directories and flags in `.github/workflows/studio.yml` and `.github/workflows/core.yml`. With `pytest-xdist` installed it runs one test worker for each processor. Without it the same tests run one after another.
+The agent gate is `python tools/agent_ci.py` from the repository root. `--all` is the default. Run that before you call a result green. A narrower pytest path does not count as green. An open pytest from the repository root is not the Studio suite: that suite runs with working directory `engine/`. A skipped Studio `cargo test`, and pytest against an already-installed `enedi-core` wheel, are not this gate. The script runs the commands below, with the working directories and flags in `.github/workflows/tests.yml`, `.github/workflows/studio.yml` and `.github/workflows/core.yml`. With `pytest-xdist` installed it runs one test worker for each processor. Without it the same tests run one after another.
 
 - Rust core: `cargo test --locked --manifest-path core/Cargo.toml`
 - Golden tapes: `python engine/tools/record_procedure_tapes.py --check` and `--executor rust`

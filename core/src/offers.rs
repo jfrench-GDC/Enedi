@@ -299,7 +299,7 @@ pub(crate) fn target_use(doc: &Value, row: &Value) -> TargetUse {
                 if op == Some("strike") {
                     usage.another = true;
                 }
-                if (op == Some("advance") && node["target"] == "other")
+                if (matches!(op, Some("advance" | "condition")) && node["target"] == "other")
                     || node["ref"]
                         .as_str()
                         .is_some_and(|r| r.starts_with("aim.zone."))
@@ -390,6 +390,15 @@ fn aimable(view: &Value, row: &Value, audience: Audience) -> Vec<Value> {
 pub(crate) fn permits_other_write(resource: &Value) -> bool {
     resource.get("owner").and_then(Value::as_str) == Some("personal")
         && resource.get("other_write").and_then(Value::as_bool) == Some(true)
+}
+
+/// A condition reaches another seat only when the author allows it.
+pub(crate) fn permits_other_condition(conditions: &Value, id: &str) -> bool {
+    conditions
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|row| row["id"] == id && row["other_write"] == true)
 }
 
 pub(crate) fn require_target(
@@ -552,6 +561,7 @@ fn unread_reason(view: &Value, actor: &str, row: &Value) -> Option<String> {
                     }
                     if node["target"] != "other" {
                         read.extend(node["resource"].as_str().map(str::to_string));
+                        read.extend(node["penalty"].as_str().map(str::to_string));
                     }
                     if node["op"] == "call" {
                         let id = text(node.get("procedure"));
@@ -981,6 +991,12 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
             match step.get("target") {
                 None | Some(Value::Null) => {}
                 Some(target) if target == "self" => {}
+                Some(target) if target == "other" => {
+                    let id = text(step.get("id").or_else(|| step.get("as")));
+                    if !permits_other_condition(&view["condition_meta"], &id) {
+                        return Err("This condition cannot be changed by another seat".into());
+                    }
+                }
                 _ => return Err("Choose a self action".into()),
             }
         } else if op == "emit" {

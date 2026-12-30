@@ -1,0 +1,88 @@
+name: Tests
+
+# The engine and Studio tests on Linux, where GitHub has machines to spare. The Studio
+# workflow runs them on a Mac once a change is in main. main also runs these, because
+# only main saves compiled code for later runs.
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - ".cursor/**"
+  pull_request:
+    paths-ignore:
+      - "docs/**"
+      - ".cursor/**"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Four machines share the engine suite. Part 1 also runs what goes with it.
+  engine:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      # test_field_consumers.py compares the acceptance register with main.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-acceptance
+        with:
+          cache: linux-engine
+      - name: What only the engine tests need
+        run: |
+          sudo apt-get install -y ffmpeg librsvg2-bin
+          python -m pip install -r engine/requirements.txt pytest-xdist
+      - name: Browser Wasm for the desks
+        run: bash web/build.sh
+      - name: Engine tests
+        run: |
+          set -o pipefail
+          python tools/agent_ci.py --engine --part ${{ matrix.part }}/4 | tee "$RUNNER_TEMP/rules-pytest.txt"
+      - name: Replay the reference tapes in Python and in Rust
+        if: matrix.part == 1
+        run: |
+          set -o pipefail
+          python tools/agent_ci.py --tapes | tee "$RUNNER_TEMP/rules-tapes.txt"
+      - name: Publish the rules-core review
+        if: matrix.part == 1 && github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python .github/scripts/rules_core_artifact.py --pytest "$RUNNER_TEMP/rules-pytest.txt" --tapes "$RUNNER_TEMP/rules-tapes.txt" --sha "${{ github.event.pull_request.head.sha }}" --pr "${{ github.event.pull_request.number }}" --runner ubuntu-latest
+
+  studio:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      HAS_RUNE_TOKEN: ${{ secrets.RUNE_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      # Rune is a git dependency. Set RUNE_TOKEN if that repository is private.
+      - name: Git access for Rune
+        if: env.HAS_RUNE_TOKEN == 'true'
+        run: git config --global url."https://x-access-token:${{ secrets.RUNE_TOKEN }}@github.com/".insteadOf "https://github.com/"
+      - uses: ./.github/actions/setup-acceptance
+        with:
+          cache: linux-studio
+      - name: What only the Studio tests need
+        run: |
+          sudo apt-get install -y ffmpeg
+          python -m pip install -r engine/requirements.txt
+      - name: Studio format
+        working-directory: studio
+        run: cargo fmt --check
+      # The join link test opens this build in a browser.
+      - name: Studio for browsers
+        run: bash studio/web/build.sh
+      - name: Studio tests
+        run: python tools/agent_ci.py --studio

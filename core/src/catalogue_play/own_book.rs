@@ -202,15 +202,20 @@ fn profile(id: &str, book: &Value, start: &Value, shelf: &Value, usual: &Value) 
     });
     if let Some(kit) = book.get("kit") {
         out["kit"] = shelves(kit, shelf);
-        if out["sheet"] == "storyteller" {
-            // These games have no light, armour or bonus to hit, whatever the file lists.
-            let usual = rows(&shelf["kinds"]);
-            let usual = usual
+        let engine: Vec<&Value> = rows(&shelf["kinds"])
+            .iter()
+            .filter(|row| row["id"] == "items" || row["id"] == "enemies")
+            .collect();
+        let has = |field: &str| {
+            engine
                 .iter()
-                .filter(|row| row["id"] == "items" || row["id"] == "enemies");
-            let usual: Vec<&Value> = usual.collect();
+                .any(|row| ids(&row["fields"]).contains(&field.into()))
+        };
+        if !engine.is_empty() && !has("ac") {
+            // An engine with no armour has no light or bonus to hit either, whatever the
+            // author's file lists.
             for kind in out["kit"]["kinds"].as_array_mut().into_iter().flatten() {
-                if let Some(same) = usual.iter().find(|row| row["id"] == kind["id"]) {
+                if let Some(same) = engine.iter().find(|row| row["id"] == kind["id"]) {
                     kind["fields"] = same["fields"].clone();
                 }
             }

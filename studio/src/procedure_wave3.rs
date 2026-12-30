@@ -6,6 +6,11 @@ use super::*;
 use crate::{paper, pickers};
 use std::collections::{BTreeMap, BTreeSet};
 
+#[path = "procedure_fields.rs"]
+mod fields;
+#[cfg(test)]
+pub(crate) use fields::{fresh_step, keys as step_fields};
+
 const MATH: &[(&str, &str)] = &[
     ("add", "Add"),
     ("sub", "Subtract"),
@@ -49,17 +54,6 @@ const COMPARE_RESULTS: &[(&str, &str)] = &[
     ("left", "Left value"),
     ("right", "Right value"),
 ];
-const ADD: &[(&str, &str)] = &[
-    ("roll", "Roll dice"),
-    ("read", "Read a result"),
-    ("compare", "Compare values"),
-    ("set", "Store a value"),
-    ("adjust", "Change a resource"),
-    ("advance", "Advance a track"),
-    ("branch", "Add a branch"),
-    ("commit", "Commit changes"),
-];
-
 #[derive(Clone)]
 struct Site {
     procedure: String,
@@ -814,7 +808,7 @@ impl Editor<'_> {
     fn captures_before(&self, at: usize) -> Bindings {
         let mut known = Bindings::new();
         for before in self.proc["steps"].as_array().into_iter().flatten().take(at) {
-            bind(before, &mut known);
+            self.learn(before, &mut known);
         }
         known
     }
@@ -1315,86 +1309,7 @@ impl Editor<'_> {
                     0,
                 ));
                 for (field, title) in [("then", "When true"), ("else", "When false")] {
-                    let mut earlier = known.clone();
-                    let list = site.child(field);
-                    let list_items = step[field]
-                        .as_array()
-                        .map(Vec::as_slice)
-                        .unwrap_or_default();
-                    panel = panel.child(shell::kicker(self.k, title));
-                    for (i, child) in list_items.iter().enumerate() {
-                        let at = list.child(i);
-                        let key = at.key("expand");
-                        let open = self
-                            .s
-                            .drafts
-                            .get(&key)
-                            .is_some_and(|draft| draft.text == "open");
-                        let caption = format!("{}. {}", i + 1, step_sentence(child));
-                        let menu = key.clone();
-                        panel = panel.child(press(self.k, &caption, key, open, move |s| {
-                            remember(s, &menu, if open { "" } else { "open" });
-                        }));
-                        if open {
-                            if let Some(fields) = self.step(&at, child, &earlier, true) {
-                                panel = panel.child(fields);
-                            } else {
-                                panel = panel.child(shell::prose(
-                                    self.k,
-                                    "Edit this effect with the step controls above.",
-                                ));
-                            }
-                            let remove = list.clone();
-                            panel = panel.child(press(
-                                self.k,
-                                "Remove this step",
-                                at.key("remove"),
-                                false,
-                                move |s| {
-                                    remove.edit(s, |rows| {
-                                        if let Some(rows) =
-                                            rows.as_array_mut().filter(|rows| i < rows.len())
-                                        {
-                                            rows.remove(i);
-                                        }
-                                    });
-                                },
-                            ));
-                        }
-                        bind(child, &mut earlier);
-                    }
-                    let name = next_result(self.proc);
-                    let resource = self.definitions("resources").next().map(pid);
-                    let first_roll = earlier
-                        .iter()
-                        .find(|(_, item)| item.capture.is_some())
-                        .map(|(id, _)| id.clone());
-                    let place = site.clone();
-                    let mut operations = choices(ADD);
-                    if first_roll.is_none() {
-                        operations.retain(|(id, _)| id != "read");
-                    }
-                    panel = panel.child(chooser(
-                        self.s,
-                        self.k,
-                        &list.key("add-step"),
-                        "Add a step",
-                        &operations,
-                        "",
-                        move |s, op| {
-                            let Some(new) =
-                                starter(op, &name, resource.as_deref(), first_roll.as_deref())
-                            else {
-                                return;
-                            };
-                            place.edit(s, |step| {
-                                if !step[field].is_array() {
-                                    step[field] = json!([]);
-                                }
-                                step[field].as_array_mut().unwrap().push(new);
-                            });
-                        },
-                    ));
+                    panel = panel.child(self.list(site, step, field, title, known));
                 }
             }
             "commit" => {
@@ -1429,26 +1344,6 @@ fn next_result(proc: &Value) -> String {
         .unwrap()
 }
 
-fn starter(op: &str, name: &str, resource: Option<&str>, capture: Option<&str>) -> Option<Value> {
-    Some(match op {
-        "roll" => {
-            json!({"op":"roll", "as":name, "sides":6, "count":literal("number",1), "mode":"sum"})
-        }
-        "read" => json!({"op":"read", "as":name, "roll":capture?, "reading":"sum"}),
-        "compare" => {
-            json!({"op":"compare", "as":name, "left":literal("number",0), "right":literal("number",0)})
-        }
-        "set" => json!({"op":"set", "name":name, "type":"number", "value":literal("number",0)}),
-        "adjust" => {
-            json!({"op":"adjust", "resource":resource.unwrap_or(""), "amount":literal("number",0)})
-        }
-        "advance" => json!({"op":"advance", "track":"", "amount":literal("number",1)}),
-        "branch" => json!({"op":"branch", "when":literal("boolean",0), "then":[], "else":[]}),
-        "commit" => json!({"op":"commit"}),
-        _ => return None,
-    })
-}
-
 pub(super) fn inspector(s: &Studio, k: &Kit, proc: &Value, at: usize, step: &Value) -> El {
     let controls = author::step_controls(s, k, at, step);
     if !s.book_editable() {
@@ -1456,9 +1351,7 @@ pub(super) fn inspector(s: &Studio, k: &Kit, proc: &Value, at: usize, step: &Val
     }
     let editor = Editor::new(s, k, proc, false);
     let site = Site::new(s, proc, format!("/steps/{at}"));
-    let Some(fields) = editor.step(&site, step, &editor.captures_before(at), false) else {
-        return controls;
-    };
+    let fields = editor.whole(&site, step, &editor.captures_before(at), false);
     // Keep the existing step editor. Wave 3 adds expression controls beside it.
     column().child(controls).child(fields)
 }
@@ -1466,35 +1359,11 @@ pub(super) fn inspector(s: &Studio, k: &Kit, proc: &Value, at: usize, step: &Val
 pub(super) fn add_controls(s: &Studio, k: &Kit, proc: &Value) -> El {
     let editor = Editor::new(s, k, proc, false);
     let site = Site::new(s, proc, String::new());
-    let resource = editor.definitions("resources").next().map(pid);
-    let track = editor.definitions("tracks").next().map(pid);
-    let earlier = editor.captures_before(usize::MAX);
-    let first_roll = earlier
-        .iter()
-        .find(|(_, item)| item.capture.is_some())
-        .map(|(id, _)| id.clone());
-    let name = next_result(proc);
-    let mut operations = choices(ADD);
-    if first_roll.is_none() {
-        operations.retain(|(id, _)| id != "read");
-    }
-    chooser(
-        s,
-        k,
+    editor.adder(
         &site.key("add-step"),
-        "Basic operations",
-        &operations,
-        "",
-        move |s, op| {
-            if let Some(mut step) = starter(op, &name, resource.as_deref(), first_roll.as_deref()) {
-                if op == "advance" {
-                    if let Some(id) = track.as_deref() {
-                        step["track"] = json!(id);
-                    }
-                }
-                add_step(s, step);
-            }
-        },
+        "Any step",
+        &editor.captures_before(usize::MAX),
+        add_step,
     )
 }
 
