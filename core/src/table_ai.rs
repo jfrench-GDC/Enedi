@@ -3,7 +3,7 @@
 //! The settings are the ones Studio and `dmcore.serve` already share. They
 //! arrive in the environment, so the key is never on a command line, and
 //! nothing here prints it. A table with no provider, or with `DM_TABLE_MANUAL`
-//! set, is run by a person.
+//! set, is run by a person. The `scripted` provider answers without a model.
 
 use std::time::Duration;
 
@@ -13,10 +13,14 @@ use crate::gm_context;
 use crate::native_host::NativeHost;
 use crate::scenario_play::{self, Authority};
 
+const SCRIPTED: &str = "scripted";
 /// How long a table waits for one reply.
 const REPLY_LIMIT: Duration = Duration::from_secs(120);
 /// The small model that decides what a line does at a routed table.
 const DECIDER: &str = "hf.co/LiquidAI/LFM2.5-230M-GGUF:Q4_K_M";
+/// What a scripted GM says to every line. What the line did is told by the table.
+pub(crate) const HOLDING: &str =
+    "The moment hangs. The group waits, and the world holds its breath.";
 /// How many changes one reply may ask for.
 const MOST_COMMANDS: usize = 8;
 
@@ -68,6 +72,14 @@ impl TableAi {
                 key: first(&["DM_OPENAI_KEY"], ""),
                 optional: false,
             }),
+            "scripted" | "offline" => Some(Self {
+                kind: SCRIPTED,
+                model: String::new(),
+                decider: None,
+                base_url: String::new(),
+                key: String::new(),
+                optional: false,
+            }),
             _ => None,
         }
     }
@@ -103,7 +115,7 @@ impl TableAi {
             });
         move || {
             let Some(decider) = decider else {
-                return crate::provider::http_chat(&narrator);
+                return reply(&narrator);
             };
             let decided = crate::provider::http_chat(&decider);
             let empty = |key: &str| match &decided[key] {
@@ -141,6 +153,14 @@ impl TableAi {
             self.model
         )
     }
+}
+
+/// One reply to a request, from the model it names or from the script.
+fn reply(request: &Value) -> Value {
+    if request["kind"] == SCRIPTED {
+        return json!({"narration": HOLDING, "actions": [], "raw": "", "error": null});
+    }
+    crate::provider::http_chat(request)
 }
 
 /// How a player's line ended.
@@ -201,8 +221,7 @@ pub fn turn(
     };
     let prompt = gm_context::prompt(&campaign(host, &before), &spoken, seat, line);
     let request = model.request(&prompt.messages);
-    let Some(reply) = host.wait_for_reply(seat, move || crate::provider::http_chat(&request))
-    else {
+    let Some(reply) = host.wait_for_reply(seat, move || reply(&request)) else {
         return Turn::Stopped;
     };
     let proposal = gm_context::proposal(&campaign(host, &host.table()), &reply);
@@ -407,11 +426,20 @@ mod tests {
     #[test]
     fn a_person_runs_a_table_with_no_model() {
         assert!(TableAi::from_settings(read(&[])).is_none());
-        assert!(TableAi::from_settings(read(&[("DM_PROVIDER", "scripted")])).is_none());
         assert!(TableAi::from_settings(read(&[
             ("DM_PROVIDER", "ollama"),
             ("DM_TABLE_MANUAL", "1")
         ]))
         .is_none());
+    }
+
+    #[test]
+    fn a_scripted_gm_answers_without_a_model() {
+        let gm = TableAi::from_settings(read(&[("DM_PROVIDER", "scripted")])).unwrap();
+        assert!(gm.answers());
+        assert_eq!(gm.described()["name"], "scripted");
+        let told = gm.telling(&json!({"messages": [], "phase": "decide"}))();
+        assert_eq!(told["narration"], HOLDING);
+        assert_eq!(told["actions"], json!([]));
     }
 }

@@ -908,7 +908,7 @@ fn ensure_executor_column(tx: &rusqlite::Transaction<'_>) -> Result<(), String> 
     Ok(())
 }
 
-fn canonical_json(value: &Value) -> String {
+pub(crate) fn canonical_json(value: &Value) -> String {
     python_json(value, true)
 }
 

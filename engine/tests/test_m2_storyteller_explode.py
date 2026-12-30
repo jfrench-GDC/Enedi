@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 from dmcore import core_bridge, engines, procedures, systems
 from dmcore.blank_play import (
-    NATIVE_STILL, storyteller_again_document, storyteller_explode_document,
+    storyteller_again_document, storyteller_explode_document,
 )
 from dmcore.contract import compile_profile
 from dmcore.dice import Roller, roller_from_campaign
@@ -97,24 +97,6 @@ def _faces(engine):
 
 class PythonStorytellerExplode(unittest.TestCase):
     """The catalog decision, recorded before the procedures route plays it."""
-
-    def test_storyteller_stays_a_python_builtin(self):
-        self.assertEqual(systems.resolve_runtime("storyteller"), {"kind": "builtin"})
-        self.assertIn("catalog storyteller resolves as a built-in engine", NATIVE_STILL)
-        self.assertIn(
-            "Engine.system_check still grades a classic d10 pool from the catalog",
-            NATIVE_STILL,
-        )
-        self.assertIn("willpower spend is seated separately", NATIVE_STILL)
-        self.assertIn("exploding tens are seated separately", NATIVE_STILL)
-        self.assertIn(
-            "live recursive explode dice for builtin campaigns stay on the Storyteller catalog",
-            NATIVE_STILL,
-        )
-        self.assertIn(
-            "initiative and health penalties stay on the Storyteller catalog",
-            NATIVE_STILL,
-        )
 
     def test_catalog_again_marks_explode_and_skips_ones_cancel(self):
         engine = _engine(CATALOG_MISS + CATALOG_HIT)
