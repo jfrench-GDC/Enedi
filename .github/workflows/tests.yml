@@ -39,9 +39,15 @@ jobs:
       - uses: ./.github/actions/setup-acceptance
         with:
           cache: linux-engine
+          # These tests use the Chrome that GitHub's machines already have.
+          browsers: none
       - name: What only the engine tests need
         run: |
-          sudo apt-get install -y ffmpeg librsvg2-bin
+          # Ubuntu's ffmpeg brings many large packages, which took over ten minutes on a slow day.
+          python -m pip install imageio-ffmpeg==0.6.0
+          sudo ln -s "$(python -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')" /usr/local/bin/ffmpeg
+          ffmpeg -version
+          sudo apt-get install -y --no-install-recommends librsvg2-bin
           python -m pip install -r engine/requirements.txt pytest-xdist
       - name: Browser Wasm for the desks
         run: bash web/build.sh
@@ -74,9 +80,12 @@ jobs:
       - uses: ./.github/actions/setup-acceptance
         with:
           cache: linux-studio
+          browsers: chromium
       - name: What only the Studio tests need
         run: |
-          sudo apt-get install -y ffmpeg
+          python -m pip install imageio-ffmpeg==0.6.0
+          sudo ln -s "$(python -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')" /usr/local/bin/ffmpeg
+          ffmpeg -version
           python -m pip install -r engine/requirements.txt
       - name: Studio format
         working-directory: studio

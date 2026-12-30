@@ -861,7 +861,9 @@ async fn reset_gm() {
         return;
     }
     let confirmed = bind::window()
-        .confirm_with_message("Start a new game? The current campaign stays saved on the PC.")
+        .confirm_with_message(
+            "Start a new game? The current campaign is backed up on the PC first.",
+        )
         .unwrap_or(false);
     if !confirmed {
         return;

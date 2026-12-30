@@ -14,6 +14,7 @@ use std::sync::{Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use enedi_core::campaign_backup;
 use enedi_core::library::{self, Installed, Shelf};
 use enedi_core::packages::{Pin, campaign_pin, move_saved_campaign, record_pin};
 use enedi_core::scenario_seed::{campaign_from_scenario, scenario_is_catalog};
@@ -994,8 +995,8 @@ fn prepare_campaign(
     }
     if fresh {
         let title = campaign["title"].as_str().unwrap_or(campaign_id);
-        let folder = crate::backups::folder_for(database);
-        enedi_core::campaign_backup::keep_before_new(database, campaign_id, title, &folder)?;
+        let folder = campaign_backup::folder_beside(database);
+        campaign_backup::keep_before_new(database, campaign_id, title, &folder)?;
     }
     let seed = seed_path(database, campaign_id);
     if let Some(parent) = seed.parent() {
