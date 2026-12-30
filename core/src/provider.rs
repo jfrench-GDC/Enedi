@@ -726,10 +726,24 @@ fn http_once(kind: &str, request: &Value) -> Result<String, String> {
     if let Some(fmt) = request.get("format") {
         payload.insert("format".into(), fmt.clone());
     }
-    let body = ureq::post(&format!("{base}/api/chat"))
-        .timeout(Duration::from_secs_f64(timeout.max(1.0)))
-        .set("Content-Type", "application/json")
-        .send_string(&Value::Object(payload).to_string())
+    let send = |payload: &Map<String, Value>| {
+        ureq::post(&format!("{base}/api/chat"))
+            .timeout(Duration::from_secs_f64(timeout.max(1.0)))
+            .set("Content-Type", "application/json")
+            .send_string(&Value::Object(payload.clone()).to_string())
+            .map_err(Box::new)
+    };
+    let mut answer = send(&payload);
+    // Ollama cannot hold every model to a form, and refuses the whole request
+    // then. The words still ask for the form, so the model is asked without it.
+    // A model that broke down is not asked twice.
+    let refused = answer
+        .as_ref()
+        .is_err_and(|error| matches!(**error, ureq::Error::Status(400 | 422 | 501, _)));
+    if refused && payload.remove("format").is_some() {
+        answer = send(&payload);
+    }
+    let body = answer
         .map_err(|e| e.to_string())?
         .into_string()
         .map_err(|e| e.to_string())?;
@@ -768,7 +782,11 @@ fn strip_think(text: &str) -> String {
     }
     let low = body.to_ascii_lowercase();
     if let Some(index) = low.rfind("</think>") {
-        body = body[index + 8..].to_string();
+        // A model told not to think can write its reply, then a stray closing
+        // tag and a full stop. The reply is what came before the tag then.
+        let after = &body[index + 8..];
+        let bare = !after.chars().any(char::is_alphanumeric);
+        body = if bare { &body[..index] } else { after }.to_string();
     }
     body.replace("<think>", "")
         .replace("</think>", "")
@@ -1065,6 +1083,12 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn a_stray_closing_tag_does_not_swallow_the_reply() {
+        assert_eq!(strip_think("He waits.\n</think>\n.").trim(), "He waits.");
+        assert_eq!(strip_think("draft</think>He waits."), "He waits.");
+    }
+
+    #[test]
     fn parse_keeps_the_scene_and_drops_the_guess() {
         let raw = "a private draft of the whole dock</think>\n\nYou stand on the dock. The barrel is there.\n\n```json\n{\"actions\": [{\"type\": \"look\", \"actor\": \"pc\"}]}\n```\n\nThe fog does not part. You see everything.";
         let (narration, actions) = parse_actions(raw);
@@ -1334,6 +1358,50 @@ mod tests {
         assert_eq!(reply["error"], "cancelled", "{reply}");
         assert_eq!(reply["actions"].as_array().unwrap().len(), 0);
         assert_eq!(reply["narration"], "");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_model_that_takes_no_form_is_asked_without_one() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let _guard = cancel_test_lock();
+        clear_cancel();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            [
+                ("501 Not Implemented", r#"{"error":"no structured output"}"#),
+                ("200 OK", r#"{"message":{"content":"{\"choice\": 2}"}}"#),
+            ]
+            .map(|(status, body)| {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut heard = String::new();
+                let mut buf = [0u8; 4096];
+                while !heard.ends_with('}') {
+                    let read = stream.read(&mut buf).unwrap();
+                    heard.push_str(&String::from_utf8_lossy(&buf[..read]));
+                }
+                write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+                heard.contains("\"format\"")
+            })
+        });
+        let reply = http_chat(&json!({
+            "kind": "ollama",
+            "base_url": format!("http://{addr}"),
+            "model": "none",
+            "messages": [{"role": "user", "content": "hello"}],
+            "format": "json",
+            "retries": 0,
+        }));
+        assert_eq!(server.join().unwrap(), [true, false]);
+        assert_eq!(reply["raw"], "{\"choice\": 2}", "{reply}");
     }
 
     #[cfg(not(target_arch = "wasm32"))]

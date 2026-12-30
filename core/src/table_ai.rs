@@ -8,9 +8,11 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::gm_context;
+use crate::gm_context::{self, Outcome};
 use crate::native_host::NativeHost;
 use crate::scenario_play::{self, Authority};
+use crate::table_facts;
+use crate::typed_line::{self, Choice};
 
 const SCRIPTED: &str = "scripted";
 /// How long a table waits for one reply.
@@ -20,13 +22,16 @@ const DECIDER: &str = "hf.co/LiquidAI/LFM2.5-230M-GGUF:Q4_K_M";
 /// What a scripted GM says to every line. What the line did is told by the table.
 pub(crate) const HOLDING: &str =
     "The moment hangs. The group waits, and the world holds its breath.";
+/// How many steps one typed line may ask for, such as going somewhere and then
+/// asking something there.
+const MOST_STEPS: usize = 3;
 /// How many changes one reply may ask for.
 const MOST_COMMANDS: usize = 8;
 
 pub struct TableAi {
     kind: &'static str,
     model: String,
-    /// A second model, which decides what a line does at a built-in game.
+    /// A second model, which decides what a line does.
     decider: Option<String>,
     base_url: String,
     key: String,
@@ -52,8 +57,7 @@ impl TableAi {
         };
         let provider = set("DM_PROVIDER")?.to_ascii_lowercase();
         match provider.as_str() {
-            // A routed table splits deciding from narrating. In a blank game the
-            // host decides, so only the narrator is asked.
+            // A routed table splits deciding from narrating.
             "ollama" | "local" | "auto" | "routed" | "split" => Some(Self {
                 kind: "ollama",
                 // `DM_MODEL` names one model for everything.
@@ -145,6 +149,29 @@ impl TableAi {
         })
     }
 
+    /// What a line is asked to mean, from the model that decides. A second
+    /// request, to the narrator, follows when a small decider does not manage.
+    fn deciding(&self, messages: &[Value], form: Value) -> impl FnOnce() -> Value + Send + 'static {
+        let mut request = self.request(messages);
+        request["format"] = form;
+        request["temperature"] = json!(0.0);
+        let decider = self.decider.as_ref().map(|model| {
+            let mut request = request.clone();
+            request["model"] = json!(model);
+            request
+        });
+        move || {
+            if let Some(decider) = decider {
+                let decided = crate::provider::http_chat(&decider);
+                let raw = decided["raw"].as_str().unwrap_or("");
+                if decided["error"].is_null() && raw.contains('{') {
+                    return decided;
+                }
+            }
+            crate::provider::http_chat(&request)
+        }
+    }
+
     /// What to tell the table when a reply did not come. The provider's own
     /// message can quote the request, so it is not passed on.
     fn unavailable(&self) -> String {
@@ -219,54 +246,307 @@ pub fn turn(
     let Some(model) = model.filter(|model| model.answers()) else {
         return Turn::Done;
     };
-    let prompt = gm_context::prompt(&campaign(host, &before), &spoken, seat, line);
-    let request = model.request(&prompt.messages);
-    let Some(reply) = host.wait_for_reply(seat, move || reply(&request)) else {
-        return Turn::Stopped;
+    let said_by = Speaker {
+        connection_id,
+        connection_token,
+        seat,
+        line,
     };
-    let proposal = gm_context::proposal(&campaign(host, &host.table()), &reply);
-    if proposal.error.is_some() {
-        return Turn::Unanswered(model.unavailable());
-    }
-    let narrator = match Narrator::join(host) {
-        Ok(narrator) => narrator,
-        Err(message) => return Turn::Unanswered(message),
+    let (person, outcome) = match play_line(host, model, &said_by) {
+        Ok(played) => played,
+        Err(turn) => return turn,
     };
-    let asked_to_move = reply
-        .get("actions")
-        .and_then(Value::as_array)
-        .is_some_and(|rows| rows.iter().any(is_move));
-    let commands: Vec<Value> = proposal.commands.into_iter().take(MOST_COMMANDS).collect();
-    if asked_to_move && !would_move(campaign(host, &host.table()), &commands) {
-        // The prose describes an arrival that cannot happen, so it is not read
-        // out, and nothing else it proposed changes unseen.
-        return Turn::Unanswered(
-            "The GM described a move this table does not allow. Nobody moved, nothing else changed, and your line is saved.".into(),
+    // What was played stands, whatever becomes of the words about it.
+    let played = !outcome.played.is_empty();
+    let unanswered = |message: String| {
+        if !played {
+            return Turn::Unanswered(message);
+        }
+        let note = format!("{message} What you did was played.");
+        match say_as_table(host, connection_id, &note) {
+            Ok(()) => Turn::Done,
+            Err(message) => Turn::Unanswered(message),
+        }
+    };
+    let now = campaign(host, &host.table());
+    let prompt =
+        gm_context::prompt_to(&now, &spoken, seat, line, person.as_deref(), Some(&outcome));
+    let mut messages = prompt.messages.clone();
+    let told: Vec<&str> = spoken
+        .iter()
+        .rev()
+        .filter(|row| row["role"] == "gm")
+        .filter_map(|row| row["text"].as_str())
+        .take(6)
+        .collect();
+    // What the first try would have said again. It is read out after all when the
+    // second try has nothing better: a repeat may be the right answer.
+    let mut repeat = String::new();
+    for again in [false, true] {
+        let request = model.request(&messages);
+        let Some(reply) = host.wait_for_reply(seat, move || reply(&request)) else {
+            return Turn::Stopped;
+        };
+        let proposal = gm_context::proposal(&campaign(host, &host.table()), &reply);
+        if proposal.error.is_some() {
+            return unanswered(model.unavailable());
+        }
+        let narrator = match Narrator::join(host) {
+            Ok(narrator) => narrator,
+            Err(message) => return unanswered(message),
+        };
+        let asked_to_move = !played
+            && reply
+                .get("actions")
+                .and_then(Value::as_array)
+                .is_some_and(|rows| rows.iter().any(is_move));
+        // A line the table has played is not played a second time.
+        let commands: Vec<Value> = proposal
+            .commands
+            .into_iter()
+            .filter(|command| !(played && is_move(command)))
+            .take(MOST_COMMANDS)
+            .collect();
+        if asked_to_move && !would_move(campaign(host, &host.table()), &commands) {
+            // The prose describes an arrival that cannot happen, so it is not read
+            // out, and nothing else it proposed changes unseen.
+            return Turn::Unanswered(
+                "The GM described a move this table does not allow. Nobody moved, nothing else changed, and your line is saved.".into(),
+            );
+        }
+        let mut moved = false;
+        for command in commands {
+            let moves = is_move(&command);
+            moved |= narrator.change(command).is_ok() && moves;
+        }
+        if asked_to_move && !moved {
+            // Another seat changed the table while these were being applied.
+            return Turn::Unanswered(
+                "The table changed before the GM's move. Nobody moved, and your line is saved."
+                    .into(),
+            );
+        }
+        // The words are checked after the changes, since a move can teach a name.
+        let now = campaign(host, &host.table());
+        let words = gm_context::proposal(&now, &reply).narration;
+        let raw = reply["narration"].as_str().unwrap_or("");
+        let words = if model.kind == SCRIPTED {
+            words
+        } else {
+            gm_context::grounded(
+                &now,
+                &spoken,
+                line,
+                raw,
+                person.as_deref(),
+                &prompt,
+                &outcome.read,
+            )
+        };
+        // A small model can send an earlier reply again, word for word.
+        let parrots = !again && model.kind != SCRIPTED && !played && told.contains(&words.as_str());
+        let old = words.is_empty() || told.contains(&words.as_str());
+        let words = if again && old && !repeat.is_empty() {
+            std::mem::take(&mut repeat)
+        } else {
+            words
+        };
+        if !words.is_empty() && !parrots {
+            return match narrator.say(&words) {
+                Ok(()) => Turn::Done,
+                Err(message) => Turn::Unanswered(message),
+            };
+        }
+        // The party arrived, or the author's own words have answered already.
+        if moved || !outcome.read.is_empty() {
+            return Turn::Done;
+        }
+        if !again {
+            messages.push(json!({"role": "assistant", "content": raw}));
+            let why = if parrots { SAME } else { AGAIN };
+            messages.push(json!({"role": "user", "content": why}));
+            repeat = words;
+        }
+    }
+    unanswered(
+        "The reply had nothing the table may hear, so it was not read out. Your line is saved. Try again."
+            .into(),
+    )
+}
+
+/// What the model is told when none of its reply could be read out.
+const AGAIN: &str = "[That reply told things that are not in GAME STATE, or spoke for someone who may not speak now, so it was not read out. Answer the player again, shorter, and only with what GAME STATE holds.]";
+
+const SAME: &str = "[You have said that already, word for word, so it was not read out. Answer what the player has just said.]";
+
+/// Who said a line, and the words.
+struct Speaker<'a> {
+    connection_id: &'a str,
+    connection_token: &'a str,
+    seat: &'a str,
+    line: &'a str,
+}
+
+/// Play what a line asks for, step by step, as presses of the seat that said
+/// it. Returns whom the player speaks to, and what came of the line.
+fn play_line(
+    host: &NativeHost,
+    model: &TableAi,
+    said: &Speaker,
+) -> Result<(Option<String>, Outcome), Turn> {
+    let mut outcome = Outcome::default();
+    let mut person = None;
+    if model.kind == SCRIPTED {
+        return Ok((person, outcome));
+    }
+    // What these words have played, by the number it was offered under.
+    let mut tried: Vec<(usize, Choice)> = Vec::new();
+    // One line does not go somewhere and come straight back.
+    let mut been: Vec<Value> = Vec::new();
+    // The one pick a second look turned down. The model is asked once more
+    // without it, since the right choice may be beside it.
+    let mut misread: Option<Value> = None;
+    for _ in 0..MOST_STEPS {
+        let now = campaign(host, &host.table());
+        let mut choices = typed_line::choices(&now, said.seat, said.line);
+        // A step already taken keeps its number, so that a model which gives the
+        // same answer twice does not press whatever has moved up in its place.
+        been.push(now["current_location"].clone());
+        choices.retain(|choice| {
+            Some(&choice.command) != misread.as_ref()
+                && !tried.iter().any(|(_, done)| done.command == choice.command)
+                && !(typed_line::is_way(choice) && been.contains(&choice.command["location"]))
+        });
+        for (at, done) in &tried {
+            choices.insert((*at).min(choices.len()), done.clone());
+        }
+        let people = typed_line::people(&now);
+        if choices.is_empty() && people.is_empty() {
+            break;
+        }
+        let last = typed_line::last_spoken_to(&now);
+        let messages = typed_line::question(
+            &now,
+            said.seat,
+            said.line,
+            &choices,
+            &people,
+            last.as_deref(),
+            &outcome.played,
         );
+        let ask = model.deciding(&messages, typed_line::form(choices.len(), people.len()));
+        let reply = host.wait_for_reply(said.seat, ask).ok_or(Turn::Stopped)?;
+        if !reply["error"].is_null() {
+            if outcome.played.is_empty() {
+                return Err(Turn::Unanswered(model.unavailable()));
+            }
+            break;
+        }
+        let raw = reply["raw"].as_str().unwrap_or("");
+        let reading = typed_line::reading(raw, choices.len(), &people);
+        // A name in the line is surer than the model's own count.
+        person = typed_line::addressed(&people, said.line)
+            .or(reading.to)
+            .or_else(|| typed_line::you(&now, &people, said.line));
+        let done: Vec<&Choice> = tried.iter().map(|(_, done)| done).collect();
+        let mut picked = reading.choice;
+        // The words name another thing than the pick strikes with.
+        let named =
+            picked.and_then(|at| typed_line::with_the_thing_named(&now, said.line, at, &choices));
+        picked = named.or(picked);
+        if let Some(choice) = picked.map(|at| &choices[at]) {
+            let known = choice.blocked == typed_line::DONE;
+            // Taking a thing in hand strikes nobody, so it needs no second look.
+            let in_hand = named.is_some() && !choice.command["target"].is_string();
+            let mut meant = !known && (in_hand || typed_line::plainly(said.line, choice, &done));
+            // A second look, so that no press comes of a misread line. A later
+            // step that goes somewhere has to be in the words themselves.
+            // A second guess, after one was turned down, is more often wrong. It
+            // may not spend a person's topic on a check alone.
+            let guess = misread.is_some() && typed_line::is_topic(&now, choice);
+            if !(known || meant || guess || (typed_line::is_way(choice) && !done.is_empty())) {
+                let look = typed_line::check(said.line, choice);
+                let ask = model.deciding(&look, typed_line::check_form());
+                let reply = host.wait_for_reply(said.seat, ask).ok_or(Turn::Stopped)?;
+                meant = typed_line::agreed(reply["raw"].as_str().unwrap_or(""));
+            }
+            picked = picked.filter(|_| meant);
+        }
+        let picked = picked.or_else(|| {
+            let first = done.is_empty();
+            first.then(|| typed_line::named_outright(said.line, &choices))?
+        });
+        if let (None, None, Some(at)) = (picked, &misread, reading.choice) {
+            if done.is_empty() {
+                misread = Some(choices[at].command.clone());
+                continue;
+            }
+        }
+        let Some((at, choice)) = picked.map(|at| (at, choices[at].clone())) else {
+            break;
+        };
+        let refused = |why: &str| Some(format!("{}. {why}.", choice.label));
+        if !choice.blocked.is_empty() {
+            // After a step that was played, only what the words name was tried.
+            if done.is_empty() || typed_line::plainly(said.line, &choice, &done) {
+                outcome.refused = refused(&choice.blocked);
+            }
+            break;
+        }
+        let done = Choice {
+            blocked: typed_line::DONE.into(),
+            ..choice.clone()
+        };
+        let place = tried.partition_point(|(other, _)| *other < at);
+        tried.insert(place, (at, done));
+        let mut command = choice.command.clone();
+        command["id"] = json!(crate::native_desk::fresh_id("cmd"));
+        let deeds = table_facts::lately(&now).count();
+        let last_deed = table_facts::lately(&now).last().cloned();
+        let pressed = accepted(host.client_request(json!({
+            "op": choice.op,
+            "connection_id": said.connection_id,
+            "connection_token": said.connection_token,
+            "command": command,
+            "typed": true,
+        })));
+        if let Err(why) = pressed {
+            outcome.refused = refused(&why);
+            break;
+        }
+        let after = campaign(host, &host.table());
+        let mut told = false;
+        for entry in newer(&after, deeds, last_deed.as_ref()) {
+            outcome.played.push(table_facts::happened(entry));
+            outcome.read.extend(table_facts::said(entry));
+            told = true;
+            let with = entry["with"].as_str().unwrap_or("");
+            if !with.is_empty() {
+                person = Some(with.to_string());
+            }
+        }
+        if !told {
+            outcome.played.push(format!("{}.", choice.label));
+        }
+        if scenario_play::over(&after) {
+            break;
+        }
     }
-    let mut moved = false;
-    for command in commands {
-        let moves = is_move(&command);
-        moved |= narrator.change(command).is_ok() && moves;
-    }
-    if asked_to_move && !moved {
-        // Another seat changed the table while these were being applied.
-        return Turn::Unanswered(
-            "The table changed before the GM's move. Nobody moved, and your line is saved.".into(),
-        );
-    }
-    // The words are checked after the changes, since a move can teach a name.
-    let words = gm_context::proposal(&campaign(host, &host.table()), &reply).narration;
-    if words.is_empty() {
-        return Turn::Unanswered(
-            "The reply had nothing the table may hear, so it was not read out. Your line is saved. Try again."
-                .into(),
-        );
-    }
-    match narrator.say(&words) {
-        Ok(()) => Turn::Done,
-        Err(message) => Turn::Unanswered(message),
-    }
+    Ok((person, outcome))
+}
+
+/// The deeds a table remembers since it held `count` of them, the last being
+/// `last`. A full memory drops its oldest, so the count alone cannot tell.
+fn newer<'a>(campaign: &'a Value, count: usize, last: Option<&Value>) -> Vec<&'a Value> {
+    let rows: Vec<&Value> = table_facts::lately(campaign).collect();
+    let from = match last {
+        Some(last) => rows
+            .iter()
+            .rposition(|row| *row == last)
+            .map_or(0, |at| at + 1),
+        None => count,
+    };
+    rows[from..].to_vec()
 }
 
 /// Whether one of these commands moves the party, each played on what the ones
@@ -293,6 +573,16 @@ pub fn narrate(host: &NativeHost, connection_id: &str, words: &str) -> Result<()
         "op": "transcript",
         "connection_id": connection_id,
         "role": "gm",
+        "text": words,
+    })))
+}
+
+/// Add a note from the table itself.
+fn say_as_table(host: &NativeHost, connection_id: &str, words: &str) -> Result<(), String> {
+    accepted(host.request(json!({
+        "op": "transcript",
+        "connection_id": connection_id,
+        "role": "system",
         "text": words,
     })))
 }

@@ -181,6 +181,13 @@ NPC speech ceilings remain: authored `knowledge` ∪ facts in that NPC’s evide
 6. (P1+) recent play events and utterances linked to reached nodes.  
 7. (P1+) Quorum Frame/Ledger/challenge/seal slice when ruleset is Quorum.
 
+**On a native table** (a game made of editable steps) the graph is `core/src/scene_graph.rs`. It is written from the scenario and what play has changed, each time a reply is asked for, and nothing extra is saved. One reply has one knower:
+
+- *The scene.* Nobody is spoken to. The pack is what every player reaches: the place, what they have noticed, who and which foes are here, and the facts all of them have learned. Nobody in the story speaks.
+- *A person here.* The pack is the scene without what the players know and want, with that person's knowledge and the facts they have been taught. Only they speak.
+
+The person is whoever the line names. If it names nobody, the model that reads the line says who is meant, and a pressed topic settles it. The numbers on the table and the latest deeds are added to both, from what every seat may read. A reply then loses each sentence that names what is still hidden, shows someone who is elsewhere, uses a name nobody has given, or tells what only another person knows.
+
 **Hard rules:**
 
 - Name only nodes in the pack’s reach set.  

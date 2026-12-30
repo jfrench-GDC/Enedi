@@ -42,7 +42,7 @@ fn session_of(campaign: &Value) -> &Value {
 }
 
 /// The document the table plays, with its travel, talk and kit pages as actions.
-fn document_of(campaign: &Value) -> Value {
+pub(crate) fn document_of(campaign: &Value) -> Value {
     let document = [&campaign["document"], &campaign["session"]["document"]]
         .into_iter()
         .find(|document| document.is_object())
