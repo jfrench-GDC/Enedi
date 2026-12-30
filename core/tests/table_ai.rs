@@ -9,15 +9,19 @@ use std::time::Duration;
 
 use enedi_core::native_host::{serve, serve_forever, NativeHost};
 use enedi_core::table_ai::TableAi;
+use enedi_core::typed_line::ASKING;
 use serde_json::{json, Value};
 
 const KEY: &str = "a-key-nobody-may-see";
 
-/// A model server. Each reply waits until the test sends its words.
+/// A model server. Each reply waits until the test sends its words. Asked what
+/// a line does, it answers at once: with the next choice a test has set, or none.
 struct Model {
     url: String,
     asked: Receiver<String>,
     say: Sender<String>,
+    choose: Sender<&'static str>,
+    decided: Receiver<String>,
 }
 
 fn model() -> Model {
@@ -25,11 +29,34 @@ fn model() -> Model {
     let url = format!("http://{}/v1", listener.local_addr().unwrap());
     let (heard, asked) = channel();
     let (say, words) = channel::<String>();
+    let (choose, choices) = channel::<&'static str>();
+    let (weighed, decided) = channel();
     thread::spawn(move || {
         for stream in listener.incoming() {
             let mut stream = stream.unwrap();
-            heard.send(read_message(&mut stream)).unwrap();
-            let Ok(words) = words.recv() else { return };
+            let request = read_message(&mut stream);
+            let words = if request.contains(ASKING) {
+                // A choice is set by its words, and answered by its number.
+                let wanted = choices.try_recv().unwrap_or("None of these");
+                let sent: Value =
+                    serde_json::from_str(request.split_once("\r\n\r\n").unwrap().1).unwrap();
+                let asked = sent["messages"][0]["content"].as_str().unwrap().to_string();
+                let listed = asked.split_once("CHOICES\n").unwrap().1;
+                let row = listed
+                    .lines()
+                    .find(|row| {
+                        row.split_once(". ")
+                            .is_some_and(|(_, label)| label.starts_with(wanted))
+                    })
+                    .unwrap_or_else(|| panic!("{wanted} is not offered: {listed}"));
+                let number: usize = row.split_once(". ").unwrap().0.parse().unwrap();
+                weighed.send(asked).unwrap();
+                json!({"asks": wanted, "to": 0, "choice": number}).to_string()
+            } else {
+                heard.send(request).unwrap();
+                let Ok(words) = words.recv() else { return };
+                words
+            };
             let body = json!({"choices": [{"message": {"content": words}}]}).to_string();
             write!(
                 stream,
@@ -39,7 +66,13 @@ fn model() -> Model {
             .unwrap();
         }
     });
-    Model { url, asked, say }
+    Model {
+        url,
+        asked,
+        say,
+        choose,
+        decided,
+    }
 }
 
 fn read_message(stream: &mut TcpStream) -> String {
@@ -121,11 +154,15 @@ impl Drop for Folder {
 }
 
 fn table(name: &str, ai: Option<TableAi>) -> Table {
+    table_of(name, ai, campaign())
+}
+
+fn table_of(name: &str, ai: Option<TableAi>, campaign: Value) -> Table {
     let folder = std::env::temp_dir().join(format!("enedi-table-ai-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(&folder).unwrap();
     let path = folder.join("table.sqlite").to_string_lossy().into_owned();
-    let host = NativeHost::open(&path, "harbour", campaign())
+    let host = NativeHost::open(&path, "harbour", campaign)
         .unwrap()
         .with_ai(ai);
     host.request(
@@ -470,4 +507,130 @@ fn only_the_gm_desk_speaks_as_the_gm() {
     assert_eq!(spoken(&state).last(), Some(&line("gm", "It does not.")));
     let state = ada.state();
     assert_eq!(state["transcript"][0]["seat"], "ada");
+}
+
+/// The harbour with a guard to fight and to question, in an adventure's own rules.
+fn guarded() -> Value {
+    let mut table = campaign();
+    let quay = &mut table["scenario"]["locations"][0];
+    quay["features"] = json!([{"id": "crate", "name": "A tarred crate", "text": "Rope."}]);
+    table["scenario"]["npcs"] = json!([
+        {"id": "mara", "name": "Mara", "location": "quay", "knowledge": ["The tide is late."]}]);
+    table["document"] = json!({
+        "tracks": [{"id": "alarm", "label": "Alarm", "max": 4, "initial": 0}],
+        "procedures": [
+            {"id": "ring", "label": "Ring the bell", "player_action": true, "steps": [
+                {"op": "advance", "track": "alarm", "by": 1}]}]});
+    table["session"] = json!({"document": table["document"]});
+    table
+}
+
+fn typed(browser: &mut Browser, words: &str) -> (u16, Value) {
+    browser.send("POST", "/api/turn", json!({"text": words}))
+}
+
+#[test]
+fn a_typed_line_plays_the_button_it_means_and_the_gm_hears_the_result() {
+    let model = model();
+    let table = table_of("typed", ai(&model.url), guarded());
+    let mut ada = Browser::seated(&table, "ada");
+
+    model.choose.send("Ring the bell").unwrap();
+    model
+        .say
+        .send("The bell shakes the boards.".into())
+        .unwrap();
+    let (status, state) = typed(&mut ada, "I haul on the bell rope.");
+    assert_eq!(status, 200, "{state}");
+    assert_eq!(state["authored"]["tracks"][0]["current"], 1, "{state}");
+    assert_eq!(
+        spoken(&state),
+        vec![
+            line("player", "I haul on the bell rope."),
+            line("system", "Ada: Ring the bell."),
+            line("gm", "The bell shakes the boards."),
+        ]
+    );
+    let told = model.asked.recv_timeout(SOON).unwrap();
+    assert!(told.contains("Alarm: 1 of 4, was 0 of 4"), "{told}");
+    assert!(told.contains("Alarm 1 of 4"), "{told}");
+    // The second question knew that the bell had been rung.
+    let first = model.decided.recv_timeout(SOON).unwrap();
+    assert!(first.contains("Ring the bell"), "{first}");
+    let second = model.decided.recv_timeout(SOON).unwrap();
+    assert!(second.contains("ALREADY DONE"), "{second}");
+    assert!(second.contains("Ring the bell (already done)"), "{second}");
+}
+
+#[test]
+fn a_typed_line_goes_where_it_says_with_no_leave_from_the_gm() {
+    let model = model();
+    let table = table_of("walks", ai(&model.url), guarded());
+    let mut ada = Browser::seated(&table, "ada");
+    model.choose.send("Go to The Loft").unwrap();
+    model.say.send("Dust hangs in the rafters.".into()).unwrap();
+    let (status, state) = typed(&mut ada, "I climb up to the loft.");
+    assert_eq!(status, 200, "{state}");
+    assert_eq!(state["location"]["id"], "loft");
+    let told = model.asked.recv_timeout(SOON).unwrap();
+    assert!(told.contains("Where they are: The Loft"), "{told}");
+    // Mara stayed below, so she is not in the scene.
+    assert!(!told.contains("Mara"), "{told}");
+}
+
+#[test]
+fn a_question_presses_nothing_and_changes_nothing() {
+    let model = model();
+    let table = table_of("asks", ai(&model.url), guarded());
+    let mut ada = Browser::seated(&table, "ada");
+    model
+        .say
+        .send("Mara: \"The tide is late.\"".into())
+        .unwrap();
+    let (status, state) = typed(&mut ada, "Mara, should I ring the bell?");
+    assert_eq!(status, 200, "{state}");
+    assert_eq!(state["authored"]["tracks"][0]["current"], 0);
+    let weighed = model.decided.recv_timeout(SOON).unwrap();
+    assert!(!weighed.contains("Ring the bell"), "{weighed}");
+    let told = model.asked.recv_timeout(SOON).unwrap();
+    assert!(told.contains("these words changed nothing"), "{told}");
+    assert!(told.contains("What Mara knows"), "{told}");
+}
+
+#[test]
+fn a_line_the_table_played_stands_when_the_model_then_fails() {
+    let model = model();
+    let table = table_of("stands", ai(&model.url), guarded());
+    let mut ada = Browser::seated(&table, "ada");
+    model.choose.send("Ring the bell").unwrap();
+    // Both tries speak of someone nobody has heard of.
+    for _ in 0..2 {
+        model
+            .say
+            .send("The old man Grimshaw wakes.".into())
+            .unwrap();
+    }
+    let (status, state) = typed(&mut ada, "I ring the bell.");
+    assert_eq!(status, 200, "{state}");
+    assert_eq!(state["authored"]["tracks"][0]["current"], 1);
+    let last = spoken(&state).last().unwrap().clone();
+    assert_eq!(last.0, "system");
+    assert!(last.1.ends_with("What you did was played."), "{last:?}");
+}
+
+#[test]
+fn the_same_answer_twice_presses_a_button_once() {
+    let model = model();
+    let table = table_of("once", ai(&model.url), guarded());
+    let mut ada = Browser::seated(&table, "ada");
+    for _ in 0..2 {
+        model.choose.send("Ring the bell").unwrap();
+    }
+    model
+        .say
+        .send("The bell shakes the boards.".into())
+        .unwrap();
+    let (status, state) = typed(&mut ada, "I ring the bell.");
+    assert_eq!(status, 200, "{state}");
+    assert_eq!(state["authored"]["tracks"][0]["current"], 1, "{state}");
 }

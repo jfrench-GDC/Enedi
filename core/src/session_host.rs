@@ -16,6 +16,7 @@ use serde_json::{json, Map, Value};
 use crate::executor::{apply_command, between_actions};
 use crate::scenario_play::{self, Authority};
 use crate::seat_view;
+use crate::table_facts;
 
 #[derive(Clone, Debug, PartialEq)]
 struct HostState {
@@ -93,6 +94,9 @@ struct Request {
     connection_token: Value,
     #[serde(default)]
     saved: Value,
+    /// The seat typed this in words. The table then says what it was taken for.
+    #[serde(default)]
+    typed: bool,
 }
 
 pub fn session_host(request: &str) -> Result<String, String> {
@@ -110,11 +114,12 @@ pub(crate) fn session_host_value(request: Value) -> Result<Value, String> {
         "detach" => detach(&state, &request.connection_id),
         "view" => view(&state, &request.connection_id, &request.seat, &request.role),
         "gate" => gate(&state, &request.connection_id),
-        "submit" => submit(
+        "submit" => submit_typed(
             &state,
             &request.connection_id,
             &request.command,
             &request.session,
+            request.typed,
         ),
         "apply" => submit(
             &state,
@@ -122,7 +127,12 @@ pub(crate) fn session_host_value(request: Value) -> Result<Value, String> {
             &request.command,
             &request.session,
         ),
-        "scenario" => scenario_command(&state, &request.connection_id, &request.command),
+        "scenario" => scenario_command(
+            &state,
+            &request.connection_id,
+            &request.command,
+            request.typed,
+        ),
         #[cfg(not(target_arch = "wasm32"))]
         "desk" => desk_command(&state, &request.connection_id, &request.command),
         "prompt" => prompt(&state, &request.connection_id, &request.seat, &request.role),
@@ -171,7 +181,7 @@ pub(crate) fn session_host_value(request: Value) -> Result<Value, String> {
             &state,
             &request.connection_id,
             &request.text,
-            request.role.as_str() == Some("gm"),
+            request.role.as_str().unwrap_or(""),
         ),
         "fail_save" => fail_save(&state),
         "cancel" => cancel_pending(&state, &request.connection_id, &request.command),
@@ -492,6 +502,16 @@ fn gate(state: &HostState, connection_id: &Value) -> Value {
 }
 
 fn submit(state: &HostState, connection_id: &Value, command: &Value, session: &Value) -> Value {
+    submit_typed(state, connection_id, command, session, false)
+}
+
+fn submit_typed(
+    state: &HostState,
+    connection_id: &Value,
+    command: &Value,
+    session: &Value,
+    typed: bool,
+) -> Value {
     if state.shutdown {
         return refusal(
             state,
@@ -515,6 +535,7 @@ fn submit(state: &HostState, connection_id: &Value, command: &Value, session: &V
                         campaign,
                         &session,
                         &command,
+                        typed,
                     );
                 }
             }
@@ -535,7 +556,12 @@ fn submit(state: &HostState, connection_id: &Value, command: &Value, session: &V
 /// Change scenario state from one connection. The connection decides who is
 /// asking. A GM connection may lower itself to the AI GM with `by: "ai"`, and
 /// nothing in the command can raise a player.
-fn scenario_command(state: &HostState, connection_id: &Value, command: &Value) -> Value {
+fn scenario_command(
+    state: &HostState,
+    connection_id: &Value,
+    command: &Value,
+    typed: bool,
+) -> Value {
     if state.shutdown {
         return refusal(
             state,
@@ -609,11 +635,16 @@ fn scenario_command(state: &HostState, connection_id: &Value, command: &Value) -
     } else {
         Err("Only the GM can do that.".into())
     };
-    let (saved, said) = match done {
+    let (mut saved, said) = match done {
         Ok(done) => done,
         Err(message) => return refusal(state, "REFUSED", message, None),
     };
     let mut next = state.clone();
+    table_facts::remember_move(campaign, &mut saved, next.transcript.len());
+    if typed {
+        let words = table_facts::handled(campaign, &seat, command, &saved);
+        tell_typed(&mut next, &connection_id, words);
+    }
     for line in said {
         next.transcript
             .push(json!({"connection_id": connection_id, "role": "gm", "text": line}));
@@ -743,6 +774,7 @@ fn apply_attached(
     campaign: &Value,
     session: &Value,
     command: &Value,
+    typed: bool,
 ) -> Value {
     let mut command = command.clone();
     if command.get("schema").is_none() {
@@ -840,6 +872,28 @@ fn apply_attached(
         let learner = learner(campaign, &session, &command);
         keep_story(&mut saved, &applied, learner.as_deref());
     }
+    let pressed = if seen["type"] == "answer" {
+        &seen
+    } else {
+        &command
+    };
+    let words = table_facts::remember_press(
+        campaign,
+        &mut saved,
+        pressed,
+        &applied,
+        next.transcript.len(),
+        typed,
+    );
+    table_facts::remember_move(campaign, &mut saved, next.transcript.len());
+    if typed {
+        tell_typed(&mut next, connection_id, words);
+    }
+    for line in table_facts::told(&applied) {
+        next.transcript.push(json!({
+            "connection_id": connection_id, "role": "gm", "text": line, "meta": {"kind": "say"},
+        }));
+    }
     if next.fail_next_save {
         next.fail_next_save = false;
         if let Some(previous) = next.previous.clone() {
@@ -903,6 +957,17 @@ fn apply_attached(
         }
     }
     body
+}
+
+/// Say what the table took a typed line for, so that nobody is moved, or made to
+/// strike, by words alone and left to wonder why.
+fn tell_typed(next: &mut HostState, connection_id: &str, words: String) {
+    if !words.is_empty() {
+        next.transcript.push(json!({
+            "connection_id": connection_id, "role": "system", "text": words,
+            "meta": {"kind": "typed"},
+        }));
+    }
 }
 
 /// Put what the rules made of the table back in the campaign.
@@ -1555,12 +1620,7 @@ fn set_tokens(state: &HostState, host_token: &Value, guest_token: &Value) -> Val
     )
 }
 
-fn append_transcript(
-    state: &HostState,
-    connection_id: &Value,
-    text: &Value,
-    narrated: bool,
-) -> Value {
+fn append_transcript(state: &HostState, connection_id: &Value, text: &Value, voice: &str) -> Value {
     match session_campaign(state, connection_id) {
         Ok((connection_id, campaign_id, _)) => {
             let text = text.as_str().unwrap_or("").trim();
@@ -1574,8 +1634,8 @@ fn append_transcript(
             }
             let mut next = state.clone();
             let mut line = json!({"connection_id": connection_id, "text": text});
-            if narrated {
-                line["role"] = json!("gm");
+            if matches!(voice, "gm" | "system") {
+                line["role"] = json!(voice);
             } else if let Some(seat) = claimed_seat(state, &connection_id) {
                 line["seat"] = json!(seat);
             }
@@ -2777,6 +2837,7 @@ pub(crate) fn project_campaign(campaign: &Value, seat: &str, role: &str) -> Valu
     // The desk shows the dice through `native_desk`, which leaves out what a seat may not see.
     if let Some(all) = campaign.as_object_mut() {
         all.remove("last_rolls");
+        all.remove("lately");
     }
     let campaign = &campaign;
     let catalog = fact_catalog(campaign, campaign);

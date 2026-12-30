@@ -1324,7 +1324,7 @@ fn place<'a>(campaign: &'a Value, id: &str) -> Option<&'a Value> {
     rows(document(campaign), "locations").find(|row| !id.is_empty() && text(row, "id") == id)
 }
 
-fn place_name(campaign: &Value, id: &str) -> String {
+pub(crate) fn place_name(campaign: &Value, id: &str) -> String {
     place(campaign, id)
         .map(|row| text(row, "name"))
         .filter(|name| !name.is_empty())

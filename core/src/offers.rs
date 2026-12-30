@@ -21,6 +21,21 @@ pub fn offers(view: &str) -> Result<String, String> {
     serde_json::to_string(&body).map_err(|err| err.to_string())
 }
 
+/// What a seat reads off the table, without what it may do.
+pub(crate) fn standing(view: &Value) -> Result<Value, String> {
+    let view = crate::journeys::offer::seat(view)?;
+    let view: &Value = &view;
+    let mut body = json!({
+        "zones": zone_rows(view),
+        "resources": resource_rows(view),
+        "tracks": track_rows(view),
+    });
+    if let Some(journey) = crate::journeys::offer::summary(view) {
+        body["journey"] = journey;
+    }
+    Ok(body)
+}
+
 /// The player screen is not showing Actions or Authored actions.
 pub const SHELVED_ACTIONS: &str = "Put Actions on the player screen in Studio";
 pub const NO_INCOMING_ATTACK: &str = "You have no incoming attack";

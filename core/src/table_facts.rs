@@ -1,0 +1,411 @@
+//! What the rules have made of a table, in words anyone sitting at it may hear,
+//! and a short record of what the players just did.
+//!
+//! The desk shows each seat its own numbers. The AI GM speaks to every seat, so
+//! it is given only the numbers that all of them may read.
+
+use serde_json::{json, Value};
+
+use crate::scenario_play;
+use crate::{offers, piles, seat_view};
+
+/// How many of the latest moves and presses a table remembers in words.
+const REMEMBERED: usize = 40;
+/// How many cards of one open pile are named.
+const CARDS_NAMED: usize = 12;
+
+/// One thing the rules keep count of. `who` is empty for the table's own.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Standing {
+    pub who: String,
+    pub label: String,
+    pub now: String,
+}
+
+fn text<'a>(row: &'a Value, key: &str) -> &'a str {
+    row[key].as_str().unwrap_or("")
+}
+
+fn rows<'a>(row: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
+    row[key].as_array().into_iter().flatten()
+}
+
+pub(crate) fn seat_name(campaign: &Value, seat: &str) -> String {
+    rows(scenario_play::document(campaign), "party")
+        .find(|row| text(row, "id") == seat)
+        .map(|row| text(row, "name"))
+        .filter(|name| !name.is_empty())
+        .unwrap_or(seat)
+        .to_string()
+}
+
+/// Every count that all the players may read: their own, the foes', the clocks
+/// and the open piles.
+pub(crate) fn standings(campaign: &Value) -> Vec<Standing> {
+    let seats = scenario_play::seats(campaign);
+    let mut out: Vec<Standing> = Vec::new();
+    let mut add = |who: &str, label: &str, now: String| {
+        if !label.is_empty() && !out.iter().any(|row| row.who == who && row.label == label) {
+            out.push(Standing {
+                who: who.into(),
+                label: label.into(),
+                now,
+            });
+        }
+    };
+    for seat in &seats {
+        let Ok(view) = seat_view::view(campaign, seat, "pc", &Value::Null) else {
+            continue;
+        };
+        let Ok(desk) = offers::standing(&view) else {
+            continue;
+        };
+        let name = seat_name(campaign, seat);
+        // A lone player's own numbers are news to nobody.
+        let open = |id: &str| {
+            seats.len() == 1
+                || matches!(
+                    view["resources"][id]["visibility"].as_str(),
+                    None | Some("public")
+                )
+        };
+        for row in rows(&desk, "resources").filter(|row| open(text(row, "id"))) {
+            add(&name, text(row, "label"), row["current"].to_string());
+        }
+        let journey = &desk["journey"];
+        let said = |key: &str, field: Option<&str>| {
+            rows(journey, key)
+                .filter_map(|row| field.map_or(row, |field| &row[field]).as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let statuses = said("statuses", None);
+        if !statuses.is_empty() {
+            add(&name, "State", statuses);
+        }
+        let kit = said("items", Some("label"));
+        if seats.len() == 1 && !kit.is_empty() {
+            add(&name, "Carries", kit);
+        }
+        for foe in rows(journey, "foes") {
+            let health = &foe["health"];
+            let state = match (foe["down"] == true, foe["calm"] == true) {
+                (true, _) => "down, out of the fight".to_string(),
+                (_, true) => "stands down, no longer fighting".to_string(),
+                _ if health.is_object() => {
+                    format!("{} {}", text(health, "label"), health["current"])
+                }
+                _ => "still standing".to_string(),
+            };
+            add(text(foe, "name"), "Foe", state);
+        }
+        for row in rows(&desk, "tracks") {
+            let now = format!("{} of {}", row["current"], row["maximum"]);
+            add("", text(row, "label"), now);
+        }
+        let light = text(&journey["climate"], "label");
+        add(
+            "",
+            if light.is_empty() { "" } else { "Around them" },
+            light.into(),
+        );
+        let doc = json!({"zones": view["zone_meta"]});
+        for pile in rows(&desk, "zones") {
+            let open = piles::zone_meta(&doc, text(pile, "id"))
+                .is_some_and(|zone| !piles::personal(zone) && piles::visible(zone, "", false));
+            let cards: Vec<&str> = rows(pile, "cards")
+                .map(|card| text(card, "label"))
+                .filter(|label| !label.is_empty())
+                .take(CARDS_NAMED)
+                .collect();
+            if open && pile["cards"].is_array() {
+                let now = match cards.is_empty() {
+                    true => "empty".to_string(),
+                    false => cards.join("; "),
+                };
+                add("", text(pile, "label"), now);
+            }
+        }
+    }
+    out
+}
+
+/// What changed between two readings, in words.
+fn changes(before: &[Standing], after: &[Standing]) -> Vec<String> {
+    after
+        .iter()
+        .filter_map(|row| {
+            let old = before
+                .iter()
+                .find(|old| old.who == row.who && old.label == row.label);
+            let what = match (row.who.as_str(), row.label.as_str()) {
+                ("", label) => label.to_string(),
+                (who, "Foe") => who.to_string(),
+                (who, label) => format!("{who}'s {label}"),
+            };
+            match old {
+                Some(old) if old.now == row.now => None,
+                Some(old) => Some(format!("{what}: {}, was {}", row.now, old.now)),
+                None => Some(format!("{what}: {}", row.now)),
+            }
+        })
+        .collect()
+}
+
+/// What the dice came to, in a line: "Total 11 with +3 · against 10", or the symbols they show.
+pub(crate) fn roll_words(roll: &Value) -> String {
+    if roll["total"].is_null() {
+        let mut found: Vec<(String, i64)> = Vec::new();
+        for (name, count) in roll["dice"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|die| die["shows"].as_object())
+            .flatten()
+        {
+            let count = count.as_i64().unwrap_or(0);
+            match found.iter_mut().find(|row| row.0 == *name) {
+                Some(row) => row.1 += count,
+                None => found.push((name.clone(), count)),
+            }
+        }
+        let shown: Vec<String> = found
+            .iter()
+            .map(|(name, n)| format!("{name} {n}"))
+            .collect();
+        return if shown.is_empty() {
+            "Nothing shows.".into()
+        } else {
+            shown.join(" · ")
+        };
+    }
+    let total = roll["total"].as_i64().unwrap_or(0);
+    let mut words = match (roll["counts"] == json!(true), total) {
+        (true, 1) => "1 success".to_string(),
+        (true, _) => format!("{total} successes"),
+        _ => format!("Total {total}"),
+    };
+    if let Some(bonus) = roll["bonus"].as_i64() {
+        words.push_str(&format!(" with {bonus:+}"));
+    }
+    if let Some(against) = roll["against"].as_i64() {
+        words.push_str(&format!(" · against {against}"));
+    }
+    words
+}
+
+/// The dice of one command that everybody at the table may see.
+fn open_rolls(saved: &Value, applied: &Value, alone: bool) -> Vec<String> {
+    if applied["rolled"].as_array().is_none_or(Vec::is_empty) {
+        return Vec::new();
+    }
+    rows(&saved["last_rolls"], "rolls")
+        .filter(|roll| match roll["visibility"].as_str() {
+            Some("gm") => false,
+            Some("owner" | "selected") => alone,
+            _ => true,
+        })
+        .map(|roll| {
+            let label = text(roll, "label");
+            let gap = if label.is_empty() { "" } else { ": " };
+            format!("{label}{gap}{}", roll_words(roll))
+        })
+        .collect()
+}
+
+/// The words an author wrote for what a rule just did, which the table reads.
+pub(crate) fn told(applied: &Value) -> Vec<String> {
+    rows(applied, "events")
+        .filter(|event| event["id"] == "say" && event["for"] == "narrative")
+        .map(|event| text(&event["payload"], "text").trim().to_string())
+        .filter(|words| !words.is_empty())
+        .collect()
+}
+
+/// What a command did, by its name on the desk.
+fn done(before: &Value, command: &Value) -> (String, String) {
+    if command["type"] == "answer" {
+        let pending = &before["pending"];
+        let pause = [&pending["session"]["pause"], &pending["pause"]]
+            .into_iter()
+            .find(|pause| pause.is_object())
+            .unwrap_or(&Value::Null);
+        let choice = &command["choice"];
+        let label = rows(pause, "options")
+            .find(|row| row["id"] == choice["option"])
+            .map_or("", |row| text(row, "label"));
+        let words = if label.is_empty() {
+            text(choice, "text")
+        } else {
+            label
+        };
+        return (words.to_string(), String::new());
+    }
+    if command["type"] == "end_turn" {
+        return ("End turn".into(), String::new());
+    }
+    let doc = seat_view::document_of(before);
+    let rule = rows(&doc, "procedures").find(|row| row["id"] == command["procedure"]);
+    let Some(rule) = rule else {
+        return Default::default();
+    };
+    (
+        text(rule, "label").to_string(),
+        offers::spoken_to(rule).unwrap_or("").to_string(),
+    )
+}
+
+/// Whether a table's actions are done in the open. The buttons of an adventure
+/// are. In a game of the table's own rules one may be a secret, such as a vote.
+fn in_the_open(campaign: &Value) -> bool {
+    let journeys = |doc: &Value| !doc["journeys"].is_null();
+    scenario_play::seats(campaign).len() == 1
+        || journeys(&campaign["document"])
+        || journeys(&campaign["session"]["document"])
+}
+
+/// The name of a foe or a person, or of a seat.
+fn named(campaign: &Value, id: &str) -> String {
+    let here = text(campaign, "current_location");
+    let foe = scenario_play::foes_at(campaign, here)
+        .into_iter()
+        .find(|(row, _)| text(row, "id") == id)
+        .map(|(row, _)| text(&row, "name").to_string());
+    foe.unwrap_or_else(|| seat_name(campaign, id))
+}
+
+/// Remember what a press did, in words every seat may hear. `at` is how much of
+/// the transcript came before it. A `typed` one was already said to the table.
+/// Returns what was done and what its dice came to, in a line.
+pub(crate) fn remember_press(
+    before: &Value,
+    saved: &mut Value,
+    command: &Value,
+    applied: &Value,
+    at: usize,
+    typed: bool,
+) -> String {
+    if !saved["scenario"].is_object() {
+        return String::new();
+    }
+    let mut entry = json!({"at": at, "place": before["current_location"]});
+    let who = seat_name(before, text(command, "actor"));
+    let alone = scenario_play::seats(before).len() == 1;
+    if typed || in_the_open(before) {
+        let (label, with) = done(before, command);
+        entry["who"] = json!(who);
+        entry["did"] = json!(label);
+        entry["with"] = json!(with);
+        let target = text(command, "target");
+        if !target.is_empty() {
+            entry["target"] = json!(named(before, target));
+        }
+    }
+    entry["rolls"] = json!(open_rolls(saved, applied, alone));
+    entry["changes"] = json!(changes(&standings(before), &standings(saved)));
+    entry["foes"] = json!(rows(applied, "events")
+        .filter(|event| event["id"] == "foe_move")
+        .map(|event| {
+            let foe = named(before, text(&event["payload"], "actor"));
+            format!("{foe}: {}", text(&event["payload"], "text"))
+        })
+        .collect::<Vec<_>>());
+    entry["said"] = json!(told(applied));
+    let empty = |key: &str| entry[key].as_array().is_none_or(Vec::is_empty);
+    if text(&entry, "did").is_empty() && ["rolls", "changes", "foes", "said"].into_iter().all(empty)
+    {
+        return String::new();
+    }
+    let line: Vec<String> = std::iter::once(deed(&entry))
+        .chain(rows(&entry, "rolls").filter_map(|row| row.as_str().map(str::to_string)))
+        .filter(|words| !words.is_empty())
+        .collect();
+    remember(saved, entry);
+    line.join(" ")
+}
+
+/// What a seat did with a place, a thing or a feature, in a line.
+pub(crate) fn handled(before: &Value, seat: &str, command: &Value, after: &Value) -> String {
+    let who = seat_name(before, seat);
+    let doc = scenario_play::document(before);
+    let thing = |list: &str, id: &str| {
+        rows(doc, list)
+            .find(|row| text(row, "id") == id)
+            .map_or(String::new(), |row| text(row, "name").to_string())
+    };
+    match text(command, "type") {
+        "move" => format!(
+            "The party goes to {}.",
+            scenario_play::place_name(after, text(after, "current_location"))
+        ),
+        "examine" => {
+            let here = scenario_play::view(before, seat);
+            let feature = rows(&here["location"], "features")
+                .find(|row| row["id"] == command["feature"])
+                .map_or(String::new(), |row| text(row, "name").to_string());
+            format!("{who} looks closely at {feature}.")
+        }
+        "take" => format!("{who} takes {}.", thing("items", text(command, "item"))),
+        "read" => format!("{who} reads {}.", thing("items", text(command, "item"))),
+        _ => String::new(),
+    }
+}
+
+/// Remember that the party went somewhere.
+pub(crate) fn remember_move(before: &Value, saved: &mut Value, at: usize) {
+    let (from, to) = (
+        text(before, "current_location"),
+        text(saved, "current_location"),
+    );
+    if from == to || !saved["scenario"].is_object() {
+        return;
+    }
+    let entry = json!({
+        "at": at, "place": to, "moved": true,
+        "from": scenario_play::place_name(before, from),
+        "to": scenario_play::place_name(before, to),
+    });
+    remember(saved, entry);
+}
+
+fn remember(saved: &mut Value, entry: Value) {
+    let mut kept = saved["lately"].as_array().cloned().unwrap_or_default();
+    kept.push(entry);
+    let old = kept.len().saturating_sub(REMEMBERED);
+    saved["lately"] = json!(kept.split_off(old));
+}
+
+/// The latest things done at a table, oldest first.
+pub(crate) fn lately(campaign: &Value) -> impl DoubleEndedIterator<Item = &Value> {
+    campaign["lately"].as_array().into_iter().flatten()
+}
+
+/// Who did what, without what came of it: "Ada: Attack, at Guard Halven".
+pub(crate) fn deed(entry: &Value) -> String {
+    if entry["moved"] == true {
+        return format!("The party goes to {}.", text(entry, "to"));
+    }
+    let (who, did) = (text(entry, "who"), text(entry, "did"));
+    if did.is_empty() {
+        return String::new();
+    }
+    match text(entry, "target") {
+        "" => format!("{who}: {did}."),
+        target => format!("{who}: {did}, at {target}."),
+    }
+}
+
+/// The author's words that a deed showed the table.
+pub(crate) fn said(entry: &Value) -> impl Iterator<Item = String> + '_ {
+    rows(entry, "said").filter_map(|row| row.as_str().map(str::to_string))
+}
+
+/// One thing that happened, whole, for the GM's model.
+pub(crate) fn happened(entry: &Value) -> String {
+    let mut out = vec![deed(entry)];
+    for key in ["rolls", "foes", "changes"] {
+        out.extend(rows(entry, key).filter_map(|row| Some(format!("{}.", row.as_str()?))));
+    }
+    out.retain(|words| !words.is_empty());
+    out.join(" ")
+}
