@@ -1,5 +1,7 @@
 # M2.0 mechanics audit
 
+> The Python files named here were removed in M6. [The ownership ledger](ownership.md) says which Rust code does each job now.
+
 20 December 2026. Check and card migration against main 306f4f4. [Design contract](tdd-v1.3-m2-neutrality.md) · [Migration gates](plan.md) · [Ownership and rollback](ownership.md) · [File inventory](mechanics-inventory.tsv)
 
 ## Scope and method
@@ -14,15 +16,14 @@ diff -u docs/mechanics-inventory.tsv /tmp/mechanics-inventory.tsv
 
 | Scope | Scanned | With candidates |
 |---|---:|---:|
-| Rust core | 19 | 14 |
-| Engine and host | 105 | 95 |
-| Native Studio | 80 | 62 |
-| Browser | 36 | 28 |
-| Site, design, platform and other files | 42 | 27 |
-| Data and configuration | 116 | 66 |
-| Tools and workflows | 33 | 11 |
-| Tests and fixtures | 217 | 192 |
-| Total | 648 | 495 |
+| Rust core | 154 | 123 |
+| Native Studio | 134 | 101 |
+| Website program | 10 | 6 |
+| Site, design, platform and other files | 68 | 27 |
+| Data and configuration | 103 | 67 |
+| Tools and workflows | 36 | 9 |
+| Tests and fixtures | 230 | 185 |
+| Total | 735 | 518 |
 
 Columns count lines containing game vocabulary, possible dispatch, state lookups and policy terms. A line can belong to several columns. The final column samples the first six matching lines. The scan includes comments and embedded tests. A hit is a prompt for review. It cannot detect every numeric constant, indirect lookup, generated branch or implicit default. The findings below come from tracing selected high-risk consumers. The inventory does not certify every line reviewed.
 
@@ -146,19 +147,9 @@ Running `python -m pytest -q tests/test_m2*.py -k test_cp0` from engine with the
 - The same file covers two seats: who pays and who is moved, a refused, missing, own or fallen target, a hidden balance that no refusal names, and who may answer during a pause. A requirement that reads another seat's number is refused at publication, because the offer is drawn before the target is chosen.
 - `test_m2_theater_queue.py` drives a real browser. Continue steps from the roll to the enemy's answer to the omen. Text on the table keeps a contrast of 4.5 to 1 at 1280 and 390 pixels wide.
 
-## What stays in Python after M2
+## What stayed in Python after M2
 
-A new campaign asks none of these to decide a check, a blow, an answer or an offer. Each row names what has to be true before it can be deleted.
+Nothing does any more. After M2 this section listed the parts of the Python rules that older saves and the comparison tests still used. M6 took them out. A save on the Python rules is refused with a plain message, and its file is left unchanged.
 
-The shipped games no longer use anything in this section. It covers books saved before books held their own steps.
+Some parts of those rules were never playable on any host: rests, spell slots, level choices, pool refresh, the Amber auction and ORE between-session buying. No game lost them. An author can already write levelling, clocks and supplies in a book.
 
-Since M4 a live table of such a book keeps its scene and its people in Rust (`core/src/catalogue_play`). The omen penalty, light tiers, glance flags, mark numbers, damage dice, hit points and the enemy's staged answer are all worked out there, with no Python process. `test_catalogue_live_table.py`, `test_catalogue_live_gm.py` and `test_catalogue_stats.py` run with no Python to start and compare every save and log row with the Python game. A rulebook that someone edited or copied plays there too, by its author's numbers, which `test_catalogue_own_book.py` compares with Python. A rules file with no places is refused with a reason. A save on the Python rules is refused with a plain message, and its file is left unchanged.
-
-| Kept | Why | Remove when |
-|---|---|---|
-| `engine/dmcore/engines/` and the Python branch of `system_check`, `attack`, `opposed_check`, `defence` and the action programs | Saves from before check pins resolve through them, and requirement 24 keeps them as the comparison baseline. `require_python_gameplay` guards each branch | No unpinned save is supported, and requirement 24 no longer names them |
-| `engine/dmcore/procedures.py` runner and `kernels.py` | Campaigns pinned to the Python executor, and the 461 tapes on both executors | No Python pin is supported |
-| Host inputs for Dicebound: the omen penalty summed from authored ailments, light tiers from places and carried lamps, glance flags and mark numbers | They are facts about the scene. The pinned procedures decide what the facts do | Built-in tables no longer use them. The Python code goes when the three kinds of table above no longer open in Python |
-| `Engine.attack` damage dice, writing sheet hit points and staging the enemy's answer | The host owns entities and storage. Rust decides hit, critical, fumble, soak and defence | Built-in tables no longer use them. The Python code goes when the three kinds of table above no longer open in Python |
-| Quorum role bonus on the desk (`Engine._quorum_state`) | Display only. The Frame program decides the roll | The desk reads the bonus from the offer |
-| Rests, spell slots, level choices, pool refresh, the Amber auction and ORE between-session buying | No command plays them on any host. The module notes leave them to the table | Someone authors them. A blank Book can already author levelling, clocks and supplies |
