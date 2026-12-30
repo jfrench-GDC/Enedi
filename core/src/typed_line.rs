@@ -181,7 +181,7 @@ fn telling(words: &str) -> Vec<String> {
     words
         .to_lowercase()
         .split(|c: char| !c.is_alphanumeric())
-        .filter(|word| word.chars().count() > 3)
+        .filter(|word| word.chars().count() > 3 && *word != "with")
         .map(|word| word.trim_end_matches('s').to_string())
         .collect()
 }
@@ -681,8 +681,9 @@ mod tests {
         };
         let line = "I swing the board at Ashward.";
         let meant = |line: &str, desk: &[Choice]| with_the_thing_named(&table, line, 1, desk);
-        let stowed = [equip, blow("Bare fist")];
+        let stowed = [equip, blow("Bare fist, with Brawn")];
         assert_eq!(meant(line, &stowed), Some(0));
+        assert_eq!(meant("I hit Ashward with my board.", &stowed), Some(0));
         assert_eq!(meant("I punch Ashward.", &stowed), None);
         assert_eq!(meant("I would not swing the board.", &stowed), None);
         let in_hand = [blow("Swing the nail board"), blow("Bare fist")];

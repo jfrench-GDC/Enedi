@@ -441,7 +441,7 @@ pub(crate) fn happened(entry: &Value) -> String {
         rows(entry, "changes").any(|row| row.as_str().is_some_and(|row| row.starts_with(name)))
     };
     if rows(entry, "foes").next().is_some() && !who.is_empty() && !changed(who) {
-        out.push(format!("No blow landed on {who}."));
+        out.push(format!("What the foe did left {who} unhurt."));
     }
     // A model takes a total that missed for a hit unless it is told so.
     if !target.is_empty() && !changed(target) {
