@@ -296,9 +296,10 @@ pub fn view(campaign: &Value, seat: &str, kind: &str, pending: &Value) -> Result
     }
     // The one number that decides whether a character is still up.
     let health = rows(&document, "resources").find(|row| crate::sheet::is_health(row));
+    let out_at = health.map_or(0, |row| row["out_at"].as_i64().unwrap_or(0));
     if let Some(id) = health.and_then(|row| row["id"].as_str()) {
         if present && view["unread"][seat][id].is_null() {
-            let up = crate::offers::amount(&view, id, seat) > 0;
+            let up = crate::offers::amount(&view, id, seat) > out_at;
             view["alive"] = json!(up);
             view["down"] = json!(!up);
         }

@@ -532,6 +532,186 @@ class Percentile(Rebuilt):
                 self.live.play("ada", action)
 
 
+class Desk(Rebuilt):
+    """One hero at the table, with the dice a test sets out."""
+
+    def seat(self, game, *, enemies=(), others=(), **ada):
+        sheet = {"id": "ada", "name": "Ada", **ada}
+        self.live = self.table(game, rolls=[], party=[sheet, *others], enemies=enemies)
+        for row in (sheet, *others):
+            self.live.engine.campaign.entities[row["id"]].data.update(row)
+
+    def ends(self, action, *answers, dice=(), actor="ada", **how):
+        self.live.engine.roller.queue = list(dice)
+        played = self.live.play(actor, action, *answers, **how)
+        self.assertEqual(self.live.engine.roller.queue, [], "every die was asked for")
+        return played.get("outputs")
+
+    def sheet(self, name, actor="ada"):
+        return self.live.engine.campaign.entities[actor].data[name]
+
+    def foe(self):
+        row = next(iter(self.live.panel("ada")["journey"].get("foes", [])), None)
+        return row and row["health"]["current"]  # nobody once it has fallen
+
+
+class Gurps(Desk):
+    """Three dice at or under a number, by how much, and wounds past the armour."""
+    LEVELS = ("critical-fail", "fail", "success", "critical")
+
+    def sit(self, **more):
+        self.seat("gurps", hp=11, max_hp=11, fp=10, max_fp=10, skills={"Knife": 14, "Broadsword": 16, "Stealth": 9},
+                  attributes={"ST": 12, "DX": 13, "IQ": 10, "HT": 11}, damage="1d6",
+                  stats={"Will": 10, "Per": 12, "Dodge": 9, "Parry": 11, "DR": 2},
+                  thrust_dice=1, thrust_more=-1, swing_dice=1, swing_more=2, **more)
+
+    def test_every_roll_ends_as_it_did_before(self):
+        old = engines.gurps
+        self.sit()
+        throws = [(1, 1, 2), (1, 2, 2), (2, 2, 2), (3, 3, 3), (3, 3, 4), (4, 4, 6), (5, 6, 6), (6, 6, 6)]
+        eases = {"As usual": 0, "Very hard (−6)": -6}
+        for skill, rating in (("Stealth", 9), ("Knife", 14), ("Broadsword", 16)):
+            for dice, (ease, more) in product(throws, eases.items()):
+                with self.subTest(skill, dice=dice, ease=ease):
+                    before = old.success_roll(list(dice), rating + more)
+                    outputs = self.ends("skill", skill, ease, "No", dice=dice)
+                    self.assertEqual((outputs["success"], self.LEVELS[outputs["level"]], outputs["margin"]),
+                                     (before.success, before.level, before.margin))
+
+    def test_a_contest_goes_to_the_larger_margin(self):
+        old = engines.gurps
+        self.sit(others=[{"id": "bo", "name": "Bo", "hp": 9, "skills": {"Knife": 12}, "attributes": {}}])
+        for mine, theirs in (((3, 3, 4), (3, 3, 3)), ((3, 3, 3), (3, 3, 4)), ((5, 5, 5), (6, 5, 5)), ((6, 5, 5), (3, 3, 3))):
+            with self.subTest(mine=mine, theirs=theirs):
+                before = old.contest(list(mine), 14, list(theirs), 12)
+                self.assertEqual(self.ends("versus", "Knife", "Trained (12)", dice=mine + theirs)["success"], before.success)
+                self.assertEqual(self.ends("oppose", "Knife", dice=mine + theirs, target="bo")["success"], before.success)
+
+    def test_extra_effort_costs_fatigue(self):
+        self.sit()
+        self.assertTrue(self.ends("skill", "Stealth", "As usual", "Spend 2 fatigue (+2)", dice=(3, 4, 4))["success"])
+        self.assertEqual(self.sheet("fp"), 8)
+
+    def test_a_blow_is_dodged_or_wounds_past_the_armour(self):
+        old = engines.gurps
+        self.sit(enemies=[_enemy(hp=60, numbers={"skill-level": 12, "dodge": 9, "armour": 3}, damage="1d6+2")])
+        blows = {"Knife, stabbing (thrust)": (-1, "imp"), "Sword or axe, cutting (swing +1)": (3, "cut"),
+                 "Club or staff (swing +1)": (3, "cr")}
+        for (weapon, (more, wound)), face in product(blows.items(), (1, 4, 6)):
+            with self.subTest(weapon, face=face):
+                was = self.foe()
+                self.ends("attack-strike", weapon, "Knife", "As usual", dice=(4, 4, 4, 5, 5, 5, face), target="thing")
+                self.assertEqual(was - self.foe(), old.damage_after_dr(face + more, 3, wound).total)
+                self.live.engine.roller.queue = [6, 6, 6]
+                self.live.play("ada", "foe-turn")
+                self.live.end_turn()
+        was = self.foe()
+        self.ends("attack-strike", "Rifle (5d)", "Untrained", "As usual", dice=(3, 3, 3, 3, 3, 3), target="thing")
+        self.assertEqual(self.foe(), was, "it steps aside")
+        for dice, answer, lost in (((4, 4, 4, 6), "Take it", 6), ((4, 4, 4, 3, 3, 3), "Dodge", 0), ((4, 4, 4, 5, 5, 5, 1), "Parry", 1),
+                                   ((1, 1, 1, 3, 3, 3, 5), "Dodge", 5)):
+            with self.subTest(answer, dice=dice):
+                was = self.sheet("hp")
+                self.ends("foe-turn", answer, dice=dice)
+                self.assertEqual(was - self.sheet("hp"), lost)
+                self.live.end_turn()
+
+    def test_the_wounded_fight_on_below_nought_while_they_hold_on(self):
+        self.sit(enemies=[_enemy(hp=60, numbers={"skill-level": 12}, damage="4d6")])
+        self.ends("foe-turn", "Take it", dice=(4, 4, 4, 4, 4, 4, 3))
+        self.assertEqual(self.sheet("hp"), -2)
+        self.assertTrue(self.ends("hold-on", dice=(3, 4, 4))["success"])
+        self.live.reload()
+        self.live.engine.roller = FakeRoller([])
+        self.live.end_turn()
+        self.assertFalse(self.ends("skill", "Stealth", "As usual", "No", dice=(3, 3, 4))["success"])
+        self.assertIsNone(self.live.engine.campaign.procedure_state["ended"])
+
+    def test_who_cannot_hold_on_is_out(self):
+        self.sit()
+        self.live.engine.campaign.entities["ada"].data["hp"] = -11
+        self.assertFalse(self.ends("hold-on", dice=(4, 4, 4))["success"])
+        self.assertEqual(self.live.engine.campaign.procedure_state["ended"], "lost")
+        with self.refused(self.live):
+            self.live.play("ada", "skill")
+
+
+class Gumshoe(Desk):
+    """Clues without a roll, points spent on one die, and two tracks that run below nought."""
+
+    def sit(self, **more):
+        general = {"Scuffling": 6, "First Aid": 3, "Filch": 4, "Health": 7, "Stability": 5}
+        clues = {"Law": 2, "Flattery": 1}
+        self.seat("gumshoe", hp=7, max_hp=7, stability=5, general=general, general_pool=dict(general),
+                  investigative=clues, clue_pool=dict(clues), damage="1d6", **more)
+
+    def test_a_clue_needs_no_dice_and_points_buy_more(self):
+        self.sit()
+        self.assertEqual(self.ends("clue", "Law", "No, just what it shows"), {"success": True, "extra": False})
+        self.assertEqual(self.ends("clue", "Law", "Spend 2"), {"success": True, "extra": True})
+        self.assertEqual(self.sheet("clue_pool")["Law"], 0)
+        self.live.play("ada", "clue", "Law")
+        self.assertNotIn("Spend 1", [row["label"] for row in self.live.panel("ada")["actions"]])
+
+    def test_every_roll_ends_as_it_did_before(self):
+        old = engines.gumshoe
+        hard = {"Trivial (2)": 2, "Usual (4)": 4, "Nearly impossible (8)": 8}
+        for (words, target), paid, face in product(hard.items(), (0, 2), (1, 2, 4, 6)):
+            with self.subTest(words, paid=paid, face=face):
+                if not (paid or face - 1):
+                    self.sit()
+                if self.sheet("general_pool")["Filch"] < paid:
+                    self.ends("fresh-start")
+                before = old.test(face, paid, target)
+                outputs = self.ends("test", "Filch", words, str(paid or "None"), dice=[face])
+                self.assertEqual((outputs["success"], outputs["margin"]), (before.success, before.margin))
+
+    def test_a_contest_goes_on_until_somebody_fails(self):
+        old = engines.gumshoe
+        self.sit()
+        for mine, theirs in (([(3, 0)], []), ([(4, 0)], [(2, 1)]), ([(2, 2), (3, 0)], [(3, 1)]), ([(5, 0), (4, 0)], [(6, 1), (1, 1)])):
+            with self.subTest(mine=mine, theirs=theirs):
+                before = old.contest(mine, theirs)
+                dice = [die for pair in zip(mine, [*theirs, (None, 0)]) for die, _ in pair if die]
+                answers = [str(paid or "None") for _, paid in mine]
+                outputs = self.ends("contest", "Filch", "They spend 1 each time", answers[0], *answers[1:], dice=dice)
+                self.assertEqual(outputs["success"], before.level == "a")
+
+    def test_a_shaken_mind_and_a_wounded_body_go_by_their_ladders(self):
+        old = engines.gumshoe
+        self.sit(enemies=[_enemy(hp=9, numbers={"threshold": 4, "fighting": 2}, damage="1d6")])
+        told = lambda: {row["id"] for row in self.live.engine.campaign.procedure_state["conditions"]}
+        for now, mind in ((-1, "shaken"), (-7, "blasted")):
+            self.ends("steady", "The unnatural, seen plainly (6)", "None", dice=[1])
+            self.assertEqual(self.sheet("stability"), now)
+            self.assertEqual(old.stability_ladder(now).level, mind)
+            self.assertIn(mind, told())
+        self.ends("foe-turn", dice=[2, 6])
+        self.live.end_turn()
+        self.ends("foe-turn", dice=[4, 6])
+        self.live.end_turn()
+        self.assertEqual((self.sheet("hp"), old.health_ladder(-5).level), (-5, "hurt"))
+        self.ends("attack-strike", "Scuffling", "Heavy gun (+1)", "None", dice=[4], target="thing")
+        self.assertEqual(self.foe(), 9, "one harder while hurt")
+        self.ends("foe-turn", dice=[5, 6])
+        self.assertEqual((self.sheet("hp"), old.health_ladder(-11).level), (-11, "seriously_wounded"))
+        with self.refused(self.live):
+            self.live.play("ada", "test")
+
+    def test_a_blow_adds_what_the_weapon_does(self):
+        old = engines.gumshoe
+        self.sit(enemies=[_enemy(hp=9, numbers={"threshold": 4, "fighting": 0}, damage="1d6")])
+        left = 9
+        for weapon, more, face in (("Heavy gun (+1)", 1, 6), ("Fist or foot (−2)", -2, 6), ("Knife or club (−1)", -1, 5)):
+            self.ends("attack-strike", "Scuffling", weapon, "1", dice=[3, face], target="thing")
+            left -= old.damage(face, more).total
+            self.assertEqual(self.foe(), left if left > -6 else None)
+            if left > -6:
+                self.live.engine.roller.queue = [1]
+                self.live.play("ada", "foe-turn")
+                self.live.end_turn()
+
+
 class ScenarioEnemies(Rebuilt):
     """Any book can let one foe entry stand for the enemies a scenario brings."""
 

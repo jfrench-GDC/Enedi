@@ -265,6 +265,9 @@ fn harm_steps(harm: &Harm, to: &str, names: &mut Names) -> Vec<Value> {
         land["sharper"] = json!(harm.sharper);
         land["highest"] = json!(harm.dice.as_ref().map_or(0, |dice| dice.count * dice.sides));
     }
+    if !harm.less.is_empty() {
+        land["less"] = json!(harm.less);
+    }
     if harm.own {
         let name = names.next();
         let by = if to == "target" { "self" } else { "foe" };

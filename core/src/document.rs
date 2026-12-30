@@ -138,6 +138,7 @@ fn upsert_balance(
         other_write: None,
         aside: None,
         each: None,
+        out_at: None,
         per_character: None,
         sheet: None,
         visibility: None,
@@ -1895,6 +1896,9 @@ fn copy_balance_policy(row: &mut Value, balance: &Balance) {
     }
     if let Some(each) = balance.each {
         row["each"] = json!(each);
+    }
+    if let Some(out_at) = balance.out_at {
+        row["out_at"] = json!(out_at);
     }
 }
 

@@ -392,7 +392,7 @@ def diagnose(document: dict) -> list:
             continue
         _unknown(row, path, {
             "id", "label", "min", "max", "initial", "owner", "sheet", "other_write",
-            "type", "visibility", "missing", "read", "aside", "each",
+            "type", "visibility", "missing", "read", "aside", "each", "out_at",
         }, diags)
         rid = _id(row.get("id"), path + ".id", diags)
         if rid in resources:

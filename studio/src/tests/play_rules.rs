@@ -625,6 +625,49 @@ fn an_enemy_holds_a_number_the_book_made_and_a_defence_strikes_back() {
     let _ = std::fs::remove_dir_all(&folder);
 }
 
+/// Health may run below zero, the book says where somebody falls, and the armour
+/// of whoever is struck comes off the blow.
+#[test]
+fn a_book_says_where_somebody_falls_and_what_softens_a_blow() {
+    let mut a = Author::blank("Breakwater", &["Ada", "Bo"]);
+    a.tab("tracks");
+    let hide = a.value("resource", "Hide", 9, 2, false);
+    let grit = a.value("resource", "Grit", 10, 6, false);
+    let book = a.0.state.book.clone().unwrap();
+    let at = format!("definition-{book}-resources-{grit}");
+    let held = |a: &Author| {
+        let rows = a.doc()["resources"].clone();
+        let row = rows
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == grit);
+        row.expect("the grit").clone()
+    };
+    a.number(&format!("{at}-min"), -10);
+    a.number(&format!("{at}-out-at"), -5);
+    a.shot(1440, 1100, "/tmp/out-at.png");
+    assert_eq!(held(&a)["min"], -10);
+    assert_eq!(held(&a)["out_at"], -5);
+    // An empty field goes back to the minimum.
+    a.words(&format!("{at}-out-at"), "");
+    press(&mut a.0, rune::Key::Enter);
+    assert!(held(&a).get("out_at").is_none(), "{}", held(&a));
+    a.number(&format!("{at}-out-at"), 0);
+    assert_eq!(held(&a)["out_at"], 0);
+
+    a.tab("play");
+    a.topic("fight");
+    a.name("play-journeys-fight-attacks", "Gaff");
+    let gaff = "play-journeys-fight-attacks-0";
+    a.click(&format!("{gaff}-harm-resource-{grit}"));
+    a.number(&format!("{gaff}-harm-amount"), 3);
+    a.click(&format!("{gaff}-harm-less-{hide}"));
+    a.shot(1440, 1100, "/tmp/less.png");
+    let harm = a.doc()["journeys"]["fight"]["attacks"][0]["harm"].clone();
+    assert_eq!(harm["less"], *hide, "{harm}");
+}
+
 const MOOR: &str = r#"id: moor
 title: The Moor
 ruleset: BOOK

@@ -479,6 +479,15 @@
             "null"
           ],
           "x-enedi-role": "executable"
+        },
+        "out_at": {
+          "description": "Counts as run out here. Absent means at its minimum.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64",
+          "x-enedi-role": "executable"
         }
       },
       "additionalProperties": false,

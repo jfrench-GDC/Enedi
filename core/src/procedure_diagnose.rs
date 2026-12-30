@@ -265,6 +265,7 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
                 "read",
                 "aside",
                 "each",
+                "out_at",
             ],
             &mut diags,
         );
@@ -288,6 +289,18 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
         }
         if row.get("each").is_some_and(|value| !value.is_boolean()) {
             diags.push(diag(&format!("{path}.each"), "expected true or false"));
+        }
+        if let Some(out_at) = row.get("out_at") {
+            let (low, high) = (
+                row["min"].as_i64().unwrap_or(0),
+                row["max"].as_i64().unwrap_or(0),
+            );
+            if !out_at.as_i64().is_some_and(|at| low <= at && at <= high) {
+                diags.push(diag(
+                    &format!("{path}.out_at"),
+                    "choose a number between the minimum and the maximum",
+                ));
+            }
         }
         // Without a part of the sheet, play alone fills these in.
         if row["each"] == true && !row["sheet"].is_null() && !row["sheet"]["entry"].is_string() {

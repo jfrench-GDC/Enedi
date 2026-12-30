@@ -1205,6 +1205,50 @@ fn a_defence_can_strike_back_with_a_roll_that_reads_the_foe() {
         .contains("result that doubles this"));
 }
 
+/// A book may let a number run lower than where it counts as run out, and
+/// armour takes its part off each blow.
+#[test]
+fn a_foe_falls_where_the_book_says_and_armour_softens_the_blow() {
+    let mut doc = answering("never");
+    doc["resources"].as_array_mut().unwrap().push(
+        json!({"id": "hide", "label": "Hide", "min": 0, "max": 9, "initial": 0, "owner": "personal"}),
+    );
+    let grit = doc["resources"].as_array().unwrap().iter();
+    let grit = grit.clone().position(|row| row["id"] == "grit").unwrap();
+    doc["resources"][grit]["min"] = json!(-9);
+    doc["resources"][grit]["out_at"] = json!(1);
+    doc["journeys"]["fight"]["foes"][0]["starts"]["hide"] = json!(1);
+    let attack = &mut doc["journeys"]["fight"]["attacks"][0];
+    attack["harm"] = json!({"resource": "grit", "amount": 3, "less": "hide"});
+    attack.as_object_mut().unwrap().remove("answered");
+    assert_eq!(diagnose(&doc), []);
+    let mut desk = Desk::new(doc.clone()).with("beast", eel());
+    let foe = |desk: &Desk| {
+        let foe = desk.panel("ada")["journey"]["foes"][0].clone();
+        (foe["health"]["current"].clone(), foe["down"] == true)
+    };
+    for (left, down) in [(4, false), (2, false), (0, true)] {
+        desk.rolls = vec![6];
+        desk.play("ada", "attack-gaff", Some("beast"), &[]).unwrap();
+        assert_eq!(foe(&desk), (json!(left), down));
+    }
+    // A number spent any other way brings a foe down too.
+    let slip =
+        json!({"op": "adjust", "resource": "grit", "target": "other", "amount": {"lit": -5}});
+    let slip = json!({"id": "slip", "label": "Slip", "target": "other_actor", "player_action": true, "steps": [slip]});
+    let mut other = doc.clone();
+    other["resources"][grit]["other_write"] = json!(true);
+    other["procedures"].as_array_mut().unwrap().push(slip);
+    let mut desk = Desk::new(other).with("beast", eel());
+    desk.play("ada", "slip", Some("beast"), &[]).unwrap();
+    assert_eq!(foe(&desk), (json!(1), true));
+    doc["resources"][grit]["out_at"] = json!(99);
+    let faults = enedi_core::procedure_diagnose::diagnose(&doc);
+    assert!(format!("{faults:?}").contains("between the minimum"));
+    doc["journeys"]["fight"]["attacks"][0]["harm"]["less"] = json!("fur");
+    assert_ne!(diagnose(&doc), []);
+}
+
 #[test]
 fn a_foes_turn_can_roll_a_check_that_reads_whoever_it_strikes() {
     let mut doc = fighting();

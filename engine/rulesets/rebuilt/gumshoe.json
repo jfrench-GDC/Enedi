@@ -1,0 +1,3619 @@
+{
+  "creation": {
+    "version": 1,
+    "title": "Investigator (GUMSHOE)",
+    "summary": "20 investigative and 60 general build points; Health and Stability start at 1.",
+    "sections": [
+      {
+        "id": "identity",
+        "title": "Investigator",
+        "kind": "fields",
+        "fields": [
+          {
+            "key": "name",
+            "label": "Name",
+            "type": "text",
+            "required": true,
+            "says": "Name your investigator.",
+            "placeholder": "Your investigator's name"
+          },
+          {
+            "key": "concept",
+            "label": "Concept",
+            "type": "text",
+            "placeholder": "Who they are in a line"
+          },
+          {
+            "key": "occupation",
+            "label": "Occupation",
+            "type": "text"
+          },
+          {
+            "key": "drives",
+            "label": "Drive",
+            "type": "text"
+          },
+          {
+            "key": "background",
+            "label": "Background",
+            "type": "longtext",
+            "placeholder": "Where they come from and why they are here"
+          },
+          {
+            "key": "look",
+            "label": "Look",
+            "type": "longtext",
+            "placeholder": "What people notice first"
+          }
+        ]
+      },
+      {
+        "id": "investigative",
+        "title": "Investigative abilities",
+        "kind": "ratings",
+        "key": "investigative",
+        "start": {
+          "lit": 0
+        },
+        "min": {
+          "ref": "each.start"
+        },
+        "max": {
+          "lit": 20
+        },
+        "items": [
+          {
+            "name": "Anthropology",
+            "step": 1,
+            "group": "Academic"
+          },
+          {
+            "name": "Archaeology",
+            "step": 1,
+            "group": "Academic"
+          },
+          {
+            "name": "Architecture",
+            "step": 1,
+            "group": "Academic"
+          },
+          {
+            "name": "Art History",
+            "step": 1,
+            "group": "Academic"
+          },
+          {
+            "name": "History",
+            "step": 1,
+            "group": "Academic"
+          },
+          {
+            "name": "Languages",
+            "step": 1,
+            "group": "Academic"
+          },
+          {
+            "name": "Law",
+            "step": 1,
+            "group": "Academic"
+          },
+          {
+            "name": "Occult Studies",
+            "step": 1,
+            "group": "Academic"
+          },
+          {
+            "name": "Research",
+            "step": 1,
+            "group": "Academic"
+          },
+          {
+            "name": "Trivia",
+            "step": 1,
+            "group": "Academic"
+          },
+          {
+            "name": "Bullshit Detector",
+            "step": 1,
+            "group": "Interpersonal"
+          },
+          {
+            "name": "Bureaucracy",
+            "step": 1,
+            "group": "Interpersonal"
+          },
+          {
+            "name": "Cop Talk",
+            "step": 1,
+            "group": "Interpersonal"
+          },
+          {
+            "name": "Flattery",
+            "step": 1,
+            "group": "Interpersonal"
+          },
+          {
+            "name": "Interrogation",
+            "step": 1,
+            "group": "Interpersonal"
+          },
+          {
+            "name": "Intimidation",
+            "step": 1,
+            "group": "Interpersonal"
+          },
+          {
+            "name": "Reassurance",
+            "step": 1,
+            "group": "Interpersonal"
+          },
+          {
+            "name": "Streetwise",
+            "step": 1,
+            "group": "Interpersonal"
+          },
+          {
+            "name": "Chemistry",
+            "step": 1,
+            "group": "Technical"
+          },
+          {
+            "name": "Cryptography",
+            "step": 1,
+            "group": "Technical"
+          },
+          {
+            "name": "Data Recovery",
+            "step": 1,
+            "group": "Technical"
+          },
+          {
+            "name": "Evidence Collection",
+            "step": 1,
+            "group": "Technical"
+          },
+          {
+            "name": "Forensic Accounting",
+            "step": 1,
+            "group": "Technical"
+          },
+          {
+            "name": "Forensic Pathology",
+            "step": 1,
+            "group": "Technical"
+          },
+          {
+            "name": "Photography",
+            "step": 1,
+            "group": "Technical"
+          }
+        ],
+        "tallies": [
+          {
+            "key": "work.investigative",
+            "add": {
+              "calc": "sub",
+              "of": [
+                {
+                  "ref": "each.value"
+                },
+                {
+                  "ref": "each.start"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "kind": "points",
+        "id": "investigative_points",
+        "label": "Investigative points",
+        "beside": "investigative",
+        "total": 20,
+        "used": {
+          "ref": "work.investigative"
+        }
+      },
+      {
+        "id": "general",
+        "title": "General abilities",
+        "kind": "ratings",
+        "key": "general",
+        "start": {
+          "lit": 0
+        },
+        "min": {
+          "ref": "each.start"
+        },
+        "max": {
+          "lit": 61
+        },
+        "items": [
+          {
+            "name": "Athletics",
+            "step": 1
+          },
+          {
+            "name": "Disguise",
+            "step": 1
+          },
+          {
+            "name": "Driving",
+            "step": 1
+          },
+          {
+            "name": "Explosive Devices",
+            "step": 1
+          },
+          {
+            "name": "Filch",
+            "step": 1
+          },
+          {
+            "name": "First Aid",
+            "step": 1
+          },
+          {
+            "name": "Health",
+            "step": 1,
+            "start": 1
+          },
+          {
+            "name": "Infiltration",
+            "step": 1
+          },
+          {
+            "name": "Mechanics",
+            "step": 1
+          },
+          {
+            "name": "Preparedness",
+            "step": 1
+          },
+          {
+            "name": "Scuffling",
+            "step": 1
+          },
+          {
+            "name": "Sense Trouble",
+            "step": 1
+          },
+          {
+            "name": "Shadowing",
+            "step": 1
+          },
+          {
+            "name": "Shooting",
+            "step": 1
+          },
+          {
+            "name": "Stability",
+            "step": 1,
+            "start": 1
+          },
+          {
+            "name": "Surveillance",
+            "step": 1
+          }
+        ],
+        "tallies": [
+          {
+            "key": "work.general",
+            "add": {
+              "calc": "sub",
+              "of": [
+                {
+                  "ref": "each.value"
+                },
+                {
+                  "ref": "each.start"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "kind": "points",
+        "id": "general_points",
+        "label": "General points",
+        "beside": "general",
+        "total": 60,
+        "used": {
+          "ref": "work.general"
+        }
+      },
+      {
+        "id": "derived",
+        "title": "Pools",
+        "kind": "derived",
+        "items": [
+          {
+            "key": "max_hp",
+            "label": "Health",
+            "value": {
+              "ref": "general.Health"
+            }
+          },
+          {
+            "key": "hp",
+            "label": "Health now",
+            "value": {
+              "ref": "max_hp"
+            },
+            "hidden": true
+          },
+          {
+            "key": "stability",
+            "label": "Stability",
+            "value": {
+              "ref": "general.Stability"
+            }
+          },
+          {
+            "key": "general_pool",
+            "label": "General points left",
+            "value": {
+              "ref": "general",
+              "by": {
+                "ref": "each.name"
+              }
+            },
+            "hidden": true,
+            "each": [
+              {
+                "name": "Athletics"
+              },
+              {
+                "name": "Disguise"
+              },
+              {
+                "name": "Driving"
+              },
+              {
+                "name": "Explosive Devices"
+              },
+              {
+                "name": "Filch"
+              },
+              {
+                "name": "First Aid"
+              },
+              {
+                "name": "Health"
+              },
+              {
+                "name": "Infiltration"
+              },
+              {
+                "name": "Mechanics"
+              },
+              {
+                "name": "Preparedness"
+              },
+              {
+                "name": "Scuffling"
+              },
+              {
+                "name": "Sense Trouble"
+              },
+              {
+                "name": "Shadowing"
+              },
+              {
+                "name": "Shooting"
+              },
+              {
+                "name": "Stability"
+              },
+              {
+                "name": "Surveillance"
+              }
+            ]
+          },
+          {
+            "key": "clue_pool",
+            "label": "Investigative points left",
+            "value": {
+              "ref": "investigative",
+              "by": {
+                "ref": "each.name"
+              }
+            },
+            "hidden": true,
+            "each": [
+              {
+                "name": "Anthropology"
+              },
+              {
+                "name": "Archaeology"
+              },
+              {
+                "name": "Architecture"
+              },
+              {
+                "name": "Art History"
+              },
+              {
+                "name": "History"
+              },
+              {
+                "name": "Languages"
+              },
+              {
+                "name": "Law"
+              },
+              {
+                "name": "Occult Studies"
+              },
+              {
+                "name": "Research"
+              },
+              {
+                "name": "Trivia"
+              },
+              {
+                "name": "Bullshit Detector"
+              },
+              {
+                "name": "Bureaucracy"
+              },
+              {
+                "name": "Cop Talk"
+              },
+              {
+                "name": "Flattery"
+              },
+              {
+                "name": "Interrogation"
+              },
+              {
+                "name": "Intimidation"
+              },
+              {
+                "name": "Reassurance"
+              },
+              {
+                "name": "Streetwise"
+              },
+              {
+                "name": "Chemistry"
+              },
+              {
+                "name": "Cryptography"
+              },
+              {
+                "name": "Data Recovery"
+              },
+              {
+                "name": "Evidence Collection"
+              },
+              {
+                "name": "Forensic Accounting"
+              },
+              {
+                "name": "Forensic Pathology"
+              },
+              {
+                "name": "Photography"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "gear",
+        "title": "Kit",
+        "kind": "list",
+        "key": "gear",
+        "min": 0,
+        "max": 12
+      },
+      {
+        "id": "rules",
+        "kind": "rules",
+        "title": "",
+        "rules": [
+          {
+            "must": {
+              "calc": "lte",
+              "of": [
+                {
+                  "rank": {
+                    "lit": 1
+                  },
+                  "among": "general"
+                },
+                {
+                  "calc": "mul",
+                  "of": [
+                    {
+                      "lit": 2
+                    },
+                    {
+                      "rank": {
+                        "lit": 2
+                      },
+                      "among": "general"
+                    }
+                  ]
+                }
+              ]
+            },
+            "says": "Your highest general ability is more than double the next."
+          }
+        ]
+      }
+    ],
+    "starts": {
+      "general_pool": {},
+      "clue_pool": {}
+    }
+  },
+  "procedures": {
+    "version": 1,
+    "binding_version": 2,
+    "revision": "gumshoe-1",
+    "resources": [
+      {
+        "id": "hp",
+        "label": "Health",
+        "min": -12,
+        "max": 99,
+        "initial": 6,
+        "owner": "personal",
+        "read": "linked",
+        "other_write": true,
+        "out_at": -6,
+        "sheet": {
+          "entry": "hp"
+        }
+      },
+      {
+        "id": "stability",
+        "label": "Stability",
+        "min": -12,
+        "max": 99,
+        "initial": 6,
+        "owner": "personal",
+        "read": "linked",
+        "sheet": {
+          "entry": "stability"
+        }
+      },
+      {
+        "id": "max-hp",
+        "label": "Most Health",
+        "min": 0,
+        "max": 99,
+        "initial": 6,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "max_hp"
+        }
+      },
+      {
+        "id": "ability",
+        "label": "General abilities",
+        "min": 0,
+        "max": 99,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "each": true,
+        "sheet": {
+          "entry": "general"
+        }
+      },
+      {
+        "id": "clue-ability",
+        "label": "Investigative abilities",
+        "min": 0,
+        "max": 99,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "each": true,
+        "sheet": {
+          "entry": "investigative"
+        }
+      },
+      {
+        "id": "points",
+        "label": "General points",
+        "min": 0,
+        "max": 99,
+        "initial": 0,
+        "owner": "personal",
+        "read": "linked",
+        "each": true,
+        "sheet": {
+          "entry": "general_pool"
+        }
+      },
+      {
+        "id": "clue-points",
+        "label": "Investigative points",
+        "min": 0,
+        "max": 99,
+        "initial": 0,
+        "owner": "personal",
+        "read": "linked",
+        "each": true,
+        "sheet": {
+          "entry": "clue_pool"
+        }
+      },
+      {
+        "id": "actions",
+        "label": "Attacks left this turn",
+        "min": 0,
+        "max": 1,
+        "initial": 1,
+        "owner": "personal"
+      },
+      {
+        "id": "threshold",
+        "label": "Hit threshold",
+        "min": 2,
+        "max": 8,
+        "initial": 3,
+        "owner": "personal",
+        "aside": true
+      },
+      {
+        "id": "fighting",
+        "label": "Points an enemy has to fight with",
+        "min": 0,
+        "max": 99,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true
+      }
+    ],
+    "procedures": [
+      {
+        "id": "clue",
+        "label": "Find a clue",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "extra",
+            "type": "boolean"
+          }
+        ],
+        "player_action": true,
+        "available": {
+          "all": [
+            {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "resource.hp"
+                },
+                {
+                  "lit": -5
+                }
+              ]
+            },
+            {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "resource.stability"
+                },
+                {
+                  "lit": -11
+                }
+              ]
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "choice",
+            "as": "rating",
+            "type": "number",
+            "prompt": "Which ability do you use?",
+            "name_as": "which",
+            "options": [
+              {
+                "id": "any-clue-ability",
+                "each": "clue-ability"
+              }
+            ]
+          },
+          {
+            "op": "choice",
+            "as": "paid",
+            "type": "number",
+            "prompt": "Spend points to learn more?",
+            "options": [
+              {
+                "id": "core",
+                "label": "No, just what it shows",
+                "value": 0
+              },
+              {
+                "id": "p1",
+                "label": "Spend 1",
+                "value": 1,
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.clue-points",
+                      "by": {
+                        "ref": "which"
+                      }
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "p2",
+                "label": "Spend 2",
+                "value": 2,
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.clue-points",
+                      "by": {
+                        "ref": "which"
+                      }
+                    },
+                    {
+                      "lit": 2
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gt",
+              "of": [
+                {
+                  "ref": "paid"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "clue-points",
+                "by": {
+                  "ref": "which"
+                },
+                "amount": {
+                  "calc": "sub",
+                  "of": [
+                    {
+                      "lit": 0
+                    },
+                    {
+                      "ref": "paid"
+                    }
+                  ]
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "extra",
+            "type": "boolean",
+            "value": {
+              "calc": "gt",
+              "of": [
+                {
+                  "ref": "paid"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "lit": true
+            }
+          }
+        ]
+      },
+      {
+        "id": "test",
+        "label": "Test a general ability",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "margin",
+            "type": "number"
+          }
+        ],
+        "player_action": true,
+        "available": {
+          "all": [
+            {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "resource.hp"
+                },
+                {
+                  "lit": -5
+                }
+              ]
+            },
+            {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "resource.stability"
+                },
+                {
+                  "lit": -11
+                }
+              ]
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "choice",
+            "as": "rating",
+            "type": "number",
+            "prompt": "Which ability?",
+            "name_as": "which",
+            "options": [
+              {
+                "id": "any-ability",
+                "each": "ability"
+              }
+            ]
+          },
+          {
+            "op": "choice",
+            "as": "hard",
+            "type": "number",
+            "prompt": "How hard is it?",
+            "options": [
+              {
+                "id": "usual-4",
+                "label": "Usual (4)",
+                "value": 4
+              },
+              {
+                "id": "trivial-2",
+                "label": "Trivial (2)",
+                "value": 2
+              },
+              {
+                "id": "easy-3",
+                "label": "Easy (3)",
+                "value": 3
+              },
+              {
+                "id": "tricky-5",
+                "label": "Tricky (5)",
+                "value": 5
+              },
+              {
+                "id": "hard-6",
+                "label": "Hard (6)",
+                "value": 6
+              },
+              {
+                "id": "very-hard-7",
+                "label": "Very hard (7)",
+                "value": 7
+              },
+              {
+                "id": "nearly-impossible-8",
+                "label": "Nearly impossible (8)",
+                "value": 8
+              }
+            ]
+          },
+          {
+            "op": "set",
+            "name": "left",
+            "type": "number",
+            "value": {
+              "ref": "resource.points",
+              "by": {
+                "ref": "which"
+              }
+            }
+          },
+          {
+            "op": "choice",
+            "as": "paid",
+            "type": "number",
+            "prompt": "How many points do you spend?",
+            "options": [
+              {
+                "id": "p0",
+                "label": "None",
+                "value": 0
+              },
+              {
+                "id": "p1",
+                "label": "1",
+                "value": 1,
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "left"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "p2",
+                "label": "2",
+                "value": 2,
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "left"
+                    },
+                    {
+                      "lit": 2
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "p3",
+                "label": "3",
+                "value": 3,
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "left"
+                    },
+                    {
+                      "lit": 3
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "p4",
+                "label": "4",
+                "value": 4,
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "left"
+                    },
+                    {
+                      "lit": 4
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "p5",
+                "label": "5",
+                "value": 5,
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "left"
+                    },
+                    {
+                      "lit": 5
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "p6",
+                "label": "6",
+                "value": 6,
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "left"
+                    },
+                    {
+                      "lit": 6
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gt",
+              "of": [
+                {
+                  "ref": "paid"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "points",
+                "by": {
+                  "ref": "which"
+                },
+                "amount": {
+                  "calc": "sub",
+                  "of": [
+                    {
+                      "lit": 0
+                    },
+                    {
+                      "ref": "paid"
+                    }
+                  ]
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "target",
+            "type": "number",
+            "value": {
+              "calc": "min",
+              "of": [
+                {
+                  "lit": 8
+                },
+                {
+                  "ref": "hard"
+                }
+              ]
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "lte",
+              "of": [
+                {
+                  "ref": "resource.hp"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "target",
+                "type": "number",
+                "value": {
+                  "calc": "add",
+                  "of": [
+                    {
+                      "ref": "target"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "roll",
+            "as": "die",
+            "count": {
+              "lit": 1
+            },
+            "sides": 6,
+            "mode": "sum",
+            "modifiers": []
+          },
+          {
+            "op": "set",
+            "name": "margin",
+            "type": "number",
+            "value": {
+              "calc": "sub",
+              "of": [
+                {
+                  "calc": "add",
+                  "of": [
+                    {
+                      "read": "die",
+                      "reading": "sum"
+                    },
+                    {
+                      "ref": "paid"
+                    }
+                  ]
+                },
+                {
+                  "ref": "target"
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "margin"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "contest",
+        "label": "Contest against someone else",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          }
+        ],
+        "player_action": true,
+        "available": {
+          "all": [
+            {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "resource.hp"
+                },
+                {
+                  "lit": -5
+                }
+              ]
+            },
+            {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "resource.stability"
+                },
+                {
+                  "lit": -11
+                }
+              ]
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "choice",
+            "as": "rating",
+            "type": "number",
+            "prompt": "Which ability?",
+            "name_as": "which",
+            "options": [
+              {
+                "id": "any-ability",
+                "each": "ability"
+              }
+            ]
+          },
+          {
+            "op": "choice",
+            "as": "other",
+            "type": "number",
+            "prompt": "How good are they?",
+            "options": [
+              {
+                "id": "they-spend-nothing",
+                "label": "They spend nothing",
+                "value": 0
+              },
+              {
+                "id": "they-spend-1-each-time",
+                "label": "They spend 1 each time",
+                "value": 1
+              },
+              {
+                "id": "they-spend-2-each-time",
+                "label": "They spend 2 each time",
+                "value": 2
+              },
+              {
+                "id": "they-spend-3-each-time",
+                "label": "They spend 3 each time",
+                "value": 3
+              }
+            ]
+          },
+          {
+            "op": "set",
+            "name": "hard",
+            "type": "number",
+            "value": {
+              "lit": 4
+            }
+          },
+          {
+            "op": "set",
+            "name": "target",
+            "type": "number",
+            "value": {
+              "calc": "min",
+              "of": [
+                {
+                  "lit": 8
+                },
+                {
+                  "ref": "hard"
+                }
+              ]
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "lte",
+              "of": [
+                {
+                  "ref": "resource.hp"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "target",
+                "type": "number",
+                "value": {
+                  "calc": "add",
+                  "of": [
+                    {
+                      "ref": "target"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "going",
+            "type": "boolean",
+            "value": {
+              "lit": true
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "lit": false
+            }
+          },
+          {
+            "op": "repeat",
+            "max": 10,
+            "stop_when": {
+              "not": {
+                "ref": "going"
+              }
+            },
+            "steps": [
+              {
+                "op": "set",
+                "name": "left",
+                "type": "number",
+                "value": {
+                  "ref": "resource.points",
+                  "by": {
+                    "ref": "which"
+                  }
+                }
+              },
+              {
+                "op": "choice",
+                "as": "paid",
+                "type": "number",
+                "prompt": "How many points do you spend?",
+                "options": [
+                  {
+                    "id": "p0",
+                    "label": "None",
+                    "value": 0
+                  },
+                  {
+                    "id": "p1",
+                    "label": "1",
+                    "value": 1,
+                    "when": {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "ref": "left"
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "p2",
+                    "label": "2",
+                    "value": 2,
+                    "when": {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "ref": "left"
+                        },
+                        {
+                          "lit": 2
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "p3",
+                    "label": "3",
+                    "value": 3,
+                    "when": {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "ref": "left"
+                        },
+                        {
+                          "lit": 3
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "p4",
+                    "label": "4",
+                    "value": 4,
+                    "when": {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "ref": "left"
+                        },
+                        {
+                          "lit": 4
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "p5",
+                    "label": "5",
+                    "value": 5,
+                    "when": {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "ref": "left"
+                        },
+                        {
+                          "lit": 5
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "p6",
+                    "label": "6",
+                    "value": 6,
+                    "when": {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "ref": "left"
+                        },
+                        {
+                          "lit": 6
+                        }
+                      ]
+                    }
+                  }
+                ]
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "gt",
+                  "of": [
+                    {
+                      "ref": "paid"
+                    },
+                    {
+                      "lit": 0
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "adjust",
+                    "resource": "points",
+                    "by": {
+                      "ref": "which"
+                    },
+                    "amount": {
+                      "calc": "sub",
+                      "of": [
+                        {
+                          "lit": 0
+                        },
+                        {
+                          "ref": "paid"
+                        }
+                      ]
+                    }
+                  }
+                ],
+                "else": []
+              },
+              {
+                "op": "roll",
+                "as": "mine",
+                "count": {
+                  "lit": 1
+                },
+                "sides": 6,
+                "mode": "sum",
+                "modifiers": []
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "lt",
+                  "of": [
+                    {
+                      "calc": "add",
+                      "of": [
+                        {
+                          "read": "mine",
+                          "reading": "sum"
+                        },
+                        {
+                          "ref": "paid"
+                        }
+                      ]
+                    },
+                    {
+                      "ref": "target"
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "set",
+                    "name": "going",
+                    "type": "boolean",
+                    "value": {
+                      "lit": false
+                    }
+                  }
+                ],
+                "else": [
+                  {
+                    "op": "roll",
+                    "as": "theirs",
+                    "count": {
+                      "lit": 1
+                    },
+                    "sides": 6,
+                    "mode": "sum",
+                    "modifiers": []
+                  },
+                  {
+                    "op": "branch",
+                    "when": {
+                      "calc": "lt",
+                      "of": [
+                        {
+                          "calc": "add",
+                          "of": [
+                            {
+                              "read": "theirs",
+                              "reading": "sum"
+                            },
+                            {
+                              "ref": "other"
+                            }
+                          ]
+                        },
+                        {
+                          "lit": 4
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "set",
+                        "name": "going",
+                        "type": "boolean",
+                        "value": {
+                          "lit": false
+                        }
+                      },
+                      {
+                        "op": "set",
+                        "name": "success",
+                        "type": "boolean",
+                        "value": {
+                          "lit": true
+                        }
+                      }
+                    ],
+                    "else": []
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "steady",
+        "label": "Keep your nerve",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "margin",
+            "type": "number"
+          }
+        ],
+        "player_action": true,
+        "available": {
+          "all": [
+            {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "resource.hp"
+                },
+                {
+                  "lit": -5
+                }
+              ]
+            },
+            {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "resource.stability"
+                },
+                {
+                  "lit": -11
+                }
+              ]
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "choice",
+            "as": "loss",
+            "type": "number",
+            "prompt": "What do you face?",
+            "options": [
+              {
+                "id": "something-unsettling-3",
+                "label": "Something unsettling (3)",
+                "value": 3
+              },
+              {
+                "id": "someone-you-know-in-danger-4",
+                "label": "Someone you know in danger (4)",
+                "value": 4
+              },
+              {
+                "id": "a-dreadful-sight-5",
+                "label": "A dreadful sight (5)",
+                "value": 5
+              },
+              {
+                "id": "the-unnatural,-seen-plainly-6",
+                "label": "The unnatural, seen plainly (6)",
+                "value": 6
+              },
+              {
+                "id": "the-unnatural,-trying-to-kill-you-7",
+                "label": "The unnatural, trying to kill you (7)",
+                "value": 7
+              }
+            ]
+          },
+          {
+            "op": "choice",
+            "as": "paid",
+            "type": "number",
+            "prompt": "How many Stability points do you spend to steady yourself?",
+            "options": [
+              {
+                "id": "p0",
+                "label": "None",
+                "value": 0
+              },
+              {
+                "id": "p1",
+                "label": "1",
+                "value": 1,
+                "when": {
+                  "calc": "gt",
+                  "of": [
+                    {
+                      "ref": "resource.stability"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "p2",
+                "label": "2",
+                "value": 2,
+                "when": {
+                  "calc": "gt",
+                  "of": [
+                    {
+                      "ref": "resource.stability"
+                    },
+                    {
+                      "lit": 2
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "p3",
+                "label": "3",
+                "value": 3,
+                "when": {
+                  "calc": "gt",
+                  "of": [
+                    {
+                      "ref": "resource.stability"
+                    },
+                    {
+                      "lit": 3
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "p4",
+                "label": "4",
+                "value": 4,
+                "when": {
+                  "calc": "gt",
+                  "of": [
+                    {
+                      "ref": "resource.stability"
+                    },
+                    {
+                      "lit": 4
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gt",
+              "of": [
+                {
+                  "ref": "paid"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "stability",
+                "amount": {
+                  "calc": "sub",
+                  "of": [
+                    {
+                      "lit": 0
+                    },
+                    {
+                      "ref": "paid"
+                    }
+                  ]
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "target",
+            "type": "number",
+            "value": {
+              "lit": 4
+            }
+          },
+          {
+            "op": "roll",
+            "as": "die",
+            "count": {
+              "lit": 1
+            },
+            "sides": 6,
+            "mode": "sum",
+            "modifiers": []
+          },
+          {
+            "op": "set",
+            "name": "margin",
+            "type": "number",
+            "value": {
+              "calc": "sub",
+              "of": [
+                {
+                  "calc": "add",
+                  "of": [
+                    {
+                      "read": "die",
+                      "reading": "sum"
+                    },
+                    {
+                      "ref": "paid"
+                    }
+                  ]
+                },
+                {
+                  "ref": "target"
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "margin"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "ref": "success"
+            },
+            "then": [],
+            "else": [
+              {
+                "op": "adjust",
+                "resource": "stability",
+                "amount": {
+                  "calc": "sub",
+                  "of": [
+                    {
+                      "lit": 0
+                    },
+                    {
+                      "ref": "loss"
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "lte",
+              "of": [
+                {
+                  "ref": "resource.stability"
+                },
+                {
+                  "lit": -6
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "condition",
+                "id": "blasted",
+                "target": "self"
+              }
+            ],
+            "else": [
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "lte",
+                  "of": [
+                    {
+                      "ref": "resource.stability"
+                    },
+                    {
+                      "lit": 0
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "condition",
+                    "id": "shaken",
+                    "target": "self"
+                  }
+                ],
+                "else": []
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "first-aid",
+        "label": "Patch someone up",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [],
+        "player_action": true,
+        "available": {
+          "all": [
+            {
+              "all": [
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.hp"
+                    },
+                    {
+                      "lit": -5
+                    }
+                  ]
+                },
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.stability"
+                    },
+                    {
+                      "lit": -11
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "resource.points",
+                  "by": {
+                    "lit": "First Aid"
+                  }
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "set",
+            "name": "left",
+            "type": "number",
+            "value": {
+              "ref": "resource.points",
+              "by": {
+                "lit": "First Aid"
+              }
+            }
+          },
+          {
+            "op": "choice",
+            "as": "paid",
+            "type": "number",
+            "prompt": "How many First Aid points do you spend? Each gives back 2 Health.",
+            "options": [
+              {
+                "id": "p1",
+                "label": "1",
+                "value": 1,
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "left"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "p2",
+                "label": "2",
+                "value": 2,
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "left"
+                    },
+                    {
+                      "lit": 2
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "p3",
+                "label": "3",
+                "value": 3,
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "left"
+                    },
+                    {
+                      "lit": 3
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "p4",
+                "label": "4",
+                "value": 4,
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "left"
+                    },
+                    {
+                      "lit": 4
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "p5",
+                "label": "5",
+                "value": 5,
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "left"
+                    },
+                    {
+                      "lit": 5
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "p6",
+                "label": "6",
+                "value": 6,
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "left"
+                    },
+                    {
+                      "lit": 6
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "op": "adjust",
+            "resource": "points",
+            "by": {
+              "lit": "First Aid"
+            },
+            "amount": {
+              "calc": "sub",
+              "of": [
+                {
+                  "lit": 0
+                },
+                {
+                  "ref": "paid"
+                }
+              ]
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "hp",
+            "amount": {
+              "calc": "mul",
+              "of": [
+                {
+                  "lit": 2
+                },
+                {
+                  "ref": "paid"
+                }
+              ]
+            },
+            "target": "other"
+          }
+        ]
+      },
+      {
+        "id": "patch-self",
+        "label": "Patch yourself up",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [],
+        "player_action": true,
+        "available": {
+          "all": [
+            {
+              "all": [
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.hp"
+                    },
+                    {
+                      "lit": -5
+                    }
+                  ]
+                },
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.stability"
+                    },
+                    {
+                      "lit": -11
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "resource.points",
+                  "by": {
+                    "lit": "First Aid"
+                  }
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            {
+              "calc": "lt",
+              "of": [
+                {
+                  "ref": "resource.hp"
+                },
+                {
+                  "ref": "resource.max-hp"
+                }
+              ]
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "set",
+            "name": "left",
+            "type": "number",
+            "value": {
+              "ref": "resource.points",
+              "by": {
+                "lit": "First Aid"
+              }
+            }
+          },
+          {
+            "op": "choice",
+            "as": "paid",
+            "type": "number",
+            "prompt": "How many First Aid points do you spend? Each gives back 1 Health.",
+            "options": [
+              {
+                "id": "p1",
+                "label": "1",
+                "value": 1,
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "left"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "p2",
+                "label": "2",
+                "value": 2,
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "left"
+                    },
+                    {
+                      "lit": 2
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "p3",
+                "label": "3",
+                "value": 3,
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "left"
+                    },
+                    {
+                      "lit": 3
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "p4",
+                "label": "4",
+                "value": 4,
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "left"
+                    },
+                    {
+                      "lit": 4
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "p5",
+                "label": "5",
+                "value": 5,
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "left"
+                    },
+                    {
+                      "lit": 5
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "p6",
+                "label": "6",
+                "value": 6,
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "left"
+                    },
+                    {
+                      "lit": 6
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "op": "adjust",
+            "resource": "points",
+            "by": {
+              "lit": "First Aid"
+            },
+            "amount": {
+              "calc": "sub",
+              "of": [
+                {
+                  "lit": 0
+                },
+                {
+                  "ref": "paid"
+                }
+              ]
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gt",
+              "of": [
+                {
+                  "calc": "add",
+                  "of": [
+                    {
+                      "ref": "resource.hp"
+                    },
+                    {
+                      "ref": "paid"
+                    }
+                  ]
+                },
+                {
+                  "ref": "resource.max-hp"
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "hp",
+                "set": {
+                  "ref": "resource.max-hp"
+                }
+              }
+            ],
+            "else": [
+              {
+                "op": "adjust",
+                "resource": "hp",
+                "amount": {
+                  "ref": "paid"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "come-round",
+        "label": "Come round once the danger has passed",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [],
+        "player_action": true,
+        "available": {
+          "all": [
+            {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "fight.foes"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            },
+            {
+              "calc": "lte",
+              "of": [
+                {
+                  "ref": "resource.hp"
+                },
+                {
+                  "lit": -6
+                }
+              ]
+            },
+            {
+              "calc": "gt",
+              "of": [
+                {
+                  "ref": "resource.hp"
+                },
+                {
+                  "lit": -12
+                }
+              ]
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "adjust",
+            "resource": "hp",
+            "set": {
+              "lit": 1
+            }
+          }
+        ]
+      },
+      {
+        "id": "fresh-start",
+        "label": "Start a new case, with every pool full",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [],
+        "player_action": true,
+        "available": {
+          "all": [
+            {
+              "all": [
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.hp"
+                    },
+                    {
+                      "lit": -5
+                    }
+                  ]
+                },
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.stability"
+                    },
+                    {
+                      "lit": -11
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "fight.foes"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "adjust",
+            "resource": "points",
+            "by": {
+              "lit": "Athletics"
+            },
+            "set": {
+              "ref": "resource.ability",
+              "by": {
+                "lit": "Athletics"
+              }
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "points",
+            "by": {
+              "lit": "Disguise"
+            },
+            "set": {
+              "ref": "resource.ability",
+              "by": {
+                "lit": "Disguise"
+              }
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "points",
+            "by": {
+              "lit": "Driving"
+            },
+            "set": {
+              "ref": "resource.ability",
+              "by": {
+                "lit": "Driving"
+              }
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "points",
+            "by": {
+              "lit": "Explosive Devices"
+            },
+            "set": {
+              "ref": "resource.ability",
+              "by": {
+                "lit": "Explosive Devices"
+              }
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "points",
+            "by": {
+              "lit": "Filch"
+            },
+            "set": {
+              "ref": "resource.ability",
+              "by": {
+                "lit": "Filch"
+              }
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "points",
+            "by": {
+              "lit": "First Aid"
+            },
+            "set": {
+              "ref": "resource.ability",
+              "by": {
+                "lit": "First Aid"
+              }
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "points",
+            "by": {
+              "lit": "Health"
+            },
+            "set": {
+              "ref": "resource.ability",
+              "by": {
+                "lit": "Health"
+              }
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "points",
+            "by": {
+              "lit": "Infiltration"
+            },
+            "set": {
+              "ref": "resource.ability",
+              "by": {
+                "lit": "Infiltration"
+              }
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "points",
+            "by": {
+              "lit": "Mechanics"
+            },
+            "set": {
+              "ref": "resource.ability",
+              "by": {
+                "lit": "Mechanics"
+              }
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "points",
+            "by": {
+              "lit": "Preparedness"
+            },
+            "set": {
+              "ref": "resource.ability",
+              "by": {
+                "lit": "Preparedness"
+              }
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "points",
+            "by": {
+              "lit": "Scuffling"
+            },
+            "set": {
+              "ref": "resource.ability",
+              "by": {
+                "lit": "Scuffling"
+              }
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "points",
+            "by": {
+              "lit": "Sense Trouble"
+            },
+            "set": {
+              "ref": "resource.ability",
+              "by": {
+                "lit": "Sense Trouble"
+              }
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "points",
+            "by": {
+              "lit": "Shadowing"
+            },
+            "set": {
+              "ref": "resource.ability",
+              "by": {
+                "lit": "Shadowing"
+              }
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "points",
+            "by": {
+              "lit": "Shooting"
+            },
+            "set": {
+              "ref": "resource.ability",
+              "by": {
+                "lit": "Shooting"
+              }
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "points",
+            "by": {
+              "lit": "Stability"
+            },
+            "set": {
+              "ref": "resource.ability",
+              "by": {
+                "lit": "Stability"
+              }
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "points",
+            "by": {
+              "lit": "Surveillance"
+            },
+            "set": {
+              "ref": "resource.ability",
+              "by": {
+                "lit": "Surveillance"
+              }
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "clue-points",
+            "by": {
+              "lit": "Anthropology"
+            },
+            "set": {
+              "ref": "resource.clue-ability",
+              "by": {
+                "lit": "Anthropology"
+              }
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "clue-points",
+            "by": {
+              "lit": "Archaeology"
+            },
+            "set": {
+              "ref": "resource.clue-ability",
+              "by": {
+                "lit": "Archaeology"
+              }
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "clue-points",
+            "by": {
+              "lit": "Architecture"
+            },
+            "set": {
+              "ref": "resource.clue-ability",
+              "by": {
+                "lit": "Architecture"
+              }
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "clue-points",
+            "by": {
+              "lit": "Art History"
+            },
+            "set": {
+              "ref": "resource.clue-ability",
+              "by": {
+                "lit": "Art History"
+              }
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "clue-points",
+            "by": {
+              "lit": "History"
+            },
+            "set": {
+              "ref": "resource.clue-ability",
+              "by": {
+                "lit": "History"
+              }
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "clue-points",
+            "by": {
+              "lit": "Languages"
+            },
+            "set": {
+              "ref": "resource.clue-ability",
+              "by": {
+                "lit": "Languages"
+              }
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "clue-points",
+            "by": {
+              "lit": "Law"
+            },
+            "set": {
+              "ref": "resource.clue-ability",
+              "by": {
+                "lit": "Law"
+              }
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "clue-points",
+            "by": {
+              "lit": "Occult Studies"
+            },
+            "set": {
+              "ref": "resource.clue-ability",
+              "by": {
+                "lit": "Occult Studies"
+              }
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "clue-points",
+            "by": {
+              "lit": "Research"
+            },
+            "set": {
+              "ref": "resource.clue-ability",
+              "by": {
+                "lit": "Research"
+              }
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "clue-points",
+            "by": {
+              "lit": "Trivia"
+            },
+            "set": {
+              "ref": "resource.clue-ability",
+              "by": {
+                "lit": "Trivia"
+              }
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "clue-points",
+            "by": {
+              "lit": "Bullshit Detector"
+            },
+            "set": {
+              "ref": "resource.clue-ability",
+              "by": {
+                "lit": "Bullshit Detector"
+              }
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "clue-points",
+            "by": {
+              "lit": "Bureaucracy"
+            },
+            "set": {
+              "ref": "resource.clue-ability",
+              "by": {
+                "lit": "Bureaucracy"
+              }
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "clue-points",
+            "by": {
+              "lit": "Cop Talk"
+            },
+            "set": {
+              "ref": "resource.clue-ability",
+              "by": {
+                "lit": "Cop Talk"
+              }
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "clue-points",
+            "by": {
+              "lit": "Flattery"
+            },
+            "set": {
+              "ref": "resource.clue-ability",
+              "by": {
+                "lit": "Flattery"
+              }
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "clue-points",
+            "by": {
+              "lit": "Interrogation"
+            },
+            "set": {
+              "ref": "resource.clue-ability",
+              "by": {
+                "lit": "Interrogation"
+              }
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "clue-points",
+            "by": {
+              "lit": "Intimidation"
+            },
+            "set": {
+              "ref": "resource.clue-ability",
+              "by": {
+                "lit": "Intimidation"
+              }
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "clue-points",
+            "by": {
+              "lit": "Reassurance"
+            },
+            "set": {
+              "ref": "resource.clue-ability",
+              "by": {
+                "lit": "Reassurance"
+              }
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "clue-points",
+            "by": {
+              "lit": "Streetwise"
+            },
+            "set": {
+              "ref": "resource.clue-ability",
+              "by": {
+                "lit": "Streetwise"
+              }
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "clue-points",
+            "by": {
+              "lit": "Chemistry"
+            },
+            "set": {
+              "ref": "resource.clue-ability",
+              "by": {
+                "lit": "Chemistry"
+              }
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "clue-points",
+            "by": {
+              "lit": "Cryptography"
+            },
+            "set": {
+              "ref": "resource.clue-ability",
+              "by": {
+                "lit": "Cryptography"
+              }
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "clue-points",
+            "by": {
+              "lit": "Data Recovery"
+            },
+            "set": {
+              "ref": "resource.clue-ability",
+              "by": {
+                "lit": "Data Recovery"
+              }
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "clue-points",
+            "by": {
+              "lit": "Evidence Collection"
+            },
+            "set": {
+              "ref": "resource.clue-ability",
+              "by": {
+                "lit": "Evidence Collection"
+              }
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "clue-points",
+            "by": {
+              "lit": "Forensic Accounting"
+            },
+            "set": {
+              "ref": "resource.clue-ability",
+              "by": {
+                "lit": "Forensic Accounting"
+              }
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "clue-points",
+            "by": {
+              "lit": "Forensic Pathology"
+            },
+            "set": {
+              "ref": "resource.clue-ability",
+              "by": {
+                "lit": "Forensic Pathology"
+              }
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "clue-points",
+            "by": {
+              "lit": "Photography"
+            },
+            "set": {
+              "ref": "resource.clue-ability",
+              "by": {
+                "lit": "Photography"
+              }
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "hp",
+            "set": {
+              "ref": "resource.max-hp"
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "stability",
+            "set": {
+              "ref": "resource.ability",
+              "by": {
+                "lit": "Stability"
+              }
+            }
+          },
+          {
+            "op": "condition",
+            "id": "shaken",
+            "target": "self",
+            "remove": true
+          },
+          {
+            "op": "condition",
+            "id": "blasted",
+            "target": "self",
+            "remove": true
+          }
+        ]
+      },
+      {
+        "id": "blow",
+        "label": "Attack roll",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "harm",
+            "type": "number"
+          }
+        ],
+        "player_action": false,
+        "steps": [
+          {
+            "op": "choice",
+            "as": "rating",
+            "type": "number",
+            "prompt": "How do you fight?",
+            "name_as": "which",
+            "options": [
+              {
+                "id": "any-ability",
+                "each": "ability",
+                "only": "Scuffling or Shooting"
+              },
+              {
+                "id": "untrained",
+                "label": "Untrained",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "op": "choice",
+            "as": "weapon",
+            "type": "number",
+            "prompt": "What are you using?",
+            "options": [
+              {
+                "id": "fist-or-foot-−2",
+                "label": "Fist or foot (−2)",
+                "value": -2
+              },
+              {
+                "id": "knife-or-club-−1",
+                "label": "Knife or club (−1)",
+                "value": -1
+              },
+              {
+                "id": "machete,-sword-or-light-gun-0",
+                "label": "Machete, sword or light gun (0)",
+                "value": 0
+              },
+              {
+                "id": "heavy-gun-+1",
+                "label": "Heavy gun (+1)",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "op": "set",
+            "name": "hard",
+            "type": "number",
+            "value": {
+              "ref": "aim.resource.threshold"
+            }
+          },
+          {
+            "op": "set",
+            "name": "left",
+            "type": "number",
+            "value": {
+              "ref": "resource.points",
+              "by": {
+                "ref": "which"
+              }
+            }
+          },
+          {
+            "op": "choice",
+            "as": "paid",
+            "type": "number",
+            "prompt": "How many points do you spend?",
+            "options": [
+              {
+                "id": "p0",
+                "label": "None",
+                "value": 0
+              },
+              {
+                "id": "p1",
+                "label": "1",
+                "value": 1,
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "left"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "p2",
+                "label": "2",
+                "value": 2,
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "left"
+                    },
+                    {
+                      "lit": 2
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "p3",
+                "label": "3",
+                "value": 3,
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "left"
+                    },
+                    {
+                      "lit": 3
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "p4",
+                "label": "4",
+                "value": 4,
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "left"
+                    },
+                    {
+                      "lit": 4
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "p5",
+                "label": "5",
+                "value": 5,
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "left"
+                    },
+                    {
+                      "lit": 5
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "p6",
+                "label": "6",
+                "value": 6,
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "left"
+                    },
+                    {
+                      "lit": 6
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gt",
+              "of": [
+                {
+                  "ref": "paid"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "points",
+                "by": {
+                  "ref": "which"
+                },
+                "amount": {
+                  "calc": "sub",
+                  "of": [
+                    {
+                      "lit": 0
+                    },
+                    {
+                      "ref": "paid"
+                    }
+                  ]
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "target",
+            "type": "number",
+            "value": {
+              "calc": "min",
+              "of": [
+                {
+                  "lit": 8
+                },
+                {
+                  "ref": "hard"
+                }
+              ]
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "lte",
+              "of": [
+                {
+                  "ref": "resource.hp"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "target",
+                "type": "number",
+                "value": {
+                  "calc": "add",
+                  "of": [
+                    {
+                      "ref": "target"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "roll",
+            "as": "die",
+            "count": {
+              "lit": 1
+            },
+            "sides": 6,
+            "mode": "sum",
+            "modifiers": []
+          },
+          {
+            "op": "set",
+            "name": "margin",
+            "type": "number",
+            "value": {
+              "calc": "sub",
+              "of": [
+                {
+                  "calc": "add",
+                  "of": [
+                    {
+                      "read": "die",
+                      "reading": "sum"
+                    },
+                    {
+                      "ref": "paid"
+                    }
+                  ]
+                },
+                {
+                  "ref": "target"
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "margin"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "harm",
+            "type": "number",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "ref": "success"
+            },
+            "then": [
+              {
+                "op": "roll",
+                "as": "damage",
+                "count": {
+                  "lit": 1
+                },
+                "sides": 6,
+                "mode": "sum",
+                "modifiers": []
+              },
+              {
+                "op": "set",
+                "name": "harm",
+                "type": "number",
+                "value": {
+                  "calc": "max",
+                  "of": [
+                    {
+                      "lit": 0
+                    },
+                    {
+                      "calc": "add",
+                      "of": [
+                        {
+                          "read": "damage",
+                          "reading": "sum"
+                        },
+                        {
+                          "ref": "weapon"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            ],
+            "else": []
+          }
+        ]
+      },
+      {
+        "id": "foe-blow",
+        "label": "An enemy's attack roll",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          }
+        ],
+        "player_action": false,
+        "steps": [
+          {
+            "op": "roll",
+            "as": "die",
+            "count": {
+              "lit": 1
+            },
+            "sides": 6,
+            "mode": "sum",
+            "modifiers": []
+          },
+          {
+            "op": "set",
+            "name": "paid",
+            "type": "number",
+            "value": {
+              "calc": "min",
+              "of": [
+                {
+                  "lit": 2
+                },
+                {
+                  "ref": "resource.fighting"
+                }
+              ]
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gt",
+              "of": [
+                {
+                  "ref": "paid"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "fighting",
+                "amount": {
+                  "calc": "sub",
+                  "of": [
+                    {
+                      "lit": 0
+                    },
+                    {
+                      "ref": "paid"
+                    }
+                  ]
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "calc": "add",
+                  "of": [
+                    {
+                      "read": "die",
+                      "reading": "sum"
+                    },
+                    {
+                      "ref": "paid"
+                    }
+                  ]
+                },
+                {
+                  "ref": "aim.resource.threshold"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "journeys": {
+      "version": 1,
+      "beats": [
+        {
+          "id": "new-turn",
+          "label": "A new turn",
+          "turns": 1,
+          "gives": [
+            {
+              "do": "change",
+              "resource": "actions",
+              "by": 1
+            }
+          ]
+        }
+      ],
+      "fight": {
+        "attacks": [
+          {
+            "id": "strike",
+            "label": "Attack",
+            "needs": [
+              {
+                "is": "resource",
+                "resource": "hp",
+                "at_least": -5
+              }
+            ],
+            "cost": [
+              {
+                "resource": "actions",
+                "amount": 1
+              }
+            ],
+            "check": {
+              "uses": "blow"
+            },
+            "harm": {
+              "resource": "hp",
+              "amount": 0,
+              "from": "harm"
+            }
+          }
+        ],
+        "foes": [
+          {
+            "id": "enemy",
+            "label": "Any enemy",
+            "others": true,
+            "health": "hp",
+            "starts": {
+              "hp": 4,
+              "threshold": 3,
+              "fighting": 6
+            },
+            "reads": {
+              "hp": "hp",
+              "threshold": "threshold",
+              "fighting": "fighting"
+            },
+            "moves": [
+              {
+                "id": "strike",
+                "label": "Strikes",
+                "check": {
+                  "uses": "foe-blow"
+                },
+                "harm": {
+                  "resource": "hp",
+                  "amount": 0,
+                  "own": true
+                }
+              }
+            ]
+          }
+        ],
+        "turn_label": "Let the enemy act",
+        "defeat": {
+          "resource": "hp",
+          "says": "Nobody is left standing."
+        }
+      }
+    },
+    "conditions": [
+      {
+        "id": "shaken",
+        "label": "Shaken"
+      },
+      {
+        "id": "blasted",
+        "label": "Blasted"
+      }
+    ]
+  }
+}

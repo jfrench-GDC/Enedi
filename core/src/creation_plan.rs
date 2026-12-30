@@ -388,7 +388,8 @@ fn unfilled<'a>(slots: &'a [String], names: &[String]) -> Vec<&'a String> {
 
 /// A line without what it says in brackets.
 fn general(line: &str) -> &str {
-    line.split_once(" (").map_or(line, |(name, _)| name)
+    let at = [" (", " ["].iter().filter_map(|open| line.find(open)).min();
+    at.map_or(line, |at| &line[..at])
 }
 
 fn plain(value: &Value) -> String {

@@ -484,6 +484,12 @@ const HARM: &[Field] = &[
     Outcome("twice", "Doubled when the check gives", "boolean"),
     Outcome("times", "Multiplied by a number the check gives", "number"),
     Choice("sharper", "A harder blow makes more of", SHARPER),
+    One(
+        "less",
+        "Less this number of whoever is struck, such as armour",
+        From::Resources,
+        true,
+    ),
 ];
 fn blank_harm() -> Value {
     json!({"resource": "", "amount": 1})

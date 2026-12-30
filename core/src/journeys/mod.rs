@@ -510,6 +510,9 @@ pub struct Harm {
     /// What a harder blow makes more of.
     #[serde(skip_serializing_if = "Sharper::is_all")]
     pub sharper: Sharper,
+    /// A balance of whoever is struck that is taken off, such as armour.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub less: String,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

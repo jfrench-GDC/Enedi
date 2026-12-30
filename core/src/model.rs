@@ -154,6 +154,9 @@ pub struct Balance {
     /// One number for every name in a table on the sheet, such as each skill.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub each: Option<bool>,
+    /// Counts as run out here. Absent means at its minimum.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub out_at: Option<i64>,
 }
 record!(Die {id:String,owner:String,faces:Vec<Face>});
 record!(Face {

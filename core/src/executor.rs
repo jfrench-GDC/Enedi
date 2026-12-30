@@ -2702,6 +2702,11 @@ impl Runner {
             let value = int_or_zero(&self.eval(step.get("amount").unwrap_or(&Value::Null))?);
             self.adjust_top(resource, &actor, value, "staged", false, None)?;
         }
+        // Whoever this leaves with nothing falls, as they do from a blow.
+        if let Some(book) = self.book.clone() {
+            let by = self.acting();
+            self.fall(&book, &actor, resource, &by)?;
+        }
         Ok("next")
     }
 

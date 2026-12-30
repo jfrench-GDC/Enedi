@@ -840,7 +840,10 @@ fn patch_value(s: &mut Studio, kind: &str, id: &str, field: &str, value: Value) 
         .and_then(Value::as_array_mut)
         .and_then(|a| a.iter_mut().find(|v| pid(v) == id))
     {
-        item[field] = value;
+        match item.as_object_mut() {
+            Some(held) if value.is_null() => _ = held.remove(field),
+            _ => item[field] = value,
+        }
         save_document(s, doc);
     }
 }
@@ -1417,8 +1420,21 @@ fn definition_form(s: &Studio, k: &Kit, kind: &str, id: &str) -> El {
                 &format!("{prefix}-{key}"),
                 title,
                 v[key].as_i64().unwrap_or(0),
-                0..=9999,
+                if kind == "resources" { -9999 } else { 0 }..=9999,
                 move |studio, next| patch_value(studio, &value_kind, &value_id, key, json!(next)),
+            ));
+        }
+        if kind == "resources" {
+            let own = id.to_string();
+            form = form.child(pickers::number_opt(
+                k,
+                s,
+                &format!("{prefix}-out-at"),
+                "Counts as run out at (empty is the minimum)",
+                v["out_at"].as_i64(),
+                -9999..=9999,
+                true,
+                move |studio, next| patch_value(studio, "resources", &own, "out_at", json!(next)),
             ));
         }
         if kind == "tracks" {

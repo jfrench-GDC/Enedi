@@ -209,6 +209,7 @@ fn balance(
             "read",
             "aside",
             "each",
+            "out_at",
         ]
     } else {
         &[
@@ -331,6 +332,9 @@ fn balance(
             "{path}/sheet: choose the part of the sheet that holds these numbers"
         ));
     }
+    let out_at = (row.get("out_at"))
+        .map(|at| whole(at, &format!("{path}/out_at")))
+        .transpose()?;
     let owner = if shared { "table" } else { "actor" };
     let key = format!("{owner}.{kind}.{id}");
     if bag.insert(key.clone(), other_write == Some(true)).is_some() {
@@ -345,6 +349,7 @@ fn balance(
         read,
         aside,
         each,
+        out_at,
         owner: owner.into(),
         id: id.into(),
         min,

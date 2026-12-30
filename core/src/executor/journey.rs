@@ -159,7 +159,7 @@ impl Runner {
         Value::Object(out)
     }
 
-    fn acting(&self) -> String {
+    pub(super) fn acting(&self) -> String {
         self.stack
             .last()
             .and_then(|frame| frame.map.get("actor"))
@@ -446,8 +446,11 @@ impl Runner {
                 } else {
                     amount = amount.saturating_sub(int_or_zero(&self.local("lessens")));
                 }
-                let amount = amount.max(0);
                 self.ensure_actor(&who);
+                if let Some(less) = step["less"].as_str() {
+                    amount = amount.saturating_sub(Table::amount(self, less, &who).max(0));
+                }
+                let amount = amount.max(0);
                 self.adjust_top(&resource, &who, -amount, "staged", false, None)?;
                 self.keep("harm", json!(amount), "number");
                 self.apply_effects(&book, &follows, &actor, None, 0)?;
@@ -754,17 +757,16 @@ impl Runner {
     }
 
     /// A foe whose health has run out stays down and is no longer a target.
-    fn fall(
+    pub(super) fn fall(
         &mut self,
         book: &Rc<Journeys>,
         who: &str,
         resource: &str,
         actor: &str,
     ) -> Result<(), String> {
-        let floor = self
-            .resources
-            .get(resource)
-            .and_then(|row| row.get("min"))
+        let held = self.resources.get(resource);
+        let floor = held
+            .and_then(|row| row.get("out_at").or_else(|| row.get("min")))
             .and_then(i64_of)
             .unwrap_or(0);
         let Some(foe) = state::foe_of(book, &self.journey, who).cloned() else {

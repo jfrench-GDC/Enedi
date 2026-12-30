@@ -24,9 +24,11 @@ def _held(new, old):
     """What the new sheet has under the old one's names. A rating nobody raised
     is written as nought, where the old sheet could leave it out."""
     def trim(value, before):
+        if isinstance(before, float) and isinstance(value, str):
+            return float(value)  # quarters are written out, such as 5.25
         if not isinstance(value, dict) or not isinstance(before, dict):
             return value
-        return {name: held for name, held in value.items() if name in before or held}
+        return {name: trim(held, before.get(name)) for name, held in value.items() if name in before or held}
 
     return {key: trim(new.get(key), before) for key, before in old.items()}
 

@@ -423,6 +423,10 @@ impl Report<'_> {
         }
         self.known(path, "resources", &harm.resource);
         self.personal(path, &harm.resource);
+        if !harm.less.is_empty() {
+            self.known(path, "resources", &harm.less);
+            self.personal(path, &harm.less);
+        }
         if let Some(dice) = &harm.dice {
             self.dice(path, dice);
         } else if harm.amount < 1 && !harm.own && harm.from.is_empty() {

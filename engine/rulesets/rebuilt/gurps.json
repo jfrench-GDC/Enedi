@@ -1,0 +1,5790 @@
+{
+  "creation": {
+    "version": 1,
+    "title": "Character (GURPS)",
+    "summary": "150 character points: attributes, secondary characteristics, advantages, disadvantages (to −50), quirks and skills.",
+    "starts": {
+      "skills": {},
+      "stats": {}
+    },
+    "sections": [
+      {
+        "id": "identity",
+        "title": "Character",
+        "kind": "fields",
+        "fields": [
+          {
+            "key": "name",
+            "label": "Name",
+            "type": "text",
+            "required": true,
+            "says": "Name your character.",
+            "placeholder": "Your character's name"
+          },
+          {
+            "key": "concept",
+            "label": "Concept",
+            "type": "text",
+            "placeholder": "Who they are in a line"
+          },
+          {
+            "key": "background",
+            "label": "Background",
+            "type": "longtext",
+            "placeholder": "Where they come from and why they are here"
+          },
+          {
+            "key": "look",
+            "label": "Look",
+            "type": "longtext",
+            "placeholder": "What people notice first"
+          }
+        ]
+      },
+      {
+        "id": "attributes",
+        "title": "Attributes",
+        "kind": "ratings",
+        "key": "attributes",
+        "start": {
+          "lit": 10
+        },
+        "min": {
+          "lit": 7
+        },
+        "max": {
+          "lit": 20
+        },
+        "tallies": [
+          {
+            "key": "work.attributes",
+            "add": {
+              "calc": "mul",
+              "of": [
+                {
+                  "ref": "each.cost"
+                },
+                {
+                  "calc": "sub",
+                  "of": [
+                    {
+                      "ref": "each.value"
+                    },
+                    {
+                      "lit": 10
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ],
+        "items": [
+          {
+            "name": "ST",
+            "step": 1,
+            "cost": 10,
+            "help": "10 points a level"
+          },
+          {
+            "name": "DX",
+            "step": 1,
+            "cost": 20,
+            "help": "20 points a level"
+          },
+          {
+            "name": "IQ",
+            "step": 1,
+            "cost": 20,
+            "help": "20 points a level"
+          },
+          {
+            "name": "HT",
+            "step": 1,
+            "cost": 10,
+            "help": "10 points a level"
+          }
+        ]
+      },
+      {
+        "id": "secondary",
+        "title": "Secondary adjustments",
+        "kind": "ratings",
+        "key": "secondary",
+        "signed": true,
+        "start": {
+          "lit": 0
+        },
+        "tallies": [
+          {
+            "key": "work.secondary",
+            "add": {
+              "calc": "mul",
+              "of": [
+                {
+                  "ref": "each.cost"
+                },
+                {
+                  "ref": "each.value"
+                }
+              ]
+            }
+          }
+        ],
+        "items": [
+          {
+            "name": "HP",
+            "min": -6,
+            "max": 6,
+            "step": 1,
+            "cost": 2,
+            "help": "2 points a level"
+          },
+          {
+            "name": "Will",
+            "min": -5,
+            "max": 6,
+            "step": 1,
+            "cost": 5,
+            "help": "5 points a level"
+          },
+          {
+            "name": "Per",
+            "min": -5,
+            "max": 6,
+            "step": 1,
+            "cost": 5,
+            "help": "5 points a level"
+          },
+          {
+            "name": "FP",
+            "min": -5,
+            "max": 6,
+            "step": 1,
+            "cost": 3,
+            "help": "3 points a level"
+          },
+          {
+            "name": "Basic Speed",
+            "min": -4,
+            "max": 4,
+            "step": 1,
+            "cost": 5,
+            "help": "5 points per 0.25"
+          },
+          {
+            "name": "Basic Move",
+            "min": -3,
+            "max": 3,
+            "step": 1,
+            "cost": 5,
+            "help": "5 points a level"
+          }
+        ]
+      },
+      {
+        "id": "advantages",
+        "title": "Advantages",
+        "kind": "list",
+        "key": "advantages",
+        "min": 0,
+        "max": 40,
+        "help": "Name [cost], e.g. Combat Reflexes [15]",
+        "must": {
+          "calc": "gt",
+          "of": [
+            {
+              "ref": "each.cost"
+            },
+            {
+              "lit": 0
+            }
+          ]
+        },
+        "says": "give its point cost, e.g. Luck [15]."
+      },
+      {
+        "id": "disadvantages",
+        "title": "Disadvantages",
+        "kind": "list",
+        "key": "disadvantages",
+        "min": 0,
+        "max": 40,
+        "help": "Name [cost], e.g. Code of Honour (Gentleman's) [-10]",
+        "must": {
+          "calc": "lt",
+          "of": [
+            {
+              "ref": "each.cost"
+            },
+            {
+              "lit": 0
+            }
+          ]
+        },
+        "says": "give its negative cost, e.g. Greed [-15]."
+      },
+      {
+        "id": "quirks",
+        "title": "Quirks",
+        "kind": "list",
+        "key": "quirks",
+        "min": 0,
+        "max": 5,
+        "help": "Each is [-1]"
+      },
+      {
+        "id": "skill_points",
+        "title": "Skills (points)",
+        "kind": "ratings",
+        "key": "skill_points",
+        "start": {
+          "lit": 0
+        },
+        "min": {
+          "lit": 0
+        },
+        "max": {
+          "lit": 40
+        },
+        "must": {
+          "any": [
+            {
+              "calc": "in",
+              "of": [
+                {
+                  "ref": "each.value"
+                },
+                {
+                  "lit": 0
+                },
+                {
+                  "lit": 1
+                },
+                {
+                  "lit": 2
+                }
+              ]
+            },
+            {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "each.value"
+                },
+                {
+                  "calc": "mul",
+                  "of": [
+                    {
+                      "lit": 4
+                    },
+                    {
+                      "calc": "div",
+                      "of": [
+                        {
+                          "ref": "each.value"
+                        },
+                        {
+                          "lit": 4
+                        }
+                      ],
+                      "round": "floor"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "says": "skills cost 1, 2, 4, 8, 12 … points.",
+        "tallies": [
+          {
+            "key": "work.skills",
+            "add": {
+              "ref": "each.value"
+            }
+          }
+        ],
+        "items": [
+          {
+            "name": "Acrobatics",
+            "step": 1,
+            "group": "DX",
+            "help": "DX, hard"
+          },
+          {
+            "name": "Axe/Mace",
+            "step": 1,
+            "group": "DX",
+            "help": "DX, average"
+          },
+          {
+            "name": "Bow",
+            "step": 1,
+            "group": "DX",
+            "help": "DX, average"
+          },
+          {
+            "name": "Brawling",
+            "step": 1,
+            "group": "DX",
+            "help": "DX, easy"
+          },
+          {
+            "name": "Broadsword",
+            "step": 1,
+            "group": "DX",
+            "help": "DX, average"
+          },
+          {
+            "name": "Climbing",
+            "step": 1,
+            "group": "DX",
+            "help": "DX, average"
+          },
+          {
+            "name": "Driving",
+            "step": 1,
+            "group": "DX",
+            "help": "DX, average"
+          },
+          {
+            "name": "Guns (Pistol)",
+            "step": 1,
+            "group": "DX",
+            "help": "DX, easy"
+          },
+          {
+            "name": "Guns (Rifle)",
+            "step": 1,
+            "group": "DX",
+            "help": "DX, easy"
+          },
+          {
+            "name": "Judo",
+            "step": 1,
+            "group": "DX",
+            "help": "DX, hard"
+          },
+          {
+            "name": "Karate",
+            "step": 1,
+            "group": "DX",
+            "help": "DX, hard"
+          },
+          {
+            "name": "Knife",
+            "step": 1,
+            "group": "DX",
+            "help": "DX, easy"
+          },
+          {
+            "name": "Pickpocket",
+            "step": 1,
+            "group": "DX",
+            "help": "DX, hard"
+          },
+          {
+            "name": "Rapier",
+            "step": 1,
+            "group": "DX",
+            "help": "DX, average"
+          },
+          {
+            "name": "Riding",
+            "step": 1,
+            "group": "DX",
+            "help": "DX, average"
+          },
+          {
+            "name": "Shield",
+            "step": 1,
+            "group": "DX",
+            "help": "DX, easy"
+          },
+          {
+            "name": "Shortsword",
+            "step": 1,
+            "group": "DX",
+            "help": "DX, average"
+          },
+          {
+            "name": "Smallsword",
+            "step": 1,
+            "group": "DX",
+            "help": "DX, average"
+          },
+          {
+            "name": "Spear",
+            "step": 1,
+            "group": "DX",
+            "help": "DX, average"
+          },
+          {
+            "name": "Stealth",
+            "step": 1,
+            "group": "DX",
+            "help": "DX, average"
+          },
+          {
+            "name": "Thrown Weapon (Knife)",
+            "step": 1,
+            "group": "DX",
+            "help": "DX, easy"
+          },
+          {
+            "name": "Two-Handed Sword",
+            "step": 1,
+            "group": "DX",
+            "help": "DX, average"
+          },
+          {
+            "name": "Wrestling",
+            "step": 1,
+            "group": "DX",
+            "help": "DX, average"
+          },
+          {
+            "name": "Acting",
+            "step": 1,
+            "group": "IQ",
+            "help": "IQ, average"
+          },
+          {
+            "name": "Area Knowledge",
+            "step": 1,
+            "group": "IQ",
+            "help": "IQ, easy"
+          },
+          {
+            "name": "Camouflage",
+            "step": 1,
+            "group": "IQ",
+            "help": "IQ, easy"
+          },
+          {
+            "name": "Computer Operation",
+            "step": 1,
+            "group": "IQ",
+            "help": "IQ, easy"
+          },
+          {
+            "name": "Criminology",
+            "step": 1,
+            "group": "IQ",
+            "help": "IQ, average"
+          },
+          {
+            "name": "Diagnosis",
+            "step": 1,
+            "group": "IQ",
+            "help": "IQ, hard"
+          },
+          {
+            "name": "Diplomacy",
+            "step": 1,
+            "group": "IQ",
+            "help": "IQ, hard"
+          },
+          {
+            "name": "Electronics Repair",
+            "step": 1,
+            "group": "IQ",
+            "help": "IQ, average"
+          },
+          {
+            "name": "Fast-Talk",
+            "step": 1,
+            "group": "IQ",
+            "help": "IQ, average"
+          },
+          {
+            "name": "First Aid",
+            "step": 1,
+            "group": "IQ",
+            "help": "IQ, easy"
+          },
+          {
+            "name": "Forensics",
+            "step": 1,
+            "group": "IQ",
+            "help": "IQ, hard"
+          },
+          {
+            "name": "Hidden Lore",
+            "step": 1,
+            "group": "IQ",
+            "help": "IQ, average"
+          },
+          {
+            "name": "History",
+            "step": 1,
+            "group": "IQ",
+            "help": "IQ, hard"
+          },
+          {
+            "name": "Holdout",
+            "step": 1,
+            "group": "IQ",
+            "help": "IQ, average"
+          },
+          {
+            "name": "Interrogation",
+            "step": 1,
+            "group": "IQ",
+            "help": "IQ, average"
+          },
+          {
+            "name": "Law",
+            "step": 1,
+            "group": "IQ",
+            "help": "IQ, hard"
+          },
+          {
+            "name": "Leadership",
+            "step": 1,
+            "group": "IQ",
+            "help": "IQ, average"
+          },
+          {
+            "name": "Lockpicking",
+            "step": 1,
+            "group": "IQ",
+            "help": "IQ, average"
+          },
+          {
+            "name": "Mechanic",
+            "step": 1,
+            "group": "IQ",
+            "help": "IQ, average"
+          },
+          {
+            "name": "Naturalist",
+            "step": 1,
+            "group": "IQ",
+            "help": "IQ, hard"
+          },
+          {
+            "name": "Navigation",
+            "step": 1,
+            "group": "IQ",
+            "help": "IQ, average"
+          },
+          {
+            "name": "Occultism",
+            "step": 1,
+            "group": "IQ",
+            "help": "IQ, average"
+          },
+          {
+            "name": "Physician",
+            "step": 1,
+            "group": "IQ",
+            "help": "IQ, hard"
+          },
+          {
+            "name": "Research",
+            "step": 1,
+            "group": "IQ",
+            "help": "IQ, average"
+          },
+          {
+            "name": "Savoir-Faire",
+            "step": 1,
+            "group": "IQ",
+            "help": "IQ, easy"
+          },
+          {
+            "name": "Shadowing",
+            "step": 1,
+            "group": "IQ",
+            "help": "IQ, average"
+          },
+          {
+            "name": "Streetwise",
+            "step": 1,
+            "group": "IQ",
+            "help": "IQ, average"
+          },
+          {
+            "name": "Tactics",
+            "step": 1,
+            "group": "IQ",
+            "help": "IQ, hard"
+          },
+          {
+            "name": "Thaumatology",
+            "step": 1,
+            "group": "IQ",
+            "help": "IQ, very hard"
+          },
+          {
+            "name": "Traps",
+            "step": 1,
+            "group": "IQ",
+            "help": "IQ, average"
+          },
+          {
+            "name": "Intimidation",
+            "step": 1,
+            "group": "IQ",
+            "help": "Will, average"
+          },
+          {
+            "name": "Observation",
+            "step": 1,
+            "group": "Perception",
+            "help": "Per, average"
+          },
+          {
+            "name": "Search",
+            "step": 1,
+            "group": "Perception",
+            "help": "Per, average"
+          },
+          {
+            "name": "Survival",
+            "step": 1,
+            "group": "Perception",
+            "help": "Per, average"
+          },
+          {
+            "name": "Tracking",
+            "step": 1,
+            "group": "Perception",
+            "help": "Per, average"
+          },
+          {
+            "name": "Carousing",
+            "step": 1,
+            "group": "HT",
+            "help": "HT, easy"
+          },
+          {
+            "name": "Hiking",
+            "step": 1,
+            "group": "HT",
+            "help": "HT, average"
+          },
+          {
+            "name": "Running",
+            "step": 1,
+            "group": "HT",
+            "help": "HT, average"
+          },
+          {
+            "name": "Swimming",
+            "step": 1,
+            "group": "HT",
+            "help": "HT, easy"
+          }
+        ]
+      },
+      {
+        "kind": "points",
+        "id": "points",
+        "label": "Character points",
+        "beside": "attributes",
+        "total": 150,
+        "used": {
+          "calc": "add",
+          "of": [
+            {
+              "ref": "work.attributes"
+            },
+            {
+              "ref": "work.secondary"
+            },
+            {
+              "ref": "work.skills"
+            },
+            {
+              "costs": "advantages"
+            },
+            {
+              "costs": "disadvantages"
+            },
+            {
+              "calc": "sub",
+              "of": [
+                {
+                  "lit": 0
+                },
+                {
+                  "count": "quirks"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "skills",
+        "title": "Skill levels",
+        "kind": "derived",
+        "items": [
+          {
+            "key": "skills",
+            "label": "Skill levels",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "look": {
+                    "ref": "each.from"
+                  },
+                  "rows": [
+                    {
+                      "at": "ST",
+                      "use": {
+                        "ref": "attributes.ST"
+                      }
+                    },
+                    {
+                      "at": "DX",
+                      "use": {
+                        "ref": "attributes.DX"
+                      }
+                    },
+                    {
+                      "at": "IQ",
+                      "use": {
+                        "ref": "attributes.IQ"
+                      }
+                    },
+                    {
+                      "at": "HT",
+                      "use": {
+                        "ref": "attributes.HT"
+                      }
+                    },
+                    {
+                      "at": "Will",
+                      "use": {
+                        "calc": "add",
+                        "of": [
+                          {
+                            "ref": "attributes.IQ"
+                          },
+                          {
+                            "ref": "secondary.Will"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "at": "Per",
+                      "use": {
+                        "calc": "add",
+                        "of": [
+                          {
+                            "ref": "attributes.IQ"
+                          },
+                          {
+                            "ref": "secondary.Per"
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                },
+                {
+                  "ref": "each.hard"
+                },
+                {
+                  "if": {
+                    "calc": "lt",
+                    "of": [
+                      {
+                        "ref": "skill_points",
+                        "by": {
+                          "ref": "each.name"
+                        }
+                      },
+                      {
+                        "lit": 8
+                      }
+                    ]
+                  },
+                  "then": {
+                    "look": {
+                      "ref": "skill_points",
+                      "by": {
+                        "ref": "each.name"
+                      }
+                    },
+                    "rows": [
+                      {
+                        "at": 0,
+                        "use": {
+                          "lit": 0
+                        }
+                      },
+                      {
+                        "at": 2,
+                        "use": {
+                          "lit": 1
+                        }
+                      },
+                      {
+                        "at": 4,
+                        "use": {
+                          "lit": 2
+                        }
+                      }
+                    ]
+                  },
+                  "else": {
+                    "calc": "add",
+                    "of": [
+                      {
+                        "lit": 3
+                      },
+                      {
+                        "calc": "div",
+                        "of": [
+                          {
+                            "calc": "sub",
+                            "of": [
+                              {
+                                "ref": "skill_points",
+                                "by": {
+                                  "ref": "each.name"
+                                }
+                              },
+                              {
+                                "lit": 8
+                              }
+                            ]
+                          },
+                          {
+                            "lit": 4
+                          }
+                        ],
+                        "round": "floor"
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            "each": [
+              {
+                "name": "Acrobatics",
+                "from": "DX",
+                "hard": -2
+              },
+              {
+                "name": "Acting",
+                "from": "IQ",
+                "hard": -1
+              },
+              {
+                "name": "Area Knowledge",
+                "from": "IQ",
+                "hard": 0
+              },
+              {
+                "name": "Axe/Mace",
+                "from": "DX",
+                "hard": -1
+              },
+              {
+                "name": "Bow",
+                "from": "DX",
+                "hard": -1
+              },
+              {
+                "name": "Brawling",
+                "from": "DX",
+                "hard": 0
+              },
+              {
+                "name": "Broadsword",
+                "from": "DX",
+                "hard": -1
+              },
+              {
+                "name": "Camouflage",
+                "from": "IQ",
+                "hard": 0
+              },
+              {
+                "name": "Carousing",
+                "from": "HT",
+                "hard": 0
+              },
+              {
+                "name": "Climbing",
+                "from": "DX",
+                "hard": -1
+              },
+              {
+                "name": "Computer Operation",
+                "from": "IQ",
+                "hard": 0
+              },
+              {
+                "name": "Criminology",
+                "from": "IQ",
+                "hard": -1
+              },
+              {
+                "name": "Diagnosis",
+                "from": "IQ",
+                "hard": -2
+              },
+              {
+                "name": "Diplomacy",
+                "from": "IQ",
+                "hard": -2
+              },
+              {
+                "name": "Driving",
+                "from": "DX",
+                "hard": -1
+              },
+              {
+                "name": "Electronics Repair",
+                "from": "IQ",
+                "hard": -1
+              },
+              {
+                "name": "Fast-Talk",
+                "from": "IQ",
+                "hard": -1
+              },
+              {
+                "name": "First Aid",
+                "from": "IQ",
+                "hard": 0
+              },
+              {
+                "name": "Forensics",
+                "from": "IQ",
+                "hard": -2
+              },
+              {
+                "name": "Guns (Pistol)",
+                "from": "DX",
+                "hard": 0
+              },
+              {
+                "name": "Guns (Rifle)",
+                "from": "DX",
+                "hard": 0
+              },
+              {
+                "name": "Hidden Lore",
+                "from": "IQ",
+                "hard": -1
+              },
+              {
+                "name": "Hiking",
+                "from": "HT",
+                "hard": -1
+              },
+              {
+                "name": "History",
+                "from": "IQ",
+                "hard": -2
+              },
+              {
+                "name": "Holdout",
+                "from": "IQ",
+                "hard": -1
+              },
+              {
+                "name": "Intimidation",
+                "from": "Will",
+                "hard": -1
+              },
+              {
+                "name": "Interrogation",
+                "from": "IQ",
+                "hard": -1
+              },
+              {
+                "name": "Judo",
+                "from": "DX",
+                "hard": -2
+              },
+              {
+                "name": "Karate",
+                "from": "DX",
+                "hard": -2
+              },
+              {
+                "name": "Knife",
+                "from": "DX",
+                "hard": 0
+              },
+              {
+                "name": "Law",
+                "from": "IQ",
+                "hard": -2
+              },
+              {
+                "name": "Leadership",
+                "from": "IQ",
+                "hard": -1
+              },
+              {
+                "name": "Lockpicking",
+                "from": "IQ",
+                "hard": -1
+              },
+              {
+                "name": "Mechanic",
+                "from": "IQ",
+                "hard": -1
+              },
+              {
+                "name": "Naturalist",
+                "from": "IQ",
+                "hard": -2
+              },
+              {
+                "name": "Navigation",
+                "from": "IQ",
+                "hard": -1
+              },
+              {
+                "name": "Observation",
+                "from": "Per",
+                "hard": -1
+              },
+              {
+                "name": "Occultism",
+                "from": "IQ",
+                "hard": -1
+              },
+              {
+                "name": "Physician",
+                "from": "IQ",
+                "hard": -2
+              },
+              {
+                "name": "Pickpocket",
+                "from": "DX",
+                "hard": -2
+              },
+              {
+                "name": "Rapier",
+                "from": "DX",
+                "hard": -1
+              },
+              {
+                "name": "Research",
+                "from": "IQ",
+                "hard": -1
+              },
+              {
+                "name": "Riding",
+                "from": "DX",
+                "hard": -1
+              },
+              {
+                "name": "Running",
+                "from": "HT",
+                "hard": -1
+              },
+              {
+                "name": "Savoir-Faire",
+                "from": "IQ",
+                "hard": 0
+              },
+              {
+                "name": "Search",
+                "from": "Per",
+                "hard": -1
+              },
+              {
+                "name": "Shadowing",
+                "from": "IQ",
+                "hard": -1
+              },
+              {
+                "name": "Shield",
+                "from": "DX",
+                "hard": 0
+              },
+              {
+                "name": "Shortsword",
+                "from": "DX",
+                "hard": -1
+              },
+              {
+                "name": "Smallsword",
+                "from": "DX",
+                "hard": -1
+              },
+              {
+                "name": "Spear",
+                "from": "DX",
+                "hard": -1
+              },
+              {
+                "name": "Stealth",
+                "from": "DX",
+                "hard": -1
+              },
+              {
+                "name": "Streetwise",
+                "from": "IQ",
+                "hard": -1
+              },
+              {
+                "name": "Survival",
+                "from": "Per",
+                "hard": -1
+              },
+              {
+                "name": "Swimming",
+                "from": "HT",
+                "hard": 0
+              },
+              {
+                "name": "Tactics",
+                "from": "IQ",
+                "hard": -2
+              },
+              {
+                "name": "Thaumatology",
+                "from": "IQ",
+                "hard": -3
+              },
+              {
+                "name": "Thrown Weapon (Knife)",
+                "from": "DX",
+                "hard": 0
+              },
+              {
+                "name": "Tracking",
+                "from": "Per",
+                "hard": -1
+              },
+              {
+                "name": "Traps",
+                "from": "IQ",
+                "hard": -1
+              },
+              {
+                "name": "Two-Handed Sword",
+                "from": "DX",
+                "hard": -1
+              },
+              {
+                "name": "Wrestling",
+                "from": "DX",
+                "hard": -1
+              }
+            ],
+            "only": {
+              "calc": "gt",
+              "of": [
+                {
+                  "ref": "skill_points",
+                  "by": {
+                    "ref": "each.name"
+                  }
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "derived",
+        "title": "Characteristics",
+        "kind": "derived",
+        "items": [
+          {
+            "key": "max_hp",
+            "label": "HP",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "ref": "attributes.ST"
+                },
+                {
+                  "ref": "secondary.HP"
+                }
+              ]
+            }
+          },
+          {
+            "key": "hp",
+            "label": "HP now",
+            "value": {
+              "ref": "max_hp"
+            },
+            "hidden": true
+          },
+          {
+            "key": "fp",
+            "label": "FP",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "ref": "attributes.HT"
+                },
+                {
+                  "ref": "secondary.FP"
+                }
+              ]
+            }
+          },
+          {
+            "key": "max_fp",
+            "label": "Most FP",
+            "value": {
+              "ref": "fp"
+            },
+            "hidden": true
+          },
+          {
+            "key": "stats.Will",
+            "label": "Will",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "ref": "attributes.IQ"
+                },
+                {
+                  "ref": "secondary.Will"
+                }
+              ]
+            }
+          },
+          {
+            "key": "stats.Per",
+            "label": "Per",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "ref": "attributes.IQ"
+                },
+                {
+                  "ref": "secondary.Per"
+                }
+              ]
+            }
+          },
+          {
+            "key": "stats.Basic Speed",
+            "label": "Basic Speed",
+            "value": {
+              "text": [
+                {
+                  "calc": "div",
+                  "of": [
+                    {
+                      "calc": "add",
+                      "of": [
+                        {
+                          "ref": "attributes.HT"
+                        },
+                        {
+                          "ref": "attributes.DX"
+                        },
+                        {
+                          "ref": "secondary.Basic Speed"
+                        }
+                      ]
+                    },
+                    {
+                      "lit": 4
+                    }
+                  ],
+                  "round": "floor"
+                },
+                {
+                  "look": {
+                    "calc": "sub",
+                    "of": [
+                      {
+                        "calc": "add",
+                        "of": [
+                          {
+                            "ref": "attributes.HT"
+                          },
+                          {
+                            "ref": "attributes.DX"
+                          },
+                          {
+                            "ref": "secondary.Basic Speed"
+                          }
+                        ]
+                      },
+                      {
+                        "calc": "mul",
+                        "of": [
+                          {
+                            "lit": 4
+                          },
+                          {
+                            "calc": "div",
+                            "of": [
+                              {
+                                "calc": "add",
+                                "of": [
+                                  {
+                                    "ref": "attributes.HT"
+                                  },
+                                  {
+                                    "ref": "attributes.DX"
+                                  },
+                                  {
+                                    "ref": "secondary.Basic Speed"
+                                  }
+                                ]
+                              },
+                              {
+                                "lit": 4
+                              }
+                            ],
+                            "round": "floor"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  "rows": [
+                    {
+                      "at": 0,
+                      "use": {
+                        "lit": ".0"
+                      }
+                    },
+                    {
+                      "at": 1,
+                      "use": {
+                        "lit": ".25"
+                      }
+                    },
+                    {
+                      "at": 2,
+                      "use": {
+                        "lit": ".5"
+                      }
+                    },
+                    {
+                      "at": 3,
+                      "use": {
+                        "lit": ".75"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "key": "stats.Basic Move",
+            "label": "Basic Move",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "calc": "div",
+                  "of": [
+                    {
+                      "calc": "add",
+                      "of": [
+                        {
+                          "ref": "attributes.HT"
+                        },
+                        {
+                          "ref": "attributes.DX"
+                        },
+                        {
+                          "ref": "secondary.Basic Speed"
+                        }
+                      ]
+                    },
+                    {
+                      "lit": 4
+                    }
+                  ],
+                  "round": "floor"
+                },
+                {
+                  "ref": "secondary.Basic Move"
+                }
+              ]
+            }
+          },
+          {
+            "key": "stats.Dodge",
+            "label": "Dodge",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "calc": "div",
+                  "of": [
+                    {
+                      "calc": "add",
+                      "of": [
+                        {
+                          "ref": "attributes.HT"
+                        },
+                        {
+                          "ref": "attributes.DX"
+                        },
+                        {
+                          "ref": "secondary.Basic Speed"
+                        }
+                      ]
+                    },
+                    {
+                      "lit": 4
+                    }
+                  ],
+                  "round": "floor"
+                },
+                {
+                  "lit": 3
+                },
+                {
+                  "if": {
+                    "has": "advantages",
+                    "name": "Combat Reflexes",
+                    "detail": true
+                  },
+                  "then": {
+                    "lit": 1
+                  },
+                  "else": {
+                    "lit": 0
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "key": "stats.HP",
+            "label": "HP",
+            "value": {
+              "ref": "max_hp"
+            },
+            "hidden": true
+          },
+          {
+            "key": "stats.FP",
+            "label": "FP",
+            "value": {
+              "ref": "fp"
+            },
+            "hidden": true
+          },
+          {
+            "key": "stats",
+            "label": "Defences",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "calc": "div",
+                  "of": [
+                    {
+                      "rank": {
+                        "lit": 1
+                      },
+                      "of": [
+                        {
+                          "ref": "skills.Axe/Mace"
+                        },
+                        {
+                          "ref": "skills.Brawling"
+                        },
+                        {
+                          "ref": "skills.Broadsword"
+                        },
+                        {
+                          "ref": "skills.Judo"
+                        },
+                        {
+                          "ref": "skills.Karate"
+                        },
+                        {
+                          "ref": "skills.Knife"
+                        },
+                        {
+                          "ref": "skills.Rapier"
+                        },
+                        {
+                          "ref": "skills.Shortsword"
+                        },
+                        {
+                          "ref": "skills.Smallsword"
+                        },
+                        {
+                          "ref": "skills.Spear"
+                        },
+                        {
+                          "ref": "skills.Two-Handed Sword"
+                        },
+                        {
+                          "ref": "skills.Wrestling"
+                        }
+                      ]
+                    },
+                    {
+                      "lit": 2
+                    }
+                  ],
+                  "round": "floor"
+                },
+                {
+                  "lit": 3
+                },
+                {
+                  "if": {
+                    "has": "advantages",
+                    "name": "Combat Reflexes",
+                    "detail": true
+                  },
+                  "then": {
+                    "lit": 1
+                  },
+                  "else": {
+                    "lit": 0
+                  }
+                }
+              ]
+            },
+            "each": [
+              {
+                "name": "Parry"
+              }
+            ],
+            "only": {
+              "calc": "gt",
+              "of": [
+                {
+                  "rank": {
+                    "lit": 1
+                  },
+                  "of": [
+                    {
+                      "ref": "skills.Axe/Mace"
+                    },
+                    {
+                      "ref": "skills.Brawling"
+                    },
+                    {
+                      "ref": "skills.Broadsword"
+                    },
+                    {
+                      "ref": "skills.Judo"
+                    },
+                    {
+                      "ref": "skills.Karate"
+                    },
+                    {
+                      "ref": "skills.Knife"
+                    },
+                    {
+                      "ref": "skills.Rapier"
+                    },
+                    {
+                      "ref": "skills.Shortsword"
+                    },
+                    {
+                      "ref": "skills.Smallsword"
+                    },
+                    {
+                      "ref": "skills.Spear"
+                    },
+                    {
+                      "ref": "skills.Two-Handed Sword"
+                    },
+                    {
+                      "ref": "skills.Wrestling"
+                    }
+                  ]
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            }
+          },
+          {
+            "key": "stats",
+            "label": "Shield",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "calc": "div",
+                  "of": [
+                    {
+                      "ref": "skills.Shield"
+                    },
+                    {
+                      "lit": 2
+                    }
+                  ],
+                  "round": "floor"
+                },
+                {
+                  "lit": 3
+                },
+                {
+                  "if": {
+                    "has": "advantages",
+                    "name": "Combat Reflexes",
+                    "detail": true
+                  },
+                  "then": {
+                    "lit": 1
+                  },
+                  "else": {
+                    "lit": 0
+                  }
+                }
+              ]
+            },
+            "each": [
+              {
+                "name": "Block"
+              }
+            ],
+            "only": {
+              "calc": "gt",
+              "of": [
+                {
+                  "ref": "skill_points.Shield"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            }
+          },
+          {
+            "key": "thrust",
+            "label": "Thrust",
+            "value": {
+              "look": {
+                "ref": "attributes.ST"
+              },
+              "rows": [
+                {
+                  "at": 0,
+                  "use": {
+                    "lit": "1d-3"
+                  }
+                },
+                {
+                  "at": 8,
+                  "use": {
+                    "lit": "1d-3"
+                  }
+                },
+                {
+                  "at": 9,
+                  "use": {
+                    "lit": "1d-2"
+                  }
+                },
+                {
+                  "at": 10,
+                  "use": {
+                    "lit": "1d-2"
+                  }
+                },
+                {
+                  "at": 11,
+                  "use": {
+                    "lit": "1d-1"
+                  }
+                },
+                {
+                  "at": 12,
+                  "use": {
+                    "lit": "1d-1"
+                  }
+                },
+                {
+                  "at": 13,
+                  "use": {
+                    "lit": "1d"
+                  }
+                },
+                {
+                  "at": 14,
+                  "use": {
+                    "lit": "1d"
+                  }
+                },
+                {
+                  "at": 15,
+                  "use": {
+                    "lit": "1d+1"
+                  }
+                },
+                {
+                  "at": 16,
+                  "use": {
+                    "lit": "1d+1"
+                  }
+                },
+                {
+                  "at": 17,
+                  "use": {
+                    "lit": "1d+2"
+                  }
+                },
+                {
+                  "at": 18,
+                  "use": {
+                    "lit": "1d+2"
+                  }
+                },
+                {
+                  "at": 19,
+                  "use": {
+                    "lit": "2d-1"
+                  }
+                },
+                {
+                  "at": 20,
+                  "use": {
+                    "lit": "2d-1"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "key": "swing",
+            "label": "Swing",
+            "value": {
+              "look": {
+                "ref": "attributes.ST"
+              },
+              "rows": [
+                {
+                  "at": 0,
+                  "use": {
+                    "lit": "1d-2"
+                  }
+                },
+                {
+                  "at": 8,
+                  "use": {
+                    "lit": "1d-2"
+                  }
+                },
+                {
+                  "at": 9,
+                  "use": {
+                    "lit": "1d-1"
+                  }
+                },
+                {
+                  "at": 10,
+                  "use": {
+                    "lit": "1d"
+                  }
+                },
+                {
+                  "at": 11,
+                  "use": {
+                    "lit": "1d+1"
+                  }
+                },
+                {
+                  "at": 12,
+                  "use": {
+                    "lit": "1d+2"
+                  }
+                },
+                {
+                  "at": 13,
+                  "use": {
+                    "lit": "2d-1"
+                  }
+                },
+                {
+                  "at": 14,
+                  "use": {
+                    "lit": "2d"
+                  }
+                },
+                {
+                  "at": 15,
+                  "use": {
+                    "lit": "2d+1"
+                  }
+                },
+                {
+                  "at": 16,
+                  "use": {
+                    "lit": "2d+2"
+                  }
+                },
+                {
+                  "at": 17,
+                  "use": {
+                    "lit": "3d-1"
+                  }
+                },
+                {
+                  "at": 18,
+                  "use": {
+                    "lit": "3d"
+                  }
+                },
+                {
+                  "at": 19,
+                  "use": {
+                    "lit": "3d+1"
+                  }
+                },
+                {
+                  "at": 20,
+                  "use": {
+                    "lit": "3d+2"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "key": "thrust_dice",
+            "label": "Thrust dice",
+            "value": {
+              "look": {
+                "ref": "attributes.ST"
+              },
+              "rows": [
+                {
+                  "at": 0,
+                  "use": {
+                    "lit": 1
+                  }
+                },
+                {
+                  "at": 8,
+                  "use": {
+                    "lit": 1
+                  }
+                },
+                {
+                  "at": 9,
+                  "use": {
+                    "lit": 1
+                  }
+                },
+                {
+                  "at": 10,
+                  "use": {
+                    "lit": 1
+                  }
+                },
+                {
+                  "at": 11,
+                  "use": {
+                    "lit": 1
+                  }
+                },
+                {
+                  "at": 12,
+                  "use": {
+                    "lit": 1
+                  }
+                },
+                {
+                  "at": 13,
+                  "use": {
+                    "lit": 1
+                  }
+                },
+                {
+                  "at": 14,
+                  "use": {
+                    "lit": 1
+                  }
+                },
+                {
+                  "at": 15,
+                  "use": {
+                    "lit": 1
+                  }
+                },
+                {
+                  "at": 16,
+                  "use": {
+                    "lit": 1
+                  }
+                },
+                {
+                  "at": 17,
+                  "use": {
+                    "lit": 1
+                  }
+                },
+                {
+                  "at": 18,
+                  "use": {
+                    "lit": 1
+                  }
+                },
+                {
+                  "at": 19,
+                  "use": {
+                    "lit": 2
+                  }
+                },
+                {
+                  "at": 20,
+                  "use": {
+                    "lit": 2
+                  }
+                }
+              ]
+            },
+            "hidden": true
+          },
+          {
+            "key": "thrust_more",
+            "label": "Thrust more",
+            "value": {
+              "look": {
+                "ref": "attributes.ST"
+              },
+              "rows": [
+                {
+                  "at": 0,
+                  "use": {
+                    "lit": -3
+                  }
+                },
+                {
+                  "at": 8,
+                  "use": {
+                    "lit": -3
+                  }
+                },
+                {
+                  "at": 9,
+                  "use": {
+                    "lit": -2
+                  }
+                },
+                {
+                  "at": 10,
+                  "use": {
+                    "lit": -2
+                  }
+                },
+                {
+                  "at": 11,
+                  "use": {
+                    "lit": -1
+                  }
+                },
+                {
+                  "at": 12,
+                  "use": {
+                    "lit": -1
+                  }
+                },
+                {
+                  "at": 13,
+                  "use": {
+                    "lit": 0
+                  }
+                },
+                {
+                  "at": 14,
+                  "use": {
+                    "lit": 0
+                  }
+                },
+                {
+                  "at": 15,
+                  "use": {
+                    "lit": 1
+                  }
+                },
+                {
+                  "at": 16,
+                  "use": {
+                    "lit": 1
+                  }
+                },
+                {
+                  "at": 17,
+                  "use": {
+                    "lit": 2
+                  }
+                },
+                {
+                  "at": 18,
+                  "use": {
+                    "lit": 2
+                  }
+                },
+                {
+                  "at": 19,
+                  "use": {
+                    "lit": -1
+                  }
+                },
+                {
+                  "at": 20,
+                  "use": {
+                    "lit": -1
+                  }
+                }
+              ]
+            },
+            "hidden": true
+          },
+          {
+            "key": "swing_dice",
+            "label": "Swing dice",
+            "value": {
+              "look": {
+                "ref": "attributes.ST"
+              },
+              "rows": [
+                {
+                  "at": 0,
+                  "use": {
+                    "lit": 1
+                  }
+                },
+                {
+                  "at": 8,
+                  "use": {
+                    "lit": 1
+                  }
+                },
+                {
+                  "at": 9,
+                  "use": {
+                    "lit": 1
+                  }
+                },
+                {
+                  "at": 10,
+                  "use": {
+                    "lit": 1
+                  }
+                },
+                {
+                  "at": 11,
+                  "use": {
+                    "lit": 1
+                  }
+                },
+                {
+                  "at": 12,
+                  "use": {
+                    "lit": 1
+                  }
+                },
+                {
+                  "at": 13,
+                  "use": {
+                    "lit": 2
+                  }
+                },
+                {
+                  "at": 14,
+                  "use": {
+                    "lit": 2
+                  }
+                },
+                {
+                  "at": 15,
+                  "use": {
+                    "lit": 2
+                  }
+                },
+                {
+                  "at": 16,
+                  "use": {
+                    "lit": 2
+                  }
+                },
+                {
+                  "at": 17,
+                  "use": {
+                    "lit": 3
+                  }
+                },
+                {
+                  "at": 18,
+                  "use": {
+                    "lit": 3
+                  }
+                },
+                {
+                  "at": 19,
+                  "use": {
+                    "lit": 3
+                  }
+                },
+                {
+                  "at": 20,
+                  "use": {
+                    "lit": 3
+                  }
+                }
+              ]
+            },
+            "hidden": true
+          },
+          {
+            "key": "swing_more",
+            "label": "Swing more",
+            "value": {
+              "look": {
+                "ref": "attributes.ST"
+              },
+              "rows": [
+                {
+                  "at": 0,
+                  "use": {
+                    "lit": -2
+                  }
+                },
+                {
+                  "at": 8,
+                  "use": {
+                    "lit": -2
+                  }
+                },
+                {
+                  "at": 9,
+                  "use": {
+                    "lit": -1
+                  }
+                },
+                {
+                  "at": 10,
+                  "use": {
+                    "lit": 0
+                  }
+                },
+                {
+                  "at": 11,
+                  "use": {
+                    "lit": 1
+                  }
+                },
+                {
+                  "at": 12,
+                  "use": {
+                    "lit": 2
+                  }
+                },
+                {
+                  "at": 13,
+                  "use": {
+                    "lit": -1
+                  }
+                },
+                {
+                  "at": 14,
+                  "use": {
+                    "lit": 0
+                  }
+                },
+                {
+                  "at": 15,
+                  "use": {
+                    "lit": 1
+                  }
+                },
+                {
+                  "at": 16,
+                  "use": {
+                    "lit": 2
+                  }
+                },
+                {
+                  "at": 17,
+                  "use": {
+                    "lit": -1
+                  }
+                },
+                {
+                  "at": 18,
+                  "use": {
+                    "lit": 0
+                  }
+                },
+                {
+                  "at": 19,
+                  "use": {
+                    "lit": 1
+                  }
+                },
+                {
+                  "at": 20,
+                  "use": {
+                    "lit": 2
+                  }
+                }
+              ]
+            },
+            "hidden": true
+          },
+          {
+            "key": "points",
+            "label": "Points",
+            "value": 150,
+            "hidden": true
+          },
+          {
+            "key": "points_left",
+            "label": "Unspent points",
+            "value": {
+              "calc": "sub",
+              "of": [
+                {
+                  "lit": 150
+                },
+                {
+                  "calc": "add",
+                  "of": [
+                    {
+                      "ref": "work.attributes"
+                    },
+                    {
+                      "ref": "work.secondary"
+                    },
+                    {
+                      "ref": "work.skills"
+                    },
+                    {
+                      "costs": "advantages"
+                    },
+                    {
+                      "costs": "disadvantages"
+                    },
+                    {
+                      "calc": "sub",
+                      "of": [
+                        {
+                          "lit": 0
+                        },
+                        {
+                          "count": "quirks"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "gear",
+        "title": "Equipment",
+        "kind": "list",
+        "key": "gear",
+        "min": 0,
+        "max": 16
+      },
+      {
+        "id": "rules",
+        "kind": "rules",
+        "title": "",
+        "rules": [
+          {
+            "must": {
+              "calc": "lte",
+              "of": [
+                {
+                  "calc": "mul",
+                  "of": [
+                    {
+                      "lit": 10
+                    },
+                    {
+                      "calc": "max",
+                      "of": [
+                        {
+                          "ref": "secondary.HP"
+                        },
+                        {
+                          "calc": "sub",
+                          "of": [
+                            {
+                              "lit": 0
+                            },
+                            {
+                              "ref": "secondary.HP"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "calc": "mul",
+                  "of": [
+                    {
+                      "lit": 3
+                    },
+                    {
+                      "ref": "attributes.ST"
+                    }
+                  ]
+                }
+              ]
+            },
+            "says": "HP may differ from ST by at most ±30%."
+          },
+          {
+            "must": {
+              "calc": "gte",
+              "of": [
+                {
+                  "costs": "disadvantages"
+                },
+                {
+                  "lit": -50
+                }
+              ]
+            },
+            "says": "Disadvantages may give back at most 50 points."
+          }
+        ]
+      }
+    ]
+  },
+  "procedures": {
+    "version": 1,
+    "binding_version": 2,
+    "revision": "gurps-1",
+    "resources": [
+      {
+        "id": "hp",
+        "label": "Hit points",
+        "min": -999,
+        "max": 999,
+        "initial": 10,
+        "owner": "personal",
+        "read": "linked",
+        "other_write": true,
+        "out_at": 0,
+        "sheet": {
+          "entry": "hp"
+        }
+      },
+      {
+        "id": "fp",
+        "label": "Fatigue points",
+        "min": 0,
+        "max": 99,
+        "initial": 10,
+        "owner": "personal",
+        "read": "linked",
+        "sheet": {
+          "entry": "fp"
+        }
+      },
+      {
+        "id": "max-hp",
+        "label": "Most hit points",
+        "min": 0,
+        "max": 999,
+        "initial": 10,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "max_hp"
+        }
+      },
+      {
+        "id": "max-fp",
+        "label": "Most fatigue points",
+        "min": 0,
+        "max": 99,
+        "initial": 10,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "max_fp"
+        }
+      },
+      {
+        "id": "skill",
+        "label": "Skills",
+        "min": 0,
+        "max": 99,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "each": true,
+        "sheet": {
+          "entry": "skills"
+        }
+      },
+      {
+        "id": "attribute",
+        "label": "Attributes",
+        "min": 0,
+        "max": 99,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "each": true,
+        "sheet": {
+          "entry": "attributes"
+        }
+      },
+      {
+        "id": "will",
+        "label": "Will",
+        "min": -20,
+        "max": 50,
+        "initial": 10,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "stats.Will"
+        }
+      },
+      {
+        "id": "per",
+        "label": "Perception",
+        "min": -20,
+        "max": 50,
+        "initial": 10,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "stats.Per"
+        }
+      },
+      {
+        "id": "dodge",
+        "label": "Dodge",
+        "min": -20,
+        "max": 50,
+        "initial": 8,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "stats.Dodge"
+        }
+      },
+      {
+        "id": "parry",
+        "label": "Parry",
+        "min": -20,
+        "max": 50,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "stats.Parry"
+        }
+      },
+      {
+        "id": "block",
+        "label": "Block",
+        "min": -20,
+        "max": 50,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "stats.Block"
+        }
+      },
+      {
+        "id": "armour",
+        "label": "Armour (DR)",
+        "min": 0,
+        "max": 99,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "stats.DR"
+        }
+      },
+      {
+        "id": "thrust-dice",
+        "label": "Thrust dice",
+        "min": -20,
+        "max": 50,
+        "initial": 1,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "thrust_dice"
+        }
+      },
+      {
+        "id": "thrust-more",
+        "label": "Thrust more",
+        "min": -20,
+        "max": 50,
+        "initial": -2,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "thrust_more"
+        }
+      },
+      {
+        "id": "swing-dice",
+        "label": "Swing dice",
+        "min": -20,
+        "max": 50,
+        "initial": 1,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "swing_dice"
+        }
+      },
+      {
+        "id": "swing-more",
+        "label": "Swing more",
+        "min": -20,
+        "max": 50,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "swing_more"
+        }
+      },
+      {
+        "id": "actions",
+        "label": "Attacks left this turn",
+        "min": 0,
+        "max": 1,
+        "initial": 1,
+        "owner": "personal"
+      },
+      {
+        "id": "holding",
+        "label": "Holding on",
+        "min": 0,
+        "max": 1,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true
+      },
+      {
+        "id": "standing",
+        "label": "On their feet",
+        "min": 0,
+        "max": 1,
+        "initial": 1,
+        "owner": "personal",
+        "aside": true
+      },
+      {
+        "id": "dead",
+        "label": "Dead",
+        "min": 0,
+        "max": 1,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true
+      },
+      {
+        "id": "tended",
+        "label": "Bandaged today",
+        "min": 0,
+        "max": 1,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true
+      },
+      {
+        "id": "skill-level",
+        "label": "Skill, for an enemy",
+        "min": 0,
+        "max": 40,
+        "initial": 10,
+        "owner": "personal",
+        "aside": true
+      },
+      {
+        "id": "sure",
+        "label": "Struck too well to be stopped",
+        "min": 0,
+        "max": 1,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true
+      }
+    ],
+    "procedures": [
+      {
+        "id": "skill",
+        "label": "Use a skill",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "level",
+            "type": "number"
+          },
+          {
+            "name": "margin",
+            "type": "number"
+          }
+        ],
+        "player_action": true,
+        "available": {
+          "all": [
+            {
+              "any": [
+                {
+                  "calc": "gt",
+                  "of": [
+                    {
+                      "ref": "resource.hp"
+                    },
+                    {
+                      "lit": 0
+                    }
+                  ]
+                },
+                {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "resource.holding"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "resource.standing"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "choice",
+            "as": "rating",
+            "type": "number",
+            "prompt": "Which skill?",
+            "name_as": "which",
+            "options": [
+              {
+                "id": "any-skill",
+                "each": "skill"
+              }
+            ]
+          },
+          {
+            "op": "choice",
+            "as": "ease",
+            "type": "number",
+            "prompt": "How hard is it?",
+            "options": [
+              {
+                "id": "as-usual",
+                "label": "As usual",
+                "value": 0
+              },
+              {
+                "id": "easy-+4",
+                "label": "Easy (+4)",
+                "value": 4
+              },
+              {
+                "id": "a-little-easier-+2",
+                "label": "A little easier (+2)",
+                "value": 2
+              },
+              {
+                "id": "a-little-harder-−2",
+                "label": "A little harder (−2)",
+                "value": -2
+              },
+              {
+                "id": "hard-−4",
+                "label": "Hard (−4)",
+                "value": -4
+              },
+              {
+                "id": "very-hard-−6",
+                "label": "Very hard (−6)",
+                "value": -6
+              }
+            ]
+          },
+          {
+            "op": "choice",
+            "as": "effort",
+            "type": "number",
+            "prompt": "Put extra effort in?",
+            "options": [
+              {
+                "id": "no",
+                "label": "No",
+                "value": 0
+              },
+              {
+                "id": "one",
+                "label": "Spend 1 fatigue (+1)",
+                "value": 1,
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.fp"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "two",
+                "label": "Spend 2 fatigue (+2)",
+                "value": 2,
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.fp"
+                    },
+                    {
+                      "lit": 2
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gt",
+              "of": [
+                {
+                  "ref": "effort"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "fp",
+                "amount": {
+                  "calc": "sub",
+                  "of": [
+                    {
+                      "lit": 0
+                    },
+                    {
+                      "ref": "effort"
+                    }
+                  ]
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "call",
+            "procedure": "success",
+            "as": "mine",
+            "inputs": {
+              "skill": {
+                "calc": "add",
+                "of": [
+                  {
+                    "ref": "rating"
+                  },
+                  {
+                    "ref": "ease"
+                  },
+                  {
+                    "ref": "effort"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "op": "set",
+            "name": "level",
+            "type": "number",
+            "value": {
+              "ref": "mine.level"
+            }
+          },
+          {
+            "op": "set",
+            "name": "margin",
+            "type": "number",
+            "value": {
+              "ref": "mine.margin"
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "mine.level"
+                },
+                {
+                  "lit": 2
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "test",
+        "label": "Test an attribute",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "level",
+            "type": "number"
+          },
+          {
+            "name": "margin",
+            "type": "number"
+          }
+        ],
+        "player_action": true,
+        "available": {
+          "all": [
+            {
+              "any": [
+                {
+                  "calc": "gt",
+                  "of": [
+                    {
+                      "ref": "resource.hp"
+                    },
+                    {
+                      "lit": 0
+                    }
+                  ]
+                },
+                {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "resource.holding"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "resource.standing"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "choice",
+            "as": "rating",
+            "type": "number",
+            "prompt": "Which one?",
+            "options": [
+              {
+                "id": "any-attribute",
+                "each": "attribute"
+              },
+              {
+                "id": "will",
+                "label": "Will",
+                "value": {
+                  "ref": "resource.will"
+                }
+              },
+              {
+                "id": "per",
+                "label": "Perception",
+                "value": {
+                  "ref": "resource.per"
+                }
+              }
+            ]
+          },
+          {
+            "op": "choice",
+            "as": "ease",
+            "type": "number",
+            "prompt": "How hard is it?",
+            "options": [
+              {
+                "id": "as-usual",
+                "label": "As usual",
+                "value": 0
+              },
+              {
+                "id": "easy-+4",
+                "label": "Easy (+4)",
+                "value": 4
+              },
+              {
+                "id": "a-little-easier-+2",
+                "label": "A little easier (+2)",
+                "value": 2
+              },
+              {
+                "id": "a-little-harder-−2",
+                "label": "A little harder (−2)",
+                "value": -2
+              },
+              {
+                "id": "hard-−4",
+                "label": "Hard (−4)",
+                "value": -4
+              },
+              {
+                "id": "very-hard-−6",
+                "label": "Very hard (−6)",
+                "value": -6
+              }
+            ]
+          },
+          {
+            "op": "choice",
+            "as": "effort",
+            "type": "number",
+            "prompt": "Put extra effort in?",
+            "options": [
+              {
+                "id": "no",
+                "label": "No",
+                "value": 0
+              },
+              {
+                "id": "one",
+                "label": "Spend 1 fatigue (+1)",
+                "value": 1,
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.fp"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "two",
+                "label": "Spend 2 fatigue (+2)",
+                "value": 2,
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.fp"
+                    },
+                    {
+                      "lit": 2
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gt",
+              "of": [
+                {
+                  "ref": "effort"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "fp",
+                "amount": {
+                  "calc": "sub",
+                  "of": [
+                    {
+                      "lit": 0
+                    },
+                    {
+                      "ref": "effort"
+                    }
+                  ]
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "call",
+            "procedure": "success",
+            "as": "mine",
+            "inputs": {
+              "skill": {
+                "calc": "add",
+                "of": [
+                  {
+                    "ref": "rating"
+                  },
+                  {
+                    "ref": "ease"
+                  },
+                  {
+                    "ref": "effort"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "op": "set",
+            "name": "level",
+            "type": "number",
+            "value": {
+              "ref": "mine.level"
+            }
+          },
+          {
+            "op": "set",
+            "name": "margin",
+            "type": "number",
+            "value": {
+              "ref": "mine.margin"
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "mine.level"
+                },
+                {
+                  "lit": 2
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "versus",
+        "label": "Contest against someone else",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "level",
+            "type": "number"
+          },
+          {
+            "name": "margin",
+            "type": "number"
+          }
+        ],
+        "player_action": true,
+        "available": {
+          "all": [
+            {
+              "any": [
+                {
+                  "calc": "gt",
+                  "of": [
+                    {
+                      "ref": "resource.hp"
+                    },
+                    {
+                      "lit": 0
+                    }
+                  ]
+                },
+                {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "resource.holding"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "resource.standing"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "choice",
+            "as": "rating",
+            "type": "number",
+            "prompt": "Which skill or attribute?",
+            "options": [
+              {
+                "id": "any-skill",
+                "each": "skill"
+              },
+              {
+                "id": "any-attribute",
+                "each": "attribute"
+              }
+            ]
+          },
+          {
+            "op": "choice",
+            "as": "other",
+            "type": "number",
+            "prompt": "How good are they?",
+            "options": [
+              {
+                "id": "untrained-8",
+                "label": "Untrained (8)",
+                "value": 8
+              },
+              {
+                "id": "ordinary-10",
+                "label": "Ordinary (10)",
+                "value": 10
+              },
+              {
+                "id": "trained-12",
+                "label": "Trained (12)",
+                "value": 12
+              },
+              {
+                "id": "expert-15",
+                "label": "Expert (15)",
+                "value": 15
+              },
+              {
+                "id": "master-18",
+                "label": "Master (18)",
+                "value": 18
+              }
+            ]
+          },
+          {
+            "op": "call",
+            "procedure": "success",
+            "as": "mine",
+            "inputs": {
+              "skill": {
+                "ref": "rating"
+              }
+            }
+          },
+          {
+            "op": "call",
+            "procedure": "success",
+            "as": "theirs",
+            "inputs": {
+              "skill": {
+                "ref": "other"
+              }
+            }
+          },
+          {
+            "op": "set",
+            "name": "level",
+            "type": "number",
+            "value": {
+              "ref": "mine.level"
+            }
+          },
+          {
+            "op": "set",
+            "name": "margin",
+            "type": "number",
+            "value": {
+              "ref": "mine.margin"
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "any": [
+                {
+                  "all": [
+                    {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "ref": "mine.level"
+                        },
+                        {
+                          "lit": 2
+                        }
+                      ]
+                    },
+                    {
+                      "calc": "lt",
+                      "of": [
+                        {
+                          "ref": "theirs.level"
+                        },
+                        {
+                          "lit": 2
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "all": [
+                    {
+                      "calc": "eq",
+                      "of": [
+                        {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "mine.level"
+                            },
+                            {
+                              "lit": 2
+                            }
+                          ]
+                        },
+                        {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "theirs.level"
+                            },
+                            {
+                              "lit": 2
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "calc": "gt",
+                      "of": [
+                        {
+                          "ref": "mine.margin"
+                        },
+                        {
+                          "ref": "theirs.margin"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "oppose",
+        "label": "Contest against another player",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "level",
+            "type": "number"
+          },
+          {
+            "name": "margin",
+            "type": "number"
+          }
+        ],
+        "player_action": true,
+        "available": {
+          "all": [
+            {
+              "any": [
+                {
+                  "calc": "gt",
+                  "of": [
+                    {
+                      "ref": "resource.hp"
+                    },
+                    {
+                      "lit": 0
+                    }
+                  ]
+                },
+                {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "resource.holding"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "resource.standing"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "choice",
+            "as": "rating",
+            "type": "number",
+            "prompt": "What do you both use?",
+            "name_as": "which",
+            "options": [
+              {
+                "id": "any-skill",
+                "each": "skill"
+              },
+              {
+                "id": "any-attribute",
+                "each": "attribute"
+              }
+            ]
+          },
+          {
+            "op": "set",
+            "name": "other",
+            "type": "number",
+            "value": {
+              "calc": "max",
+              "of": [
+                {
+                  "ref": "aim.resource.skill",
+                  "by": {
+                    "ref": "which"
+                  }
+                },
+                {
+                  "ref": "aim.resource.attribute",
+                  "by": {
+                    "ref": "which"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "op": "call",
+            "procedure": "success",
+            "as": "mine",
+            "inputs": {
+              "skill": {
+                "ref": "rating"
+              }
+            }
+          },
+          {
+            "op": "call",
+            "procedure": "success",
+            "as": "theirs",
+            "inputs": {
+              "skill": {
+                "ref": "other"
+              }
+            }
+          },
+          {
+            "op": "set",
+            "name": "level",
+            "type": "number",
+            "value": {
+              "ref": "mine.level"
+            }
+          },
+          {
+            "op": "set",
+            "name": "margin",
+            "type": "number",
+            "value": {
+              "ref": "mine.margin"
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "any": [
+                {
+                  "all": [
+                    {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "ref": "mine.level"
+                        },
+                        {
+                          "lit": 2
+                        }
+                      ]
+                    },
+                    {
+                      "calc": "lt",
+                      "of": [
+                        {
+                          "ref": "theirs.level"
+                        },
+                        {
+                          "lit": 2
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "all": [
+                    {
+                      "calc": "eq",
+                      "of": [
+                        {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "mine.level"
+                            },
+                            {
+                              "lit": 2
+                            }
+                          ]
+                        },
+                        {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "theirs.level"
+                            },
+                            {
+                              "lit": 2
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "calc": "gt",
+                      "of": [
+                        {
+                          "ref": "mine.margin"
+                        },
+                        {
+                          "ref": "theirs.margin"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "hold-on",
+        "label": "Stay on your feet below 1 HP",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "level",
+            "type": "number"
+          },
+          {
+            "name": "margin",
+            "type": "number"
+          }
+        ],
+        "player_action": true,
+        "available": {
+          "all": [
+            {
+              "calc": "lte",
+              "of": [
+                {
+                  "ref": "resource.hp"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            },
+            {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "resource.standing"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "resource.holding"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "call",
+            "procedure": "success",
+            "as": "mine",
+            "inputs": {
+              "skill": {
+                "ref": "resource.attribute",
+                "by": {
+                  "lit": "HT"
+                }
+              }
+            }
+          },
+          {
+            "op": "set",
+            "name": "level",
+            "type": "number",
+            "value": {
+              "ref": "mine.level"
+            }
+          },
+          {
+            "op": "set",
+            "name": "margin",
+            "type": "number",
+            "value": {
+              "ref": "mine.margin"
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "mine.level"
+                },
+                {
+                  "lit": 2
+                }
+              ]
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "ref": "success"
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "holding",
+                "set": {
+                  "lit": 1
+                }
+              }
+            ],
+            "else": [
+              {
+                "op": "adjust",
+                "resource": "standing",
+                "set": {
+                  "lit": 0
+                }
+              }
+            ]
+          },
+          {
+            "op": "branch",
+            "when": {
+              "all": [
+                {
+                  "calc": "lte",
+                  "of": [
+                    {
+                      "ref": "resource.hp"
+                    },
+                    {
+                      "calc": "sub",
+                      "of": [
+                        {
+                          "lit": 0
+                        },
+                        {
+                          "ref": "resource.max-hp"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "calc": "lt",
+                  "of": [
+                    {
+                      "ref": "level"
+                    },
+                    {
+                      "lit": 2
+                    }
+                  ]
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "dead",
+                "set": {
+                  "lit": 1
+                }
+              }
+            ],
+            "else": []
+          }
+        ]
+      },
+      {
+        "id": "come-round",
+        "label": "Come round once the danger has passed",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [],
+        "player_action": true,
+        "available": {
+          "all": [
+            {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "fight.foes"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            },
+            {
+              "calc": "lte",
+              "of": [
+                {
+                  "ref": "resource.hp"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            },
+            {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "resource.dead"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "adjust",
+            "resource": "hp",
+            "set": {
+              "lit": 1
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "standing",
+            "set": {
+              "lit": 1
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "holding",
+            "set": {
+              "lit": 0
+            }
+          }
+        ]
+      },
+      {
+        "id": "first-aid",
+        "label": "Bandage a wound",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "level",
+            "type": "number"
+          },
+          {
+            "name": "margin",
+            "type": "number"
+          }
+        ],
+        "player_action": true,
+        "available": {
+          "all": [
+            {
+              "all": [
+                {
+                  "any": [
+                    {
+                      "calc": "gt",
+                      "of": [
+                        {
+                          "ref": "resource.hp"
+                        },
+                        {
+                          "lit": 0
+                        }
+                      ]
+                    },
+                    {
+                      "calc": "eq",
+                      "of": [
+                        {
+                          "ref": "resource.holding"
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "resource.standing"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "fight.foes"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            },
+            {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "resource.tended"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            },
+            {
+              "calc": "lt",
+              "of": [
+                {
+                  "ref": "resource.hp"
+                },
+                {
+                  "ref": "resource.max-hp"
+                }
+              ]
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "choice",
+            "as": "rating",
+            "type": "number",
+            "prompt": "How do you go about it?",
+            "options": [
+              {
+                "id": "any-skill",
+                "each": "skill",
+                "only": "First Aid or Physician"
+              },
+              {
+                "id": "none",
+                "label": "Untrained",
+                "value": 6
+              }
+            ]
+          },
+          {
+            "op": "call",
+            "procedure": "success",
+            "as": "mine",
+            "inputs": {
+              "skill": {
+                "ref": "rating"
+              }
+            }
+          },
+          {
+            "op": "set",
+            "name": "level",
+            "type": "number",
+            "value": {
+              "ref": "mine.level"
+            }
+          },
+          {
+            "op": "set",
+            "name": "margin",
+            "type": "number",
+            "value": {
+              "ref": "mine.margin"
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "mine.level"
+                },
+                {
+                  "lit": 2
+                }
+              ]
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "tended",
+            "set": {
+              "lit": 1
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "ref": "success"
+            },
+            "then": [
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "level"
+                    },
+                    {
+                      "lit": 3
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "set",
+                    "name": "mend",
+                    "type": "number",
+                    "value": {
+                      "lit": 3
+                    }
+                  }
+                ],
+                "else": [
+                  {
+                    "op": "roll",
+                    "as": "cure",
+                    "count": {
+                      "lit": 1
+                    },
+                    "sides": 6,
+                    "mode": "sum",
+                    "modifiers": []
+                  },
+                  {
+                    "op": "set",
+                    "name": "mend",
+                    "type": "number",
+                    "value": {
+                      "calc": "max",
+                      "of": [
+                        {
+                          "lit": 1
+                        },
+                        {
+                          "calc": "sub",
+                          "of": [
+                            {
+                              "read": "cure",
+                              "reading": "sum"
+                            },
+                            {
+                              "lit": 3
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                ]
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "gt",
+                  "of": [
+                    {
+                      "calc": "add",
+                      "of": [
+                        {
+                          "ref": "resource.hp"
+                        },
+                        {
+                          "ref": "mend"
+                        }
+                      ]
+                    },
+                    {
+                      "ref": "resource.max-hp"
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "adjust",
+                    "resource": "hp",
+                    "set": {
+                      "ref": "resource.max-hp"
+                    }
+                  }
+                ],
+                "else": [
+                  {
+                    "op": "adjust",
+                    "resource": "hp",
+                    "amount": {
+                      "ref": "mend"
+                    }
+                  }
+                ]
+              }
+            ],
+            "else": []
+          }
+        ]
+      },
+      {
+        "id": "rest",
+        "label": "Rest for the night",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [],
+        "player_action": true,
+        "available": {
+          "all": [
+            {
+              "any": [
+                {
+                  "calc": "gt",
+                  "of": [
+                    {
+                      "ref": "resource.hp"
+                    },
+                    {
+                      "lit": 0
+                    }
+                  ]
+                },
+                {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "resource.holding"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "fight.foes"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "adjust",
+            "resource": "fp",
+            "set": {
+              "ref": "resource.max-fp"
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "tended",
+            "set": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "lt",
+              "of": [
+                {
+                  "ref": "resource.hp"
+                },
+                {
+                  "ref": "resource.max-hp"
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "hp",
+                "amount": {
+                  "lit": 1
+                }
+              }
+            ],
+            "else": []
+          }
+        ]
+      },
+      {
+        "id": "success",
+        "label": "Three dice against a skill",
+        "actor": "self",
+        "inputs": [
+          {
+            "name": "skill",
+            "type": "number"
+          }
+        ],
+        "outputs": [
+          {
+            "name": "face",
+            "type": "number"
+          },
+          {
+            "name": "level",
+            "type": "number"
+          },
+          {
+            "name": "margin",
+            "type": "number"
+          }
+        ],
+        "player_action": false,
+        "steps": [
+          {
+            "op": "roll",
+            "as": "three",
+            "count": {
+              "lit": 3
+            },
+            "sides": 6,
+            "mode": "sum",
+            "modifiers": []
+          },
+          {
+            "op": "set",
+            "name": "face",
+            "type": "number",
+            "value": {
+              "read": "three",
+              "reading": "sum"
+            }
+          },
+          {
+            "op": "set",
+            "name": "margin",
+            "type": "number",
+            "value": {
+              "calc": "sub",
+              "of": [
+                {
+                  "ref": "input.skill"
+                },
+                {
+                  "ref": "face"
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "level",
+            "type": "number",
+            "value": {
+              "lit": 1
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "margin"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "level",
+                "type": "number",
+                "value": {
+                  "lit": 2
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "lte",
+              "of": [
+                {
+                  "ref": "margin"
+                },
+                {
+                  "lit": -10
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "level",
+                "type": "number",
+                "value": {
+                  "lit": 0
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "any": [
+                {
+                  "calc": "lte",
+                  "of": [
+                    {
+                      "ref": "face"
+                    },
+                    {
+                      "lit": 4
+                    }
+                  ]
+                },
+                {
+                  "all": [
+                    {
+                      "calc": "eq",
+                      "of": [
+                        {
+                          "ref": "face"
+                        },
+                        {
+                          "lit": 5
+                        }
+                      ]
+                    },
+                    {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "ref": "input.skill"
+                        },
+                        {
+                          "lit": 15
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "all": [
+                    {
+                      "calc": "lte",
+                      "of": [
+                        {
+                          "ref": "face"
+                        },
+                        {
+                          "lit": 6
+                        }
+                      ]
+                    },
+                    {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "ref": "input.skill"
+                        },
+                        {
+                          "lit": 16
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "level",
+                "type": "number",
+                "value": {
+                  "lit": 3
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "any": [
+                {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "face"
+                    },
+                    {
+                      "lit": 18
+                    }
+                  ]
+                },
+                {
+                  "all": [
+                    {
+                      "calc": "eq",
+                      "of": [
+                        {
+                          "ref": "face"
+                        },
+                        {
+                          "lit": 17
+                        }
+                      ]
+                    },
+                    {
+                      "calc": "lte",
+                      "of": [
+                        {
+                          "ref": "input.skill"
+                        },
+                        {
+                          "lit": 15
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "level",
+                "type": "number",
+                "value": {
+                  "lit": 0
+                }
+              }
+            ],
+            "else": []
+          }
+        ]
+      },
+      {
+        "id": "blow",
+        "label": "Attack roll",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "harm",
+            "type": "number"
+          }
+        ],
+        "player_action": false,
+        "steps": [
+          {
+            "op": "choice",
+            "as": "weapon",
+            "type": "number",
+            "prompt": "What are you using?",
+            "options": [
+              {
+                "id": "fist-or-foot-thrust-−1",
+                "label": "Fist or foot (thrust −1)",
+                "value": 1
+              },
+              {
+                "id": "knife,-stabbing-thrust",
+                "label": "Knife, stabbing (thrust)",
+                "value": 2
+              },
+              {
+                "id": "sword-or-axe,-cutting-swing-+1",
+                "label": "Sword or axe, cutting (swing +1)",
+                "value": 3
+              },
+              {
+                "id": "spear-or-rapier,-stabbing-thrust-+2",
+                "label": "Spear or rapier, stabbing (thrust +2)",
+                "value": 4
+              },
+              {
+                "id": "club-or-staff-swing-+1",
+                "label": "Club or staff (swing +1)",
+                "value": 5
+              },
+              {
+                "id": "bow-thrust-+2",
+                "label": "Bow (thrust +2)",
+                "value": 6
+              },
+              {
+                "id": "thrown-knife-thrust-−1",
+                "label": "Thrown knife (thrust −1)",
+                "value": 7
+              },
+              {
+                "id": "pistol-2d-+2",
+                "label": "Pistol (2d +2)",
+                "value": 8
+              },
+              {
+                "id": "rifle-5d",
+                "label": "Rifle (5d)",
+                "value": 9
+              }
+            ]
+          },
+          {
+            "op": "set",
+            "name": "rating",
+            "type": "number",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "any": [
+                {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "weapon"
+                    },
+                    {
+                      "lit": 6
+                    }
+                  ]
+                },
+                {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "weapon"
+                    },
+                    {
+                      "lit": 7
+                    }
+                  ]
+                },
+                {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "weapon"
+                    },
+                    {
+                      "lit": 8
+                    }
+                  ]
+                },
+                {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "weapon"
+                    },
+                    {
+                      "lit": 9
+                    }
+                  ]
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "choice",
+                "as": "rating",
+                "type": "number",
+                "prompt": "With which skill?",
+                "options": [
+                  {
+                    "id": "any-skill",
+                    "each": "skill",
+                    "only": "Bow or Guns (Pistol) or Guns (Rifle) or Thrown Weapon (Knife)"
+                  },
+                  {
+                    "id": "untrained",
+                    "label": "Untrained",
+                    "value": {
+                      "calc": "sub",
+                      "of": [
+                        {
+                          "ref": "resource.attribute",
+                          "by": {
+                            "lit": "DX"
+                          }
+                        },
+                        {
+                          "lit": 4
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            ],
+            "else": [
+              {
+                "op": "choice",
+                "as": "rating",
+                "type": "number",
+                "prompt": "With which skill?",
+                "options": [
+                  {
+                    "id": "any-skill",
+                    "each": "skill",
+                    "only": "Axe/Mace or Brawling or Broadsword or Judo or Karate or Knife or Rapier or Shortsword or Smallsword or Spear or Two-Handed Sword or Wrestling"
+                  },
+                  {
+                    "id": "untrained",
+                    "label": "Untrained",
+                    "value": {
+                      "calc": "sub",
+                      "of": [
+                        {
+                          "ref": "resource.attribute",
+                          "by": {
+                            "lit": "DX"
+                          }
+                        },
+                        {
+                          "lit": 4
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "op": "choice",
+            "as": "ease",
+            "type": "number",
+            "prompt": "How hard is it?",
+            "options": [
+              {
+                "id": "as-usual",
+                "label": "As usual",
+                "value": 0
+              },
+              {
+                "id": "easy-+4",
+                "label": "Easy (+4)",
+                "value": 4
+              },
+              {
+                "id": "a-little-easier-+2",
+                "label": "A little easier (+2)",
+                "value": 2
+              },
+              {
+                "id": "a-little-harder-−2",
+                "label": "A little harder (−2)",
+                "value": -2
+              },
+              {
+                "id": "hard-−4",
+                "label": "Hard (−4)",
+                "value": -4
+              },
+              {
+                "id": "very-hard-−6",
+                "label": "Very hard (−6)",
+                "value": -6
+              }
+            ]
+          },
+          {
+            "op": "call",
+            "procedure": "success",
+            "as": "mine",
+            "inputs": {
+              "skill": {
+                "calc": "add",
+                "of": [
+                  {
+                    "ref": "rating"
+                  },
+                  {
+                    "ref": "ease"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "op": "set",
+            "name": "level",
+            "type": "number",
+            "value": {
+              "ref": "mine.level"
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "level"
+                },
+                {
+                  "lit": 2
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "harm",
+            "type": "number",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "level"
+                },
+                {
+                  "lit": 2
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "call",
+                "procedure": "success",
+                "as": "theirs",
+                "inputs": {
+                  "skill": {
+                    "ref": "aim.resource.dodge"
+                  }
+                }
+              },
+              {
+                "op": "set",
+                "name": "success",
+                "type": "boolean",
+                "value": {
+                  "calc": "lt",
+                  "of": [
+                    {
+                      "ref": "theirs.level"
+                    },
+                    {
+                      "lit": 2
+                    }
+                  ]
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "ref": "success"
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "count",
+                "type": "number",
+                "value": {
+                  "lit": 0
+                }
+              },
+              {
+                "op": "set",
+                "name": "more",
+                "type": "number",
+                "value": {
+                  "lit": 0
+                }
+              },
+              {
+                "op": "set",
+                "name": "wound",
+                "type": "number",
+                "value": {
+                  "lit": 2
+                }
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "weapon"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "set",
+                    "name": "count",
+                    "type": "number",
+                    "value": {
+                      "ref": "resource.thrust-dice"
+                    }
+                  },
+                  {
+                    "op": "set",
+                    "name": "more",
+                    "type": "number",
+                    "value": {
+                      "calc": "add",
+                      "of": [
+                        {
+                          "ref": "resource.thrust-more"
+                        },
+                        {
+                          "lit": -1
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "op": "set",
+                    "name": "wound",
+                    "type": "number",
+                    "value": {
+                      "lit": 2
+                    }
+                  }
+                ],
+                "else": []
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "weapon"
+                    },
+                    {
+                      "lit": 2
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "set",
+                    "name": "count",
+                    "type": "number",
+                    "value": {
+                      "ref": "resource.thrust-dice"
+                    }
+                  },
+                  {
+                    "op": "set",
+                    "name": "more",
+                    "type": "number",
+                    "value": {
+                      "calc": "add",
+                      "of": [
+                        {
+                          "ref": "resource.thrust-more"
+                        },
+                        {
+                          "lit": 0
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "op": "set",
+                    "name": "wound",
+                    "type": "number",
+                    "value": {
+                      "lit": 4
+                    }
+                  }
+                ],
+                "else": []
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "weapon"
+                    },
+                    {
+                      "lit": 3
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "set",
+                    "name": "count",
+                    "type": "number",
+                    "value": {
+                      "ref": "resource.swing-dice"
+                    }
+                  },
+                  {
+                    "op": "set",
+                    "name": "more",
+                    "type": "number",
+                    "value": {
+                      "calc": "add",
+                      "of": [
+                        {
+                          "ref": "resource.swing-more"
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "op": "set",
+                    "name": "wound",
+                    "type": "number",
+                    "value": {
+                      "lit": 3
+                    }
+                  }
+                ],
+                "else": []
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "weapon"
+                    },
+                    {
+                      "lit": 4
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "set",
+                    "name": "count",
+                    "type": "number",
+                    "value": {
+                      "ref": "resource.thrust-dice"
+                    }
+                  },
+                  {
+                    "op": "set",
+                    "name": "more",
+                    "type": "number",
+                    "value": {
+                      "calc": "add",
+                      "of": [
+                        {
+                          "ref": "resource.thrust-more"
+                        },
+                        {
+                          "lit": 2
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "op": "set",
+                    "name": "wound",
+                    "type": "number",
+                    "value": {
+                      "lit": 4
+                    }
+                  }
+                ],
+                "else": []
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "weapon"
+                    },
+                    {
+                      "lit": 5
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "set",
+                    "name": "count",
+                    "type": "number",
+                    "value": {
+                      "ref": "resource.swing-dice"
+                    }
+                  },
+                  {
+                    "op": "set",
+                    "name": "more",
+                    "type": "number",
+                    "value": {
+                      "calc": "add",
+                      "of": [
+                        {
+                          "ref": "resource.swing-more"
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "op": "set",
+                    "name": "wound",
+                    "type": "number",
+                    "value": {
+                      "lit": 2
+                    }
+                  }
+                ],
+                "else": []
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "weapon"
+                    },
+                    {
+                      "lit": 6
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "set",
+                    "name": "count",
+                    "type": "number",
+                    "value": {
+                      "ref": "resource.thrust-dice"
+                    }
+                  },
+                  {
+                    "op": "set",
+                    "name": "more",
+                    "type": "number",
+                    "value": {
+                      "calc": "add",
+                      "of": [
+                        {
+                          "ref": "resource.thrust-more"
+                        },
+                        {
+                          "lit": 2
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "op": "set",
+                    "name": "wound",
+                    "type": "number",
+                    "value": {
+                      "lit": 4
+                    }
+                  }
+                ],
+                "else": []
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "weapon"
+                    },
+                    {
+                      "lit": 7
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "set",
+                    "name": "count",
+                    "type": "number",
+                    "value": {
+                      "ref": "resource.thrust-dice"
+                    }
+                  },
+                  {
+                    "op": "set",
+                    "name": "more",
+                    "type": "number",
+                    "value": {
+                      "calc": "add",
+                      "of": [
+                        {
+                          "ref": "resource.thrust-more"
+                        },
+                        {
+                          "lit": -1
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "op": "set",
+                    "name": "wound",
+                    "type": "number",
+                    "value": {
+                      "lit": 4
+                    }
+                  }
+                ],
+                "else": []
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "weapon"
+                    },
+                    {
+                      "lit": 8
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "set",
+                    "name": "count",
+                    "type": "number",
+                    "value": {
+                      "lit": 2
+                    }
+                  },
+                  {
+                    "op": "set",
+                    "name": "more",
+                    "type": "number",
+                    "value": {
+                      "calc": "add",
+                      "of": [
+                        {
+                          "lit": 0
+                        },
+                        {
+                          "lit": 2
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "op": "set",
+                    "name": "wound",
+                    "type": "number",
+                    "value": {
+                      "lit": 2
+                    }
+                  }
+                ],
+                "else": []
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "weapon"
+                    },
+                    {
+                      "lit": 9
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "set",
+                    "name": "count",
+                    "type": "number",
+                    "value": {
+                      "lit": 5
+                    }
+                  },
+                  {
+                    "op": "set",
+                    "name": "more",
+                    "type": "number",
+                    "value": {
+                      "calc": "add",
+                      "of": [
+                        {
+                          "lit": 0
+                        },
+                        {
+                          "lit": 0
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "op": "set",
+                    "name": "wound",
+                    "type": "number",
+                    "value": {
+                      "lit": 2
+                    }
+                  }
+                ],
+                "else": []
+              },
+              {
+                "op": "roll",
+                "as": "damage",
+                "count": {
+                  "ref": "count"
+                },
+                "sides": 6,
+                "mode": "sum",
+                "modifiers": []
+              },
+              {
+                "op": "set",
+                "name": "through",
+                "type": "number",
+                "value": {
+                  "calc": "sub",
+                  "of": [
+                    {
+                      "calc": "add",
+                      "of": [
+                        {
+                          "read": "damage",
+                          "reading": "sum"
+                        },
+                        {
+                          "ref": "more"
+                        }
+                      ]
+                    },
+                    {
+                      "ref": "aim.resource.armour"
+                    }
+                  ]
+                }
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "gt",
+                  "of": [
+                    {
+                      "ref": "through"
+                    },
+                    {
+                      "lit": 0
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "set",
+                    "name": "harm",
+                    "type": "number",
+                    "value": {
+                      "calc": "max",
+                      "of": [
+                        {
+                          "lit": 1
+                        },
+                        {
+                          "calc": "div",
+                          "of": [
+                            {
+                              "calc": "mul",
+                              "of": [
+                                {
+                                  "ref": "through"
+                                },
+                                {
+                                  "ref": "wound"
+                                }
+                              ]
+                            },
+                            {
+                              "lit": 2
+                            }
+                          ],
+                          "round": "floor"
+                        }
+                      ]
+                    }
+                  }
+                ],
+                "else": []
+              }
+            ],
+            "else": []
+          }
+        ]
+      },
+      {
+        "id": "foe-blow",
+        "label": "An enemy's attack roll",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          }
+        ],
+        "player_action": false,
+        "steps": [
+          {
+            "op": "call",
+            "procedure": "success",
+            "as": "mine",
+            "inputs": {
+              "skill": {
+                "ref": "resource.skill-level"
+              }
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "sure",
+            "set": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "mine.level"
+                },
+                {
+                  "lit": 3
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "sure",
+                "set": {
+                  "lit": 1
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "mine.level"
+                },
+                {
+                  "lit": 2
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "dodge",
+        "label": "Dodge roll",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          }
+        ],
+        "player_action": false,
+        "steps": [
+          {
+            "op": "set",
+            "name": "score",
+            "type": "number",
+            "value": {
+              "ref": "resource.dodge"
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "lt",
+              "of": [
+                {
+                  "calc": "mul",
+                  "of": [
+                    {
+                      "lit": 3
+                    },
+                    {
+                      "ref": "resource.hp"
+                    }
+                  ]
+                },
+                {
+                  "ref": "resource.max-hp"
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "score",
+                "type": "number",
+                "value": {
+                  "calc": "div",
+                  "of": [
+                    {
+                      "ref": "score"
+                    },
+                    {
+                      "lit": 2
+                    }
+                  ],
+                  "round": "ceil"
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "call",
+            "procedure": "success",
+            "as": "mine",
+            "inputs": {
+              "skill": {
+                "ref": "score"
+              }
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "all": [
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "mine.level"
+                    },
+                    {
+                      "lit": 2
+                    }
+                  ]
+                },
+                {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "aim.resource.sure"
+                    },
+                    {
+                      "lit": 0
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "parry",
+        "label": "Parry roll",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          }
+        ],
+        "player_action": false,
+        "steps": [
+          {
+            "op": "set",
+            "name": "score",
+            "type": "number",
+            "value": {
+              "ref": "resource.parry"
+            }
+          },
+          {
+            "op": "call",
+            "procedure": "success",
+            "as": "mine",
+            "inputs": {
+              "skill": {
+                "ref": "score"
+              }
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "all": [
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "mine.level"
+                    },
+                    {
+                      "lit": 2
+                    }
+                  ]
+                },
+                {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "aim.resource.sure"
+                    },
+                    {
+                      "lit": 0
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "block",
+        "label": "Block roll",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          }
+        ],
+        "player_action": false,
+        "steps": [
+          {
+            "op": "set",
+            "name": "score",
+            "type": "number",
+            "value": {
+              "ref": "resource.block"
+            }
+          },
+          {
+            "op": "call",
+            "procedure": "success",
+            "as": "mine",
+            "inputs": {
+              "skill": {
+                "ref": "score"
+              }
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "all": [
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "mine.level"
+                    },
+                    {
+                      "lit": 2
+                    }
+                  ]
+                },
+                {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "aim.resource.sure"
+                    },
+                    {
+                      "lit": 0
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "journeys": {
+      "version": 1,
+      "beats": [
+        {
+          "id": "new-turn",
+          "label": "A new turn",
+          "turns": 1,
+          "gives": [
+            {
+              "do": "change",
+              "resource": "actions",
+              "by": 1
+            }
+          ]
+        }
+      ],
+      "fight": {
+        "attacks": [
+          {
+            "id": "strike",
+            "label": "Attack",
+            "needs": [
+              {
+                "is": "resource",
+                "resource": "standing",
+                "at_least": 1
+              }
+            ],
+            "cost": [
+              {
+                "resource": "actions",
+                "amount": 1
+              }
+            ],
+            "check": {
+              "uses": "blow"
+            },
+            "harm": {
+              "resource": "hp",
+              "amount": 0,
+              "from": "harm"
+            }
+          }
+        ],
+        "foes": [
+          {
+            "id": "enemy",
+            "label": "Any enemy",
+            "others": true,
+            "health": "hp",
+            "starts": {
+              "hp": 10,
+              "skill-level": 10,
+              "dodge": 8,
+              "armour": 0
+            },
+            "reads": {
+              "hp": "hp",
+              "skill-level": "skill-level",
+              "dodge": "dodge",
+              "armour": "armour"
+            },
+            "moves": [
+              {
+                "id": "strike",
+                "label": "Strikes",
+                "check": {
+                  "uses": "foe-blow"
+                },
+                "harm": {
+                  "resource": "hp",
+                  "amount": 0,
+                  "own": true,
+                  "less": "armour"
+                }
+              }
+            ]
+          }
+        ],
+        "turn_label": "Let the enemy act",
+        "defeat": {
+          "resource": "standing",
+          "says": "Nobody is left standing."
+        },
+        "defences": [
+          {
+            "id": "dodge",
+            "label": "Dodge",
+            "check": {
+              "uses": "dodge"
+            },
+            "avoids": true
+          },
+          {
+            "id": "parry",
+            "label": "Parry",
+            "needs": [
+              {
+                "is": "resource",
+                "resource": "parry",
+                "at_least": 1
+              }
+            ],
+            "check": {
+              "uses": "parry"
+            },
+            "avoids": true
+          },
+          {
+            "id": "block",
+            "label": "Block with your shield",
+            "needs": [
+              {
+                "is": "resource",
+                "resource": "block",
+                "at_least": 1
+              }
+            ],
+            "check": {
+              "uses": "block"
+            },
+            "avoids": true
+          }
+        ]
+      }
+    }
+  }
+}
