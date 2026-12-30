@@ -4,6 +4,7 @@ import json
 import sqlite3
 import threading
 import time
+from contextlib import ExitStack
 from pathlib import Path
 from statistics import median
 
@@ -255,28 +256,53 @@ def test_a_new_game_and_an_unknown_address_need_no_python(name, tmp_path):
 
 
 ACTIONS = 1000
+TIMED = 50
+
+
+def side_by_side(path, folder, seat, play, *ages):
+    """How long an action takes at tables that have played this many, the oldest last.
+
+    They play in turn, press for press, so that a busy machine slows each alike.
+    ``play`` puts one numbered action to a player, and says how long it took.
+    The player of the oldest table comes back too, whose browser holds its seat."""
+    tables = []
+    with ExitStack() as open_tables:
+        for age in ages:
+            (folder / str(age)).mkdir()
+            gm, player = Seat("host-of-this-test"), Seat("guest-of-this-test")
+            open_tables.enter_context(older_host(path, folder / str(age) / "table.sqlite", gm, player))
+            assert player.ask("/api/seats/claim", {"seat": seat})[0] == 200
+            for turn in range(age):
+                play(turn, player)
+            tables.append((age, player))
+        took = {age: [] for age in ages}
+        for turn in range(TIMED):
+            for age, player in tables:
+                took[age].append(play(age + turn, player))
+    return [median(took[age]) for age in ages], tables[-1][1]
 
 
 def test_action_1000_takes_about_as_long_as_action_50(tmp_path):
-    path, database = written("d20", tmp_path), tmp_path / "table.sqlite"
-    gm, player = Seat("host-of-this-test"), Seat("guest-of-this-test")
-    took, thrown = [], 0
-    with older_host(path, database, gm, player):
-        assert player.ask("/api/seats/claim", {"seat": "pc"})[0] == 200
-        for turn in range(ACTIONS):
-            # A check, then its dice, so that every second action adds to the roll log.
-            body = {"type": "continue_roll"} if turn % 2 else {"type": "check", "ability": "STR", "dc": 12}
-            began = time.perf_counter()
-            status, reply = player.ask("/api/act", {**body, "command_id": f"c-{turn}"})
-            took.append(time.perf_counter() - began)
-            assert status == 200, reply
-            thrown += turn % 2
-        lines = reply["transcript_before"] + len(reply["transcript"])
-        assert lines > ACTIONS / 2 > len(reply["transcript"])
+    path = written("d20", tmp_path)
+    replies = []
+
+    def play(turn, player):
+        # A check, then its dice, so that every second action adds to the roll log.
+        body = {"type": "continue_roll"} if turn % 2 else {"type": "check", "ability": "STR", "dc": 12}
+        began = time.perf_counter()
+        status, reply = player.ask("/api/act", {**body, "command_id": f"c-{turn}"})
+        took = time.perf_counter() - began
+        assert status == 200, reply
+        replies.append(reply)
+        return took
+
+    (early, middle, late), _ = side_by_side(path, tmp_path, "pc", play, 50, 450, ACTIONS)
+    lines = replies[-1]["transcript_before"] + len(replies[-1]["transcript"])
+    assert lines > ACTIONS / 2 > len(replies[-1]["transcript"])
     # The screen fills up over the first few hundred actions. After that nothing grows.
-    early, middle, late = (median(took[at:at + 50]) for at in (50, 450, ACTIONS - 50))
     assert late < middle * 1.5, (early, middle, late)
     assert late < early * 2.5, (early, middle, late)
+    database, thrown = tmp_path / str(ACTIONS) / "table.sqlite", (ACTIONS + TIMED) // 2
     # The save still has all of it.
     with sqlite3.connect(f"{database}.catalog.sqlite") as saved:
         (rolls,), = saved.execute("SELECT COUNT(*) FROM roll_log")
@@ -300,24 +326,20 @@ procedures:
 
 
 def test_a_written_game_answers_as_fast_after_a_thousand_actions(tmp_path):
-    path, database = tmp_path / "dock.yaml", tmp_path / "table.sqlite"
+    path, database = tmp_path / "dock.yaml", tmp_path / str(ACTIONS) / "table.sqlite"
     path.write_text(DOCK, encoding="utf-8")
-    took = []
 
-    def play(turn: int) -> tuple[int, dict]:
-        return player.ask("/api/act", {"type": "kernel_action", "action": "mark", "actor": "ada",
-                                       "command_id": f"c-{turn}"})
+    def play(turn, player):
+        body = {"type": "kernel_action", "action": "mark", "actor": "ada", "command_id": f"c-{turn}"}
+        began = time.perf_counter()
+        status, reply = player.ask("/api/act", body)
+        took = time.perf_counter() - began
+        assert status == 200, reply
+        return took
 
-    gm, player = Seat("host-of-this-test"), Seat("guest-of-this-test")
-    with older_host(path, database, gm, player):
-        assert player.ask("/api/seats/claim", {"seat": "ada"})[0] == 200
-        for turn in range(ACTIONS):
-            began = time.perf_counter()
-            status, reply = play(turn)
-            took.append(time.perf_counter() - began)
-            assert status == 200, reply
-    early, late = median(took[50:100]), median(took[-50:])
+    (early, late), player = side_by_side(path, tmp_path, "ada", play, 50, ACTIONS)
     assert late < early * 1.5, (early, late)
+    played = ACTIONS + TIMED
 
     def counted() -> tuple:
         with sqlite3.connect(database) as saved:
@@ -327,17 +349,16 @@ def test_a_written_game_answers_as_fast_after_a_thousand_actions(tmp_path):
 
     state, commands = counted()
     assert state < 50_000
-    assert commands == {"receipts": ACTIONS, "log:table": ACTIONS}
+    assert commands == {"receipts": played, "log:table": played}
     # A command from the start of the game is still known after a restart, and not played twice.
-    with older_host(path, database, gm, player):
+    with older_host(path, database, Seat("host-of-this-test"), player):
         assert player.ask("/api/seats/claim", {"seat": "ada"})[0] == 200
-        status, reply = play(0)
-        assert status == 200, reply
+        play(0, player)
         assert counted()[1] == commands
-        assert play(ACTIONS)[0] == 200
+        play(played, player)
     with sqlite3.connect(database) as saved:
         (last,), = saved.execute("SELECT MAX(body ->> 'seq') FROM session_command WHERE kind='log:table'")
-    assert last == ACTIONS + 1
+    assert last == played + 1
 
 
 @pytest.mark.parametrize("ruleset, book, why", [
