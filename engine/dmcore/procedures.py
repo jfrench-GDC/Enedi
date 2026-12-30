@@ -3659,7 +3659,7 @@ class Runner:
 
     def _snapshot_state(self) -> dict:
         return {
-            "values": {json.dumps(list(key)) if isinstance(key, tuple) else str(key): value
+            "values": {json.dumps(list(key), ensure_ascii=False) if isinstance(key, tuple) else str(key): value
                        for key, value in self.values.items()},
             "rng": self.rng.to_dict(),
         }
@@ -3684,7 +3684,7 @@ class Runner:
             "zones": self._result_zones(frame),
             "waiting": dict(self.pause) if self.pause else None,
             "session": self.to_dict(),
-            "values": {json.dumps(list(key)) if isinstance(key, tuple) else str(key): value
+            "values": {json.dumps(list(key), ensure_ascii=False) if isinstance(key, tuple) else str(key): value
                        for key, value in self.values.items()},
         }
         if self.settled is not None:
@@ -3720,7 +3720,7 @@ class Runner:
             "force": self.force,
             "queue": self.queue,
             "stepping": self.stepping,
-            "values": {json.dumps(list(key)): value for key, value in self.values.items()},
+            "values": {json.dumps(list(key), ensure_ascii=False): value for key, value in self.values.items()},
             "facts": list(self.facts),
             "zones": self.zones,
             **({"cards": copy.deepcopy(self.cards)} if self.cards != list(self.doc.get("cards") or []) else {}),

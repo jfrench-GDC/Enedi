@@ -837,3 +837,199 @@ class Fate(Desk):
         self.ends("recover", "The mild one (against +2)", "Will", "No, let it stand", dice=[2, 2, 2, 2])
         self.assertEqual(self.sheet("consequences")["Mild"], 1)
 
+
+class YearZero(Desk):
+    """Attribute and skill in six-sided dice, sixes counted, one push."""
+
+    def sit(self, **more):
+        self.seat("year-zero", hp=4, max_hp=4, attributes={"Strength": 3, "Agility": 2, "Wits": 3, "Empathy": 2},
+                  skills={"Fight": 2, "Move": 1, "Heal": 1, "Scout": 0}, **more)
+
+    def test_every_roll_ends_as_it_did_before(self):
+        old = engines.pool
+        self.sit()
+        for faces, (words, need) in product(combinations_with_replacement((1, 5, 6), 3), (("One", 1), ("Two", 2), ("Three", 3))):
+            with self.subTest(faces=faces, need=need):
+                before = old.roll(list(faces), need=need)
+                left = () if set(faces) == {6} else ("No, let it stand",)
+                outputs = self.ends("test", "Move", "Agility", "Neither", words, *left, dice=faces)
+                self.assertEqual((outputs["success"], outputs["hits"]), (before.success, before.total))
+
+    def test_a_push_keeps_every_six_and_rolls_the_rest(self):
+        old = engines.pool
+        self.sit()
+        for faces, again in (((6, 2, 3), (6, 1)), ((1, 2, 3), (1, 2, 4)), ((6, 6, 1), (6,))):
+            with self.subTest(faces=faces, again=again):
+                before = old.roll([6] * faces.count(6) + list(again), need=2)
+                outputs = self.ends("test", "Move", "Agility", "Neither", "Two", "Yes, roll every die that is not a 6 again", dice=faces + again)
+                self.assertEqual((outputs["success"], outputs["hits"]), (before.success, before.total))
+        # Two dice taken from a pool of two leave nothing to roll, which is a failure.
+        self.assertFalse(self.ends("test", "No skill fits", "Agility", "Very hard (−2 dice)", "One")["success"])
+
+    def test_a_fight_is_dodged_pushed_and_tended(self):
+        self.sit(others=[{"id": "bo", "name": "Bo", "hp": 4, "max_hp": 4}], enemies=[_enemy(hp=4, numbers={"dice": 3})])
+        self.ends("attack-strike", "Up close: Strength and Fight", "A heavy weapon (2 harm)", "Yes, roll every die that is not a 6 again",
+                  dice=(1, 2, 3, 4, 6, 6, 1, 1, 1), target="thing")
+        self.assertEqual(self.foe(), 1, "two sixes and a heavy weapon")
+        self.ends("foe-turn", "Take it", dice=(6, 6, 1))
+        self.assertEqual(self.sheet("hp"), 2)
+        self.live.end_turn()
+        self.ends("foe-turn", "Dodge", "No, let it stand", dice=(6, 1, 1, 6, 2, 3))
+        self.assertEqual(self.sheet("hp"), 2, "as many sixes as the blow")
+        self.live.end_turn()
+        self.ends("foe-turn", "Dodge", "No, let it stand", dice=(6, 6, 1, 6, 2, 3))
+        self.assertEqual(self.sheet("hp"), 0)
+        with self.refused(self.live):
+            self.live.play("ada", "test")
+
+    def test_wounds_are_tended_but_never_past_whole(self):
+        self.sit(others=[{"id": "bo", "name": "Bo", "hp": 3, "max_hp": 4, "attributes": {"Empathy": 2}, "skills": {}}])
+        self.ends("tend", "Neither", dice=(6, 6, 6), target="bo")
+        self.assertEqual(self.sheet("hp", "bo"), 4)
+
+
+class Forged(Desk):
+    """The best die of a few, position and effect, and stress that buys nearly everything."""
+    LEVELS = ("failure", "partial", "success", "critical")
+    EFFECTS = {"Limited effect": "limited", "Standard effect": "standard", "Great effect": "great"}
+
+    def sit(self, **more):
+        self.seat("fitd", actions={"Skirmish": 2, "Hunt": 1, "Prowl": 1, "Sway": 0}, attributes={"Insight": 1, "Prowess": 2, "Resolve": 0},
+                  **{"stress": 0, "trauma": 0, "harm": {f"Level {n}": 0 for n in (1, 2, 3)}, **more})
+
+    def test_every_roll_ends_as_it_did_before(self):
+        old = engines.fitd
+        self.sit()
+        for (skill, dots), (words, effect) in product((("Skirmish", 2), ("Hunt", 1), ("Sway", 0)), self.EFFECTS.items()):
+            for faces in combinations_with_replacement((1, 3, 4, 6), dots or 2):
+                with self.subTest(skill, faces=faces, effect=effect):
+                    before = old.action_roll(list(faces), rating=dots, effect=effect)
+                    tick = ("No, something else",) if before.success else ()
+                    outputs = self.ends("act", skill, "Risky", words, "No", *tick, dice=faces)
+                    self.assertEqual((outputs["success"], self.LEVELS[outputs["level"]]), (before.success, before.level))
+                    if before.success:
+                        self.assertEqual(outputs["ticks"], before.detail["clock_ticks"])
+
+    def test_resisting_and_pushing_cost_stress_until_a_trauma(self):
+        old = engines.fitd
+        self.sit(stress=6, others=[{"id": "bo", "name": "Bo"}])
+        stress = 6
+        for name, rating, faces in (("Prowess", 2, (6, 6)), ("Prowess", 2, (2, 5)), ("Insight", 1, (6,)), ("Resolve", 0, (5, 4))):
+            with self.subTest(name, faces=faces):
+                before = old.resistance_roll(list(faces), rating=rating).detail
+                after = old.apply_stress(stress, before["stress"] or -before["clear"])
+                self.ends("resist", name, dice=faces)
+                self.assertEqual((self.sheet("stress"), self.sheet("trauma")), (after["stress"], after["trauma"]))
+                stress = after["stress"]
+        self.ends("act", "Hunt", "Desperate (you mark experience)", "Standard effect", "Push yourself (2 stress)", dice=(1, 2))
+        after = old.apply_stress(stress, old.stress_cost("push"))
+        self.assertEqual((self.sheet("stress"), self.sheet("trauma")), (after["stress"], after["trauma"]))
+        self.assertEqual(self.sheet("trauma"), 1)
+        with self.refused(self.live):
+            self.live.play("ada", "act")
+        self.ends("return")
+        self.ends("fortune", "No dice", dice=(4, 6))
+
+    def test_harm_is_marked_at_its_level_or_worse(self):
+        self.sit(enemies=[_enemy(hp=9, numbers={"hurts": 2})])
+        self.ends("attack-strike", "Skirmish", "Risky", "Great effect", "No", dice=(6, 6), target="thing")
+        self.assertEqual(self.foe(), 5, "a critical great effect fills four")
+        for answer, dice, held in (("Take it", (), (0, 1, 0)), ("Resist", (6, 2), (1, 1, 0)), ("Take it", (), (1, 2, 0)), ("Take it", (), (1, 2, 1))):
+            more = ("Prowess",) if dice else ()
+            self.ends("foe-turn", "Resist: the harm is one level less, for stress" if dice else answer, *more, dice=dice)
+            self.assertEqual(tuple(self.sheet("harm").values()), held)
+            self.live.end_turn()
+        # Harm takes a die and a step of effect, and the third level needs help.
+        self.ends("attack-strike", "Skirmish", "Risky", "Standard effect", "A friend helps you", dice=(4, 1), target="thing")
+        self.assertEqual(self.foe(), 4)
+        self.live.play("ada", "foe-turn", "Take it")
+        self.assertEqual(self.live.engine.campaign.procedure_state["ended"], "lost")
+
+
+class OneRoll(Desk):
+    """Matching dice: how many is how hard, how high is where."""
+    BOXES = {"Head (10)": 4, "Torso (7–9)": 10, "Right arm (5–6)": 5, "Left arm (3–4)": 5, "Right leg (2)": 5, "Left leg (1)": 5}
+
+    def sit(self, **more):
+        self.seat("ore", hp=34, max_hp=34, skills={"Fight": 5, "Parry": 4, "Sight": 1}, stats={"Body": 3, "Coordination": 2}, locations=dict(self.BOXES), **more)
+
+    def kept(self, table, place="Left leg (1)"):
+        return self.live.engine.campaign.procedure_state["values"].get(json.dumps(["ada", f"{table}.{place}"]), 0)
+
+    def test_every_roll_ends_as_it_did_before(self):
+        old = engines.ore
+        self.sit()
+        for faces in ((1, 1, 1, 9, 9), (2, 2, 9, 9, 5), (1, 2, 3, 4, 5), (10, 10, 10, 10, 10), (3, 3, 5, 5, 5)):
+            for words, need in (("Any set", 0), ("At least 5", 5), ("At least 9", 9)):
+                with self.subTest(faces=faces, need=need):
+                    before = old.resolve(list(faces), difficulty=need)
+                    outputs = self.ends("test", "Fight", words, "No", dice=faces)
+                    self.assertEqual((outputs["success"], outputs["width"], outputs["height"]), (before.success, before.total, before.natural))
+        self.assertFalse(self.ends("test", "Sight", "Any set", "Badly (three dice less)")["success"])
+
+    def test_wounds_fill_boxes_as_they_did_before(self):
+        old = engines.ore
+        for blows in product((("Shock", 3), ("Killing", 2), ("Shock", 7)), repeat=2):
+            with self.subTest(blows=blows):
+                self.sit()
+                map_ = old.empty_locations()
+                for kind, amount in blows:
+                    map_ = getattr(old, f"apply_{kind.lower()}")(map_, "Left leg", amount)
+                    words = "Shock: bruises and lost breath" if kind == "Shock" else "Killing: blood and broken bones"
+                    self.ends("wound", "Left leg", words, str(amount))
+                leg = map_["Left leg"]
+                self.assertEqual(34 - self.sheet("hp"), leg["shock"] + leg["killing"])
+                self.assertEqual((self.kept("shock"), self.kept("killing")), (leg["shock"], leg["killing"]))
+
+    def test_a_parry_takes_dice_out_of_the_blow(self):
+        old = engines.ore
+        self.sit(enemies=[_enemy(hp=6, numbers={"dice": 4, "deadly": 1})])
+        self.ends("attack-strike", "Fight", "A blade or a bow (+1 harm)", "No", dice=(4, 4, 4, 1, 2), target="thing")
+        self.assertEqual(self.foe(), 2)
+        for parry in ((8, 8, 1, 2), (7, 7, 1, 2), (9, 9, 9, 9)):
+            with self.subTest(parry=parry):
+                left = self.sheet("hp")
+                known = next((w for w, h in old.sets_from(list(parry)) if h >= 8), 0)
+                after = old.knock_die([(3, 8)], 8, count=known)
+                self.ends("foe-turn", "Parry or dodge", "Parry", dice=(8, 8, 8, 1, *parry))
+                self.assertEqual(left - self.sheet("hp"), after[0][0] if after else 0)
+                self.live.end_turn()
+        self.ends("foe-turn", "Take it", dice=(10, 10, 10, 10))
+        self.assertEqual(self.live.engine.campaign.procedure_state["ended"], "lost", "a head has four boxes")
+
+
+class Amber(Desk):
+    """Nobody rolls. The better rank wins unless the contest becomes another one."""
+
+    def sit(self, **more):
+        self.seat("amber", hp=10, max_hp=10, stuff=-3, ranks={"Psyche": 40, "Strength": -10, "Endurance": 0, "Warfare": 5}, **more)
+
+    def test_the_better_rank_wins_and_the_other_moves_the_ground(self):
+        self.sit(others=[{"id": "bo", "name": "Bo", "hp": 10, "ranks": {"Psyche": 5, "Warfare": 5, "Strength": 20}}])
+        ask = lambda *answers: tuple(self.ends("contest", *answers).values())
+        self.assertEqual(ask("Psyche", "Among the best (25)"), (True, 2))
+        self.assertEqual(ask("Endurance", "Of Amber"), (True, 1))
+        self.assertEqual(ask("Warfare", "Above Amber (10)", "Lose, and live with it"), (False, 0))
+        self.assertEqual(ask("Warfare", "Above Amber (10)", "Make it about something else", "Psyche", "Of Amber"), (True, 2))
+        self.assertEqual(ask("Warfare", "Above Amber (10)", "Get help, or cheat, if the table agrees that it works"), (True, 2))
+        self.assertEqual(ask("Warfare", "Above Amber (10)", "Leave before it is settled"), (True, 3))
+        self.assertEqual([self.ends("versus", name, target="bo")["result"] for name in ("Psyche", "Warfare", "Strength")], [2, 1, 0])
+        self.assertEqual(self.ends("luck"), {"success": False, "lean": -1})
+
+    def test_a_fight_is_won_by_finding_the_weak_side(self):
+        self.sit(enemies=[_enemy(hp=6, numbers={"warfare": 30, "strength": 0, "psyche": 0})])
+        self.ends("attack-strike", "With a blade: Warfare", target="thing")
+        self.assertEqual(self.foe(), 6)
+        self.ends("foe-turn", "Take it")
+        self.assertEqual(self.sheet("hp"), 7, "25 better or more")
+        self.live.end_turn()
+        self.ends("attack-strike", "Mind to mind: Psyche", target="thing")
+        self.assertEqual(self.foe(), 3)
+        self.ends("foe-turn", "Change the footing", "Meet their mind: Psyche")
+        self.assertEqual(self.sheet("hp"), 7)
+        self.live.end_turn()
+        self.ends("attack-strike", "Mind to mind: Psyche", target="thing")
+        self.assertIsNone(self.foe())
+        self.ends("rest")
+        self.assertEqual(self.sheet("hp"), 10)
+

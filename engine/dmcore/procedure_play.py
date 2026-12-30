@@ -817,7 +817,7 @@ def _offer_view(engine, runner, actor, pending) -> dict:
         "pool": runner.pool,
         "blows": runner.blows,
         "wounds": runner.wounds,
-        "values": {json.dumps(list(key)): value for key, value in runner.values.items()},
+        "values": {json.dumps(list(key), ensure_ascii=False): value for key, value in runner.values.items()},
         "known_facts": sorted(
             fact.id for fact in engine.campaign.facts if actor in (fact.known_by or [])
         ),

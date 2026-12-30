@@ -31,6 +31,11 @@ def _held(new, old):
             return [{label: text} for row, text in zip(before, value) for label in row]
         if before == "" and value == 1:
             return ""  # an empty line to write on is a box that is free
+        if isinstance(before, dict) and "boxes" in before:
+            return {"boxes": value, "shock": 0, "killing": 0}  # nobody starts hurt
+        if isinstance(before, list) and isinstance(value, list):
+            # A power keeps the price it was bought for beside it.
+            return [row.split(" (")[0] if row not in before else row for row in value]
         if isinstance(before, float) and isinstance(value, str):
             return float(value)  # quarters are written out, such as 5.25
         if not isinstance(value, dict) or not isinstance(before, dict):
@@ -72,6 +77,7 @@ REFUSED_NOW = {
     "osr": ("shield",), "fifth": ("shield", "class_skills", "expertise"),
     "fourth": ("shield", "weapon_ability", "alignment", "trained"),
     "coc7": ("method",), "brp": ("method",),
+    "amber": ("rank_strength", "rank_warfare", "powers"),
 }
 
 
