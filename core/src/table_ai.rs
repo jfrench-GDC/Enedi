@@ -279,6 +279,9 @@ pub fn turn(
         .filter_map(|row| row["text"].as_str())
         .take(6)
         .collect();
+    // Someone who asks to hear it again is not told that it was said.
+    let recalls = typed_line::asks_to_hear_again(line);
+    let read: &[String] = if recalls { &[] } else { &outcome.read };
     // What the first try would have said again. It is read out after all when the
     // second try has nothing better: a repeat may be the right answer.
     let mut repeat = String::new();
@@ -333,19 +336,15 @@ pub fn turn(
         let words = if model.kind == SCRIPTED {
             words
         } else {
-            gm_context::grounded(
-                &now,
-                &spoken,
-                line,
-                raw,
-                person.as_deref(),
-                &prompt,
-                &outcome.read,
-            )
+            gm_context::grounded(&now, &spoken, line, raw, person.as_deref(), &prompt, read)
         };
         // A small model can send an earlier reply again, word for word.
-        let parrots = !again && model.kind != SCRIPTED && !played && told.contains(&words.as_str());
-        let old = words.is_empty() || told.contains(&words.as_str());
+        // What was played has to be told even so, unless the author's words did.
+        let same = !recalls && told.contains(&words.as_str());
+        let speech = !recalls && says_again(&words, &told);
+        let free = !moved && outcome.read.is_empty();
+        let parrots = !again && model.kind != SCRIPTED && ((same && !played) || (speech && free));
+        let old = words.is_empty() || same || speech;
         let words = if again && old && !repeat.is_empty() {
             std::mem::take(&mut repeat)
         } else {
@@ -363,7 +362,11 @@ pub fn turn(
         }
         if !again {
             messages.push(json!({"role": "assistant", "content": raw}));
-            let why = if parrots { SAME } else { AGAIN };
+            let why = match (parrots, same) {
+                (true, true) => SAME,
+                (true, false) => SPEECH,
+                _ => AGAIN,
+            };
             messages.push(json!({"role": "user", "content": why}));
             repeat = words;
         }
@@ -378,6 +381,21 @@ pub fn turn(
 const AGAIN: &str = "[That reply told things that are not in GAME STATE, or spoke for someone who may not speak now, so it was not read out. Answer the player again, shorter, and only with what GAME STATE holds.]";
 
 const SAME: &str = "[You have said that already, word for word, so it was not read out. Answer what the player has just said.]";
+
+const SPEECH: &str = "[A speech in that reply was given before, word for word, so it was not read out. Answer again, with other words for what is said, or with no speech at all.]";
+
+/// Whether a reply has somebody give a speech that an earlier one held. A few
+/// words, such as "Stay back!", may well be said twice.
+fn says_again(words: &str, told: &[&str]) -> bool {
+    let even = words.replace(['“', '”'], "\"");
+    let mut speeches = even.split('"').skip(1).step_by(2);
+    speeches.any(|speech| {
+        speech.split_whitespace().count() > 4
+            && told
+                .iter()
+                .any(|old| old.replace(['“', '”'], "\"").contains(speech.trim()))
+    })
+}
 
 /// Who said a line, and the words.
 struct Speaker<'a> {
@@ -448,7 +466,8 @@ fn play_line(
         // A name in the line is surer than the model's own count.
         person = typed_line::addressed(&people, said.line)
             .or(reading.to)
-            .or_else(|| typed_line::you(now, &people, said.line));
+            .or_else(|| typed_line::you(now, &people, said.line))
+            .filter(|_| !typed_line::asks_how_it_stands(said.line));
         let done: Vec<&Choice> = tried.iter().map(|(_, done)| done).collect();
         let mut picked = reading.choice;
         // The words name another thing than the pick strikes with.
