@@ -279,7 +279,12 @@ impl SceneGraph {
                 closed(kept.trim())
             })
             .collect();
-        let mut out = lines.join("\n");
+        let speaker = person.map(|person| self.name(person));
+        let mut out = lines
+            .iter()
+            .map(|line| speaker.map_or(line.as_str(), |name| unquoted(line, name)))
+            .collect::<Vec<_>>()
+            .join("\n");
         while out.contains("\n\n\n") {
             out = out.replace("\n\n\n", "\n\n");
         }
@@ -342,6 +347,17 @@ fn parted(sentence: &str, quoted: &mut bool) -> (String, String) {
         }
     }
     (narrated, speech)
+}
+
+/// A line that is all in quotation marks and tells of its own speaker is
+/// narration, which a small model sometimes writes as speech.
+fn unquoted<'a>(line: &'a str, name: &str) -> &'a str {
+    let last = name.split_whitespace().last().unwrap_or(name);
+    let inside = line
+        .strip_prefix('"')
+        .and_then(|line| line.strip_suffix('"'))
+        .filter(|inside| !inside.contains('"') && inside.starts_with(last));
+    inside.unwrap_or(line)
 }
 
 /// Whether narration shows a person, rather than something of theirs: "Maren

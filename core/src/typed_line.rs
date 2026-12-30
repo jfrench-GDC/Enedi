@@ -64,8 +64,9 @@ pub fn choices(campaign: &Value, seat: &str, line: &str) -> Vec<Choice> {
         return Vec::new();
     }
     let waiting = campaign.get("pending").is_some_and(|row| !row.is_null());
-    // A line that only asks something moves nobody and strikes nobody.
-    let asking = only_asks(line);
+    // A line that only asks something, or thinks it over, moves nobody and
+    // strikes nobody.
+    let asking = only_asks(line) || only_muses(line);
     let mut out = Vec::new();
     if !waiting && !asking {
         go_and_handle(campaign, seat, &mut out);
@@ -175,25 +176,177 @@ fn go_and_handle(campaign: &Value, seat: &str, out: &mut Vec<Choice>) {
     }
 }
 
-/// Whether the words themselves ask for one more step after those that are done.
-/// The first step may be put in any words. A later one has to share a word with
-/// its choice that no step before it had, so that a model which goes on
-/// choosing does not walk the party on past where they said.
-pub fn asks_for_more(line: &str, choice: &Choice, done: &[&Choice]) -> bool {
-    let words = |words: &str| -> Vec<String> {
-        words
-            .to_lowercase()
-            .split(|c: char| !c.is_alphanumeric())
-            .filter(|word| word.chars().count() > 3)
-            // "stones" and "stone" are one word here.
-            .map(|word| word.trim_end_matches('s').to_string())
-            .collect()
+/// The telling words of a phrase. "stones" and "stone" are one word here.
+fn telling(words: &str) -> Vec<String> {
+    words
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| word.chars().count() > 3)
+        .map(|word| word.trim_end_matches('s').to_string())
+        .collect()
+}
+
+/// Words that turn a deed into a thought, a refusal or a plan for later.
+const HEDGES: &[&str] = &[
+    "not", "never", "don", "won", "cannot", "if", "would", "wouldn", "could", "couldn", "should",
+    "might", "maybe", "perhaps", "think", "wonder", "later", "almost",
+];
+
+fn hedged(line: &str) -> bool {
+    line.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|word| HEDGES.contains(&word))
+}
+
+/// How many of a choice's own words the line holds, of how many. Whom it is
+/// aimed at does not count, since a name alone asks for nothing. Neither does a
+/// word that an earlier step of the same line has used.
+fn shared(line: &str, choice: &Choice, done: &[&Choice]) -> (usize, usize) {
+    let deed = |choice: &Choice| {
+        let label = choice.label.as_str();
+        let deed = match choice.command["target"].is_string() {
+            true => label.rsplit_once(", at ").map_or(label, |(deed, _)| deed),
+            false => label,
+        };
+        telling(deed)
     };
-    let spent: Vec<String> = done.iter().flat_map(|done| words(&done.label)).collect();
-    let said = words(line);
-    words(&choice.label)
+    let spent: Vec<String> = done.iter().flat_map(|done| deed(done)).collect();
+    let mut own = deed(choice);
+    own.retain(|word| !spent.contains(word));
+    let said = telling(line);
+    let held = own.iter().filter(|word| said.contains(word)).count();
+    (held, own.len())
+}
+
+/// Whether the line plainly asks for this choice in the choice's own words. The
+/// model's pick needs no second look then.
+pub fn plainly(line: &str, choice: &Choice, done: &[&Choice]) -> bool {
+    let (held, of) = shared(line, choice, done);
+    held > 0 && held * 2 >= of && !hedged(line)
+}
+
+/// The one choice that a line names in full, or the way it sets off on. A small
+/// model can miss either.
+pub fn named_outright(line: &str, choices: &[Choice]) -> Option<usize> {
+    if let Some(way) = sets_off(line, choices) {
+        return Some(way);
+    }
+    if hedged(line) || only_asks(line) {
+        return None;
+    }
+    let mut full = choices.iter().enumerate().filter(|(_, choice)| {
+        let (held, of) = shared(line, choice, &[]);
+        choice.blocked != DONE && of > 1 && held == of
+    });
+    let first = full.next()?.0;
+    full.next().is_none().then_some(first)
+}
+
+/// The way a line plainly sets off on: "I go back to the square and ask her".
+/// A small model fixes on the last thing said and forgets the walk before it.
+fn sets_off(line: &str, choices: &[Choice]) -> Option<usize> {
+    const GOING: &[&str] = &[
+        "go", "head", "walk", "run", "return", "cross", "climb", "move", "travel", "hurry",
+        "enter", "step", "leave", "ride", "follow",
+    ];
+    let line = line.to_lowercase();
+    let words: Vec<&str> = line
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    let who = words
         .iter()
-        .any(|word| said.contains(word) && !spent.contains(word))
+        .position(|word| matches!(*word, "i" | "we" | "let"))?;
+    let verb = words[who..]
+        .iter()
+        .take(4)
+        .position(|word| GOING.contains(word))?;
+    if words[who..who + verb]
+        .iter()
+        .any(|word| HEDGES.contains(word))
+    {
+        return None;
+    }
+    let toward: Vec<&str> = words[who + verb + 1..]
+        .iter()
+        .copied()
+        .take_while(|word| !matches!(*word, "and" | "then" | "but" | "from"))
+        .collect();
+    let toward = telling(&toward.join(" "));
+    let mut found = choices.iter().enumerate().filter(|(_, choice)| {
+        let name = choice.label.strip_prefix("Go to ").unwrap_or("");
+        is_way(choice) && telling(name).iter().any(|word| toward.contains(word))
+    });
+    let first = found.next()?.0;
+    found.next().is_none().then_some(first)
+}
+
+/// Whether a choice takes the party somewhere.
+pub fn is_way(choice: &Choice) -> bool {
+    choice.command["type"] == "move"
+}
+
+const CHECKING: &str = "You check one thing about a player's typed words at a game table: whether they say that the player's character does the DEED now.
+
+- true: the words say it, in any words. \"I punch him\" is the deed \"Attack\". \"I swing the plank at the red man\" is \"Swing the nail board, at Red Townsman\".
+- false: the words only talk, plead, threaten, think, wonder, refuse, or ask what would happen.
+- false: the words are about another thing, person or place than the deed is, or ask a different question.
+- false: the deed gives, spends or uses something that the words do not mention.
+
+Answer with JSON only: {\"words\": \"<what the character does, in a few words>\", \"same\": true or false}";
+
+/// A second look at a pick that the words do not plainly ask for. A wrong press
+/// costs the player something, and asking once more costs a moment.
+pub fn check(line: &str, choice: &Choice) -> Vec<Value> {
+    vec![
+        json!({"role": "system", "content": CHECKING}),
+        json!({"role": "user", "content": format!("DEED: {}\nWORDS: {line}", choice.label)}),
+    ]
+}
+
+/// The form a local model's second look is held to.
+pub fn check_form() -> Value {
+    json!({
+        "type": "object",
+        "properties": {"words": {"type": "string"}, "same": {"type": "boolean"}},
+        "required": ["words", "same"],
+    })
+}
+
+/// Whether the second look agreed. Anything unclear is a no.
+pub fn agreed(raw: &str) -> bool {
+    answer(raw).is_some_and(|found| found["same"] == true)
+}
+
+/// The last JSON object in a reply. It holds no other, and a model may send its
+/// answer twice.
+fn answer(raw: &str) -> Option<Value> {
+    let end = raw.rfind('}')?;
+    let start = raw[..=end].rfind('{')?;
+    serde_json::from_str(&raw[start..=end]).ok()
+}
+
+/// Whether every part of a line says what is not done, or not done yet: "I
+/// think about hitting him, but I don't."
+fn only_muses(line: &str) -> bool {
+    const MUSING: &[&str] = &[
+        "not", "never", "don", "won", "would", "wouldn", "might", "maybe", "perhaps", "if",
+        "later", "almost", "consider", "wonder",
+    ];
+    let line = line.to_lowercase();
+    let mut parts = line
+        .split([',', '.', '!', '?', ';', '—'])
+        // One word alone is a name being called.
+        .filter(|part| part.split_whitespace().count() > 1)
+        .peekable();
+    parts.peek().is_some()
+        && parts.all(|part| {
+            part.contains("think about")
+                || part.contains("thinking of")
+                || part
+                    .split(|c: char| !c.is_alphanumeric())
+                    .any(|word| MUSING.contains(&word))
+        })
 }
 
 /// Whether every sentence of a line is a question.
@@ -219,20 +372,49 @@ pub fn people(campaign: &Value) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The one person here whom a line names, if it names just one.
-pub fn addressed(people: &[(String, String)], line: &str) -> Option<String> {
+/// The people whom a line names.
+pub fn named<'a>(people: &'a [(String, String)], line: &str) -> Vec<&'a str> {
     let line = line.to_lowercase();
     let words: Vec<&str> = line
         .split(|c: char| !c.is_alphanumeric())
         .filter(|word| !word.is_empty())
         .collect();
-    let mut named = people.iter().filter(|(_, name)| {
-        let last = name.to_lowercase();
-        let last = last.split_whitespace().last().unwrap_or("");
+    let called = |name: &str| {
+        let name = name.to_lowercase();
+        let last = name.split_whitespace().last().unwrap_or("");
         last.len() > 2 && words.contains(&last)
-    });
-    let first = named.next()?;
-    named.next().is_none().then(|| first.0.clone())
+    };
+    people
+        .iter()
+        .filter(|(_, name)| called(name))
+        .map(|(id, _)| id.as_str())
+        .collect()
+}
+
+/// The one person here whom a line names, if it names just one.
+pub fn addressed(people: &[(String, String)], line: &str) -> Option<String> {
+    match named(people, line)[..] {
+        [one] => Some(one.to_string()),
+        _ => None,
+    }
+}
+
+/// Whom a line speaks to when it says "you" and no name: the person last spoken
+/// to here, or the only one there is.
+pub fn you(campaign: &Value, people: &[(String, String)], line: &str) -> Option<String> {
+    let calls = line
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|word| matches!(word, "you" | "your"));
+    if !calls {
+        return None;
+    }
+    let last = last_spoken_to(campaign);
+    let last = last.filter(|last| people.iter().any(|(id, _)| id == last));
+    last.or_else(|| match people {
+        [(only, _)] => Some(only.clone()),
+        _ => None,
+    })
 }
 
 /// The question put to the model. `done` is what these words did already.
@@ -291,11 +473,7 @@ pub fn form(choices: usize, people: usize) -> Value {
 
 /// Read what came back. Anything unclear is no choice.
 pub fn reading(raw: &str, choices: usize, people: &[(String, String)]) -> Reading {
-    let found = raw.rfind('}').and_then(|end| {
-        let start = raw[..=end].find('{')?;
-        serde_json::from_str::<Value>(&raw[start..=end]).ok()
-    });
-    let Some(found) = found else {
+    let Some(found) = answer(raw) else {
         return Reading::default();
     };
     let number = |key: &str, most: usize| {
@@ -345,41 +523,109 @@ mod tests {
     }
 
     #[test]
-    fn a_later_step_needs_words_of_its_own() {
-        let choice = |label: &str| Choice {
+    fn a_line_that_sets_off_goes_there() {
+        let go = |name: &str| Choice {
+            label: format!("Go to {name}"),
+            blocked: String::new(),
+            op: "scenario",
+            command: json!({"type": "move", "location": name}),
+        };
+        let ways = [go("The Square"), go("The Cold Bridge")];
+        let to = |line: &str| sets_off(line, &ways);
+        assert_eq!(
+            to("I go back to the square and ask Maren for a stone."),
+            Some(0)
+        );
+        assert_eq!(to("Fine. I'll head for the bridge."), Some(1));
+        for stays in [
+            "I will not go to the bridge.",
+            "Maren, go to the square!",
+            "I ask about the bridge.",
+            "I walk around and look at the bridge.",
+            "I go to the river.",
+        ] {
+            assert_eq!(to(stays), None, "{stays}");
+        }
+    }
+
+    #[test]
+    fn a_thought_is_not_a_deed() {
+        for thought in [
+            "I think about attacking Halven, but I don't.",
+            "I would never hit you, Halven.",
+            "I might walk to the causeway later.",
+        ] {
+            assert!(only_muses(thought), "{thought}");
+        }
+        for deed in [
+            "I think I'll go to the bridge.",
+            "I don't wait, I attack!",
+            "Let me pass. I would not harm you.",
+            "...",
+        ] {
+            assert!(!only_muses(deed), "{deed}");
+        }
+    }
+
+    fn choice(label: &str) -> Choice {
+        Choice {
             label: label.into(),
             blocked: String::new(),
             op: "submit",
-            command: Value::Null,
-        };
-        let more = |line: &str, next: &str, done: &[&str]| {
+            command: json!({"type": "play"}),
+        }
+    }
+
+    #[test]
+    fn a_pick_in_other_words_gets_a_second_look() {
+        let sure = |line: &str, next: &str, done: &[&str]| {
             let done: Vec<Choice> = done.iter().map(|label| choice(label)).collect();
-            asks_for_more(line, &choice(next), &done.iter().collect::<Vec<_>>())
+            plainly(line, &choice(next), &done.iter().collect::<Vec<_>>())
         };
         let cottage = "I walk over to the cottage.";
-        assert!(!more(
+        assert!(sure(cottage, "Go to Maren's Cottage", &[]));
+        assert!(!sure(
             cottage,
             "Go to The Square",
             &["Go to Maren's Cottage"]
         ));
         let bridge = "I head for the bridge.";
-        assert!(more(bridge, "Go to The Cold Bridge", &["Go to The Square"]));
-        assert!(!more(
-            bridge,
-            "Go to The Hollow",
-            &["Go to The Square", "Go to The Cold Bridge"]
-        ));
-        let ask = "I go back to the square and ask Maren for a warm hearthstone.";
-        assert!(more(
-            ask,
-            "Ask for a hearthstone that is still warm",
-            &["Go to The Square"]
-        ));
-        assert!(!more(
-            "I hit Halven.",
-            "Finesse, at Halven",
-            &["Brawn, at Halven"]
-        ));
+        assert!(sure(bridge, "Go to The Cold Bridge", &["Go to The Square"]));
+        assert!(!sure(bridge, "Go to The Hollow", &["Go to The Square"]));
+        let ring = "Give him the signet ring and ask to pass";
+        assert!(sure("I give him the signet ring.", ring, &[]));
+        assert!(!sure("I would give him the signet ring.", ring, &[]));
+        assert!(!sure("Lower the spear. I only want to help.", ring, &[]));
+        // Naming someone is not striking them.
+        let strike = Choice {
+            command: json!({"type": "play", "target": "ashward"}),
+            ..choice("Attack, at Ashward")
+        };
+        assert!(!plainly("Stay back, Ashward!", &strike, &[]));
+        assert!(plainly("I attack Ashward!", &strike, &[]));
+    }
+
+    #[test]
+    fn a_choice_named_in_full_is_the_one_meant() {
+        let desk = [
+            choice("Hold the Hearth Charm close"),
+            choice("Hold out the warm hearthstone"),
+        ];
+        let line = "I hold out the warm hearthstone to the shape.";
+        assert_eq!(named_outright(line, &desk), Some(1));
+        assert_eq!(named_outright("I hold my breath.", &desk), None);
+        assert_eq!(
+            named_outright("I would never hold out the warm hearthstone.", &desk),
+            None
+        );
+    }
+
+    #[test]
+    fn a_second_look_that_is_unclear_is_a_no() {
+        assert!(agreed("{\"words\": \"attacks\", \"same\": true}"));
+        assert!(!agreed("{\"words\": \"pleads\", \"same\": false}"));
+        assert!(!agreed("true"));
+        assert!(agreed("{\"same\": true}\n</think>\n{\"same\": true}"));
     }
 
     #[test]

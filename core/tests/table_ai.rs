@@ -35,7 +35,11 @@ fn model() -> Model {
         for stream in listener.incoming() {
             let mut stream = stream.unwrap();
             let request = read_message(&mut stream);
-            let words = if request.contains(ASKING) {
+            let words = if request.contains("You check one thing") {
+                // Everything a test has the player ask for is meant, but this.
+                let meant = !request.contains("WORDS: Mind the bell");
+                json!({"words": "", "same": meant}).to_string()
+            } else if request.contains(ASKING) {
                 // A choice is set by its words, and answered by its number.
                 let wanted = choices.try_recv().unwrap_or("None of these");
                 let sent: Value =
@@ -616,6 +620,43 @@ fn a_line_the_table_played_stands_when_the_model_then_fails() {
     let last = spoken(&state).last().unwrap().clone();
     assert_eq!(last.0, "system");
     assert!(last.1.ends_with("What you did was played."), "{last:?}");
+}
+
+#[test]
+fn a_misread_line_presses_nothing() {
+    let model = model();
+    let table = table_of("misread", ai(&model.url), guarded());
+    let mut ada = Browser::seated(&table, "ada");
+    model.choose.send("Ring the bell").unwrap();
+    model.say.send("The boards creak.".into()).unwrap();
+    let (status, state) = typed(&mut ada, "Mind the bell. It might wake them.");
+    assert_eq!(status, 200, "{state}");
+    assert_eq!(state["authored"]["tracks"][0]["current"], 0, "{state}");
+    // The model was asked once more, without the choice it got wrong.
+    model.decided.recv_timeout(SOON).unwrap();
+    let second = model.decided.recv_timeout(SOON).unwrap();
+    assert!(!second.contains("Ring the bell"), "{second}");
+}
+
+#[test]
+fn someone_spoken_to_as_you_answers() {
+    let model = model();
+    let table = table_of("you", ai(&model.url), guarded());
+    let mut ada = Browser::seated(&table, "ada");
+    let reply = "Mara: \"The tide is late.\"";
+    model.say.send(reply.into()).unwrap();
+    let (status, state) = typed(&mut ada, "Who are you?");
+    assert_eq!(status, 200, "{state}");
+    assert_eq!(spoken(&state).last().unwrap(), &line("gm", reply));
+    // The same words again do not answer a new question.
+    model.say.send(reply.into()).unwrap();
+    model.say.send("Mara: \"Go home.\"".into()).unwrap();
+    let (status, state) = typed(&mut ada, "And what are you waiting for?");
+    assert_eq!(status, 200, "{state}");
+    assert_eq!(
+        spoken(&state).last().unwrap(),
+        &line("gm", "Mara: \"Go home.\"")
+    );
 }
 
 #[test]

@@ -898,10 +898,20 @@ fn http_once(kind: &str, request: &Value) -> Result<String, String> {
     if let Some(fmt) = request.get("format") {
         payload.insert("format".into(), fmt.clone());
     }
-    let body = ureq::post(&format!("{base}/api/chat"))
-        .timeout(Duration::from_secs_f64(timeout.max(1.0)))
-        .set("Content-Type", "application/json")
-        .send_string(&Value::Object(payload).to_string())
+    let send = |payload: &Map<String, Value>| {
+        ureq::post(&format!("{base}/api/chat"))
+            .timeout(Duration::from_secs_f64(timeout.max(1.0)))
+            .set("Content-Type", "application/json")
+            .send_string(&Value::Object(payload.clone()).to_string())
+    };
+    let mut answer = send(&payload);
+    // Ollama cannot hold every model to a form, and refuses the whole request
+    // then. The words still ask for the form, so the model is asked without it.
+    let refused = matches!(answer, Err(ureq::Error::Status(400..=501, _)));
+    if refused && payload.remove("format").is_some() {
+        answer = send(&payload);
+    }
+    let body = answer
         .map_err(|e| e.to_string())?
         .into_string()
         .map_err(|e| e.to_string())?;
@@ -1531,6 +1541,50 @@ mod tests {
         assert_eq!(reply["error"], "cancelled", "{reply}");
         assert_eq!(reply["actions"].as_array().unwrap().len(), 0);
         assert_eq!(reply["narration"], "");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_model_that_takes_no_form_is_asked_without_one() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let _guard = cancel_test_lock();
+        clear_cancel();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            [
+                ("501 Not Implemented", r#"{"error":"no structured output"}"#),
+                ("200 OK", r#"{"message":{"content":"{\"choice\": 2}"}}"#),
+            ]
+            .map(|(status, body)| {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut heard = String::new();
+                let mut buf = [0u8; 4096];
+                while !heard.ends_with('}') {
+                    let read = stream.read(&mut buf).unwrap();
+                    heard.push_str(&String::from_utf8_lossy(&buf[..read]));
+                }
+                write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+                heard.contains("\"format\"")
+            })
+        });
+        let reply = http_chat(&json!({
+            "kind": "ollama",
+            "base_url": format!("http://{addr}"),
+            "model": "none",
+            "messages": [{"role": "user", "content": "hello"}],
+            "format": "json",
+            "retries": 0,
+        }));
+        assert_eq!(server.join().unwrap(), [true, false]);
+        assert_eq!(reply["raw"], "{\"choice\": 2}", "{reply}");
     }
 
     #[cfg(not(target_arch = "wasm32"))]

@@ -272,6 +272,12 @@ pub fn turn(
     let prompt =
         gm_context::prompt_to(&now, &spoken, seat, line, person.as_deref(), Some(&outcome));
     let mut messages = prompt.messages.clone();
+    let last_told = spoken
+        .iter()
+        .rfind(|row| row["role"] == "gm")
+        .and_then(|row| row["text"].as_str())
+        .unwrap_or("")
+        .to_string();
     for again in [false, true] {
         let request = model.request(&messages);
         let Some(reply) = host.wait_for_reply(seat, move || reply(&request)) else {
@@ -333,7 +339,9 @@ pub fn turn(
                 &outcome.read,
             )
         };
-        if !words.is_empty() {
+        // A small model can send its last reply again, word for word.
+        let parrots = !again && model.kind != SCRIPTED && !played && words == last_told;
+        if !words.is_empty() && !parrots {
             return match narrator.say(&words) {
                 Ok(()) => Turn::Done,
                 Err(message) => Turn::Unanswered(message),
@@ -345,7 +353,8 @@ pub fn turn(
         }
         if !again {
             messages.push(json!({"role": "assistant", "content": raw}));
-            messages.push(json!({"role": "user", "content": AGAIN}));
+            let why = if parrots { SAME } else { AGAIN };
+            messages.push(json!({"role": "user", "content": why}));
         }
     }
     unanswered(
@@ -356,6 +365,8 @@ pub fn turn(
 
 /// What the model is told when none of its reply could be read out.
 const AGAIN: &str = "[That reply told things that are not in GAME STATE, or spoke for someone who may not speak now, so it was not read out. Answer the player again, shorter, and only with what GAME STATE holds.]";
+
+const SAME: &str = "[That is what you said last time, word for word, so it was not read out. Answer what the player has just said.]";
 
 /// Who said a line, and the words.
 struct Speaker<'a> {
@@ -379,12 +390,22 @@ fn play_line(
     }
     // What these words have played, by the number it was offered under.
     let mut tried: Vec<(usize, Choice)> = Vec::new();
+    // One line does not go somewhere and come straight back.
+    let mut been: Vec<Value> = Vec::new();
+    // The one pick a second look turned down. The model is asked once more
+    // without it, since the right choice may be beside it.
+    let mut misread: Option<Value> = None;
     for _ in 0..MOST_STEPS {
         let now = campaign(host, &host.table());
         let mut choices = typed_line::choices(&now, said.seat, said.line);
         // A step already taken keeps its number, so that a model which gives the
         // same answer twice does not press whatever has moved up in its place.
-        choices.retain(|choice| !tried.iter().any(|(_, done)| done.command == choice.command));
+        been.push(now["current_location"].clone());
+        choices.retain(|choice| {
+            Some(&choice.command) != misread.as_ref()
+                && !tried.iter().any(|(_, done)| done.command == choice.command)
+                && !(typed_line::is_way(choice) && been.contains(&choice.command["location"]))
+        });
         for (at, done) in &tried {
             choices.insert((*at).min(choices.len()), done.clone());
         }
@@ -413,16 +434,37 @@ fn play_line(
         let raw = reply["raw"].as_str().unwrap_or("");
         let reading = typed_line::reading(raw, choices.len(), &people);
         // A name in the line is surer than the model's own count.
-        person = typed_line::addressed(&people, said.line).or(reading.to);
-        let Some((at, choice)) = reading.choice.map(|at| (at, choices[at].clone())) else {
+        person = typed_line::addressed(&people, said.line)
+            .or(reading.to)
+            .or_else(|| typed_line::you(&now, &people, said.line));
+        let done: Vec<&Choice> = tried.iter().map(|(_, done)| done).collect();
+        let mut picked = reading.choice;
+        if let Some(choice) = picked.map(|at| &choices[at]) {
+            let known = choice.blocked == typed_line::DONE;
+            let mut meant = !known && typed_line::plainly(said.line, choice, &done);
+            // A second look, so that no press comes of a misread line. A later
+            // step that goes somewhere has to be in the words themselves.
+            if !(known || meant || (typed_line::is_way(choice) && !done.is_empty())) {
+                let look = typed_line::check(said.line, choice);
+                let ask = model.deciding(&look, typed_line::check_form());
+                let reply = host.wait_for_reply(said.seat, ask).ok_or(Turn::Stopped)?;
+                meant = typed_line::agreed(reply["raw"].as_str().unwrap_or(""));
+            }
+            picked = picked.filter(|_| meant);
+        }
+        let picked = picked.or_else(|| {
+            let first = done.is_empty();
+            first.then(|| typed_line::named_outright(said.line, &choices))?
+        });
+        if let (None, None, Some(at)) = (picked, &misread, reading.choice) {
+            if done.is_empty() {
+                misread = Some(choices[at].command.clone());
+                continue;
+            }
+        }
+        let Some((at, choice)) = picked.map(|at| (at, choices[at].clone())) else {
             break;
         };
-        let done: Vec<&Choice> = tried.iter().map(|(_, done)| done).collect();
-        if choice.blocked == typed_line::DONE
-            || !(done.is_empty() || typed_line::asks_for_more(said.line, &choice, &done))
-        {
-            break;
-        }
         let refused = |why: &str| Some(format!("{}. {why}.", choice.label));
         if !choice.blocked.is_empty() {
             outcome.refused = refused(&choice.blocked);

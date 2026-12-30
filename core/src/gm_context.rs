@@ -93,8 +93,9 @@ pub fn prompt_to(
     };
     let asked = match outcome {
         Some(outcome) => format!(
-            "{speaker}\n\n{}\n{}",
+            "{speaker}\n\n{}\n{}{}",
             came_of_it(campaign, outcome),
+            elsewhere(&graph, line),
             bounds(campaign, &graph, person)
         ),
         None => speaker,
@@ -111,12 +112,33 @@ pub fn prompt_to(
     }
 }
 
+/// A line may call on someone who is not here to hear it.
+fn elsewhere(graph: &SceneGraph, line: &str) -> String {
+    let everyone: Vec<(String, String)> = graph
+        .people()
+        .into_iter()
+        .map(|id| (id.to_string(), graph.name(id).to_string()))
+        .collect();
+    let away: Vec<&str> = typed_line::named(&everyone, line)
+        .into_iter()
+        .filter(|id| !graph.stands_here(id))
+        .map(|id| graph.name(id).split_whitespace().last().unwrap_or(""))
+        .collect();
+    match away.is_empty() {
+        true => String::new(),
+        false => format!(
+            "[Not here, and not able to hear or answer: {}.]\n",
+            away.join(", ")
+        ),
+    }
+}
+
 /// Who may speak and of what, said again beside the line. A small model holds to
 /// what it read last.
 fn bounds(campaign: &Value, graph: &SceneGraph, person: Option<&str>) -> String {
     if let Some(person) = person {
         let name = graph.name(person);
-        let known = graph.may_say(person);
+        let known = knows(campaign, graph, person);
         let known = match known.is_empty() {
             true => "nothing that would help".to_string(),
             false => known
@@ -132,6 +154,22 @@ fn bounds(campaign: &Value, graph: &SceneGraph, person: Option<&str>) -> String 
              GAME STATE, and says so.]"
         );
     }
+    let mut counts = Vec::new();
+    standings(&mut counts, campaign);
+    let counts = match counts.is_empty() {
+        true => String::new(),
+        false => {
+            let counts: Vec<&str> = counts
+                .iter()
+                .map(|row| row.trim_start_matches([' ', '-']))
+                .collect();
+            format!(
+                "\n[{} If the player asks how something stands, answer with these. Give no other \
+                 number.]",
+                counts.join(" ")
+            )
+        }
+    };
     let scene = graph.scene();
     let here: Vec<&str> = scenario_play::people_here(campaign)
         .into_iter()
@@ -145,7 +183,7 @@ fn bounds(campaign: &Value, graph: &SceneGraph, person: Option<&str>) -> String 
             here.join(", ")
         ),
     };
-    format!("[{here} Narrate what is around the player, and call them \"you\".]")
+    format!("[{here} Narrate what is around the player, and call them \"you\".]{counts}")
 }
 
 /// The note from the table that goes with a line.
@@ -178,7 +216,14 @@ fn came_of_it(campaign: &Value, outcome: &Outcome) -> String {
         ));
     }
     if scenario_play::over(campaign) {
-        out.push("[The game has just ended. Close the story.]".into());
+        let how = match text(campaign, "status") {
+            "won" => ", and the players have won. What they set out to do is done",
+            "lost" => ", and the players have lost",
+            _ => "",
+        };
+        out.push(format!(
+            "[The game has just ended{how}. Close the story in those terms.]"
+        ));
     }
     out.join("\n")
 }
@@ -260,8 +305,40 @@ pub fn grounded(
         .iter()
         .filter_map(|row| row["content"].as_str())
         .collect();
-    let words = ground_speech(words, &hidden(campaign, transcript, line));
+    let mut words = ground_speech(words, &hidden(campaign, transcript, line));
+    if in_company(campaign) {
+        words = crate::provider::split_sentences(&words)
+            .into_iter()
+            .filter(|sentence| !says_alone(sentence))
+            .collect();
+    }
     SceneGraph::of(campaign).grounded(&words, person, &told.join("\n"), &read.join("\n"))
+}
+
+/// Whether a foe that still stands, or anybody else, is here with the players.
+fn in_company(campaign: &Value) -> bool {
+    !scenario_play::people_here(campaign).is_empty()
+        || table_facts::standings(campaign)
+            .iter()
+            .any(|row| row.label == "Foe" && !row.now.starts_with("down"))
+}
+
+/// Whether a sentence tells the players that nobody is there.
+fn says_alone(sentence: &str) -> bool {
+    let words = sentence.to_lowercase().replace('’', "'");
+    [
+        "you are alone",
+        "you're alone",
+        "no one else",
+        "nobody else",
+        "no one is ",
+        "nobody is ",
+        "square is empty",
+        "place is empty",
+        "room is empty",
+    ]
+    .iter()
+    .any(|phrase| words.contains(phrase))
 }
 
 /// Read a reply from [`crate::provider::http_chat`].
@@ -473,13 +550,24 @@ fn people(lines: &mut Vec<String>, campaign: &Value, graph: &SceneGraph, person:
     ] {
         push_text(lines, &format!("  {label}: "), &notes(&row[key]).join("; "));
     }
-    let known = graph.may_say(text(row, "id"));
+    let known = knows(campaign, graph, text(row, "id"));
     if known.is_empty() {
         lines.push(format!("What {name} knows: nothing that would help."));
         return;
     }
     lines.push(format!("What {name} knows. This is all of it:"));
     lines.extend(known.iter().map(|line| format!("  - {line}")));
+}
+
+/// What a person knows, with what they have told the players already.
+fn knows(campaign: &Value, graph: &SceneGraph, person: &str) -> Vec<String> {
+    let mut out = graph.may_say(person);
+    out.extend(
+        table_facts::said_by(campaign, person)
+            .into_iter()
+            .map(|words| format!("they have told the players: {words}")),
+    );
+    out
 }
 
 /// The numbers the players can read on their desks.

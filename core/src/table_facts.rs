@@ -301,7 +301,13 @@ pub(crate) fn remember_press(
             entry["target"] = json!(named(before, target));
         }
     }
-    entry["rolls"] = json!(open_rolls(saved, applied, alone));
+    // A roll with the name of its own button does not say the name again.
+    let again = format!("{}: ", text(&entry, "did"));
+    let rolls = open_rolls(saved, applied, alone)
+        .into_iter()
+        .map(|roll| roll.strip_prefix(&again).unwrap_or(&roll).to_string())
+        .collect::<Vec<_>>();
+    entry["rolls"] = json!(rolls);
     entry["changes"] = json!(changes(&standings(before), &standings(saved)));
     entry["foes"] = json!(rows(applied, "events")
         .filter(|event| event["id"] == "foe_move")
@@ -400,6 +406,14 @@ pub(crate) fn said(entry: &Value) -> impl Iterator<Item = String> + '_ {
     rows(entry, "said").filter_map(|row| row.as_str().map(str::to_string))
 }
 
+/// What one person has told the players here, in the author's own words.
+pub(crate) fn said_by(campaign: &Value, person: &str) -> Vec<String> {
+    lately(campaign)
+        .filter(|entry| text(entry, "with") == person)
+        .flat_map(said)
+        .collect()
+}
+
 /// One thing that happened, whole, for the GM's model.
 pub(crate) fn happened(entry: &Value) -> String {
     let mut out = vec![deed(entry)];
@@ -407,5 +421,13 @@ pub(crate) fn happened(entry: &Value) -> String {
         out.extend(rows(entry, key).filter_map(|row| Some(format!("{}.", row.as_str()?))));
     }
     out.retain(|words| !words.is_empty());
+    let target = text(entry, "target");
+    let changed = |name: &str| {
+        rows(entry, "changes").any(|row| row.as_str().is_some_and(|row| row.starts_with(name)))
+    };
+    // A model takes a total that missed for a hit unless it is told so.
+    if !target.is_empty() && !changed(target) {
+        out.push(format!("{target} is as before."));
+    }
     out.join(" ")
 }
