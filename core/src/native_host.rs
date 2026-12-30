@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
+use crate::campaign_backup;
 use crate::catalog_worker::CatalogWorker;
 use crate::catalogue_play::live::{Answer, LiveTable, Opening, Stop};
 use crate::connections::{body_time, read_before, Place, HEAD_TIME, WRITE_TIMEOUT};
@@ -419,8 +420,8 @@ impl NativeHost {
     }
 
     /// Put a scenario on the table, or start its game again. The campaign that
-    /// leaves stays saved, and the players keep their connections. Refused
-    /// launches leave the table as it was.
+    /// leaves is backed up before a new game, and the players keep their
+    /// connections. Refused launches leave the table as it was.
     pub fn launch(&self, scenario: Option<&Path>, launch: Launch) -> Result<(), String> {
         let running = locked(&self.running).clone();
         let path = scenario.map(Path::to_path_buf).or(running.scenario.clone());
@@ -432,6 +433,12 @@ impl NativeHost {
         let campaign = lift_campaign(campaign);
         let mut state = locked(&self.state);
         let before = self.whole(&state);
+        if launch != Launch::Resume {
+            let leaving = &before["campaigns"][&self.campaign_id]["title"];
+            let title = leaving.as_str().unwrap_or(&self.campaign_id);
+            let folder = campaign_backup::folder_beside(&self.path);
+            campaign_backup::keep_before_new(&self.path, &self.campaign_id, title, &folder)?;
+        }
         let next = self.next_state(&before, campaign, launch)?;
         persist(&self.path, &self.campaign_id, &next)?;
         if let Err(err) = self.launch_catalog(path.as_deref(), launch, &running) {

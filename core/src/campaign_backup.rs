@@ -171,6 +171,11 @@ pub fn back_up(
     Ok(backup)
 }
 
+/// Backups are kept beside the save file.
+pub fn folder_beside(database: &str) -> PathBuf {
+    Path::new(database).with_file_name("backups")
+}
+
 /// Back up the campaign that a new one takes the place of, if there is one. A save
 /// that cannot be read is an error here, since the new campaign would write over it.
 pub fn keep_before_new(
