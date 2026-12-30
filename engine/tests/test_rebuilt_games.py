@@ -20,10 +20,19 @@ ODDS = {"Even: two dice": 2, "Advantage: three dice": 3, "Disadvantage: one die"
 
 
 class Rebuilt(Seated):
+    quick = None
+
+    def tearDown(self):
+        if self.quick:
+            self.quick.stop()
+        super().tearDown()
+
     def book(self, game):
         return json.loads((BOOKS / f"{game}.json").read_text(encoding="utf-8"))
 
     def table(self, game, rolls=None, enemies=(), **scene):
+        if self.quick:
+            self.quick.stop()
         name = self.publish(self.book(game)["procedures"], name=f"{game}-rebuilt")
         # The old table compiles the book again for every press, which no roll changes.
         read, kept = systems.profile_for, {}
@@ -34,8 +43,8 @@ class Rebuilt(Seated):
                 kept[key] = read(*args, **how)
             return deepcopy(kept[key])
 
-        patch.object(systems, "profile_for", once).start()
-        self.addCleanup(patch.stopall)
+        self.quick = patch.object(systems, "profile_for", once)
+        self.quick.start()
         fight = [{"id": "fight", "name": "A fight", "location": "quay", "enemies": list(enemies)}]
         return Table(name, rolls=rolls, scene={"encounters": fight if enemies else [], **scene})
 
@@ -1032,4 +1041,64 @@ class Amber(Desk):
         self.assertIsNone(self.foe())
         self.ends("rest")
         self.assertEqual(self.sheet("hp"), 10)
+
+
+class Storyteller(Desk):
+    """Ten-sided pools in three books. Ones cancel, wounds take dice, and only the vampire has blood."""
+    LEVELS = ("botch", "fail", "marginal", "complete", "exceptional")
+    BOOKS = ("storyteller", "world-of-darkness", "vampire-masquerade")
+
+    def sit(self, game="storyteller", **more):
+        blood = {"blood": 9, "max_blood": 10, "disciplines": {"Fortitude": 1}} if game == "vampire-masquerade" else {}
+        self.seat(game, **{"hp": 7, "max_hp": 7, "willpower": 5, "max_willpower": 5, "humanity": 7, "virtues": {"Courage": 2},
+                  "attributes": {"Strength": 3, "Dexterity": 2, "Stamina": 2, "Wits": 2}, "skills": {"Athletics": 1, "Brawl": 1, "Firearms": 3}, **blood, **more})
+
+    def test_every_roll_ends_as_it_did_before(self):
+        old = engines.storyteller
+        for game in self.BOOKS:
+            self.sit(game, willpower=0)
+            for faces, (words, hard) in product(((1, 1, 5), (1, 6, 10), (2, 3, 5), (6, 7, 8), (1, 1, 10)), (("Standard (6)", 6), ("Difficult (8)", 8))):
+                with self.subTest(game, faces=faces, hard=hard):
+                    before = old.roll(list(faces), difficulty=hard)
+                    outputs = self.ends("test", "Dexterity", "Athletics", words, dice=faces)
+                    self.assertEqual((outputs["success"], self.LEVELS[outputs["level"]], outputs["net"]), (before.success, before.level, before.total))
+
+    def test_willpower_and_wounds_change_a_roll_as_before(self):
+        old = engines.storyteller
+        for marked, faces in ((0, (1, 1, 5, 3)), (2, (6, 6, 1)), (4, (1, 7)), (6, ())):
+            with self.subTest(marked=marked):
+                self.sit(hp=7 - marked)
+                self.assertEqual(max(0, 4 + old.health_penalty(marked)), len(faces))
+                before = old.roll(list(faces), extra_successes=1)
+                outputs = self.ends("test", "Strength", "Athletics", "Standard (6)", "Yes", dice=faces)
+                self.assertEqual((self.LEVELS[outputs["level"]], outputs["net"]), (before.level, before.total))
+                self.assertEqual(self.sheet("willpower"), 4)
+        self.sit()
+        self.assertEqual(self.ends("initiative", dice=(7,))["total"], old.initiative(7, 2, 2))
+
+    def test_a_fight_is_soaked_and_dodged(self):
+        self.sit("vampire-masquerade", willpower=0, enemies=[_enemy(hp=9, numbers={"dice": 3, "soak": 1})])
+        # Five dice hit twice; a pistol's four and one more do three; the hunter soaks one.
+        self.ends("attack-strike", "From a distance: Dexterity and Firearms", "A pistol (4 dice)", dice=(6, 6, 2, 3, 4, 7, 7, 7, 2, 2, 9), target="thing")
+        self.assertEqual(self.foe(), 7)
+        self.ends("foe-turn", "Soak it: Stamina", dice=(6, 7, 8, 6, 2, 3))
+        self.assertEqual(self.sheet("hp"), 5, "three less the one that Stamina and Fortitude take")
+        self.live.end_turn()
+        self.ends("foe-turn", "Take it", dice=(6, 2, 2))
+        self.assertEqual(self.sheet("hp"), 4, "the last soak is spent")
+        self.live.end_turn()
+        self.ends("foe-turn", "Dodge: Dexterity and Athletics", dice=(6, 2, 2, 8, 9))
+        self.assertEqual(self.sheet("hp"), 4)
+        self.ends("mend")
+        self.assertEqual((self.sheet("hp"), self.sheet("blood")), (5, 8))
+
+    def test_blood_is_only_in_the_vampires_book(self):
+        for game in self.BOOKS:
+            self.sit(game, hp=5)
+            offered = {row["id"] for row in self.live.panel("ada")["actions"]}
+            self.assertEqual("feed" in offered, game == "vampire-masquerade")
+            self.ends("mend")
+            self.assertEqual(self.sheet("hp"), 6)
+        self.ends("feed", "7")
+        self.assertEqual(self.sheet("blood"), 10)
 

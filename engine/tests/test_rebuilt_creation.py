@@ -72,18 +72,22 @@ def _others(plan, draft):
 
 
 # Answers the old rules let pass: a word nobody offers read as "none", and a
-# skill picked twice counted once. The form now says what is wrong.
+# skill picked twice counted once. A merit without its cost was free. The form
+# now says what is wrong.
 REFUSED_NOW = {
     "osr": ("shield",), "fifth": ("shield", "class_skills", "expertise"),
     "fourth": ("shield", "weapon_ability", "alignment", "trained"),
     "coc7": ("method",), "brp": ("method",),
+    **{game: ("merits", "flaws") for game in ("storyteller", "world-of-darkness", "vampire-masquerade")},
     "amber": ("rank_strength", "rank_warfare", "powers"),
 }
 
 
 def _let_pass(game, draft):
     for value in (draft.get(key) for key in REFUSED_NOW.get(game, ())):
-        if value == "Nobody wrote this" or isinstance(value, list) and len(set(value)) < len(value):
+        if value == "Nobody wrote this":
+            return True
+        if isinstance(value, list) and ("Nobody wrote this" in value or len(set(value)) < len(value)):
             return True
     return False
 
