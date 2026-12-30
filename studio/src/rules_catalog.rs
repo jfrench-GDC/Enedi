@@ -1,4 +1,4 @@
-//! Rules shelf load, save, and the checks Studio used to ask `build_catalog.py`.
+//! Rules shelf load, save, and checks.
 //!
 //! Built-in profiles are dumped at compile time. A saved overlay is read from
 //! the rulesets folder and projected into the same book the editor already opens.
@@ -40,14 +40,26 @@ const RAIL: &[(&str, &str)] = &[
     ("hands", "Hands"),
 ];
 
-fn runtime() -> &'static Value {
-    static DUMP: OnceLock<Value> = OnceLock::new();
-    DUMP.get_or_init(|| {
+pub(crate) fn runtime() -> &'static Value {
+    static HELD: OnceLock<Value> = OnceLock::new();
+    HELD.get_or_init(|| {
+        let mut rules: Value = serde_json::from_str(include_str!("../catalog/starting_rules.json"))
+            .expect("starting_rules.json");
+        rules["profiles"] = serde_json::from_str(include_str!("../catalog/starting_books.json"))
+            .expect("starting_books.json");
+        rules
+    })
+}
+
+/// The files of `engine/rulesets` as this Studio was built with them, by ruleset id.
+fn shipped_rules() -> &'static BTreeMap<String, String> {
+    static HELD: OnceLock<BTreeMap<String, String>> = OnceLock::new();
+    HELD.get_or_init(|| {
         serde_json::from_str(include_str!(concat!(
             env!("OUT_DIR"),
-            "/catalog_runtime.json"
+            "/shipped_rules.json"
         )))
-        .expect("catalog runtime dump")
+        .expect("shipped rules")
     })
 }
 
@@ -79,35 +91,24 @@ pub fn overlay_dir() -> PathBuf {
     crate::hold::rulesets_dir()
 }
 
-pub fn load() -> Result<(Vec<Family>, Vec<Book>, KernelCatalog), String> {
-    let dump = runtime();
-    let families: Vec<Family> =
-        serde_json::from_value(dump["families"].clone()).map_err(|err| err.to_string())?;
-    let kernel_catalog: KernelCatalog =
-        serde_json::from_value(dump["kernel_catalog"].clone()).map_err(|err| err.to_string())?;
-    if overlays_match_dump() {
-        let mut books: Vec<Book> =
-            serde_json::from_value(dump["books"].clone()).map_err(|err| err.to_string())?;
-        // The build wrote its own hashes. A save checks the ones made here.
-        for book in &mut books {
-            book.revision = profile_for(&book.id)?["revision"]
-                .as_str()
-                .unwrap_or("")
-                .to_string();
-            fit_steps(book);
-        }
-        return Ok((families, books, kernel_catalog));
-    }
-    let mut books = Vec::new();
-    for id in shelf_ids() {
-        books.push(project(&profile_for(&id)?)?);
-    }
+/// Every rulebook on the shelf. A file that no rulebook can be read from is left out,
+/// so one broken file does not hide the others.
+pub fn load() -> (Vec<Family>, Vec<Book>, KernelCatalog) {
+    let held = runtime();
+    let families = serde_json::from_value(held["families"].clone()).expect("families");
+    let kernels = serde_json::from_value(held["kernel_catalog"].clone()).expect("kernel catalog");
+    let read = |id: String| {
+        let book = profile_for(&id).and_then(|profile| project(&profile));
+        book.inspect_err(|why| eprintln!("The ruleset {id} was not read: {why}"))
+            .ok()
+    };
+    let mut books: Vec<Book> = shelf_ids().into_iter().filter_map(read).collect();
     books.sort_by(|a, b| {
         b.runs
             .cmp(&a.runs)
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
-    Ok((families, books, kernel_catalog))
+    (families, books, kernels)
 }
 
 /// A shipped book's cards with the abilities they had before its steps replaced them.
@@ -139,18 +140,6 @@ fn fit_steps(book: &mut Book) {
     }
 }
 
-fn overlays_match_dump() -> bool {
-    let dumped = runtime()["overlay_hashes"]
-        .as_object()
-        .cloned()
-        .unwrap_or_default();
-    let current = overlay_hashes();
-    current.len() == dumped.len()
-        && dumped
-            .iter()
-            .all(|(key, hash)| current.get(key) == Some(hash))
-}
-
 pub fn save(book: &Book, as_owner: bool) -> Result<Book, String> {
     let draft = serde_json::to_value(book).map_err(|err| err.to_string())?;
     save_draft(&draft, as_owner)
@@ -166,7 +155,7 @@ pub fn reset(book: &Book) -> Result<Book, String> {
         return Err("This ruleset changed on disk. Reload it before restoring defaults.".into());
     }
     // A shipped ruleset plays by its file, so its defaults are what that file held.
-    match runtime()["overlay_text"][&id].as_str() {
+    match shipped_rules().get(&id) {
         Some(shipped) => write_text(&id, shipped)?,
         None => remove_overlay(&id)?,
     }
@@ -521,7 +510,6 @@ fn save_draft(draft: &Value, as_owner: bool) -> Result<Book, String> {
                 profile["procedures"] = procedures;
             }
         }
-        rules.remove("catalogue");
         match rules.remove("pinned_check") {
             None => {}
             Some(Value::Null) => {
@@ -723,12 +711,136 @@ fn merge_overlay(profile: &mut Value, overlay: &Value) {
     }
 }
 
+/// What a ruleset has when its file leaves it out: its sheet's own rules, the words
+/// shown while a player waits, a world, and the cards its shipped scenarios name.
+fn fill_in(profile: &mut Value, id: &str) {
+    let held = runtime();
+    let usual = |value: &mut Value, start: &Value| {
+        if !value.is_object() {
+            *value = json!({});
+        }
+        for (key, start) in start.as_object().into_iter().flatten() {
+            if value[key].is_null() {
+                value[key] = start.clone();
+            }
+        }
+    };
+    let sheet = profile["sheet"].as_str().unwrap_or("d20").to_string();
+    usual(&mut profile["rules"], &held["sheet_rules"][&sheet]);
+    usual(&mut profile["wait"], &held["wait"]);
+    usual(&mut profile["world"], &held["world"]);
+    usual(
+        &mut profile["kit"],
+        &json!({"items": {}, "npcs": {}, "enemies": {}}),
+    );
+    let kit = &mut profile["kit"];
+    for kind in ["items", "npcs", "enemies"] {
+        usual(&mut kit[kind], &held["catalog_kits"][id][kind]);
+    }
+    let listed = &held["kit_kinds"][&sheet];
+    let kinds = if listed.is_array() {
+        listed
+    } else {
+        &held["kit_kinds"]["usual"]
+    };
+    if kit["kinds"].as_array().is_none_or(Vec::is_empty) {
+        kit["kinds"] = kinds.clone();
+    }
+    if listed.is_array() {
+        let rows = kit["kinds"].as_array_mut();
+        for row in rows.into_iter().flatten() {
+            let same = |kind: &&Value| kind["id"] == row["id"];
+            if let Some(kind) = kinds.as_array().into_iter().flatten().find(same) {
+                row["fields"] = kind["fields"].clone();
+            }
+        }
+    }
+}
+
+/// Puts each block in a zone that shows it. A block the file does not place goes to
+/// its own zone, and one the ruleset has no use for is left out.
+fn fit_layout(profile: &mut Value) {
+    let catalog = component_catalog(profile);
+    let given = profile["layout"].take();
+    let mut layout = json!({});
+    for (face, zones) in runtime()["layout_zones"].as_object().into_iter().flatten() {
+        let mut placed: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut seen = BTreeSet::new();
+        let zones: Vec<&String> = zones
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|z| z.0)
+            .collect();
+        let blocks = catalog.iter().filter(|row| row["faces"][face].is_object());
+        let blocks: BTreeMap<&str, &Value> = blocks
+            .filter_map(|row| Some((row["id"].as_str()?, &row["faces"][face])))
+            .collect();
+        for zone in &zones {
+            for block in given[face][*zone].as_array().into_iter().flatten() {
+                let Some(block) = block.as_str() else {
+                    continue;
+                };
+                // The journal and the hands had no tab of their own at first.
+                let moved = face == "player" && *zone == "play";
+                let zone = match block {
+                    "hands" | "journal" if moved => block,
+                    _ => zone.as_str(),
+                };
+                let fits = |place: &&Value| {
+                    let zones = place["zones"].as_array();
+                    zones.is_some_and(|zones| zones.contains(&json!(zone)))
+                };
+                if blocks.get(block).filter(|place| fits(place)).is_some()
+                    && seen.insert(block.to_string())
+                {
+                    placed.entry(zone.into()).or_default().push(block.into());
+                }
+            }
+        }
+        for row in &catalog {
+            let Some(block) = row["id"].as_str().filter(|id| blocks.contains_key(id)) else {
+                continue;
+            };
+            if seen.contains(block) {
+                continue;
+            }
+            // These two were part of Actions, so they follow it where it was put.
+            let authored = ["authored_resources", "authored_actions"].contains(&block);
+            let beside = placed.values_mut().find(|blocks| {
+                face == "player" && authored && blocks.iter().any(|held| held == "actions")
+            });
+            if let Some(blocks) = beside {
+                let after = |name: &str| blocks.iter().position(|held| held == name);
+                let resources = after("authored_resources").filter(|_| block == "authored_actions");
+                let at = resources.or(after("actions")).unwrap_or(0) + 1;
+                blocks.insert(at, block.into());
+            } else {
+                let home = blocks[block]["default_zone"].as_str().unwrap_or("off");
+                placed.entry(home.into()).or_default().push(block.into());
+            }
+        }
+        layout[face] = zones
+            .iter()
+            .map(|zone| {
+                (
+                    (*zone).clone(),
+                    json!(placed.get(*zone).cloned().unwrap_or_default()),
+                )
+            })
+            .collect::<Map<_, _>>()
+            .into();
+    }
+    profile["layout"] = layout;
+}
+
 fn finish_profile(profile: &mut Value, overlay: Option<&Value>) {
     let id = profile
         .get("id")
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
+    fill_in(profile, &id);
     let kernels = profile
         .get("kernels")
         .filter(|kernels| !kernels.is_null())
@@ -746,6 +858,7 @@ fn finish_profile(profile: &mut Value, overlay: Option<&Value>) {
             "authored"
         };
         profile["procedures_origin"] = json!(origin);
+        profile["procedures_revision"] = profile["procedures"]["revision"].clone();
     }
     // A written check is enough to open a table.
     let pinned = profile.pointer("/pinned_check/version") == Some(&json!(1));
@@ -760,14 +873,19 @@ fn finish_profile(profile: &mut Value, overlay: Option<&Value>) {
         .and_then(|row| row.get("host"))
         .and_then(Value::as_str)
         == Some("quorum_v1");
-    profile["engine"] = json!(builtin(&id) || kernels.is_some() || (pinned && !procedures));
+    // A book of one of these families, on that family's sheet, plays by the family's rules.
+    let sheet = &runtime()["authored_families"][profile["family"].as_str().unwrap_or("")];
+    let authored = kernels.is_none() && !sheet.is_null() && *sheet == profile["sheet"];
+    let steps = procedures && stored;
+    let runs = builtin(&id) || kernels.is_some() || authored || pinned || steps;
+    profile["engine"] = json!(runs);
     profile["runtime_status"] = json!(if builtin(&id) && !(procedures && stored) {
         "builtin"
     } else if kernels.is_some() && !generated {
         "declarative"
     } else if procedures {
         "procedures"
-    } else if pinned {
+    } else if pinned || authored {
         "authored"
     } else {
         "book_only"
@@ -778,7 +896,7 @@ fn finish_profile(profile: &mut Value, overlay: Option<&Value>) {
         profile["engine"] = json!(true);
         profile["runtime_status"] = json!("declarative");
     }
-    if profile.get("book").is_none() {
+    if profile.get("book").is_none_or(|book| *book == json!({})) {
         let family = profile
             .get("family")
             .and_then(Value::as_str)
@@ -788,7 +906,8 @@ fn finish_profile(profile: &mut Value, overlay: Option<&Value>) {
             .cloned()
             .unwrap_or(json!({}));
     }
-    if let Some(stored) = overlay.and_then(|row| row.get("book")) {
+    let stored = overlay.and_then(|row| row.get("book"));
+    if let Some(stored) = stored.filter(|book| **book != json!({})) {
         let family = profile
             .get("family")
             .and_then(Value::as_str)
@@ -812,6 +931,7 @@ fn finish_profile(profile: &mut Value, overlay: Option<&Value>) {
         };
         profile["book"] = compose_from(&template, stored);
     }
+    fit_layout(profile);
     let revision = revision_of(profile);
     profile["revision"] = json!(revision);
 }
@@ -877,6 +997,15 @@ fn project(profile: &Value) -> Result<Book, String> {
     if let Some(check) = profile.get("pinned_check").filter(|row| row.is_object()) {
         mechanics["pinned_check"] = check.clone();
     }
+    // A rule that says the same as a switch is the one the table reads.
+    let flag = |key: &str| {
+        let slots = || Some(profile["rules"]["hand_slots"].as_i64()? > 0);
+        let ruled = match key {
+            "hands" => slots(),
+            _ => profile["rules"][key].as_bool(),
+        };
+        ruled.unwrap_or(profile[key] == true)
+    };
     let book = json!({
         "id": profile.get("id").cloned().unwrap_or(json!("")),
         "name": profile.get("name").cloned().unwrap_or(json!("")),
@@ -895,11 +1024,11 @@ fn project(profile: &Value) -> Result<Book, String> {
         "component_catalog": catalog,
         "revision": profile.get("revision").cloned().unwrap_or(json!("")),
         "flags": {
-            "hands": profile.get("hands").and_then(Value::as_bool).unwrap_or(false),
-            "reactions": profile.get("reactions").and_then(Value::as_bool).unwrap_or(false),
-            "improvised": profile.get("improvised").and_then(Value::as_bool).unwrap_or(false),
-            "sanity": profile.get("sanity").and_then(Value::as_bool).unwrap_or(false),
-            "conditions": profile.get("conditions").and_then(Value::as_bool).unwrap_or(false),
+            "hands": flag("hands"),
+            "reactions": flag("reactions"),
+            "improvised": flag("improvised"),
+            "sanity": flag("sanity"),
+            "conditions": flag("conditions"),
         },
         "mechanics": mechanics,
         "wait_lines": profile.get("wait").cloned().unwrap_or(json!({})),
@@ -954,6 +1083,14 @@ fn project_chapters(profile: &Value) -> Vec<Value> {
                 .map(|(id, _, _)| json!(id))
                 .collect()
         });
+    let family = profile["family"].as_str().unwrap_or("");
+    let families = runtime()["families"].as_array().into_iter().flatten();
+    let family = families.clone().find(|row| row["id"] == family);
+    let required = |id: &str| {
+        let chapters = family.and_then(|row| row["chapters"].as_array());
+        let mut chapters = chapters.into_iter().flatten();
+        chapters.any(|chapter| chapter["id"] == id && chapter["required"] == true)
+    };
     order
         .into_iter()
         .filter_map(|id| {
@@ -976,7 +1113,7 @@ fn project_chapters(profile: &Value) -> Vec<Value> {
                 "title": words["title"].as_str().unwrap_or(title),
                 "about": words["about"].as_str().unwrap_or(about),
                 "audience": words["audience"].as_str().unwrap_or(""),
-                "required": false,
+                "required": required(id),
                 "entries": entries,
             }))
         })
@@ -991,7 +1128,7 @@ fn studio_entry(entry: Value) -> Value {
     if row.get("runs").is_none() {
         row["runs"] = json!(false);
     }
-    if let Some(dice) = row.get("dice").cloned() {
+    if let Some(dice) = row.get("dice").filter(|dice| dice.is_object()).cloned() {
         if let Some(sides) = dice.get("die") {
             row["die_sides"] = json!(sides.to_string().trim_matches('"'));
         }
@@ -1080,6 +1217,15 @@ fn component_catalog(profile: &Value) -> Vec<Value> {
         .unwrap_or_default()
         .into_iter()
         .filter(|row| component_available(profile, row.get("requires").and_then(Value::as_str)))
+        .map(|mut row| {
+            let hands = profile["hands"] == true;
+            let own_tab = row["id"] == "hands" || row["id"] == "journal";
+            let zones = row.pointer_mut("/faces/player/zones");
+            if let Some(zones) = zones.and_then(Value::as_array_mut) {
+                zones.retain(|zone| (hands || zone != "hands") && !(own_tab && zone == "play"));
+            }
+            row
+        })
         .collect()
 }
 
@@ -1090,7 +1236,7 @@ fn component_available(profile: &Value, capability: Option<&str>) -> bool {
             matches!(
                 profile.get("runtime_status").and_then(Value::as_str),
                 Some("declarative" | "procedures")
-            ) && profile.get("family").and_then(Value::as_str) != Some("quorum")
+            ) && profile["quorum"] != true
         }
         Some("dicebound") => {
             profile.get("id").and_then(Value::as_str) == Some("dicebound")
@@ -2235,7 +2381,7 @@ fn held() -> &'static Mutex<BTreeMap<String, String>> {
 fn host_overlays() -> BTreeMap<String, String> {
     crate::net::table_json::<Value>("GET", "/api/studio/rules", None)
         .map(|shelf| texts(&shelf))
-        .unwrap_or_else(|_| texts(&json!({"overlays": runtime()["overlay_text"]})))
+        .unwrap_or_else(|_| shipped_rules().clone())
 }
 
 fn texts(shelf: &Value) -> BTreeMap<String, String> {
@@ -2361,6 +2507,46 @@ fn valid_id(id: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Someone's own rulebook on the shelf changes nothing about the shipped ones.
+    #[test]
+    fn a_shipped_rulebook_is_whole_beside_one_of_your_own() {
+        let dir = std::env::temp_dir().join(format!("studio-shelf-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (id, text) in shipped_rules() {
+            std::fs::write(dir.join(format!("{id}.json")), text).unwrap();
+        }
+        in_overlay(&dir, || {
+            let blank = json!({"id": "own-house", "name": "Own House", "family": "blank"});
+            save_draft(&blank, false).unwrap();
+            let (_, books, _) = load();
+            let book = |id: &str| books.iter().find(|book| book.id == id).unwrap();
+            assert_eq!(books.len(), shipped_rules().len() + 1);
+            for id in shipped_rules().keys() {
+                let book = book(id);
+                let shown = serde_json::to_value(book).unwrap();
+                let playable = shown["mechanics"]["procedures"].is_object();
+                assert_eq!(book.runs, playable || book.built_in, "{id}");
+                assert!(shown["world"]["climates"]["fog"].is_object(), "{id}");
+                assert!(shown["wait_lines"]["look"].is_string(), "{id}");
+                assert!(
+                    !shown["kit"]["kinds"].as_array().unwrap().is_empty(),
+                    "{id}"
+                );
+                let zones = shown["screens"]["player"].as_array().unwrap();
+                let journal = zones.iter().find(|zone| zone["id"] == "journal").unwrap();
+                assert_eq!(journal["blocks"][0]["id"], "journal", "{id}");
+            }
+            // Cards that only a shipped scenario names, and a sheet with its own fields.
+            assert!(book("dicebound").kit.items.contains_key("harbour-chart"));
+            assert!(book("ember-lite").kit.npcs.contains_key("wren"));
+            assert!(book("vampire-masquerade").kit.npcs.contains_key("witness"));
+            let vampire = serde_json::to_value(book("vampire-masquerade")).unwrap();
+            assert_eq!(vampire["mechanics"]["ones_cancel"], true);
+            let foes = &vampire["kit"]["kinds"].as_array().unwrap()[2]["fields"];
+            assert!(foes.as_array().unwrap().contains(&json!("soak")), "{foes}");
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_written_check_survives_saving_and_makes_a_blank_book_playable() {
@@ -2375,7 +2561,7 @@ mod tests {
             let saved = save_draft(&draft, false).unwrap();
             assert_eq!(saved.runtime_status, "authored");
             assert!(saved.runs);
-            let (_, books, _) = load().unwrap();
+            let (_, books, _) = load();
             let opened = books.iter().find(|book| book.id == "pin-house").unwrap();
             let mut draft = serde_json::to_value(opened).unwrap();
             assert_eq!(draft["mechanics"]["pinned_check"]["setup"][0][1], 4);
@@ -2401,7 +2587,7 @@ mod tests {
                 }]},
             });
             write_overlay("old-book", &profile).unwrap();
-            let (_, books, _) = load().unwrap();
+            let (_, books, _) = load();
             let book = books.iter().find(|book| book.id == "old-book").unwrap();
             assert_eq!(book.runtime_status, "procedures");
             assert_eq!(book.procedures_origin, "book");
@@ -2436,7 +2622,7 @@ mod tests {
     fn requirement_28_an_added_chapter_keeps_its_words_place_and_reader() {
         let dir = std::env::temp_dir().join(format!("studio-chapters-{}", std::process::id()));
         in_overlay(&dir, || {
-            let (_, books, _) = load().unwrap();
+            let (_, books, _) = load();
             let mut book = books
                 .into_iter()
                 .find(|book| book.id == "ember-lite")
@@ -2455,7 +2641,7 @@ mod tests {
                 .map(|row| (row.id.clone(), row.title.clone(), row.audience.clone()))
                 .collect();
             save(&book, true).unwrap();
-            let (_, books, _) = load().unwrap();
+            let (_, books, _) = load();
             let opened = books.iter().find(|book| book.id == "ember-lite").unwrap();
             let kept: Vec<_> = opened
                 .chapters
@@ -2473,7 +2659,7 @@ mod tests {
 
     #[test]
     fn every_ruleset_on_the_shelf_carries_the_revision_a_save_checks() {
-        let (_, books, _) = load().expect("shelf");
+        let (_, books, _) = load();
         let stale: Vec<_> = books
             .iter()
             .filter(|book| profile_for(&book.id).unwrap()["revision"] != json!(book.revision))

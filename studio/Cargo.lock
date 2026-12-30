@@ -4680,7 +4680,6 @@ dependencies = [
  "enedi-core",
  "enedi-platform",
  "flacenc",
- "flate2",
  "getrandom 0.4.3",
  "js-sys",
  "keyring",

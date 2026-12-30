@@ -1,4 +1,4 @@
-//! Merge the Scenario Board into the YAML file without starting Python.
+//! Merge the Scenario Board into the YAML file.
 //!
 //! Unknown keys stay. A refused check leaves the file unchanged. A catalog
 //! scenario stays read-only unless the owner is saving.
@@ -1038,6 +1038,34 @@ fn force_body(door: &Value) -> Value {
     if check.as_object().is_some_and(|map| !map.is_empty()) {
         body["check"] = check;
     }
+    let typed = |key: &str| door.get(key).and_then(Value::as_str).unwrap_or("").trim();
+    let paid = match typed("force_cost_ability") {
+        "" => ability,
+        named => named,
+    };
+    if let (false, Ok(cost)) = (paid.is_empty(), typed("force_cost").parse::<i64>()) {
+        body["cost"] = json!({ paid: cost });
+    }
+    if !typed("force_label").is_empty() {
+        body["label"] = json!(typed("force_label"));
+    }
+    for (outcome, from) in [
+        ("fail", "force_fail"),
+        ("partial", "force_partial_line"),
+        ("success", "force_success"),
+    ] {
+        if !typed(from).is_empty() {
+            body["prose"][outcome] = json!(typed(from));
+        }
+    }
+    for (effect, from) in [
+        ("partial_effect", "force_partial_damage"),
+        ("fail_effect", "force_fail_damage"),
+    ] {
+        if let Ok(damage) = typed(from).parse::<i64>() {
+            body[effect] = json!({ "damage": damage });
+        }
+    }
     body
 }
 
@@ -1774,5 +1802,239 @@ mod tests {
             ])
         );
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// The board's own scene, with one of each list to change.
+    fn board(place: &Value, people: Value) -> Value {
+        json!({"title": "Test", "starting": "dock", "ruleset": "dicebound",
+               "description": "", "setup": "", "voice": "", "art": "", "places": [place],
+               "people": people, "items": [], "facts": [], "threats": [], "sheets": [],
+               "aims": []})
+    }
+
+    fn quay() -> Value {
+        json!({"id": "quay", "name": "Quay", "description": "", "features": [], "clock": [],
+               "layers": [], "ambience_triggers": [], "exits": ["kiosk"], "doors": []})
+    }
+
+    fn skiffman(knife: Value) -> Value {
+        json!([{"id": "captain", "name": "The Skiffman", "lines": [], "sounds": [],
+                "plea_dc": "", "knife_dc": "", "knife": knife}])
+    }
+
+    fn no_knife() -> Value {
+        json!({"ask_ability": "", "ask_cost": "", "force_ability": "", "force_dc": "",
+               "force_cost": "", "force_needs_refusal": false})
+    }
+
+    fn kiosk_door() -> Value {
+        json!({"to": "kiosk", "locked": true, "opens_with": "kiosk-door-key",
+               "opens_with_feature": "", "requires_fact": "", "hint": "Barred.", "force": true,
+               "force_label": "Shoulder the door", "force_ability": "Brawn",
+               "force_tag": "smash", "force_dc": "12", "force_partial": "2",
+               "force_cost_ability": "Brawn", "force_cost": "2",
+               "force_fail": "The frame holds.", "force_partial_line": "",
+               "force_success": "", "force_partial_damage": "1", "force_fail_damage": "1"})
+    }
+
+    #[test]
+    fn a_draft_of_an_older_file_is_refused_and_the_file_stays() {
+        let root = std::env::temp_dir().join(format!("studio-stale-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir(&root).unwrap();
+        let path = root.join("quay.yaml");
+        fs::write(
+            &path,
+            "id: quay\ntitle: Quay\nruleset: dicebound\nstarting_location: quay\n\
+             locations:\n- {id: quay, name: Quay, exits: []}\n",
+        )
+        .unwrap();
+        let before = crate::catalog::read_scenario(&path).unwrap();
+        let mut after = before.clone();
+        after.title = "Low water".into();
+        let request = json!({"source": before.source_yaml, "before": before, "after": after});
+        assert_eq!(apply_board(&path, &request).unwrap()["ok"], true);
+        let saved = fs::read(&path).unwrap();
+        let refused = apply_board(&path, &request).unwrap_err();
+        assert!(refused.contains("changed on disk"), "{refused}");
+        assert_eq!(fs::read(&path).unwrap(), saved);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_scenarios_picture_is_written_and_cleared() {
+        let current = json!({"title": "Test", "starting_location": "dock", "ruleset": "dicebound"});
+        let before = board(&quay(), json!([]));
+        let mut after = before.clone();
+        after["art"] = json!("library.yaml|KEYART_Temp_01.jpg");
+        let changed = board_changes(&current, &before, &after).unwrap();
+        assert_eq!(changed["art"], "library.yaml|KEYART_Temp_01.jpg");
+        let cleared = board_changes(&current, &after, &before).unwrap();
+        assert_eq!(cleared["art"], "");
+    }
+
+    #[test]
+    fn moving_and_removing_rows_keeps_the_ones_and_the_fields_the_board_never_showed() {
+        let mut current = json!({"npcs": [
+            {"id": "first", "name": "First", "sheet_extra": {"unprojected": true}},
+            {"id": "hidden", "name": "Not on the Board"},
+            {"id": "second", "name": "Second"},
+            {"id": "removed", "name": "Remove me"},
+        ]});
+        let shown = |id: &str, name: &str| json!({"id": id, "name": name, "lines": [], "sounds": [], "plea_dc": "", "knife_dc": ""});
+        let (first, second) = (shown("first", "First"), shown("second", "Second"));
+        let mut before = board(
+            &quay(),
+            json!([first, second, shown("removed", "Remove me")]),
+        );
+        let mut after = board(&quay(), json!([second, first]));
+        let npcs = board_changes(&current, &before, &after).unwrap()["npcs"].clone();
+        let ids: Vec<_> = npcs
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| &row["id"])
+            .collect();
+        assert_eq!(ids, ["second", "hidden", "first"]);
+        assert_eq!(npcs[2]["sheet_extra"], json!({"unprojected": true}));
+        current["objectives"] = json!([
+            {"name": "First", "requires_fact": "first-fact"},
+            {"name": "Second", "requires_fact": "second-fact"},
+        ]);
+        before["aims"] = json!([{"name": "First", "origin": 0}, {"name": "Second", "origin": 1}]);
+        after["aims"] =
+            json!([{"name": "Renamed Second", "origin": 1}, {"name": "First", "origin": 0}]);
+        assert_eq!(
+            board_changes(&current, &before, &after).unwrap()["objectives"],
+            json!([
+                {"name": "Renamed Second", "requires_fact": "second-fact"},
+                {"name": "First", "requires_fact": "first-fact"},
+            ])
+        );
+    }
+
+    #[test]
+    fn a_door_needs_both_its_key_and_its_fact_and_force_is_another_way_in() {
+        let both = lock_from_door(&json!({
+            "locked": true, "opens_with": "booth-key", "requires_fact": "knows-code",
+            "hint": "Need the key and the code.",
+        }))
+        .unwrap();
+        assert_eq!(
+            both,
+            json!({"hint": "Need the key and the code.", "requires_item": "booth-key",
+                   "requires_fact": "knows-code"})
+        );
+        let forced = lock_from_door(&kiosk_door()).unwrap();
+        assert_eq!(
+            forced["any"],
+            json!([{"requires_item": "kiosk-door-key"}, {"requires_forced": true}])
+        );
+        let force = &forced["force"];
+        assert_eq!(force["label"], "Shoulder the door");
+        assert_eq!(
+            force["check"],
+            json!({"ability": "Brawn", "tag": "smash", "dc": 12, "partial": 2})
+        );
+        assert_eq!(force["cost"], json!({"Brawn": 2}));
+        assert_eq!(force["prose"], json!({"fail": "The frame holds."}));
+        assert_eq!(force["partial_effect"], json!({"damage": 1}));
+        assert_eq!(force["fail_effect"], json!({"damage": 1}));
+    }
+
+    #[test]
+    fn a_door_changes_its_exits_lock_and_an_open_way_has_none() {
+        let current = json!({"locations": [{
+            "id": "quay", "name": "Quay", "exits": ["kiosk"],
+            "exit_locks": {"kiosk": {"hint": "old", "requires_item": "stale"}},
+        }]});
+        let before = board(&quay(), json!([]));
+        let mut barred = quay();
+        barred["doors"] = json!([kiosk_door()]);
+        let after = board(&barred, json!([]));
+        let changed = board_changes(&current, &before, &after).unwrap();
+        let lock = &changed["locations"][0]["exit_locks"]["kiosk"];
+        assert_eq!(lock["hint"], "Barred.");
+        assert_eq!(
+            lock["any"],
+            json!([{"requires_item": "kiosk-door-key"}, {"requires_forced": true}])
+        );
+        let opened = board_changes(&changed, &after, &before).unwrap();
+        assert!(
+            opened["locations"][0].get("exit_locks").is_none(),
+            "{opened}"
+        );
+    }
+
+    #[test]
+    fn a_persons_knife_is_written_cleared_and_costs_whole_numbers() {
+        let blank = board(&quay(), skiffman(no_knife()));
+        let current = json!({"npcs": [
+            {"id": "captain", "name": "The Skiffman", "lines": {"knife_dc": 12}},
+        ]});
+        let typed = board(
+            &quay(),
+            skiffman(
+                json!({"ask_ability": "Insight", "ask_cost": "1", "force_ability": "Brawn",
+                            "force_dc": "12", "force_cost": "1", "force_needs_refusal": true}),
+            ),
+        );
+        let npc = board_changes(&current, &blank, &typed).unwrap()["npcs"][0].clone();
+        assert_eq!(
+            npc["knife"],
+            json!({"ask": {"ability": "Insight", "cost": {"Insight": 1}},
+                   "force": {"ability": "Brawn", "cost": {"Brawn": 1}, "dc": 12,
+                             "needs_refusal": true}})
+        );
+        assert_eq!(npc["lines"], json!({"knife_dc": 12}));
+        assert_eq!(board_changes(&current, &typed, &typed).unwrap(), json!({}));
+        let cleared = board_changes(&json!({"npcs": [npc]}), &typed, &blank).unwrap();
+        assert!(cleared["npcs"][0].get("knife").is_none(), "{cleared}");
+        let mut lots = no_knife();
+        lots["force_cost"] = json!("lots");
+        let refused = board_changes(&current, &blank, &board(&quay(), skiffman(lots)));
+        assert!(refused.unwrap_err().contains("whole number"));
+    }
+
+    #[test]
+    fn an_aims_second_wording_is_written_cleared_and_never_half_filled() {
+        let aim = |extra: Value| {
+            let mut row = json!({"origin": 0, "name": "Lodgings", "description": "Find his room.",
+                                 "when": "start", "requires_fact": "", "update_fact": "",
+                                 "update_text": ""});
+            row.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            json!([row])
+        };
+        let write =
+            |raw: &Value, before: &Value, after: &Value| aims(Some(raw), Some(before), Some(after));
+        let raw = json!([{"name": "Lodgings", "description": "Find his room."}]);
+        let plain = aim(json!({}));
+        let worded = aim(json!({"update_fact": "address", "update_text": "Go to  the Inn."}));
+        let written = write(&raw, &plain, &worded).unwrap();
+        assert_eq!(
+            written[0]["updates"],
+            json!([{"requires_fact": "address", "description": "Go to the Inn."}])
+        );
+        assert_eq!(written[0]["description"], "Find his room.");
+        let cleared = write(&written, &worded, &plain).unwrap();
+        assert!(cleared[0].get("updates").is_none(), "{cleared}");
+        assert!(write(&raw, &plain, &aim(json!({"update_fact": "address"}))).is_err());
+
+        // A second rewording that the board does not show stays where it was.
+        let raw = json!([{"name": "Lodgings", "description": "Find his room.", "updates": [
+            {"requires_fact": "f1", "description": "one"},
+            {"requires_fact": "f2", "description": "two"},
+        ]}]);
+        let written = write(
+            &raw,
+            &aim(json!({"update_fact": "f1", "update_text": "one"})),
+            &aim(json!({"requires_fact": "notes", "update_fact": "f3", "update_text": "three"})),
+        )
+        .unwrap();
+        assert_eq!(written[0]["requires_fact"], "notes");
+        assert_eq!(written[0]["updates"][0]["requires_fact"], "f3");
+        assert_eq!(written[0]["updates"][1]["requires_fact"], "f2");
     }
 }

@@ -183,7 +183,7 @@ fn report_field(key: &str) -> Option<(&'static str, Kind)> {
 }
 
 fn rule_value(key: &str) -> bool {
-    !matches!(key, KEY | "procedures" | "catalogue")
+    !matches!(key, KEY | "procedures")
 }
 
 fn default_expr(kind: Kind) -> Value {

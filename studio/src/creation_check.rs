@@ -1,6 +1,4 @@
-//! Family creation rules. Studio used to ask `creation.check_draft` through
-//! `build_catalog.py`. The same budgets, derived numbers, and issues now run
-//! in process.
+//! Family creation rules: budgets, derived numbers and issues.
 
 use std::cell::Cell;
 
@@ -635,181 +633,84 @@ include!("creation_families.rs");
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
-    use std::process::Command;
 
-    fn repo() -> PathBuf {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
-            .to_path_buf()
+    /// What the Python creation check answered to these sheets before it was retired.
+    fn recorded() -> Value {
+        serde_json::from_str(include_str!("creation_recorded.json")).unwrap()
     }
 
-    fn python_check(ruleset: &str, profile: &Value, sheet: &Value) -> Value {
-        python_check_roll(ruleset, profile, sheet, None, None)
-    }
-
-    fn python_check_roll(
-        ruleset: &str,
-        profile: &Value,
-        sheet: &Value,
-        roll: Option<&str>,
-        seed: Option<u64>,
-    ) -> Value {
-        let engine = repo().join("engine");
-        let script = r#"
-import json, sys
-from copy import deepcopy
-from dmcore import creation
-payload = json.load(sys.stdin)
-draft = deepcopy(payload["sheet"]) if isinstance(payload["sheet"], dict) else {}
-result = creation.check(payload["id"], draft, profile=payload["profile"])
-roll = payload.get("roll")
-if roll:
-    rolled = creation.check(payload["id"], draft, profile=payload["profile"], roll=roll, seed=payload.get("seed"))
-    for key, value in rolled["sheet"].items():
-        if result["sheet"].get(key) != value:
-            draft[key] = deepcopy(value)
-    result = creation.check(payload["id"], draft, profile=payload["profile"])
-json.dump({"sheet": draft, "result": result}, sys.stdout)
-"#;
-        let mut command = Command::new("python3");
-        command
-            .arg("-c")
-            .arg(script)
-            .current_dir(&engine)
-            .env("PYTHONPATH", &engine)
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped());
-        let mut child = command.spawn().expect("python");
-        use std::io::Write;
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(
-                json!({"id": ruleset, "profile": profile, "sheet": sheet, "roll": roll, "seed": seed})
-                    .to_string()
-                    .as_bytes(),
-            )
-            .unwrap();
-        let output = child.wait_with_output().expect("check");
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        serde_json::from_slice(&output.stdout).expect("python check")
+    fn shelf() -> Value {
+        crate::rules_catalog::runtime().clone()
     }
 
     #[test]
-    fn shipped_premades_match_python_creation_check() {
-        let dump: Value = serde_json::from_str(include_str!(concat!(
-            env!("OUT_DIR"),
-            "/catalog_runtime.json"
-        )))
-        .unwrap();
-        let profiles = dump["profiles"].as_object().unwrap();
-        let shipped = dump["shipped"].as_object().unwrap();
-        let mut checked = 0;
-        let mut mismatches = Vec::new();
-        for (id, profile) in profiles {
-            let rows = shipped
-                .get(id)
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default();
-            for row in rows {
-                let sheet = row.get("draft").cloned().unwrap_or(row.clone());
-                let name = sheet.get("name").and_then(Value::as_str).unwrap_or("");
-                let (_, rust) = check_draft(id, profile, &sheet, None);
-                let python = python_check(id, profile, &sheet);
-                if rust["ok"] != python["result"]["ok"]
-                    || rust["issues"] != python["result"]["issues"]
-                    || rust["sheet"] != python["result"]["sheet"]
-                {
-                    mismatches.push(format!(
-                        "{id} {name}: rust ok={} issues={:?} python ok={} issues={:?} sheet_eq={}",
-                        rust["ok"],
-                        rust["issues"],
-                        python["result"]["ok"],
-                        python["result"]["issues"],
-                        rust["sheet"] == python["result"]["sheet"]
-                    ));
-                    if rust["sheet"] != python["result"]["sheet"] {
-                        if let (Some(left), Some(right)) = (
-                            rust["sheet"].as_object(),
-                            python["result"]["sheet"].as_object(),
-                        ) {
-                            for key in left.keys().chain(right.keys()) {
-                                if left.get(key) != right.get(key) {
-                                    mismatches.push(format!(
-                                        "  {key}: rust {:?} python {:?}",
-                                        left.get(key),
-                                        right.get(key)
-                                    ));
-                                }
-                            }
-                        }
-                    }
-                }
-                checked += 1;
+    fn shipped_premades_check_as_they_were_recorded() {
+        let (shelf, recorded) = (shelf(), recorded());
+        let mut told = Vec::new();
+        for (id, profile) in shelf["profiles"].as_object().unwrap() {
+            for row in shelf["shipped"][id].as_array().into_iter().flatten() {
+                let draft = row.get("draft").unwrap_or(row).as_object().unwrap();
+                let (_, said) = check_draft(id, profile, &json!(draft), None);
+                let sheet = said["sheet"].as_object().unwrap();
+                let changes: serde_json::Map<_, _> = sheet
+                    .iter()
+                    .filter(|(key, value)| draft.get(*key) != Some(*value))
+                    .map(|(key, value)| (key.clone(), value.clone()))
+                    .collect();
+                let mut drops: Vec<_> = draft
+                    .keys()
+                    .filter(|key| !sheet.contains_key(*key))
+                    .collect();
+                drops.sort();
+                told.push(json!({
+                    "rules": id, "name": draft.get("name").cloned().unwrap_or(json!("")),
+                    "ok": said["ok"], "issues": said["issues"],
+                    "changes": changes, "drops": drops,
+                }));
             }
         }
-        assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
-        assert!(checked >= 50, "checked {checked} premades");
+        let known = recorded["premades"].as_array().unwrap();
+        assert!(known.len() >= 50, "{}", known.len());
+        assert_eq!(told.len(), known.len());
+        for told in &told {
+            let same = |row: &&Value| row["rules"] == told["rules"] && row["name"] == told["name"];
+            assert_eq!(Some(told), known.iter().find(same));
+        }
     }
 
     #[test]
     fn a_coc_strength_of_ninety_is_refused() {
-        let dump: Value = serde_json::from_str(include_str!(concat!(
-            env!("OUT_DIR"),
-            "/catalog_runtime.json"
-        )))
-        .unwrap();
-        let profile = dump["profiles"]["coc7"].clone();
-        let mut sheet = dump["shipped"]["coc7"][0]["draft"].clone();
+        let shelf = shelf();
+        let mut sheet = shelf["shipped"]["coc7"][0]["draft"].clone();
         sheet["characteristics"]["STR"] = json!(90);
-        let (_, rust) = check_draft("coc7", &profile, &sheet, None);
-        let python = python_check("coc7", &profile, &sheet);
-        assert_eq!(rust["ok"], json!(false));
-        assert_eq!(rust["issues"], python["result"]["issues"]);
+        let (_, said) = check_draft("coc7", &shelf["profiles"]["coc7"], &sheet, None);
+        assert_eq!(said["ok"], json!(false));
+        assert_eq!(said["issues"], recorded()["strength_ninety"]);
     }
 
     #[test]
-    fn a_seeded_creation_roll_matches_python_check() {
+    fn a_seeded_creation_roll_matches_its_recording() {
         let mut rng = Rng::seed(1);
         let faces: Vec<i64> = (0..12).map(|_| rng.randint(1, 6)).collect();
         assert_eq!(faces, vec![2, 5, 1, 3, 1, 4, 4, 4, 6, 4, 2, 1]);
 
-        let dump: Value = serde_json::from_str(include_str!(concat!(
-            env!("OUT_DIR"),
-            "/catalog_runtime.json"
-        )))
-        .unwrap();
-        let seed = 7u64;
-        for (id, roll) in [("osr", "rolled"), ("coc7", "characteristics")] {
-            let profile = dump["profiles"][id].clone();
-            assert!(!profile.is_null(), "{id} profile");
-            let sheet = dump["shipped"][id][0]["draft"].clone();
-            let (draft, rust) =
-                with_roll_seed(seed, || check_draft(id, &profile, &sheet, Some(roll)));
-            let python = python_check_roll(id, &profile, &sheet, Some(roll), Some(seed));
-            assert_eq!(rust["ok"], python["result"]["ok"], "{id} {roll} ok");
-            assert_eq!(
-                rust["issues"], python["result"]["issues"],
-                "{id} {roll} issues"
+        let shelf = shelf();
+        let rolls = recorded()["rolls"].as_array().unwrap().clone();
+        assert_eq!(rolls.len(), 2);
+        for known in rolls {
+            let (id, roll) = (
+                known["rules"].as_str().unwrap(),
+                known["roll"].as_str().unwrap(),
             );
-            assert_eq!(
-                rust["sheet"], python["result"]["sheet"],
-                "{id} {roll} sheet"
-            );
-            assert_eq!(draft, python["sheet"], "{id} {roll} draft");
-            if roll == "rolled" {
-                assert!(draft.get("rolled").is_some(), "{draft}");
-            } else {
-                assert!(draft.get("characteristics").is_some(), "{draft}");
+            let sheet = &shelf["shipped"][id][0]["draft"];
+            let seed = known["seed"].as_u64().unwrap();
+            let (draft, said) = with_roll_seed(seed, || {
+                check_draft(id, &shelf["profiles"][id], sheet, Some(roll))
+            });
+            assert!(draft.get(roll).is_some(), "{draft}");
+            assert_eq!(draft, known["draft"], "{id} {roll} draft");
+            for key in ["ok", "issues", "sheet"] {
+                assert_eq!(said[key], known["result"][key], "{id} {roll} {key}");
             }
         }
     }
