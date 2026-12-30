@@ -80,6 +80,7 @@ fn copied(value: &Value) -> bool {
 fn made_up(action: &Value) -> bool {
     match action["type"].as_str().unwrap_or_default() {
         "move" => copied(&action["location"]),
+        "check" => copied(&action["ability"]),
         "take" | "read" | "examine" | "use_ability" | "equip" | "unequip" | "improvise" => {
             let named = ["item", "feature"]
                 .iter()

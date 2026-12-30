@@ -545,6 +545,8 @@ def _drop_placeholder_actions(actions: list) -> list:
         kind = action.get("type")
         if kind == "move" and _is_prompt_placeholder(action.get("location")):
             continue
+        if kind == "check" and _is_prompt_placeholder(action.get("ability")):
+            continue
         if kind in ("take", "read", "examine", "use_ability", "equip", "unequip",
                     "improvise") and _is_prompt_placeholder(
                 action.get("item") or action.get("feature") or action.get("target")):

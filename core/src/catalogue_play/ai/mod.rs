@@ -36,6 +36,22 @@ static SHEET_NAME: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?i)\bpc('s)?\b"
 const HISTORY: &str = "gm_history";
 /// How much of it any prompt repeats.
 const REPEATED: usize = 8;
+/// Where a sheet keeps what it is rated in.
+const SHOWN_IN: &[&str] = &[
+    "investigative",
+    "general",
+    "skills",
+    "abilities",
+    "attributes",
+    "actions",
+    "pools",
+    "ranks",
+    "stats",
+    "characteristics",
+    "effort",
+    "modifiers",
+    "proficiency",
+];
 const ANY_VOICE: &str =
     "Match the scenario description and setup. Do not invent a mismatched genre.";
 
@@ -103,7 +119,7 @@ impl Desk {
         let (voice, from) = self.voice();
         let script = &self.around["script"];
         let mut out = vec![
-            raw_text(&PROMPTS[base]),
+            self.fitted(&raw_text(&PROMPTS[base])),
             String::new(),
             "NARRATION VOICE (authoritative — do not drift into another genre)".into(),
         ];
@@ -126,8 +142,48 @@ impl Desk {
         out.join("\n")
     }
 
+    /// The prompt with a sample check that this game would roll.
+    fn fitted(&self, prompt: &str) -> String {
+        const SAMPLE: &str = "[check]";
+        let who = self.table.leader().unwrap_or_default();
+        let sheet = self.table.data(&who);
+        let mut names: Vec<String> = Vec::new();
+        for (name, _) in SHOWN_IN
+            .iter()
+            .filter_map(|section| sheet[*section].as_object())
+            .flatten()
+        {
+            if !names.contains(name) {
+                names.push(name.clone());
+            }
+        }
+        if names.is_empty() && self.table.debate().is_none() {
+            names = ids(&self.table.profile["attributes"]);
+        }
+        if names.is_empty() {
+            // Nothing here can be checked.
+            return prompt
+                .split_inclusive('\n')
+                .filter(|line| !line.contains(SAMPLE))
+                .collect();
+        }
+        let medium = whole(&self.table.profile["rules"]["dc_medium"]);
+        let hard = match self.table.check_spec()["receipt"].as_str() {
+            Some("percentile") => r#""difficulty":"regular","#.to_string(),
+            receipt if receipt == Some("check") || medium != 0 => {
+                format!(r#""dc":{},"#, if medium == 0 { 15 } else { medium })
+            }
+            _ => String::new(),
+        };
+        let sample = format!(
+            r#"{{"type":"check","actor":"pc","ability":"<one of: {}>",{hard}"purpose":"why"}}"#,
+            names.join(", ")
+        );
+        prompt.replace(SAMPLE, &sample)
+    }
+
     fn deciding(&self) -> String {
-        let mut out = raw_text(&PROMPTS["decide"]);
+        let mut out = self.fitted(&raw_text(&PROMPTS["decide"]));
         if self.table.debate().is_some() {
             out += "\n";
             out += &raw_text(&PROMPTS["debate"]);
