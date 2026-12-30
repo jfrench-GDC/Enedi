@@ -152,7 +152,7 @@ requirements:
   required_evidence:
   - behavioural_test
   evidence:
-    behavioural_test: engine/tests/test_installed_compile.py::InstalledCompile::test_valid_costs_guards_and_helpers_compile_on_the_installed_wheel
+    behavioural_test: engine/tests/test_installed_compile.py::InstalledCompile::test_valid_costs_guards_and_helpers_compile
   status: complete
   notes: The test compiles the harbour rules on the installed wheel and checks a cost, a guard, and a helper.
 - id: '07'

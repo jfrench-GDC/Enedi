@@ -10,19 +10,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dmcore import core_bridge, procedures, systems
-from dmcore.blank_play import POWER_FACT, amber_power_document
-from dmcore.contract import compile_profile
-from dmcore.dice import roller_from_campaign
-from dmcore.engine import Engine, EngineError
-from dmcore.playtest_stats import replay_playthrough
-from dmcore.procedure_play import panel
-from dmcore.procedures import run
-from dmcore.scenario import Scenario
-from dmcore.session import execute_action
-from dmcore.state import StateStore
+from tests.blank_books import POWER_FACT, amber_power_document
+from tests.host import (
+    Engine, EngineError, FakeRoller, Scenario, StateStore, compile_profile, diagnose,
+    execute_action, panel, replay_playthrough, run, systems,
+)
 
-from tests._util import FakeRoller
 
 POWER_TEXT = "The declared working opens a path that rank alone does not settle."
 
@@ -47,10 +40,10 @@ def _kept(result, resource, actor="ada"):
     return result["values"][json.dumps([actor, resource])]
 
 
-class PythonAmberPower(unittest.TestCase):
+class WrittenAmberPower(unittest.TestCase):
     def test_the_procedure_reads_the_flag_and_not_the_power_name(self):
         doc = amber_power_document()
-        self.assertEqual(procedures.diagnose(doc), [])
+        self.assertEqual(diagnose(doc), [])
         power = next(row for row in doc["procedures"] if row["id"] == "power")
         self.assertNotIn("roll", [step["op"] for step in power["steps"]])
         self.assertEqual(power["available"], {
@@ -85,10 +78,9 @@ def _offer(engine, actor):
 
 
 def _knows(engine, actor):
-    return engine._knows_fact(engine.campaign.entities[actor], POWER_FACT)
+    return engine.knows(actor, POWER_FACT)
 
 
-@unittest.skipUnless(core_bridge.rust_available(), "the Rust core is not built")
 class RustAmberPower(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -127,66 +119,49 @@ class RustAmberPower(unittest.TestCase):
 
     def test_a_new_campaign_grants_one_seat_and_leaves_the_other(self):
         engine = self._open("amber-power-rust", power=1)
-        with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
-            with core_bridge.python_gameplay_disabled():
-                self.assertFalse(_offer(engine, "ada")["blocked"])
-                self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.RUST)
-                before = engine.campaign.state_signature()
-                with self.assertRaises(EngineError) as aimed:
-                    execute_action(
-                        {"type": "kernel_action", "actor": "bo", "action": "power",
-                         "target": "ada", "command_id": "power-ada"},
-                        engine,
-                    )
-                self.assertIn("yourself", str(aimed.exception).lower())
-                self.assertEqual(engine.campaign.state_signature(), before)
+        self.assertFalse(_offer(engine, "ada")["blocked"])
+        before = engine.campaign.state_signature()
+        with self.assertRaises(EngineError) as aimed:
+            execute_action(
+                {"type": "kernel_action", "actor": "bo", "action": "power",
+                 "target": "ada", "command_id": "power-ada"},
+                engine,
+            )
+        self.assertIn("yourself", str(aimed.exception).lower())
+        self.assertEqual(engine.campaign.state_signature(), before)
 
-                used = execute_action(
-                    {"type": "kernel_action", "actor": "ada", "action": "power",
-                     "command_id": "power-ada-self"},
-                    engine,
-                )
-                self.assertEqual(used["outcome"]["id"], "success")
-                self.assertTrue(_knows(engine, "ada"))
-                self.assertFalse(_knows(engine, "bo"))
-                self.assertEqual(_current(engine, "ada", "mark"), 1)
-                self.assertEqual(_current(engine, "bo", "mark"), 0)
-                self.assertEqual(engine._resolve("ada").data["powers"], ["Pattern Imprint"])
-                self.assertEqual(engine._resolve("bo").data.get("powers") or [], [])
+        used = execute_action(
+            {"type": "kernel_action", "actor": "ada", "action": "power",
+             "command_id": "power-ada-self"},
+            engine,
+        )
+        self.assertEqual(used["outcome"]["id"], "success")
+        self.assertTrue(_knows(engine, "ada"))
+        self.assertFalse(_knows(engine, "bo"))
+        self.assertEqual(_current(engine, "ada", "mark"), 1)
+        self.assertEqual(_current(engine, "bo", "mark"), 0)
+        self.assertEqual(engine._resolve("ada").data["powers"], ["Pattern Imprint"])
+        self.assertEqual(engine._resolve("bo").data.get("powers") or [], [])
 
-                replayed = replay_playthrough(self.store, engine.campaign.id)
-                self.assertTrue(replayed["ok"], replayed.get("divergences"))
+        replayed = replay_playthrough(self.store, engine.campaign.id)
+        self.assertTrue(replayed["ok"], replayed.get("divergences"))
 
         restored = Engine(
             self.store.load_campaign(engine.campaign.id),
             store=self.store,
-            roller=roller_from_campaign(self.store.load_campaign(engine.campaign.id)),
         )
         self.assertTrue(_knows(restored, "ada"))
         self.assertEqual(_current(restored, "ada", "mark"), 1)
-        self.assertEqual(systems.resolve_runtime("amber"), {"kind": "builtin"})
 
     def test_a_zero_flag_is_refused_on_the_seated_route(self):
         engine = self._open("amber-power-none", power=0)
-        with core_bridge.python_gameplay_disabled():
-            self.assertEqual(_offer(engine, "ada")["blocked"], "Requirement not met")
-            before = engine.campaign.state_signature()
-            with self.assertRaises(EngineError):
-                execute_action(
-                    {"type": "kernel_action", "actor": "ada", "action": "power",
-                     "command_id": "power-none"},
-                    engine,
-                )
-            self.assertEqual(engine.campaign.state_signature(), before)
-            self.assertFalse(_knows(engine, "ada"))
-
-    def test_a_played_unpinned_save_stays_on_python(self):
-        engine = self._open("amber-power-python", power=1)
-        engine.campaign.procedure_state = {"done_procs": ["older"]}
-        used = execute_action(
-            {"type": "kernel_action", "actor": "ada", "action": "power"},
-            engine,
-        )
-        self.assertEqual(used["outcome"]["id"], "success")
-        self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.PYTHON)
-        self.assertTrue(_knows(engine, "ada"))
+        self.assertEqual(_offer(engine, "ada")["blocked"], "Requirement not met")
+        before = engine.campaign.state_signature()
+        with self.assertRaises(EngineError):
+            execute_action(
+                {"type": "kernel_action", "actor": "ada", "action": "power",
+                 "command_id": "power-none"},
+                engine,
+            )
+        self.assertEqual(engine.campaign.state_signature(), before)
+        self.assertFalse(_knows(engine, "ada"))

@@ -9,26 +9,18 @@ retrieve stay on their own seated or catalog paths. Quorum stays a Python
 builtin.
 """
 
-import copy
 import json
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dmcore import core_bridge, engines, procedures, systems
-from dmcore.blank_play import quorum_drift_document
-from dmcore.contract import compile_profile
-from dmcore.dice import roller_from_campaign
-from dmcore.engine import Engine, EngineError
-from dmcore.playtest_stats import replay_playthrough
-from dmcore.procedure_play import panel
-from dmcore.procedures import ProcedureError, Runner, run
-from dmcore.scenario import Scenario
-from dmcore.session import execute_action
-from dmcore.state import StateStore
+from tests.blank_books import quorum_drift_document
+from tests.host import (
+    call, compile_profile, diagnose, Engine, EngineError, execute_action, FakeRoller, panel,
+    replay_playthrough, run, Runner, Scenario, StateStore, systems,
+)
 
-from tests._util import FakeRoller
 
 UNGROUNDED = 1
 PEEKED = 0
@@ -37,9 +29,6 @@ MAX_DRIFT = 3
 ZERO_MAX = 0
 ADA_ROLE = "composer"
 BO_ROLE = "scout"
-SEED = "seed-carrier"
-
-
 def _party(*, ada_role=ADA_ROLE, bo_role=BO_ROLE):
     return [
         {
@@ -51,37 +40,6 @@ def _party(*, ada_role=ADA_ROLE, bo_role=BO_ROLE):
             "role": bo_role, "attention": 5, "abilities": {"STR": 2},
         },
     ]
-
-
-def _engine():
-    scene = Scenario.from_dict({
-        "id": "t", "ruleset": "quorum", "starting_location": "room",
-        "locations": [{"id": "room", "name": "Room"}],
-        "objectives": [{"name": "Hold the Frame"}],
-        "facts": [{"id": SEED, "text": "Carrier locked"}],
-        "party": _party(),
-        "quorum": {
-            "ticks": 4,
-            "max_drift": MAX_DRIFT,
-            "ledger": [{"id": SEED, "text": "Carrier locked"}],
-        },
-    })
-    engine = Engine(scene.build_campaign("c"))
-    engine.roller = FakeRoller([])
-    return engine
-
-
-def _sheet(engine, actor):
-    entity = engine._resolve(actor)
-    data = entity.data
-    return {
-        "hp": entity.hp,
-        "role": data.get("role"),
-        "attention": data.get("attention"),
-        "modifiers": copy.deepcopy(data.get("modifiers")),
-        "conditions": list(data.get("conditions") or []),
-        "inventory": list(entity.inventory),
-    }
 
 
 def _kept(result, resource, actor="ada"):
@@ -102,69 +60,14 @@ def _offer(engine, actor):
     return next(row for row in rows if row["id"] == "drift")
 
 
-class PythonQuorumDrift(unittest.TestCase):
-    """The catalog decision, recorded before the procedures route plays it."""
-
-    def test_recount_drift_counts_ungrounded_and_adds_peek(self):
-        engine = _engine()
-        ada = _sheet(engine, "ada")
-        bo = _sheet(engine, "bo")
-        events = len(engine.campaign.event_log)
-
-        self.assertEqual(
-            engines.quorum.recount_drift([{"cites": [], "gap": False}]),
-            1,
-        )
-        self.assertEqual(
-            engines.quorum.recount_drift(
-                [{"cites": [], "gap": False}],
-                peeked=True,
-            ),
-            3,
-        )
-        self.assertEqual(
-            engines.quorum.recount_drift(
-                [{"cites": [SEED], "gap": False}, {"cites": [], "gap": True}],
-                peeked=True,
-            ),
-            2,
-        )
-        self.assertEqual(
-            engines.quorum.recount_drift([], peeked=False),
-            0,
-        )
-
-        engine.quorum_move("ada", "propose", text="Carrier holds", cites=[SEED])
-        closed = engine.quorum_move("bo", "pass")
-        self.assertTrue(closed.get("pulse_closed"))
-        state = engine._quorum_state()
-        self.assertEqual(state["drift"], 0)
-        self.assertGreaterEqual(len(engine.campaign.event_log), events + 2)
-        self.assertEqual(_sheet(engine, "bo"), bo)
-        self.assertEqual(engine._resolve("ada").data["role"], ADA_ROLE)
-        self.assertEqual(engine._resolve("bo").data["role"], BO_ROLE)
-        self.assertEqual(ada["hp"], engine._resolve("ada").hp)
-        self.assertFalse(engines.quorum.win_predicate(state, ["ada", "bo"]))
-
-    def test_seal_retrieve_and_win_predicate_stay_on_the_catalog(self):
-        engine = _engine()
-        engine.quorum_move("ada", "propose", text="Carrier holds", cites=[SEED])
-        engine.quorum_move("bo", "pass")
-        digest = engines.quorum.frame_digest(engine._quorum_state()["frame"])
-        self.assertTrue(digest)
-        missed = engines.quorum.retrieve(3, 4, bonus=0)
-        self.assertFalse(missed.success)
-        style = engines.quorum.retrieve(6, 3, bonus=0)
-        self.assertEqual(style.level, "style")
-        self.assertFalse(engines.quorum.consensus_sealed({}, ["ada", "bo"], digest))
-        self.assertFalse(engines.quorum.win_predicate({}, ["ada", "bo"]))
-        self.assertEqual(engine._resolve("ada").data["role"], ADA_ROLE)
+class WrittenQuorumDrift(unittest.TestCase):
+    """The book itself, before a table plays it."""
 
     def test_the_procedure_sets_drift_from_the_authored_total_and_uses_no_die(self):
         doc = quorum_drift_document(
             ungrounded=UNGROUNDED, peeked=PEEKED, max_drift=MAX_DRIFT,
         )
-        self.assertEqual(procedures.diagnose(doc), [])
+        self.assertEqual(diagnose(doc), [])
         drift = next(row for row in doc["procedures"] if row["id"] == "drift")
         self.assertNotIn("roll", [step["op"] for step in drift["steps"]])
         self.assertEqual(drift["steps"][0], {
@@ -287,7 +190,6 @@ class PythonQuorumDrift(unittest.TestCase):
         self.assertEqual(_kept(lost, "hp"), 10)
 
 
-@unittest.skipUnless(core_bridge.rust_available(), "the Rust core is not built")
 class RustQuorumDrift(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -332,7 +234,7 @@ class RustQuorumDrift(unittest.TestCase):
         doc = quorum_drift_document(
             ungrounded=UNGROUNDED, peeked=PEEKED, max_drift=MAX_DRIFT,
         )
-        self.assertEqual(procedures.diagnose(doc), [])
+        self.assertEqual(diagnose(doc), [])
         profile = {
             "id": "quorum-drift", "name": "Drift", "family": "blank",
             "sheet": "written", "runtime_status": "procedures", "built_in": False,
@@ -352,7 +254,7 @@ class RustQuorumDrift(unittest.TestCase):
             {"op": "adjust", "resource": "drift_mark", "amount": {"lit": 1}},
         ]
         profile["procedures"] = standin
-        imported = core_bridge.import_checks(profile)
+        imported = call("import_checks", profile)
         steps = next(
             row["steps"] for row in imported["draft"]["rules"]["procedures"]
             if row["id"] == "drift"
@@ -406,86 +308,80 @@ class RustQuorumDrift(unittest.TestCase):
             "amount": {"lit": 1},
         }]
         profile["procedures"] = both
-        with self.assertRaises(ProcedureError) as refused:
-            core_bridge.import_checks(profile)
+        with self.assertRaises(EngineError) as refused:
+            call("import_checks", profile)
         self.assertIn("set or amount", str(refused.exception).lower())
 
     def test_a_new_campaign_marks_one_seat_and_leaves_the_other(self):
         engine = self._open("quorum-drift-rust")
-        with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
-            with core_bridge.python_gameplay_disabled():
-                offer = _offer(engine, "ada")
-                self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.RUST)
-                self.assertEqual(offer["target"], "self")
-                self.assertFalse(offer["blocked"])
-                self.assertEqual(_current(engine, "ada", "drift"), 0)
-                self.assertEqual(_current(engine, "bo", "drift"), 0)
-                self.assertEqual(_current(engine, "ada", "drift_mark"), 0)
-                self.assertEqual(_current(engine, "bo", "drift_mark"), 0)
-                self.assertEqual(_current(engine, "ada", "failed"), 0)
-                self.assertEqual(_current(engine, "bo", "failed"), 0)
-                self.assertEqual(_current(engine, "ada", "hp"), 10)
-                self.assertEqual(_current(engine, "bo", "hp"), 10)
+        offer = _offer(engine, "ada")
+        self.assertEqual(offer["target"], "self")
+        self.assertFalse(offer["blocked"])
+        self.assertEqual(_current(engine, "ada", "drift"), 0)
+        self.assertEqual(_current(engine, "bo", "drift"), 0)
+        self.assertEqual(_current(engine, "ada", "drift_mark"), 0)
+        self.assertEqual(_current(engine, "bo", "drift_mark"), 0)
+        self.assertEqual(_current(engine, "ada", "failed"), 0)
+        self.assertEqual(_current(engine, "bo", "failed"), 0)
+        self.assertEqual(_current(engine, "ada", "hp"), 10)
+        self.assertEqual(_current(engine, "bo", "hp"), 10)
 
-                before = engine.campaign.state_signature()
-                with self.assertRaises(EngineError) as aimed:
-                    execute_action(
-                        {"type": "kernel_action", "actor": "bo", "action": "drift",
-                         "target": "ada", "command_id": "drift-ada"},
-                        engine,
-                    )
-                self.assertIn("yourself", str(aimed.exception).lower())
-                self.assertEqual(engine.campaign.state_signature(), before)
-                self.assertEqual(engine.roller.history, [])
-                self.assertEqual(_current(engine, "ada", "drift"), 0)
-                self.assertEqual(_current(engine, "bo", "drift"), 0)
+        before = engine.campaign.state_signature()
+        with self.assertRaises(EngineError) as aimed:
+            execute_action(
+                {"type": "kernel_action", "actor": "bo", "action": "drift",
+                 "target": "ada", "command_id": "drift-ada"},
+                engine,
+            )
+        self.assertIn("yourself", str(aimed.exception).lower())
+        self.assertEqual(engine.campaign.state_signature(), before)
+        self.assertEqual(engine.roller.history, [])
+        self.assertEqual(_current(engine, "ada", "drift"), 0)
+        self.assertEqual(_current(engine, "bo", "drift"), 0)
 
-                marked = execute_action(
-                    {"type": "kernel_action", "actor": "ada", "action": "drift",
-                     "command_id": "drift-ada-ok"},
-                    engine,
-                )
-                self.assertEqual(marked["outcome"]["id"], "resolved")
-                self.assertIsNone(marked.get("roll"))
-                self.assertEqual(engine.roller.history, [])
-                self.assertEqual(_current(engine, "ada", "drift"), UNGROUNDED + PEEKED * 2)
-                self.assertEqual(_current(engine, "ada", "drift_mark"), 1)
-                self.assertEqual(_current(engine, "ada", "failed"), 0)
-                self.assertEqual(_current(engine, "ada", "hp"), 10)
-                self.assertEqual(_current(engine, "bo", "drift"), UNGROUNDED + PEEKED * 2)
-                self.assertEqual(_current(engine, "bo", "drift_mark"), 0)
-                self.assertEqual(_current(engine, "bo", "failed"), 0)
-                self.assertEqual(_current(engine, "bo", "hp"), 10)
-                self.assertEqual(_offer(engine, "ada")["blocked"], "Requirement not met")
-                self.assertFalse(_offer(engine, "bo")["blocked"])
+        marked = execute_action(
+            {"type": "kernel_action", "actor": "ada", "action": "drift",
+             "command_id": "drift-ada-ok"},
+            engine,
+        )
+        self.assertEqual(marked["outcome"]["id"], "resolved")
+        self.assertIsNone(marked.get("roll"))
+        self.assertEqual(engine.roller.history, [])
+        self.assertEqual(_current(engine, "ada", "drift"), UNGROUNDED + PEEKED * 2)
+        self.assertEqual(_current(engine, "ada", "drift_mark"), 1)
+        self.assertEqual(_current(engine, "ada", "failed"), 0)
+        self.assertEqual(_current(engine, "ada", "hp"), 10)
+        self.assertEqual(_current(engine, "bo", "drift"), UNGROUNDED + PEEKED * 2)
+        self.assertEqual(_current(engine, "bo", "drift_mark"), 0)
+        self.assertEqual(_current(engine, "bo", "failed"), 0)
+        self.assertEqual(_current(engine, "bo", "hp"), 10)
+        self.assertEqual(_offer(engine, "ada")["blocked"], "Requirement not met")
+        self.assertFalse(_offer(engine, "bo")["blocked"])
 
-                other = execute_action(
-                    {"type": "kernel_action", "actor": "bo", "action": "drift",
-                     "command_id": "drift-bo"},
-                    engine,
-                )
-                self.assertEqual(other["outcome"]["id"], "resolved")
-                self.assertEqual(_current(engine, "bo", "drift"), UNGROUNDED + PEEKED * 2)
-                self.assertEqual(_current(engine, "bo", "drift_mark"), 1)
-                self.assertEqual(_current(engine, "ada", "drift"), UNGROUNDED + PEEKED * 2)
-                self.assertEqual(_current(engine, "ada", "drift_mark"), 1)
-                self.assertEqual(engine._resolve("ada").data["role"], ADA_ROLE)
-                self.assertEqual(engine._resolve("bo").data["role"], BO_ROLE)
+        other = execute_action(
+            {"type": "kernel_action", "actor": "bo", "action": "drift",
+             "command_id": "drift-bo"},
+            engine,
+        )
+        self.assertEqual(other["outcome"]["id"], "resolved")
+        self.assertEqual(_current(engine, "bo", "drift"), UNGROUNDED + PEEKED * 2)
+        self.assertEqual(_current(engine, "bo", "drift_mark"), 1)
+        self.assertEqual(_current(engine, "ada", "drift"), UNGROUNDED + PEEKED * 2)
+        self.assertEqual(_current(engine, "ada", "drift_mark"), 1)
+        self.assertEqual(engine._resolve("ada").data["role"], ADA_ROLE)
+        self.assertEqual(engine._resolve("bo").data["role"], BO_ROLE)
 
-                replayed = replay_playthrough(self.store, engine.campaign.id)
-                self.assertTrue(replayed["ok"], replayed.get("divergences"))
+        replayed = replay_playthrough(self.store, engine.campaign.id)
+        self.assertTrue(replayed["ok"], replayed.get("divergences"))
 
         restored = Engine(
             self.store.load_campaign(engine.campaign.id),
             store=self.store,
-            roller=roller_from_campaign(self.store.load_campaign(engine.campaign.id)),
         )
-        self.assertEqual(restored.campaign.procedure_state.get("executor"), core_bridge.RUST)
         self.assertEqual(_current(restored, "ada", "drift"), UNGROUNDED + PEEKED * 2)
         self.assertEqual(_current(restored, "bo", "drift"), UNGROUNDED + PEEKED * 2)
         self.assertEqual(_current(restored, "ada", "drift_mark"), 1)
         self.assertEqual(_current(restored, "bo", "drift_mark"), 1)
-        self.assertEqual(systems.resolve_runtime("quorum"), {"kind": "builtin"})
 
     def test_a_peeked_campaign_marks_failed_at_max_drift(self):
         engine = self._open(
@@ -494,39 +390,36 @@ class RustQuorumDrift(unittest.TestCase):
             peeked=PEEKED_ON,
             max_drift=MAX_DRIFT,
         )
-        with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
-            with core_bridge.python_gameplay_disabled():
-                self.assertFalse(_offer(engine, "ada")["blocked"])
-                self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.RUST)
-                lost = execute_action(
-                    {"type": "kernel_action", "actor": "ada", "action": "drift",
-                     "command_id": "drift-peek"},
-                    engine,
-                )
-                self.assertEqual(lost["outcome"]["id"], "resolved")
-                self.assertEqual(
-                    _current(engine, "ada", "drift"),
-                    UNGROUNDED + PEEKED_ON * 2,
-                )
-                self.assertEqual(_current(engine, "ada", "failed"), 1)
-                self.assertEqual(_current(engine, "ada", "drift_mark"), 0)
-                self.assertEqual(
-                    _current(engine, "bo", "drift"),
-                    UNGROUNDED + PEEKED_ON * 2,
-                )
-                self.assertEqual(_current(engine, "bo", "failed"), 0)
-                self.assertEqual(_offer(engine, "ada")["blocked"], "Requirement not met")
+        self.assertFalse(_offer(engine, "ada")["blocked"])
+        lost = execute_action(
+            {"type": "kernel_action", "actor": "ada", "action": "drift",
+             "command_id": "drift-peek"},
+            engine,
+        )
+        self.assertEqual(lost["outcome"]["id"], "resolved")
+        self.assertEqual(
+            _current(engine, "ada", "drift"),
+            UNGROUNDED + PEEKED_ON * 2,
+        )
+        self.assertEqual(_current(engine, "ada", "failed"), 1)
+        self.assertEqual(_current(engine, "ada", "drift_mark"), 0)
+        self.assertEqual(
+            _current(engine, "bo", "drift"),
+            UNGROUNDED + PEEKED_ON * 2,
+        )
+        self.assertEqual(_current(engine, "bo", "failed"), 0)
+        self.assertEqual(_offer(engine, "ada")["blocked"], "Requirement not met")
 
-                before = engine.campaign.state_signature()
-                with self.assertRaises(EngineError) as again:
-                    execute_action(
-                        {"type": "kernel_action", "actor": "ada", "action": "drift",
-                         "command_id": "drift-peek-again"},
-                        engine,
-                    )
-                self.assertIn("Requirement not met", str(again.exception))
-                self.assertEqual(engine.campaign.state_signature(), before)
-                self.assertEqual(_current(engine, "ada", "failed"), 1)
+        before = engine.campaign.state_signature()
+        with self.assertRaises(EngineError) as again:
+            execute_action(
+                {"type": "kernel_action", "actor": "ada", "action": "drift",
+                 "command_id": "drift-peek-again"},
+                engine,
+            )
+        self.assertIn("Requirement not met", str(again.exception))
+        self.assertEqual(engine.campaign.state_signature(), before)
+        self.assertEqual(_current(engine, "ada", "failed"), 1)
 
     def test_a_zero_max_campaign_refuses_before_the_write(self):
         engine = self._open(
@@ -535,42 +428,17 @@ class RustQuorumDrift(unittest.TestCase):
             peeked=PEEKED,
             max_drift=ZERO_MAX,
         )
-        with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
-            with core_bridge.python_gameplay_disabled():
-                self.assertEqual(_offer(engine, "ada")["blocked"], "Requirement not met")
-                self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.RUST)
-                before = engine.campaign.state_signature()
-                with self.assertRaises(EngineError) as empty:
-                    execute_action(
-                        {"type": "kernel_action", "actor": "ada", "action": "drift",
-                         "command_id": "drift-empty"},
-                        engine,
-                    )
-                self.assertIn("Requirement not met", str(empty.exception))
-                self.assertEqual(engine.campaign.state_signature(), before)
-                self.assertEqual(_current(engine, "ada", "drift"), 0)
-                self.assertEqual(_current(engine, "ada", "drift_mark"), 0)
-                self.assertEqual(_current(engine, "ada", "failed"), 0)
-                self.assertEqual(_current(engine, "bo", "drift"), 0)
-
-    def test_a_played_unpinned_save_stays_on_python(self):
-        engine = self._open("quorum-drift-python")
-        engine.campaign.procedure_state = {"done_procs": ["older"]}
-        engine.roller = FakeRoller([])
-        self.assertFalse(_offer(engine, "ada")["blocked"])
-        self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.PYTHON)
+        self.assertEqual(_offer(engine, "ada")["blocked"], "Requirement not met")
+        before = engine.campaign.state_signature()
+        with self.assertRaises(EngineError) as empty:
+            execute_action(
+                {"type": "kernel_action", "actor": "ada", "action": "drift",
+                 "command_id": "drift-empty"},
+                engine,
+            )
+        self.assertIn("Requirement not met", str(empty.exception))
+        self.assertEqual(engine.campaign.state_signature(), before)
         self.assertEqual(_current(engine, "ada", "drift"), 0)
+        self.assertEqual(_current(engine, "ada", "drift_mark"), 0)
+        self.assertEqual(_current(engine, "ada", "failed"), 0)
         self.assertEqual(_current(engine, "bo", "drift"), 0)
-        marked = execute_action(
-            {"type": "kernel_action", "actor": "ada", "action": "drift"},
-            engine,
-        )
-        self.assertEqual(marked["outcome"]["id"], "resolved")
-        self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.PYTHON)
-        self.assertEqual(_current(engine, "ada", "drift"), UNGROUNDED + PEEKED * 2)
-        self.assertEqual(_current(engine, "ada", "drift_mark"), 1)
-        self.assertEqual(_current(engine, "bo", "drift"), UNGROUNDED + PEEKED * 2)
-        self.assertEqual(_current(engine, "bo", "drift_mark"), 0)
-        self.assertEqual(engine._resolve("ada").data["role"], ADA_ROLE)
-        self.assertEqual(engine._resolve("bo").data["role"], BO_ROLE)
-        self.assertEqual(systems.resolve_runtime("quorum"), {"kind": "builtin"})

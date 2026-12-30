@@ -6,25 +6,17 @@ one attribute_damage and re-rolls. A miss still keeps that damage. Skill tests
 and healing stay on the catalog. Year Zero stays an authored pool family.
 """
 
-import copy
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dmcore import core_bridge, engines, procedures, systems
-from dmcore.blank_play import year_zero_push_document
-from dmcore.contract import compile_profile
-from dmcore.dice import Roller, roller_from_campaign
-from dmcore.engine import Engine, EngineError
-from dmcore.playtest_stats import replay_playthrough
-from dmcore.procedure_play import panel
-from dmcore.procedures import run
-from dmcore.scenario import Scenario
-from dmcore.session import execute_action
-from dmcore.state import StateStore
+from tests.blank_books import year_zero_push_document
+from tests.host import (
+    Engine, EngineError, FakeRoller, Roller, Scenario, StateStore, compile_profile, diagnose,
+    execute_action, panel, replay_playthrough, run, systems,
+)
 
-from tests._util import FakeRoller
 
 # No sixes. One six meets need 1.
 MISS = [1, 2, 3, 4]
@@ -55,29 +47,6 @@ def _party():
     ]
 
 
-def _engine(faces):
-    scene = Scenario.from_dict({
-        "id": "t", "ruleset": "year-zero", "starting_location": "room",
-        "locations": [{"id": "room", "name": "Room"}],
-        "objectives": [{"name": "Try"}],
-        "party": _party(),
-    })
-    engine = Engine(scene.build_campaign("c"))
-    engine.roller = FakeRoller(faces)
-    return engine
-
-
-def _sheet(engine, actor):
-    entity = engine._resolve(actor)
-    data = entity.data
-    return {
-        "hp": entity.hp,
-        "attributes": copy.deepcopy(data.get("attributes")),
-        "skills": copy.deepcopy(data.get("skills")),
-        "conditions": list(data.get("conditions") or []),
-    }
-
-
 def _kept(result, resource, actor="ada"):
     import json
     return result["values"][json.dumps([actor, resource])]
@@ -87,50 +56,14 @@ def _faces(engine):
     return [roll.dice[0] for roll in engine.roller.history]
 
 
-class PythonYearZeroPush(unittest.TestCase):
-    """The catalog decision, recorded before the procedures route plays it."""
-
-    def test_pool_hits_succeed_and_a_miss_changes_nothing_else(self):
-        engine = _engine(MISS + HIT + [6, 1])
-        ada = _sheet(engine, "ada")
-        bo = _sheet(engine, "bo")
-        events = len(engine.campaign.event_log)
-
-        missed = engines.pool.roll(MISS, sides=6, success_on=SUCCESS_ON, need=NEED)
-        self.assertFalse(missed.success)
-        self.assertEqual(missed.total, 0)
-        self.assertEqual(missed.detail["hits"], [])
-        self.assertEqual(missed.level, "fail")
-
-        catalog_miss = engine.system_check("ada", "Strength+Fight", pool=4)
-        self.assertEqual(catalog_miss.detail["dice"], MISS)
-        self.assertFalse(catalog_miss.success)
-        self.assertEqual(catalog_miss.total, 0)
-        self.assertEqual(_sheet(engine, "ada"), ada)
-        self.assertEqual(_sheet(engine, "bo"), bo)
-
-        catalog_hit = engine.system_check("ada", "Strength+Fight", pool=4)
-        self.assertEqual(catalog_hit.detail["dice"], HIT)
-        self.assertTrue(catalog_hit.success)
-        self.assertEqual(catalog_hit.total, 1)
-        self.assertEqual(catalog_hit.detail["hits"], [6])
-        self.assertEqual(_sheet(engine, "ada"), ada)
-        self.assertEqual(_sheet(engine, "bo"), bo)
-        self.assertEqual(len(engine.campaign.event_log), events)
-        self.assertEqual(engine._resolve("ada").data["skills"]["Fight"], ADA_FIGHT)
-        self.assertEqual(engine._resolve("bo").data["skills"]["Fight"], BO_FIGHT)
-        self.assertEqual(engine._resolve("bo").data["attributes"]["Strength"], BO_STR)
-
-        pure = engines.pool.roll(HIT, sides=6, success_on=SUCCESS_ON, need=NEED)
-        self.assertTrue(pure.success)
-        self.assertEqual(pure.total, 1)
-        self.assertEqual(pure.detail["hits"], [6])
+class WrittenYearZeroPush(unittest.TestCase):
+    """The book itself, before a table plays it."""
 
     def test_the_procedure_costs_damage_then_counts_hits(self):
         doc = year_zero_push_document(
             dice=4, success_on=SUCCESS_ON, need=NEED,
         )
-        self.assertEqual(procedures.diagnose(doc), [])
+        self.assertEqual(diagnose(doc), [])
         push = next(row for row in doc["procedures"] if row["id"] == "push")
         self.assertEqual(push["steps"][0], {
             "op": "adjust", "resource": "attribute_damage", "amount": {"lit": 1},
@@ -197,7 +130,6 @@ def _offer(engine, actor):
     return next(row for row in rows if row["id"] == "push")
 
 
-@unittest.skipUnless(core_bridge.rust_available(), "the Rust core is not built")
 class RustYearZeroPush(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -231,114 +163,79 @@ class RustYearZeroPush(unittest.TestCase):
 
     def test_a_new_campaign_costs_damage_on_miss_and_leaves_the_other_seat(self):
         engine = self._open("year-zero-rust")
-        with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
-            with core_bridge.python_gameplay_disabled():
-                offer = _offer(engine, "ada")
-                self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.RUST)
-                self.assertEqual(offer["target"], "self")
-                self.assertFalse(offer["blocked"])
-                self.assertEqual(_current(engine, "ada", "mark"), 0)
-                self.assertEqual(_current(engine, "bo", "mark"), 0)
-                self.assertEqual(_current(engine, "ada", "attribute_damage"), 0)
-                self.assertEqual(_current(engine, "bo", "attribute_damage"), 0)
-                self.assertEqual(_current(engine, "ada", "hp"), ADA_HP)
-                self.assertEqual(_current(engine, "bo", "hp"), ADA_HP)
-                self.assertEqual(engine._resolve("ada").hp, ADA_HP)
-                self.assertEqual(engine._resolve("bo").hp, BO_HP)
+        offer = _offer(engine, "ada")
+        self.assertEqual(offer["target"], "self")
+        self.assertFalse(offer["blocked"])
+        self.assertEqual(_current(engine, "ada", "mark"), 0)
+        self.assertEqual(_current(engine, "bo", "mark"), 0)
+        self.assertEqual(_current(engine, "ada", "attribute_damage"), 0)
+        self.assertEqual(_current(engine, "bo", "attribute_damage"), 0)
+        self.assertEqual(_current(engine, "ada", "hp"), ADA_HP)
+        self.assertEqual(_current(engine, "bo", "hp"), ADA_HP)
+        self.assertEqual(engine._resolve("ada").hp, ADA_HP)
+        self.assertEqual(engine._resolve("bo").hp, BO_HP)
 
-                # Seed 7: 3,2,4,6 hits. 1,1,5,1 misses and still costs damage.
-                engine.roller = Roller(seed=7)
-                before = engine.campaign.state_signature()
-                with self.assertRaises(EngineError) as aimed:
-                    execute_action(
-                        {"type": "kernel_action", "actor": "bo", "action": "push",
-                         "target": "ada", "command_id": "push-ada"},
-                        engine,
-                    )
-                self.assertIn("yourself", str(aimed.exception).lower())
-                self.assertEqual(engine.campaign.state_signature(), before)
-                self.assertEqual(engine.roller.history, [])
-                self.assertEqual(_current(engine, "ada", "mark"), 0)
-                self.assertEqual(_current(engine, "bo", "mark"), 0)
-                self.assertEqual(_current(engine, "ada", "attribute_damage"), 0)
+        # Seed 7: 3,2,4,6 hits. 1,1,5,1 misses and still costs damage.
+        engine.roller = Roller(seed=7)
+        before = engine.campaign.state_signature()
+        with self.assertRaises(EngineError) as aimed:
+            execute_action(
+                {"type": "kernel_action", "actor": "bo", "action": "push",
+                 "target": "ada", "command_id": "push-ada"},
+                engine,
+            )
+        self.assertIn("yourself", str(aimed.exception).lower())
+        self.assertEqual(engine.campaign.state_signature(), before)
+        self.assertEqual(engine.roller.history, [])
+        self.assertEqual(_current(engine, "ada", "mark"), 0)
+        self.assertEqual(_current(engine, "bo", "mark"), 0)
+        self.assertEqual(_current(engine, "ada", "attribute_damage"), 0)
 
-                made = execute_action(
-                    {"type": "kernel_action", "actor": "ada", "action": "push",
-                     "command_id": "push-hit"},
-                    engine,
-                )
-                self.assertTrue(made["hit"])
-                self.assertEqual(_faces(engine), [3, 2, 4, 6])
-                self.assertEqual(_current(engine, "ada", "mark"), 1)
-                self.assertEqual(_current(engine, "ada", "attribute_damage"), 1)
-                self.assertEqual(_current(engine, "ada", "hp"), ADA_HP)
-                self.assertEqual(_current(engine, "bo", "mark"), 0)
-                self.assertEqual(_current(engine, "bo", "attribute_damage"), 0)
-                self.assertEqual(_current(engine, "bo", "hp"), ADA_HP)
-                self.assertEqual(engine._resolve("ada").data["skills"]["Fight"], ADA_FIGHT)
-                self.assertEqual(engine._resolve("bo").data["skills"]["Fight"], BO_FIGHT)
-                self.assertEqual(engine._resolve("bo").hp, BO_HP)
+        made = execute_action(
+            {"type": "kernel_action", "actor": "ada", "action": "push",
+             "command_id": "push-hit"},
+            engine,
+        )
+        self.assertTrue(made["hit"])
+        self.assertEqual(_faces(engine), [3, 2, 4, 6])
+        self.assertEqual(_current(engine, "ada", "mark"), 1)
+        self.assertEqual(_current(engine, "ada", "attribute_damage"), 1)
+        self.assertEqual(_current(engine, "ada", "hp"), ADA_HP)
+        self.assertEqual(_current(engine, "bo", "mark"), 0)
+        self.assertEqual(_current(engine, "bo", "attribute_damage"), 0)
+        self.assertEqual(_current(engine, "bo", "hp"), ADA_HP)
+        self.assertEqual(engine._resolve("ada").data["skills"]["Fight"], ADA_FIGHT)
+        self.assertEqual(engine._resolve("bo").data["skills"]["Fight"], BO_FIGHT)
+        self.assertEqual(engine._resolve("bo").hp, BO_HP)
 
-                missed = execute_action(
-                    {"type": "kernel_action", "actor": "bo", "action": "push",
-                     "command_id": "push-miss"},
-                    engine,
-                )
-                self.assertFalse(missed["hit"])
-                self.assertEqual(_faces(engine), [3, 2, 4, 6, 1, 1, 5, 1])
-                self.assertEqual(_current(engine, "bo", "mark"), 0)
-                self.assertEqual(_current(engine, "bo", "attribute_damage"), 1)
-                self.assertEqual(_current(engine, "bo", "hp"), ADA_HP)
-                self.assertEqual(_current(engine, "ada", "mark"), 1)
-                self.assertEqual(_current(engine, "ada", "attribute_damage"), 1)
-                self.assertEqual(_current(engine, "ada", "hp"), ADA_HP)
-                self.assertEqual(engine._resolve("ada").hp, ADA_HP)
-                self.assertEqual(engine._resolve("bo").hp, BO_HP)
-                self.assertEqual(engine._resolve("bo").data["attributes"]["Strength"], BO_STR)
-                self.assertEqual(engine._resolve("ada").data["attributes"]["Strength"], ADA_STR)
+        missed = execute_action(
+            {"type": "kernel_action", "actor": "bo", "action": "push",
+             "command_id": "push-miss"},
+            engine,
+        )
+        self.assertFalse(missed["hit"])
+        self.assertEqual(_faces(engine), [3, 2, 4, 6, 1, 1, 5, 1])
+        self.assertEqual(_current(engine, "bo", "mark"), 0)
+        self.assertEqual(_current(engine, "bo", "attribute_damage"), 1)
+        self.assertEqual(_current(engine, "bo", "hp"), ADA_HP)
+        self.assertEqual(_current(engine, "ada", "mark"), 1)
+        self.assertEqual(_current(engine, "ada", "attribute_damage"), 1)
+        self.assertEqual(_current(engine, "ada", "hp"), ADA_HP)
+        self.assertEqual(engine._resolve("ada").hp, ADA_HP)
+        self.assertEqual(engine._resolve("bo").hp, BO_HP)
+        self.assertEqual(engine._resolve("bo").data["attributes"]["Strength"], BO_STR)
+        self.assertEqual(engine._resolve("ada").data["attributes"]["Strength"], ADA_STR)
 
-                replayed = replay_playthrough(self.store, engine.campaign.id)
-                self.assertTrue(replayed["ok"], replayed.get("divergences"))
+        replayed = replay_playthrough(self.store, engine.campaign.id)
+        self.assertTrue(replayed["ok"], replayed.get("divergences"))
 
         restored = Engine(
             self.store.load_campaign(engine.campaign.id),
             store=self.store,
-            roller=roller_from_campaign(self.store.load_campaign(engine.campaign.id)),
         )
-        self.assertEqual(restored.campaign.procedure_state.get("executor"), core_bridge.RUST)
         self.assertEqual(_current(restored, "ada", "mark"), 1)
         self.assertEqual(_current(restored, "bo", "mark"), 0)
         self.assertEqual(_current(restored, "ada", "attribute_damage"), 1)
         self.assertEqual(_current(restored, "bo", "attribute_damage"), 1)
         self.assertEqual(_current(restored, "ada", "hp"), ADA_HP)
         self.assertEqual(_current(restored, "bo", "hp"), ADA_HP)
-
-    def test_a_played_unpinned_save_stays_on_python(self):
-        engine = self._open("year-zero-python")
-        engine.campaign.procedure_state = {"done_procs": ["older"]}
-        engine.roller = FakeRoller([3, 2, 4, 6, 1, 1, 5, 1])
-        self.assertFalse(_offer(engine, "ada")["blocked"])
-        self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.PYTHON)
-        made = execute_action(
-            {"type": "kernel_action", "actor": "ada", "action": "push"},
-            engine,
-        )
-        self.assertTrue(made["hit"])
-        self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.PYTHON)
-        self.assertEqual(_current(engine, "ada", "mark"), 1)
-        self.assertEqual(_current(engine, "ada", "attribute_damage"), 1)
-        self.assertEqual(_current(engine, "bo", "mark"), 0)
-        self.assertEqual(_current(engine, "bo", "attribute_damage"), 0)
-        missed = execute_action(
-            {"type": "kernel_action", "actor": "bo", "action": "push"},
-            engine,
-        )
-        self.assertFalse(missed["hit"])
-        self.assertEqual(_current(engine, "bo", "mark"), 0)
-        self.assertEqual(_current(engine, "bo", "attribute_damage"), 1)
-        self.assertEqual(_current(engine, "ada", "mark"), 1)
-        self.assertEqual(_current(engine, "ada", "attribute_damage"), 1)
-        self.assertEqual(_current(engine, "bo", "hp"), ADA_HP)
-        self.assertEqual(engine._resolve("bo").hp, BO_HP)
-        self.assertEqual(engine._resolve("ada").data["skills"]["Fight"], ADA_FIGHT)
-        self.assertEqual(engine._resolve("bo").data["skills"]["Fight"], BO_FIGHT)

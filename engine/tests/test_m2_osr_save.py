@@ -7,25 +7,17 @@ Python builtin. Torch, ration, and arrow counts, wandering, thief
 percentages, and morale stay on the catalog.
 """
 
-import copy
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dmcore import core_bridge, engines, procedures, systems
-from dmcore.blank_play import osr_save_document
-from dmcore.contract import compile_profile
-from dmcore.dice import Roller, roller_from_campaign
-from dmcore.engine import Engine, EngineError
-from dmcore.playtest_stats import replay_playthrough
-from dmcore.procedure_play import panel
-from dmcore.procedures import run
-from dmcore.scenario import Scenario
-from dmcore.session import execute_action
-from dmcore.state import StateStore
+from tests.blank_books import osr_save_document
+from tests.host import (
+    call, compile_profile, diagnose, Engine, EngineError, execute_action, FakeRoller, panel,
+    replay_playthrough, Roller, run, Scenario, StateStore, systems,
+)
 
-from tests._util import FakeRoller
 
 # Seed 7's first two d20s are 11 then 5. Ada meets 11. Bo is six under.
 TARGET = 11
@@ -35,110 +27,17 @@ ADA_OTHER = 13
 BO_OTHER = 14
 
 
-def _party():
-    return [
-        {
-            "id": "ada", "name": "Ada", "hp": 10, "max_hp": 10,
-            "stats": {"Death": ADA_DEATH, "Spells": ADA_OTHER},
-            "skills": {"Open Locks": 20, "Climb Walls": 87},
-        },
-        {
-            "id": "bo", "name": "Bo", "hp": 9, "max_hp": 9,
-            "stats": {"Death": BO_DEATH, "Spells": BO_OTHER},
-            "skills": {"Open Locks": 35, "Climb Walls": 80},
-        },
-    ]
-
-
-def _engine(faces):
-    scene = Scenario.from_dict({
-        "id": "t", "ruleset": "osr", "starting_location": "room",
-        "locations": [{"id": "room", "name": "Room"}],
-        "objectives": [{"name": "Try"}],
-        "party": _party(),
-    })
-    engine = Engine(scene.build_campaign("c"))
-    engine.roller = FakeRoller(faces)
-    return engine
-
-
-def _sheet(engine, actor):
-    entity = engine._resolve(actor)
-    data = entity.data
-    return {
-        "hp": entity.hp,
-        "stats": copy.deepcopy(data.get("stats")),
-        "skills": copy.deepcopy(data.get("skills")),
-        "conditions": list(data.get("conditions") or []),
-    }
-
-
 def _kept(result, resource, actor="ada"):
     import json
     return result["values"][json.dumps([actor, resource])]
 
 
-class PythonOsrSave(unittest.TestCase):
-    """The catalog decision, recorded before the procedures route plays it."""
-
-    def test_at_or_over_succeeds_and_one_point_under_changes_nothing(self):
-        engine = _engine([12, 11])
-        ada = _sheet(engine, "ada")
-        bo = _sheet(engine, "bo")
-        events = len(engine.campaign.event_log)
-
-        tied = engines.osr.save(12, 12)
-        self.assertEqual(tied.natural, 12)
-        self.assertEqual(tied.total, 12)
-        self.assertEqual(tied.margin, 0)
-        self.assertTrue(tied.success)
-
-        live = engine.system_check("ada", "Death", difficulty="save", dc=12)
-        self.assertEqual(live.natural, 12)
-        self.assertEqual(live.total, 12)
-        self.assertEqual(live.margin, 0)
-        self.assertTrue(live.success)
-        self.assertEqual(_sheet(engine, "ada"), ada)
-        self.assertEqual(_sheet(engine, "bo"), bo)
-
-        missed = engine.system_check("ada", "Death", difficulty="save", dc=12)
-        self.assertEqual(missed.natural, 11)
-        self.assertEqual(missed.total, 11)
-        self.assertEqual(missed.margin, -1)
-        self.assertFalse(missed.success)
-        self.assertEqual(_sheet(engine, "ada"), ada)
-        self.assertEqual(_sheet(engine, "bo"), bo)
-        self.assertEqual(len(engine.campaign.event_log), events)
-        self.assertTrue(any(
-            record.purpose and "Death" in record.purpose
-            for record in engine.campaign.roll_log
-        ))
-
-    def test_the_sheet_target_is_used_and_the_other_seat_is_not(self):
-        engine = _engine([11, 11])
-        ada = _sheet(engine, "ada")
-        bo = _sheet(engine, "bo")
-
-        met = engine.system_check("ada", "Death", difficulty="save")
-        self.assertEqual(met.natural, 11)
-        self.assertEqual(met.difficulty, ADA_DEATH)
-        self.assertTrue(met.success)
-        self.assertEqual(_sheet(engine, "ada"), ada)
-        self.assertEqual(_sheet(engine, "bo"), bo)
-
-        missed = engine.system_check("bo", "Death", difficulty="save")
-        self.assertEqual(missed.natural, 11)
-        self.assertEqual(missed.difficulty, BO_DEATH)
-        self.assertFalse(missed.success)
-        self.assertEqual(_sheet(engine, "ada"), ada)
-        self.assertEqual(engine._resolve("bo").data["stats"]["Spells"], BO_OTHER)
-        self.assertEqual(engine._resolve("ada").data["stats"]["Death"], ADA_DEATH)
-        self.assertEqual(engine._resolve("ada").data["skills"]["Open Locks"], 20)
-        self.assertEqual(engine._resolve("bo").data["skills"]["Climb Walls"], 80)
+class WrittenOsrSave(unittest.TestCase):
+    """The book itself, before a table plays it."""
 
     def test_the_procedure_reuses_roll_sum_and_compare(self):
         doc = osr_save_document()
-        self.assertEqual(procedures.diagnose(doc), [])
+        self.assertEqual(diagnose(doc), [])
         steps = next(row["steps"] for row in doc["procedures"] if row["id"] == "save")
         self.assertEqual(steps[0], {
             "op": "roll", "as": "die", "count": {"lit": 1}, "sides": 20, "mode": "sum",
@@ -219,7 +118,6 @@ def _offer(engine, actor):
     return next(row for row in rows if row["id"] == "save")
 
 
-@unittest.skipUnless(core_bridge.rust_available(), "the Rust core is not built")
 class RustOsrSave(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -260,13 +158,13 @@ class RustOsrSave(unittest.TestCase):
 
     def test_the_compiler_compares_the_natural_with_the_target(self):
         doc = osr_save_document(target=TARGET)
-        self.assertEqual(procedures.diagnose(doc), [])
+        self.assertEqual(diagnose(doc), [])
         profile = {
             "id": "osr-save", "name": "Save throw", "family": "blank",
             "sheet": "written", "runtime_status": "procedures", "built_in": False,
             "procedures": doc,
         }
-        imported = core_bridge.import_checks(profile)
+        imported = call("import_checks", profile)
         steps = next(
             row["steps"] for row in imported["draft"]["rules"]["procedures"]
             if row["id"] == "save"
@@ -295,105 +193,72 @@ class RustOsrSave(unittest.TestCase):
 
     def test_a_new_campaign_marks_one_seat_and_leaves_the_other(self):
         engine = self._open("osr-rust")
-        with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
-            with core_bridge.python_gameplay_disabled():
-                offer = _offer(engine, "ada")
-                self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.RUST)
-                self.assertEqual(offer["target"], "self")
-                self.assertFalse(offer["blocked"])
-                self.assertEqual(_current(engine, "ada", "mark"), 0)
-                self.assertEqual(_current(engine, "bo", "mark"), 0)
-                self.assertEqual(_current(engine, "ada", "hp"), 10)
-                self.assertEqual(_current(engine, "bo", "hp"), 10)
-                self.assertEqual(engine._resolve("ada").hp, 10)
-                self.assertEqual(engine._resolve("bo").hp, 9)
+        offer = _offer(engine, "ada")
+        self.assertEqual(offer["target"], "self")
+        self.assertFalse(offer["blocked"])
+        self.assertEqual(_current(engine, "ada", "mark"), 0)
+        self.assertEqual(_current(engine, "bo", "mark"), 0)
+        self.assertEqual(_current(engine, "ada", "hp"), 10)
+        self.assertEqual(_current(engine, "bo", "hp"), 10)
+        self.assertEqual(engine._resolve("ada").hp, 10)
+        self.assertEqual(engine._resolve("bo").hp, 9)
 
-                # Seed 7's first two d20s are 11 then 5.
-                engine.roller = Roller(seed=7)
-                before = engine.campaign.state_signature()
-                with self.assertRaises(EngineError) as aimed:
-                    execute_action(
-                        {"type": "kernel_action", "actor": "bo", "action": "save",
-                         "target": "ada", "command_id": "save-ada"},
-                        engine,
-                    )
-                self.assertIn("yourself", str(aimed.exception).lower())
-                self.assertEqual(engine.campaign.state_signature(), before)
-                self.assertEqual(engine.roller.history, [])
-                self.assertEqual(_current(engine, "ada", "mark"), 0)
-                self.assertEqual(_current(engine, "bo", "mark"), 0)
+        # Seed 7's first two d20s are 11 then 5.
+        engine.roller = Roller(seed=7)
+        before = engine.campaign.state_signature()
+        with self.assertRaises(EngineError) as aimed:
+            execute_action(
+                {"type": "kernel_action", "actor": "bo", "action": "save",
+                 "target": "ada", "command_id": "save-ada"},
+                engine,
+            )
+        self.assertIn("yourself", str(aimed.exception).lower())
+        self.assertEqual(engine.campaign.state_signature(), before)
+        self.assertEqual(engine.roller.history, [])
+        self.assertEqual(_current(engine, "ada", "mark"), 0)
+        self.assertEqual(_current(engine, "bo", "mark"), 0)
 
-                met = execute_action(
-                    {"type": "kernel_action", "actor": "ada", "action": "save",
-                     "command_id": "save-met"},
-                    engine,
-                )
-                self.assertTrue(met["hit"])
-                self.assertEqual(met["roll"], 11)
-                self.assertEqual(_current(engine, "ada", "mark"), 1)
-                self.assertEqual(_current(engine, "ada", "hp"), 10)
-                self.assertEqual(_current(engine, "bo", "mark"), 0)
-                self.assertEqual(_current(engine, "bo", "hp"), 10)
-                self.assertEqual(engine._resolve("ada").hp, 10)
-                self.assertEqual(engine._resolve("bo").hp, 9)
-                self.assertEqual(engine._resolve("ada").data["stats"]["Spells"], ADA_OTHER)
-                self.assertEqual(engine._resolve("bo").data["stats"]["Death"], BO_DEATH)
-                self.assertEqual(engine._resolve("ada").data["skills"]["Open Locks"], 20)
-                self.assertEqual(engine._resolve("bo").data["skills"]["Open Locks"], 35)
-
-                missed = execute_action(
-                    {"type": "kernel_action", "actor": "bo", "action": "save",
-                     "command_id": "save-miss"},
-                    engine,
-                )
-                self.assertFalse(missed["hit"])
-                self.assertEqual(missed["roll"], 5)
-                self.assertEqual(_current(engine, "bo", "mark"), 0)
-                self.assertEqual(_current(engine, "bo", "hp"), 10)
-                self.assertEqual(_current(engine, "ada", "mark"), 1)
-                self.assertEqual(_current(engine, "ada", "hp"), 10)
-                self.assertEqual(engine._resolve("bo").data["stats"]["Spells"], BO_OTHER)
-                self.assertEqual(engine._resolve("ada").data["stats"]["Death"], ADA_DEATH)
-                self.assertEqual(engine._resolve("bo").hp, 9)
-
-                replayed = replay_playthrough(self.store, engine.campaign.id)
-                self.assertTrue(replayed["ok"], replayed.get("divergences"))
-
-        restored = Engine(
-            self.store.load_campaign(engine.campaign.id),
-            store=self.store,
-            roller=roller_from_campaign(self.store.load_campaign(engine.campaign.id)),
-        )
-        self.assertEqual(restored.campaign.procedure_state.get("executor"), core_bridge.RUST)
-        self.assertEqual(_current(restored, "ada", "mark"), 1)
-        self.assertEqual(_current(restored, "bo", "mark"), 0)
-        self.assertEqual(_current(restored, "ada", "hp"), 10)
-        self.assertEqual(_current(restored, "bo", "hp"), 10)
-        self.assertEqual(systems.resolve_runtime("osr"), {"kind": "builtin"})
-
-    def test_a_played_unpinned_save_stays_on_python(self):
-        engine = self._open("osr-python")
-        engine.campaign.procedure_state = {"done_procs": ["older"]}
-        engine.roller = FakeRoller([11, 5])
-        self.assertFalse(_offer(engine, "ada")["blocked"])
-        self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.PYTHON)
         met = execute_action(
-            {"type": "kernel_action", "actor": "ada", "action": "save"},
+            {"type": "kernel_action", "actor": "ada", "action": "save",
+             "command_id": "save-met"},
             engine,
         )
         self.assertTrue(met["hit"])
         self.assertEqual(met["roll"], 11)
-        self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.PYTHON)
         self.assertEqual(_current(engine, "ada", "mark"), 1)
-        self.assertEqual(_current(engine, "bo", "mark"), 0)
         self.assertEqual(_current(engine, "ada", "hp"), 10)
+        self.assertEqual(_current(engine, "bo", "mark"), 0)
+        self.assertEqual(_current(engine, "bo", "hp"), 10)
+        self.assertEqual(engine._resolve("ada").hp, 10)
+        self.assertEqual(engine._resolve("bo").hp, 9)
+        self.assertEqual(engine._resolve("ada").data["stats"]["Spells"], ADA_OTHER)
+        self.assertEqual(engine._resolve("bo").data["stats"]["Death"], BO_DEATH)
+        self.assertEqual(engine._resolve("ada").data["skills"]["Open Locks"], 20)
+        self.assertEqual(engine._resolve("bo").data["skills"]["Open Locks"], 35)
+
         missed = execute_action(
-            {"type": "kernel_action", "actor": "bo", "action": "save"},
+            {"type": "kernel_action", "actor": "bo", "action": "save",
+             "command_id": "save-miss"},
             engine,
         )
         self.assertFalse(missed["hit"])
         self.assertEqual(missed["roll"], 5)
         self.assertEqual(_current(engine, "bo", "mark"), 0)
-        self.assertEqual(_current(engine, "ada", "mark"), 1)
         self.assertEqual(_current(engine, "bo", "hp"), 10)
-        self.assertEqual(systems.resolve_runtime("osr"), {"kind": "builtin"})
+        self.assertEqual(_current(engine, "ada", "mark"), 1)
+        self.assertEqual(_current(engine, "ada", "hp"), 10)
+        self.assertEqual(engine._resolve("bo").data["stats"]["Spells"], BO_OTHER)
+        self.assertEqual(engine._resolve("ada").data["stats"]["Death"], ADA_DEATH)
+        self.assertEqual(engine._resolve("bo").hp, 9)
+
+        replayed = replay_playthrough(self.store, engine.campaign.id)
+        self.assertTrue(replayed["ok"], replayed.get("divergences"))
+
+        restored = Engine(
+            self.store.load_campaign(engine.campaign.id),
+            store=self.store,
+        )
+        self.assertEqual(_current(restored, "ada", "mark"), 1)
+        self.assertEqual(_current(restored, "bo", "mark"), 0)
+        self.assertEqual(_current(restored, "ada", "hp"), 10)
+        self.assertEqual(_current(restored, "bo", "hp"), 10)

@@ -2,11 +2,11 @@
 
 import unittest
 
-from dmcore import core_bridge
+from tests.host import seat
+from tests.steps import construct
 from tests._m2_projects import (
     action, adjust, book, branch, calc, lit, published, ref, resource, roll, seed_for, total,
 )
-from dmcore.procedures import construct
 
 
 def window(kind, procedure, prompt="Respond?", optional=True):
@@ -17,7 +17,6 @@ def reaction(name, steps, cost="guard"):
     return construct(name, name.capitalize(), steps, cost=[{"resource": cost, "amount": 1}])
 
 
-@unittest.skipUnless(core_bridge.rust_available(), "the Rust core is not built")
 class Requirement15(unittest.TestCase):
     def test_requirement_15_before_and_after_execution_windows(self):
         for kind, harm_seen in (("before", 0), ("after", 3)):
