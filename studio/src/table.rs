@@ -726,8 +726,6 @@ async fn run_job(job: &Job) -> DeskNote {
     if let Some((path, body)) = &job.action {
         match ask(job.port, &job.token, job.gm, "POST", path, Some(body)).await {
             Ok(value) => {
-                #[cfg(target_arch = "wasm32")]
-                crate::commands::settle_last(true);
                 if job.editor == 0
                     && value.get("system").is_some()
                     && value.get("transcript").is_some()
@@ -765,8 +763,6 @@ async fn run_job(job: &Job) -> DeskNote {
                 }
             }
             Err(err) => {
-                #[cfg(target_arch = "wasm32")]
-                crate::commands::settle_last(true);
                 if job.editor == 2 && job.generation == inbox().generation.load(Ordering::SeqCst) {
                     *inbox().editor.lock().unwrap_or_else(|err| err.into_inner()) =
                         Some(EditorNote {

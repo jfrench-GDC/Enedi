@@ -591,10 +591,19 @@ fn ensure_session(host: &NativeHost, http: &HttpMessage) -> Result<DeskSession, 
         return Err(not_joined());
     };
     let cookies_in = header(http, "cookie");
-    let held_id = cookie_named(cookies_in, CONN_COOKIE);
+    let mut held_id = cookie_named(cookies_in, CONN_COOKIE);
     let held_token = cookie_named(cookies_in, TOKEN_COOKIE);
     let held_seat = cookie_named(cookies_in, SEAT_COOKIE);
     let held_claim = cookie_named(cookies_in, CLAIM_COOKIE);
+    // One browser can open the GM's link after a player's. A connection stays what it
+    // was, so the other desk needs one of its own, or the GM is never asked anything.
+    let sits = if role == "host" { "gm" } else { "player" };
+    if host.table()["roles"][held_id]
+        .as_str()
+        .is_some_and(|was| was != sits)
+    {
+        held_id = "";
+    }
     if !held_id.is_empty() && held_token_matches(host, held_id, held_token) {
         return Ok(DeskSession {
             connection_id: held_id.to_string(),
@@ -1463,8 +1472,12 @@ fn desk_state(
             .cloned()
             .filter(|value| !value.is_null())
         {
-            state["prompt"] = prompt.clone();
-            state["procedure_prompt"] = prompt;
+            // A player's own choice is that player's to make. Only what waits for
+            // the GM is a decision on the GM's desk.
+            if prompt["participant"] == "gm" {
+                state["procedure_prompt"] = prompt.clone();
+            }
+            state["prompt"] = prompt;
         }
         if std::env::var("ENEDI_HOST_TEST_HOOKS").ok().as_deref() == Some("1") {
             state["test_hooks"] = json!(true);

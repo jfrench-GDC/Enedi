@@ -56,6 +56,26 @@ class Seats(HostCase):
         # What only a GM may do is refused as an action.
         self.assertEqual(player.post("/api/act", {"type": "damage", "target": "beta", "amount": 1})[0], 400)
 
+    def test_one_browser_can_open_the_gms_desk_after_a_players(self):
+        """The GM's desk is asked what waits for the GM, also where a player sat before."""
+        self.table.stop()
+        folder = self.folder / "vow"
+        folder.mkdir()
+        table = written_table(folder, WRITTEN.replace("  player_action: true\n", (
+            "  player_action: true\n  automation_level: adjudicated\n")))
+        self.addCleanup(table.stop)
+        browser = table.player("alpha")
+        self.assertEqual(self.mark(browser, "one")[0], 200)
+        self.assertEqual(browser.raw("GET", f"/gm?k={HOST_TOKEN}")[0], 200)
+        asked = browser.get("/api/gm/world")[1]["procedure_prompt"]
+        self.assertEqual((asked["actor"], asked["allowed"]), ("alpha", ["Approve"]))
+        answer = {"op": "procedure_answer", "decision": asked["decision"], "value": "Approve", "command_id": "yes"}
+        self.assertEqual(browser.post("/api/gm/act", answer)[0], 200)
+        # And the player's link in the same browser is the player's desk again.
+        self.assertEqual(browser.raw("GET", f"/join?k={GUEST_TOKEN}")[0], 200)
+        self.assertEqual(browser.get("/api/state")[1]["seat"], "alpha")
+        self.assertEqual(browser.get("/api/gm/world")[0], 403)
+
     def test_what_a_player_types_stays_words(self):
         gm, player = self.table.gm(), self.table.player("alpha")
         before = gm.get("/api/state")[1]["party_sheets"]
