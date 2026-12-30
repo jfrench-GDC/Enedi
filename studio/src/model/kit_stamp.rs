@@ -108,7 +108,7 @@ impl Studio {
                 let ids: Vec<_> = scene.items.iter().map(|p| p.id.clone()).collect();
                 let id = fresh_id(&ids, "item");
                 let kind_name = str_field(&template, "kind");
-                scene.items.push(Item {
+                let item = Item {
                     id: id.clone(),
                     name: name.clone(),
                     template_id: template_id.into(),
@@ -121,8 +121,14 @@ impl Studio {
                     abilities: kit_field_to_text(&template, "abilities"),
                     text: str_field(&template, "text"),
                     ..Item::default()
-                });
-                self.section = Section::Items;
+                };
+                let section = if item.is_gear() {
+                    Section::Weapons
+                } else {
+                    Section::Items
+                };
+                scene.items.push(item);
+                self.section = section;
                 self.selection = Selection::Item(id);
             }
             "enemies" => {

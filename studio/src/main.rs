@@ -6008,6 +6008,44 @@ mod tests {
         paint_studio(&mut opened, 1680, 1000, "/tmp/enedi-start-from-engine.png");
     }
 
+    /// Gear offers weapons, tools and armour, and Items every other kind, so choosing a
+    /// kind never takes the open item out of the list beside it.
+    #[test]
+    fn an_items_kinds_are_the_ones_its_own_tab_lists() {
+        let mut rt = studio();
+        let id = rt.state.scenarios[0].id.clone();
+        rt.state.scenarios[0].built_in = false;
+        rt.state.open_scenario_board(&id);
+        rt.invalidate();
+        settle(&mut rt);
+        let gear = ["weapon", "tool", "armor"];
+        let other = ["document", "clue", "collectable", "consumable", "generic"];
+        for (section, add, kinds) in [
+            (model::Section::Items, "add-item", &other[..]),
+            (model::Section::Weapons, "add-weapon", &gear[..]),
+        ] {
+            click(&mut rt, &format!("section-{}", section.index()));
+            settle(&mut rt);
+            click(&mut rt, add);
+            settle(&mut rt);
+            let model::Selection::Item(item) = rt.state.selection.clone() else {
+                panic!("the new item is open");
+            };
+            for (index, wanted) in kinds.iter().enumerate() {
+                click(&mut rt, "inspect-select-kind-trigger");
+                settle(&mut rt);
+                assert!(rt.find(&format!("option{}", kinds.len())).is_none());
+                click(&mut rt, &format!("option{index}"));
+                settle(&mut rt);
+                let scene = rt.state.open_scenario().unwrap();
+                let held = scene.items.iter().find(|held| held.id == item).unwrap();
+                assert_eq!(held.kind, *wanted);
+                assert_eq!(rt.state.section, section);
+                assert!(rt.find(&format!("item-{item}")).is_some(), "{wanted}");
+            }
+        }
+    }
+
     /// `cargo test shoot_m2_studio_authoring -- --ignored`.
     #[test]
     #[ignore]

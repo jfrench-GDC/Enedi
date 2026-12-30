@@ -410,7 +410,7 @@ impl Studio {
             self.status = format!("Linked {from} → {to}.");
         } else {
             self.board_reverse = Some((to.to_string(), from.clone()));
-            self.status = format!("Linked {from} → {to}. Link back?");
+            self.status = format!("Linked {from} → {to}, one way.");
         }
         self.graph_edge = Some((from, to.to_string()));
         true
