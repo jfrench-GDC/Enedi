@@ -9,7 +9,7 @@
 use serde_json::{json, Map, Value};
 
 use crate::scenario_play;
-use crate::table_ai::newer;
+use crate::table_facts::newer;
 use crate::table_facts::{self, seat_name};
 
 pub(crate) const MEMORIES: &str = "memories";

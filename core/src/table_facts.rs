@@ -495,6 +495,20 @@ fn remember(saved: &mut Value, entry: Value) {
     saved["lately"] = json!(kept.split_off(old));
 }
 
+/// The deeds a table remembers since it held `count` of them, the last being
+/// `last`. A full memory drops its oldest, so the count alone cannot tell.
+pub(crate) fn newer<'a>(campaign: &'a Value, count: usize, last: Option<&Value>) -> Vec<&'a Value> {
+    let rows: Vec<&Value> = lately(campaign).collect();
+    let from = match last {
+        Some(last) => rows
+            .iter()
+            .rposition(|row| *row == last)
+            .map_or(0, |at| at + 1),
+        None => count,
+    };
+    rows[from..].to_vec()
+}
+
 /// The latest things done at a table, oldest first.
 pub(crate) fn lately(campaign: &Value) -> impl DoubleEndedIterator<Item = &Value> {
     campaign["lately"].as_array().into_iter().flatten()

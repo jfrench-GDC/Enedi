@@ -517,7 +517,7 @@ fn play_line(
         }
         let after = host.world().campaign;
         let mut told = false;
-        for entry in newer(&after, deeds, last_deed.as_ref()) {
+        for entry in table_facts::newer(&after, deeds, last_deed.as_ref()) {
             outcome.played.push(table_facts::happened(entry));
             outcome.read.extend(table_facts::said(entry));
             told = true;
@@ -534,20 +534,6 @@ fn play_line(
         }
     }
     Ok((person, outcome))
-}
-
-/// The deeds a table remembers since it held `count` of them, the last being
-/// `last`. A full memory drops its oldest, so the count alone cannot tell.
-pub(crate) fn newer<'a>(campaign: &'a Value, count: usize, last: Option<&Value>) -> Vec<&'a Value> {
-    let rows: Vec<&Value> = table_facts::lately(campaign).collect();
-    let from = match last {
-        Some(last) => rows
-            .iter()
-            .rposition(|row| *row == last)
-            .map_or(0, |at| at + 1),
-        None => count,
-    };
-    rows[from..].to_vec()
 }
 
 /// Whether one of these commands moves the party, each played on what the ones
