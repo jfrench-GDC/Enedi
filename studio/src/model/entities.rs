@@ -48,6 +48,26 @@ impl Studio {
         self.load_fields();
     }
 
+    /// Whether the open scenario's rulebook plays by the steps written in Engine.
+    pub fn scene_plays_by_steps(&self) -> bool {
+        self.open_scenario().is_some_and(|scene| {
+            let book = self.books.iter().find(|book| book.id == scene.ruleset);
+            book.is_some_and(|book| book.plays_by_steps())
+        })
+    }
+
+    /// The shelf as it was before books held their own steps, for tests of what only
+    /// those books can use.
+    #[cfg(test)]
+    pub fn books_before_steps(&mut self) {
+        for book in &mut self.books {
+            book.mechanics.remove("procedures");
+            if let Some(kit) = crate::rules_catalog::kit_before_steps(&book.id) {
+                book.kit = kit;
+            }
+        }
+    }
+
     /// Defences belong to rules that answer an attack with dice.
     pub fn scenario_has_reactions(&self) -> bool {
         self.open_scenario().is_some_and(|scene| {
@@ -55,14 +75,32 @@ impl Studio {
                 || self
                     .books
                     .iter()
-                    .any(|book| book.id == scene.ruleset && book.family == "dicebound")
+                    .any(|book| book.id == scene.ruleset && book.older_family() == "dicebound")
         })
+    }
+
+    /// One point of the first attribute a book lists, as a cost to start from.
+    pub(super) fn first_attribute(
+        &self,
+        book: impl Fn(&Book) -> bool,
+    ) -> serde_json::Map<String, serde_json::Value> {
+        let listed = self.books.iter().find(|row| book(row));
+        let first = listed
+            .and_then(|book| book.mechanics.get("attributes"))
+            .and_then(|names| names[0].as_str());
+        first
+            .map(|name| (name.to_string(), serde_json::json!(1)))
+            .into_iter()
+            .collect()
     }
 
     pub fn add_reaction(&mut self) {
         if self.refuse_locked_scenario() {
             return;
         }
+        let ruleset = self.open_scenario().map(|scene| scene.ruleset.clone());
+        let spent = self.first_attribute(|book| Some(&book.id) == ruleset.as_ref());
+        let cost = serde_json::Value::Object(spent).to_string();
         let Some(scene) = self.open_scenario_mut() else {
             return;
         };
@@ -71,7 +109,7 @@ impl Studio {
         scene.reactions.push(Reaction {
             id: id.clone(),
             name: "New reaction".into(),
-            cost: r#"{"Brawn":1}"#.into(),
+            cost,
             defence: "2".into(),
             text: String::new(),
         });

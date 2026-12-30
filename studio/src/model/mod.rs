@@ -572,7 +572,7 @@ impl Studio {
             source_hit: None,
             focus: String::new(),
             draft_name: TextEdit::new(""),
-            draft_family: "ember".into(),
+            draft_family: "blank".into(),
             families,
             name_edit: TextEdit::new(""),
             body_edit: TextEdit::new(""),

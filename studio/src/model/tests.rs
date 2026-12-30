@@ -950,13 +950,20 @@ fn a_new_ruleset_is_written_and_does_not_run() {
     studio.draft_name = TextEdit::new("Hollow rites");
     studio.draft_family = "ember".into();
     studio.write_ruleset();
+    assert!(
+        studio
+            .status
+            .contains("Choose what this ruleset starts from")
+    );
+    studio.draft_family = "blank".into();
+    studio.write_ruleset();
     let book = studio
         .books
         .iter()
         .find(|b| b.id == "hollow-rites")
         .expect("book");
     assert!(!book.runs);
-    assert_eq!(book.family, "ember");
+    assert_eq!(book.family, "blank");
     assert!(studio.status.contains("does not roll"));
 }
 

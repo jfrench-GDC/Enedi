@@ -94,6 +94,19 @@ fn tab_mark(tab: &str) -> &'static rune::Icon {
     }
 }
 
+/// The tabs only a rulebook saved before books held their steps can use. In every
+/// other book, what they set is written as an action on the scenario's Rules tab.
+fn older_tabs(title: &str) -> &'static [&'static str] {
+    match title {
+        "Location" => &["Clocks"],
+        "Feature" => &["Check", "Outcomes", "Audio"],
+        "Person" => &["Lines", "Audio"],
+        "Item" => &["Effects", "Clocks", "Audio"],
+        "Threat" => &["Reward"],
+        _ => &[],
+    }
+}
+
 // Model operations that change structure reload the entity's drafts.
 fn keep_tab(s: &mut Studio, edit: impl FnOnce(&mut Studio)) {
     let tab = s.drafts.get(TAB).map(|edit| edit.text.clone());
@@ -107,7 +120,7 @@ fn keep_tab(s: &mut Studio, edit: impl FnOnce(&mut Studio)) {
 }
 
 pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
-    let (title, id, tabs): (&str, String, &[&str]) = match &s.selection {
+    let (title, id, tabs): (&str, String, &[&'static str]) = match &s.selection {
         Selection::Place(id) => (
             "Location",
             id.clone(),
@@ -145,6 +158,13 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
                 ));
         }
     };
+    // What the table never asks of a rulebook that plays by its steps stays out of sight.
+    let steps = s.scene_plays_by_steps();
+    let tabs: Vec<&'static str> = tabs
+        .iter()
+        .copied()
+        .filter(|tab| !steps || !older_tabs(title).contains(tab))
+        .collect();
     let tab = s
         .drafts
         .get(TAB)
@@ -189,7 +209,7 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
                 "climate",
                 s.world_climate_choices(),
             ))
-            .child(fields::environment(s, k, layer)),
+            .children((!steps).then(|| fields::environment(s, k, layer))),
         (Selection::Place(_), "Audio") => body
             .child(audio_field(
                 k,
@@ -228,7 +248,7 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         (Selection::Feature { .. }, "Basics") => body
             .child(line(k, s, "Name", "name"))
             .child(area(k, s, "What a look shows", "text"))
-            .child(line(k, s, "Words", "words"))
+            .children((!steps).then(|| line(k, s, "Words", "words")))
             .child(flag(k, s, "Hidden until they look", "hidden"))
             .child({
                 let current = s
@@ -245,13 +265,11 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
                     s.item_id_choices(&current),
                 )
             })
-            .child(area(
-                k,
-                s,
-                "What a look shows once it is taken",
-                "text_unblocked",
-            ))
-            .child(line(k, s, "Wake encounter", "wake_encounter")),
+            .children(
+                (!steps)
+                    .then(|| area(k, s, "What a look shows once it is taken", "text_unblocked")),
+            )
+            .children((!steps).then(|| line(k, s, "Wake encounter", "wake_encounter"))),
         (Selection::Feature { .. }, "Check") => {
             let mut abilities = vec![pair("", "None")];
             abilities.extend(fields::ability_choices(s, false));
@@ -312,9 +330,9 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
                 .child(place_choice(k, s, layer, "Location", "at"))
                 .child(feature_choice(k, s, layer))
                 .child(flag(k, s, "Tucked away until they look", "tucked"))
-                .child(line(k, s, "Light (0–2, blank uses the Kit)", "light"))
-                .child(kindles_toggle(k, s));
-            if s.selected_item_light() > 0 {
+                .children((!steps).then(|| line(k, s, "Light (0–2, blank uses the Kit)", "light")))
+                .children((!steps).then(|| kindles_toggle(k, s)));
+            if !steps && s.selected_item_light() > 0 {
                 basics.child(starts_lit(k, s))
             } else {
                 basics
@@ -324,7 +342,7 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
             .child(area(k, s, "When they can take it", "found"))
             .child(area(k, s, "What it says", "text"))
             .child(area(k, s, "Journal line", "journal"))
-            .child(line(k, s, "Ways it teaches", "discovers")),
+            .children((!steps).then(|| line(k, s, "Ways it teaches", "discovers"))),
         (Selection::Item(_), "Effects") => body.child(fields::item(s, k, layer)),
         (Selection::Item(_), "Clocks") => body.child(clocks::item_clocks(s, k, layer)),
         (Selection::Item(_), _) => {
@@ -422,6 +440,15 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         }
     };
     page = page.child(body);
+    if steps && !older_tabs(title).is_empty() {
+        page = page.child(
+            shell::prose(
+                k,
+                "What players can do here, and what comes of it, is written on the Rules tab.",
+            )
+            .key("inspect-rules-hint"),
+        );
+    }
     page = page.child(draft_actions(s, k));
     page = page.child(kit_stamps(s, k));
     if !s.status.is_empty() {
@@ -440,7 +467,7 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         .h_full()
         .min_h(0.0)
         .min_w(0.0)
-        .child(tab_rail(k, tabs, tab))
+        .child(tab_rail(k, &tabs, tab))
         .child(page.grow(1.0).min_w(0.0))
 }
 
@@ -1421,6 +1448,7 @@ fn doors(mut column: El, s: &Studio, k: &Kit, layer: &mut Vec<El>, from: &str) -
     let abilities = std::iter::once(pair("", "None"))
         .chain(fields::ability_choices(s, false))
         .collect::<Vec<_>>();
+    let steps = s.scene_plays_by_steps();
     for exit in &place.exits {
         let name = scene
             .places
@@ -1458,8 +1486,8 @@ fn doors(mut column: El, s: &Studio, k: &Kit, layer: &mut Vec<El>, from: &str) -
                     &format!("door.{exit}.feature"),
                     features.clone(),
                 ))
-                .child(door_force_toggle(k, s, place, exit));
-            if force {
+                .children((!steps).then(|| door_force_toggle(k, s, place, exit)));
+            if force && !steps {
                 card = card
                     .child(line_owned(
                         k,
@@ -2150,6 +2178,7 @@ mod tests {
         assert_eq!(door.force_ability, "Brawn");
 
         let mut s = Studio::sample();
+        s.books_before_steps();
         s.scenarios = vec![scene];
         s.choose_scenario(&s.scenarios[0].id.clone());
         s.select_place("the-causeway");
@@ -2180,6 +2209,7 @@ mod tests {
         let mut scene = crate::catalog::read_scenario(&path).expect("nightmare scenario");
         scene.built_in = !editable;
         let mut s = Studio::sample();
+        s.books_before_steps();
         s.scenarios = vec![scene];
         s.choose_scenario(&s.scenarios[0].id.clone());
         s.select_person("the-captain");

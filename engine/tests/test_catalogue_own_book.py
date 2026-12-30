@@ -167,7 +167,9 @@ def test_a_die_with_too_many_sides_is_refused(tmp_path, monkeypatch):
     ("my-game", '{"family": "nobody-has-this"}', "no engine for its family"),
     ("my-game", '{"family": "blank", "sheet": "written"}', "no engine for its family"),
     ("my-game", '{"family": "dicebound", "sheet": "dice", "forked_from": "dicebound"}', "no engine for its family"),
-], ids=["deleted", "cut-off", "no-family", "unknown-family", "written", "plain-copy"])
+    ("my-game", '{"family": "dicebound", "sheet": "dice", "forked_from": "dicebound", "creation": {"sections": []}}',
+     "It has no actions left"),
+], ids=["deleted", "cut-off", "no-family", "unknown-family", "written", "plain-copy", "emptied-copy"])
 def test_a_rulebook_that_cannot_be_played_is_refused(ruleset, book, why, tmp_path, monkeypatch):
     books = tmp_path / "rulesets"
     books.mkdir()

@@ -1,6 +1,6 @@
 # TDD v1.3 amendment — M2.0 mechanical neutrality
 
-Status — required design, implementation incomplete. This amends the [baseline](tdd-v1.3-baseline.md) for new publications. Existing pins retain their recorded semantics. See the [audit](mechanics-audit.md) and [migration plan](plan.md).
+Status — implemented for M2 on 30 December 2026. The [audit](mechanics-audit.md) names the proofs. This amends the [baseline](tdd-v1.3-baseline.md) for new publications. Existing pins retain their recorded semantics. See also the [migration plan](plan.md).
 
 ## Author contract
 

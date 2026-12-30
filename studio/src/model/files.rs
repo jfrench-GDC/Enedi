@@ -226,8 +226,21 @@ impl Studio {
             return;
         }
         let family = self.draft_family.clone();
-        let Some(template) = self.families.iter().find(|row| row.id == family) else {
-            self.status = "Choose a family for this ruleset.".into();
+        let source = self
+            .starting_books()
+            .find(|book| book.id == family)
+            .cloned();
+        if let Some(source) = source {
+            if self.keep_rules_draft() {
+                self.add_copy(source, id, name);
+                self.draft_name = TextEdit::new("");
+                self.show_design(DesignTool::Engine);
+            }
+            return;
+        }
+        let blank = self.families.iter().find(|row| row.id == family);
+        let Some(template) = blank.filter(|row| row.id == "blank") else {
+            self.status = "Choose what this ruleset starts from.".into();
             return;
         };
         let says = template.says.clone();
@@ -278,55 +291,10 @@ impl Studio {
                 .into();
     }
 
-    /// Open a catalog Wave 3 overlay as a blank book the author can edit.
-    ///
-    /// The shipped catalog ruleset stays read-only. This book starts from the
-    /// same procedure document a new catalog campaign pins.
-    pub fn open_wave3_overlay(&mut self, family: &str) {
-        let document = match enedi_core::wave3::document(family) {
-            Ok(document) => document,
-            Err(error) => {
-                self.status = error;
-                return;
-            }
-        };
-        let label = if self.draft_name.text.trim().is_empty() {
-            format!("{family} overlay")
-        } else {
-            self.draft_name.text.trim().to_string()
-        };
-        self.draft_name = TextEdit::new(&label);
-        self.draft_family = "blank".into();
-        self.write_ruleset();
-        if self.open_book_doc().is_none() {
-            return;
-        }
-        let values = document
-            .get("values")
-            .and_then(serde_json::Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        self.set_mechanic("procedures", document);
-        for row in values {
-            let Some(id) = row.get("id").and_then(serde_json::Value::as_str) else {
-                continue;
-            };
-            if id.is_empty() || id == "procedures" {
-                continue;
-            }
-            if row.get("type").and_then(serde_json::Value::as_str) == Some("number")
-                || row
-                    .get("initial")
-                    .and_then(serde_json::Value::as_i64)
-                    .is_some()
-            {
-                if let Some(initial) = row.get("initial").cloned() {
-                    self.set_mechanic(id, initial);
-                }
-            }
-        }
-        self.show_design(DesignTool::Engine);
-        self.status = format!("Editing the {family} overlay as a blank book.");
+    /// What a new ruleset can start from: every game on the shelf that plays by steps
+    /// an author can edit, shipped or their own.
+    pub fn starting_books(&self) -> impl Iterator<Item = &Book> {
+        self.books.iter().filter(|book| book.plays_by_steps())
     }
 
     /// Who may edit a catalog ruleset or scenario in place.
@@ -355,7 +323,7 @@ impl Studio {
     /// A blank ruleset the author can change. Built-in books stay on their own compiler.
     pub fn blank_authoring(&self) -> bool {
         self.open_book_doc()
-            .is_some_and(|book| book.family == "blank" && !book.built_in)
+            .is_some_and(|book| book.holds_its_rules() && !book.built_in)
     }
 
     /// Book and Engine share the entry id. Runs is whether that id is a procedure.
@@ -491,19 +459,26 @@ impl Studio {
         } else {
             format!("{} copy ({})", source.name, n - 1)
         };
-        let mut book = source;
+        self.add_copy(source, new_id, name);
+    }
+
+    /// Put an author's own copy of a ruleset on the shelf and open it.
+    fn add_copy(&mut self, mut book: Book, id: String, name: String) {
         if book.forked_from.is_empty() {
             book.forked_from = book.id.clone();
         }
-        book.id = new_id.clone();
+        book.id = id.clone();
         book.name = name;
         book.built_in = false;
+        if book.plays_by_steps() {
+            book.runtime_status = "procedures".into();
+        }
         book.revision.clear();
         book.credit = Credits::from_fork(&book.credit, &self.account.name);
         crate::chargen::fork_cast(&mut book);
-        self.engine_drafts.remove(&new_id);
+        self.engine_drafts.remove(&id);
         self.books.push(book);
-        self.open_rules_book(&new_id);
+        self.open_rules_book(&id);
         self.rules_mine = true;
         self.dirty = true;
         self.status = "Editable copy created. Save to keep it.".into();

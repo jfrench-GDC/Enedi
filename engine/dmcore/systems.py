@@ -1132,7 +1132,7 @@ def _attach_procedures(merged: dict, overlay: dict | None) -> None:
             merged["runtime_status"] = "invalid"
             merged["runtime_error"] = str(exc)
             return
-        if not merged.get("engine") or merged.get("runtime_status") == "builtin":
+        if not merged.get("engine") or merged.get("runtime_status") in ("builtin", "authored"):
             merged["engine"] = True
             merged["runtime_status"] = "procedures"
         return

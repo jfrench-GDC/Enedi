@@ -472,7 +472,7 @@ fn kit_art(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
 
 fn storyteller_book(s: &Studio) -> bool {
     s.open_book_doc()
-        .is_some_and(|book| book.family == "storyteller")
+        .is_some_and(|book| book.older_family() == "storyteller")
 }
 
 fn storyteller_item_abilities(s: &Studio, k: &Kit) -> El {

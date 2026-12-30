@@ -233,7 +233,7 @@ pub enum Need {
 
 /// The number of foes still standing beside whoever acts, so a rule can tell a
 /// fight from a quiet moment.
-pub(crate) const FOES_NEAR: &str = "fight.foes";
+pub const FOES_NEAR: &str = "fight.foes";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

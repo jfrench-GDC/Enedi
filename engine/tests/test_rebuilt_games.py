@@ -485,7 +485,7 @@ class Percentile(Rebuilt):
 
     def test_a_skill_that_went_well_can_grow(self):
         self.sit()
-        with self.assertRaisesRegex(Exception, "No answer is open here"):
+        with self.assertRaisesRegex(Exception, "You have nothing to choose here"):
             self.live.play("ada", "learn")
         for roll, gain in ((24, None), (25, None), (26, 7)):
             self.ends("skill", "Stealth", self.NEEDS["regular"], self.EDGES[0], dice=[2, 1])

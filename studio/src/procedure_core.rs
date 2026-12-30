@@ -6,7 +6,7 @@ use enedi_core::{executor, migration, model::Ruleset, rehearsal};
 
 fn eligible(s: &Studio) -> bool {
     s.open_book_doc().is_some_and(|b| {
-        b.family == "blank"
+        b.holds_its_rules()
             && !b.built_in
             && b.kernels.is_none()
             && matches!(b.runtime_status.as_str(), "" | "book_only" | "procedures")
@@ -233,14 +233,39 @@ fn describe(receipt: &Value) -> Result<String, String> {
     Ok(message)
 }
 
+/// A try happens at an empty place, so an action that counts the foes near finds none.
+fn nobody_near(value: &mut Value) {
+    if value["ref"] == enedi_core::journeys::FOES_NEAR {
+        *value = json!({"lit": 0});
+        return;
+    }
+    match value {
+        Value::Array(rows) => rows.iter_mut().for_each(nobody_near),
+        Value::Object(map) => map.values_mut().for_each(nobody_near),
+        _ => {}
+    }
+}
+
 fn resolve(input: &Value) -> Result<String, String> {
     let mut document = input["document"].clone();
     if let Some(map) = document.as_object_mut() {
         // This page tries one written action. The Play tab has its own table.
         map.remove("journeys");
     }
+    nobody_near(&mut document);
     let source = json!({"family":"blank","sheet":"written","procedures":document});
-    let imported = migration::import_checks(&source)?;
+    let imported = match migration::import_checks(&source) {
+        Ok(imported) => imported,
+        // The table runs a sound document as it is written, whatever a check draft can hold.
+        // A die whose faces are not numbers cannot be compared, so that fault still shows.
+        Err(error)
+            if !error.contains("NON_NUMERIC_DIE")
+                && enedi_core::procedure_diagnose::diagnose(&source["procedures"]).is_empty() =>
+        {
+            return preview_procedure(input, &source["procedures"]);
+        }
+        Err(error) => return Err(error),
+    };
     if imported.get("scope").and_then(Value::as_str) == Some("procedure_document") {
         return preview_procedure(input, &imported["document"]);
     }
@@ -465,7 +490,7 @@ pub(super) fn controls(s: &Studio, k: &Kit, proc: &Value) -> Option<El> {
             None
         }
     });
-    if roll.is_none() && choice.is_none() && window.is_none() {
+    if proc["steps"].as_array().is_none_or(Vec::is_empty) {
         return None;
     }
     let id = pid(proc);
@@ -478,7 +503,11 @@ pub(super) fn controls(s: &Studio, k: &Kit, proc: &Value) -> Option<El> {
         .child(shell::kicker(k, "Native check"))
         .child(shell::prose(
             k,
-            "Test this draft in Rust. The table still rolls the numbered die.",
+            if roll.is_some() {
+                "Test this draft in Rust. The table still rolls the numbered die."
+            } else {
+                "Test this draft in Rust."
+            },
         ));
     if let Some(step) = roll {
         if let Some(setting) = step["against"]["ref"]

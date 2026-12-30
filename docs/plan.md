@@ -86,10 +86,10 @@ M0 is signed off. These four items are the milestone. A sentence stays until the
 
 Required before M2 sign-off. Follow the [TDD amendment](tdd-v1.3-m2-neutrality.md) and [source audit](mechanics-audit.md). Keep the evidence register and M0/M1 proofs intact.
 
-- [ ] Classify each implicit mechanic and assign a Rust replacement or versioned compatibility boundary. Guard against new name-based behaviour in CI.
-- [ ] Replace catalogue-specific dispatch, fixed attributes, implicit sheet reads and fixed consequences with validated data and reusable Rust operations. Preserve old pins and prove refusal safety.
-- [ ] Expose the bindings and consumers in Book, Overview, Engine and Engine values. Prove editing and round-trip publication from a blank project.
-- [ ] Prove rename invariance, identifier collisions, parameter sensitivity and an original unseen system on the installed runtime. Compare private and public projections through retry and reload.
+- [x] Classify each implicit mechanic and assign a Rust replacement or versioned compatibility boundary. Guard against new name-based behaviour in CI. The [audit](mechanics-audit.md) classifies them. `core/tests/mechanical_neutrality.rs` fails on a game name in general code unless the file is listed with a reason, and the list can only shrink. The older games stay in `core/src/catalogue_play` as the versioned boundary until M6.
+- [x] Replace catalogue-specific dispatch, fixed attributes, implicit sheet reads and fixed consequences with validated data and reusable Rust operations. Preserve old pins and prove refusal safety. All 25 playable books hold their rules as steps an author can edit, and none has code of its own (`no_shipped_book_waits_on_an_older_game`). Older pins keep their recorded results in `core/tests/recorded_tables.rs`. `test_m2_sheet_and_offers.py` and `test_shipped_matrix.py` cover refusals.
+- [x] Expose the bindings and consumers in Book, Overview, Engine and Engine values. Prove editing and round-trip publication from a blank project. `an_author_can_add_every_step_and_reach_every_field`, `a_blank_project_authors_sheet_bindings_and_publishes_them` and `every_shipped_game_can_be_copied_renamed_tried_and_saved` in Studio.
+- [x] Prove rename invariance, identifier collisions, parameter sensitivity and an original unseen system on the installed runtime. Compare private and public projections through retry and reload. `test_m2_number_sources.py`, `test_m2_neutrality.py`, `test_m2_hidden_outputs.py` and the original books of `test_requirement_50_regression.py`.
 
 ## M2 — Port real systems through the seated route
 
@@ -103,8 +103,8 @@ Use [the family inventory](native-dependencies.md). Migrate one complete player 
 | 4 | FitD, Gumshoe, Amber, Storyteller, Vampire, World of Darkness and Year Zero | Stress, clue pools, powers, exploding dice, cancellation, pushes and retained results |
 | 5 | Quorum, Relay Compact and Lantern Struggle | Frame sealing, drift, win conditions, card commitments, icon cancellation and hand privacy |
 
-- [ ] Resolve live offer restrictions on family instruments, repeat rolls, explosions and non-self targets without weakening permission or visibility checks.
-- [ ] For each supported profile prove actual Rust routing, seeded success, miss, refusal, interruption, retry and reload with Python evaluation disabled. Compare legal actions, visible and hidden state, effects and history. Classify non-runnable books explicitly. Add a CI failure for an unclassified profile or fallback.
+- [x] Resolve live offer restrictions on family instruments, repeat rolls, explosions and non-self targets without weakening permission or visibility checks. `test_m2_live_offers.py`, `test_requirement_18_dice.py` and `test_m2_strike.py`.
+- [x] For each supported profile prove actual Rust routing, seeded success, miss, refusal, interruption, retry and reload with Python evaluation disabled. Compare legal actions, visible and hidden state, effects and history. Classify non-runnable books explicitly. Add a CI failure for an unclassified profile or fallback. `test_shipped_matrix.py` plays all 25 playable books at a real table with no Python and compares what each seat may see. It names the two books that are only for reading, and a book in neither list fails.
 - [x] Run CP-01 through CP-09 on the installed runtime. Verify original dice, deckbuilding and cooperative projects alongside Dicebound.
 
 **Requirements 13 to 20 and 50 signed off.** Signed off by the product owner on 28 Dec 2026, for the version that reached `main` in `960e900`. Each entry in the [acceptance register](acceptance/requirements.yaml) names the tests that prove its clauses. The gate ran on Linux on the files of `eca9da3`, the commit that was merged. `rustc 1.99.1 (58cf8f9c3 2026-10-13)`. Python 3.13.18. Each step of `python tools/agent_ci.py` ran as its own command, several at a time, and each exited 0. The register entries were added after that run. The two journey tests for requirement 14 then moved, unchanged, into `engine/tests/test_requirement_14_resources.py`, so that one file proves all nine clauses.

@@ -94,6 +94,7 @@ pub fn load() -> Result<(Vec<Family>, Vec<Book>, KernelCatalog), String> {
                 .as_str()
                 .unwrap_or("")
                 .to_string();
+            fit_steps(book);
         }
         return Ok((families, books, kernel_catalog));
     }
@@ -107,6 +108,35 @@ pub fn load() -> Result<(Vec<Family>, Vec<Book>, KernelCatalog), String> {
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
     Ok((families, books, kernel_catalog))
+}
+
+/// A shipped book's cards with the abilities they had before its steps replaced them.
+#[cfg(test)]
+pub fn kit_before_steps(id: &str) -> Option<crate::model::RulesKit> {
+    serde_json::from_value(runtime()["profiles"][id].get("kit")?.clone()).ok()
+}
+
+/// Fits the rest of a book to the steps it plays by. Each number they name is listed
+/// among the Engine values under its own id. An older card ability whose cost no step can
+/// take is left out, since its step replaced it.
+fn fit_steps(book: &mut Book) {
+    let Some(steps) = book.mechanics.get("procedures").cloned() else {
+        return;
+    };
+    for row in steps["values"].as_array().into_iter().flatten() {
+        if let (Some(id), true) = (row["id"].as_str(), row["initial"].is_i64()) {
+            let listed = book.mechanics.entry(id.to_string());
+            listed.or_insert_with(|| row["initial"].clone());
+        }
+    }
+    if steps["procedures"].as_array().is_none_or(Vec::is_empty) {
+        return;
+    }
+    for item in book.kit.items.values_mut() {
+        if let Some(rows) = item.get_mut("abilities").and_then(Value::as_array_mut) {
+            rows.retain(|row| row["cost"]["resource"].is_string());
+        }
+    }
 }
 
 fn overlays_match_dump() -> bool {
@@ -902,7 +932,9 @@ fn project(profile: &Value) -> Result<Book, String> {
             .cloned()
             .unwrap_or(json!({})),
     });
-    serde_json::from_value(book).map_err(|err| err.to_string())
+    let mut book: Book = serde_json::from_value(book).map_err(|err| err.to_string())?;
+    fit_steps(&mut book);
+    Ok(book)
 }
 
 fn project_chapters(profile: &Value) -> Vec<Value> {

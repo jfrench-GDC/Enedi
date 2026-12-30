@@ -500,7 +500,7 @@ fn marks(doc: &serde_json::Map<String, Value>) -> Vec<(String, String)> {
                 if matches!(
                     row.get("op").and_then(Value::as_str),
                     Some("face" | "strike" | "react")
-                ) && let Some(id) = row["attribute"].as_str()
+                ) && let Some(id) = row.get("attribute").and_then(Value::as_str)
                 {
                     found.insert(id.to_owned());
                 }

@@ -197,6 +197,13 @@ pub fn rules(ruleset: &str) -> Result<Value, Stop> {
             "Its own procedures have to be attached to the scenario.",
         ));
     }
+    // Only books saved before they held their own steps play by the older games. A book
+    // that builds characters by its own form had steps, and has lost them.
+    if book["creation"]["sections"].is_array() && !truthy(&book["procedures"]["procedures"]) {
+        return Err(refused(
+            "It has no actions left. Write one in Engine, or start again from a copy of the game.",
+        ));
+    }
     let families = usual()?;
     let own = shipped.as_ref().filter(|_| !builtin).cloned();
     let mut base = match shipped.filter(|_| builtin) {

@@ -102,7 +102,7 @@ pub fn pane(s: &Studio) -> String {
             return edit.text.clone();
         }
     }
-    if procedures(s).is_empty() && s.open_book_doc().is_some_and(|b| b.family != "blank") {
+    if procedures(s).is_empty() && s.open_book_doc().is_some_and(|b| !b.holds_its_rules()) {
         "starter".into()
     } else {
         "procedures".into()
@@ -1949,8 +1949,7 @@ fn cost_editor(s: &Studio, k: &Kit, proc: &Value) -> El {
             false,
             |studio| {
                 crate::find::remember(studio);
-                studio.show_engine_values();
-                studio.draft_mut("@engine.value").text = "reactions_per_round".into();
+                author::open_definitions(studio, "resources", "reaction");
             },
         ));
     }
@@ -2185,9 +2184,7 @@ fn cost_block(k: &Kit, proc: &Value) -> El {
             false,
             |studio| {
                 crate::find::remember(studio);
-                studio.show_engine_values();
-                remember(studio, "@engine.value_section", "");
-                studio.draft_mut("@engine.value").text = "reactions_per_round".into();
+                author::open_definitions(studio, "resources", "reaction");
             },
         ));
     }

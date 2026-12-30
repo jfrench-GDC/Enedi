@@ -53,9 +53,21 @@ Paths are relative to the repository. P0 blocks claiming a neutral or safe live 
 | Pinned | Keeps an older save or file reading as it did. A new book cannot reach it. |
 | Plain | An ordinary word there, such as the name of a die. |
 | Sample | Example content or tests. It decides no rule. |
-| Replace | One game's rule still in code. It goes when that game is rebuilt as editable steps. |
+| Older | Plays, shows or edits a book saved before books held their own steps. A shipped book and a new book cannot reach it. |
 
-In `core/src`, only `catalogue_play` holds `Replace` files. A second test keeps it that way. The `Replace` files in Studio are the editors and desk rows written for one family. On 29 December 2026 the product owner chose to rebuild every shipped game from the same editable steps an author's own book uses. M2 stays open until the last `Replace` row is gone.
+In `core/src`, only `catalogue_play` holds `Older` files, and a test keeps it that way. `no_shipped_book_waits_on_an_older_game` fails when a shipped book has no steps of its own, apart from the two that are only for reading. On 29 December 2026 the product owner chose to rebuild every shipped game from the same editable steps an author's own book uses. All 25 playable books are rebuilt. `catalogue_play` stays as the versioned boundary for older books, because requirement 24 compares recorded games with it. M6 retires it.
+
+## Shipped games
+
+Each playable book in `engine/rulesets` holds a `procedures` document and plays on the same native host as a person's own book. No code is chosen by a game's name.
+
+| Proof | Where |
+|---|---|
+| Success, miss, refusal, interruption, retry, reload, what each seat may see, and replay, for all 25 books at a real table with no Python | `engine/tests/test_shipped_matrix.py` |
+| A new book that is neither played there nor named as read-only fails | `test_every_shipped_book_is_played_or_only_read` |
+| The rules of each rebuilt game | `engine/tests/test_rebuilt_games.py`, `test_rebuilt_ember.py`, `test_rebuilt_creation.py` and `test_rebuilt_live.py` |
+| Each game is copied, renamed, tried, saved and opened again in Studio | `every_shipped_game_can_be_copied_renamed_tried_and_saved` in `studio/src/tests/start_from.rs` |
+| Each kind of step the games use opens in the editor | `every_step_of_a_shipped_game_opens_in_the_editor` in the same file |
 
 ## Step editors
 
@@ -63,17 +75,14 @@ Studio's Engine page draws a control for each step and field that `procedure_dia
 
 ## Route register
 
-The installed host test in engine/tests/test_m2_neutrality.py runs in both the Rules and Engine gates. It compares the discovered profile set and statuses with the reviewed set. A new file, unexpected route or missing entry fails. It checks the runtime resolver and constructs and reloads all 25 playable campaigns. Both book-only entries must refuse resolution and campaign creation. New campaigns pin the versioned programs in engine/dmcore/checks through an explicit check_program reference. Relay Compact embeds its check in a declarative snapshot. Lantern Struggle pins the pool executor. Older snapshots retain their original route.
+`test_shipped_matrix.py` compares the shipped books with the reviewed set. A new file or a missing entry fails.
 
-The 23 check profiles compare fixed faces, results, remaining draws and history against historical tables. Each profile has seeded success and miss cases, refusal, interruption before dice, retry, reload, replay and missing executor checks. A deterministic rank comparison varies the opposing rank. The protocol retrieve move also consumes the pinned roll in both Quorum and Relay. A draw request now commits as a waiting_roll pause before faces are supplied, and retry, reload and replay continue from that pause, including a seated retrieve. Lantern tests compare eight action and face combinations including two card commitments. Seeded strikes also exercise success, miss, interrupted payment, retry, replay, reload and refusal when the executor is missing. Host eligibility, protocol costs and effects, custom formulae, combat and other downstream consumers still need migration. These direct endpoints are outside the shared procedure command path. Studio does not yet author the expression programs.
+| Route | Books |
+|---|---|
+| procedures | amber, ash-ledger, brp, coc7, contextbound, d20, dicebound, ember-lite, fate, fifth, fitd, fourth, gumshoe, gurps, icrpg, lantern-struggle, ore, osr, quorum, relay-compact, storyteller, tiny, vampire-masquerade, world-of-darkness, year-zero |
+| book_only | deathtodice, ui-smoke-rites. Neither holds a procedure, and a table refuses both. |
 
-| Observed route | Profiles | Sign-off status |
-|---|---|---|
-| procedures | ash-ledger | Revision 2 exposes the existing check. Seeded success and miss, forbidden target, persisted roll interruption, retry, reload, two projections, replay and missing-core refusal pass. No private effect in this check. |
-| book_only | deathtodice, ui-smoke-rites | No executable procedure in the shipped document. Keep non-runnable. |
-| authored | vampire-masquerade, world-of-darkness, year-zero | Rust for new standard checks. Other decisions remain under review. |
-| declarative | lantern-struggle, relay-compact | Rust pool and card actions for Lantern. New Relay Compact and custom protocol overlays pin Frame play and retrieve checks to Rust. Older declarative pins without a nested Frame program stay on the Python overlay host. |
-| builtin | amber, brp, coc7, contextbound, d20, dicebound, ember-lite, fate, fifth, fitd, fourth, gumshoe, gurps, icrpg, ore, osr, quorum, storyteller, tiny | Rust for new standard checks. New Quorum campaigns also pin Frame play to Rust. Other catalogue decisions remain. |
+The same games as they were before the rebuild are kept in `engine/tests/python_games`. `test_m2_neutrality.py` checks their recorded routes there, so older saves and the comparisons for requirement 24 keep their baseline.
 
 ## Verification and rollback
 
@@ -141,7 +150,9 @@ Running `python -m pytest -q tests/test_m2*.py -k test_cp0` from engine with the
 
 A new campaign asks none of these to decide a check, a blow, an answer or an offer. Each row names what has to be true before it can be deleted.
 
-Since M4 a live table of a built-in game keeps its scene and its people in Rust (`core/src/catalogue_play`). The omen penalty, light tiers, glance flags, mark numbers, damage dice, hit points and the enemy's staged answer are all worked out there, with no Python process. `test_catalogue_live_table.py`, `test_catalogue_live_gm.py` and `test_catalogue_stats.py` run with no Python to start and compare every save and log row with the Python game. A rulebook that someone edited or copied plays there too, by its author's numbers, which `test_catalogue_own_book.py` compares with Python. A rules file with no places is refused with a reason. A save on the Python rules is refused with a plain message, and its file is left unchanged.
+The shipped games no longer use anything in this section. It covers books saved before books held their own steps.
+
+Since M4 a live table of such a book keeps its scene and its people in Rust (`core/src/catalogue_play`). The omen penalty, light tiers, glance flags, mark numbers, damage dice, hit points and the enemy's staged answer are all worked out there, with no Python process. `test_catalogue_live_table.py`, `test_catalogue_live_gm.py` and `test_catalogue_stats.py` run with no Python to start and compare every save and log row with the Python game. A rulebook that someone edited or copied plays there too, by its author's numbers, which `test_catalogue_own_book.py` compares with Python. A rules file with no places is refused with a reason. A save on the Python rules is refused with a plain message, and its file is left unchanged.
 
 | Kept | Why | Remove when |
 |---|---|---|

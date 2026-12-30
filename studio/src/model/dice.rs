@@ -61,8 +61,7 @@ impl Studio {
 
     pub fn forge_attrs(&self) -> Vec<String> {
         let book = crate::desk::rules_book_for(self);
-        let mut attrs = book
-            .and_then(|book| book.mechanics.get("attributes"))
+        book.and_then(|book| book.mechanics.get("attributes"))
             .and_then(|value| value.as_array())
             .map(|rows| {
                 rows.iter()
@@ -70,16 +69,7 @@ impl Studio {
                     .filter(|name| !name.is_empty())
                     .collect::<Vec<_>>()
             })
-            .unwrap_or_default();
-        if attrs.is_empty() {
-            attrs = vec![
-                "Brawn".into(),
-                "Finesse".into(),
-                "Vision".into(),
-                "Insight".into(),
-            ];
-        }
-        attrs
+            .unwrap_or_default()
     }
 
     pub fn ensure_forge_slots(&mut self) {

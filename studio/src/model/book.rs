@@ -852,6 +852,32 @@ pub struct Book {
     pub advice: Vec<BookNote>,
 }
 
+impl Book {
+    /// Whether the table plays this book by the steps written in Engine.
+    pub fn plays_by_steps(&self) -> bool {
+        self.mechanics
+            .get("procedures")
+            .and_then(|document| document["procedures"].as_array())
+            .is_some_and(|rows| !rows.is_empty())
+    }
+
+    /// Whether everything this book plays by is written in it: it starts empty, or it
+    /// holds its steps. The editor treats both the same.
+    pub fn holds_its_rules(&self) -> bool {
+        self.plays_by_steps() || self.family == "blank"
+    }
+
+    /// The family whose own rules play a book saved before books held their steps.
+    /// Empty for every other book, so a family's name never decides how those play.
+    pub fn older_family(&self) -> &str {
+        if self.plays_by_steps() {
+            ""
+        } else {
+            &self.family
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct RulingSection {
     pub id: String,
