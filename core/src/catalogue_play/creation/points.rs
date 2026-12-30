@@ -358,7 +358,7 @@ pub(super) fn percentile(draft: &mut Draft, tables: &Value) {
 }
 
 /// Names the ruleset publishes for its own sheet, else the ones given.
-fn published(profile: &Value, key: &str, unset: Vec<String>) -> Vec<String> {
+pub(super) fn published(profile: &Value, key: &str, unset: Vec<String>) -> Vec<String> {
     let sheet = &profile["procedures"]["sheet"];
     let filled = |list: &Value| list.is_array() && truthy(list);
     let lists = if fields(sheet).values().any(filled) {
@@ -375,10 +375,10 @@ fn published(profile: &Value, key: &str, unset: Vec<String>) -> Vec<String> {
     }
 }
 
-type Groups = Vec<(String, Vec<String>)>;
+pub(super) type Groups = Vec<(String, Vec<String>)>;
 
 /// The names under their usual headings. Any other name is Other.
-fn under_headings(names: Vec<String>, groups: &Value) -> Groups {
+pub(super) fn under_headings(names: Vec<String>, groups: &Value) -> Groups {
     let mut out: Groups = super::names(groups)
         .into_iter()
         .chain(["Other".into()])

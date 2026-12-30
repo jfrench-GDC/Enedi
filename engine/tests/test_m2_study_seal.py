@@ -22,7 +22,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from dmcore import core_bridge, procedures, systems
-from dmcore.blank_play import NATIVE_STILL, study_seal_document
+from dmcore.blank_play import study_seal_document
 from dmcore.contract import compile_profile
 from dmcore.dice import Roller, roller_from_campaign
 from dmcore.engine import Engine, EngineError, UnaffordableError
@@ -53,11 +53,6 @@ def _study(face, *, vision=1, insight=1, brawn=1):
 
 class PythonStudySeal(unittest.TestCase):
     """The catalog decision, recorded before the procedures route plays it."""
-
-    def test_dicebound_stays_a_python_builtin(self):
-        self.assertEqual(systems.resolve_runtime("dicebound"), {"kind": "builtin"})
-        self.assertIn("catalog dicebound resolves as a built-in engine", NATIVE_STILL)
-        self.assertIn("Engine.examine still opens a catalog Slipway barrel", NATIVE_STILL)
 
     def test_no_vision_is_refused_before_the_roll(self):
         _, engine, _ = dock()

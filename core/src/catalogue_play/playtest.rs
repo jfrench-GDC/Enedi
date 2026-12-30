@@ -23,6 +23,7 @@ fn opened(document: &Value, rules: &Value, id: &str, seed: Option<i64>) -> Resul
     let mut table = Table::new(campaign, rules["profile"].clone());
     table.cast = json!({
         "template": rules["sheet_schema"]["template"], "premades": rules["premades"],
+        "unfit": rules["unfit"],
     });
     super::start::open(&mut table);
     Ok(table)

@@ -1460,8 +1460,14 @@ fn replay_campaign(store: &Store, db: &str, args: &[String]) -> Result<Value, St
     }
     match playtest::replay(store, campaign_id, &document, &actions) {
         Ok(verdict) => return Ok(verdict),
-        Err(Stop::Failed(why)) => return Err(why),
-        // Rules that were edited, or a save from before they were pinned.
+        Err(Stop::Failed(why)) => {
+            return Ok(json!({
+                "ok": false,
+                "reason": "catalog_engine_unavailable",
+                "message": why,
+            }))
+        }
+        // A save from before its rules were pinned.
         Err(Stop::Elsewhere(_)) => {}
     }
     let scenario = meta["scenario_id"].as_str().unwrap_or("");
@@ -2162,7 +2168,7 @@ mod tests {
             batch
                 .as_ref()
                 .err()
-                .is_some_and(|err| err.contains("catalog engine")),
+                .is_some_and(|err| err.contains("cannot be played")),
             "{batch:?}"
         );
         let _ = std::fs::remove_file(&db);
