@@ -8,7 +8,7 @@
 
 use std::collections::BTreeMap;
 use std::io::Read;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 use web_time::Instant;
 
@@ -255,6 +255,24 @@ impl SubmitDraft {
             publisher: self.publisher.text.trim().to_string(),
             developer: self.developer.text.trim().to_string(),
         }
+    }
+
+    /// Carry the listing's words into the item itself, so whoever installs it
+    /// sees them too. A description the item already has stays as it is, since
+    /// the listing may show only its first paragraph. True when anything changed.
+    fn carry_into(
+        &self,
+        title: &mut String,
+        description: &mut String,
+        credit: &mut Credits,
+    ) -> bool {
+        let before = (title.clone(), description.clone(), credit.clone());
+        *title = self.title.text.trim().to_string();
+        if description.trim().is_empty() {
+            *description = self.summary.text.trim().to_string();
+        }
+        *credit = self.credits();
+        before != (title.clone(), description.clone(), credit.clone())
     }
 
     /// The declarations the store requires, or what is missing.
@@ -884,11 +902,13 @@ impl Studio {
         } else {
             credit.clone()
         };
-        let previous = self
-            .platform
-            .store
-            .latest_mine(kind, item_id)
-            .map(|row| row.declarations.clone());
+        let sent = self.platform.store.latest_mine(kind, item_id);
+        let summary = sent
+            .map(|row| row.summary.trim())
+            .filter(|text| !text.is_empty())
+            .unwrap_or(summary)
+            .to_string();
+        let previous = sent.map(|row| row.declarations.clone());
         let declared = |key: &str| {
             previous
                 .as_ref()
@@ -905,7 +925,7 @@ impl Studio {
             kind: kind.into(),
             item_id: item_id.into(),
             title: TextEdit::new(title),
-            summary: TextEdit::new(summary),
+            summary: TextEdit::new(&summary),
             designer: TextEdit::new(&credits.designer),
             author: TextEdit::new(&credits.author),
             publisher: TextEdit::new(&credits.publisher),
@@ -936,6 +956,43 @@ impl Studio {
         self.platform.store.submit = None;
     }
 
+    /// Save the submit sheet's title, description and credits in the item being sent.
+    fn keep_listing_words(&mut self, scenarios: &Path) -> Result<(), String> {
+        let Some(draft) = self.platform.store.submit.as_ref() else {
+            return Ok(());
+        };
+        if draft.kind == "scenario" {
+            let Some(at) = self.scenarios.iter().position(|s| s.id == draft.item_id) else {
+                return Ok(());
+            };
+            let mut scene = self.scenarios[at].clone();
+            if !draft.carry_into(&mut scene.title, &mut scene.description, &mut scene.credit) {
+                return Ok(());
+            }
+            let reply = crate::catalog::apply_board_in(&scene, false, false, scenarios)?;
+            if reply["ok"] != true {
+                let issues = reply["issues"].as_array().into_iter().flatten();
+                return Err(issues
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(" "));
+            }
+            self.scenarios[at] = crate::catalog::read_scenario(&scenarios.join(&scene.file))
+                .ok_or("The saved scenario did not open again.")?;
+        } else {
+            let Some(at) = self.books.iter().position(|b| b.id == draft.item_id) else {
+                return Ok(());
+            };
+            let mut book = self.books[at].clone();
+            if !draft.carry_into(&mut book.name, &mut book.says, &mut book.credit) {
+                return Ok(());
+            }
+            self.books[at] = crate::catalog::save_rules(&book, false)?;
+        }
+        self.load_fields();
+        Ok(())
+    }
+
     pub fn send_submission(&mut self) {
         let Some(session) = self.platform.session.clone() else {
             self.show_flash("Sign in to submit to the store.");
@@ -964,6 +1021,8 @@ impl Studio {
             };
         let packaged = if dirty_here {
             Err("Save your changes first, then submit.".to_string())
+        } else if let Err(err) = self.keep_listing_words(&crate::hold::scenarios_dir()) {
+            Err(format!("The title and credits were not saved. {err}"))
         } else if kind == "scenario" {
             self.scenarios
                 .iter()
@@ -1611,6 +1670,59 @@ impl Studio {
 mod tests {
     use super::*;
     use enedi_core::library::{Placement, install_scenario, unpack};
+
+    #[test]
+    fn the_listing_words_are_saved_in_the_scenario_that_is_sent() {
+        let root = std::env::temp_dir().join(format!("studio-listing-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let file = root.join("untitled-scenario.yaml");
+        std::fs::write(
+            &file,
+            "id: untitled-scenario\ntitle: Untitled scenario\nruleset: dicebound\nstarting_location: start\nlocations:\n- id: start\n  name: Bedroom\nauthor: Justin\n",
+        )
+        .unwrap();
+        let mut s = Studio::sample();
+        s.scenarios
+            .push(crate::catalog::read_scenario(&file).unwrap());
+        s.open_submit_scenario("untitled-scenario");
+        let draft = s.platform.store.submit.as_mut().unwrap();
+        assert_eq!(draft.title.text, "Untitled scenario");
+        draft.title = TextEdit::new("Test Scenario");
+        draft.summary = TextEdit::new("Five rooms and a locked door.");
+        draft.designer = TextEdit::new("Mira");
+        s.keep_listing_words(&root).unwrap();
+
+        let saved = crate::catalog::read_scenario(&file).unwrap();
+        assert_eq!(saved.title, "Test Scenario");
+        assert_eq!(saved.description, "Five rooms and a locked door.");
+        assert_eq!(saved.credit.designer, "Mira");
+        assert_eq!(saved.credit.author, "Justin");
+        assert_eq!(saved.places[0].name, "Bedroom");
+        let held = s.scenarios.iter().find(|row| row.id == saved.id).unwrap();
+        assert_eq!(held.title, "Test Scenario");
+
+        // A shorter pitch in the Shop leaves the scenario's own description alone,
+        // and is still there when the sheet is opened again.
+        let draft = s.platform.store.submit.as_mut().unwrap();
+        draft.summary = TextEdit::new("Escape the house.");
+        let before = std::fs::read(&file).unwrap();
+        s.keep_listing_words(&root).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), before);
+        s.platform.store.mine.push(Submission {
+            kind: "scenario".into(),
+            item_id: "untitled-scenario".into(),
+            status: "pending".into(),
+            summary: "Escape the house.".into(),
+            ..Submission::default()
+        });
+        s.open_submit_scenario("untitled-scenario");
+        let draft = s.platform.store.submit.as_ref().unwrap();
+        assert_eq!(draft.title.text, "Test Scenario");
+        assert_eq!(draft.summary.text, "Escape the house.");
+        assert_eq!(draft.designer.text, "Mira");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn declarations_are_required_before_anything_uploads() {
