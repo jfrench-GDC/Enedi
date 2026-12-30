@@ -340,7 +340,7 @@ fn a_person_knows_whom_they_are_tied_to_wherever_the_other_is() {
     let sent = prompt_to(&table, &[], "pc", "Hello.", Some("halven"), Some(&outcome));
     let halven = json!(sent.messages).to_string();
     assert!(
-        halven.contains("Wren (Guard Halven: brother of Wren)"),
+        halven.contains("Wren (Guard Halven: brother of Wren;"),
         "{halven}"
     );
 }

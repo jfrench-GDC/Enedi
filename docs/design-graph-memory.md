@@ -12,7 +12,7 @@ The Rust table keeps one graph in memory ([`core/src/scene_graph.rs`](../core/sr
 - what the author wrote for them: manner, wants, ties and knowledge;
 - where they live, the open places one step away, and the places their notes name;
 - the people who live there, and those their notes name;
-- what they see: the scene that every player reaches, what each player's character has equipped, how hurt they look, the light and the foes. Packs and exact numbers are not seen;
+- what they see: the scene that every player reaches, what each player's character has equipped, how hurt they look, the light and the foes. The players' packs and exact counts are not seen;
 - things no player has seen, only when the character carries them or the author's notes for them name them. A reply may not name one until a player has.
 
 "Knows nothing of" in an author's notes wins over the map. The Mnestic copy described below belongs to the Python engine and is not used by the Rust table.
