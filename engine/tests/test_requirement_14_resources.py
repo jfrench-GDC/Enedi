@@ -7,7 +7,6 @@ the kit and travel journeys, which own those routes.
 import unittest
 from copy import deepcopy
 
-from dmcore import core_bridge
 from tests._m2_clauses import Clauses, change as _change
 from tests._m2_projects import (
     action, adjust, book, branch, calc, lit, published, ref, resource, roll, seed_for, total,
@@ -15,7 +14,6 @@ from tests._m2_projects import (
 from tests.test_m2_journeys import WORLD, _document
 
 
-@unittest.skipUnless(core_bridge.rust_available(), "the Rust core is not built")
 class Requirement14(unittest.TestCase):
     def test_requirement_14_personal_resources(self):
         authored = book("kiln", [action("fire", [adjust("ware", 1)],

@@ -6,26 +6,18 @@ the mark alone. Leave ends without requiring a better rank. Powers, the
 creation auction, and stuff stay on the catalog. Amber stays a Python builtin.
 """
 
-import copy
 import json
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dmcore import core_bridge, engines, procedures, systems
-from dmcore.blank_play import COMPARE_RANK, amber_footing_document
-from dmcore.contract import compile_profile
-from dmcore.dice import roller_from_campaign
-from dmcore.engine import Engine, EngineError
-from dmcore.playtest_stats import replay_playthrough
-from dmcore.procedure_play import panel
-from dmcore.procedures import run
-from dmcore.scenario import Scenario
-from dmcore.session import execute_action
-from dmcore.state import StateStore
+from tests.blank_books import COMPARE_RANK, amber_footing_document
+from tests.host import (
+    compile_profile, diagnose, Engine, EngineError, execute_action, FakeRoller, panel,
+    replay_playthrough, run, Runner, Scenario, StateStore, systems,
+)
 
-from tests._util import FakeRoller
 
 TARGET = 2
 ADA_WARFARE = 4
@@ -61,30 +53,6 @@ def _party(*, ada_warfare=ADA_WARFARE, bo_warfare=BO_WARFARE):
     ]
 
 
-def _engine(faces=None):
-    scene = Scenario.from_dict({
-        "id": "t", "ruleset": "amber", "starting_location": "room",
-        "locations": [{"id": "room", "name": "Room"}],
-        "objectives": [{"name": "Change the footing"}],
-        "party": _party(),
-    })
-    engine = Engine(scene.build_campaign("c"))
-    engine.roller = FakeRoller(faces or [])
-    return engine
-
-
-def _sheet(engine, actor):
-    entity = engine._resolve(actor)
-    data = entity.data
-    return {
-        "hp": entity.hp,
-        "ranks": copy.deepcopy(data.get("ranks")),
-        "stuff": data.get("stuff"),
-        "powers": copy.deepcopy(data.get("powers")),
-        "conditions": list(data.get("conditions") or []),
-    }
-
-
 def _kept(result, resource, actor="ada"):
     return result["values"][json.dumps([actor, resource])]
 
@@ -99,113 +67,12 @@ def _offer(engine, actor, action="footing"):
     return next(row for row in rows if row["id"] == action)
 
 
-class PythonAmberFooting(unittest.TestCase):
-    """The catalog decision, recorded before the procedures route plays it."""
-
-    def test_a_lower_rank_changes_footing_and_leave_ends(self):
-        engine = _engine()
-        ada = _sheet(engine, "ada")
-        bo = _sheet(engine, "bo")
-        events = len(engine.campaign.event_log)
-
-        changed = engines.amber.footing(1, 4, attribute="Warfare", tactic="attribute")
-        self.assertTrue(changed.success)
-        self.assertEqual(changed.level, "footing")
-        self.assertTrue(changed.detail["footing_changed"])
-        self.assertEqual(changed.detail["tactic"], "attribute")
-
-        made = engine.system_check(
-            "bo", COMPARE_RANK, target_rank=TARGET, difficulty="footing",
-            purpose="attribute",
-        )
-        self.assertTrue(made.success)
-        self.assertEqual(made.level, "footing")
-        self.assertTrue(made.detail.get("footing_changed"))
-        self.assertEqual(made.natural, BO_WARFARE)
-        self.assertEqual(engine.roller.history, [])
-        self.assertEqual(_sheet(engine, "ada"), ada)
-        self.assertEqual(_sheet(engine, "bo"), bo)
-
-        missed = engine.system_check(
-            "ada", COMPARE_RANK, target_rank=TARGET, difficulty="footing",
-            purpose="attribute",
-        )
-        self.assertFalse(missed.success)
-        self.assertEqual(missed.natural, ADA_WARFARE)
-        self.assertEqual(engine.roller.history, [])
-        self.assertEqual(_sheet(engine, "ada"), ada)
-        self.assertEqual(_sheet(engine, "bo"), bo)
-        self.assertEqual(len(engine.campaign.event_log), events)
-
-        left = engines.amber.footing(8, 1, attribute="Warfare", tactic="leave")
-        self.assertTrue(left.success)
-        self.assertEqual(left.level, "leave")
-        self.assertEqual(left.detail["winner"], "none")
-
-        catalog_leave = engine.system_check(
-            "ada", COMPARE_RANK, target_rank=TARGET, difficulty="footing",
-            purpose="leave",
-        )
-        self.assertTrue(catalog_leave.success)
-        self.assertEqual(catalog_leave.level, "leave")
-        self.assertEqual(engine.roller.history, [])
-        self.assertEqual(_sheet(engine, "ada"), ada)
-        self.assertEqual(_sheet(engine, "bo"), bo)
-
-    def test_the_acting_rank_is_read_and_the_other_seat_is_not(self):
-        engine = _engine()
-        ada = _sheet(engine, "ada")
-        bo = _sheet(engine, "bo")
-
-        missed = engine.system_check(
-            "ada", COMPARE_RANK, target_rank=TARGET, difficulty="footing",
-        )
-        self.assertFalse(missed.success)
-        self.assertEqual(missed.natural, ADA_WARFARE)
-        self.assertEqual(_sheet(engine, "ada"), ada)
-        self.assertEqual(_sheet(engine, "bo"), bo)
-
-        made = engine.system_check(
-            "bo", COMPARE_RANK, target_rank=TARGET, difficulty="footing",
-        )
-        self.assertTrue(made.success)
-        self.assertEqual(made.natural, BO_WARFARE)
-        self.assertEqual(_sheet(engine, "ada"), ada)
-        self.assertEqual(
-            engine._resolve("bo").data["ranks"]["Strength"],
-            BO_STRENGTH,
-        )
-        self.assertEqual(
-            engine._resolve("ada").data["ranks"][COMPARE_RANK],
-            ADA_WARFARE,
-        )
-        self.assertEqual(
-            engine._resolve("ada").data["ranks"]["Psyche"],
-            ADA_PSYCHE,
-        )
-
-    def test_powers_auction_and_stuff_stay_on_the_catalog(self):
-        engine = _engine()
-        underdog = engines.amber.compare(
-            9, 1, attribute="Warfare", footing_changed=True,
-        )
-        self.assertTrue(underdog.success)
-        self.assertEqual(underdog.level, "footing")
-        dura = engine.system_check(
-            "bo", "Endurance", target_rank=8, difficulty="duration",
-        )
-        self.assertTrue(dura.success)
-        self.assertEqual(dura.level, "lasts")
-        self.assertEqual(engines.amber.stuff_note(1).level, "good")
-        self.assertEqual(engines.amber.stuff_note(-2).level, "bad")
-        self.assertEqual(
-            engine._resolve("ada").data["ranks"][COMPARE_RANK],
-            ADA_WARFARE,
-        )
+class WrittenAmberFooting(unittest.TestCase):
+    """The book itself, before a table plays it."""
 
     def test_the_procedure_uses_strict_lower_wins_and_not_a_die(self):
         doc = amber_footing_document()
-        self.assertEqual(procedures.diagnose(doc), [])
+        self.assertEqual(diagnose(doc), [])
         steps = next(row["steps"] for row in doc["procedures"] if row["id"] == "footing")
         self.assertNotIn("roll", [step["op"] for step in steps])
         self.assertEqual(steps[0], {
@@ -244,8 +111,6 @@ class PythonAmberFooting(unittest.TestCase):
         self.assertEqual(stored["steps"][1]["value"]["calc"], "gt")
 
     def test_a_tie_leaves_the_mark_and_a_lower_rank_marks_the_pass(self):
-        from dmcore.procedures import Runner
-
         worse = run(
             amber_footing_document(target=TARGET, rank=ADA_WARFARE), "footing", {},
             actor="ada",
@@ -288,7 +153,6 @@ class PythonAmberFooting(unittest.TestCase):
         self.assertEqual(_kept(left, "hp"), 10)
 
 
-@unittest.skipUnless(core_bridge.rust_available(), "the Rust core is not built")
 class RustAmberFooting(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -322,7 +186,7 @@ class RustAmberFooting(unittest.TestCase):
 
     def test_the_compiler_compares_the_rank_with_the_target(self):
         doc = amber_footing_document(target=TARGET)
-        self.assertEqual(procedures.diagnose(doc), [])
+        self.assertEqual(diagnose(doc), [])
         profile = {
             "id": "amber-footing", "name": "Footing change", "family": "blank",
             "sheet": "written", "runtime_status": "procedures", "built_in": False,
@@ -347,111 +211,106 @@ class RustAmberFooting(unittest.TestCase):
 
     def test_a_new_campaign_uses_one_seats_rank_and_leaves_the_other(self):
         engine = self._open("amber-footing-rust")
-        with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
-            with core_bridge.python_gameplay_disabled():
-                offer = _offer(engine, "ada")
-                self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.RUST)
-                self.assertEqual(offer["target"], "self")
-                self.assertFalse(offer["blocked"])
-                self.assertEqual(_current(engine, "ada", "rank"), ADA_WARFARE)
-                self.assertEqual(_current(engine, "bo", "rank"), BO_WARFARE)
-                self.assertEqual(_current(engine, "ada", "mark"), 0)
-                self.assertEqual(_current(engine, "bo", "mark"), 0)
-                self.assertEqual(_current(engine, "ada", "leave"), 0)
-                self.assertEqual(_current(engine, "ada", "hp"), 10)
-                self.assertEqual(engine._resolve("ada").hp, 10)
-                self.assertEqual(engine._resolve("bo").hp, 9)
-                self.assertEqual(
-                    engine._resolve("ada").data["ranks"][COMPARE_RANK],
-                    ADA_WARFARE,
-                )
-                self.assertEqual(
-                    engine._resolve("bo").data["ranks"][COMPARE_RANK],
-                    BO_WARFARE,
-                )
+        offer = _offer(engine, "ada")
+        self.assertEqual(offer["target"], "self")
+        self.assertFalse(offer["blocked"])
+        self.assertEqual(_current(engine, "ada", "rank"), ADA_WARFARE)
+        self.assertEqual(_current(engine, "bo", "rank"), BO_WARFARE)
+        self.assertEqual(_current(engine, "ada", "mark"), 0)
+        self.assertEqual(_current(engine, "bo", "mark"), 0)
+        self.assertEqual(_current(engine, "ada", "leave"), 0)
+        self.assertEqual(_current(engine, "ada", "hp"), 10)
+        self.assertEqual(engine._resolve("ada").hp, 10)
+        self.assertEqual(engine._resolve("bo").hp, 9)
+        self.assertEqual(
+            engine._resolve("ada").data["ranks"][COMPARE_RANK],
+            ADA_WARFARE,
+        )
+        self.assertEqual(
+            engine._resolve("bo").data["ranks"][COMPARE_RANK],
+            BO_WARFARE,
+        )
 
-                before = engine.campaign.state_signature()
-                with self.assertRaises(EngineError) as aimed:
-                    execute_action(
-                        {"type": "kernel_action", "actor": "bo", "action": "footing",
-                         "target": "ada", "command_id": "footing-ada"},
-                        engine,
-                    )
-                self.assertIn("yourself", str(aimed.exception).lower())
-                self.assertEqual(engine.campaign.state_signature(), before)
-                self.assertEqual(engine.roller.history, [])
-                self.assertEqual(_current(engine, "ada", "mark"), 0)
-                self.assertEqual(_current(engine, "bo", "rank"), BO_WARFARE)
+        before = engine.campaign.state_signature()
+        with self.assertRaises(EngineError) as aimed:
+            execute_action(
+                {"type": "kernel_action", "actor": "bo", "action": "footing",
+                 "target": "ada", "command_id": "footing-ada"},
+                engine,
+            )
+        self.assertIn("yourself", str(aimed.exception).lower())
+        self.assertEqual(engine.campaign.state_signature(), before)
+        self.assertEqual(engine.roller.history, [])
+        self.assertEqual(_current(engine, "ada", "mark"), 0)
+        self.assertEqual(_current(engine, "bo", "rank"), BO_WARFARE)
 
-                missed = execute_action(
-                    {"type": "kernel_action", "actor": "ada", "action": "footing",
-                     "command_id": "footing-miss"},
-                    engine,
-                )
-                self.assertFalse(missed["hit"])
-                self.assertIsNone(missed.get("roll"))
-                self.assertEqual(engine.roller.history, [])
-                self.assertEqual(_current(engine, "ada", "rank"), ADA_WARFARE)
-                self.assertEqual(_current(engine, "ada", "mark"), 0)
-                self.assertEqual(_current(engine, "ada", "leave"), 0)
-                self.assertEqual(_current(engine, "ada", "hp"), 10)
-                self.assertEqual(_current(engine, "bo", "rank"), BO_WARFARE)
-                self.assertEqual(_current(engine, "bo", "mark"), 0)
-                self.assertEqual(_current(engine, "bo", "hp"), 10)
-                self.assertEqual(engine._resolve("ada").hp, 10)
-                self.assertEqual(
-                    engine._resolve("bo").data["ranks"]["Strength"],
-                    BO_STRENGTH,
-                )
-                self.assertEqual(
-                    engine._resolve("ada").data["ranks"]["Psyche"],
-                    ADA_PSYCHE,
-                )
+        missed = execute_action(
+            {"type": "kernel_action", "actor": "ada", "action": "footing",
+             "command_id": "footing-miss"},
+            engine,
+        )
+        self.assertFalse(missed["hit"])
+        self.assertIsNone(missed.get("roll"))
+        self.assertEqual(engine.roller.history, [])
+        self.assertEqual(_current(engine, "ada", "rank"), ADA_WARFARE)
+        self.assertEqual(_current(engine, "ada", "mark"), 0)
+        self.assertEqual(_current(engine, "ada", "leave"), 0)
+        self.assertEqual(_current(engine, "ada", "hp"), 10)
+        self.assertEqual(_current(engine, "bo", "rank"), BO_WARFARE)
+        self.assertEqual(_current(engine, "bo", "mark"), 0)
+        self.assertEqual(_current(engine, "bo", "hp"), 10)
+        self.assertEqual(engine._resolve("ada").hp, 10)
+        self.assertEqual(
+            engine._resolve("bo").data["ranks"]["Strength"],
+            BO_STRENGTH,
+        )
+        self.assertEqual(
+            engine._resolve("ada").data["ranks"]["Psyche"],
+            ADA_PSYCHE,
+        )
 
-                made = execute_action(
-                    {"type": "kernel_action", "actor": "bo", "action": "footing",
-                     "command_id": "footing-made"},
-                    engine,
-                )
-                self.assertTrue(made["hit"])
-                self.assertIsNone(made.get("roll"))
-                self.assertEqual(engine.roller.history, [])
-                self.assertEqual(_current(engine, "bo", "rank"), BO_WARFARE)
-                self.assertEqual(_current(engine, "bo", "mark"), 1)
-                self.assertEqual(_current(engine, "bo", "leave"), 0)
-                self.assertEqual(_current(engine, "bo", "hp"), 10)
-                self.assertEqual(_current(engine, "ada", "rank"), ADA_WARFARE)
-                self.assertEqual(_current(engine, "ada", "mark"), 0)
-                self.assertEqual(_current(engine, "ada", "hp"), 10)
-                self.assertEqual(engine._resolve("ada").hp, 10)
-                self.assertEqual(
-                    engine._resolve("bo").data["ranks"]["Psyche"],
-                    BO_PSYCHE,
-                )
+        made = execute_action(
+            {"type": "kernel_action", "actor": "bo", "action": "footing",
+             "command_id": "footing-made"},
+            engine,
+        )
+        self.assertTrue(made["hit"])
+        self.assertIsNone(made.get("roll"))
+        self.assertEqual(engine.roller.history, [])
+        self.assertEqual(_current(engine, "bo", "rank"), BO_WARFARE)
+        self.assertEqual(_current(engine, "bo", "mark"), 1)
+        self.assertEqual(_current(engine, "bo", "leave"), 0)
+        self.assertEqual(_current(engine, "bo", "hp"), 10)
+        self.assertEqual(_current(engine, "ada", "rank"), ADA_WARFARE)
+        self.assertEqual(_current(engine, "ada", "mark"), 0)
+        self.assertEqual(_current(engine, "ada", "hp"), 10)
+        self.assertEqual(engine._resolve("ada").hp, 10)
+        self.assertEqual(
+            engine._resolve("bo").data["ranks"]["Psyche"],
+            BO_PSYCHE,
+        )
 
-                left = execute_action(
-                    {"type": "kernel_action", "actor": "ada", "action": "leave",
-                     "command_id": "footing-leave"},
-                    engine,
-                )
-                self.assertTrue(left["hit"])
-                self.assertIsNone(left.get("roll"))
-                self.assertEqual(engine.roller.history, [])
-                self.assertEqual(_current(engine, "ada", "leave"), 1)
-                self.assertEqual(_current(engine, "ada", "mark"), 0)
-                self.assertEqual(_current(engine, "ada", "rank"), ADA_WARFARE)
-                self.assertEqual(_current(engine, "bo", "mark"), 1)
-                self.assertEqual(_current(engine, "bo", "leave"), 0)
+        left = execute_action(
+            {"type": "kernel_action", "actor": "ada", "action": "leave",
+             "command_id": "footing-leave"},
+            engine,
+        )
+        self.assertTrue(left["hit"])
+        self.assertIsNone(left.get("roll"))
+        self.assertEqual(engine.roller.history, [])
+        self.assertEqual(_current(engine, "ada", "leave"), 1)
+        self.assertEqual(_current(engine, "ada", "mark"), 0)
+        self.assertEqual(_current(engine, "ada", "rank"), ADA_WARFARE)
+        self.assertEqual(_current(engine, "bo", "mark"), 1)
+        self.assertEqual(_current(engine, "bo", "leave"), 0)
 
-                replayed = replay_playthrough(self.store, engine.campaign.id)
-                self.assertTrue(replayed["ok"], replayed.get("divergences"))
+        replayed = replay_playthrough(self.store, engine.campaign.id)
+        self.assertTrue(replayed["ok"], replayed.get("divergences"))
 
         restored = Engine(
             self.store.load_campaign(engine.campaign.id),
             store=self.store,
-            roller=roller_from_campaign(self.store.load_campaign(engine.campaign.id)),
         )
-        self.assertEqual(restored.campaign.procedure_state.get("executor"), core_bridge.RUST)
         self.assertEqual(_current(restored, "ada", "mark"), 0)
         self.assertEqual(_current(restored, "ada", "leave"), 1)
         self.assertEqual(_current(restored, "ada", "rank"), ADA_WARFARE)
@@ -459,40 +318,3 @@ class RustAmberFooting(unittest.TestCase):
         self.assertEqual(_current(restored, "bo", "leave"), 0)
         self.assertEqual(_current(restored, "bo", "rank"), BO_WARFARE)
         self.assertEqual(_current(restored, "ada", "hp"), 10)
-        self.assertEqual(systems.resolve_runtime("amber"), {"kind": "builtin"})
-
-    def test_a_played_unpinned_save_stays_on_python(self):
-        engine = self._open("amber-footing-python")
-        engine.campaign.procedure_state = {"done_procs": ["older"]}
-        engine.roller = FakeRoller([])
-        self.assertFalse(_offer(engine, "ada")["blocked"])
-        self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.PYTHON)
-        self.assertEqual(_current(engine, "ada", "rank"), ADA_WARFARE)
-        self.assertEqual(_current(engine, "bo", "rank"), BO_WARFARE)
-        missed = execute_action(
-            {"type": "kernel_action", "actor": "ada", "action": "footing"},
-            engine,
-        )
-        self.assertFalse(missed["hit"])
-        self.assertIsNone(missed.get("roll"))
-        self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.PYTHON)
-        self.assertEqual(_current(engine, "ada", "mark"), 0)
-        self.assertEqual(_current(engine, "bo", "rank"), BO_WARFARE)
-        self.assertEqual(_current(engine, "ada", "hp"), 10)
-        made = execute_action(
-            {"type": "kernel_action", "actor": "bo", "action": "footing"},
-            engine,
-        )
-        self.assertTrue(made["hit"])
-        self.assertIsNone(made.get("roll"))
-        self.assertEqual(_current(engine, "bo", "mark"), 1)
-        self.assertEqual(_current(engine, "ada", "mark"), 0)
-        self.assertEqual(_current(engine, "bo", "rank"), BO_WARFARE)
-        left = execute_action(
-            {"type": "kernel_action", "actor": "ada", "action": "leave"},
-            engine,
-        )
-        self.assertTrue(left["hit"])
-        self.assertEqual(_current(engine, "ada", "leave"), 1)
-        self.assertEqual(_current(engine, "ada", "mark"), 0)
-        self.assertEqual(systems.resolve_runtime("amber"), {"kind": "builtin"})

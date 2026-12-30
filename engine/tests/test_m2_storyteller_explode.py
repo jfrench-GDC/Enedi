@@ -7,35 +7,23 @@ campaigns still expand explode dice in Python. Initiative and health stay
 catalog. Storyteller stays a Python builtin.
 """
 
-import copy
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dmcore import core_bridge, engines, procedures, systems
-from dmcore.blank_play import (
-    storyteller_again_document, storyteller_explode_document,
+from tests.blank_books import storyteller_again_document, storyteller_explode_document
+from tests.host import (
+    Engine, EngineError, FakeRoller, Roller, Scenario, StateStore, compile_profile, diagnose,
+    execute_action, panel, replay_playthrough, run, systems,
 )
-from dmcore.contract import compile_profile
-from dmcore.dice import Roller, roller_from_campaign
-from dmcore.engine import Engine, EngineError
-from dmcore.playtest_stats import replay_playthrough
-from dmcore.procedure_play import panel
-from dmcore.procedures import run
-from dmcore.scenario import Scenario
-from dmcore.session import execute_action
-from dmcore.state import StateStore
 
-from tests._util import FakeRoller
 
 # Procedure pool is three dice. Catalog system_check uses Dex+Athletics (5).
 MISS = [2, 3, 4]
 HIT = [9, 8, 7]
 EXPLODE = [10, 9, 7]
 ONES_KEEP = [1, 10, 8]
-CATALOG_MISS = [2, 3, 4, 5, 2]
-CATALOG_HIT = [9, 8, 7, 2, 3]
 DIFFICULTY = 8
 AGAIN = 10
 # Seed 7's first 3d10 is 6,3,7 — miss at difficulty 8.
@@ -62,30 +50,6 @@ def _party():
     ]
 
 
-def _engine(faces):
-    scene = Scenario.from_dict({
-        "id": "t", "ruleset": "storyteller", "starting_location": "room",
-        "locations": [{"id": "room", "name": "Room"}],
-        "objectives": [{"name": "Try"}],
-        "party": _party(),
-    })
-    engine = Engine(scene.build_campaign("c"))
-    engine.roller = FakeRoller(faces)
-    return engine
-
-
-def _sheet(engine, actor):
-    entity = engine._resolve(actor)
-    data = entity.data
-    return {
-        "hp": entity.hp,
-        "attributes": copy.deepcopy(data.get("attributes")),
-        "skills": copy.deepcopy(data.get("skills")),
-        "conditions": list(data.get("conditions") or []),
-        "health_marked": data.get("health_marked"),
-    }
-
-
 def _kept(result, resource, actor="ada"):
     import json
     return result["values"][json.dumps([actor, resource])]
@@ -95,71 +59,14 @@ def _faces(engine):
     return [roll.dice[0] for roll in engine.roller.history]
 
 
-class PythonStorytellerExplode(unittest.TestCase):
-    """The catalog decision, recorded before the procedures route plays it."""
-
-    def test_catalog_again_marks_explode_and_skips_ones_cancel(self):
-        engine = _engine(CATALOG_MISS + CATALOG_HIT)
-        ada = _sheet(engine, "ada")
-        bo = _sheet(engine, "bo")
-        events = len(engine.campaign.event_log)
-
-        exploded = engines.storyteller.roll(
-            [10, 8, 9], difficulty=DIFFICULTY, again=AGAIN,
-        )
-        self.assertTrue(exploded.success)
-        self.assertEqual(exploded.total, 3)
-        self.assertEqual(exploded.detail["exploded"], [10])
-        self.assertEqual(exploded.detail["ones"], 0)
-        self.assertEqual(exploded.detail["again"], AGAIN)
-
-        kept = engines.storyteller.roll(
-            ONES_KEEP, difficulty=6, again=AGAIN,
-        )
-        self.assertTrue(kept.success)
-        self.assertEqual(kept.total, 2)
-        self.assertEqual(kept.detail["ones"], 1)
-        self.assertEqual(kept.detail["exploded"], [10])
-
-        classic = engines.storyteller.roll(ONES_KEEP, difficulty=6)
-        self.assertTrue(classic.success)
-        self.assertEqual(classic.total, 1)
-        self.assertEqual(classic.detail["ones"], 1)
-
-        missed = engine.system_check("ada", "Dexterity+Athletics", dc=DIFFICULTY)
-        self.assertEqual(missed.detail["dice"], CATALOG_MISS)
-        self.assertFalse(missed.success)
-        self.assertEqual(_sheet(engine, "ada"), ada)
-        self.assertEqual(_sheet(engine, "bo"), bo)
-
-        hit = engine.system_check("ada", "Dexterity+Athletics", dc=DIFFICULTY)
-        self.assertEqual(hit.detail["dice"], CATALOG_HIT)
-        self.assertTrue(hit.success)
-        self.assertEqual(hit.total, 2)
-        self.assertEqual(_sheet(engine, "ada"), ada)
-        self.assertEqual(_sheet(engine, "bo"), bo)
-        self.assertEqual(len(engine.campaign.event_log), events)
-        self.assertEqual(
-            engine._resolve("ada").data["skills"]["Athletics"], ADA_ATHLETICS,
-        )
-        self.assertEqual(
-            engine._resolve("bo").data["skills"]["Athletics"], BO_ATHLETICS,
-        )
-        self.assertEqual(engine._resolve("bo").data["attributes"]["Dexterity"], BO_DEX)
-
-        soak = engines.storyteller.soak([6, 7, 2], difficulty=6)
-        self.assertTrue(soak.success)
-        self.assertEqual(soak.total, 2)
-        will = engines.storyteller.willpower_success(0, spent=1)
-        self.assertTrue(will.success)
-        self.assertEqual(will.total, 1)
-        self.assertEqual(engines.storyteller.health_penalty(2), -1)
+class WrittenStorytellerExplode(unittest.TestCase):
+    """The book itself, before a table plays it."""
 
     def test_the_procedure_counts_again_faces_as_extra_successes(self):
         doc = storyteller_explode_document(
             difficulty=DIFFICULTY, again=AGAIN, dice=3,
         )
-        self.assertEqual(procedures.diagnose(doc), [])
+        self.assertEqual(diagnose(doc), [])
         pool = next(row for row in doc["procedures"] if row["id"] == "explode")
         roll = pool["steps"][0]
         self.assertEqual(roll, {
@@ -277,7 +184,7 @@ class PythonStorytellerExplode(unittest.TestCase):
         doc = storyteller_again_document(
             difficulty=DIFFICULTY, again=AGAIN, dice=3,
         )
-        self.assertEqual(procedures.diagnose(doc), [])
+        self.assertEqual(diagnose(doc), [])
         pool = next(row for row in doc["procedures"] if row["id"] == "explode")
         self.assertEqual(pool["steps"][3], {
             "op": "adjust", "resource": "exploded", "amount": {"ref": "exploded"},
@@ -318,7 +225,6 @@ def _offer(engine, actor):
     return next(row for row in rows if row["id"] == "explode")
 
 
-@unittest.skipUnless(core_bridge.rust_available(), "the Rust core is not built")
 class RustStorytellerExplode(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -354,123 +260,113 @@ class RustStorytellerExplode(unittest.TestCase):
 
     def test_a_new_campaign_marks_one_seat_and_leaves_the_other(self):
         engine = self._open("storyteller-explode-rust")
-        with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
-            with core_bridge.python_gameplay_disabled():
-                offer = _offer(engine, "ada")
-                self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.RUST)
-                self.assertEqual(offer["target"], "self")
-                self.assertFalse(offer["blocked"])
-                self.assertEqual(_current(engine, "ada", "mark"), 0)
-                self.assertEqual(_current(engine, "bo", "mark"), 0)
-                self.assertEqual(_current(engine, "ada", "exploded"), 0)
-                self.assertEqual(_current(engine, "bo", "exploded"), 0)
-                self.assertEqual(_current(engine, "ada", "hp"), 10)
-                self.assertEqual(_current(engine, "bo", "hp"), 10)
-                self.assertEqual(engine._resolve("ada").hp, 10)
-                self.assertEqual(engine._resolve("bo").hp, 9)
+        offer = _offer(engine, "ada")
+        self.assertEqual(offer["target"], "self")
+        self.assertFalse(offer["blocked"])
+        self.assertEqual(_current(engine, "ada", "mark"), 0)
+        self.assertEqual(_current(engine, "bo", "mark"), 0)
+        self.assertEqual(_current(engine, "ada", "exploded"), 0)
+        self.assertEqual(_current(engine, "bo", "exploded"), 0)
+        self.assertEqual(_current(engine, "ada", "hp"), 10)
+        self.assertEqual(_current(engine, "bo", "hp"), 10)
+        self.assertEqual(engine._resolve("ada").hp, 10)
+        self.assertEqual(engine._resolve("bo").hp, 9)
 
-                # Seed 7: 6,3,7 misses at difficulty 8. 1,2,9 nets one with no ten.
-                engine.roller = Roller(seed=7)
-                before = engine.campaign.state_signature()
-                with self.assertRaises(EngineError) as aimed:
-                    execute_action(
-                        {"type": "kernel_action", "actor": "bo", "action": "explode",
-                         "target": "ada", "command_id": "explode-ada"},
-                        engine,
-                    )
-                self.assertIn("yourself", str(aimed.exception).lower())
-                self.assertEqual(engine.campaign.state_signature(), before)
-                self.assertEqual(engine.roller.history, [])
-                self.assertEqual(_current(engine, "ada", "mark"), 0)
-                self.assertEqual(_current(engine, "bo", "mark"), 0)
+        # Seed 7: 6,3,7 misses at difficulty 8. 1,2,9 nets one with no ten.
+        engine.roller = Roller(seed=7)
+        before = engine.campaign.state_signature()
+        with self.assertRaises(EngineError) as aimed:
+            execute_action(
+                {"type": "kernel_action", "actor": "bo", "action": "explode",
+                 "target": "ada", "command_id": "explode-ada"},
+                engine,
+            )
+        self.assertIn("yourself", str(aimed.exception).lower())
+        self.assertEqual(engine.campaign.state_signature(), before)
+        self.assertEqual(engine.roller.history, [])
+        self.assertEqual(_current(engine, "ada", "mark"), 0)
+        self.assertEqual(_current(engine, "bo", "mark"), 0)
 
-                missed = execute_action(
-                    {"type": "kernel_action", "actor": "ada", "action": "explode",
-                     "command_id": "explode-miss"},
-                    engine,
-                )
-                self.assertFalse(missed["hit"])
-                self.assertEqual(missed["roll"], 16)
-                self.assertEqual(_faces(engine), [6, 3, 7])
-                self.assertEqual(_current(engine, "ada", "mark"), 0)
-                self.assertEqual(_current(engine, "ada", "exploded"), 0)
-                self.assertEqual(_current(engine, "ada", "hp"), 10)
-                self.assertEqual(_current(engine, "bo", "mark"), 0)
-                self.assertEqual(_current(engine, "bo", "exploded"), 0)
-                self.assertEqual(_current(engine, "bo", "hp"), 10)
-                self.assertEqual(
-                    engine._resolve("ada").data["skills"]["Athletics"], ADA_ATHLETICS,
-                )
-                self.assertEqual(
-                    engine._resolve("bo").data["skills"]["Athletics"], BO_ATHLETICS,
-                )
-                self.assertEqual(engine._resolve("bo").hp, 9)
+        missed = execute_action(
+            {"type": "kernel_action", "actor": "ada", "action": "explode",
+             "command_id": "explode-miss"},
+            engine,
+        )
+        self.assertFalse(missed["hit"])
+        self.assertEqual(missed["roll"], 16)
+        self.assertEqual(_faces(engine), [6, 3, 7])
+        self.assertEqual(_current(engine, "ada", "mark"), 0)
+        self.assertEqual(_current(engine, "ada", "exploded"), 0)
+        self.assertEqual(_current(engine, "ada", "hp"), 10)
+        self.assertEqual(_current(engine, "bo", "mark"), 0)
+        self.assertEqual(_current(engine, "bo", "exploded"), 0)
+        self.assertEqual(_current(engine, "bo", "hp"), 10)
+        self.assertEqual(
+            engine._resolve("ada").data["skills"]["Athletics"], ADA_ATHLETICS,
+        )
+        self.assertEqual(
+            engine._resolve("bo").data["skills"]["Athletics"], BO_ATHLETICS,
+        )
+        self.assertEqual(engine._resolve("bo").hp, 9)
 
-                made = execute_action(
-                    {"type": "kernel_action", "actor": "bo", "action": "explode",
-                     "command_id": "explode-hit"},
-                    engine,
-                )
-                self.assertTrue(made["hit"])
-                self.assertEqual(made["roll"], 12)
-                self.assertEqual(_faces(engine), [6, 3, 7, 1, 2, 9])
-                self.assertEqual(_current(engine, "bo", "mark"), 1)
-                self.assertEqual(_current(engine, "bo", "exploded"), 0)
-                self.assertEqual(_current(engine, "bo", "hp"), 10)
-                self.assertEqual(_current(engine, "ada", "mark"), 0)
-                self.assertEqual(_current(engine, "ada", "exploded"), 0)
-                self.assertEqual(_current(engine, "ada", "hp"), 10)
-                self.assertEqual(engine._resolve("ada").hp, 10)
-                self.assertEqual(engine._resolve("bo").hp, 9)
-                self.assertEqual(
-                    engine._resolve("bo").data["attributes"]["Dexterity"], BO_DEX,
-                )
-                self.assertEqual(
-                    engine._resolve("ada").data["attributes"]["Dexterity"], ADA_DEX,
-                )
+        made = execute_action(
+            {"type": "kernel_action", "actor": "bo", "action": "explode",
+             "command_id": "explode-hit"},
+            engine,
+        )
+        self.assertTrue(made["hit"])
+        self.assertEqual(made["roll"], 12)
+        self.assertEqual(_faces(engine), [6, 3, 7, 1, 2, 9])
+        self.assertEqual(_current(engine, "bo", "mark"), 1)
+        self.assertEqual(_current(engine, "bo", "exploded"), 0)
+        self.assertEqual(_current(engine, "bo", "hp"), 10)
+        self.assertEqual(_current(engine, "ada", "mark"), 0)
+        self.assertEqual(_current(engine, "ada", "exploded"), 0)
+        self.assertEqual(_current(engine, "ada", "hp"), 10)
+        self.assertEqual(engine._resolve("ada").hp, 10)
+        self.assertEqual(engine._resolve("bo").hp, 9)
+        self.assertEqual(
+            engine._resolve("bo").data["attributes"]["Dexterity"], BO_DEX,
+        )
+        self.assertEqual(
+            engine._resolve("ada").data["attributes"]["Dexterity"], ADA_DEX,
+        )
 
-                replayed = replay_playthrough(self.store, engine.campaign.id)
-                self.assertTrue(replayed["ok"], replayed.get("divergences"))
+        replayed = replay_playthrough(self.store, engine.campaign.id)
+        self.assertTrue(replayed["ok"], replayed.get("divergences"))
 
         restored = Engine(
             self.store.load_campaign(engine.campaign.id),
             store=self.store,
-            roller=roller_from_campaign(self.store.load_campaign(engine.campaign.id)),
         )
-        self.assertEqual(restored.campaign.procedure_state.get("executor"), core_bridge.RUST)
         self.assertEqual(_current(restored, "ada", "mark"), 0)
         self.assertEqual(_current(restored, "bo", "mark"), 1)
         self.assertEqual(_current(restored, "ada", "exploded"), 0)
         self.assertEqual(_current(restored, "bo", "exploded"), 0)
         self.assertEqual(_current(restored, "ada", "hp"), 10)
         self.assertEqual(_current(restored, "bo", "hp"), 10)
-        self.assertEqual(systems.resolve_runtime("storyteller"), {"kind": "builtin"})
 
     def test_a_new_campaign_rolls_the_extra_die(self):
         engine = self._open("storyteller-explode-again", dice=9)
-        with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
-            with core_bridge.python_gameplay_disabled():
-                self.assertFalse(_offer(engine, "ada")["blocked"])
-                self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.RUST)
-                engine.roller = Roller(seed=7)
-                made = execute_action(
-                    {"type": "kernel_action", "actor": "ada", "action": "explode",
-                     "command_id": "explode-again"},
-                    engine,
-                )
-                self.assertTrue(made["hit"])
-                self.assertEqual(_faces(engine), [6, 3, 7, 1, 2, 9, 2, 6, 10, 1])
-                self.assertEqual(_current(engine, "ada", "exploded"), 1)
-                self.assertEqual(_current(engine, "ada", "mark"), 3)
-                self.assertEqual(_current(engine, "bo", "exploded"), 0)
-                self.assertEqual(_current(engine, "bo", "mark"), 0)
-                replayed = replay_playthrough(self.store, engine.campaign.id)
-                self.assertTrue(replayed["ok"], replayed.get("divergences"))
+        self.assertFalse(_offer(engine, "ada")["blocked"])
+        engine.roller = Roller(seed=7)
+        made = execute_action(
+            {"type": "kernel_action", "actor": "ada", "action": "explode",
+             "command_id": "explode-again"},
+            engine,
+        )
+        self.assertTrue(made["hit"])
+        self.assertEqual(_faces(engine), [6, 3, 7, 1, 2, 9, 2, 6, 10, 1])
+        self.assertEqual(_current(engine, "ada", "exploded"), 1)
+        self.assertEqual(_current(engine, "ada", "mark"), 3)
+        self.assertEqual(_current(engine, "bo", "exploded"), 0)
+        self.assertEqual(_current(engine, "bo", "mark"), 0)
+        replayed = replay_playthrough(self.store, engine.campaign.id)
+        self.assertTrue(replayed["ok"], replayed.get("divergences"))
 
         restored = Engine(
             self.store.load_campaign(engine.campaign.id),
             store=self.store,
-            roller=roller_from_campaign(self.store.load_campaign(engine.campaign.id)),
         )
         self.assertEqual(_current(restored, "ada", "exploded"), 1)
         self.assertEqual(_current(restored, "ada", "mark"), 3)
@@ -501,57 +397,17 @@ class RustStorytellerExplode(unittest.TestCase):
         )
         self.store.create_campaign(built)
         engine = Engine(built, store=self.store, roller=FakeRoller())
-        with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
-            with core_bridge.python_gameplay_disabled():
-                engine.roller = Roller(seed=7)
-                made = execute_action(
-                    {"type": "kernel_action", "actor": "ada", "action": "explode",
-                     "command_id": "explode-grown"},
-                    engine,
-                )
-                self.assertTrue(made["hit"])
-                self.assertEqual(_faces(engine), [6, 3, 7, 1, 2, 9, 2, 6, 10, 1])
-                self.assertEqual(_current(engine, "ada", "mark"), 2)
-        restored = Engine(
-            self.store.load_campaign(engine.campaign.id),
-            store=self.store,
-            roller=roller_from_campaign(self.store.load_campaign(engine.campaign.id)),
-        )
-        self.assertEqual(_current(restored, "ada", "mark"), 2)
-
-    def test_a_played_unpinned_save_stays_on_python(self):
-        engine = self._open("storyteller-explode-python")
-        engine.campaign.procedure_state = {"done_procs": ["older"]}
-        engine.roller = FakeRoller([6, 3, 7, 1, 2, 9])
-        self.assertFalse(_offer(engine, "ada")["blocked"])
-        self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.PYTHON)
-        missed = execute_action(
-            {"type": "kernel_action", "actor": "ada", "action": "explode"},
-            engine,
-        )
-        self.assertFalse(missed["hit"])
-        self.assertEqual(missed["roll"], 16)
-        self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.PYTHON)
-        self.assertEqual(_current(engine, "ada", "mark"), 0)
-        self.assertEqual(_current(engine, "bo", "mark"), 0)
-        self.assertEqual(_current(engine, "ada", "exploded"), 0)
-        self.assertEqual(_current(engine, "ada", "hp"), 10)
+        engine.roller = Roller(seed=7)
         made = execute_action(
-            {"type": "kernel_action", "actor": "bo", "action": "explode"},
+            {"type": "kernel_action", "actor": "ada", "action": "explode",
+             "command_id": "explode-grown"},
             engine,
         )
         self.assertTrue(made["hit"])
-        self.assertEqual(made["roll"], 12)
-        self.assertEqual(_current(engine, "bo", "mark"), 1)
-        self.assertEqual(_current(engine, "bo", "exploded"), 0)
-        self.assertEqual(_current(engine, "ada", "mark"), 0)
-        self.assertEqual(_current(engine, "ada", "exploded"), 0)
-        self.assertEqual(_current(engine, "bo", "hp"), 10)
-        self.assertEqual(engine._resolve("bo").hp, 9)
-        self.assertEqual(
-            engine._resolve("ada").data["skills"]["Athletics"], ADA_ATHLETICS,
+        self.assertEqual(_faces(engine), [6, 3, 7, 1, 2, 9, 2, 6, 10, 1])
+        self.assertEqual(_current(engine, "ada", "mark"), 2)
+        restored = Engine(
+            self.store.load_campaign(engine.campaign.id),
+            store=self.store,
         )
-        self.assertEqual(
-            engine._resolve("bo").data["skills"]["Athletics"], BO_ATHLETICS,
-        )
-        self.assertEqual(systems.resolve_runtime("storyteller"), {"kind": "builtin"})
+        self.assertEqual(_current(restored, "ada", "mark"), 2)

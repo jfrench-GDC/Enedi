@@ -44,6 +44,7 @@ pub struct DeskReply {
     pub extra: Vec<(String, String)>,
 }
 
+#[derive(Default)]
 struct DeskSession {
     connection_id: String,
     connection_token: String,
@@ -1389,6 +1390,7 @@ fn desk_state(
             "runtime_status": "procedures",
             "engine": true,
             "name": campaign.get("ruleset").cloned().unwrap_or(json!("procedures")),
+            "layout": campaign["layout"],
         },
         "access": if session.role == "gm" { "gm" } else { "guest" },
         "transcript": transcript,
@@ -1648,22 +1650,20 @@ fn procedure_command(body: &Value, session: &DeskSession) -> Option<Value> {
         }
         return Some(command);
     }
+    let answers = |kind: &str| {
+        let mut command = json!({
+            "type": kind, "schema": 1, "id": command_id, "actor": session.seat,
+        });
+        name_decision(&mut command, body);
+        command
+    };
     if kind == "procedure_answer" || op == "procedure_answer" {
-        return Some(json!({
-            "type": "answer",
-            "schema": 1,
-            "id": command_id,
-            "choice": {"value": body.get("value").cloned().unwrap_or(Value::Null)},
-            "actor": session.seat,
-        }));
+        let mut command = answers("answer");
+        command["choice"] = json!({"value": body.get("value").cloned().unwrap_or(Value::Null)});
+        return Some(command);
     }
     if kind == "procedure_cancel" || op == "procedure_cancel" {
-        return Some(json!({
-            "type": "cancel",
-            "schema": 1,
-            "id": command_id,
-            "actor": session.seat,
-        }));
+        return Some(answers("cancel"));
     }
     if op == "end_turn" || kind == "advance_turn" {
         return Some(json!({
@@ -1674,6 +1674,23 @@ fn procedure_command(body: &Value, session: &DeskSession) -> Option<Value> {
         }));
     }
     None
+}
+
+/// Say which decision an answer is for, as the screen that sent it read it. The
+/// rules refuse it once that decision is over, so it cannot settle the next one.
+fn name_decision(command: &mut Value, body: &Value) {
+    let Some(decision) = body["decision"].as_str().filter(|id| !id.is_empty()) else {
+        return;
+    };
+    let asked = decision
+        .rsplit_once('.')
+        .and_then(|(id, turn)| Some((id, turn.parse::<i64>().ok()?)));
+    if let Some((id, turn)) = asked {
+        command["decision_id"] = json!(id);
+        command["prompt_epoch"] = json!(turn);
+    } else {
+        command["decision_id"] = json!(decision);
+    }
 }
 
 fn roster(snapshot: &Value, campaign: &Value) -> Vec<Value> {
@@ -2709,6 +2726,20 @@ const DENIED_PAGE: &str = r##"<!doctype html>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_answer_says_which_decision_it_is_for() {
+        let session = DeskSession::default();
+        let sent = |body: Value| procedure_command(&body, &session).unwrap();
+        let answer = sent(json!({"op": "procedure_answer", "decision": "d-toll.3", "value": 1}));
+        assert_eq!(answer["decision_id"], "d-toll");
+        assert_eq!(answer["prompt_epoch"], 3);
+        let cancel = sent(json!({"op": "procedure_cancel", "decision": "gone"}));
+        assert_eq!(cancel["decision_id"], "gone");
+        assert!(cancel.get("prompt_epoch").is_none());
+        let unnamed = sent(json!({"op": "procedure_answer", "value": 1}));
+        assert!(unnamed.get("decision_id").is_none());
+    }
 
     #[test]
     fn dice_reach_only_the_seats_that_may_see_them() {

@@ -3,7 +3,6 @@
 import unittest
 from collections import Counter
 
-from dmcore import core_bridge
 from tests._m2_projects import (
     action, adjust, book, branch, calc, lit, published, ref, refused_publication, resource, roll,
     seed_for, total,
@@ -30,7 +29,6 @@ def game(name, steps, resources=("score",), dice=()):
                 resources=[resource(row, 0, maximum=99) for row in resources], instruments=list(dice))
 
 
-@unittest.skipUnless(core_bridge.rust_available(), "the Rust core is not built")
 class Requirement18(unittest.TestCase):
     def test_requirement_18_standard_and_custom_dice(self):
         for sides in (4, 6, 20):
@@ -143,17 +141,18 @@ class Requirement18(unittest.TestCase):
             roll(count=12, instrument="biased"),
             adjust("score", calc("sub", shown("die", "star"), ref("resource.score"))),
         ], dice=[die("biased", ("star", 1), ("skull", 2), (None, 3))])
-        stars, tickets = 0, Counter()
-        with published(authored, seed=11) as table:
+        stars, faces = 0, Counter()
+        with published(authored, seed=None) as table:
             for _ in range(75):
                 table.play("throw")
                 stars += table.balance("score")
-            tickets.update(table.rolls())
-        self.assertEqual(sum(tickets.values()), 900)
-        self.assertEqual(stars, tickets[1])
-        spread = sum((tickets[face] - 150) ** 2 / 150 for face in range(1, 7))
-        # 20.5 is the 0.1% bound for five degrees of freedom.
-        self.assertLess(spread, 20.5)
+            faces.update(table.rolls())
+        self.assertEqual(sum(faces.values()), 900)
+        self.assertEqual(stars, faces["star"])
+        spread = sum((faces[face] - share) ** 2 / share
+                     for face, share in (("star", 150), ("skull", 300), (None, 450)))
+        # 13.8 is the 0.1% bound for two degrees of freedom.
+        self.assertLess(spread, 13.8)
         self.assertAlmostEqual(stars / 900, 1 / 6, delta=0.05)
 
 

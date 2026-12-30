@@ -178,11 +178,12 @@ def install_step() -> Step:
 
 
 def host_step() -> Step:
-    # The engine and Studio tests start this binary. Building it here keeps
-    # them off a missing or an out-of-date one.
+    # The engine and Studio tests start these programs. Building them here keeps
+    # the tests off a missing or an out-of-date one.
     return Step(
         kind="build",
-        argv=["cargo", "build", "--locked", "--manifest-path", "core/Cargo.toml", "--bin", "enedi_host"],
+        argv=["cargo", "build", "--locked", "--manifest-path", "core/Cargo.toml",
+              "--bin", "enedi_host", "--example", "test_table"],
         cwd=ROOT,
         env=_env({}),
     )

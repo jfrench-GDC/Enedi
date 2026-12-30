@@ -134,8 +134,8 @@ class Requirement50(unittest.TestCase):
                 table.refuse(n["use"])
                 table.play(n["learn"])
                 table.reload()
-                fact = next(row for row in table.engine.campaign.facts if row.id == SECRET)
-                self.assertEqual(list(fact.known_by), ["ada"])
+                fact = next(row for row in table.engine.campaign.facts if row["id"] == SECRET)
+                self.assertEqual(fact["known_by"], ["ada"])
                 for seat, knows in (("ada", True), ("bo", False)):
                     self.assertEqual("second arch" in str(table.engine.journal_for(seat)), knows)
                     self.assertEqual(n["use"] in table.offers(seat), knows)
@@ -257,7 +257,7 @@ class ShippedRulesets(unittest.TestCase):
                 party = [{"id": "ada", "name": "Ada", "hp": 10, "abilities": {"STR": 4, "WIS": 4}},
                          {"id": "bo", "name": "Bo", "hp": 1}]
                 with self.subTest(family=family, difficulty=difficulty), published(
-                    authored, seed=7, party=party,
+                    authored, seed=seed_for(11, sides=20), party=party,
                 ) as table:
                     self.assertIn("attack", table.offers())
                     table.play("attack", target="bo")

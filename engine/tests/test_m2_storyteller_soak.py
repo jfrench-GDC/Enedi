@@ -7,25 +7,17 @@ leaves soaked at zero. Exploding tens, willpower, initiative, and health
 penalties stay on the catalog. Storyteller stays a Python builtin.
 """
 
-import copy
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dmcore import core_bridge, engines, procedures, systems
-from dmcore.blank_play import storyteller_soak_document
-from dmcore.contract import compile_profile
-from dmcore.dice import Roller, roller_from_campaign
-from dmcore.engine import Engine, EngineError
-from dmcore.playtest_stats import replay_playthrough
-from dmcore.procedure_play import panel
-from dmcore.procedures import run
-from dmcore.scenario import Scenario
-from dmcore.session import execute_action
-from dmcore.state import StateStore
+from tests.blank_books import storyteller_soak_document
+from tests.host import (
+    Engine, EngineError, FakeRoller, Roller, Scenario, StateStore, compile_profile, diagnose,
+    execute_action, panel, replay_playthrough, run, systems,
+)
 
-from tests._util import FakeRoller
 
 # Faces with no successes and no ones miss. Ones with nothing left botch.
 # Two successes with no ones soak by two. One success after a cancel soaks by one.
@@ -59,30 +51,6 @@ def _party():
     ]
 
 
-def _engine(faces):
-    scene = Scenario.from_dict({
-        "id": "t", "ruleset": "storyteller", "starting_location": "room",
-        "locations": [{"id": "room", "name": "Room"}],
-        "objectives": [{"name": "Try"}],
-        "party": _party(),
-    })
-    engine = Engine(scene.build_campaign("c"))
-    engine.roller = FakeRoller(faces)
-    return engine
-
-
-def _sheet(engine, actor):
-    entity = engine._resolve(actor)
-    data = entity.data
-    return {
-        "hp": entity.hp,
-        "attributes": copy.deepcopy(data.get("attributes")),
-        "skills": copy.deepcopy(data.get("skills")),
-        "conditions": list(data.get("conditions") or []),
-        "health_marked": data.get("health_marked"),
-    }
-
-
 def _kept(result, resource, actor="ada"):
     import json
     return result["values"][json.dumps([actor, resource])]
@@ -92,70 +60,12 @@ def _faces(engine):
     return [roll.dice[0] for roll in engine.roller.history]
 
 
-class PythonStorytellerSoak(unittest.TestCase):
-    """The catalog decision, recorded before the procedures route plays it."""
-
-    def test_catalog_soak_grades_like_a_roll_and_leaves_sheets(self):
-        engine = _engine(MISS + HIT)
-        ada = _sheet(engine, "ada")
-        bo = _sheet(engine, "bo")
-        events = len(engine.campaign.event_log)
-
-        missed = engines.storyteller.soak(MISS, difficulty=DIFFICULTY)
-        self.assertFalse(missed.success)
-        self.assertEqual(missed.level, "fail")
-        self.assertEqual(missed.total, 0)
-        self.assertEqual(missed.detail["ones"], 0)
-
-        soaked = engines.storyteller.soak(HIT, difficulty=DIFFICULTY)
-        self.assertTrue(soaked.success)
-        self.assertEqual(soaked.total, 2)
-        self.assertEqual(soaked.detail["ones"], 0)
-
-        cancelled = engines.storyteller.soak(CANCEL_HIT, difficulty=DIFFICULTY)
-        self.assertTrue(cancelled.success)
-        self.assertEqual(cancelled.total, 1)
-        self.assertEqual(cancelled.detail["ones"], 1)
-
-        botched = engines.storyteller.soak(BOTCH, difficulty=DIFFICULTY)
-        self.assertFalse(botched.success)
-        self.assertEqual(botched.level, "botch")
-        self.assertEqual(botched.total, 0)
-
-        full = engines.storyteller.soak(FULL_CANCEL, difficulty=DIFFICULTY)
-        self.assertFalse(full.success)
-        self.assertEqual(full.level, "botch")
-        self.assertEqual(full.total, 0)
-
-        # Catalog system_check / willpower / explode / health stay native.
-        check = engine.system_check("ada", "Stamina+Athletics", dc=DIFFICULTY)
-        self.assertEqual(check.detail["dice"], MISS)
-        self.assertFalse(check.success)
-        self.assertEqual(_sheet(engine, "ada"), ada)
-        self.assertEqual(_sheet(engine, "bo"), bo)
-        hit_check = engine.system_check("ada", "Stamina+Athletics", dc=DIFFICULTY)
-        self.assertEqual(hit_check.detail["dice"], HIT)
-        self.assertTrue(hit_check.success)
-        self.assertEqual(hit_check.total, 2)
-        self.assertEqual(_sheet(engine, "ada"), ada)
-        self.assertEqual(_sheet(engine, "bo"), bo)
-        self.assertEqual(len(engine.campaign.event_log), events)
-        self.assertEqual(
-            engine._resolve("ada").data["attributes"]["Stamina"], ADA_STA,
-        )
-        self.assertEqual(
-            engine._resolve("bo").data["attributes"]["Stamina"], BO_STA,
-        )
-        will = engines.storyteller.willpower_success(0, spent=1)
-        self.assertTrue(will.success)
-        self.assertEqual(will.total, 1)
-        exploded = engines.storyteller.roll([10, 8, 9], difficulty=8, again=10)
-        self.assertEqual(exploded.total, 3)
-        self.assertEqual(engines.storyteller.health_penalty(2), -1)
+class WrittenStorytellerSoak(unittest.TestCase):
+    """The book itself, before a table plays it."""
 
     def test_the_procedure_raises_soaked_by_net_successes(self):
         doc = storyteller_soak_document(difficulty=DIFFICULTY, dice=5)
-        self.assertEqual(procedures.diagnose(doc), [])
+        self.assertEqual(diagnose(doc), [])
         pool = next(row for row in doc["procedures"] if row["id"] == "soak")
         roll = pool["steps"][0]
         self.assertEqual(roll, {
@@ -241,7 +151,6 @@ def _offer(engine, actor):
     return next(row for row in rows if row["id"] == "soak")
 
 
-@unittest.skipUnless(core_bridge.rust_available(), "the Rust core is not built")
 class RustStorytellerSoak(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -275,120 +184,80 @@ class RustStorytellerSoak(unittest.TestCase):
 
     def test_a_new_campaign_soaks_one_seat_and_leaves_the_other(self):
         engine = self._open("storyteller-soak-rust")
-        with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
-            with core_bridge.python_gameplay_disabled():
-                offer = _offer(engine, "ada")
-                self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.RUST)
-                self.assertEqual(offer["target"], "self")
-                self.assertFalse(offer["blocked"])
-                self.assertEqual(_current(engine, "ada", "soaked"), 0)
-                self.assertEqual(_current(engine, "bo", "soaked"), 0)
-                self.assertEqual(_current(engine, "ada", "hp"), 10)
-                self.assertEqual(_current(engine, "bo", "hp"), 10)
-                self.assertEqual(engine._resolve("ada").hp, 10)
-                self.assertEqual(engine._resolve("bo").hp, 9)
+        offer = _offer(engine, "ada")
+        self.assertEqual(offer["target"], "self")
+        self.assertFalse(offer["blocked"])
+        self.assertEqual(_current(engine, "ada", "soaked"), 0)
+        self.assertEqual(_current(engine, "bo", "soaked"), 0)
+        self.assertEqual(_current(engine, "ada", "hp"), 10)
+        self.assertEqual(_current(engine, "bo", "hp"), 10)
+        self.assertEqual(engine._resolve("ada").hp, 10)
+        self.assertEqual(engine._resolve("bo").hp, 9)
 
-                # Seed 7: 6,3,7,1,2 botches at difficulty 7. 9,2,6,10,1 nets one.
-                engine.roller = Roller(seed=7)
-                before = engine.campaign.state_signature()
-                with self.assertRaises(EngineError) as aimed:
-                    execute_action(
-                        {"type": "kernel_action", "actor": "bo", "action": "soak",
-                         "target": "ada", "command_id": "soak-ada"},
-                        engine,
-                    )
-                self.assertIn("yourself", str(aimed.exception).lower())
-                self.assertEqual(engine.campaign.state_signature(), before)
-                self.assertEqual(engine.roller.history, [])
-                self.assertEqual(_current(engine, "ada", "soaked"), 0)
-                self.assertEqual(_current(engine, "bo", "soaked"), 0)
+        # Seed 7: 6,3,7,1,2 botches at difficulty 7. 9,2,6,10,1 nets one.
+        engine.roller = Roller(seed=7)
+        before = engine.campaign.state_signature()
+        with self.assertRaises(EngineError) as aimed:
+            execute_action(
+                {"type": "kernel_action", "actor": "bo", "action": "soak",
+                 "target": "ada", "command_id": "soak-ada"},
+                engine,
+            )
+        self.assertIn("yourself", str(aimed.exception).lower())
+        self.assertEqual(engine.campaign.state_signature(), before)
+        self.assertEqual(engine.roller.history, [])
+        self.assertEqual(_current(engine, "ada", "soaked"), 0)
+        self.assertEqual(_current(engine, "bo", "soaked"), 0)
 
-                missed = execute_action(
-                    {"type": "kernel_action", "actor": "ada", "action": "soak",
-                     "command_id": "soak-miss"},
-                    engine,
-                )
-                self.assertFalse(missed["hit"])
-                self.assertEqual(missed["roll"], 19)
-                self.assertEqual(_faces(engine), [6, 3, 7, 1, 2])
-                self.assertEqual(_current(engine, "ada", "soaked"), 0)
-                self.assertEqual(_current(engine, "ada", "hp"), 10)
-                self.assertEqual(_current(engine, "bo", "soaked"), 0)
-                self.assertEqual(_current(engine, "bo", "hp"), 10)
-                self.assertEqual(
-                    engine._resolve("ada").data["attributes"]["Stamina"], ADA_STA,
-                )
-                self.assertEqual(
-                    engine._resolve("bo").data["attributes"]["Stamina"], BO_STA,
-                )
-                self.assertEqual(engine._resolve("bo").hp, 9)
-
-                made = execute_action(
-                    {"type": "kernel_action", "actor": "bo", "action": "soak",
-                     "command_id": "soak-hit"},
-                    engine,
-                )
-                self.assertTrue(made["hit"])
-                self.assertEqual(made["roll"], 28)
-                self.assertEqual(_faces(engine), [6, 3, 7, 1, 2, 9, 2, 6, 10, 1])
-                self.assertEqual(_current(engine, "bo", "soaked"), 1)
-                self.assertEqual(_current(engine, "bo", "hp"), 10)
-                self.assertEqual(_current(engine, "ada", "soaked"), 0)
-                self.assertEqual(_current(engine, "ada", "hp"), 10)
-                self.assertEqual(engine._resolve("ada").hp, 10)
-                self.assertEqual(engine._resolve("bo").hp, 9)
-                self.assertEqual(
-                    engine._resolve("bo").data["attributes"]["Stamina"], BO_STA,
-                )
-                self.assertEqual(
-                    engine._resolve("ada").data["attributes"]["Stamina"], ADA_STA,
-                )
-
-                replayed = replay_playthrough(self.store, engine.campaign.id)
-                self.assertTrue(replayed["ok"], replayed.get("divergences"))
-
-        restored = Engine(
-            self.store.load_campaign(engine.campaign.id),
-            store=self.store,
-            roller=roller_from_campaign(self.store.load_campaign(engine.campaign.id)),
-        )
-        self.assertEqual(restored.campaign.procedure_state.get("executor"), core_bridge.RUST)
-        self.assertEqual(_current(restored, "ada", "soaked"), 0)
-        self.assertEqual(_current(restored, "bo", "soaked"), 1)
-        self.assertEqual(_current(restored, "ada", "hp"), 10)
-        self.assertEqual(_current(restored, "bo", "hp"), 10)
-        self.assertEqual(systems.resolve_runtime("storyteller"), {"kind": "builtin"})
-
-    def test_a_played_unpinned_save_stays_on_python(self):
-        engine = self._open("storyteller-soak-python")
-        engine.campaign.procedure_state = {"done_procs": ["older"]}
-        engine.roller = FakeRoller([6, 3, 7, 1, 2, 9, 2, 6, 10, 1])
-        self.assertFalse(_offer(engine, "ada")["blocked"])
-        self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.PYTHON)
         missed = execute_action(
-            {"type": "kernel_action", "actor": "ada", "action": "soak"},
+            {"type": "kernel_action", "actor": "ada", "action": "soak",
+             "command_id": "soak-miss"},
             engine,
         )
         self.assertFalse(missed["hit"])
         self.assertEqual(missed["roll"], 19)
-        self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.PYTHON)
+        self.assertEqual(_faces(engine), [6, 3, 7, 1, 2])
         self.assertEqual(_current(engine, "ada", "soaked"), 0)
-        self.assertEqual(_current(engine, "bo", "soaked"), 0)
         self.assertEqual(_current(engine, "ada", "hp"), 10)
-        made = execute_action(
-            {"type": "kernel_action", "actor": "bo", "action": "soak"},
-            engine,
-        )
-        self.assertTrue(made["hit"])
-        self.assertEqual(made["roll"], 28)
-        self.assertEqual(_current(engine, "bo", "soaked"), 1)
-        self.assertEqual(_current(engine, "ada", "soaked"), 0)
+        self.assertEqual(_current(engine, "bo", "soaked"), 0)
         self.assertEqual(_current(engine, "bo", "hp"), 10)
-        self.assertEqual(engine._resolve("bo").hp, 9)
         self.assertEqual(
             engine._resolve("ada").data["attributes"]["Stamina"], ADA_STA,
         )
         self.assertEqual(
             engine._resolve("bo").data["attributes"]["Stamina"], BO_STA,
         )
-        self.assertEqual(systems.resolve_runtime("storyteller"), {"kind": "builtin"})
+        self.assertEqual(engine._resolve("bo").hp, 9)
+
+        made = execute_action(
+            {"type": "kernel_action", "actor": "bo", "action": "soak",
+             "command_id": "soak-hit"},
+            engine,
+        )
+        self.assertTrue(made["hit"])
+        self.assertEqual(made["roll"], 28)
+        self.assertEqual(_faces(engine), [6, 3, 7, 1, 2, 9, 2, 6, 10, 1])
+        self.assertEqual(_current(engine, "bo", "soaked"), 1)
+        self.assertEqual(_current(engine, "bo", "hp"), 10)
+        self.assertEqual(_current(engine, "ada", "soaked"), 0)
+        self.assertEqual(_current(engine, "ada", "hp"), 10)
+        self.assertEqual(engine._resolve("ada").hp, 10)
+        self.assertEqual(engine._resolve("bo").hp, 9)
+        self.assertEqual(
+            engine._resolve("bo").data["attributes"]["Stamina"], BO_STA,
+        )
+        self.assertEqual(
+            engine._resolve("ada").data["attributes"]["Stamina"], ADA_STA,
+        )
+
+        replayed = replay_playthrough(self.store, engine.campaign.id)
+        self.assertTrue(replayed["ok"], replayed.get("divergences"))
+
+        restored = Engine(
+            self.store.load_campaign(engine.campaign.id),
+            store=self.store,
+        )
+        self.assertEqual(_current(restored, "ada", "soaked"), 0)
+        self.assertEqual(_current(restored, "bo", "soaked"), 1)
+        self.assertEqual(_current(restored, "ada", "hp"), 10)
+        self.assertEqual(_current(restored, "bo", "hp"), 10)

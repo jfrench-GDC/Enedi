@@ -2,7 +2,8 @@
 
 import unittest
 
-from dmcore.procedures import ProcedureError, construct, diagnose, document, resume, run
+from tests.host import resume, EngineError, diagnose, run
+from tests.steps import construct, document
 
 
 def _set(name, kind, value):
@@ -33,7 +34,7 @@ class TestNestedProcedures(unittest.TestCase):
                 _set("seen", "boolean", {"ref": "success"}),
                 _set("got", "number", {"ref": "n"}),
                 _set("got_face", "number", {"ref": "face"}),
-                {"op": "roll", "as": "die", "count": {"lit": 1}, "sides": 6},
+                {"op": "roll", "as": "die", "count": {"lit": 1}, "sides": 6, "against": {"lit": 1}},
             ],
             [
                 {"name": "success", "type": "boolean"},
@@ -98,7 +99,7 @@ class TestNestedProcedures(unittest.TestCase):
             [],
         )
         self.assertTrue(diagnose(doc))
-        with self.assertRaises(ProcedureError) as caught:
+        with self.assertRaises(EngineError) as caught:
             run(doc, "caller", {})
         self.assertIn("missing reference n", str(caught.exception))
 

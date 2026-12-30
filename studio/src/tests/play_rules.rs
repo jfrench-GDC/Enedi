@@ -360,19 +360,27 @@ fn stalls() -> Author {
 /// The engine side of each campaign is engine/tests/test_m2_studio_journeys.py.
 fn live(campaign: &str, a: &Author) {
     let engine = crate::hold::engine_root();
-    let studio = env!("CARGO_MANIFEST_DIR");
+    let shelf = std::env::temp_dir().join(format!("studio-{campaign}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&shelf);
+    std::fs::create_dir(&shelf).unwrap();
+    // Publish the draft, then its own copy, as the page's Save does.
+    let book = crate::rules_catalog::in_overlay(&shelf, || {
+        let first = crate::catalog::save_rules(a.0.state.open_book_doc().unwrap(), false).unwrap();
+        crate::catalog::save_rules(&first, false).unwrap()
+    });
+    let saved = std::fs::read(shelf.join(format!("{}.json", book.id))).unwrap();
+    std::fs::remove_dir_all(&shelf).unwrap();
     let mut child = std::process::Command::new(crate::native_table::test_python())
         .args(["-m", "tests.test_m2_studio_journeys", campaign])
         .env("DM_CONTENT", crate::hold::content_root())
         .env("DM_DATA", crate::hold::data_root())
         .current_dir(&engine)
-        .env("PYTHONPATH", format!("{}:{studio}", engine.display()))
+        .env("PYTHONPATH", &engine)
         .stdin(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
         .expect("python");
-    let book = a.0.state.open_book_doc().unwrap();
-    serde_json::to_writer(child.stdin.take().unwrap(), book).unwrap();
+    std::io::Write::write_all(&mut child.stdin.take().unwrap(), &saved).unwrap();
     let out = child.wait_with_output().unwrap();
     assert!(
         out.status.success(),

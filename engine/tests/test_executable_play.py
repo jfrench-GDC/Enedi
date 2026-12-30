@@ -13,15 +13,13 @@ import unittest
 from copy import deepcopy
 from pathlib import Path
 
-import enedi_core
-
-from dmcore.authoring_rehearsal import answer_rehearsal, reopen_rehearsal, save_rehearsal
-from dmcore.core_bridge import compile_authoring, rehearse_authoring
+from tests.host import call, seat
+from tests.steps import document
 
 
 def executable_fields():
     """Rules collections the published authoring schema marks executable."""
-    document = json.loads(enedi_core.authoring_schema())
+    document = call("authoring_schema")
     rules = document["$defs"]["Rules"]["properties"]
     return tuple(
         name
@@ -478,7 +476,7 @@ def scenarios():
 
 
 def play(doc, case):
-    return rehearse_authoring(doc, case)["receipts"][0]
+    return call("rehearse", doc, case)["receipts"][0]
 
 
 def signature(receipt):
@@ -576,7 +574,7 @@ class TestExecutablePlay(unittest.TestCase):
         self.assertTrue(play(high, glance)["outputs"]["ok"])
 
         noted = document(2, advice="Look in the hall.")
-        self.assertEqual(compile_authoring(low)["digest"], compile_authoring(noted)["digest"])
+        self.assertEqual(call("author", low)["digest"], call("author", noted)["digest"])
         self.assertEqual(play(low, search)["outputs"], play(noted, search)["outputs"])
         self.assertEqual(play(low, glance)["outputs"], play(noted, glance)["outputs"])
 
@@ -600,21 +598,24 @@ class TestExecutablePlay(unittest.TestCase):
                 ("left", left_doc, left_case, left),
                 ("right", right_doc, right_case, right),
             ):
-                saved = self._reopen(root / f"{name}-{label}.sqlite", doc, case, direct)
+                saved = self._reopen(root / f"{name}-{label}.json", doc, case, direct)
                 self.assertEqual(signature(saved), signature(direct), f"{name} {label}")
 
     def _reopen(self, path, doc, case, direct):
-        if not direct["accepted"]:
-            opened = save_rehearsal(path, doc, case)
-            self.assertEqual(reopen_rehearsal(path, opened["id"]), opened)
-            self.assertFalse(opened["receipt"]["accepted"])
-            return opened["receipt"]
-        stored = with_choice(doc, case)
-        opened = save_rehearsal(path, stored, case)
-        self.assertEqual(reopen_rehearsal(path, opened["id"]), opened)
+        """Save the book and what was played, open both again, and finish the play."""
+        waits = direct["accepted"]
+        stored = {"document": with_choice(doc, case) if waits else doc, "case": case}
+        path.write_text(json.dumps(stored), encoding="utf-8")
+        kept = json.loads(path.read_text(encoding="utf-8"))
+        opened = play(kept["document"], kept["case"])
+        self.assertEqual(opened, play(stored["document"], stored["case"]))
+        if not waits:
+            self.assertFalse(opened["accepted"])
+            return opened
+        self.assertEqual(opened["pending"]["prompt"], "Note it?")
         seat = case["commands"][0]["seat"]
-        answered = answer_rehearsal(path, opened["id"], seat=seat, ticket=1, option="yes")
-        return answered["receipt"]
+        kept["case"]["commands"].append({"kind": "answer", "seat": seat, "ticket": 1, "option": "yes"})
+        return call("rehearse", kept["document"], kept["case"])["receipts"][-1]
 
 
 def harm_for(account):

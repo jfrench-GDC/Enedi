@@ -9,34 +9,24 @@ Frame. Catalog pulse close still decides a builtin campaign. Retrieve, seal,
 and drift stay on their own ownership rows.
 """
 
-import copy
 import json
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dmcore import core_bridge, engines, procedures, systems
-from dmcore.blank_play import quorum_win_document
-from dmcore.contract import compile_profile
-from dmcore.dice import roller_from_campaign
-from dmcore.engine import Engine, EngineError
-from dmcore.playtest_stats import replay_playthrough
-from dmcore.procedure_play import panel
-from dmcore.procedures import ProcedureError, Runner, run
-from dmcore.scenario import Scenario
-from dmcore.session import execute_action
-from dmcore.state import StateStore
+from tests.blank_books import quorum_win_document
+from tests.host import (
+    call, compile_profile, diagnose, Engine, EngineError, execute_action, FakeRoller, panel,
+    replay_playthrough, run, Runner, Scenario, StateStore, systems,
+)
+from tests.steps import digest_of
 
-from tests._util import FakeRoller
 
 MAX_DRIFT = 3
-DIGEST = procedures._digest_of(quorum_win_document(), ["carrier"])
+DIGEST = digest_of(quorum_win_document(), ["carrier"])
 ADA_ROLE = "composer"
 BO_ROLE = "scout"
-SEED = "seed-carrier"
-
-
 def _party(*, ada_role=ADA_ROLE, bo_role=BO_ROLE):
     return [
         {
@@ -48,36 +38,6 @@ def _party(*, ada_role=ADA_ROLE, bo_role=BO_ROLE):
             "role": bo_role, "attention": 5, "abilities": {"STR": 2},
         },
     ]
-
-
-def _engine():
-    scene = Scenario.from_dict({
-        "id": "t", "ruleset": "quorum", "starting_location": "room",
-        "locations": [{"id": "room", "name": "Room"}],
-        "objectives": [{"name": "Lock the Frame"}],
-        "facts": [{"id": SEED, "text": "Carrier locked"}],
-        "party": _party(),
-        "quorum": {
-            "ticks": 4,
-            "ledger": [{"id": SEED, "text": "Carrier locked"}],
-        },
-    })
-    engine = Engine(scene.build_campaign("c"))
-    engine.roller = FakeRoller([])
-    return engine
-
-
-def _sheet(engine, actor):
-    entity = engine._resolve(actor)
-    data = entity.data
-    return {
-        "hp": entity.hp,
-        "role": data.get("role"),
-        "attention": data.get("attention"),
-        "modifiers": copy.deepcopy(data.get("modifiers")),
-        "conditions": list(data.get("conditions") or []),
-        "inventory": list(entity.inventory),
-    }
 
 
 def _kept(result, resource, actor="ada"):
@@ -98,64 +58,12 @@ def _offer(engine, actor):
     return next(row for row in rows if row["id"] == "lock")
 
 
-class PythonQuorumWin(unittest.TestCase):
-    """The catalog decision, recorded before the procedures route plays it."""
-
-    def test_win_predicate_true_when_seals_ok_false_when_drift_high(self):
-        party = ["ada", "bo"]
-        state = engines.quorum.empty_state(ticks=3, max_drift=MAX_DRIFT)
-        state["frame"] = [{"id": "w", "text": "ok", "cites": [SEED], "gap": False}]
-        digest = engines.quorum.frame_digest(state["frame"])
-        state["seals"] = {"ada": digest, "bo": digest}
-        self.assertTrue(engines.quorum.win_predicate(state, party))
-
-        state["drift"] = MAX_DRIFT
-        self.assertFalse(engines.quorum.win_predicate(state, party))
-        state["drift"] = 0
-        self.assertTrue(engines.quorum.win_predicate(state, party))
-        self.assertFalse(engines.quorum.win_predicate({}, party))
-
-    def test_pulse_close_locks_when_every_seat_seals(self):
-        engine = _engine()
-        ada = _sheet(engine, "ada")
-        bo = _sheet(engine, "bo")
-        events = len(engine.campaign.event_log)
-
-        engine.quorum_move("ada", "propose", text="Carrier holds", cites=[SEED])
-        closed = engine.quorum_move("bo", "pass")
-        self.assertTrue(closed.get("pulse_closed"))
-        digest = closed["digest"]
-        self.assertTrue(isinstance(digest, str) and digest)
-
-        engine.quorum_move("ada", "seal")
-        locked = engine.quorum_move("bo", "seal")
-        self.assertTrue(locked.get("locked"))
-        self.assertTrue(
-            engines.quorum.win_predicate(
-                {
-                    "ticks": 3,
-                    "max_drift": MAX_DRIFT,
-                    "drift": 0,
-                    "frame": engine._quorum_state()["frame"],
-                    "seals": locked["seals"],
-                },
-                ["ada", "bo"],
-            ),
-        )
-        self.assertEqual(engine.campaign.status, "won")
-        self.assertGreaterEqual(len(engine.campaign.event_log), events + 4)
-        self.assertEqual(_sheet(engine, "ada")["role"], ADA_ROLE)
-        self.assertEqual(_sheet(engine, "bo")["role"], BO_ROLE)
-        self.assertEqual(ada["hp"], engine._resolve("ada").hp)
-        self.assertEqual(bo["hp"], engine._resolve("bo").hp)
-        self.assertEqual(
-            engines.quorum.recount_drift([{"cites": [], "gap": False}]),
-            1,
-        )
+class WrittenQuorumWin(unittest.TestCase):
+    """The book itself, before a table plays it."""
 
     def test_the_procedure_locks_without_a_die(self):
         doc = quorum_win_document()
-        self.assertEqual(procedures.diagnose(doc), [])
+        self.assertEqual(diagnose(doc), [])
         lock = next(row for row in doc["procedures"] if row["id"] == "lock")
         self.assertNotIn("roll", [step["op"] for step in lock["steps"]])
         self.assertEqual(lock["steps"][0], {
@@ -267,7 +175,6 @@ class PythonQuorumWin(unittest.TestCase):
         self.assertEqual(runner.values[("ada", "won")], 1)
 
 
-@unittest.skipUnless(core_bridge.rust_available(), "the Rust core is not built")
 class RustQuorumWin(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -301,13 +208,13 @@ class RustQuorumWin(unittest.TestCase):
 
     def test_the_compiler_locks_from_sealed_and_drift_guards(self):
         doc = quorum_win_document()
-        self.assertEqual(procedures.diagnose(doc), [])
+        self.assertEqual(diagnose(doc), [])
         profile = {
             "id": "quorum-win", "name": "Lock", "family": "blank",
             "sheet": "written", "runtime_status": "procedures", "built_in": False,
             "procedures": doc,
         }
-        imported = core_bridge.import_checks(profile)
+        imported = call("import_checks", profile)
         lock = next(
             row for row in imported["draft"]["rules"]["procedures"]
             if row["id"] == "lock"
@@ -389,8 +296,8 @@ class RustQuorumWin(unittest.TestCase):
             "set": {"lit": 1}, "amount": {"lit": 1},
         }]
         profile["procedures"] = both
-        with self.assertRaises(ProcedureError) as refused:
-            core_bridge.import_checks(profile)
+        with self.assertRaises(EngineError) as refused:
+            call("import_checks", profile)
         self.assertIn("set or amount", str(refused.exception).lower())
 
     def test_a_new_campaign_locks_one_seat_and_leaves_the_other(self):
@@ -400,128 +307,119 @@ class RustQuorumWin(unittest.TestCase):
         self.assertEqual(_current(engine, "ada", "sealed"), DIGEST)
         self.assertEqual(_current(engine, "bo", "sealed"), DIGEST)
         engine = self._open("quorum-win-rust")
-        with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
-            with core_bridge.python_gameplay_disabled():
-                offer = _offer(engine, "ada")
-                self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.RUST)
-                self.assertEqual(offer["target"], "self")
-                self.assertEqual(offer["blocked"], "Requirement not met")
-                self.assertEqual(_current(engine, "ada", "sealed"), 0)
-                self.assertEqual(_current(engine, "bo", "sealed"), 0)
-                self.assertEqual(_current(engine, "ada", "locked"), 0)
-                self.assertEqual(_current(engine, "bo", "locked"), 0)
-                self.assertEqual(_current(engine, "ada", "won"), 0)
-                self.assertEqual(_current(engine, "bo", "won"), 0)
-                self.assertEqual(_current(engine, "ada", "drift"), 0)
-                self.assertEqual(_current(engine, "ada", "hp"), 10)
+        offer = _offer(engine, "ada")
+        self.assertEqual(offer["target"], "self")
+        self.assertEqual(offer["blocked"], "Requirement not met")
+        self.assertEqual(_current(engine, "ada", "sealed"), 0)
+        self.assertEqual(_current(engine, "bo", "sealed"), 0)
+        self.assertEqual(_current(engine, "ada", "locked"), 0)
+        self.assertEqual(_current(engine, "bo", "locked"), 0)
+        self.assertEqual(_current(engine, "ada", "won"), 0)
+        self.assertEqual(_current(engine, "bo", "won"), 0)
+        self.assertEqual(_current(engine, "ada", "drift"), 0)
+        self.assertEqual(_current(engine, "ada", "hp"), 10)
 
-                before = engine.campaign.state_signature()
-                with self.assertRaises(EngineError) as aimed:
-                    execute_action(
-                        {"type": "kernel_action", "actor": "bo", "action": "seal",
-                         "target": "ada", "command_id": "seal-ada-aimed"},
-                        engine,
-                    )
-                self.assertIn("yourself", str(aimed.exception).lower())
-                self.assertEqual(engine.campaign.state_signature(), before)
-                self.assertEqual(engine.roller.history, [])
-                self.assertEqual(_current(engine, "ada", "locked"), 0)
-                self.assertEqual(_current(engine, "bo", "locked"), 0)
+        before = engine.campaign.state_signature()
+        with self.assertRaises(EngineError) as aimed:
+            execute_action(
+                {"type": "kernel_action", "actor": "bo", "action": "seal",
+                 "target": "ada", "command_id": "seal-ada-aimed"},
+                engine,
+            )
+        self.assertIn("yourself", str(aimed.exception).lower())
+        self.assertEqual(engine.campaign.state_signature(), before)
+        self.assertEqual(engine.roller.history, [])
+        self.assertEqual(_current(engine, "ada", "locked"), 0)
+        self.assertEqual(_current(engine, "bo", "locked"), 0)
 
-                self.assertEqual(
-                    execute_action(
-                        {"type": "kernel_action", "actor": "ada", "action": "seal",
-                         "command_id": "seal-ada"},
-                        engine,
-                    )["outcome"]["id"],
-                    "resolved",
-                )
-                self.assertEqual(_offer(engine, "ada")["blocked"], "Requirement not met")
-                self.assertEqual(
-                    execute_action(
-                        {"type": "kernel_action", "actor": "bo", "action": "seal",
-                         "command_id": "seal-bo"},
-                        engine,
-                    )["outcome"]["id"],
-                    "resolved",
-                )
-                self.assertFalse(_offer(engine, "ada")["blocked"])
+        self.assertEqual(
+            execute_action(
+                {"type": "kernel_action", "actor": "ada", "action": "seal",
+                 "command_id": "seal-ada"},
+                engine,
+            )["outcome"]["id"],
+            "resolved",
+        )
+        self.assertEqual(_offer(engine, "ada")["blocked"], "Requirement not met")
+        self.assertEqual(
+            execute_action(
+                {"type": "kernel_action", "actor": "bo", "action": "seal",
+                 "command_id": "seal-bo"},
+                engine,
+            )["outcome"]["id"],
+            "resolved",
+        )
+        self.assertFalse(_offer(engine, "ada")["blocked"])
 
-                before = engine.campaign.state_signature()
-                with self.assertRaises(EngineError) as aimed_lock:
-                    execute_action(
-                        {"type": "kernel_action", "actor": "bo", "action": "lock",
-                         "target": "ada", "command_id": "lock-ada"},
-                        engine,
-                    )
-                self.assertIn("yourself", str(aimed_lock.exception).lower())
-                self.assertEqual(engine.campaign.state_signature(), before)
+        before = engine.campaign.state_signature()
+        with self.assertRaises(EngineError) as aimed_lock:
+            execute_action(
+                {"type": "kernel_action", "actor": "bo", "action": "lock",
+                 "target": "ada", "command_id": "lock-ada"},
+                engine,
+            )
+        self.assertIn("yourself", str(aimed_lock.exception).lower())
+        self.assertEqual(engine.campaign.state_signature(), before)
 
-                locked = execute_action(
-                    {"type": "kernel_action", "actor": "ada", "action": "lock",
-                     "command_id": "lock-ada-ok"},
-                    engine,
-                )
-                self.assertEqual(locked["outcome"]["id"], "resolved")
-                self.assertIsNone(locked.get("roll"))
-                self.assertEqual(engine.roller.history, [])
-                self.assertEqual(_current(engine, "ada", "locked"), 1)
-                self.assertEqual(_current(engine, "ada", "won"), 1)
-                self.assertEqual(_current(engine, "ada", "sealed"), DIGEST)
-                self.assertEqual(_current(engine, "ada", "hp"), 10)
-                self.assertEqual(_current(engine, "bo", "locked"), 0)
-                self.assertEqual(_current(engine, "bo", "won"), 0)
-                self.assertEqual(_current(engine, "bo", "sealed"), DIGEST)
-                self.assertEqual(_current(engine, "bo", "hp"), 10)
-                self.assertEqual(_offer(engine, "ada")["blocked"], "Requirement not met")
-                self.assertFalse(_offer(engine, "bo")["blocked"])
+        locked = execute_action(
+            {"type": "kernel_action", "actor": "ada", "action": "lock",
+             "command_id": "lock-ada-ok"},
+            engine,
+        )
+        self.assertEqual(locked["outcome"]["id"], "resolved")
+        self.assertIsNone(locked.get("roll"))
+        self.assertEqual(engine.roller.history, [])
+        self.assertEqual(_current(engine, "ada", "locked"), 1)
+        self.assertEqual(_current(engine, "ada", "won"), 1)
+        self.assertEqual(_current(engine, "ada", "sealed"), DIGEST)
+        self.assertEqual(_current(engine, "ada", "hp"), 10)
+        self.assertEqual(_current(engine, "bo", "locked"), 0)
+        self.assertEqual(_current(engine, "bo", "won"), 0)
+        self.assertEqual(_current(engine, "bo", "sealed"), DIGEST)
+        self.assertEqual(_current(engine, "bo", "hp"), 10)
+        self.assertEqual(_offer(engine, "ada")["blocked"], "Requirement not met")
+        self.assertFalse(_offer(engine, "bo")["blocked"])
 
-                other = execute_action(
-                    {"type": "kernel_action", "actor": "bo", "action": "lock",
-                     "command_id": "lock-bo"},
-                    engine,
-                )
-                self.assertEqual(other["outcome"]["id"], "resolved")
-                self.assertEqual(_current(engine, "bo", "locked"), 1)
-                self.assertEqual(_current(engine, "bo", "won"), 1)
-                self.assertEqual(_current(engine, "ada", "locked"), 1)
-                self.assertEqual(_current(engine, "ada", "won"), 1)
-                self.assertEqual(engine._resolve("ada").data["role"], ADA_ROLE)
-                self.assertEqual(engine._resolve("bo").data["role"], BO_ROLE)
+        other = execute_action(
+            {"type": "kernel_action", "actor": "bo", "action": "lock",
+             "command_id": "lock-bo"},
+            engine,
+        )
+        self.assertEqual(other["outcome"]["id"], "resolved")
+        self.assertEqual(_current(engine, "bo", "locked"), 1)
+        self.assertEqual(_current(engine, "bo", "won"), 1)
+        self.assertEqual(_current(engine, "ada", "locked"), 1)
+        self.assertEqual(_current(engine, "ada", "won"), 1)
+        self.assertEqual(engine._resolve("ada").data["role"], ADA_ROLE)
+        self.assertEqual(engine._resolve("bo").data["role"], BO_ROLE)
 
-                replayed = replay_playthrough(self.store, engine.campaign.id)
-                self.assertTrue(replayed["ok"], replayed.get("divergences"))
+        replayed = replay_playthrough(self.store, engine.campaign.id)
+        self.assertTrue(replayed["ok"], replayed.get("divergences"))
 
         restored = Engine(
             self.store.load_campaign(engine.campaign.id),
             store=self.store,
-            roller=roller_from_campaign(self.store.load_campaign(engine.campaign.id)),
         )
-        self.assertEqual(restored.campaign.procedure_state.get("executor"), core_bridge.RUST)
         self.assertEqual(_current(restored, "ada", "locked"), 1)
         self.assertEqual(_current(restored, "bo", "locked"), 1)
         self.assertEqual(_current(restored, "ada", "won"), 1)
         self.assertEqual(_current(restored, "bo", "won"), 1)
-        self.assertEqual(systems.resolve_runtime("quorum"), {"kind": "builtin"})
 
     def test_an_empty_seal_campaign_refuses_before_the_write(self):
         engine = self._open("quorum-win-empty")
-        with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
-            with core_bridge.python_gameplay_disabled():
-                self.assertEqual(_offer(engine, "ada")["blocked"], "Requirement not met")
-                self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.RUST)
-                before = engine.campaign.state_signature()
-                with self.assertRaises(EngineError) as empty:
-                    execute_action(
-                        {"type": "kernel_action", "actor": "ada", "action": "lock",
-                         "command_id": "lock-empty"},
-                        engine,
-                    )
-                self.assertIn("Requirement not met", str(empty.exception))
-                self.assertEqual(engine.campaign.state_signature(), before)
-                self.assertEqual(_current(engine, "ada", "locked"), 0)
-                self.assertEqual(_current(engine, "ada", "won"), 0)
-                self.assertEqual(_current(engine, "bo", "locked"), 0)
+        self.assertEqual(_offer(engine, "ada")["blocked"], "Requirement not met")
+        before = engine.campaign.state_signature()
+        with self.assertRaises(EngineError) as empty:
+            execute_action(
+                {"type": "kernel_action", "actor": "ada", "action": "lock",
+                 "command_id": "lock-empty"},
+                engine,
+            )
+        self.assertIn("Requirement not met", str(empty.exception))
+        self.assertEqual(engine.campaign.state_signature(), before)
+        self.assertEqual(_current(engine, "ada", "locked"), 0)
+        self.assertEqual(_current(engine, "ada", "won"), 0)
+        self.assertEqual(_current(engine, "bo", "locked"), 0)
 
     def test_high_drift_refuses_before_the_write(self):
         engine = self._open(
@@ -529,41 +427,16 @@ class RustQuorumWin(unittest.TestCase):
             sealed=DIGEST, matching_seals=2, peeked=1, max_drift=2,
             drift=MAX_DRIFT,
         )
-        with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
-            with core_bridge.python_gameplay_disabled():
-                self.assertEqual(_offer(engine, "ada")["blocked"], "Requirement not met")
-                before = engine.campaign.state_signature()
-                with self.assertRaises(EngineError) as high:
-                    execute_action(
-                        {"type": "kernel_action", "actor": "ada", "action": "lock",
-                         "command_id": "lock-drift"},
-                        engine,
-                    )
-                self.assertIn("Requirement not met", str(high.exception))
-                self.assertEqual(engine.campaign.state_signature(), before)
-                self.assertEqual(_current(engine, "ada", "locked"), 0)
-                self.assertEqual(_current(engine, "ada", "won"), 0)
-                self.assertEqual(_current(engine, "ada", "drift"), MAX_DRIFT)
-
-    def test_a_played_unpinned_save_stays_on_python(self):
-        engine = self._open(
-            "quorum-win-python", sealed=DIGEST, matching_seals=2,
-        )
-        engine.campaign.procedure_state = {"done_procs": ["older"]}
-        engine.roller = FakeRoller([])
-        self.assertFalse(_offer(engine, "ada")["blocked"])
-        self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.PYTHON)
+        self.assertEqual(_offer(engine, "ada")["blocked"], "Requirement not met")
+        before = engine.campaign.state_signature()
+        with self.assertRaises(EngineError) as high:
+            execute_action(
+                {"type": "kernel_action", "actor": "ada", "action": "lock",
+                 "command_id": "lock-drift"},
+                engine,
+            )
+        self.assertIn("Requirement not met", str(high.exception))
+        self.assertEqual(engine.campaign.state_signature(), before)
         self.assertEqual(_current(engine, "ada", "locked"), 0)
-        locked = execute_action(
-            {"type": "kernel_action", "actor": "ada", "action": "lock"},
-            engine,
-        )
-        self.assertEqual(locked["outcome"]["id"], "resolved")
-        self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.PYTHON)
-        self.assertEqual(_current(engine, "ada", "locked"), 1)
-        self.assertEqual(_current(engine, "ada", "won"), 1)
-        self.assertEqual(_current(engine, "bo", "locked"), 0)
-        self.assertEqual(_current(engine, "bo", "won"), 0)
-        self.assertEqual(engine._resolve("ada").data["role"], ADA_ROLE)
-        self.assertEqual(engine._resolve("bo").data["role"], BO_ROLE)
-        self.assertEqual(systems.resolve_runtime("quorum"), {"kind": "builtin"})
+        self.assertEqual(_current(engine, "ada", "won"), 0)
+        self.assertEqual(_current(engine, "ada", "drift"), MAX_DRIFT)

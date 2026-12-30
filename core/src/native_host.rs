@@ -685,6 +685,28 @@ impl NativeHost {
         locked(&self.state).clone()
     }
 
+    /// Set out the dice that the next rolls throw, for a test. They are kept in
+    /// memory only, and saved with the first action that throws one.
+    #[doc(hidden)]
+    pub fn set_out_dice(&self, faces: &Value) {
+        let mut state = locked(&self.state);
+        let campaign = &mut state["campaigns"][&self.campaign_id];
+        if crate::session_host::begun(campaign).is_none() {
+            // A table that nobody has played yet starts from the campaign itself.
+            let mut session = campaign.clone();
+            if let Some(rows) = session.as_object_mut() {
+                rows.remove("scenario");
+                rows.remove("progress");
+                rows.remove("session");
+            }
+            if let Some(log) = campaign.pointer_mut("/session/command_log") {
+                session["command_log"] = log.take();
+            }
+            campaign["session"] = session;
+        }
+        campaign["session"]["force"] = json!({"*": faces});
+    }
+
     fn whole(&self, state: &Value) -> Value {
         let mut whole = state.clone();
         locked(&self.past).join(&mut whole);
