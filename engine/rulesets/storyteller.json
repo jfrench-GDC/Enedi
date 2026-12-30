@@ -1,4 +1,8 @@
 {
+  "id": "storyteller",
+  "name": "Storyteller",
+  "family": "storyteller",
+  "sheet": "storyteller",
   "creation": {
     "version": 1,
     "title": "Mortal (World of Darkness)",

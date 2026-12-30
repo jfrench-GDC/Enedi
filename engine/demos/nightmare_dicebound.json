@@ -1,10 +1,27 @@
 {
   "gm": [
-    "@glance",
-    "@take lantern",
-    "@round",
-    "@take moon",
-    "Fog closes over the end of the dock."
+    "Fog closes over the end of the dock.",
+    {
+      "seat": "pc",
+      "play": "round"
+    },
+    {
+      "op": "number",
+      "target": "pc",
+      "resource": "sanity",
+      "by": -1
+    },
+    {
+      "op": "clock",
+      "owner": "",
+      "clock": "fog",
+      "amount": 1
+    },
+    {
+      "op": "give",
+      "to": "pc",
+      "item": "moon"
+    }
   ],
   "model": [
     {

@@ -13,11 +13,12 @@ from unittest.mock import patch
 
 from dmcore import core_bridge, creation, systems
 
-BOOKS = Path(__file__).resolve().parents[1] / "rulesets" / "rebuilt"
+BOOKS = {path.stem: book for path in sorted((Path(__file__).resolve().parents[1] / "rulesets").glob("*.json"))
+         if "procedures" in (book := json.loads(path.read_text(encoding="utf-8")))}
 
 
 def _plan(game):
-    return json.loads((BOOKS / f"{game}.json").read_text(encoding="utf-8"))["creation"]
+    return BOOKS[game]["creation"]
 
 
 def _held(new, old):
@@ -94,22 +95,22 @@ def _let_pass(game, draft):
 
 class RebuiltCreation(unittest.TestCase):
     def test_every_rebuilt_book_has_nothing_to_repair(self):
-        for path in sorted(BOOKS.glob("*.json")):
-            with self.subTest(path.stem):
-                self.assertEqual(core_bridge.creation_plan("faults", _plan(path.stem)), [])
+        for game in BOOKS:
+            with self.subTest(game):
+                self.assertEqual(core_bridge.creation_plan("faults", _plan(game)), [])
 
     def test_a_character_adds_up_as_it_did_before(self):
-        for path in sorted(BOOKS.glob("*.json")):
-            plan = _plan(path.stem)
+        for game in BOOKS:
+            plan = _plan(game)
             # Ash Ledger shipped no characters. Its form is the other written book's.
-            drafts = creation.catalog_drafts({"ash-ledger": "lantern-struggle"}.get(path.stem, path.stem))
-            self.assertTrue(drafts, path.stem)
+            drafts = creation.catalog_drafts({"ash-ledger": "lantern-struggle"}.get(game, game))
+            self.assertTrue(drafts, game)
             for draft in [row for whole in drafts for row in (whole, *_mistakes(whole), *_others(plan, whole))]:
-                if _let_pass(path.stem, draft):
+                if _let_pass(game, draft):
                     self.assertFalse(core_bridge.creation_plan("check", plan, draft)["ok"])
                     continue
-                with self.subTest(path.stem, draft=draft):
-                    old = creation.check(path.stem, deepcopy(draft))
+                with self.subTest(game, draft=draft):
+                    old = creation.check(game, deepcopy(draft))
                     new = core_bridge.creation_plan("check", plan, draft)
                     self.assertEqual(new["ok"], old["ok"], (new["issues"], old["issues"]))
                     if not old["ok"]:

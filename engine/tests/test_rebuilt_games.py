@@ -16,12 +16,12 @@ from dmcore.rules import resolve_check
 from tests._util import FakeRoller
 from tests.test_m2_journeys import Seated, Table
 
-BOOKS = Path(__file__).resolve().parents[1] / "rulesets" / "rebuilt"
+BOOKS = Path(__file__).resolve().parents[1] / "rulesets"
 ODDS = {"Even: two dice": 2, "Advantage: three dice": 3, "Disadvantage: one die": 1}
 
 
 def _shipped(game):
-    return json.loads((BOOKS.parent / f"{game}.json").read_text(encoding="utf-8"))
+    return json.loads((Path(__file__).parent / "python_games" / "rulesets" / f"{game}.json").read_text(encoding="utf-8"))
 
 
 class Rebuilt(Seated):

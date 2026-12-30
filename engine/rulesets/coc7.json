@@ -1,4 +1,8 @@
 {
+  "id": "coc7",
+  "name": "Call of Cthulhu",
+  "family": "brp",
+  "sheet": "percentile",
   "creation": {
     "version": 1,
     "title": "Investigator",

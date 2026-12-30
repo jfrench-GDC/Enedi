@@ -631,7 +631,7 @@ play:
       - { do: calm, foe: walter-corbitt }
       - &put-down { do: learn, fact: corbitt-disposed }
       - &aim-down { do: aim, aim: Dispose of Walter Corbitt, status: complete }
-      - &relief { do: change, resource: sanity, by: 1, dice: { count: 1, sides: 5 } }
+      - { do: change, resource: sanity, by: 1, dice: { count: 1, sides: 5 } }
       says: >
         It stops pulling. It was only ever trying to get back here. Corbitt looks
         down at the hilt, and comes apart into dust from the edges inwards.
@@ -642,4 +642,4 @@ play:
       falls:
       - { do: learn, fact: rats-gone }
     - id: walter-corbitt
-      falls: [*put-down, *aim-down, *relief]
+      falls: [*put-down, *aim-down, { do: change, resource: sanity, by: 3 }]

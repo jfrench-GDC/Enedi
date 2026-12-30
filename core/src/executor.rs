@@ -809,6 +809,51 @@ fn play_body(session: &str, command: &Value) -> Result<Value, String> {
     serde_json::from_str(&started).map_err(|e| e.to_string())
 }
 
+/// Run effects a GM chose on somebody, as one step of this table's rules.
+pub(crate) fn by_hand(
+    session: &Value,
+    actor: &str,
+    target: &str,
+    effects: Value,
+    rises: bool,
+) -> Result<Value, String> {
+    const HAND: &str = "gm-hand";
+    let mut session = between_actions(session.clone());
+    if session["pause"].is_object() {
+        return Err("A question is still open at the table. Answer it first.".into());
+    }
+    let written = session["document"].clone();
+    let mut document = written.clone();
+    if document["journeys"].is_null() {
+        document["journeys"] = json!({"version": crate::journeys::VERSION});
+    }
+    document = crate::journeys::expand(&document)?;
+    if !document["procedures"].is_array() {
+        document["procedures"] = json!([]);
+    }
+    if let Some(rows) = document["procedures"].as_array_mut() {
+        rows.push(
+            json!({"id": HAND, "label": "", "actor": "self", "inputs": [], "outputs": [],
+            "steps": [{"op": "journey", "do": "hand", "effects": effects, "rises": rises}]}),
+        );
+    }
+    session["document"] = document;
+    session["aim"] = json!(target);
+    let done = start(&session.to_string(), HAND, "{}", actor, "[]", false)?;
+    let mut done: Value = serde_json::from_str(&done).map_err(|e| e.to_string())?;
+    if let Some(kept) = done["session"].as_object_mut() {
+        kept.insert("document".into(), written);
+        kept.remove("aim");
+        if let Some(log) = session.get("command_log") {
+            kept.insert("command_log".into(), log.clone());
+        }
+        if let Some(rows) = kept.get_mut("done_procs").and_then(Value::as_array_mut) {
+            rows.retain(|id| id != HAND);
+        }
+    }
+    Ok(done)
+}
+
 fn require_aim(view: &Value, session: &Value, procedure: &str, aim: &str) -> Result<(), String> {
     let row = session["document"]["procedures"]
         .as_array()

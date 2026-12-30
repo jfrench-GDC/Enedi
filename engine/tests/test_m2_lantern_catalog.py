@@ -28,7 +28,7 @@ def _pile(engine, actor, zone="hand"):
 
 class CatalogLanternProcedurePlay(unittest.TestCase):
     def setUp(self):
-        overlay = patch.object(systems, "OVERLAY_DIR", ROOT / "rulesets")
+        overlay = patch.object(systems, "OVERLAY_DIR", ROOT / "tests" / "python_games" / "rulesets")
         overlay.start()
         self.addCleanup(overlay.stop)
         self.store = StateStore(enable_mirror=False)

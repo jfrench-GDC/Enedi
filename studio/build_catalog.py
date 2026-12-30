@@ -785,7 +785,23 @@ def reset_studio_book(draft: dict, says: dict) -> dict:
 
 
 def table_rules() -> dict:
-    """What the table host needs to play each shipped built-in ruleset without Python."""
+    """What the table host needs to play a ruleset by the older built-in rules.
+
+    A shipped ruleset plays by its own file, so these come from the copies kept from before that.
+    """
+    from pathlib import Path
+
+    from dmcore import systems
+
+    shipped = systems.OVERLAY_DIR
+    systems.OVERLAY_DIR = Path(__file__).resolve().parents[1] / "engine" / "tests" / "python_games" / "rulesets"
+    try:
+        return _table_rules()
+    finally:
+        systems.OVERLAY_DIR = shipped
+
+
+def _table_rules() -> dict:
     import hashlib
 
     from dmcore import creation

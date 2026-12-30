@@ -1147,6 +1147,7 @@ mod tests {
 
     #[test]
     fn a_scenario_enemy_edits_its_attacks_and_selection_die_in_the_inspector() {
+        let _older = crate::hold::older_games();
         use rune::{Cx, Env, Runtime};
 
         fn view(s: &Studio, _: &mut Cx<Studio>) -> El {

@@ -15,6 +15,7 @@ use serde_json::{json, Value};
 use crate::asset_file;
 use crate::desk_voice;
 use crate::gm_desk;
+use crate::gm_hand;
 use crate::media;
 use crate::native_host::{HttpMessage, Launch, NativeHost, STILL_ANSWERING};
 use crate::offers::offers;
@@ -1087,7 +1088,7 @@ fn gm_act(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> DeskR
     }
     let body = parse_body(http);
     let op = body.get("op").and_then(Value::as_str).unwrap_or("");
-    if scenario_play::is_scenario_command(op) {
+    if scenario_play::is_scenario_command(op) || gm_hand::is_op(op) {
         return scenario_act(host, session, http, &body);
     }
     if op == "export_log" {
@@ -1969,12 +1970,30 @@ fn gm_world(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> Des
 fn add_gm_desk(host: &NativeHost, state: &mut Value) {
     let snapshot = host.table();
     let campaign = campaign_of(&snapshot, &host.campaign_id);
-    let world = gm_desk::world(&campaign["gm_desk"], &gm_desk::table_scene(campaign));
+    // A table whose rules cannot be read still opens the rest of the desk.
+    let table = Some(campaign)
+        .filter(|campaign| campaign["scenario"].is_object())
+        .and_then(|campaign| gm_hand::world(campaign).ok())
+        .unwrap_or_default();
+    let mut scene = gm_desk::table_scene(campaign);
+    let people: Vec<&Value> = ["party", "enemies"]
+        .iter()
+        .flat_map(|list| table[list].as_array().into_iter().flatten())
+        .collect();
+    for row in scene["entities"].as_array_mut().into_iter().flatten() {
+        if let Some(now) = people.iter().find(|now| now["id"] == row["id"]) {
+            for key in ["hp", "max_hp", "alive"] {
+                row[key] = now[key].clone();
+            }
+        }
+    }
+    let world = gm_desk::world(&campaign["gm_desk"], &scene);
     for (key, value) in world.as_object().into_iter().flatten() {
         if key != "positions" {
             state[key] = value.clone();
         }
     }
+    add_the_table(&table, state);
     for place in state["locations"].as_array_mut().into_iter().flatten() {
         if let Some(at) = place["id"]
             .as_str()
@@ -1990,6 +2009,23 @@ fn add_gm_desk(host: &NativeHost, state: &mut Value) {
         .map(str::to_string)
         .collect();
     state["audio"] = json!(loops);
+}
+
+/// Who has what left, what they carry, and the clocks, from the table's rules.
+fn add_the_table(table: &Value, state: &mut Value) {
+    for place in state["locations"].as_array_mut().into_iter().flatten() {
+        let now = place["id"]
+            .as_str()
+            .map(|id| table["places_now"][id].clone());
+        for (key, value) in now.iter().filter_map(Value::as_object).flatten() {
+            place[key] = value.clone();
+        }
+    }
+    for (key, value) in table.as_object().into_iter().flatten() {
+        if key != "places_now" {
+            state[key] = value.clone();
+        }
+    }
 }
 
 fn studio_read(session: &DeskSession, http: &HttpMessage) -> DeskReply {

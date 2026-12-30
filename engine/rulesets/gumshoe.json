@@ -1,4 +1,8 @@
 {
+  "id": "gumshoe",
+  "name": "Gumshoe",
+  "family": "gumshoe",
+  "sheet": "spend",
   "creation": {
     "version": 1,
     "title": "Investigator (GUMSHOE)",

@@ -1,4 +1,8 @@
 {
+  "id": "d20",
+  "name": "d20 System",
+  "family": "d20",
+  "sheet": "d20",
   "creation": {
     "version": 1,
     "title": "Character (3.5)",

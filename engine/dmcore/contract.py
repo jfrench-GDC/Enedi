@@ -502,7 +502,9 @@ PRESENTATION = ("name", "art", "credit", "says", "layout", "rail", "wait")
 
 def _builtin_profile(profile: dict) -> bool:
     from .systems import PROFILES
-    return str(profile.get("id") or "") in PROFILES or profile.get("runtime_status") == "builtin"
+    status = profile.get("runtime_status")
+    # A shipped ruleset whose file holds its own procedures plays those.
+    return status == "builtin" or (status != "procedures" and str(profile.get("id") or "") in PROFILES)
 
 
 def _step_ops(steps, found: set) -> None:

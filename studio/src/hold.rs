@@ -167,9 +167,35 @@ pub fn data_root() -> PathBuf {
     path
 }
 
+#[cfg(test)]
+thread_local! {
+    static OLDER_GAMES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// While this is held, the test's shelf has the games as they were before they became data.
+#[cfg(test)]
+pub struct OlderGames;
+
+#[cfg(test)]
+pub fn older_games() -> OlderGames {
+    OLDER_GAMES.set(true);
+    OlderGames
+}
+
+#[cfg(test)]
+impl Drop for OlderGames {
+    fn drop(&mut self) {
+        OLDER_GAMES.set(false);
+    }
+}
+
 /// Writable scenarios and rulesets. A packaged build keeps them in the user profile, seeded
 /// from the read-only bundle by [`seed_content`]; a source checkout edits the engine in place.
 pub fn content_root() -> PathBuf {
+    #[cfg(test)]
+    if OLDER_GAMES.get() {
+        return source_tree().join("../engine/tests/python_games");
+    }
     if let Ok(path) = std::env::var("DM_CONTENT") {
         let path = PathBuf::from(path);
         let _ = fs::create_dir_all(&path);

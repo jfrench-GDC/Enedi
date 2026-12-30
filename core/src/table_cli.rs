@@ -36,6 +36,15 @@ pub fn validate(scenario: &str) -> Result<String, String> {
         let campaign = campaign_from_scenario(path, "check")?;
         if let Some(message) = crate::packages::compile_note(&campaign["document"].to_string()) {
             issues.push(format!("the rules do not compile: {message}"));
+        } else {
+            let rules = &campaign["document"];
+            let mut found = crate::procedure_diagnose::diagnose(rules);
+            found.extend(crate::procedure_diagnose::unplayable(rules));
+            issues.extend(
+                found
+                    .iter()
+                    .map(|fault| format!("{}: {}", fault.path, fault.message)),
+            );
         }
     }
     let id = id_of(&document);
@@ -61,6 +70,7 @@ fn state(host: &NativeHost) -> Result<Value, String> {
     }
     let snapshot = host.table();
     let mut campaign = snapshot["campaigns"][&host.campaign_id].clone();
+    campaign["campaign_id"] = campaign["id"].clone();
     campaign["transcript"] = snapshot["transcript"].clone();
     Ok(campaign)
 }
@@ -100,10 +110,19 @@ pub fn demo(scenario: &str, seed: Option<&str>, out: &mut dyn Write) -> Result<(
     writeln!(out, "--- A person runs the table ---").map_err(failed)?;
     let host = open(None, true)?;
     let mut told = lines(&state(&host)?).len();
-    for line in list(&script, "gm").filter_map(Value::as_str) {
+    for step in list(&script, "gm") {
+        let line = step
+            .as_str()
+            .map_or_else(|| step.to_string(), str::to_string);
         writeln!(out, ">>> {line}").map_err(failed)?;
-        let state = say(&host, line, true)?;
-        told = tell(&state, told, out).map_err(failed)?;
+        let done = match step.as_str() {
+            Some(line) => say(&host, line, true),
+            None => act(&host, step, out),
+        };
+        if let Err(message) = done {
+            writeln!(out, "   [refused] {message}").map_err(failed)?;
+        }
+        told = tell(&state(&host)?, told, out).map_err(failed)?;
     }
     drop(host);
 
@@ -132,10 +151,50 @@ pub fn demo(scenario: &str, seed: Option<&str>, out: &mut dyn Write) -> Result<(
     let host = open(TableAi::from_env(), false)?;
     for (line, _) in &turns {
         writeln!(out, ">>> {line}").map_err(failed)?;
-        let state = say(&host, line, false)?;
-        told = tell(&state, told, out).map_err(failed)?;
+        if let Err(message) = say(&host, line, false) {
+            writeln!(out, "   [refused] {message}").map_err(failed)?;
+        }
+        told = tell(&state(&host)?, told, out).map_err(failed)?;
     }
     writeln!(out, "\n--- The table as saved ---\n{}", print_state(&host)?).map_err(failed)
+}
+
+/// Do one step of the script as the GM: a power of the desk by its `op`, or a
+/// rule a character plays, `{"seat": .., "play": .., "target": .., "answers": [..]}`.
+fn act(host: &NativeHost, step: &Value, out: &mut dyn Write) -> Result<Value, String> {
+    let send = |op: &str, mut command: Value| -> Result<Value, String> {
+        table_ai::hosted(host, |connection_id, connection_token| {
+            command["id"] = json!(crate::native_desk::fresh_id("demo"));
+            let reply = host.client_request(json!({
+                "op": op, "connection_id": connection_id, "connection_token": connection_token,
+                "command": command,
+            }))?;
+            if reply["ok"] == true {
+                return Ok(reply);
+            }
+            Err(reply["message"].as_str().unwrap_or("refused").to_string())
+        })
+    };
+    if step["op"].is_string() {
+        return send("scenario", step.clone());
+    }
+    let mut reply = send(
+        "submit",
+        json!({"schema": 1, "type": "play", "procedure": step["play"], "actor": step["seat"],
+            "target": step["target"], "inputs": {}}),
+    )?;
+    for answer in list(step, "answers") {
+        reply = send(
+            "submit",
+            json!({"schema": 1, "type": "answer", "actor": step["seat"],
+                "choice": {"value": answer}}),
+        )?;
+    }
+    for event in list(&reply["result"], "events").filter(|event| event["id"] == "say") {
+        let words = event["payload"]["text"].as_str().unwrap_or("").trim();
+        writeln!(out, "   [rules] {words}").map_err(|err| err.to_string())?;
+    }
+    Ok(reply)
 }
 
 fn say(host: &NativeHost, line: &str, as_gm: bool) -> Result<Value, String> {

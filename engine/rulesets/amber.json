@@ -1,4 +1,8 @@
 {
+  "id": "amber",
+  "name": "Amber Diceless",
+  "family": "amber",
+  "sheet": "rank",
   "creation": {
     "version": 1,
     "title": "Amberite",

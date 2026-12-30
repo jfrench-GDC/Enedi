@@ -1,4 +1,8 @@
 {
+  "id": "osr",
+  "name": "Old school",
+  "family": "osr",
+  "sheet": "osr",
   "creation": {
     "version": 1,
     "title": "Adventurer (B/X)",

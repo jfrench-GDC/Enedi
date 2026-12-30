@@ -1,4 +1,8 @@
 {
+  "id": "icrpg",
+  "name": "Index Card RPG",
+  "family": "icrpg",
+  "sheet": "icrpg",
   "creation": {
     "version": 1,
     "title": "Hero",

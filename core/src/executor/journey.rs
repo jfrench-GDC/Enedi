@@ -313,6 +313,18 @@ impl Runner {
                 let roll = self.rolled(step)?;
                 self.apply_effects(&book, &list, &actor, roll, 0)?;
             }
+            // What a GM changes by hand. One who was down and has health again is up.
+            "hand" => {
+                let list: Vec<Effect> = serde_json::from_value(step["effects"].clone())
+                    .map_err(|err| format!("journey: {err}"))?;
+                self.apply_effects(&book, &list, &actor, None, 0)?;
+                if step["rises"] == true {
+                    let who = json!(self.facing());
+                    if let Some(down) = self.journey.get_mut("down").and_then(Value::as_array_mut) {
+                        down.retain(|one| *one != who);
+                    }
+                }
+            }
             "row" => {
                 let total = self.rolled(step)?.unwrap_or(0);
                 let table = book.table(&text("table")).ok_or("That table is gone")?;

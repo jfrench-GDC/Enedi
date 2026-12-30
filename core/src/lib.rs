@@ -29,6 +29,7 @@ pub mod frame;
 pub mod gm_context;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod gm_desk;
+mod gm_hand;
 #[cfg(not(target_arch = "wasm32"))]
 mod gm_words;
 #[cfg(not(target_arch = "wasm32"))]

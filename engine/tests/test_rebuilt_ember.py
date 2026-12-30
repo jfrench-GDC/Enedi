@@ -30,6 +30,10 @@ class Player(Desk):
     def go(self, place):
         return self.send({"type": "move", "location": place})
 
+    def look(self):
+        self.state = self.ask("/api/state")[1]
+        return self.state
+
     def offer(self, action):
         rows = {row["id"]: row for row in self.state["authored"]["actions"]}
         return rows.get(action)
@@ -77,7 +81,7 @@ def test_the_cold_ends_without_a_fight(tmp_path):
 
 
 def test_the_hearth_charm_heals_once(tmp_path):
-    hurt = ADVENTURE.replace("    hp: 12\n    ac: 12", "    hp: 4\n    ac: 12")
+    hurt = ADVENTURE.replace("    hp: 12\n    max_hp", "    hp: 4\n    max_hp")
     with table(tmp_path, "ember-lite", hurt) as base:
         vessa = Player(base)
         assert vessa.press("use-hearth-charm") == ""

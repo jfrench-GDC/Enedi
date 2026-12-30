@@ -107,6 +107,8 @@ class NativeTable:
 def content(tmp_path):
     shelf = tmp_path / "content"
     (shelf / "scenarios").mkdir(parents=True)
+    # Python's table plays these games by their older rules, so both servers get those.
+    shutil.copytree(ROOT / "tests" / "python_games" / "rulesets", shelf / "rulesets")
     for name in ("nightmare_dicebound.yaml", "ember_hollow.yaml", "minster_journal.yaml"):
         shutil.copy(ROOT / "tests" / "python_games" / "scenarios" / name, shelf / "scenarios" / name)
     (shelf / "scenarios" / "dock.yaml").write_text(DOCK, encoding="utf-8")

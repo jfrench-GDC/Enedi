@@ -59,6 +59,7 @@ def test_stats_plays_the_same_games_without_python(name, tmp_path, monkeypatch):
     store.close()
     monkeypatch.setenv("DM_PYTHON", "/no/python/here")
     monkeypatch.setenv("DM_CONTENT", str(SCENARIOS.parent))
+    monkeypatch.setenv("DM_CONTENT", str(SCENARIOS.parent))
     played = _ask(ours, "--cmd", "batch", "--scenario", str(path), "--n-det", "2", "--n-live", "1", "--step-cap", "40")
     assert played["count"] == 3 and played["runs"][0]["steps"] > 1
     for mine, other in list(zip(played["runs"], expected["runs"]))[:2]:

@@ -162,6 +162,31 @@ fn by_name<'a>(world: &'a Value, name: &str) -> Option<(&'static str, &'a Value)
     })
 }
 
+/// Whether the table plays by its rulebook's own steps. Its numbers, conditions
+/// and climates are then the ones the book lists.
+fn by_the_book(world: &Value) -> bool {
+    flag(world, "rulebook")
+}
+
+/// The climates a place can have.
+fn climates(world: &Value) -> Vec<(String, String)> {
+    if by_the_book(world) {
+        return rows(world, "climates")
+            .iter()
+            .map(|row| (st(row, "id"), st(row, "label")))
+            .collect();
+    }
+    [
+        ("", "Clear"),
+        ("lit", "Lit"),
+        ("dim", "Dim"),
+        ("fog", "Fog"),
+        ("darkness", "Dark"),
+    ]
+    .map(|(id, label)| (id.to_string(), label.to_string()))
+    .to_vec()
+}
+
 fn here(world: &Value) -> String {
     st(world, "here")
 }
@@ -947,10 +972,59 @@ fn backlinks(k: &Kit, world: &Value, name: &str) -> El {
         .child(line)
 }
 
+/// Every number the book gives somebody, moved by the amount above.
+fn number_controls(s: &Studio, k: &Kit, row: &Value) -> El {
+    let id = st(row, "id");
+    let amount = s.gm_amount();
+    let health = st(row, "health");
+    let numbers: Vec<&Value> = rows(row, "numbers")
+        .iter()
+        .filter(|number| st(number, "id") != health)
+        .collect();
+    if numbers.is_empty() {
+        return col();
+    }
+    let mut list = col().w_full().gap(4.0);
+    for number in numbers {
+        let resource = st(number, "id");
+        let step = |by: i64| json!({"op": "number", "target": id, "resource": resource, "by": by});
+        list = list.child(
+            rune::row()
+                .w_full()
+                .gap(6.0)
+                .items_center()
+                .child(line(k, &st(number, "label")).grow(1.0))
+                .child(
+                    text(st(number, "current"))
+                        .font(small(k, 13.0, 650.0))
+                        .color(shell::bone()),
+                )
+                .child(act(
+                    k,
+                    &format!("−{amount}"),
+                    format!("gm-less-{id}-{resource}"),
+                    step(-amount),
+                ))
+                .child(act(
+                    k,
+                    &format!("+{amount}"),
+                    format!("gm-more-{id}-{resource}"),
+                    step(amount),
+                )),
+        );
+    }
+    col()
+        .w_full()
+        .gap(6.0)
+        .child(section(k, "Numbers"))
+        .child(list)
+}
+
 fn hp_controls(s: &Studio, k: &Kit, row: &Value) -> El {
     let id = st(row, "id");
     let hp = num(row, "hp").unwrap_or(0);
     let max = num(row, "max_hp").unwrap_or(hp);
+    let known = num(row, "hp").is_some() || rows(row, "numbers").is_empty();
     let amount = s.gm_amount();
     let field = TextInput::new(&s.gm.amount)
         .label("Amount")
@@ -959,6 +1033,10 @@ fn hp_controls(s: &Studio, k: &Kit, row: &Value) -> El {
         .on_edit(|s: &mut Studio| &mut s.gm.amount)
         .build(k)
         .key("gm-amount");
+    // A book without health still has numbers to move by this amount.
+    if !known {
+        return wrap().child(field);
+    }
     col()
         .w_full()
         .gap(6.0)
@@ -998,8 +1076,11 @@ fn hp_controls(s: &Studio, k: &Kit, row: &Value) -> El {
         )
 }
 
-fn condition_controls(s: &Studio, k: &Kit, row: &Value) -> El {
+fn condition_controls(s: &Studio, k: &Kit, world: &Value, row: &Value) -> El {
     let id = st(row, "id");
+    if by_the_book(world) && rows(world, "conditions").is_empty() {
+        return col();
+    }
     let mut chips = wrap();
     for cond in rows(row, "conditions").iter().filter_map(Value::as_str) {
         let body = json!({"op": "condition", "target": id, "remove": cond});
@@ -1010,6 +1091,27 @@ fn condition_controls(s: &Studio, k: &Kit, row: &Value) -> El {
                 .child(tag(k, cond, "#C6A15A"))
                 .child(act(k, "×", format!("gm-uncond-{id}-{cond}"), body)),
         );
+    }
+    if by_the_book(world) {
+        let mut offered = wrap();
+        for known in rows(world, "conditions") {
+            let label = st(known, "label");
+            if !rows(row, "conditions")
+                .iter()
+                .any(|held| held == label.as_str())
+            {
+                let body = json!({"op": "condition", "target": id, "add": st(known, "id")});
+                let key = format!("gm-cond-{id}-{}", st(known, "id"));
+                offered = offered.child(act(k, &label, key, body));
+            }
+        }
+        return col()
+            .w_full()
+            .gap(6.0)
+            .child(section(k, "Conditions"))
+            .child(chips)
+            .child(faint(k, "Add one"))
+            .child(offered);
     }
     let typed = s.gm.condition.text.trim().to_string();
     let add = Button::new("Add")
@@ -1145,16 +1247,10 @@ fn place_inspector(s: &Studio, k: &Kit, world: &Value, row: &Value, layer: &mut 
     page = page.child(moves);
     let env = st(row, "environment");
     let mut climate = wrap();
-    for (value, label) in [
-        ("", "Clear"),
-        ("lit", "Lit"),
-        ("dim", "Dim"),
-        ("fog", "Fog"),
-        ("darkness", "Dark"),
-    ] {
+    for (value, label) in climates(world) {
         let body = json!({"op": "environment", "location": id, "environment": value});
         climate = climate.child(
-            Button::new(label)
+            Button::new(label.as_str())
                 .variant(if env == value {
                     ButtonVariant::Submit
                 } else {
@@ -1165,7 +1261,9 @@ fn place_inspector(s: &Studio, k: &Kit, world: &Value, row: &Value, layer: &mut 
                 .key(format!("gm-env-{id}-{label}")),
         );
     }
-    page = page.child(section(k, "Climate")).child(climate);
+    if !by_the_book(world) || !rows(world, "climates").is_empty() {
+        page = page.child(section(k, "Climate")).child(climate);
+    }
     let exits: Vec<Value> = rows(row, "exits")
         .iter()
         .map(|x| Value::String(st(x, "id")))
@@ -1335,7 +1433,7 @@ fn pc_inspector(s: &Studio, k: &Kit, world: &Value, row: &Value, layer: &mut Vec
     if let (Some(san), Some(max)) = (num(row, "sanity"), num(row, "max_sanity")) {
         page = page.child(line(k, &format!("Sanity {san} / {max}")));
     }
-    page = page.child(condition_controls(s, k, row));
+    page = page.child(condition_controls(s, k, world, row).child(number_controls(s, k, row)));
     let mut pack = col().w_full().gap(4.0);
     for item in rows(row, "inventory") {
         let item_id = st(item, "id");
@@ -1441,14 +1539,19 @@ fn foe_inspector(s: &Studio, k: &Kit, world: &Value, row: &Value, layer: &mut Ve
     page = page
         .child(marks)
         .child(hp_controls(s, k, row))
-        .child(condition_controls(s, k, row));
+        .child(condition_controls(s, k, world, row).child(number_controls(s, k, row)));
     let mut buttons = wrap();
     buttons = if alive {
         buttons.child(act(
             k,
             "Defeat",
             format!("gm-defeat-{id}"),
-            json!({"op": "defeat", "target": id}),
+            // The book's own rules say what follows when its health runs out.
+            if by_the_book(world) && num(row, "hp").is_some() {
+                json!({"op": "set_hp", "target": id, "hp": 0})
+            } else {
+                json!({"op": "defeat", "target": id})
+            },
         ))
     } else {
         buttons.child(act(
@@ -1499,7 +1602,7 @@ fn foe_inspector(s: &Studio, k: &Kit, world: &Value, row: &Value, layer: &mut Ve
             ));
         }
         page = page.child(section(k, "Attacks")).child(list);
-    } else {
+    } else if !by_the_book(world) {
         page = page.child(faint(
             k,
             &format!(
@@ -1551,7 +1654,7 @@ fn encounter_inspector(k: &Kit, world: &Value, row: &Value) -> El {
                 format!("gm-enc-go-{}", st(row, "id")),
                 json!({"op": "teleport", "location": at}),
             ));
-        } else if st(row, "state") == "waiting" {
+        } else if st(row, "state") == "waiting" && !by_the_book(world) {
             page = page.child(act_main(
                 k,
                 "Start the fight",
@@ -1563,6 +1666,14 @@ fn encounter_inspector(k: &Kit, world: &Value, row: &Value) -> El {
         page = page.child(faint(
             k,
             "No place is set. Place its foes from their entries to bring it on.",
+        ));
+    }
+    if by_the_book(world) && at != here(world) {
+        page = page.child(act(
+            k,
+            "Bring it to the party",
+            format!("gm-enc-bring-{}", st(row, "id")),
+            json!({"op": "start_fight", "encounter": st(row, "id")}),
         ));
     }
     page.child(section(k, "Foes"))
@@ -1924,7 +2035,7 @@ fn combat(s: &Studio, k: &Kit, world: &Value, layer: &mut Vec<El>) -> El {
             "gm-end-fight".into(),
             json!({"op": "end_fight"}),
         ));
-    } else if !foes_here.is_empty() {
+    } else if !foes_here.is_empty() && !by_the_book(world) {
         head = head.child(act_main(
             k,
             "Start the fight",

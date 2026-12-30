@@ -155,11 +155,10 @@ fn ruleset_procedures(scenario: &Path, source: &Value, ruleset: &str) -> Option<
             continue;
         };
         let Some(procedures) = book.get("procedures").filter(|rows| !rows.is_null()) else {
-            if let Some(mut document) = kernel_document::compile(&book) {
-                kernel_document::deal(&mut document, &book, source);
-                return Some(document);
-            }
-            continue;
+            // The first copy of a rulebook is the one in play, whatever a later folder holds.
+            let mut document = kernel_document::compile(&book)?;
+            kernel_document::deal(&mut document, &book, source);
+            return Some(document);
         };
         if procedures
             .get("procedures")
@@ -168,9 +167,10 @@ fn ruleset_procedures(scenario: &Path, source: &Value, ruleset: &str) -> Option<
         {
             return Some(procedures.clone());
         }
-        if let Some(rows) = procedures.as_array().filter(|rows| !rows.is_empty()) {
-            return Some(json!({"procedures": rows}));
-        }
+        return procedures
+            .as_array()
+            .filter(|rows| !rows.is_empty())
+            .map(|rows| json!({"procedures": rows}));
     }
     None
 }
@@ -196,12 +196,15 @@ fn ruleset_candidates(scenario: &Path, ruleset: &str) -> Vec<PathBuf> {
         );
         paths.push(dir.join("rulesets").join(format!("{ruleset}.json")));
     }
-    if let Ok(root) = std::env::var("DM_CONTENT") {
-        paths.push(
-            PathBuf::from(root)
-                .join("rulesets")
-                .join(format!("{ruleset}.json")),
-        );
+    // The folder a table was told to play from is the only shelf it reads.
+    let named = ["ENEDI_TABLE_CONTENT", "DM_CONTENT"]
+        .iter()
+        .find_map(|name| std::env::var(name).ok().filter(|path| !path.is_empty()));
+    if let Some(shelf) = named.map(|root| PathBuf::from(root).join("rulesets")) {
+        paths.push(shelf.join(format!("{ruleset}.json")));
+        if shelf.is_dir() {
+            return paths;
+        }
     }
     if let Ok(root) = std::env::var("DM_ENGINE_DIR") {
         paths.push(

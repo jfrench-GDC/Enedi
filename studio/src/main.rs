@@ -1631,6 +1631,7 @@ mod tests {
 
     #[test]
     fn fog_and_the_dock_lantern_survive_the_slipway_beat() {
+        let _older = crate::hold::older_games();
         let mut rt = studio();
         click(&mut rt, "nav-design-world");
         click(&mut rt, "book-dicebound");
@@ -1852,6 +1853,7 @@ mod tests {
 
     #[test]
     fn search_opens_a_procedure_and_the_keys_drive_the_panel() {
+        let _older = crate::hold::older_games();
         let mut rt = studio();
         rt.on_key = Some(on_key);
         rt.state.duplicate_ruleset("dicebound");
@@ -1914,6 +1916,7 @@ mod tests {
 
     #[test]
     fn engine_values_are_typed_and_the_page_knows_it_has_an_engine() {
+        let _older = crate::hold::older_games();
         let mut rt = studio();
         rt.state.duplicate_ruleset("dicebound");
         click(&mut rt, "nav-design-values");
@@ -1989,6 +1992,7 @@ mod tests {
 
     #[test]
     fn the_combat_lock_phases_are_bound_choices_not_text() {
+        let _older = crate::hold::older_games();
         let mut rt = studio();
         rt.state.duplicate_ruleset("dicebound");
         click(&mut rt, "nav-design-values");
@@ -2025,6 +2029,7 @@ mod tests {
 
     #[test]
     fn the_reaction_limit_is_a_bound_number_not_text() {
+        let _older = crate::hold::older_games();
         let mut rt = studio();
         rt.state.duplicate_ruleset("dicebound");
         click(&mut rt, "nav-design-values");
@@ -2115,6 +2120,7 @@ mod tests {
 
     #[test]
     fn the_sheet_opens_from_the_pool_and_a_test_roll_leaves_the_die() {
+        let _older = crate::hold::older_games();
         let mut rt = studio();
         click(&mut rt, "nav-design-overview");
         click(&mut rt, "book-dicebound");
@@ -2204,6 +2210,7 @@ mod tests {
 
     #[test]
     fn a_copied_reaction_limit_of_two_reopens_on_the_value() {
+        let _older = crate::hold::older_games();
         let mut rt = studio();
         rt.state.duplicate_ruleset("dicebound");
         click(&mut rt, "nav-design-values");
@@ -2334,6 +2341,7 @@ mod tests {
 
     #[test]
     fn overview_leads_through_a_group_and_a_procedure_and_back() {
+        let _older = crate::hold::older_games();
         use model::DesignTool;
         let mut rt = studio();
         rt.state.duplicate_ruleset("dicebound");
@@ -7608,6 +7616,7 @@ with tempfile.TemporaryDirectory() as directory:
 
     #[test]
     fn a_check_target_updates_the_odds_and_one_undo_restores_them() {
+        let _older = crate::hold::older_games();
         use model::DesignTool;
         let mut rt = studio();
         rt.state.duplicate_ruleset("dicebound");
@@ -7643,6 +7652,7 @@ with tempfile.TemporaryDirectory() as directory:
 
     #[test]
     fn the_reaction_allowance_returns_to_the_same_step() {
+        let _older = crate::hold::older_games();
         use model::DesignTool;
         let mut rt = studio();
         rt.state.duplicate_ruleset("dicebound");
@@ -7684,6 +7694,7 @@ with tempfile.TemporaryDirectory() as directory:
 
     #[test]
     fn an_open_branch_stays_open_after_the_check_is_undone() {
+        let _older = crate::hold::older_games();
         use model::DesignTool;
         let mut rt = studio();
         rt.state.duplicate_ruleset("dicebound");
@@ -7716,6 +7727,7 @@ with tempfile.TemporaryDirectory() as directory:
 
     #[test]
     fn the_counters_settlement_names_the_same_step_from_both_sides() {
+        let _older = crate::hold::older_games();
         use model::DesignTool;
         let mut rt = studio();
         rt.state.duplicate_ruleset("dicebound");
@@ -7799,6 +7811,7 @@ with tempfile.TemporaryDirectory() as directory:
 
     #[test]
     fn the_pool_fixture_keeps_its_record_when_a_face_is_edited() {
+        let _older = crate::hold::older_games();
         use model::DesignTool;
         let mut rt = studio();
         rt.state.duplicate_ruleset("dicebound");
@@ -7847,6 +7860,7 @@ with tempfile.TemporaryDirectory() as directory:
 
     #[test]
     fn a_renamed_reordered_rule_keeps_its_source_and_a_new_setting_is_stale() {
+        let _older = crate::hold::older_games();
         use model::DesignTool;
         let mut rt = studio();
         rt.state.duplicate_ruleset("dicebound");
@@ -8085,6 +8099,7 @@ with tempfile.TemporaryDirectory() as directory:
 
     #[test]
     fn decipher_on_a_copy_keeps_the_card_the_procedure_and_the_override_apart() {
+        let _older = crate::hold::older_games();
         let mut rt = studio();
         rt.state.duplicate_ruleset("dicebound");
         click(&mut rt, "nav-design-kit");
@@ -10089,6 +10104,7 @@ with tempfile.TemporaryDirectory() as directory:
 
     #[test]
     fn hiding_a_player_component_leaves_the_gm_layout_and_the_reaction() {
+        let _older = crate::hold::older_games();
         let mut rt = studio();
         let zone = |rt: &Runtime<Studio>, face: model::DeskFace, id: &str| -> Vec<String> {
             rt.state

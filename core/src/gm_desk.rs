@@ -1276,7 +1276,8 @@ pub fn session_log(title: &str, desk: &Value, transcript: &[Value]) -> String {
 pub fn table_scene(campaign: &Value) -> Value {
     let world = crate::scenario_play::world(campaign);
     let document = &campaign["scenario"];
-    let defeated = lines(&campaign["progress"]["defeated"]);
+    let mut defeated = lines(&campaign["progress"]["defeated"]);
+    defeated.extend(lines(&campaign["session"]["journey"]["down"]));
     let named = |row: &Value| {
         let name = text(row, "name");
         if name.is_empty() {
@@ -1328,10 +1329,18 @@ pub fn table_scene(campaign: &Value) -> Value {
     let mut foes = BTreeSet::new();
     for fight in rows(&world, "encounters") {
         for foe in rows(fight, "enemies") {
+            let id = match text(foe, "id") {
+                id if id.is_empty() => format!("enemy-{}", text(foe, "name")),
+                id => id,
+            };
             let beaten = text(fight, "state") == "defeated"
-                || defeated.contains(&text(foe, "id"))
+                || defeated.contains(&id)
                 || defeated.contains(&text(foe, "name"));
-            entities.push(person(foe, "enemy", &fight["location"], !beaten));
+            let mut row = person(foe, "enemy", &fight["location"], !beaten);
+            if row["id"].is_null() {
+                row["id"] = json!(id);
+            }
+            entities.push(row);
             foes.insert(named(foe));
         }
     }

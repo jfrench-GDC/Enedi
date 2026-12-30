@@ -1,4 +1,8 @@
 {
+  "id": "fitd",
+  "name": "Forged in the Dark",
+  "family": "fitd",
+  "sheet": "highest",
   "creation": {
     "version": 1,
     "title": "Scoundrel",

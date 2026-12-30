@@ -1,4 +1,18 @@
 {
+  "id": "ember-lite",
+  "name": "Ember-Lite",
+  "family": "ember",
+  "sheet": "d20",
+  "kit": {
+    "items": {
+      "warm-stone": {
+        "id": "warm-stone",
+        "name": "Warm Hearthstone",
+        "kind": "clue",
+        "notes": "Still warm from Maren's fire."
+      }
+    }
+  },
   "creation": {
     "version": 1,
     "title": "Adventurer",

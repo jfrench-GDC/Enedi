@@ -101,6 +101,7 @@ items:
     effect: { heal: 3 }
 
   - id: warm-stone
+    template_id: warm-stone
     name: Warm Hearthstone
     kind: clue
 
@@ -115,6 +116,7 @@ party:
   - id: pc
     name: Vessa
     hp: 12
+    max_hp: 12
     ac: 12
     to_hit: 2
     damage: 1d6+2

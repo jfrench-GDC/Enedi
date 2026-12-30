@@ -1,4 +1,8 @@
 {
+  "id": "quorum",
+  "name": "Quorum",
+  "family": "quorum",
+  "sheet": "quorum",
   "creation": {
     "version": 1,
     "title": "Seat",
@@ -186,7 +190,7 @@
   "procedures": {
     "version": 1,
     "binding_version": 2,
-    "revision": "relay-compact-1",
+    "revision": "quorum-1",
     "resources": [
       {
         "id": "attention",
@@ -294,7 +298,7 @@
         "id": "pulses",
         "label": "Pulses gone",
         "min": 0,
-        "max": 4,
+        "max": 6,
         "initial": 0,
         "owner": "shared"
       },
@@ -302,7 +306,7 @@
         "id": "drift",
         "label": "Drift",
         "min": 0,
-        "max": 2,
+        "max": 3,
         "initial": 0,
         "owner": "shared"
       },
@@ -377,7 +381,7 @@
     "procedures": [
       {
         "id": "propose",
-        "label": "Propose a claim (3 Attention, 1 for the Scout)",
+        "label": "Propose a claim (1 Attention, free for the Composer)",
         "actor": "self",
         "inputs": [],
         "outputs": [],
@@ -400,16 +404,16 @@
                   "calc": "sub",
                   "of": [
                     {
-                      "lit": 3
+                      "lit": 1
                     },
                     {
                       "calc": "mul",
                       "of": [
                         {
-                          "ref": "resource.scout"
+                          "ref": "resource.composer"
                         },
                         {
-                          "lit": 2
+                          "lit": 1
                         }
                       ]
                     }
@@ -446,16 +450,16 @@
                   "calc": "sub",
                   "of": [
                     {
-                      "lit": 3
+                      "lit": 1
                     },
                     {
                       "calc": "mul",
                       "of": [
                         {
-                          "ref": "resource.scout"
+                          "ref": "resource.composer"
                         },
                         {
-                          "lit": 2
+                          "lit": 1
                         }
                       ]
                     }
@@ -1277,7 +1281,7 @@
       },
       {
         "id": "retrieve",
-        "label": "Retrieve a fact from the cache (2 Attention)",
+        "label": "Retrieve a fact from the cache (1 Attention)",
         "actor": "self",
         "inputs": [],
         "outputs": [
@@ -1306,7 +1310,7 @@
                   "ref": "resource.attention"
                 },
                 {
-                  "lit": 2
+                  "lit": 1
                 }
               ]
             },
@@ -1336,7 +1340,7 @@
                   "lit": 0
                 },
                 {
-                  "lit": 2
+                  "lit": 1
                 }
               ]
             }
@@ -1512,27 +1516,6 @@
                   }
                 ]
               }
-            },
-            {
-              "calc": "eq",
-              "of": [
-                {
-                  "calc": "add",
-                  "of": [
-                    {
-                      "ref": "zone.challenged",
-                      "reading": "count"
-                    },
-                    {
-                      "ref": "zone.answering",
-                      "reading": "count"
-                    }
-                  ]
-                },
-                {
-                  "lit": 0
-                }
-              ]
             }
           ]
         },
@@ -1579,7 +1562,11 @@
                   }
                 },
                 {
-                  "lit": 1
+                  "ref": "resource.joined",
+                  "reading": "matching",
+                  "at": {
+                    "lit": 1
+                  }
                 }
               ]
             },
@@ -1942,7 +1929,7 @@
           "id": "fractured",
           "label": "The cell fractures",
           "track": "drift",
-          "at": 2,
+          "at": 3,
           "gives": [
             {
               "do": "end",
@@ -1955,7 +1942,7 @@
           "id": "silence",
           "label": "The signal hits",
           "track": "pulses",
-          "at": 4,
+          "at": 6,
           "gives": [
             {
               "do": "end",

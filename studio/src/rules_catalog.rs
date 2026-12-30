@@ -135,7 +135,11 @@ pub fn reset(book: &Book) -> Result<Book, String> {
     if current.get("revision").and_then(Value::as_str) != Some(book.revision.as_str()) {
         return Err("This ruleset changed on disk. Reload it before restoring defaults.".into());
     }
-    remove_overlay(&id)?;
+    // A shipped ruleset plays by its file, so its defaults are what that file held.
+    match runtime()["overlay_text"][&id].as_str() {
+        Some(shipped) => write_text(&id, shipped)?,
+        None => remove_overlay(&id)?,
+    }
     project(&profile_for(&id)?)
 }
 
@@ -727,7 +731,7 @@ fn finish_profile(profile: &mut Value, overlay: Option<&Value>) {
         .and_then(Value::as_str)
         == Some("quorum_v1");
     profile["engine"] = json!(builtin(&id) || kernels.is_some() || (pinned && !procedures));
-    profile["runtime_status"] = json!(if builtin(&id) {
+    profile["runtime_status"] = json!(if builtin(&id) && !(procedures && stored) {
         "builtin"
     } else if kernels.is_some() && !generated {
         "declarative"
@@ -2227,7 +2231,10 @@ fn overlay_ids() -> Vec<String> {
 }
 
 fn write_overlay(id: &str, profile: &Value) -> Result<(), String> {
-    let text = stored_overlay(profile)?;
+    write_text(id, &stored_overlay(profile)?)
+}
+
+fn write_text(id: &str, text: &str) -> Result<(), String> {
     let body = json!({"id": id, "text": text, "revision": overlay_hashes().get(id)});
     #[cfg(not(target_arch = "wasm32"))]
     rules_file::save(&overlay_dir(), &body)?;

@@ -1,4 +1,8 @@
 {
+  "id": "brp",
+  "name": "Basic Roleplaying",
+  "family": "brp",
+  "sheet": "percentile",
   "creation": {
     "version": 1,
     "title": "Adventurer",

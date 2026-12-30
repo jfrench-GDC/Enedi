@@ -1,4 +1,52 @@
 {
+  "id": "dicebound",
+  "name": "Dicebound",
+  "family": "dicebound",
+  "sheet": "dice",
+  "kit": {
+    "enemies": {
+      "claimed-craddock": {
+        "id": "claimed-craddock",
+        "name": "Gideon Craddock, Claimed",
+        "hp": 6,
+        "ac": 9,
+        "to_hit": 1,
+        "damage": "1d4",
+        "tier": "minion",
+        "journal": "The man is gone. The plague wears his outline."
+      },
+      "claimed-hale": {
+        "id": "claimed-hale",
+        "name": "Ewan Hale, Claimed",
+        "hp": 6,
+        "ac": 9,
+        "to_hit": 1,
+        "damage": "1d4",
+        "tier": "minion",
+        "journal": "The man is gone. The plague wears his outline."
+      },
+      "claimed-ainsley": {
+        "id": "claimed-ainsley",
+        "name": "Father Ainsley, Claimed",
+        "hp": 6,
+        "ac": 9,
+        "to_hit": 1,
+        "damage": "1d4",
+        "tier": "minion",
+        "journal": "The man is gone. The plague wears his outline."
+      },
+      "sealed-abomata": {
+        "id": "sealed-abomata",
+        "name": "The Sealed Abomata",
+        "hp": 22,
+        "ac": 14,
+        "to_hit": 2,
+        "damage": "1d8",
+        "tier": "boss",
+        "journal": "A sealed plate of wet iron and meat. The bell was its prison."
+      }
+    }
+  },
   "creation": {
     "version": 1,
     "title": "Bound character",

@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 
 #[test]
 fn blocked_by_picks_a_scenario_item_and_keeps_a_missing_one_visible() {
+    let _older = crate::hold::older_games();
     let mut studio = Studio::sample();
     studio.scenario = Some("minster-requiem".into());
     studio.select_feature("the-dock", "barrel");
@@ -50,6 +51,7 @@ fn blocked_by_picks_a_scenario_item_and_keeps_a_missing_one_visible() {
 
 #[test]
 fn a_light_source_item_gets_a_starts_lit_toggle_that_saves_lit_false() {
+    let _older = crate::hold::older_games();
     let mut studio = Studio::sample();
     studio.scenario = Some("minster-requiem".into());
     studio.select_item("lantern");
@@ -91,6 +93,7 @@ fn a_light_source_item_gets_a_starts_lit_toggle_that_saves_lit_false() {
 
 #[test]
 fn the_matchbook_kindles_and_the_toggle_saves_it() {
+    let _older = crate::hold::older_games();
     let mut studio = Studio::sample();
     studio.scenario = Some("minster-requiem".into());
     studio.select_item("inn-matchbook");

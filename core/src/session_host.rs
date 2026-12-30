@@ -598,11 +598,26 @@ fn scenario_command(state: &HostState, connection_id: &Value, command: &Value) -
             None,
         );
     }
-    let saved = match scenario_play::apply(campaign, command, by) {
-        Ok(saved) => saved,
+    let kind = [&command["op"], &command["type"]]
+        .into_iter()
+        .find_map(|word| word.as_str().filter(|word| !word.is_empty()))
+        .unwrap_or("");
+    let done = if !crate::gm_hand::is_op(kind) {
+        scenario_play::apply(campaign, command, by).map(|saved| (saved, Vec::new()))
+    } else if by == Authority::Gm {
+        crate::gm_hand::change(campaign, command).map(|done| (done.campaign, done.said))
+    } else {
+        Err("Only the GM can do that.".into())
+    };
+    let (saved, said) = match done {
+        Ok(done) => done,
         Err(message) => return refusal(state, "REFUSED", message, None),
     };
     let mut next = state.clone();
+    for line in said {
+        next.transcript
+            .push(json!({"connection_id": connection_id, "role": "gm", "text": line}));
+    }
     next.previous = Some(next.campaigns.clone());
     if next.fail_next_save {
         next.fail_next_save = false;
@@ -817,61 +832,13 @@ fn apply_attached(
     let mut next = state.clone();
     next.previous = Some(next.campaigns.clone());
     let mut saved = campaign.clone();
-    if let Some(object) = saved.as_object_mut() {
-        if let Some(session) = applied.get("session") {
-            let mut session = session.clone();
-            // The log goes on with the session, so the next command still knows
-            // this one.
-            if let Some(log) = applied.get("command_log") {
-                session["command_log"] = log.clone();
-            }
-            keep_party_session_seats(&mut session, campaign);
-            tidy_log(&mut session);
-            if let Some(pending) = pending_from_session(&session, &applied) {
-                object.insert("pending".into(), pending);
-            } else {
-                object.remove("pending");
-            }
-            object.insert("session".into(), session);
-        }
-    }
-    own_log_only(&mut applied, command.get("id").and_then(Value::as_str));
-    if let Err(err) = seat_view::write_sheets(&mut saved) {
+    if let Err(err) = keep_session(&mut saved, campaign, &applied) {
         return refusal(state, "REFUSED", err, None);
     }
-    seat_view::keep_journey(&mut saved);
-    scenario_play::settle_rule(&mut saved);
+    own_log_only(&mut applied, command.get("id").and_then(Value::as_str));
     if applied.get("status").and_then(Value::as_str) == Some("completed") {
         let learner = learner(campaign, &session, &command);
-        for fact in applied
-            .pointer("/receipt/grants")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-        {
-            if let Some(learner) = &learner {
-                scenario_play::learn(&mut saved, learner, fact);
-            }
-        }
-        for event in applied["events"].as_array().into_iter().flatten() {
-            let word = |key: &str| event["payload"][key].as_str().unwrap_or("");
-            match event["id"].as_str().filter(|_| event["for"] == "scenario") {
-                Some("aim") => scenario_play::set_aim(&mut saved, word("aim"), word("status")),
-                Some("find") => {
-                    if let Some(learner) = &learner {
-                        scenario_play::find(&mut saved, learner, word("feature"));
-                    }
-                }
-                Some("bring") => {
-                    scenario_play::bring(&mut saved, word("fight"), word("place"));
-                }
-                Some("send") => {
-                    scenario_play::send(&mut saved, word("person"), word("place"));
-                }
-                _ => {}
-            }
-        }
+        keep_story(&mut saved, &applied, learner.as_deref());
     }
     if next.fail_next_save {
         next.fail_next_save = false;
@@ -936,6 +903,65 @@ fn apply_attached(
         }
     }
     body
+}
+
+/// Put what the rules made of the table back in the campaign.
+pub(crate) fn keep_session(
+    saved: &mut Value,
+    campaign: &Value,
+    applied: &Value,
+) -> Result<(), String> {
+    if let Some(object) = saved.as_object_mut() {
+        if let Some(session) = applied.get("session") {
+            let mut session = session.clone();
+            // The log goes on with the session, so the next command still knows
+            // this one.
+            if let Some(log) = applied.get("command_log") {
+                session["command_log"] = log.clone();
+            }
+            keep_party_session_seats(&mut session, campaign);
+            tidy_log(&mut session);
+            if let Some(pending) = pending_from_session(&session, applied) {
+                object.insert("pending".into(), pending);
+            } else {
+                object.remove("pending");
+            }
+            object.insert("session".into(), session);
+        }
+    }
+    seat_view::write_sheets(saved)?;
+    seat_view::keep_journey(saved);
+    scenario_play::settle_rule(saved);
+    Ok(())
+}
+
+/// What a finished rule did to the story: what was learned, found, brought and sent.
+pub(crate) fn keep_story(saved: &mut Value, applied: &Value, learner: Option<&str>) {
+    for fact in applied
+        .pointer("/receipt/grants")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        if let Some(learner) = learner {
+            scenario_play::learn(saved, learner, fact);
+        }
+    }
+    for event in applied["events"].as_array().into_iter().flatten() {
+        let word = |key: &str| event["payload"][key].as_str().unwrap_or("");
+        match event["id"].as_str().filter(|_| event["for"] == "scenario") {
+            Some("aim") => scenario_play::set_aim(saved, word("aim"), word("status")),
+            Some("find") => {
+                if let Some(learner) = learner {
+                    scenario_play::find(saved, learner, word("feature"));
+                }
+            }
+            Some("bring") => scenario_play::bring(saved, word("fight"), word("place")),
+            Some("send") => scenario_play::send(saved, word("person"), word("place")),
+            _ => {}
+        }
+    }
 }
 
 fn prompt(state: &HostState, connection_id: &Value, seat: &Value, role: &Value) -> Value {

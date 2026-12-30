@@ -298,17 +298,19 @@ fn an_unfinished_form_says_what_to_repair() {
 
 /// The shipped forms open with every control, and drawing them changes nothing.
 #[test]
-fn the_rebuilt_games_open_in_the_editor_unchanged() {
+fn the_shipped_games_open_in_the_editor_unchanged() {
     let mut rt = blank_book();
     let id = rt.state.book.clone().unwrap();
-    let shelf = std::fs::read_dir(crate::hold::engine_root().join("rulesets/rebuilt")).unwrap();
+    let shelf = std::fs::read_dir(crate::hold::engine_root().join("rulesets")).unwrap();
     let shelf = shelf.map(|row| row.unwrap().path());
     for path in shelf.filter(|path| path.extension().is_some_and(|end| end == "json")) {
         let game = path.file_stem().unwrap().to_string_lossy().into_owned();
         let book: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         let held = rt.state.books.iter_mut().find(|row| row.id == id).unwrap();
         held.creation = book["creation"].clone();
-        let parts = book["creation"]["sections"].as_array().unwrap().len();
+        let Some(parts) = book["creation"]["sections"].as_array().map(Vec::len) else {
+            continue; // A rulebook with words only.
+        };
         for at in 0..parts {
             rt.state
                 .set_draft("@making-part", &format!("sections/{at}"));

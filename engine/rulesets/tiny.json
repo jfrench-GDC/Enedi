@@ -1,4 +1,8 @@
 {
+  "id": "tiny",
+  "name": "TinyD6",
+  "family": "tiny",
+  "sheet": "hits",
   "creation": {
     "version": 1,
     "title": "Adventurer (TinyD6)",
@@ -324,8 +328,8 @@
         "initial": 6,
         "owner": "personal",
         "sheet": {
-            "entry": "hp"
-          },
+          "entry": "hp"
+        },
         "read": "linked"
       },
       {

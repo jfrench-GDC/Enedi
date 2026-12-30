@@ -21,8 +21,26 @@ scenarios/library.art/rulesets/**
 scenarios/library.art/scenarios/**
 scenarios/library.icons/**
 
+rulesets/amber.json
+rulesets/brp.json
+rulesets/coc7.json
 rulesets/contextbound.json
+rulesets/d20.json
 rulesets/deathtodice.json
+rulesets/dicebound.json
+rulesets/ember-lite.json
+rulesets/fate.json
+rulesets/fifth.json
+rulesets/fitd.json
+rulesets/fourth.json
+rulesets/gumshoe.json
+rulesets/gurps.json
+rulesets/icrpg.json
 rulesets/lantern-struggle.json
+rulesets/ore.json
+rulesets/osr.json
+rulesets/quorum.json
 rulesets/relay-compact.json
+rulesets/storyteller.json
+rulesets/tiny.json
 rulesets/starters/**

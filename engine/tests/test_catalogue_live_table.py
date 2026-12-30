@@ -68,6 +68,7 @@ def _host(scenario: Path, database: Path, *seats: Seat, gm: dict | None = None):
         env.update(gm)
     host = subprocess.Popen(
         [str(HOST), "--db", str(database), "--campaign", "table", "--scenario", str(scenario)],
+        cwd=database.parent,  # away from engine/, whose rulesets are the rebuilt games
         env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     try:
         line = host.stdout.readline()

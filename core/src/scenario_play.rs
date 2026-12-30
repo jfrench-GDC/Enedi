@@ -373,7 +373,7 @@ pub fn bring(campaign: &mut Value, fight: &str, place: &str) {
 }
 
 /// The party sees the enemies that stand where it is.
-fn see(campaign: &mut Value) {
+pub(crate) fn see(campaign: &mut Value) {
     let here = text(campaign, "current_location").to_string();
     let fights: Vec<String> = rows(document(campaign), "encounters")
         .filter(|row| !here.is_empty() && stands(campaign, row) == here)
@@ -398,7 +398,7 @@ pub fn send(campaign: &mut Value, person: &str, place: &str) {
 
 /// Where a person or an encounter stands: where a rule moved it, or where the
 /// author put it.
-fn stands<'a>(campaign: &'a Value, row: &'a Value) -> &'a str {
+pub(crate) fn stands<'a>(campaign: &'a Value, row: &'a Value) -> &'a str {
     campaign["progress"]["moved"][text(row, "id")]
         .as_str()
         .unwrap_or(text(row, "location"))
@@ -809,34 +809,37 @@ pub(crate) fn people_at<'a>(campaign: &'a Value, place: &str) -> Vec<&'a Value> 
 
 /// The enemies the scenario puts in one place, and whether each is defeated.
 pub(crate) fn foes_at(campaign: &Value, place: &str) -> Vec<(Value, bool)> {
-    let defeated = &campaign["progress"]["defeated"];
-    let mut out = Vec::new();
-    for fight in rows(document(campaign), "encounters")
+    rows(document(campaign), "encounters")
         .filter(|row| stands(campaign, row) == place && !place.is_empty())
-    {
-        for foe in rows(fight, "enemies") {
-            let name = text(foe, "name");
-            let id = match text(foe, "id") {
-                "" => format!("enemy-{name}"),
-                id => id.to_string(),
-            };
-            let template = match text(foe, "template") {
-                "" => text(foe, "template_id"),
-                named => named,
-            };
-            let beaten = [text(fight, "id"), text(fight, "name"), &id, name]
-                .iter()
-                .any(|name| holds(defeated, name));
-            let mut row = json!({"id": id, "name": if name.is_empty() { &id } else { name },
-                "kind": "enemy", "present": true, "location": place,
-                "hidden": flag(foe, "hidden"), "template": template});
-            for (key, value) in crate::journeys::card(foe).as_object().into_iter().flatten() {
-                row[key] = value.clone();
-            }
-            out.push((row, beaten));
-        }
+        .flat_map(|fight| rows(fight, "enemies").map(move |foe| foe_row(campaign, fight, foe)))
+        .map(|(mut row, beaten)| {
+            row["location"] = json!(place);
+            (row, beaten)
+        })
+        .collect()
+}
+
+/// One enemy as the rules know it, and whether it is defeated.
+pub(crate) fn foe_row(campaign: &Value, fight: &Value, foe: &Value) -> (Value, bool) {
+    let defeated = &campaign["progress"]["defeated"];
+    let name = text(foe, "name");
+    let id = match text(foe, "id") {
+        "" => format!("enemy-{name}"),
+        id => id.to_string(),
+    };
+    let template = match text(foe, "template") {
+        "" => text(foe, "template_id"),
+        named => named,
+    };
+    let beaten = [text(fight, "id"), text(fight, "name"), &id, name]
+        .iter()
+        .any(|name| holds(defeated, name));
+    let mut row = json!({"id": id, "name": if name.is_empty() { &id } else { name },
+        "kind": "enemy", "present": true, "hidden": flag(foe, "hidden"), "template": template});
+    for (key, value) in crate::journeys::card(foe).as_object().into_iter().flatten() {
+        row[key] = value.clone();
     }
-    out
+    (row, beaten)
 }
 
 pub fn document(campaign: &Value) -> &Value {
@@ -1172,7 +1175,7 @@ fn items_in_reach(campaign: &Value, seat: &str) -> Vec<Value> {
 
 /// Whether this seat has come across the item: it lies in the open, or the seat
 /// found what it was behind.
-fn item_noticed(campaign: &Value, item: &Value, seat: &str) -> bool {
+pub(crate) fn item_noticed(campaign: &Value, item: &Value, seat: &str) -> bool {
     let feature = text(item, "feature");
     let behind = !feature.is_empty() || flag(item, "tucked");
     !behind
@@ -1230,7 +1233,7 @@ fn used_up(campaign: &Value, item: &str) -> bool {
     copies(campaign, item).is_some_and(|mut left| left.next().is_none())
 }
 
-fn holder(campaign: &Value, item: &str) -> Option<String> {
+pub(crate) fn holder(campaign: &Value, item: &str) -> Option<String> {
     if let Some(mut held) = copies(campaign, item) {
         return held.next().map(|row| text(row, "owner").to_string());
     }
@@ -1301,9 +1304,12 @@ fn foe_names(campaign: &Value, foe: &str) -> Vec<String> {
     for encounter in rows(document(campaign), "encounters") {
         let mut names = vec![text(encounter, "id"), text(encounter, "name")];
         if !names.contains(&foe) {
-            let Some(enemy) = rows(encounter, "enemies")
-                .find(|row| [text(row, "id"), text(row, "name")].contains(&foe))
-            else {
+            let Some(enemy) = rows(encounter, "enemies").find(|row| {
+                let unnamed = foe
+                    .strip_prefix("enemy-")
+                    .filter(|_| text(row, "id").is_empty());
+                [text(row, "id"), text(row, "name")].contains(&unnamed.unwrap_or(foe))
+            }) else {
                 continue;
             };
             names.extend([text(enemy, "id"), text(enemy, "name")]);

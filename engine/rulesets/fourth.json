@@ -1,4 +1,8 @@
 {
+  "id": "fourth",
+  "name": "4th edition line",
+  "family": "fourth",
+  "sheet": "fourth",
   "creation": {
     "version": 1,
     "title": "Character (4e)",
