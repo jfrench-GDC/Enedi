@@ -489,11 +489,11 @@ pub fn asks_how_it_stands(line: &str) -> bool {
         .filter(|word| !word.is_empty())
         .collect();
     let to_someone = words.iter().any(|word| matches!(*word, "you" | "your"));
-    let state = |word: &&str| matches!(*word, "hurt" | "wounded" | "injured" | "health");
+    let state = |word: &str| matches!(word, "hurt" | "wounded" | "injured" | "health");
     !to_someone
         && only_asks(&line)
         && words.windows(2).any(|two| match two[0] {
-            "how" | "much" => state(&&two[1]),
+            "how" | "much" => state(two[1]),
             _ => false,
         })
 }
