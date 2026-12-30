@@ -659,10 +659,33 @@ fn someone_spoken_to_as_you_answers() {
     );
     // A repeat is read out after all when the second try says nothing.
     model.say.send(reply.into()).unwrap();
-    model.say.send("Ada: \"Tell me again.\"".into()).unwrap();
+    model.say.send("Ada: \"Tell me.\"".into()).unwrap();
+    let (status, state) = typed(&mut ada, "What are you waiting for, Mara?");
+    assert_eq!(status, 200, "{state}");
+    assert_eq!(spoken(&state).last().unwrap(), &line("gm", reply));
+    // Someone who asks to hear it again gets it at once.
+    model.say.send(reply.into()).unwrap();
     let (status, state) = typed(&mut ada, "Can you tell me that again?");
     assert_eq!(status, 200, "{state}");
     assert_eq!(spoken(&state).last().unwrap(), &line("gm", reply));
+}
+
+#[test]
+fn a_speech_is_not_given_twice() {
+    let model = model();
+    let table = table_of("speech", ai(&model.url), guarded());
+    let mut ada = Browser::seated(&table, "ada");
+    let say = |words: &str| model.say.send(words.into()).unwrap();
+    say("Mara looks up. \"The tide is late, and I will not wait.\"");
+    typed(&mut ada, "Who are you?");
+    say("Mara shrugs. \"The tide is late, and I will not wait.\"");
+    say("Mara says nothing.");
+    let (status, state) = typed(&mut ada, "And what do you want?");
+    assert_eq!(status, 200, "{state}");
+    assert_eq!(
+        spoken(&state).last().unwrap(),
+        &line("gm", "Mara says nothing.")
+    );
 }
 
 #[test]

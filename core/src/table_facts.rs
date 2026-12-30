@@ -244,6 +244,10 @@ fn changes(before: &[Standing], after: &[Standing]) -> Vec<String> {
             };
             match old {
                 Some(old) if old.now == row.now => None,
+                // A blow that fells a foe found it standing.
+                Some(old) if row.label == "Foe" && row.now.starts_with("down") => {
+                    Some(format!("{what}: was {}, now {}", old.now, row.now))
+                }
                 Some(old) => Some(format!("{what}: {}, was {}", row.now, old.now)),
                 None => Some(format!("{what}: {}", row.now)),
             }
@@ -398,7 +402,9 @@ pub(crate) fn remember_press(
         entry["with"] = json!(with);
         let target = text(command, "target");
         if !target.is_empty() {
+            let here = scenario_play::foes_at(before, text(before, "current_location"));
             entry["target"] = json!(named(before, target));
+            entry["at_foe"] = json!(here.iter().any(|(row, _)| text(row, "id") == target));
         }
     }
     // A roll with the name of its own button does not say the name again.
@@ -406,15 +412,23 @@ pub(crate) fn remember_press(
     // Whose dice they were goes with them, for a foe may answer in the same press.
     let actor = text(command, "actor");
     let (mut rolls, mut own, mut theirs) = (Vec::new(), Vec::new(), Vec::new());
+    let mut last = "";
     for roll in open_rolls(saved, applied, alone) {
         let label = text(roll, "label");
         let gap = if label.is_empty() { "" } else { ": " };
         let words = format!("{label}{gap}{}", roll_words(roll));
         let words = words.strip_prefix(&again).unwrap_or(&words).to_string();
         let short = fell_short(roll);
-        match text(roll, "owner") {
+        let beat = !short && !roll["against"].is_null();
+        // What a foe's blow does is rolled after it, with nothing to beat, and the
+        // table saves that die as the player's.
+        let follows = last != actor && !last.is_empty() && roll["against"].is_null();
+        let owner = if follows { last } else { text(roll, "owner") };
+        // A blow that missed does nothing, so no such die comes after it.
+        last = if fell_short(roll) { actor } else { owner };
+        match owner {
             owner if !owner.is_empty() && owner != actor => theirs.push(json!({
-                "who": named(before, owner), "roll": words, "short": short})),
+                "who": named(before, owner), "roll": words, "short": short, "beat": beat})),
             _ => own.push(json!({"roll": words, "short": short})),
         }
         rolls.push(words);
@@ -552,11 +566,18 @@ pub(crate) fn happened(entry: &Value) -> String {
     let changed = |name: &str| {
         rows(entry, "changes").any(|row| row.as_str().is_some_and(|row| row.starts_with(name)))
     };
+    let at_foe = entry["at_foe"] == true;
     for roll in rows(entry, "own_rolls") {
         out.push(format!("{}.", text(roll, "roll")));
         if roll["short"] == true {
             out.push(FAILED.into());
         }
+    }
+    // A model may take a hit for a miss. Someone talked round was not hit.
+    let hurt = |row: &str| row.starts_with(target) && !row.contains("stands down");
+    let rolled = rows(entry, "rolls").next().is_some();
+    if at_foe && rolled && rows(entry, "changes").filter_map(Value::as_str).any(hurt) {
+        out.push(format!("{who} HIT {target}."));
     }
     let foes: Vec<&str> = rows(entry, "foes").filter_map(Value::as_str).collect();
     out.extend(foes.iter().map(|row| format!("{row}.")));
@@ -565,10 +586,15 @@ pub(crate) fn happened(entry: &Value) -> String {
         out.push(format!("{foe} rolls: {}.", text(roll, "roll")));
         if roll["short"] == true {
             out.push(format!("That is too low, so {foe} FAILED."));
+        } else if roll["beat"] == true && changed(who) {
+            out.push(format!("{foe} HIT {who}."));
         }
     }
     out.extend(rows(entry, "changes").filter_map(|row| Some(format!("{}.", row.as_str()?))));
     out.retain(|words| !words.is_empty());
+    if at_foe && foes.is_empty() {
+        out.push(format!("{target} did NOT strike back at {who}."));
+    }
     if !who.is_empty() && !changed(who) {
         let mut names: Vec<&str> = foes
             .iter()
@@ -624,13 +650,14 @@ mod tests {
         let short = |total: i64| fell_short(&json!({"total": total, "against": 14}));
         let rolled = |total: i64| {
             happened(&json!({
-                "who": "Vessa", "did": "Attack", "target": "Ashward",
+                "who": "Vessa", "did": "Attack", "target": "Ashward", "at_foe": true,
                 "rolls": [format!("Total {total}")],
                 "own_rolls": [{"roll": format!("Total {total}"), "short": short(total)}],
                 "changes": []}))
         };
         let missed = rolled(5);
         assert!(missed.contains(FAILED), "{missed}");
+        assert!(missed.contains("Ashward did NOT strike back at Vessa."));
         assert!(
             missed.ends_with("Ashward is as before. It did nothing to them."),
             "{missed}"
@@ -641,9 +668,24 @@ mod tests {
     }
 
     #[test]
+    fn a_foe_that_falls_was_standing_before() {
+        let foe = |now: &str| {
+            [Standing {
+                who: "Ashward".into(),
+                label: "Foe".into(),
+                now: now.into(),
+            }]
+        };
+        assert_eq!(
+            changes(&foe("Health 3"), &foe("down, out of the fight")),
+            ["Ashward: was Health 3, now down, out of the fight"]
+        );
+    }
+
+    #[test]
     fn a_foe_that_misses_is_told_apart_from_the_blow_it_answers() {
         let told = happened(&json!({
-            "who": "Vessa", "did": "Attack", "target": "Ashward",
+            "who": "Vessa", "did": "Attack", "target": "Ashward", "at_foe": true,
             "rolls": ["Total 15 · against 13", "Total 5 · against 12"],
             "own_rolls": [{"roll": "Total 15 · against 13", "short": false}],
             "their_rolls": [{"who": "Ashward", "roll": "Total 5 · against 12", "short": true}],
@@ -651,7 +693,7 @@ mod tests {
             "changes": ["Ashward: Health 8, was Health 14"]}));
         assert_eq!(
             told,
-            "Vessa: Attack, at Ashward. Total 15 · against 13. Ashward: Strikes back. \
+            "Vessa: Attack, at Ashward. Total 15 · against 13. Vessa HIT Ashward. Ashward: Strikes back. \
              Ashward rolls: Total 5 · against 12. That is too low, so Ashward FAILED. \
              Ashward: Health 8, was Health 14. Ashward did NOT hit Vessa."
         );
