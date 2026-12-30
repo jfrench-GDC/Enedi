@@ -4,6 +4,9 @@ inputs:
   cache:
     description: Names the job's own cache of compiled crates.
     default: linux-tests
+  browsers:
+    description: The Playwright browsers to install, or none to skip them and the packages of e2e.
+    default: chromium firefox webkit
 runs:
   using: composite
   steps:
@@ -49,10 +52,13 @@ runs:
     - uses: actions/setup-node@v4
       with:
         node-version: "22"
-    - name: Install the browser used by requirement 22
+    - name: Install the browsers
+      if: inputs.browsers != 'none'
       shell: bash
       working-directory: e2e
+      env:
+        BROWSERS: ${{ inputs.browsers }}
       run: |
         npm ci
-        npx playwright install --with-deps chromium firefox webkit
+        npx playwright install --with-deps $BROWSERS
     - uses: ./.github/actions/wasm-bindgen
