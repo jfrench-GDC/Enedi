@@ -345,6 +345,31 @@ fn a_person_knows_whom_they_are_tied_to_wherever_the_other_is() {
     );
 }
 
+/// A player may ask after a daughter that nobody ever had.
+#[test]
+fn a_person_is_told_not_to_go_along_with_a_made_up_relative() {
+    let table = ember_hollow();
+    let line = "Maren, how is your daughter Elise?";
+    let sent = prompt_to(
+        &table,
+        &[],
+        "pc",
+        line,
+        Some("maren"),
+        Some(&Outcome::default()),
+    );
+    let last = sent.messages.last().unwrap()["content"].as_str().unwrap();
+    assert!(
+        last.contains("Maren has never heard of a person, a thing or a deed that is not listed"),
+        "{last}"
+    );
+    assert!(
+        last.contains("not even one the player calls family of Old Maren"),
+        "{last}"
+    );
+    assert_eq!(last.matches("Elise").count(), 1, "{last}");
+}
+
 /// With nobody spoken to, a question about someone elsewhere has a plain answer.
 #[test]
 fn asking_after_someone_elsewhere_says_that_they_are_not_here() {

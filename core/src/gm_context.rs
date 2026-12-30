@@ -186,8 +186,8 @@ fn bounds(campaign: &Value, graph: &SceneGraph, person: Option<&str>) -> String 
         return format!(
             "[Answer as {name}. All that {name} knows: {known}.{own} If that does not answer the \
              player, {name} says so, in character, and guesses nothing. The player may be wrong or \
-             lying: {name} has never heard of a thing or a deed that is not listed here or in \
-             GAME STATE, and says so. If the player speaks of doing something, {name} does not say \
+             lying: {name} has never heard of a person, a thing or a deed that is not listed here \
+             or in GAME STATE, not even one the player calls family of {name}, and says so. If the player speaks of doing something, {name} does not say \
              that it would fail or be refused.]"
         );
     }
