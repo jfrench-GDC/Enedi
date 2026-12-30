@@ -430,14 +430,23 @@ fn history(
 
 /// The names and secrets a reply must not contain. What a player has typed, or
 /// the author's own words have told the table, is no secret any more. A person
-/// may also name the places and people that they know of.
+/// may also name the places and people that they know of, and tell their own facts.
 fn hidden(
     campaign: &Value,
     transcript: &[Value],
     line: &str,
     person: Option<(&SceneGraph, &str)>,
 ) -> Vec<String> {
-    let theirs = person.map_or(Vec::new(), |(graph, person)| graph.names_known(person));
+    let theirs = person.map_or(Vec::new(), |(graph, person)| {
+        let own = graph.may_say(person).into_iter();
+        let mut theirs = graph.names_known(person);
+        // A fact that is theirs to tell may be told in its own words.
+        theirs.extend(
+            own.chain(graph.notes_of(person, "ready_to_tell"))
+                .map(|line| scenario_play::bare_name(line.trim_end_matches('.')).to_string()),
+        );
+        theirs
+    });
     let heard: Vec<&str> = transcript
         .iter()
         .filter(|row| {
