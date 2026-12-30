@@ -912,7 +912,7 @@ pub fn release_items(s: &Studio) -> Vec<(String, String, String)> {
             )
         })
         .collect();
-    for offer in crate::model::shop_offer_scenarios() {
+    for offer in s.shop_offers() {
         if !items.iter().any(|(_, id, _)| *id == offer.id) {
             items.push(("scenario".into(), offer.id.clone(), offer.title.clone()));
         }
@@ -934,7 +934,7 @@ pub fn featurable(s: &Studio) -> Vec<(String, String)> {
         .filter(|scene| s.in_shop_scenario(scene))
         .map(|scene| (scene.id.clone(), scene.title.clone()))
         .collect();
-    for offer in crate::model::shop_offer_scenarios() {
+    for offer in s.shop_offers() {
         if !scenes.iter().any(|(id, _)| *id == offer.id) {
             scenes.push((offer.id.clone(), offer.title.clone()));
         }

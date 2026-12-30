@@ -6,12 +6,12 @@ use rune_kit::shell::SidebarRow;
 use rune_kit::{Button, ButtonVariant, Field, Kit, TextArea};
 use serde_json::Value;
 
-use crate::model::Studio;
+use crate::model::{CatalogItem, Studio};
 use crate::shell;
 use crate::store::{Checks, ReviewTab, Submission, status_label};
 
-pub fn page(s: &Studio, k: &Kit) -> (El, El, El) {
-    (tabs(s, k), list(s, k), detail(s, k))
+pub fn page(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> (El, El, El) {
+    (tabs(s, k), list(s, k), detail(s, k, layer))
 }
 
 fn tabs(s: &Studio, k: &Kit) -> El {
@@ -30,6 +30,10 @@ fn tabs(s: &Studio, k: &Kit) -> El {
                 .iter()
                 .filter(|row| tab.holds(&row.status))
                 .count(),
+        } + if tab == ReviewTab::Approved {
+            s.shop_catalog().len()
+        } else {
+            0
         };
         let label = if count > 0 {
             format!("{} ({count})", tab.label())
@@ -131,18 +135,170 @@ fn list(s: &Studio, k: &Kit) -> El {
             .cmp(&risk_rank(&b.risk))
             .then_with(|| a.submitted_at.cmp(&b.submitted_at))
     });
+    let catalog = store.review_tab == ReviewTab::Approved;
+    if catalog {
+        column = column.child(shell::kicker(k, "From sellers"));
+    }
     if rows.is_empty() {
         let empty = if store.loading {
             "Loading…"
+        } else if catalog {
+            "Nothing from sellers yet."
         } else {
             "Nothing here."
         };
-        return shell::scrolling(column.child(shell::prose(k, empty)));
+        column = column.child(shell::prose(k, empty));
     }
     for sub in rows {
         column = column.child(submission_row(s, k, sub));
     }
+    if catalog {
+        column = column.child(catalog_list(s, k));
+    }
     shell::scrolling(column)
+}
+
+/// What the Shop lists from Enedi itself, which nobody submitted.
+fn catalog_list(s: &Studio, k: &Kit) -> El {
+    let mut column = col()
+        .w_full()
+        .gap(8.0)
+        .mt(16.0)
+        .key("review-catalog")
+        .child(shell::kicker(k, "Built in"));
+    for item in s.shop_catalog() {
+        let key = item.key();
+        let on = s.platform.store.catalog_pick.as_deref() == Some(key.as_str());
+        let test_key = format!("review-catalog-{}-{}", item.kind, item.id);
+        column = column.child(
+            review_row(on)
+                .on_press(move |s: &mut Studio| s.pick_review_catalog(&key))
+                .key(test_key)
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(4.0)
+                        .child(
+                            text(item.title.clone())
+                                .font(k.ty.body)
+                                .color(shell::bone()),
+                        )
+                        .child(meta(
+                            k,
+                            &format!(
+                                "{} · {}{}",
+                                kind_label(item.kind),
+                                item.system,
+                                if item.hidden {
+                                    " · hidden from the Shop"
+                                } else if item.archived {
+                                    " · archived on this computer"
+                                } else {
+                                    ""
+                                }
+                            ),
+                        )),
+                ),
+        );
+    }
+    column
+}
+
+fn catalog_detail(k: &Kit, item: &CatalogItem, busy: bool) -> El {
+    let (kind, id, hidden) = (item.kind, item.id.clone(), item.hidden);
+    let toggle_id = item.id.clone();
+    let mut body = col()
+        .key("review-catalog-detail")
+        .w_full()
+        .min_w(0.0)
+        .padding(16.0)
+        .gap(14.0)
+        .child(shell::stack_title(k, &item.title))
+        .child(meta(
+            k,
+            &format!("{} · {} · Built in", kind_label(item.kind), item.system),
+        ));
+    if let Some(art) = item
+        .picture
+        .as_deref()
+        .and_then(|id| crate::listings::picture(id, 248.0))
+    {
+        body = body.child(shell::picture(k, &item.title, "", Some(&art)));
+    }
+    if !item.description.trim().is_empty() {
+        body = body.child(shell::prose(k, item.description.trim()));
+    }
+    if let Some(price) = crate::money::asked(item.price_minor, &item.price_currency) {
+        body = body.child(meta(k, &format!("Planned price: {price}")));
+    }
+    body = body
+        .child(shell::shop_credit_pills(k, &item.credit))
+        .child(shell::prose(
+            k,
+            if hidden {
+                "Hidden from the Shop. It still opens and plays for anyone who has it."
+            } else {
+                "This comes with Enedi. Hiding it takes it off the Shop's shelves for everyone. It still opens and plays, and saved campaigns carry on."
+            },
+        ));
+    let mut buttons = row()
+        .w_full()
+        .gap(8.0)
+        .flex_wrap()
+        .child(action(
+            k,
+            "Edit listing",
+            "review-edit",
+            ButtonVariant::Submit,
+            busy,
+            |s| s.edit_listing(),
+        ))
+        .child(action(
+            k,
+            if hidden {
+                "Bring back to the Shop"
+            } else {
+                "Hide from the Shop"
+            },
+            "review-catalog-hide",
+            ButtonVariant::Outline,
+            busy,
+            move |s| s.hide_catalog_item(kind, &toggle_id, !hidden),
+        ));
+    if !hidden {
+        buttons = buttons.child(action(
+            k,
+            "See it in the Shop",
+            "review-catalog-open",
+            ButtonVariant::Ghost,
+            false,
+            move |s| s.open_catalog_item(kind, &id),
+        ));
+    }
+    shell::scrolling(body.child(buttons))
+}
+
+/// One thing to pick from a review list, marked while it is open.
+fn review_row(on: bool) -> El {
+    row()
+        .w_full()
+        .min_w(0.0)
+        .padding(10.0)
+        .radius(6.0)
+        .fill(if on {
+            shell::color("#1c2836")
+        } else {
+            shell::color("#121A24")
+        })
+        .border(
+            1.0,
+            if on {
+                shell::cream().alpha(0.5)
+            } else {
+                shell::color("#243447")
+            },
+        )
 }
 
 fn submission_row(s: &Studio, k: &Kit, sub: &Submission) -> El {
@@ -167,26 +323,9 @@ fn submission_row(s: &Studio, k: &Kit, sub: &Submission) -> El {
             risk_color("high"),
         ));
     }
-    let mut item = row()
-        .w_full()
-        .min_w(0.0)
+    let mut item = review_row(on)
         .gap(12.0)
-        .padding(10.0)
-        .radius(6.0)
         .items_center()
-        .fill(if on {
-            shell::color("#1c2836")
-        } else {
-            shell::color("#121A24")
-        })
-        .border(
-            1.0,
-            if on {
-                shell::cream().alpha(0.5)
-            } else {
-                shell::color("#243447")
-            },
-        )
         .on_press(move |s: &mut Studio| s.pick_review(&id))
         .key(format!("review-{}", sub.id));
     if let Some(art) = crate::store::cover(&sub.id, 48.0) {
@@ -660,6 +799,14 @@ fn decide(s: &Studio, k: &Kit, sub: &Submission) -> El {
         "approved" => {
             buttons = buttons.child(action(
                 k,
+                "Edit listing",
+                "review-edit",
+                ButtonVariant::Submit,
+                busy,
+                |s| s.edit_listing(),
+            ));
+            buttons = buttons.child(action(
+                k,
                 "Remove from the Shop",
                 "review-remove",
                 ButtonVariant::Danger,
@@ -693,8 +840,16 @@ fn decide(s: &Studio, k: &Kit, sub: &Submission) -> El {
     column
 }
 
-fn detail(s: &Studio, k: &Kit) -> El {
+fn detail(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
     let store = &s.platform.store;
+    if let Some(draft) = &store.editing {
+        return crate::listings::editor(s, k, layer, draft);
+    }
+    if let Some(key) = store.catalog_pick.as_deref() {
+        if let Some(item) = s.shop_catalog().iter().find(|item| item.key() == key) {
+            return catalog_detail(k, item, store.working);
+        }
+    }
     let Some(sub) = store.reviewing() else {
         return col().key("review-detail").padding(16.0).child(shell::prose(
             k,

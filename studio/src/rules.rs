@@ -202,32 +202,33 @@ fn shop_detail(s: &Studio, k: &Kit) -> El {
         }
         return column.child(shell::prose(k, "That ruleset is not available."));
     };
-    let family = s.family_name(&book.family);
+    let shown = s.listed_ruleset(book);
     let owned = true; // Catalog entries already live in this window's books.
     let cart_id = pick.to_string();
     let in_cart = s.shop_cart_has(&cart_id);
     let open_id = book.id.clone();
     let buy_id = book.id.clone();
     column = column
-        .child(shell::stack_title(k, &book.name))
-        .child(shell::kicker(k, &family))
+        .child(shell::stack_title(k, &shown.title))
+        .child(shell::kicker(k, &shown.system))
         .child(shell::prose(
             k,
-            if book.says.trim().is_empty() {
+            if shown.description.trim().is_empty() {
                 engine::runtime_label(book)
             } else {
-                book.says.trim()
+                shown.description.trim()
             },
         ))
         .child(shell::prose(k, engine::runtime_label(book)))
-        .child(shell::shop_credit_pills(k, &book.credit))
+        .child(shell::shop_credit_pills(k, &shown.credit))
+        .children(crate::community::catalog_price(s, k, &shown))
         .child(shell::shop_library_line(k, owned))
         .child(shell::shop_purchase_actions(
             k,
             owned,
             in_cart,
             &book.id,
-            &book.name,
+            &shown.title,
             &cart_id,
             move |s| s.buy_shop_ruleset(&buy_id),
         ));
@@ -262,16 +263,22 @@ fn shop_detail(s: &Studio, k: &Kit) -> El {
 fn shelf(s: &Studio, k: &Kit) -> El {
     let books = s.books.iter().filter(|book| {
         let held = s.book_archived(&book.id);
-        held == s.archived_view && (s.rules_mine || s.in_shop_ruleset(book))
+        held == s.archived_view
+            && (s.rules_mine
+                || s.in_shop_ruleset(book)
+                || (s.archived_view && s.catalog_ruleset(book)))
     });
     let mut cards = Vec::new();
-    if !s.rules_mine && !s.archived_view {
+    if let Some(struggle) = s
+        .shop_card_struggle()
+        .filter(|_| !s.rules_mine && !s.archived_view)
+    {
         let owned = s.books.iter().any(|book| book.id == "card-struggle");
         let foot = if owned { "Written only" } else { "For sale" };
         cards.push(
             shell::cover(
                 k,
-                "Card struggle",
+                &struggle.title,
                 foot,
                 s.shop_pick.as_deref() == Some("ruleset:card-struggle"),
             )
@@ -301,10 +308,18 @@ fn shelf(s: &Studio, k: &Kit) -> El {
         let restore_id = id.clone();
         let delete_id = id.clone();
         let pending = format!("book:{id}");
-        let art = crate::pictures::open_book_cover(&book.art, &book.id);
         let mine = s.rules_mine;
+        let own_art = || crate::pictures::open_book_cover(&book.art, &book.id);
+        // Your Stuff names a rule set the way its own pages do.
+        let (title, art) = if mine {
+            (book.name.clone(), own_art())
+        } else {
+            let shown = s.listed_ruleset(book);
+            let art = shown.art(shell::COVER_CARD_W, own_art);
+            (shown.title, art)
+        };
         let mut card = col().w(shell::COVER_CARD_W).gap(8.0).child(
-            shell::cover_with_art(k, &book.name, &foot, on, art.as_ref())
+            shell::cover_with_art(k, &title, &foot, on, art.as_ref())
                 .on_press(move |s: &mut Studio| {
                     if mine {
                         s.open_rules_book(&id);
