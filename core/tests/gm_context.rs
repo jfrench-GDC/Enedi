@@ -425,3 +425,107 @@ fn a_person_recalls_what_they_heard_and_not_what_was_said_elsewhere() {
     let scene = prompt(&table, &[], "pc", "I look about.");
     assert!(!json!(scene.messages).to_string().contains("I promise"));
 }
+
+/// Wren as an author fills in her sheet, in the cottage with the player.
+fn wren_on_a_sheet() -> Value {
+    let mut table = ember_hollow();
+    table["current_location"] = json!("the-cottage");
+    table["scenario"]["party"][0]["appearance"] = json!("Tall, with a scarred chin.");
+    let people = table["scenario"]["npcs"].as_array_mut().unwrap();
+    let wren = people.iter_mut().find(|row| row["id"] == "wren").unwrap();
+    for (key, value) in [
+        ("appearance", json!("Slight and frost-pale.")),
+        ("voice", json!("Low and fast.")),
+        ("mannerisms", json!("Looks at the fire before she answers.")),
+        ("fears", json!("The cold finding her again.")),
+        ("dialogue_exemplars", json!(["Shut the door. It gets in."])),
+        (
+            "false_beliefs",
+            json!(["the guardian cannot leave its clearing"]),
+        ),
+        (
+            "knowledge_boundaries",
+            json!(["who gave the guard his orders"]),
+        ),
+        ("relationships", Value::Null),
+        (
+            "knows",
+            json!([
+            {"person": "halven", "tie": "her brother", "feels": "angry that he stayed"}]),
+        ),
+        (
+            "known_places",
+            json!([
+            {"place": "the-hollow", "how": "well", "note": "terrified of it"},
+            {"place": "the-square", "how": "never"}]),
+        ),
+        (
+            "secrets",
+            json!([
+            {"text": "she left a friend behind", "needs": "rescued_wren"},
+            {"text": "she stole the ember"}]),
+        ),
+        (
+            "hidden_things",
+            json!([
+            {"item": "warm-stone", "where": "carried", "note": "still warm"},
+            {"name": "Frost on the window", "where": "behind", "note": "it is spreading"}]),
+        ),
+    ] {
+        wren[key] = value;
+    }
+    table
+}
+
+#[test]
+fn a_person_is_played_from_their_character_sheet() {
+    let mut table = wren_on_a_sheet();
+    let told = |table: &Value| {
+        let sent = prompt_to(table, &[], "pc", "Hello.", Some("wren"), None);
+        json!(sent.messages).to_string()
+    };
+    let facts = |known: Value| json!([{"id": "rescued_wren", "text": "The party rescued Wren.", "known_by": known}]);
+    table["facts"] = facts(json!([]));
+    let words = told(&table);
+    for part in [
+        "voice: Low and fast.",
+        "habits: Looks at the fire",
+        "fears: The cold finding her",
+        "Shut the door. It gets in.",
+        "the guardian cannot leave its clearing",
+        "they know nothing of this: who gave the guard his orders",
+        "True of Wren, who never denies it: her brother",
+        "Wren feels: angry that he stayed",
+        "The Hollow: known well. Wren thinks: terrified of it",
+        "Frost on the window: it is spreading",
+        "Warm Hearthstone: on them, out of sight. still warm",
+        "Vessa: Tall, with a scarred chin; ",
+        "Wren is keeping something back",
+    ] {
+        assert!(words.contains(part), "missing {part}: {words}");
+    }
+    for part in ["left a friend", "stole the ember", "The Square: "] {
+        assert!(!words.contains(part), "leaked {part}: {words}");
+    }
+    // One secret waits for a fact, and the other for nothing that can come.
+    table["facts"] = facts(json!(["pc"]));
+    let words = told(&table);
+    assert!(words.contains("she left a friend behind"), "{words}");
+    assert!(!words.contains("stole the ember"), "{words}");
+}
+
+#[test]
+fn the_scene_shows_how_people_look_and_nothing_else_of_their_sheet() {
+    let sent = prompt(&wren_on_a_sheet(), &[], "pc", "I look about.");
+    let words = json!(sent.messages).to_string();
+    assert!(words.contains("looks: Slight and frost-pale"), "{words}");
+    assert!(words.contains("Vessa looks: Tall"), "{words}");
+    for private in [
+        "angry that he stayed",
+        "friend behind",
+        "Frost on the window",
+        "The cold finding",
+    ] {
+        assert!(!words.contains(private), "leaked {private}: {words}");
+    }
+}

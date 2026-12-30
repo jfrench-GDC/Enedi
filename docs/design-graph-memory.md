@@ -265,3 +265,22 @@ The person is whoever the line names. If it names nobody, the model that reads t
 - Parity tests: `engine/tests/test_mnestic_parity.py`  
 - Incremental sync tests: `engine/tests/test_mnestic_incremental.py`  
 - Ontology guard: `engine/tests/test_ontology.py`
+
+## The character sheet (2026-12-30)
+
+An author fills in a person on one page of Studio: open an adventure, choose
+**NPCs**, then the person. Every field is optional, and each one has a reader:
+
+| On the sheet | In the file | What reads it |
+| --- | --- | --- |
+| Looks | `appearance`, `clothing`, `movement`, `distinguishing_features` | Everyone who sees them, on people and on party characters |
+| What drives them, and how they talk | `personality`, `motivations`, `values`, `fears`, `backstory`, `voice`, `mannerisms`, `dialogue_exemplars` | The person's own prompt |
+| Who they know | `knows: [{person, tie, feels}]` | A `knows_person` link. The other side's feeling is on the other person's row |
+| Where they know | `known_places: [{place, how, note}]` | A `knows_place` link. `how` is `well`, `been`, `heard` or `never`; without it, the map decides |
+| What they know | `knowledge`, `false_beliefs`, `knowledge_boundaries` | What they may say, what they say wrongly, and what they know nothing of |
+| Secrets | `secrets: [{text, needs}]` | Left out of the prompt until a player learns the fact in `needs`. Until then the prompt says only that something is kept back |
+| Things only they know about | `hidden_things: [{item or name, where, at, note}]` | A `knows_thing` link. `where` is `carried`, `stored` or `behind` the players |
+
+The panel beside the page comes from `character_brief`, which walks the same graph
+as play does, on a table where nothing has happened yet. A line of `relationships`
+that names somebody is offered as a link, and only the author's press makes it one.

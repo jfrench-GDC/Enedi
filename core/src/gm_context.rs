@@ -597,6 +597,12 @@ fn told(campaign: &Value, graph: &SceneGraph, person: Option<&str>) -> String {
         .map(|seat| seat_name(campaign, seat))
         .collect();
     lines.push(format!("The players: {}", party.join(", ")));
+    if person.is_none() {
+        for looks in graph.looks() {
+            let label = format!("  {} looks: ", seat_name(campaign, &looks.seat));
+            push_text(&mut lines, &label, &graph.appearance(&looks.seat));
+        }
+    }
     let reached = |row: &&Value| scene.contains(text(row, "id"));
     section(
         &mut lines,
@@ -657,6 +663,9 @@ fn people(lines: &mut Vec<String>, campaign: &Value, graph: &SceneGraph, person:
     lines.push("People here. Everyone else in the story is somewhere else:".into());
     for row in &here {
         lines.push(format!("  - {}", text(row, "name")));
+        if person != Some(text(row, "id")) {
+            push_text(lines, "      looks: ", &graph.appearance(text(row, "id")));
+        }
         if person.is_none() {
             push_text(
                 lines,
@@ -674,14 +683,48 @@ fn people(lines: &mut Vec<String>, campaign: &Value, graph: &SceneGraph, person:
     ));
     let person = text(row, "id");
     for (key, label) in [
+        ("aliases", "also called"),
+        ("pronouns", "pronouns"),
+        ("age", "age"),
+        ("origin", "from"),
+        ("short_description", "in short"),
         ("personality", "manner"),
+        ("values", "believes in"),
         ("motivations", "wants"),
+        ("fears", "fears"),
+        ("backstory", "past"),
         ("relationships", "ties"),
+        ("voice", "voice"),
+        ("mannerisms", "habits"),
     ] {
         let words = graph.notes_of(person, key).join("; ");
         push_text(lines, &format!("  {label}: "), &words);
     }
+    push_text(lines, "  looks: ", &graph.appearance(person));
+    let sample = graph.notes_of(person, "dialogue_exemplars");
+    if !sample.is_empty() {
+        lines.push(format!(
+            "How {name} sounds. Speak in this way, and do not repeat these lines:"
+        ));
+        lines.extend(sample.iter().map(|line| format!("  - {line}")));
+    }
+    if graph.keeps_back(person) {
+        lines.push(format!(
+            "{name} is keeping something back. If pressed, {name} turns the talk elsewhere and \
+             never says what it is."
+        ));
+    }
     acquainted(lines, graph, person);
+    let behind = graph.sees_behind(person);
+    if !behind.is_empty() {
+        lines.push(format!(
+            "What {name} sees behind the players, who do not see it. {name} may speak of it:"
+        ));
+        lines.extend(behind.iter().map(|(thing, note)| match note.as_str() {
+            "" => format!("  - {thing}"),
+            note => format!("  - {thing}: {note}"),
+        }));
+    }
     let things = graph.things_known(person);
     if !things.is_empty() {
         lines.push(format!(
@@ -708,6 +751,7 @@ fn sight(lines: &mut Vec<String>, campaign: &Value, graph: &SceneGraph, name: &s
         "What {name} sees of the players. {name} does not see what is in their packs:"
     ));
     for looks in graph.looks() {
+        let own = graph.appearance(&looks.seat);
         let mut seen: Vec<String> = looks
             .gear
             .iter()
@@ -722,6 +766,9 @@ fn sight(lines: &mut Vec<String>, campaign: &Value, graph: &SceneGraph, name: &s
                 .filter(|words| !words.is_empty())
                 .map(str::to_string),
         );
+        if !own.is_empty() {
+            seen.insert(0, own);
+        }
         let who = seat_name(campaign, &looks.seat);
         lines.push(format!("  - {who}: {}", seen.join("; ")));
     }
@@ -754,12 +801,16 @@ fn acquainted(lines: &mut Vec<String>, graph: &SceneGraph, person: &str) {
                 // Said plainly, or a small model has them deny their own family.
                 tie => format!(". True of {name}, who never denies it: {tie}"),
             };
+            let feels = match row.feels.as_str() {
+                "" => String::new(),
+                feels => format!(". {name} feels: {feels}"),
+            };
             let at = match (graph.stands_here(&row.id), row.home.as_str()) {
                 (true, _) => ", who is here".to_string(),
                 (_, "") => String::new(),
                 (_, home) => format!(", usually found at {home}"),
             };
-            format!("  - {}{at}{tie}", row.name)
+            format!("  - {}{at}{tie}{feels}", row.name)
         }));
     }
     let places = graph.places_known(person);
@@ -768,10 +819,16 @@ fn acquainted(lines: &mut Vec<String>, graph: &SceneGraph, person: &str) {
         lines.extend(places.iter().map(|(id, well)| {
             let how = match well {
                 Familiar::Home => "where they are usually found",
+                Familiar::Well => "known well",
+                Familiar::Been => "they have been there",
                 Familiar::Near => "one step from there",
                 Familiar::HeardOf => "known by name",
             };
-            format!("  - {}: {how}", graph.name(id))
+            let more = match graph.thinks_of(person, id).as_str() {
+                "" => String::new(),
+                note => format!(". {name} thinks: {note}"),
+            };
+            format!("  - {}: {how}{more}", graph.name(id))
         }));
     }
 }
@@ -801,6 +858,14 @@ fn reminders(graph: &SceneGraph, person: &str) -> Vec<String> {
 /// What a person knows, with what they have told the players already.
 fn knows(campaign: &Value, graph: &SceneGraph, person: &str) -> Vec<String> {
     let mut out = graph.may_say(person);
+    out.extend(graph.notes_of(person, "false_beliefs"));
+    out.extend(graph.notes_of(person, "ready_to_tell"));
+    out.extend(
+        graph
+            .notes_of(person, "knowledge_boundaries")
+            .into_iter()
+            .map(|line| format!("they know nothing of this: {line}")),
+    );
     out.extend(
         table_facts::said_by(campaign, person)
             .into_iter()

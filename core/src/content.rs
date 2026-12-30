@@ -838,6 +838,27 @@ const PERSON_FIELDS: &[&str] = &[
     "motivations",
     "knowledge",
     "relationships",
+    "aliases",
+    "pronouns",
+    "age",
+    "origin",
+    "short_description",
+    "appearance",
+    "movement",
+    "clothing",
+    "distinguishing_features",
+    "values",
+    "fears",
+    "backstory",
+    "voice",
+    "mannerisms",
+    "dialogue_exemplars",
+    "false_beliefs",
+    "knowledge_boundaries",
+    "knows",
+    "known_places",
+    "secrets",
+    "hidden_things",
     "location",
     "portrait",
     "lines",
@@ -849,6 +870,42 @@ const PERSON_FIELDS: &[&str] = &[
     "hp",
     "hidden",
 ];
+/// What a character sheet says in the author's own words.
+pub const SHEET_TEXTS: &[&str] = &[
+    "pronouns",
+    "age",
+    "origin",
+    "short_description",
+    "appearance",
+    "movement",
+    "clothing",
+    "distinguishing_features",
+    "values",
+    "fears",
+    "backstory",
+    "voice",
+    "mannerisms",
+];
+/// What it says one line at a time.
+pub const SHEET_LINES: &[&str] = &[
+    "aliases",
+    "dialogue_exemplars",
+    "false_beliefs",
+    "knowledge_boundaries",
+];
+/// Its lists of rows: the field, what a row holds, and what a row cannot do without.
+pub const SHEET_ROWS: &[(&str, &[&str], &str)] = &[
+    ("knows", &["person", "tie", "feels"], "person"),
+    ("known_places", &["place", "how", "note"], "place"),
+    ("secrets", &["text", "needs"], "text"),
+    (
+        "hidden_things",
+        &["item", "name", "where", "at", "note"],
+        "where",
+    ),
+];
+const PLACE_KNOWN: &[&str] = &["well", "been", "heard", "never"];
+const THING_KEPT: &[&str] = &["carried", "stored", "behind"];
 const PLACE_FIELDS: &[&str] = &[
     "id",
     "name",
@@ -2033,8 +2090,132 @@ fn person_list(object: &mut Map<String, Value>) -> Option<Diagnostic> {
         if let Some(problem) = dialogue_lines(person, &path) {
             return Some(problem);
         }
+        if let Some(problem) = character_sheet(person, &path) {
+            return Some(problem);
+        }
     }
     None
+}
+
+/// The parts of a person that say how they look, talk and feel, and what they
+/// know of. Every one is optional.
+fn character_sheet(person: &mut Map<String, Value>, path: &str) -> Option<Diagnostic> {
+    for key in SHEET_TEXTS {
+        // An age may be written as a number.
+        if let Some(number) = person.get(*key).filter(|value| value.is_number()) {
+            let words = number.to_string();
+            person.insert((*key).into(), json!(words));
+        }
+        trim_string(person, key);
+        drop_if_null(person, key);
+        if let Some(problem) = optional_text(person, key, path) {
+            return Some(problem);
+        }
+        drop_if_blank(person, key);
+    }
+    for key in SHEET_LINES {
+        if let Some(problem) = prose_lines(person, key, path, "INVALID_PERSON") {
+            return Some(problem);
+        }
+    }
+    for (key, allowed, needed) in SHEET_ROWS {
+        drop_if_null(person, key);
+        let Some(value) = person.get_mut(*key) else {
+            continue;
+        };
+        let at = format!("{path}/{key}");
+        let wrong = |at: &str, message: String| {
+            Some(diagnostic(
+                at,
+                "INVALID_PERSON",
+                format!("{message} This file was not imported."),
+            ))
+        };
+        let Some(rows) = value.as_array_mut() else {
+            return wrong(&at, format!("{key} must be a list."));
+        };
+        for (index, row) in rows.iter_mut().enumerate() {
+            let at = format!("{at}/{index}");
+            let Some(row) = row.as_object_mut() else {
+                return wrong(&at, format!("each row of {key} needs a {needed}."));
+            };
+            if let Some(problem) = unsupported_key(row, allowed, &at) {
+                return Some(problem);
+            }
+            for field in *allowed {
+                trim_string(row, field);
+                drop_if_null(row, field);
+                if let Some(problem) = optional_text(row, field, &at) {
+                    return Some(problem);
+                }
+                drop_if_blank(row, field);
+            }
+            let word = |field: &str| row.get(field).and_then(Value::as_str);
+            if word(needed).is_none() {
+                return wrong(&at, format!("each row of {key} needs a {needed}."));
+            }
+            for (field, words) in [("how", PLACE_KNOWN), ("where", THING_KEPT)] {
+                if word(field).is_some_and(|said| !words.contains(&said)) {
+                    let message = format!("{field} must be one of: {}.", words.join(", "));
+                    return wrong(&format!("{at}/{field}"), message);
+                }
+            }
+            if *key == "hidden_things" && word("item").is_some() == word("name").is_some() {
+                return wrong(
+                    &at,
+                    "a hidden thing is either an item of this file or a name.".into(),
+                );
+            }
+        }
+        if rows.is_empty() {
+            person.remove(*key);
+        }
+    }
+    None
+}
+
+/// What the character sheets point at that this file does not hold.
+fn sheet_links(document: &SavedScenario) -> Vec<Diagnostic> {
+    let party = document.party.iter();
+    let people: BTreeSet<&str> = document
+        .npcs
+        .iter()
+        .map(|person| person.id.as_str())
+        .chain(party.filter_map(|row| row.get("id").and_then(Value::as_str)))
+        .collect();
+    let places: BTreeSet<&str> = document
+        .locations
+        .iter()
+        .map(|row| row.id.as_str())
+        .collect();
+    let items: BTreeSet<&str> = document.items.iter().map(|row| row.id.as_str()).collect();
+    let facts: BTreeSet<&str> = document.facts.iter().map(|row| row.id.as_str()).collect();
+    let links = [
+        ("knows", "person", &people, "a person"),
+        ("known_places", "place", &places, "a place"),
+        ("secrets", "needs", &facts, "a fact"),
+        ("hidden_things", "item", &items, "an item"),
+        ("hidden_things", "at", &places, "a place"),
+    ];
+    let mut problems = Vec::new();
+    for (index, person) in document.npcs.iter().enumerate() {
+        for (list, field, ids, what) in &links {
+            let rows = person.kept.get(*list).and_then(Value::as_array);
+            for (at, row) in rows.into_iter().flatten().enumerate() {
+                let Some(id) = row[*field].as_str().filter(|id| !ids.contains(id)) else {
+                    continue;
+                };
+                problems.push(diagnostic(
+                    &format!("/npcs/{index}/{list}/{at}/{field}"),
+                    "UNKNOWN_REFERENCE",
+                    format!(
+                        "{field} \"{id}\" is not {what} in this file. Point it at one this document already names. This file was not imported."
+                    ),
+                ));
+            }
+        }
+    }
+    problems
 }
 
 fn dialogue_lines(person: &mut Map<String, Value>, path: &str) -> Option<Diagnostic> {
@@ -2848,6 +3029,7 @@ fn scenario_links(document: &SavedScenario) -> Vec<Diagnostic> {
             }
         }
     }
+    problems.extend(sheet_links(document));
     for (index, item) in document.items.iter().enumerate() {
         if !item.at.is_empty() && !ids.contains(item.at.as_str()) {
             problems.push(diagnostic(
@@ -3488,6 +3670,51 @@ mod tests {
         let compiled = parsed(&crate::compile_json(&document.to_string()).unwrap());
         assert_eq!(compiled["plan"], Value::Null);
         assert!(compiled["plan"].get("features").is_none());
+    }
+
+    #[test]
+    fn a_character_sheet_is_kept_and_what_it_points_at_must_exist() {
+        let sheet = json!({
+            "id": "wren", "name": "Wren", "age": 19, "voice": " Low and fast. ", "fears": "",
+            "aliases": ["Little Bird"], "false_beliefs": ["it cannot leave"],
+            "knows": [{"person": "halven", "tie": "her brother", "feels": "angry"}],
+            "known_places": [{"place": "quay", "how": "well"}],
+            "secrets": [{"text": "she ran", "needs": ""}],
+            "hidden_things": [{"name": "frost", "where": "behind"}],
+        });
+        let import = |change: &dyn Fn(&mut Value)| -> Value {
+            let mut source = json!({"id": "s", "title": "S", "starting_location": "quay",
+                "locations": [{"id": "quay", "name": "Quay"}],
+                "npcs": [sheet.clone(), {"id": "halven", "name": "Halven"}]});
+            change(&mut source["npcs"][0]);
+            serde_json::from_str(&import_scenario(&source.to_string())).unwrap()
+        };
+        let kept = import(&|_| {});
+        assert_eq!(kept["ok"], true, "{kept}");
+        let wren = &kept["document"]["npcs"][0];
+        assert_eq!(wren["age"], "19");
+        assert_eq!(wren["voice"], "Low and fast.");
+        assert!(wren.get("fears").is_none());
+        assert_eq!(wren["knows"], sheet["knows"]);
+        assert_eq!(wren["secrets"], json!([{"text": "she ran"}]));
+        for (path, value) in [
+            ("/knows/0/person", "nobody"),
+            ("/known_places/0/place", "nowhere"),
+            ("/known_places/0/how", "sort of"),
+            ("/secrets/0/needs", "no-fact"),
+            ("/hidden_things/0/where", "lost"),
+            ("/hidden_things/0/at", "nowhere"),
+        ] {
+            let refused = import(&|row| {
+                let (row_path, field) = path.rsplit_once('/').unwrap();
+                row.pointer_mut(row_path).unwrap()[field] = json!(value);
+            });
+            assert_eq!(refused["ok"], false, "{path}");
+            let named = refused["diagnostics"][0]["path"].as_str().unwrap();
+            assert_eq!(named, format!("/npcs/0{path}"));
+        }
+        let both = import(&|row| row["hidden_things"][0]["item"] = json!("lamp"));
+        assert_eq!(both["ok"], false);
     }
 
     #[test]
