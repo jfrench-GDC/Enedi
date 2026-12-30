@@ -1,6 +1,7 @@
 //! Reading the selected row into its fields, and writing the fields back.
 
 use super::*;
+use enedi_core::scene_graph::LOOKS;
 
 impl Studio {
     pub(super) fn fields_of(&self) -> (String, String) {
@@ -289,6 +290,7 @@ impl Studio {
                 {
                     person_pairs(&mut pairs, person);
                 }
+                character::felt_back(&mut pairs, self.open_scenario(), id);
             }
             Selection::Item(id) => {
                 if let Some(item) = self
@@ -347,6 +349,8 @@ impl Studio {
                 {
                     pairs.push(("name".into(), sheet.name.clone()));
                     pairs.extend(sheet.fields.iter().flat_map(crate::sheet_parts::drafts));
+                    let unwritten = LOOKS.iter().filter(|key| !sheet.has(key));
+                    pairs.extend(unwritten.map(|key| (format!("sheet.{key}"), String::new())));
                 }
             }
             Selection::Reaction(id) => {
@@ -703,6 +707,7 @@ impl Studio {
                     person.motivations = get("motivations");
                     person.knowledge = get("knowledge");
                     person.relationships = get("relationships");
+                    character::read(&mut person.sheet, &drafts);
                     person.reacts_to = get("reacts");
                     person.plea_dc = get("plea_dc");
                     person.knife_dc = get("knife_dc");
@@ -735,6 +740,9 @@ impl Studio {
                         .iter()
                         .map(|key| ((*key).to_string(), sound_from(&get, key)))
                         .collect();
+                }
+                if let Some(scene) = self.open_scenario_mut() {
+                    character::feel_back(scene, &id, &drafts);
                 }
             }
             Selection::Item(id) => {
@@ -941,6 +949,14 @@ impl Studio {
                     .and_then(|scene| scene.sheets.iter_mut().find(|sheet| sheet.id == id))
                 {
                     sheet.name = get("name");
+                    for key in LOOKS {
+                        if !sheet.has(key) && !get(&format!("sheet.{key}")).trim().is_empty() {
+                            sheet.fields.push(SheetField {
+                                key: (*key).into(),
+                                ..Default::default()
+                            });
+                        }
+                    }
                     for field in &mut sheet.fields {
                         field.value =
                             crate::sheet_parts::written(field, |key| drafts.get(key).cloned());

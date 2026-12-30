@@ -9494,6 +9494,211 @@ with tempfile.TemporaryDirectory() as directory:
         }
     }
 
+    /// Ember Hollow as an author's own adventure, on Wren's character sheet.
+    fn wrens_sheet(width: f32, height: f32) -> Runtime<Studio> {
+        let env = Env {
+            system_dark: true,
+            scale: 2.0,
+        };
+        let mut rt = Runtime::new(Studio::sample(), view, (width, height), env);
+        rt.state.open_scenario_board("ember-hollow");
+        rt.state.open_scenario_mut().unwrap().built_in = false;
+        rt.state.open_character_sheet("wren");
+        rt.invalidate();
+        settle(&mut rt);
+        rt
+    }
+
+    fn wren(rt: &Runtime<Studio>) -> &crate::model::Person {
+        let people = &rt.state.open_scenario().unwrap().people;
+        people.iter().find(|person| person.id == "wren").unwrap()
+    }
+
+    #[test]
+    fn a_character_sheet_is_filled_in_and_saved_with_the_adventure() {
+        let mut rt = wrens_sheet(1200.0, 760.0);
+        // `click` would press a control that lies under the toolbar.
+        let show = |rt: &mut Runtime<Studio>, key: &str| {
+            let key = key.to_string();
+            rt.update(|_, tx| tx.scroll_into_view(key));
+            settle(rt);
+        };
+        show(&mut rt, "link-halven");
+        click(&mut rt, "link-halven");
+        settle(&mut rt);
+        let knows = &wren(&rt).sheet.rows["knows"][0];
+        assert_eq!(knows["person"], "halven");
+        assert_eq!(knows["tie"], "sister of Guard Halven");
+        assert_eq!(wren(&rt).relationships, "", "the note moved to the row");
+        assert!(rt.find("link-halven").is_none());
+
+        for (key, words) in [
+            ("who.voice", "Low and fast."),
+            ("who.knows.0.feels", "Angry."),
+            ("who.knows.0.theirs", "Ashamed."),
+            ("who.place.the-square", "Too open."),
+        ] {
+            show(&mut rt, key);
+            click(&mut rt, key);
+            type_into(&mut rt, words);
+        }
+        show(&mut rt, "add-known_places-place");
+        click(&mut rt, "add-known_places-place");
+        settle(&mut rt);
+        let at = wren(&rt).sheet.rows["known_places"].len() - 1;
+        let row = [("place", "the-hollow")];
+        rt.state.set_character_cells("known_places", at, &row);
+        rt.state
+            .add_character_row("hidden_things", &[("name", "Frost"), ("where", "behind")]);
+        // A row that was only added is not written.
+        rt.state.add_character_row("secrets", &[("text", "")]);
+        rt.invalidate();
+        settle(&mut rt);
+        assert_eq!(wren(&rt).sheet.words["voice"], "Low and fast.");
+
+        let root = std::env::temp_dir().join(format!("enedi-sheet-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let scene = rt.state.open_scenario().unwrap().clone();
+        std::fs::write(root.join(&scene.file), &scene.source_yaml).unwrap();
+        let saved = catalog::apply_board_in(&scene, false, true, &root).unwrap();
+        assert_eq!(saved["ok"], true, "{saved}");
+        let file = std::fs::read_to_string(root.join(&scene.file)).unwrap();
+        std::fs::remove_dir_all(&root).ok();
+        let read: serde_json::Value =
+            serde_json::from_str(&enedi_core::content::import_scenario(&file)).unwrap();
+        let person = |id: &str| {
+            let people = read["document"]["npcs"].as_array().unwrap();
+            people.iter().find(|row| row["id"] == id).unwrap().clone()
+        };
+        let saved = person("wren");
+        assert_eq!(saved["voice"], "Low and fast.");
+        assert_eq!(saved["knows"][0]["feels"], "Angry.");
+        assert_eq!(
+            saved["known_places"],
+            serde_json::json!([{"place": "the-square", "note": "Too open."},
+                               {"place": "the-hollow", "how": "well"}])
+        );
+        assert_eq!(saved["hidden_things"][0]["name"], "Frost");
+        assert!(saved.get("secrets").is_none());
+        assert_eq!(
+            person("halven")["knows"],
+            serde_json::json!([{"person": "wren", "feels": "Ashamed."}])
+        );
+    }
+
+    #[test]
+    fn a_player_character_says_how_they_look() {
+        let mut rt = wrens_sheet(1200.0, 760.0);
+        rt.state.set_section(crate::model::Section::Sheets.index());
+        rt.state.draft_mut("sheet.appearance").text = "Tall.".into();
+        rt.state.commit_selection();
+        let sheet = &rt.state.open_scenario().unwrap().sheets[0];
+        let looks = sheet.fields.iter().find(|field| field.key == "appearance");
+        assert_eq!(looks.unwrap().value, "Tall.");
+        assert!(!sheet.has("clothing"), "a blank field is not added");
+    }
+
+    /// The character sheet, for a look. `cargo test shoot_character_sheet -- --ignored`.
+    #[test]
+    #[ignore]
+    fn shoot_character_sheet() {
+        use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer};
+        let gpu = Gpu::headless();
+        std::fs::create_dir_all("/tmp/sheet").ok();
+        for (name, width, height, filled) in [
+            ("empty", 1440u32, 900u32, false),
+            ("filled", 1440, 3300, true),
+            ("window", 1100, 760, true),
+            ("phone", 420, 4200, true),
+        ] {
+            let mut rt = wrens_sheet(width as f32, height as f32);
+            for font in [
+                &include_bytes!("../assets/fonts/IMFeENrm28P.ttf")[..],
+                include_bytes!("../assets/fonts/IMFeENsc28P.ttf"),
+                include_bytes!("../assets/fonts/Alegreya-Regular.ttf"),
+                include_bytes!("../assets/fonts/Alegreya-Medium.ttf"),
+            ] {
+                rt.add_font(font.to_vec());
+            }
+            rt.set_font_families("Alegreya", "ui-monospace");
+            rt.invalidate();
+            settle(&mut rt);
+            if filled {
+                let people = &mut rt.state.open_scenario_mut().unwrap().people;
+                let wren = people.iter_mut().find(|row| row.id == "wren").unwrap();
+                for (key, words) in [
+                    ("pronouns", "she/her"),
+                    ("age", "Nineteen"),
+                    ("origin", "Ember Hollow"),
+                    (
+                        "short_description",
+                        "The guard’s missing sister, back from the Hollow.",
+                    ),
+                    (
+                        "appearance",
+                        "Slight, frost-pale, dark hair cut short with a knife.",
+                    ),
+                    ("clothing", "A borrowed shawl over a torn coat."),
+                    ("voice", "Low and fast. Short sentences."),
+                    ("mannerisms", "Looks at the fire before she answers."),
+                    ("dialogue_exemplars", "Shut the door. Please. It gets in."),
+                    ("false_beliefs", "The guardian can’t leave the Hollow."),
+                ] {
+                    wren.sheet.words.insert(key.into(), words.into());
+                }
+                for (list, cells) in [
+                    (
+                        "knows",
+                        vec![
+                            ("person", "maren"),
+                            ("tie", "shelter"),
+                            ("feels", "Trusts her"),
+                        ],
+                    ),
+                    ("knows", vec![("person", "pc"), ("tie", "a stranger")]),
+                    (
+                        "known_places",
+                        vec![
+                            ("place", "the-hollow"),
+                            ("how", "well"),
+                            ("note", "Terrified of it"),
+                        ],
+                    ),
+                    (
+                        "secrets",
+                        vec![("text", "She left someone behind"), ("needs", "passage")],
+                    ),
+                    (
+                        "hidden_things",
+                        vec![("item", "warm-stone"), ("where", "carried")],
+                    ),
+                    (
+                        "hidden_things",
+                        vec![
+                            ("name", "The frost on the window"),
+                            ("where", "behind"),
+                            ("note", "It is spreading"),
+                        ],
+                    ),
+                ] {
+                    rt.state.add_character_row(list, &cells);
+                }
+                rt.invalidate();
+                settle(&mut rt);
+            }
+            let mut renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
+            let target = Offscreen::new(&gpu.device, width * 2, height * 2);
+            renderer.render_runtime_to_offscreen(&gpu.device, &gpu.queue, &target, &mut rt);
+            rune::render::write_png(
+                std::path::Path::new(&format!("/tmp/sheet/{name}.png")),
+                width * 2,
+                height * 2,
+                &target.read(&gpu.device),
+            )
+            .expect("png");
+        }
+    }
+
     /// The scenario board's Playtest page: loaded, empty, failed, and one playthrough.
     /// `cargo test shoot_playtest_page -- --ignored`.
     #[test]
