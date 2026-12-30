@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from .test_native_desk_parity import GUEST_TOKEN, HOST_TOKEN, Desk, NativeTable
+from .native_table import GUEST_TOKEN, HOST_TOKEN, Desk, NativeTable
 
 ROOT = Path(__file__).resolve().parents[1]
 SCENARIO = ROOT / "tests" / "python_games" / "scenarios" / "nightmare_dicebound.yaml"

@@ -11,6 +11,7 @@
 //! that hands out a fact.
 
 use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
 
 use crate::knowledge::learned;
 
@@ -46,6 +47,7 @@ pub fn is_scenario_command(kind: &str) -> bool {
             | "defeat"
             | "ai_permissions"
             | "choose_character"
+            | "review_journal"
     )
 }
 
@@ -108,7 +110,8 @@ pub fn apply(campaign: &Value, command: &Value, by: Authority) -> Result<Value, 
     if matches!(by, Authority::Seat("")) {
         return Err("Choose a seat first.".into());
     }
-    if by != Authority::Gm && over(campaign) {
+    // The journal can still be read once the story has ended.
+    if by != Authority::Gm && kind != "review_journal" && over(campaign) {
         return Err(OVER.into());
     }
     let mut next = campaign.clone();
@@ -130,6 +133,22 @@ pub fn apply(campaign: &Value, command: &Value, by: Authority) -> Result<Value, 
         }
         "examine" => examine(&mut next, command, by)?,
         "take" | "read" => handle_item(&mut next, command, by, kind)?,
+        "review_journal" => {
+            let Authority::Seat(seat) = by else {
+                return Err("Only a seated player reads their journal.".into());
+            };
+            let id = text(command, "entry");
+            let card = codex(campaign, seat)
+                .as_object()
+                .into_iter()
+                .flat_map(|pages| pages.values())
+                .filter_map(Value::as_array)
+                .flatten()
+                .find(|card| text(card, "id") == id)
+                .cloned()
+                .ok_or("Your journal has no such entry.")?;
+            next["progress"]["read"][seat][id] = json!(words_of(&card));
+        }
         "choose_character" => {
             let Authority::Seat(seat) = by else {
                 return Err("Only a seated player chooses their character.".into());
@@ -502,6 +521,154 @@ pub fn view(campaign: &Value, seat: &str) -> Value {
         "objectives": seat_objectives(campaign, seat),
         "journal": journal(campaign, seat),
     })
+}
+
+/// The journal one seat opens: passages, places, evidence, foes and gear. An entry
+/// is new until this player opens it, and updated once its words change after that.
+pub fn codex(campaign: &Value, seat: &str) -> Value {
+    if seat.is_empty() {
+        return json!({"scenario": [], "locations": [], "evidence": [], "enemies": [], "gear": []});
+    }
+    let read = &campaign["progress"]["read"][seat];
+    let card = |page: &str, id: &str, title: &str, words: &str| {
+        json!({"id": format!("{page}:{id}"), "section": page, "text": words,
+            "title": if title.is_empty() { id } else { title }})
+    };
+    let marked = |mut cards: Vec<Value>| {
+        for card in &mut cards {
+            let status = match read[text(card, "id")].as_str() {
+                None => "new",
+                Some(words) if words == words_of(card) => "reviewed",
+                Some(_) => "updated",
+            };
+            card["status"] = json!(status);
+        }
+        cards
+    };
+    let passages = journal(campaign, seat)
+        .iter()
+        .map(|row| {
+            let mut card = card(
+                "scenario",
+                text(row, "id"),
+                text(row, "title"),
+                text(row, "text"),
+            );
+            card["expansions"] = row["expansions"].clone();
+            card
+        })
+        .collect();
+    let here = text(campaign, "current_location");
+    let visited = &campaign["progress"]["visited"];
+    let places = listed(campaign, "known_places", seat)
+        .iter()
+        .map(|id| {
+            // A place the seat has only heard of is a name.
+            let been = id == here || holds(visited, id);
+            let row = place(campaign, id).filter(|_| been);
+            let words = row.map_or("", |row| match text(row, "journal") {
+                "" => place_text(row),
+                words => words,
+            });
+            card("location", id, &place_name(campaign, id), words)
+        })
+        .collect();
+    // What this seat has looked at or read stays filed after it leaves the room.
+    let found = listed(campaign, "found", seat);
+    let looked = every_feature(campaign)
+        .filter(|row| found.iter().any(|id| id == text(row, "id")))
+        .map(|row| {
+            card(
+                "evidence",
+                text(row, "id"),
+                text(row, "name"),
+                feature_text(row),
+            )
+        });
+    let pages = rows(document(campaign), "items")
+        .filter(|item| holds(&json!(found), &format!("page:{}", text(item, "id"))))
+        .map(|item| {
+            card(
+                "evidence",
+                text(item, "id"),
+                text(item, "name"),
+                text(item, "text"),
+            )
+        });
+    let gear = rows(document(campaign), "items")
+        .filter(|item| holder(campaign, text(item, "id")).as_deref() == Some(seat))
+        .map(|item| {
+            let mut card = card(
+                "gear",
+                text(item, "id"),
+                text(item, "name"),
+                text(item, "description"),
+            );
+            card["kind"] = json!(match text(item, "kind") {
+                "" => "item",
+                kind => kind,
+            });
+            card
+        })
+        .collect();
+    json!({
+        "scenario": marked(passages),
+        "locations": marked(places),
+        "evidence": marked(looked.chain(pages).collect()),
+        "enemies": marked(foes_met(campaign)),
+        "gear": marked(gear),
+    })
+}
+
+/// Every kind of foe the party has met, once each. What it took to beat one is
+/// written down when one falls.
+fn foes_met(campaign: &Value) -> Vec<Value> {
+    let met = &campaign["progress"]["met"];
+    let mut cards: Vec<Value> = Vec::new();
+    for fight in rows(document(campaign), "encounters") {
+        let all = holds(met, text(fight, "id"));
+        for foe in rows(fight, "enemies") {
+            let (row, beaten) = foe_row(campaign, fight, foe);
+            let one = [text(&row, "id"), text(&row, "name")]
+                .iter()
+                .any(|name| holds(met, name));
+            if (!all && !one) || flag(foe, "hidden") {
+                continue;
+            }
+            let name = text(&row, "name");
+            let id = format!("enemy:{name}");
+            let known = cards.iter().position(|card| card["id"] == id.as_str());
+            let at = known.unwrap_or_else(|| {
+                let words = [text(foe, "journal"), text(foe, "description")]
+                    .into_iter()
+                    .find(|words| !words.is_empty())
+                    .unwrap_or("");
+                let mut card = json!({"id": id, "section": "enemy", "kind": "enemy",
+                    "title": name, "name": name, "text": words, "expansions": []});
+                for key in ["tier", "art"] {
+                    if !text(foe, key).is_empty() {
+                        card[key] = foe[key].clone();
+                    }
+                }
+                cards.push(card);
+                cards.len() - 1
+            });
+            if beaten && cards[at].get("hp").is_none() {
+                if let Some(health) = foe.get("max_hp").or(foe.get("hp")).and_then(Value::as_i64) {
+                    cards[at]["hp"] = json!(health);
+                    cards[at]["expansions"] = json!([{"text": format!("Total health: {health}")}]);
+                }
+            }
+        }
+    }
+    cards
+}
+
+/// A short mark of an entry's words, to tell whether they changed since it was read.
+fn words_of(card: &Value) -> String {
+    let words = json!([card["text"], card["expansions"]]).to_string();
+    let digest = format!("{:x}", Sha256::digest(words.as_bytes()));
+    digest[..16].to_string()
 }
 
 /// What every seat at the table may hear said aloud. One seat's private find
@@ -926,6 +1093,10 @@ pub(crate) fn stand(campaign: &mut Value, place: &str) {
 }
 
 fn arrive(next: &mut Value, to: &str) {
+    let from = text(next, "current_location").to_string();
+    for been in [from.as_str(), to] {
+        push(&mut next["progress"]["visited"], been);
+    }
     next["current_location"] = json!(to);
     // The whole party is here now, so nobody is still somewhere else.
     if let Some(at) = next.pointer_mut("/session/journey/at") {

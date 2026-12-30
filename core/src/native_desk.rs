@@ -4,12 +4,14 @@
 //! shapes the wasm desk already uses. A procedure GM desk keeps and reveals
 //! facts on this host. A built-in game answers for itself. Secrets stay out of player payloads.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 use crate::asset_file;
 use crate::desk_voice;
@@ -33,6 +35,8 @@ const TOKEN_COOKIE: &str = "enedi_token";
 const SEAT_COOKIE: &str = "dm_seat";
 const CLAIM_COOKIE: &str = "dm_claim";
 const GM_COOKIE: &str = "dm_gm";
+/// The most one person may say at once.
+const LONGEST_LINE: usize = 4000;
 const STOPPED: &str =
     "The GM was stopped, so nothing was narrated. Your line is saved. Send it again to ask again.";
 
@@ -212,6 +216,14 @@ fn api(host: &NativeHost, http: &HttpMessage) -> DeskReply {
                 }
             })
         }
+        ("POST", "/api/journal/review") if !host.has_catalog() => {
+            with_session(host, http, |session| {
+                let body = parse_body(http);
+                let command = json!({"type": "review_journal", "entry": body["id"],
+                    "command_id": body["command_id"]});
+                scenario_act(host, session, http, &command)
+            })
+        }
         ("POST", "/api/character/check") if !host.has_catalog() => {
             with_session(host, http, |session| check_character(host, session, http))
         }
@@ -266,7 +278,7 @@ fn api(host: &NativeHost, http: &HttpMessage) -> DeskReply {
             json_reply(
                 400,
                 json!({
-                    "error": "This table is on the native host. It does not have that catalog action.",
+                    "error": "This table has no such action.",
                     "state": state,
                 }),
                 session.cookies.clone(),
@@ -1261,6 +1273,20 @@ fn run_turn(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> Des
             session.cookies.clone(),
         );
     }
+    if session.role != "gm" && session.seat.is_empty() && has_party(host) {
+        return json_reply(
+            403,
+            json!({"error": "Choose a seat first."}),
+            session.cookies.clone(),
+        );
+    }
+    if text.chars().count() > LONGEST_LINE {
+        return json_reply(
+            400,
+            json!({"error": format!("Keep a line under {LONGEST_LINE} characters.")}),
+            session.cookies.clone(),
+        );
+    }
     // The GM desk narrates. Everything else typed at the table is a player.
     let said = if session.role == "gm" && body.get("as") == Some(&json!("gm")) {
         match table_ai::narrate(host, &session.connection_id, text) {
@@ -1480,17 +1506,7 @@ fn show_scenario(state: &mut Value, campaign: &Value, view: &Value, session: &De
         .map(|row| json!({"id": row["id"], "name": row["name"]}))
         .collect();
     state["ground"] = play.get("items").cloned().unwrap_or(json!([]));
-    let known: Vec<Value> = play["places"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|row| json!({"id": row["id"], "title": row["name"], "text": ""}))
-        .collect();
-    state["journal_codex"] = json!({
-        "scenario": play.get("journal").cloned().unwrap_or(json!([])),
-        "locations": known,
-        "evidence": play.get("evidence").cloned().unwrap_or(json!([])),
-    });
+    state["journal_codex"] = scenario_play::codex(campaign, &session.seat);
     state["play"] = play;
     if gm {
         let world = scenario_play::world(campaign);
@@ -1759,6 +1775,12 @@ fn roster(snapshot: &Value, campaign: &Value) -> Vec<Value> {
             })
         })
         .collect()
+}
+
+/// Whether this table has seats to choose from.
+fn has_party(host: &NativeHost) -> bool {
+    let snapshot = host.table();
+    !party_ids(campaign_of(&snapshot, &host.campaign_id)).is_empty()
 }
 
 fn party_ids(campaign: &Value) -> Vec<String> {
@@ -2569,8 +2591,7 @@ fn static_file(http: &HttpMessage) -> Option<DeskReply> {
         });
     }
     let root = web_root()?;
-    let target = root.join(name);
-    let Ok(body) = fs::read(&target) else {
+    let Some(file) = web_file(&root.join(name)) else {
         return Some(DeskReply {
             status: 404,
             content_type: "text/plain; charset=utf-8".into(),
@@ -2590,13 +2611,57 @@ fn static_file(http: &HttpMessage) -> Option<DeskReply> {
     } else {
         "application/octet-stream"
     };
+    let mut extra = vec![
+        ("Cache-Control".into(), "no-cache".into()),
+        ("ETag".into(), file.tag.clone()),
+    ];
+    let kept = header(http, "if-none-match") == file.tag;
+    let zipped = header(http, "accept-encoding").contains("gzip");
+    let body = if kept {
+        Vec::new()
+    } else if zipped {
+        extra.push(("Content-Encoding".into(), "gzip".into()));
+        file.zipped.clone()
+    } else {
+        file.plain.clone()
+    };
     Some(DeskReply {
-        status: 200,
+        status: if kept { 304 } else { 200 },
         content_type: content_type.into(),
         body,
         cookies: Vec::new(),
-        extra: Vec::new(),
+        extra,
     })
+}
+
+/// One file of Studio's browser build, ready to send.
+struct WebFile {
+    changed: Option<std::time::SystemTime>,
+    tag: String,
+    plain: Vec<u8>,
+    zipped: Vec<u8>,
+}
+
+/// A phone asks for these on each visit, so each is read and packed once, until
+/// a new build replaces it.
+fn web_file(path: &Path) -> Option<Arc<WebFile>> {
+    static READY: Mutex<BTreeMap<PathBuf, Arc<WebFile>>> = Mutex::new(BTreeMap::new());
+    let changed = fs::metadata(path).ok()?.modified().ok();
+    let mut ready = READY.lock().unwrap_or_else(|held| held.into_inner());
+    if let Some(file) = ready.get(path).filter(|file| file.changed == changed) {
+        return Some(Arc::clone(file));
+    }
+    let plain = fs::read(path).ok()?;
+    let mut zip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    std::io::Write::write_all(&mut zip, &plain).ok()?;
+    let file = Arc::new(WebFile {
+        changed,
+        tag: format!("\"{:x}\"", Sha256::digest(&plain)),
+        zipped: zip.finish().ok()?,
+        plain,
+    });
+    ready.insert(path.to_path_buf(), Arc::clone(&file));
+    Some(file)
 }
 
 pub fn web_root() -> Option<PathBuf> {

@@ -1,90 +1,18 @@
-"""Built-in games that a model runs, played on the Rust host without Python."""
-
-from __future__ import annotations
+"""A rulebook written before procedures still plays, with a model or a person as the GM."""
 
 import json
+import sqlite3
 import threading
 import time
-from contextlib import contextmanager
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from statistics import median
 
 import pytest
 import yaml
 
-from dmcore import serve
-from dmcore.provider import SCRIPTED_HOLDING, ScriptedProvider
-from dmcore.serve import build_app
-
-from . import test_catalogue_live_table as live
-from .test_catalogue_live_table import SCENARIOS, Seat, _host, _log, _saved, _scenario
-from .test_catalogue_play_parity import _differences
-
-DECIDER, NARRATOR = "small-judge", "teller"
-
-
-class Model:
-    """A model server that gives each question the next reply, when it may."""
-
-    def __init__(self):
-        self.replies, self.asked, self.may = [], [], threading.Event()
-        self.may.set()
-
-    def answer(self, question: dict) -> dict | None:
-        self.asked.append(question)
-        self.may.wait(20)
-        return self.replies.pop(0) if self.replies else {"narration": "", "actions": []}
-
-
-@contextmanager
-def _model():
-    model = Model()
-
-    class Door(BaseHTTPRequestHandler):
-        def log_message(self, *_):
-            pass
-
-        def _send(self, status: int, body: dict):
-            data = json.dumps(body).encode()
-            self.send_response(status)
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
-
-        def do_GET(self):
-            self._send(200, {"models": []})
-
-        def do_POST(self):
-            asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            reply = model.answer(asked)
-            if reply is None:
-                self._send(500, {"error": "out of memory"})
-            else:
-                acts = "\n```json\n" + json.dumps(reply["actions"]) + "\n```" if reply["actions"] else ""
-                self._send(200, {"message": {"content": reply["narration"] + acts}})
-
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Door)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    model.url = f"http://127.0.0.1:{server.server_address[1]}"
-    try:
-        yield model
-    finally:
-        model.may.set()
-        server.shutdown()
-        server.server_close()
-
-
-@contextmanager
-def _table(tmp_path, provider: str = "ollama", name: str = "ember_hollow"):
-    host, player = Seat("host-of-this-test"), Seat("guest-of-this-test")
-    database = tmp_path / "table.sqlite"
-    with _model() as model:
-        settings = {"DM_PROVIDER": provider, "DM_OLLAMA_URL": model.url,
-                    "DM_NARRATOR_MODEL": NARRATOR, "DM_DECIDER_MODEL": DECIDER}
-        with _host(_scenario(name, tmp_path), database, host, player, gm=settings):
-            _, seats = player.ask("/api/seats")
-            status, _ = player.ask("/api/seats/claim", {"seat": seats["seats"][0]["id"]})
-            assert status == 200
-            yield model, host, player, tmp_path / "table.sqlite.catalog.sqlite"
+from tests.older_table import (
+    DECIDER, FIGHT, NARRATOR, SCENARIOS, Seat, kept, model_server, model_table, older_host, written,
+)
 
 
 def _said(state: dict) -> str:
@@ -93,7 +21,7 @@ def _said(state: dict) -> str:
 
 @pytest.mark.parametrize("provider", ["ollama", "routed"])
 def test_a_model_runs_a_live_table_without_python(provider, tmp_path):
-    with _table(tmp_path, provider) as (model, host, player, database):
+    with model_table(tmp_path, provider) as (model, host, player, database):
         _, state = player.ask("/api/state")
         assert f"GM: {provider}." in _said(state)
         door = state["location"]["exits"][0]
@@ -113,7 +41,7 @@ def test_a_model_runs_a_live_table_without_python(provider, tmp_path):
         # What the GM told is in the next question, and in the save.
         player.ask("/api/turn", {"text": "I wait"})
         assert "the lamps thin out" in json.dumps(model.asked[2])
-        assert "the lamps thin out" in json.dumps(_saved(database))
+        assert "the lamps thin out" in json.dumps(kept(database))
 
 
 @pytest.mark.parametrize("name, act", [
@@ -122,7 +50,7 @@ def test_a_model_runs_a_live_table_without_python(provider, tmp_path):
     ("fixtures/relay_compact", {"type": "retrieve"}),
 ])
 def test_a_roll_that_names_nobody_can_be_thrown(name, act, tmp_path):
-    with _table(tmp_path, name=name) as (model, _host, player, _database):
+    with model_table(tmp_path, name=name) as (model, _host, player, _database):
         model.replies = [{"narration": "", "actions": [act]},
                          *({"narration": "You hear water.", "actions": []} for _ in range(5))]
         status, state = player.ask("/api/turn", {"text": "I listen at the wall"})
@@ -136,7 +64,7 @@ def test_a_roll_that_names_nobody_can_be_thrown(name, act, tmp_path):
 
 
 def test_a_small_model_that_fails_leaves_the_choice_to_the_narrator(tmp_path):
-    with _table(tmp_path, "routed") as (model, _host, player, _database):
+    with model_table(tmp_path, "routed") as (model, _host, player, _database):
         model.replies = [None, {"narration": "", "actions": []}, {"narration": "Nothing stirs.", "actions": []}]
         status, state = player.ask("/api/turn", {"text": "I wait"})
         assert status == 200 and "Nothing stirs." in _said(state)
@@ -144,14 +72,14 @@ def test_a_small_model_that_fails_leaves_the_choice_to_the_narrator(tmp_path):
 
 
 def test_a_model_that_does_not_answer_changes_nothing(tmp_path):
-    with _table(tmp_path) as (model, _host, player, database):
+    with model_table(tmp_path) as (model, _host, player, database):
         _, before = player.ask("/api/glance", {})
-        saved = _saved(database)
+        saved = kept(database)
         model.replies = [None]
         status, body = player.ask("/api/turn", {"text": "I wait"})
         assert status == 502 and "did not answer, so nothing happened" in body["error"]
         assert "out of memory" not in json.dumps(body)
-        assert _saved(database) == saved
+        assert kept(database) == saved
         assert player.ask("/api/state")[1]["transcript"] == before["transcript"]
         model.replies = [{"narration": "Nothing stirs.", "actions": []}]
         assert "Nothing stirs." in _said(player.ask("/api/turn", {"text": "I wait"})[1])
@@ -159,10 +87,10 @@ def test_a_model_that_does_not_answer_changes_nothing(tmp_path):
 
 @pytest.mark.parametrize("who", ["player", "host"])
 def test_a_reply_can_be_stopped_while_the_table_stays_open(who, tmp_path):
-    with _table(tmp_path) as (model, host, player, database):
+    with model_table(tmp_path) as (model, host, player, database):
         player.ask("/api/glance", {})
         model.asked.clear()
-        saved = _saved(database)
+        saved = kept(database)
         assert player.ask("/api/state")[1]["can_stop_turn"]
         model.may.clear()
         told = []
@@ -181,7 +109,7 @@ def test_a_reply_can_be_stopped_while_the_table_stays_open(who, tmp_path):
         assert status == 200 and time.monotonic() - began < 5
         status, body = told[0]
         assert status == 409 and "stopped, so nothing happened" in body["error"]
-        assert _saved(database) == saved
+        assert kept(database) == saved
         model.may.set()
         assert not player.ask("/api/state")[1]["turn_pending"]
         model.replies = [{"narration": "Nothing stirs.", "actions": []}]
@@ -189,10 +117,10 @@ def test_a_reply_can_be_stopped_while_the_table_stays_open(who, tmp_path):
         assert status == 200 and "Nothing stirs." in _said(state)
 
 
-def test_nobody_chose_a_model_so_a_person_runs_the_table(tmp_path):
+def test_nobody_chose_a_model_so_a_person_runs_themodel_table(tmp_path):
     host = Seat("host-of-this-test")
     settings = {"DM_PROVIDER": "auto", "DM_OLLAMA_URL": "http://127.0.0.1:9"}
-    with _host(_scenario("ember_hollow", tmp_path), tmp_path / "table.sqlite", host, gm=settings):
+    with older_host(written("ember_hollow", tmp_path), tmp_path / "table.sqlite", host, gm=settings):
         status, state = host.ask("/api/state")
         assert status == 200 and state["gm_mode"] == "human"
 
@@ -200,7 +128,7 @@ def test_nobody_chose_a_model_so_a_person_runs_the_table(tmp_path):
 @pytest.mark.parametrize("provider", ["ollama", "routed"])
 @pytest.mark.parametrize("said, kind", [("I look around", "glance"), ("I wait", "")])
 def test_a_model_does_not_walk_a_player_who_only_looks(provider, said, kind, tmp_path):
-    with _table(tmp_path, provider, name="nightmare_dicebound") as (model, _host, player, _database):
+    with model_table(tmp_path, provider, name="nightmare_dicebound") as (model, _host, player, _database):
         before = player.ask("/api/state")[1]
         walk = {"type": "move", "location": "the-causeway"}
         model.replies = [{"narration": "You climb to the causeway.", "actions": [walk]},
@@ -220,7 +148,7 @@ def test_a_model_does_not_walk_a_player_who_only_looks(provider, said, kind, tmp
 
 
 def test_the_question_to_a_small_model_names_no_real_place(tmp_path):
-    with _table(tmp_path, "routed", name="nightmare_dicebound") as (model, _host, player, _database):
+    with model_table(tmp_path, "routed", name="nightmare_dicebound") as (model, _host, player, _database):
         player.ask("/api/turn", {"text": "I wait"})
         shapes = model.asked[0]["messages"][0]["content"].split("GAME STATE\n")[0]
         assert '{"type":"glance"' in shapes
@@ -237,7 +165,7 @@ ROLLED = ["ember_hollow", "nightmare_dicebound", "the_haunting", "lattice_handsh
 @pytest.mark.parametrize("provider", ["ollama", "routed"])
 @pytest.mark.parametrize("name", ROLLED)
 def test_the_sample_check_is_one_the_game_rolls(name, provider, tmp_path):
-    with _table(tmp_path, provider, name=name) as (model, _host, player, _database):
+    with model_table(tmp_path, provider, name=name) as (model, _host, player, _database):
         player.ask("/api/turn", {"text": "I wait"})
         told = model.asked[0]["messages"][0]["content"]
         assert "[check]" not in told
@@ -280,10 +208,10 @@ def test_what_an_author_tells_the_gm_stays_with_the_gm(name, tmp_path):
     written = tmp_path / "book.yaml"
     written.write_text(yaml.safe_dump(book, sort_keys=False), encoding="utf-8")
     host, player = Seat("host-of-this-test"), Seat("guest-of-this-test")
-    with _model() as model:
+    with model_server() as model:
         settings = {"DM_PROVIDER": "ollama", "DM_OLLAMA_URL": model.url, "DM_NARRATOR_MODEL": NARRATOR,
                     "DM_DECIDER_MODEL": DECIDER}
-        with _host(written, tmp_path / "table.sqlite", host, player, gm=settings):
+        with older_host(written, tmp_path / "table.sqlite", host, player, gm=settings):
             _, seats = player.ask("/api/seats")
             assert player.ask("/api/seats/claim", {"seat": seats["seats"][0]["id"]})[0] == 200
             for place in [row["id"] for row in book["locations"]]:
@@ -305,46 +233,139 @@ def _private(value, path="") -> list:
     return [(path, value)] if "PRIVATE" in str(value) else []
 
 
-@pytest.mark.parametrize("name", ["ember_hollow", "nightmare_dicebound", "signal_accord", "the_haunting"])
-def test_with_no_model_a_scripted_gm_answers_every_line(name, tmp_path):
-    """What Studio calls Offline. The table still does what a line plainly asks for."""
-    path = _scenario(name, tmp_path)
-    app = build_app(str(path), db=str(tmp_path / "python.sqlite"), campaign_id="table", seed=5, manual=False,
-                    provider=ScriptedProvider(), validate=True)
-    app._hold_live_rolls()
-    seat = app._party_pcs()[0].id
-    lines = ["I look around", *(f"I go to {place.name}" for place in app.scenario.locations.values()),
-             "What is this place?", "Propose a warrant: It holds", "I wait"]
-    host, player = Seat("host-of-this-test"), Seat("guest-of-this-test")
-    held = 0
-
-    def both(route, body):
-        asked = {"method": "POST", "path": route, "body": body, "gm": False, "seat": seat}
-        expected, theirs = serve.catalog_dispatch(app, asked)
-        status, ours = player.ask(route, body)
-        assert (status, ours.get("error")) == (expected, theirs.get("error")), (route, body)
-        return ours
-
-    def told(state):
-        return [(row["role"], row.get("text"), row.get("bubbles")) for row in state["transcript"]]
-
-    with live._host(path, tmp_path / "table.sqlite", host, player, gm={"DM_PROVIDER": "scripted"}):
+@pytest.mark.parametrize("name", ["ember_hollow", "nightmare_dicebound", "signal_accord"])
+def test_a_new_game_and_an_unknown_address_need_no_python(name, tmp_path):
+    path = written(name, tmp_path)
+    gm, player, stranger = Seat("host-of-this-test"), Seat("guest-of-this-test"), Seat("guest-of-this-test")
+    with older_host(path, tmp_path / "table.sqlite", gm, player, stranger):
+        seat = gm.ask("/api/state")[1]["party"][0]["id"]
         assert player.ask("/api/seats/claim", {"seat": seat})[0] == 200
-        assert player.ask("/api/state")[1]["gm_mode"] == "ai"
-        for line in lines:
-            both("/api/turn", {"text": line})
-            for _ in range(6):
-                state = player.ask("/api/state")[1]
-                if not state["waiting"]:
-                    break
-                both("/api/act", {"type": "continue_roll"})
-            asked = {"method": "GET", "path": "/api/state", "seat": seat, "gm": False}
-            expected = json.loads(json.dumps(serve.catalog_dispatch(app, asked)[1]))
-            # The first line names the game, which each table numbers its own way.
-            assert told(state)[1:] == told(expected)[1:], line
-            held += SCRIPTED_HOLDING in _said(state)
-    app.store.close()
-    assert held
-    saves = [tmp_path / "table.sqlite.catalog.sqlite", tmp_path / "python.sqlite"]
-    assert not _differences(*map(_saved, saves))
-    assert not _differences(*map(_log, saves))
+        first = gm.ask("/api/state")[1]["campaign_id"]
+        for who, body in ((gm, None), (player, None), (stranger, None), (gm, {}), (player, {})):
+            status, reply = who.ask("/api/nothing", body)
+            assert (status, reply["error"]) == (404, "not found")
+        gm.ask("/api/act", {"type": "check", "ability": "WIS", "dc": 10})
+        for op in ("procedure_answer", "procedure_cancel"):
+            status, reply = gm.ask("/api/gm/act", {"op": op})
+            assert (status, reply["error"]) == (400, "That decision is no longer open")
+        status, fresh = gm.ask("/api/reset", {})
+        assert status == 200 and fresh["campaign_id"] != first and not fresh["waiting"]
+        assert gm.ask("/api/state")[1]["campaign_id"] == fresh["campaign_id"]
+        assert player.ask("/api/state")[0] == 200
+
+
+ACTIONS = 1000
+
+
+def test_action_1000_takes_about_as_long_as_action_50(tmp_path):
+    path, database = written("d20", tmp_path), tmp_path / "table.sqlite"
+    gm, player = Seat("host-of-this-test"), Seat("guest-of-this-test")
+    took, thrown = [], 0
+    with older_host(path, database, gm, player):
+        assert player.ask("/api/seats/claim", {"seat": "pc"})[0] == 200
+        for turn in range(ACTIONS):
+            # A check, then its dice, so that every second action adds to the roll log.
+            body = {"type": "continue_roll"} if turn % 2 else {"type": "check", "ability": "STR", "dc": 12}
+            began = time.perf_counter()
+            status, reply = player.ask("/api/act", {**body, "command_id": f"c-{turn}"})
+            took.append(time.perf_counter() - began)
+            assert status == 200, reply
+            thrown += turn % 2
+        lines = reply["transcript_before"] + len(reply["transcript"])
+        assert lines > ACTIONS / 2 > len(reply["transcript"])
+    # The screen fills up over the first few hundred actions. After that nothing grows.
+    early, middle, late = (median(took[at:at + 50]) for at in (50, 450, ACTIONS - 50))
+    assert late < middle * 1.5, (early, middle, late)
+    assert late < early * 2.5, (early, middle, late)
+    # The save still has all of it.
+    with sqlite3.connect(f"{database}.catalog.sqlite") as saved:
+        (rolls,), = saved.execute("SELECT COUNT(*) FROM roll_log")
+        (rows, longest), = saved.execute("SELECT COUNT(*), MAX(LENGTH(state)) FROM action_log")
+        (last,), = saved.execute("SELECT state ->> 'rolls_before' FROM action_log ORDER BY seq DESC LIMIT 1")
+    assert (rolls, rows, last) == (thrown, thrown, thrown - 1)
+    assert longest < 20_000
+
+
+DOCK = """id: dock
+title: Dock
+starting_location: dock
+party:
+- {id: ada, name: Ada}
+procedures:
+- id: mark
+  player_action: true
+  steps:
+  - {op: set, name: note, type: boolean, value: {lit: true}}
+"""
+
+
+def test_a_written_game_answers_as_fast_after_a_thousand_actions(tmp_path):
+    path, database = tmp_path / "dock.yaml", tmp_path / "table.sqlite"
+    path.write_text(DOCK, encoding="utf-8")
+    took = []
+
+    def play(turn: int) -> tuple[int, dict]:
+        return player.ask("/api/act", {"type": "kernel_action", "action": "mark", "actor": "ada",
+                                       "command_id": f"c-{turn}"})
+
+    gm, player = Seat("host-of-this-test"), Seat("guest-of-this-test")
+    with older_host(path, database, gm, player):
+        assert player.ask("/api/seats/claim", {"seat": "ada"})[0] == 200
+        for turn in range(ACTIONS):
+            began = time.perf_counter()
+            status, reply = play(turn)
+            took.append(time.perf_counter() - began)
+            assert status == 200, reply
+    early, late = median(took[50:100]), median(took[-50:])
+    assert late < early * 1.5, (early, late)
+
+    def counted() -> tuple:
+        with sqlite3.connect(database) as saved:
+            (state,), = saved.execute("SELECT LENGTH(state) FROM session_host WHERE campaign_id='table'")
+            return state, dict(saved.execute(
+                "SELECT kind, COUNT(*) FROM session_command WHERE campaign_id='table' GROUP BY kind"))
+
+    state, commands = counted()
+    assert state < 50_000
+    assert commands == {"receipts": ACTIONS, "log:table": ACTIONS}
+    # A command from the start of the game is still known after a restart, and not played twice.
+    with older_host(path, database, gm, player):
+        assert player.ask("/api/seats/claim", {"seat": "ada"})[0] == 200
+        status, reply = play(0)
+        assert status == 200, reply
+        assert counted()[1] == commands
+        assert play(ACTIONS)[0] == 200
+    with sqlite3.connect(database) as saved:
+        (last,), = saved.execute("SELECT MAX(body ->> 'seq') FROM session_command WHERE kind='log:table'")
+    assert last == ACTIONS + 1
+
+
+@pytest.mark.parametrize("ruleset, book, why", [
+    ("my-game", None, "not on this computer"),
+    ("my-game", '{"family": ', "could not be read"),
+    ("my-game", '{"name": "Mine"}', "no engine for its family"),
+    ("my-game", '{"family": "nobody-has-this"}', "no engine for its family"),
+    ("my-game", '{"family": "blank", "sheet": "written"}', "no engine for its family"),
+    ("my-game", '{"family": "dicebound", "sheet": "dice", "forked_from": "dicebound"}', "no engine for its family"),
+    ("my-game", '{"family": "dicebound", "sheet": "dice", "forked_from": "dicebound", "creation": {"sections": []}}',
+     "It has no actions left"),
+    ("dicebound", '{"rules": {"die_sides": 1000000000000}}', "It has over 1,000"),
+], ids=["deleted", "cut-off", "no-family", "unknown-family", "written", "plain-copy", "emptied-copy", "endless-die"])
+def test_a_rulebook_that_cannot_be_played_is_refused(ruleset, book, why, tmp_path):
+    books = tmp_path / "rulesets"
+    books.mkdir()
+    if book is not None:
+        (books / f"{ruleset}.json").write_text(book, encoding="utf-8")
+    path = tmp_path / "yard.yaml"
+    path.write_text(FIGHT.format(ruleset=ruleset), encoding="utf-8")
+    with pytest.raises(AssertionError, match=f"{ruleset}. cannot be played.*{why}"):
+        with older_host(path, tmp_path / "table.sqlite", content=tmp_path):
+            pass
+
+
+def test_a_file_with_rules_and_no_places_is_refused(tmp_path):
+    path = tmp_path / "rules.yaml"
+    path.write_text("ruleset: d20\nsecret: hush\n", encoding="utf-8")
+    with pytest.raises(AssertionError, match="This file has rules and no places"):
+        with older_host(path, tmp_path / "table.sqlite"):
+            pass

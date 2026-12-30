@@ -1259,6 +1259,7 @@ fn write_desk(stream: &mut TcpStream, reply: crate::native_desk::DeskReply) -> R
         200 => "OK",
         206 => "Partial Content",
         400 => "Bad Request",
+        304 => "Not Modified",
         403 => "Forbidden",
         404 => "Not Found",
         409 => "Conflict",

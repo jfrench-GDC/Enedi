@@ -145,7 +145,7 @@ Automated stand-ins for U1/U3/U4 (cookie clients + engine/API, not real phones):
 
 | Script | Simulation | Result |
 | --- | --- | --- |
-| **U1** Seal win | `test_signal_accord_desk_smoke` + `test_seat_privacy` — host + Composer/Critic/Scout claim, propose→cite→seal, no actor spoof | **pass** |
+| **U1** Seal win | `test_shipped_adventures` (Signal Accord) + `test_table_seats` — host + Composer/Critic/Scout claim, propose→cite→seal, no actor spoof | **pass** |
 | **U3** Frame/Ledger find | `test_desk_frame_ledger_find` — `/api/state` `quorum.desk` + RHSP labels; no facilitator strings | **pass** |
 | **U4** Struggle editor→desk | `test_struggle_schema` + `test_composed_kernels` — check/preview, unknown icon refuse, legal spend + unaffordable refuse on `lantern-struggle` | **pass** |
 

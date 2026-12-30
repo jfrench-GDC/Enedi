@@ -2346,7 +2346,7 @@ print(done.rowcount)";
             catalog
                 .as_ref()
                 .err()
-                .is_some_and(|err| err.contains("catalog action")),
+                .is_some_and(|err| err.contains("no such action")),
             "{catalog:?}"
         );
 
