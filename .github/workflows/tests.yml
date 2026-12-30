@@ -20,7 +20,12 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Four machines share the engine suite. Part 1 also runs what goes with it.
   engine:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -43,13 +48,14 @@ jobs:
       - name: Engine tests
         run: |
           set -o pipefail
-          python tools/agent_ci.py --engine | tee "$RUNNER_TEMP/rules-pytest.txt"
+          python tools/agent_ci.py --engine --part ${{ matrix.part }}/4 | tee "$RUNNER_TEMP/rules-pytest.txt"
       - name: Replay the reference tapes in Python and in Rust
+        if: matrix.part == 1
         run: |
           set -o pipefail
           python tools/agent_ci.py --tapes | tee "$RUNNER_TEMP/rules-tapes.txt"
       - name: Publish the rules-core review
-        if: github.event_name == 'pull_request'
+        if: matrix.part == 1 && github.event_name == 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
         run: python .github/scripts/rules_core_artifact.py --pytest "$RUNNER_TEMP/rules-pytest.txt" --tapes "$RUNNER_TEMP/rules-tapes.txt" --sha "${{ github.event.pull_request.head.sha }}" --pr "${{ github.event.pull_request.number }}" --runner ubuntu-latest
