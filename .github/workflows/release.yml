@@ -5,7 +5,7 @@ name: Release
 # "Run workflow" does the same by hand, for a release that failed.
 on:
   workflow_run:
-    workflows: [Studio, Rules core, Quality]
+    workflows: [Studio, Rules core, Quality, Tests]
     types: [completed]
     branches: [main]
   workflow_dispatch:
@@ -36,10 +36,11 @@ jobs:
             --jq '.workflow_runs[] | "\(.id) \(.head_sha) \(.run_number)"' > studio.txt
           found=
           while read -r run sha number; do
+            # A run that failed, was cancelled or is still going has another conclusion.
             passed=$(gh api "$runs/runs?head_sha=$sha&branch=main&event=push&per_page=50" \
-              --jq '[.workflow_runs[] | select(.conclusion == "success") | .name] | unique
-                | map(select(IN("Quality", "Rules core", "Studio"))) | length')
-            if [ "$passed" = 3 ]; then
+              --jq '.workflow_runs | all(.conclusion == "success")
+                and (["Quality", "Rules core", "Studio"] - map(.name) == [])')
+            if [ "$passed" = true ]; then
               found=$run
               break
             fi
