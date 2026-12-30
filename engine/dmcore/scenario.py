@@ -816,7 +816,7 @@ class Scenario:
         if enc.location and self.location(enc.location) is None:
             issues.append(f"encounter {enc.name!r} references unknown location {enc.location!r}")
         if not enc.enemies and not enc.trigger:
-            issues.append(f"encounter {enc.name!r} has no enemies and no trigger")
+            issues.append(f"warning: encounter {enc.name!r} has no enemies and no trigger")
         return issues
 
     def _validate_enemies(self, enc: Encounter) -> list[str]:
@@ -852,7 +852,7 @@ class Scenario:
         issues: list[str] = []
         text = f.get("text") if isinstance(f, dict) else getattr(f, "text", None)
         if not text:
-            issues.append("a fact has no text")
+            issues.append("warning: a fact has no text")
         return issues
 
     # -- build a starting Campaign from this scenario --

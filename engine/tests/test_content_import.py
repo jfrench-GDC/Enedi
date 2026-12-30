@@ -595,15 +595,12 @@ def test_scenario_facts_round_trip_the_text_and_who_knows_it():
     assert compiled["plan"] is None
 
 
-def test_a_fact_without_its_text_or_an_unknown_person_is_not_imported():
+def test_a_fact_without_its_text_is_kept_and_an_unknown_person_is_not_imported():
     missing_text = with_cold(with_maren(corridor()))
     del missing_text["facts"][0]["text"]
-    refused_text = scenario_report(json.dumps(missing_text))
-    assert refused_text["ok"] is False
-    assert "document" not in refused_text
-    assert refused_text["diagnostics"][0]["path"] == "/facts/0/text"
-    assert refused_text["diagnostics"][0]["code"] == "MISSING_FIELD"
-    assert "not imported" in refused_text["diagnostics"][0]["message"]
+    kept = scenario_report(json.dumps(missing_text))
+    assert kept["ok"] is True, kept
+    assert "text" not in kept["document"]["facts"][0]
 
     unknown_person = with_cold(with_maren(corridor()))
     unknown_person["facts"][0]["known_by"] = ["wren"]
