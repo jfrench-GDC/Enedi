@@ -969,6 +969,8 @@ fn is_shown(narrated: &str, name: &str) -> bool {
         "not know where",
         "n't know where",
         "no sign of",
+        // What a player knows of someone is told, not shown.
+        "you know",
     ];
     let narrated = &narrated.replace('’', "'");
     if away.iter().any(|words| narrated.contains(words)) {
@@ -1154,6 +1156,7 @@ mod tests {
         for told in [
             "You do not see Wren, and you cannot tell from here how Wren is now.",
             "You don’t know where Wren went.",
+            "The only thing you know is that the party rescued Wren.",
         ] {
             assert_eq!(graph.grounded(told, None, "maren wren", ""), told);
         }

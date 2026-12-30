@@ -152,7 +152,7 @@ fn elsewhere(graph: &SceneGraph, line: &str, person: Option<&str>) -> String {
         return String::new();
     }
     let who = away.join(", ");
-    let mut note = format!("\n[Not here, and not able to hear or answer: {who}.");
+    let mut note = format!("\n[{who} is somewhere else, and cannot hear or answer.");
     if person.is_none() {
         note.push_str(&format!(
             " If the player asks where or how {who} is, say only that {who} is not here, and \
@@ -171,6 +171,25 @@ fn strangers(graph: &SceneGraph, unheard: &[String], person: Option<&str>) -> St
     }
     let who = unheard.join(" or ");
     let Some(person) = person else {
+        // Of someone real, the players are told that they are not here.
+        let real = |word: &&String| {
+            let word = word.to_lowercase();
+            let mut names = graph.people().into_iter().map(|id| graph.name(id));
+            names.any(|name| {
+                name.to_lowercase()
+                    .split_whitespace()
+                    .any(|part| part == word)
+            })
+        };
+        let who: Vec<&str> = unheard
+            .iter()
+            .filter(|word| !real(word))
+            .map(String::as_str)
+            .collect();
+        if who.is_empty() {
+            return String::new();
+        }
+        let who = who.join(" or ");
         return format!("\n[The player knows nothing of {who}. If asked, say only that.]");
     };
     let name = graph.name(person);
@@ -838,9 +857,16 @@ fn acquainted(lines: &mut Vec<String>, graph: &SceneGraph, person: &str) {
         lines.push(format!("Whom {name} knows:"));
         lines.extend(people.iter().map(|row| {
             let tie = match row.tie.as_str() {
+                "" if row.feels.is_empty() => {
+                    format!(". They know each other, and {name} adds nothing about how")
+                }
                 "" => String::new(),
-                // Said plainly, or a small model has them deny their own family.
-                tie => format!(". True of {name}, who never denies it: {tie}"),
+                // Said plainly, or a small model has them deny their own family
+                // or read the tie the wrong way round.
+                tie => format!(
+                    ". Said of {name}, not of {}, and {name} never denies it: {tie}",
+                    row.name
+                ),
             };
             let feels = match row.feels.as_str() {
                 "" => String::new(),

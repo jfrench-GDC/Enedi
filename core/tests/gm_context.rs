@@ -336,14 +336,14 @@ fn a_person_knows_whom_they_are_tied_to_wherever_the_other_is() {
     let sent = prompt_to(&table, &[], "pc", line, Some("wren"), Some(&outcome));
     let wren = json!(sent.messages).to_string();
     assert!(
-        wren.contains("Guard Halven, at The Cold Bridge most days. True of Wren, who never denies it: sister of Guard Halven"),
+        wren.contains("Guard Halven, at The Cold Bridge most days. Said of Wren, not of Guard Halven, and Wren never denies it: sister of Guard Halven"),
         "{wren}"
     );
     table["current_location"] = json!("the-bridge");
     let sent = prompt_to(&table, &[], "pc", "Hello.", Some("halven"), Some(&outcome));
     let halven = json!(sent.messages).to_string();
     assert!(
-        halven.contains("Wren, at Maren's Cottage most days. True of Guard Halven, who never denies it: brother of Wren;"),
+        halven.contains("Wren, at Maren's Cottage most days. Said of Guard Halven, not of Wren, and Guard Halven never denies it: brother of Wren;"),
         "{halven}"
     );
 }
@@ -382,6 +382,18 @@ fn a_person_is_told_who_they_never_heard_of_and_whom_they_are_tied_to() {
         nobody.contains("The player knows nothing of Elise."),
         "{nobody}"
     );
+    // The players have not met Halven, who is real and elsewhere.
+    let halven = last("So how hurt is Halven?", None);
+    assert!(
+        halven.contains("say only that Halven is not here"),
+        "{halven}"
+    );
+    assert!(!halven.contains("knows nothing of"), "{halven}");
+    // Maren and Wren have no tie in the author's words, so she claims none.
+    let sent = prompt_to(&square, &[], "pc", "Who is Wren?", Some("maren"), None);
+    let maren = json!(sent.messages).to_string();
+    let bare = "Wren, at Maren's Cottage most days. They know each other, and Old Maren adds";
+    assert!(maren.contains(bare), "{maren}");
 }
 
 /// With nobody spoken to, a question about someone elsewhere has a plain answer.
@@ -402,12 +414,12 @@ fn asking_after_someone_elsewhere_says_that_they_are_not_here() {
     // Wren may know more of her brother, so she answers for herself.
     let wren = json!(asked(line, Some("wren")).messages).to_string();
     assert!(
-        wren.contains("Not here, and not able to hear or answer: Halven."),
+        wren.contains("Halven is somewhere else, and cannot hear or answer."),
         "{wren}"
     );
     assert!(!wren.contains(plain), "{wren}");
     let look = json!(asked("I look about.", None).messages).to_string();
-    assert!(!look.contains("Not here, and"), "{look}");
+    assert!(!look.contains("is somewhere else"), "{look}");
     table["current_location"] = json!("the-bridge");
     let there = prompt_to(&table, &[], "pc", line, None, Some(&Outcome::default()));
     assert!(!json!(there.messages).to_string().contains(plain));
@@ -562,7 +574,7 @@ fn a_person_is_played_from_their_character_sheet() {
         "Shut the door. It gets in.",
         "the guardian cannot leave its clearing",
         "they know nothing of this: who gave the guard his orders",
-        "True of Wren, who never denies it: her brother",
+        "Said of Wren, not of Guard Halven, and Wren never denies it: her brother",
         "Wren feels: angry that he stayed",
         "The Hollow: known well. Wren thinks: terrified of it",
         "Frost on the window: it is spreading",
