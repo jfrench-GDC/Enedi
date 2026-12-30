@@ -132,7 +132,7 @@ impl Currency {
         let typed = typed.trim_start_matches(['$', '£', '€', '¥']).trim();
         // A comma can stand for the point, but `1,000` could mean either.
         let (whole, part) = match typed.split_once(['.', ',']) {
-            Some((_, part)) if part.is_empty() => return Err(wrong()),
+            Some((_, "")) => return Err(wrong()),
             Some((_, part)) if typed.contains(',') && part.len() > 2 => return Err(wrong()),
             Some(parts) => parts,
             None => (typed, ""),
@@ -180,7 +180,7 @@ impl Currency {
         let amount = minor as f64 / 10_f64.powi(self.decimals as i32) / rate * to_rate;
         let made = (amount * 10_f64.powi(to.decimals as i32)).round();
         // A price too small to show would read as free.
-        (made >= 1.0 && made < 1e15).then_some(made as i64)
+        (1.0..1e15).contains(&made).then_some(made as i64)
     }
 }
 
