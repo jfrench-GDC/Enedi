@@ -27,9 +27,13 @@ fn sidebar(s: &Studio, k: &Kit) -> El {
     };
     side = match s.section {
         Section::Locations => side.section(place_section(s, k, scene)),
-        Section::People => side
-            .section(people_section(s, k, scene))
-            .section(threat_section(s, k, scene)),
+        Section::People => {
+            side = side.section(people_section(s, k, scene));
+            if let Some(sheet) = crate::inspect::character::outline(s, k) {
+                side = side.section(sheet);
+            }
+            side.section(threat_section(s, k, scene))
+        }
         Section::Items => side.section(item_section(s, k, scene, false)),
         Section::Weapons => side.section(item_section(s, k, scene, true)),
         Section::Flow => side
@@ -325,6 +329,15 @@ fn main(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
                     .min_h(0.0)
                     .min_w(0.0),
             )
+    } else if let Some(page) = crate::inspect::character::page(s, layer) {
+        col()
+            .key("board")
+            .w_full()
+            .h_full()
+            .min_w(0.0)
+            .min_h(0.0)
+            .child(head)
+            .child(page.grow(1.0).min_h(0.0).min_w(0.0))
     } else if s.section == Section::Stats {
         col()
             .key("board")

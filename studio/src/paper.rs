@@ -37,7 +37,7 @@ pub fn soft() -> Color {
 }
 
 /// A fine rule between rows.
-fn rule() -> Color {
+pub fn rule() -> Color {
     ink().alpha(0.16)
 }
 

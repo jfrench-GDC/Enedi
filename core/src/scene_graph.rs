@@ -2,7 +2,7 @@
 //!
 //! The places, people, things and facts of the scenario are the nodes. What
 //! play has found, moved, taken and told are the edges. The walk itself is
-//! [`graph_mirror::evidence_of_campaign`], the same one a built-in game uses, so
+//! [`evidence_walk::evidence_of_campaign`], the same one a built-in game uses, so
 //! the AI GM is held to one rule everywhere: a line may name only what its
 //! knower reaches. Every player's reach bounds the scene. A person's own reach
 //! bounds what that person says.
@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use serde_json::{json, Map, Value};
 
-use crate::graph_mirror;
+use crate::evidence_walk;
 use crate::provider::phrase_in_sentence;
 use crate::remembered;
 use crate::scenario_play::{self, document};
@@ -69,6 +69,8 @@ pub struct Acquaintance {
     pub name: String,
     /// What the two are to each other, in the author's words. It may be empty.
     pub tie: String,
+    /// How the one who knows them feels about them.
+    pub feels: String,
     /// Where they live, when the one who knows them knows that place.
     pub home: String,
 }
@@ -78,6 +80,10 @@ pub struct Acquaintance {
 pub enum Familiar {
     /// They live or work there.
     Home,
+    /// The author says that they know it well.
+    Well,
+    /// They have been there.
+    Been,
     /// The way there is open, and one step from their home.
     Near,
     /// It is in what they know, and nothing says they have been there.
@@ -97,8 +103,9 @@ fn person_named<'a>(doc: &'a Value, line: &str) -> Vec<&'a str> {
         .filter(|word| word.chars().next().is_some_and(char::is_uppercase))
         .collect();
     let called = |row: &'a Value| {
-        text(row, "name")
-            .split(|c: char| !c.is_alphanumeric())
+        std::iter::once(text(row, "name"))
+            .chain(rows(row, "aliases").filter_map(Value::as_str))
+            .flat_map(|name| name.split(|c: char| !c.is_alphanumeric()))
             .filter(|word| word.len() > 1 && !TITLES.contains(&word.to_lowercase().as_str()))
     };
     let mut out = Vec::new();
@@ -113,6 +120,25 @@ fn person_named<'a>(doc: &'a Value, line: &str) -> Vec<&'a str> {
         }
     }
     out
+}
+
+/// The links that lie in a person's loose notes on their ties, and not yet on
+/// their sheet: each line, and whom it names.
+pub fn unlinked(document: &Value, person: &str) -> Vec<(String, Vec<String>)> {
+    let Some(row) = rows(document, "npcs").find(|row| row["id"] == person) else {
+        return Vec::new();
+    };
+    let linked = |id: &str| rows(row, "knows").any(|known| known["person"] == id);
+    notes(&row["relationships"])
+        .into_iter()
+        .map(|line| {
+            let named = person_named(document, &line).into_iter();
+            let named = named.filter(|id| *id != person && !linked(id));
+            let named: Vec<String> = named.map(str::to_string).collect();
+            (line, named)
+        })
+        .filter(|(_, named)| !named.is_empty())
+        .collect()
 }
 
 /// What an author's line says before a name that the person does not know.
@@ -156,6 +182,7 @@ fn acquainted(campaign: &Value, person: &Value) -> Vec<(&'static str, String, Va
     let strange: Vec<String> = own
         .iter()
         .filter_map(|line| denied(line).map(str::to_string))
+        .chain(notes(&person["knowledge_boundaries"]))
         .collect();
 
     let mut places: Vec<(String, &str)> = Vec::new();
@@ -176,12 +203,35 @@ fn acquainted(campaign: &Value, person: &Value) -> Vec<(&'static str, String, Va
         }
     }
 
+    let mapped = places.clone();
+    let on_sheet = |id: &str| rows(person, "known_places").any(|row| row["place"] == id);
     let may_know = |id: &str| {
         let row = rows(doc, "locations").find(|row| row["id"] == id);
         let name = row.map_or("", |row| scenario_play::bare_name(text(row, "name")));
         name.is_empty() || !strange.iter().any(|line| phrase_in_sentence(line, name))
     };
-    places.retain(|(id, _)| may_know(id));
+    places.retain(|(id, _)| !on_sheet(id) && may_know(id));
+
+    // What the author picked on the sheet goes before all of that.
+    let mut picked: Vec<(String, &str)> = Vec::new();
+    for row in rows(person, "known_places") {
+        let id = text(row, "place");
+        let how = match text(row, "how") {
+            "never" => continue,
+            _ if id == home => "home",
+            "been" => "been",
+            "heard" => "heard_of",
+            "well" => "well",
+            // A row that only says what they think of a place leaves the rest to the map.
+            _ => mapped
+                .iter()
+                .find(|(place, _)| place == id)
+                .map_or("well", |(_, how)| how),
+        };
+        picked.push((id.to_string(), how));
+    }
+    places.extend(picked);
+    places.sort_by_key(|(id, _)| id != home);
 
     // Whom they are tied to comes first, with the words for it.
     let mut people: Vec<(String, String)> = Vec::new();
@@ -192,6 +242,9 @@ fn acquainted(campaign: &Value, person: &Value) -> Vec<(&'static str, String, Va
         Some(_) => {}
         None => people.push((id.to_string(), tie.to_string())),
     };
+    for row in rows(person, "knows") {
+        meet(text(row, "person"), text(row, "tie"));
+    }
     for tie in notes(&person["relationships"]) {
         for id in person_named(doc, &tie) {
             meet(id, &tie);
@@ -210,7 +263,7 @@ fn acquainted(campaign: &Value, person: &Value) -> Vec<(&'static str, String, Va
         let theirs = text(other, "location");
         if places
             .iter()
-            .any(|(id, well)| id == theirs && *well != "heard_of")
+            .any(|(id, well)| id == theirs && !matches!(*well, "heard_of" | "been"))
         {
             meet(text(other, "id"), "");
         }
@@ -219,6 +272,10 @@ fn acquainted(campaign: &Value, person: &Value) -> Vec<(&'static str, String, Va
         .iter()
         .flat_map(|line| person_named(doc, line))
         .collect();
+    let sheet = |list: &str, key: &str, id: &str, field: &str| {
+        let row = rows(person, list).find(|row| row[key] == id);
+        row.map_or("", |row| text(row, field)).to_string()
+    };
     people.retain(|(id, _)| !nobody.contains(&id.as_str()));
     // They know where to look for someone they are tied to, unless a lock is on
     // the way: whom the story hides stays hidden.
@@ -240,18 +297,32 @@ fn acquainted(campaign: &Value, person: &Value) -> Vec<(&'static str, String, Va
         if open.iter().any(|place| place == theirs)
             && !theirs.is_empty()
             && may_know(theirs)
+            && !on_sheet(theirs)
             && !places.iter().any(|(known, _)| known == theirs)
         {
             places.push((theirs.to_string(), "heard_of"));
         }
     }
-    let places = places
+    let places = places.into_iter().map(|(id, well)| {
+        let note = sheet("known_places", "place", &id, "note");
+        ("knows_place", id, json!({"well": well, "note": note}))
+    });
+    let people = people.into_iter().map(|(id, tie)| {
+        let feels = sheet("knows", "person", &id, "feels");
+        ("knows_person", id, json!({"tie": tie, "feels": feels}))
+    });
+    let kept = rows(person, "hidden_things").enumerate().map(|(at, row)| {
+        let id = match text(row, "item") {
+            "" => thing_node(me, at),
+            item => item.to_string(),
+        };
+        ("knows_thing", id, row.clone())
+    });
+    let things = things
         .into_iter()
-        .map(|(id, well)| ("knows_place", id, json!({"well": well})));
-    let people = people
-        .into_iter()
-        .map(|(id, tie)| ("knows_person", id, json!({"tie": tie})));
-    let things = things.into_iter().map(|id| ("knows_thing", id, json!({})));
+        .filter(|id| !rows(person, "hidden_things").any(|row| row["item"] == id.as_str()))
+        .map(|id| ("knows_thing", id, json!({})))
+        .chain(kept);
     places.chain(people).chain(things).collect()
 }
 
@@ -261,6 +332,61 @@ fn text<'a>(row: &'a Value, key: &str) -> &'a str {
 
 fn rows<'a>(row: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
     row[key].as_array().into_iter().flatten()
+}
+
+/// What one person is made of: all that the author wrote of them, by field.
+/// A secret joins what they know once a player has learned what it waits for.
+fn mind(campaign: &Value, person: &Value, place: &str) -> Value {
+    let mut out = json!({"location": place, "home": text(person, "location")});
+    for key in MIND {
+        out[*key] = json!(notes(&person[*key]));
+    }
+    let (told, kept): (Vec<&Value>, Vec<&Value>) = rows(person, "secrets").partition(|row| {
+        let needs = text(row, "needs");
+        !needs.is_empty() && scenario_play::players_know(campaign, needs)
+    });
+    let told: Vec<&str> = told.into_iter().map(|row| text(row, "text")).collect();
+    out["ready_to_tell"] = json!(told);
+    out["keeps_back"] = json!(!kept.is_empty());
+    out
+}
+
+/// The fields that say what anyone who sees a character sees.
+pub const LOOKS: &[&str] = &[
+    "appearance",
+    "clothing",
+    "movement",
+    "distinguishing_features",
+];
+
+/// The fields of a person that are the author's words for them.
+const MIND: &[&str] = &[
+    "aliases",
+    "pronouns",
+    "age",
+    "origin",
+    "short_description",
+    "appearance",
+    "movement",
+    "clothing",
+    "distinguishing_features",
+    "personality",
+    "values",
+    "motivations",
+    "fears",
+    "backstory",
+    "voice",
+    "mannerisms",
+    "dialogue_exemplars",
+    "relationships",
+    "knowledge",
+    "false_beliefs",
+    "knowledge_boundaries",
+];
+
+/// A thing that only one person knows of, and that is no item of the scenario.
+fn thing_node(person: &str, at: usize) -> String {
+    format!("thing:{person}:{at}")
 }
 
 fn feature_node(place: &str, feature: &str) -> String {
@@ -331,12 +457,14 @@ impl SceneGraph {
                 text(person, "id"),
                 "npc",
                 text(person, "name"),
-                json!({"location": place, "home": text(person, "location"),
-                    "knowledge": notes(&person["knowledge"]),
-                    "personality": notes(&person["personality"]),
-                    "motivations": notes(&person["motivations"]),
-                    "relationships": notes(&person["relationships"])}),
+                mind(campaign, person, place),
             );
+            for (at, thing) in rows(person, "hidden_things").enumerate() {
+                if text(thing, "item").is_empty() {
+                    let id = thing_node(text(person, "id"), at);
+                    node(&id, "object", text(thing, "name"), json!({}));
+                }
+            }
             for (relation, to, data) in acquainted(campaign, person) {
                 let mut known = edge(text(person, "id"), &to, relation);
                 known["data"] = data;
@@ -393,12 +521,13 @@ impl SceneGraph {
                 .find(|row| row["id"] == seat.as_str())
                 .map_or("", |row| text(row, "name"));
             let scene = json!({"features": found, "revealed": noticed, "threat": !foes.is_empty()});
-            node(
-                seat,
-                "pc",
-                if name.is_empty() { seat } else { name },
-                json!({"known_places": list("known_places"), "scenes": {here.as_str(): scene}}),
-            );
+            let mut own = json!({"known_places": list("known_places"),
+                "scenes": {here.as_str(): scene}});
+            let sheet = rows(doc, "party").find(|row| text(row, "id") == seat);
+            for key in LOOKS {
+                own[*key] = json!(sheet.map_or(Vec::new(), |row| notes(&row[*key])));
+            }
+            node(seat, "pc", if name.is_empty() { seat } else { name }, own);
         }
         for aim in rows(doc, "objectives") {
             let name = text(aim, "name");
@@ -465,6 +594,36 @@ impl SceneGraph {
         notes(&self.graph["entities"][person]["data"][key])
     }
 
+    /// Whether a person has a secret that nothing has let them tell yet.
+    pub(crate) fn keeps_back(&self, person: &str) -> bool {
+        self.graph["entities"][person]["data"]["keeps_back"] == true
+    }
+
+    /// What a person thinks of a place that they know.
+    pub(crate) fn thinks_of(&self, person: &str, place: &str) -> String {
+        self.known(person, "knows_place")
+            .find(|(id, _)| *id == place)
+            .map_or(String::new(), |(_, data)| text(data, "note").to_string())
+    }
+
+    /// What a person sees behind the players, who do not see it.
+    pub(crate) fn sees_behind(&self, person: &str) -> Vec<(String, String)> {
+        self.known(person, "knows_thing")
+            .filter(|(_, data)| data["where"] == "behind")
+            .map(|(id, data)| (self.name(id).to_string(), text(data, "note").to_string()))
+            .collect()
+    }
+
+    /// How someone looks to anyone who sees them, in the author's words.
+    pub(crate) fn appearance(&self, who: &str) -> String {
+        let words: Vec<String> = LOOKS
+            .iter()
+            .flat_map(|key| self.notes_of(who, key))
+            .map(|words| words.trim_end_matches('.').to_string())
+            .collect();
+        words.join("; ")
+    }
+
     fn known<'a>(
         &'a self,
         person: &'a str,
@@ -481,6 +640,8 @@ impl SceneGraph {
             .map(|(id, data)| {
                 let well = match text(data, "well") {
                     "home" => Familiar::Home,
+                    "well" => Familiar::Well,
+                    "been" => Familiar::Been,
                     "near" => Familiar::Near,
                     _ => Familiar::HeardOf,
                 };
@@ -499,6 +660,7 @@ impl SceneGraph {
                 Acquaintance {
                     id: id.to_string(),
                     name: self.name(id).to_string(),
+                    feels: text(data, "feels").to_string(),
                     tie: text(data, "tie").to_string(),
                     home: if known { self.name(home) } else { "" }.to_string(),
                 }
@@ -510,8 +672,13 @@ impl SceneGraph {
     pub(crate) fn names_known(&self, person: &str) -> Vec<String> {
         let places = self.places_known(person).into_iter().map(|(id, _)| id);
         let people = self.people_known(person).into_iter().map(|row| row.id);
+        let behind = self
+            .known(person, "knows_thing")
+            .filter(|(_, data)| data["where"] == "behind")
+            .map(|(id, _)| id.to_string());
         places
             .chain(people)
+            .chain(behind)
             .map(|id| scenario_play::bare_name(self.name(&id)).to_string())
             .filter(|name| !name.is_empty())
             .collect()
@@ -520,7 +687,7 @@ impl SceneGraph {
     /// Every node one person reaches: where they stand, who and what is in
     /// sight, and what they have learned.
     pub fn reach(&self, knower: &str) -> BTreeSet<String> {
-        graph_mirror::evidence_of_campaign(&self.graph, knower)
+        evidence_walk::evidence_of_campaign(&self.graph, knower)
             .into_iter()
             .chain(self.known(knower, "carries").map(|(id, _)| id.to_string()))
             .collect()
@@ -534,7 +701,19 @@ impl SceneGraph {
         let carried = self
             .known(person, "carries")
             .map(|(id, _)| (id, "on them, out of sight".to_string()));
-        let told_of = self.known(person, "knows_thing").map(|(id, _)| {
+        let told_of = self.known(person, "knows_thing");
+        let told_of = told_of.filter(|(_, data)| data["where"] != "behind");
+        let told_of = told_of.map(|(id, data)| {
+            if !text(data, "where").is_empty() {
+                let at = match (text(data, "where"), self.name(text(data, "at"))) {
+                    ("carried", _) => "on them, out of sight".to_string(),
+                    (_, "") => "put away where only they know".to_string(),
+                    (_, place) => format!("put away at {place}"),
+                };
+                let note = text(data, "note");
+                let more = if note.is_empty() { "" } else { ". " };
+                return (id, format!("{at}{more}{note}"));
+            }
             let lies = self.known(id, "located_at").next();
             let at = lies.map_or(String::new(), |(place, data)| {
                 let feature = feature_node(place, text(data, "feature"));

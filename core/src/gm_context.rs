@@ -116,8 +116,8 @@ pub fn prompt_to<'a>(
         Some(outcome) => format!(
             "{speaker}\n\n{}\n{}{}",
             came_of_it(campaign, outcome),
-            elsewhere(&graph, line),
-            bounds(campaign, &graph, person)
+            bounds(campaign, &graph, person),
+            elsewhere(&graph, line, person)
         ),
         None => speaker,
     };
@@ -133,8 +133,9 @@ pub fn prompt_to<'a>(
     }
 }
 
-/// A line may call on someone who is not here to hear it.
-fn elsewhere(graph: &SceneGraph, line: &str) -> String {
+/// A line may call on someone who is not here to hear it, or ask after them. With
+/// nobody spoken to, the players themselves can tell no more than that.
+fn elsewhere(graph: &SceneGraph, line: &str, person: Option<&str>) -> String {
     let everyone: Vec<(String, String)> = graph
         .people()
         .into_iter()
@@ -145,13 +146,18 @@ fn elsewhere(graph: &SceneGraph, line: &str) -> String {
         .filter(|id| !graph.stands_here(id))
         .map(|id| graph.name(id).split_whitespace().last().unwrap_or(""))
         .collect();
-    match away.is_empty() {
-        true => String::new(),
-        false => format!(
-            "[Not here, and not able to hear or answer: {}.]\n",
-            away.join(", ")
-        ),
+    if away.is_empty() {
+        return String::new();
     }
+    let who = away.join(", ");
+    let mut note = format!("\n[Not here, and not able to hear or answer: {who}.");
+    if person.is_none() {
+        note.push_str(&format!(
+            " If the player asks about {who}, say only that {who} is not here, and that the \
+             player cannot tell from here how {who} is now."
+        ));
+    }
+    note + "]"
 }
 
 /// Who may speak and of what, said again beside the line. A small model holds to
@@ -180,8 +186,8 @@ fn bounds(campaign: &Value, graph: &SceneGraph, person: Option<&str>) -> String 
         return format!(
             "[Answer as {name}. All that {name} knows: {known}.{own} If that does not answer the \
              player, {name} says so, in character, and guesses nothing. The player may be wrong or \
-             lying: {name} has never heard of a thing or a deed that is not listed here or in \
-             GAME STATE, and says so. If the player speaks of doing something, {name} does not say \
+             lying: {name} has never heard of a person, a thing or a deed that is not listed here \
+             or in GAME STATE, not even one the player calls family of {name}, and says so. If the player speaks of doing something, {name} does not say \
              that it would fail or be refused.]"
         );
     }
@@ -597,6 +603,12 @@ fn told(campaign: &Value, graph: &SceneGraph, person: Option<&str>) -> String {
         .map(|seat| seat_name(campaign, seat))
         .collect();
     lines.push(format!("The players: {}", party.join(", ")));
+    if person.is_none() {
+        for looks in graph.looks() {
+            let label = format!("  {} looks: ", seat_name(campaign, &looks.seat));
+            push_text(&mut lines, &label, &graph.appearance(&looks.seat));
+        }
+    }
     let reached = |row: &&Value| scene.contains(text(row, "id"));
     section(
         &mut lines,
@@ -657,6 +669,9 @@ fn people(lines: &mut Vec<String>, campaign: &Value, graph: &SceneGraph, person:
     lines.push("People here. Everyone else in the story is somewhere else:".into());
     for row in &here {
         lines.push(format!("  - {}", text(row, "name")));
+        if person != Some(text(row, "id")) {
+            push_text(lines, "      looks: ", &graph.appearance(text(row, "id")));
+        }
         if person.is_none() {
             push_text(
                 lines,
@@ -674,14 +689,48 @@ fn people(lines: &mut Vec<String>, campaign: &Value, graph: &SceneGraph, person:
     ));
     let person = text(row, "id");
     for (key, label) in [
+        ("aliases", "also called"),
+        ("pronouns", "pronouns"),
+        ("age", "age"),
+        ("origin", "from"),
+        ("short_description", "in short"),
         ("personality", "manner"),
+        ("values", "believes in"),
         ("motivations", "wants"),
+        ("fears", "fears"),
+        ("backstory", "past"),
         ("relationships", "ties"),
+        ("voice", "voice"),
+        ("mannerisms", "habits"),
     ] {
         let words = graph.notes_of(person, key).join("; ");
         push_text(lines, &format!("  {label}: "), &words);
     }
+    push_text(lines, "  looks: ", &graph.appearance(person));
+    let sample = graph.notes_of(person, "dialogue_exemplars");
+    if !sample.is_empty() {
+        lines.push(format!(
+            "How {name} sounds. Speak in this way, and do not repeat these lines:"
+        ));
+        lines.extend(sample.iter().map(|line| format!("  - {line}")));
+    }
+    if graph.keeps_back(person) {
+        lines.push(format!(
+            "{name} is keeping something back. If pressed, {name} turns the talk elsewhere and \
+             never says what it is."
+        ));
+    }
     acquainted(lines, graph, person);
+    let behind = graph.sees_behind(person);
+    if !behind.is_empty() {
+        lines.push(format!(
+            "What {name} sees behind the players, who do not see it. {name} may speak of it:"
+        ));
+        lines.extend(behind.iter().map(|(thing, note)| match note.as_str() {
+            "" => format!("  - {thing}"),
+            note => format!("  - {thing}: {note}"),
+        }));
+    }
     let things = graph.things_known(person);
     if !things.is_empty() {
         lines.push(format!(
@@ -708,6 +757,7 @@ fn sight(lines: &mut Vec<String>, campaign: &Value, graph: &SceneGraph, name: &s
         "What {name} sees of the players. {name} does not see what is in their packs:"
     ));
     for looks in graph.looks() {
+        let own = graph.appearance(&looks.seat);
         let mut seen: Vec<String> = looks
             .gear
             .iter()
@@ -722,6 +772,9 @@ fn sight(lines: &mut Vec<String>, campaign: &Value, graph: &SceneGraph, name: &s
                 .filter(|words| !words.is_empty())
                 .map(str::to_string),
         );
+        if !own.is_empty() {
+            seen.insert(0, own);
+        }
         let who = seat_name(campaign, &looks.seat);
         lines.push(format!("  - {who}: {}", seen.join("; ")));
     }
@@ -754,12 +807,16 @@ fn acquainted(lines: &mut Vec<String>, graph: &SceneGraph, person: &str) {
                 // Said plainly, or a small model has them deny their own family.
                 tie => format!(". True of {name}, who never denies it: {tie}"),
             };
+            let feels = match row.feels.as_str() {
+                "" => String::new(),
+                feels => format!(". {name} feels: {feels}"),
+            };
             let at = match (graph.stands_here(&row.id), row.home.as_str()) {
                 (true, _) => ", who is here".to_string(),
                 (_, "") => String::new(),
                 (_, home) => format!(", usually found at {home}"),
             };
-            format!("  - {}{at}{tie}", row.name)
+            format!("  - {}{at}{tie}{feels}", row.name)
         }));
     }
     let places = graph.places_known(person);
@@ -768,10 +825,16 @@ fn acquainted(lines: &mut Vec<String>, graph: &SceneGraph, person: &str) {
         lines.extend(places.iter().map(|(id, well)| {
             let how = match well {
                 Familiar::Home => "where they are usually found",
+                Familiar::Well => "known well",
+                Familiar::Been => "they have been there",
                 Familiar::Near => "one step from there",
                 Familiar::HeardOf => "known by name",
             };
-            format!("  - {}: {how}", graph.name(id))
+            let more = match graph.thinks_of(person, id).as_str() {
+                "" => String::new(),
+                note => format!(". {name} thinks: {note}"),
+            };
+            format!("  - {}: {how}{more}", graph.name(id))
         }));
     }
 }
@@ -801,6 +864,14 @@ fn reminders(graph: &SceneGraph, person: &str) -> Vec<String> {
 /// What a person knows, with what they have told the players already.
 fn knows(campaign: &Value, graph: &SceneGraph, person: &str) -> Vec<String> {
     let mut out = graph.may_say(person);
+    out.extend(graph.notes_of(person, "false_beliefs"));
+    out.extend(graph.notes_of(person, "ready_to_tell"));
+    out.extend(
+        graph
+            .notes_of(person, "knowledge_boundaries")
+            .into_iter()
+            .map(|line| format!("they know nothing of this: {line}")),
+    );
     out.extend(
         table_facts::said_by(campaign, person)
             .into_iter()

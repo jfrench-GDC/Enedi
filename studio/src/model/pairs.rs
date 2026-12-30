@@ -279,6 +279,7 @@ pub(super) fn person_pairs(pairs: &mut Vec<(String, String)>, person: &Person) {
     pairs.push(("motivations".into(), person.motivations.clone()));
     pairs.push(("knowledge".into(), person.knowledge.clone()));
     pairs.push(("relationships".into(), person.relationships.clone()));
+    character::pairs(pairs, person);
     pairs.push(("reacts".into(), person.reacts_to.clone()));
     pairs.push(("plea_dc".into(), person.plea_dc.clone()));
     pairs.push(("knife_dc".into(), person.knife_dc.clone()));

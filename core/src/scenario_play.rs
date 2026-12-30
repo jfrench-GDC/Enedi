@@ -1144,6 +1144,13 @@ fn seat_objectives(campaign: &Value, seat: &str) -> Vec<Value> {
         .collect()
 }
 
+/// Whether any player has learned this fact.
+pub(crate) fn players_know(campaign: &Value, fact: &str) -> bool {
+    seats(campaign)
+        .iter()
+        .any(|seat| learned_ids(campaign, seat).iter().any(|id| id == fact))
+}
+
 fn learned_ids(campaign: &Value, seat: &str) -> Vec<String> {
     rows(campaign, "facts")
         .filter(|fact| learned(fact, seat))

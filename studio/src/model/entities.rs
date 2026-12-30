@@ -17,6 +17,17 @@ fn forget_place(scene: &mut Scenario, id: &str) -> String {
         person.place.clear();
         left.push(person.name.clone());
     }
+    for person in &mut scene.people {
+        if let Some(rows) = person.sheet.rows.get_mut("known_places") {
+            rows.retain(|row| row.get("place").is_none_or(|place| place != id));
+        }
+        let things = person.sheet.rows.get_mut("hidden_things");
+        for thing in things.into_iter().flatten() {
+            if thing.get("at").is_some_and(|at| at == id) {
+                thing.remove("at");
+            }
+        }
+    }
     for item in scene.items.iter_mut().filter(|row| row.at == id) {
         item.at.clear();
         item.feature.clear();

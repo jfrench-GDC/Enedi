@@ -193,6 +193,9 @@ pub struct Person {
     pub portrait: String,
     pub knowledge: String,
     pub relationships: String,
+    /// The rest of the character sheet.
+    #[serde(default)]
+    pub sheet: CharacterSheet,
     pub reacts_to: String,
     pub plea_dc: String,
     pub knife_dc: String,
@@ -206,6 +209,17 @@ pub struct Person {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub clocks: Vec<serde_json::Value>,
 }
+
+/// What an author writes of a person beyond the fields every scenario had: the
+/// words by field, and the lists of rows by field. The reader names the fields.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct CharacterSheet {
+    pub words: std::collections::BTreeMap<String, String>,
+    pub rows: std::collections::BTreeMap<String, Vec<SheetRow>>,
+}
+
+/// One row of a list on a character sheet, by field.
+pub type SheetRow = std::collections::BTreeMap<String, String>;
 
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Item {
@@ -345,6 +359,12 @@ pub struct Sheet {
     /// The character's authored dice, kept apart from a test roll.
     #[serde(default)]
     pub dice: serde_json::Value,
+}
+
+impl Sheet {
+    pub fn has(&self, key: &str) -> bool {
+        self.fields.iter().any(|field| field.key == key)
+    }
 }
 
 /// Shop attribution kept as separate roles so the shelf can filter by pill later.
