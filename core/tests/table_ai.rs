@@ -666,6 +666,24 @@ fn someone_spoken_to_as_you_answers() {
 }
 
 #[test]
+fn a_speech_is_not_given_twice() {
+    let model = model();
+    let table = table_of("speech", ai(&model.url), guarded());
+    let mut ada = Browser::seated(&table, "ada");
+    let say = |words: &str| model.say.send(words.into()).unwrap();
+    say("Mara looks up. \"The tide is late, and I will not wait.\"");
+    typed(&mut ada, "Who are you?");
+    say("Mara shrugs. \"The tide is late, and I will not wait.\"");
+    say("Mara says nothing.");
+    let (status, state) = typed(&mut ada, "And what do you want?");
+    assert_eq!(status, 200, "{state}");
+    assert_eq!(
+        spoken(&state).last().unwrap(),
+        &line("gm", "Mara says nothing.")
+    );
+}
+
+#[test]
 fn the_same_answer_twice_presses_a_button_once() {
     let model = model();
     let table = table_of("once", ai(&model.url), guarded());

@@ -145,6 +145,10 @@ fn changes(before: &[Standing], after: &[Standing]) -> Vec<String> {
             };
             match old {
                 Some(old) if old.now == row.now => None,
+                // A blow that fells a foe found it standing.
+                Some(old) if row.label == "Foe" && row.now.starts_with("down") => {
+                    Some(format!("{what}: was {}, now {}", old.now, row.now))
+                }
                 Some(old) => Some(format!("{what}: {}, was {}", row.now, old.now)),
                 None => Some(format!("{what}: {}", row.now)),
             }
@@ -299,7 +303,9 @@ pub(crate) fn remember_press(
         entry["with"] = json!(with);
         let target = text(command, "target");
         if !target.is_empty() {
+            let here = scenario_play::foes_at(before, text(before, "current_location"));
             entry["target"] = json!(named(before, target));
+            entry["at_foe"] = json!(here.iter().any(|(row, _)| text(row, "id") == target));
         }
     }
     // A roll with the name of its own button does not say the name again.
@@ -307,13 +313,20 @@ pub(crate) fn remember_press(
     // Whose dice they were goes with them, for a foe may answer in the same press.
     let actor = text(command, "actor");
     let (mut rolls, mut own, mut theirs) = (Vec::new(), Vec::new(), Vec::new());
+    let mut last = "";
     for roll in open_rolls(saved, applied, alone) {
         let label = text(roll, "label");
         let gap = if label.is_empty() { "" } else { ": " };
         let words = format!("{label}{gap}{}", roll_words(roll));
         let words = words.strip_prefix(&again).unwrap_or(&words).to_string();
         let short = fell_short(roll);
-        match text(roll, "owner") {
+        // What a foe's blow does is rolled after it, with nothing to beat, and the
+        // table saves that die as the player's.
+        let follows = last != actor && !last.is_empty() && roll["against"].is_null();
+        let owner = if follows { last } else { text(roll, "owner") };
+        // A blow that missed does nothing, so no such die comes after it.
+        last = if fell_short(roll) { actor } else { owner };
+        match owner {
             owner if !owner.is_empty() && owner != actor => theirs.push(json!({
                 "who": named(before, owner), "roll": words, "short": short})),
             _ => own.push(json!({"roll": words, "short": short})),
@@ -462,6 +475,9 @@ pub(crate) fn happened(entry: &Value) -> String {
             .filter_map(|row| Some(row.split_once(": ")?.0))
             .collect();
         names.dedup();
+        if names.is_empty() && entry["at_foe"] == true {
+            out.push(format!("{target} did NOT strike back at {who}."));
+        }
         out.extend(names.iter().map(|foe| format!("{foe} did NOT hit {who}.")));
     }
     // A model takes a total that missed for a hit unless it is told so.
@@ -482,13 +498,14 @@ mod tests {
         let short = |total: i64| fell_short(&json!({"total": total, "against": 14}));
         let rolled = |total: i64| {
             happened(&json!({
-                "who": "Vessa", "did": "Attack", "target": "Ashward",
+                "who": "Vessa", "did": "Attack", "target": "Ashward", "at_foe": true,
                 "rolls": [format!("Total {total}")],
                 "own_rolls": [{"roll": format!("Total {total}"), "short": short(total)}],
                 "changes": []}))
         };
         let missed = rolled(5);
         assert!(missed.contains(FAILED), "{missed}");
+        assert!(missed.contains("Ashward did NOT strike back at Vessa."));
         assert!(
             missed.ends_with("Ashward is as before. It did nothing to them."),
             "{missed}"
@@ -496,6 +513,21 @@ mod tests {
         assert!(!rolled(14).contains(FAILED));
         // A roll with nothing to beat neither fails nor succeeds.
         assert!(!fell_short(&json!({"total": 5})));
+    }
+
+    #[test]
+    fn a_foe_that_falls_was_standing_before() {
+        let foe = |now: &str| {
+            [Standing {
+                who: "Ashward".into(),
+                label: "Foe".into(),
+                now: now.into(),
+            }]
+        };
+        assert_eq!(
+            changes(&foe("Health 3"), &foe("down, out of the fight")),
+            ["Ashward: was Health 3, now down, out of the fight"]
+        );
     }
 
     #[test]

@@ -480,6 +480,24 @@ pub fn you(campaign: &Value, people: &[(String, String)], line: &str) -> Option<
     })
 }
 
+/// Whether a line asks how someone is faring, which the table answers and no
+/// character does: "How hurt is he, and how hurt am I?"
+pub fn asks_how_it_stands(line: &str) -> bool {
+    let line = line.to_lowercase();
+    let words: Vec<&str> = line
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    let to_someone = words.iter().any(|word| matches!(*word, "you" | "your"));
+    let state = |word: &&str| matches!(*word, "hurt" | "wounded" | "injured" | "health");
+    !to_someone
+        && only_asks(&line)
+        && words.windows(2).any(|two| match two[0] {
+            "how" | "much" => state(&&two[1]),
+            _ => false,
+        })
+}
+
 /// The question put to the model. `done` is what these words did already.
 pub fn question(
     campaign: &Value,
@@ -608,6 +626,25 @@ mod tests {
             "I go to the river.",
         ] {
             assert_eq!(to(stays), None, "{stays}");
+        }
+    }
+
+    #[test]
+    fn how_someone_fares_is_asked_of_the_table() {
+        for asked in [
+            "How hurt is Halven now?",
+            "Is it still coming at me? How hurt is it?",
+            "How much health do I have?",
+        ] {
+            assert!(asks_how_it_stands(asked), "{asked}");
+        }
+        for other in [
+            "How hurt are you, Halven?",
+            "How is your health?",
+            "Who hurt him?",
+            "I ask how hurt he is.",
+        ] {
+            assert!(!asks_how_it_stands(other), "{other}");
         }
     }
 
