@@ -1,6 +1,6 @@
 # M4 platform inventory
 
-M4 moves accounts, permissions, catalogue publication, package delivery, ownership, entitlement checks, shop and social-sync service logic to Rust. Compatible request shapes and signed request contracts stay the ones the Node functions already accept. Requirement 53 stays open: packaging, listings, ownership, version updates, pinning, rollback and upgrades are not closed by this inventory.
+M4 moves accounts, permissions, catalogue publication, package delivery, ownership, entitlement checks, shop and social-sync service logic to Rust. Compatible request shapes and signed request contracts stay the ones the Node functions already accept. This inventory closes no requirement. Packaging, listings, ownership, version updates, pinning, rollback and upgrades are requirement 53, and its evidence is in `docs/acceptance/requirements.yaml`.
 
 Join links, LAN play and streaming now have a native owner in `core/src/table_host.rs` and `core/src/host_http.rs`. The Python table still applies gameplay. Studio posts shop and social-sync calls to the live addresses, or to the ones `DM_PLATFORM_SHOP` and `DM_PLATFORM_SYNC` name. Browser Studio relays the same calls through the table. The deployed functions keep HTTP, Postgres, the bucket and live network calls, and ask `platform/services` (Rust, as wasm) for every decision. The package and check rules in `core/src/platform/checks.rs` and `social.rs` are the only copy: the wasm and `enedi_platform_host` both use them. M4 is not signed off.
 
