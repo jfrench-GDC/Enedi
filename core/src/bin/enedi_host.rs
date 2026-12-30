@@ -76,6 +76,9 @@ fn main() {
             let _ = store.clear_session_host(&campaign_id);
         }
     }
+    if env::var_os("ENEDI_HOST_OWNED").is_some() {
+        end_with_owner();
+    }
     let campaign = seed_campaign(&seed, &scenario, &campaign_id);
     let host = NativeHost::open(&path, &campaign_id, campaign)
         .unwrap_or_else(|err| {
@@ -130,6 +133,15 @@ fn main() {
     }
     let _ = std::io::Write::flush(&mut std::io::stdout());
     serve_forever(host, listener);
+}
+
+/// Studio holds the other end of stdin. It closes when Studio quits, is stopped
+/// or crashes, and then nobody is left to stop this table.
+fn end_with_owner() {
+    std::thread::spawn(|| {
+        let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+        std::process::exit(0);
+    });
 }
 
 fn on_this_computer(bind: &str) -> bool {
