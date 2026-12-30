@@ -119,7 +119,7 @@ Use [the family inventory](native-dependencies.md). Migrate one complete player 
 
 That sign-off left M2 itself open. The items above were still unticked, and the built-in games kept rules code of their own.
 
-**M2 signed off on 30 Dec 2026.** The version is `e003c5f765ab32fda3b7164dbc8f5097af3f3b99`, the merge of #71 into `main`. The product owner was told that milestone sign-offs stayed with them, and answered "No, just automate everything" that day. This record follows that answer, because every requirement and check has passed. The product owner did not review this version separately. On 29 Dec the product owner decided that M2 would also need every shipped game rebuilt as editable data, and #71 finishes that.
+**M2 signed off on 30 Dec 2026.** The version is `e003c5f765ab32fda3b7164dbc8f5097af3f3b99`, the merge of #71 into `main`. The product owner was told that milestone sign-offs stayed with them, and answered "No, just automate everything" that day. That answer hands over the sign-off itself, so this record is made under it, now that every requirement and check has passed. The acceptance run alone does not sign M2 off. The product owner has not reviewed this version and can reopen M2. On 29 Dec the product owner decided that M2 would also need every shipped game rebuilt as editable data, and #71 finishes that.
 
 On Linux, `python tools/agent_ci.py` from the repository root exited 0 on that commit. `rustc 1.99.1 (58cf8f9c3 2026-10-13)`. Python 3.13.18. The run compiled `enedi-core`, built its wheel and installed it before any test.
 
@@ -133,7 +133,7 @@ On Linux, `python tools/agent_ci.py` from the repository root exited 0 on that c
 | Studio `cargo test` | 475 passed, 0 failed, 24 ignored |
 | Procedure tapes, on Python and with `--executor rust` | 461 of 461 matched on each |
 
-The four skips are a missing footstep sound, the Studio journey that Studio itself sends, a parity case the native host already covers, and the check for an absent Rust core. GitHub passed every check on the same commit, including the browser tables in Chromium, Firefox and WebKit, the Windows jobs, and the macOS rules, engine and Studio runs with the package.
+The four skips are a missing footstep sound, the Studio journey that Studio itself sends, a parity case the native host already covers, and the check for an absent Rust core. The push of the merge commit to `main` ran GitHub's checks on `e003c5f` itself, and all passed, including the browser tables in Chromium, Firefox and WebKit, the Windows jobs, and the macOS rules, engine and Studio runs with the package.
 
 Limits at this sign-off. Campaigns saved on the old rules of these games are refused and left unchanged. `core/src/catalogue_play` stays for the recorded older pins until M6. The rest of the [additional procedure catalogue](blank-book-procedures.md) waits until the other milestones are done. No person reviewed #71. Of the two automatic code reviewers, one found it too large and the other had no quota left.
 
