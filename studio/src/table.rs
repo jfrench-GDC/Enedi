@@ -1595,6 +1595,87 @@ mod live_tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// Removing a place takes its exits with it, so the scenario still saves.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_scenario_saves_after_a_linked_place_is_removed() {
+        use crate::catalog::{apply_board_in, read_scenario};
+        use crate::model::Studio;
+
+        let root = std::env::temp_dir().join(format!("studio-removed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("house.yaml");
+        std::fs::write(
+            &path,
+            "id: house\ntitle: House\nstarting_location: bedroom\n\
+             locations:\n- {id: bedroom, name: Bedroom}\nparty:\n- {id: ada, name: Ada}\n",
+        )
+        .unwrap();
+        let mut studio = Studio::sample();
+        let mut scene = read_scenario(&path).expect("the file opens");
+        scene.built_in = false;
+        studio.scenarios = vec![scene];
+        studio.open_scenario_board("house");
+        let add = |studio: &mut Studio, name: &str| {
+            studio.add_place();
+            studio.set_draft("name", name);
+            let places = &studio.open_scenario().unwrap().places;
+            places.last().unwrap().id.clone()
+        };
+        let both = |studio: &mut Studio, a: &str, b: &str| {
+            studio.connect(a, b);
+            studio.connect(b, a);
+        };
+        let upstairs = add(&mut studio, "Upstairs Hallway");
+        let cellar = add(&mut studio, "Cellar");
+        let downstairs = add(&mut studio, "Downstairs Hallway");
+        both(&mut studio, "bedroom", &upstairs);
+        both(&mut studio, &upstairs, &downstairs);
+        both(&mut studio, &downstairs, &cellar);
+        let attic = add(&mut studio, "Attic");
+        studio.connect(&attic, &upstairs);
+        studio.mark_place_as_end(&cellar);
+        studio.select_place(&cellar);
+        studio.add_person();
+        studio.set_draft("name", "Mara");
+        studio.set_draft("place", &cellar);
+        studio.add_item();
+        studio.set_draft("name", "A ledger");
+        studio.set_draft("at", &cellar);
+        studio.add_threat();
+        studio.set_draft("trigger", "A step creaks.");
+        studio.set_draft("place", &cellar);
+        let scene = studio.open_scenario().unwrap();
+        assert_eq!(scene.people[0].place, cellar);
+        assert_eq!(scene.items[0].at, cellar);
+        assert_eq!(scene.threats[0].place, cellar);
+        // The board still offers to link back to the place about to go.
+        studio.board_reverse = Some((downstairs.clone(), cellar.clone()));
+
+        studio.board_remove_place(&cellar);
+        assert!(studio.status.contains("Mara"), "{}", studio.status);
+        assert!(studio.status.contains("A ledger"), "{}", studio.status);
+        studio.board_accept_reverse();
+
+        let saved = apply_board_in(studio.open_scenario().unwrap(), false, false, &root)
+            .expect("the scenario saves");
+        assert_eq!(saved["ok"], true, "{saved}");
+        // A place nothing leads to yet is part of a draft, so it saves with a warning.
+        let warned = saved["warnings"].to_string();
+        assert!(warned.contains("Attic"), "{warned}");
+        assert!(!warned.contains("Hallway"), "{warned}");
+        let scene = read_scenario(&path).expect("the saved file opens");
+        assert!(scene.places.iter().any(|row| row.name == "Attic"));
+        let hall = scene.places.iter().find(|row| row.id == downstairs);
+        assert_eq!(hall.unwrap().exits, [upstairs]);
+        assert_eq!(scene.ending, "");
+        assert_eq!(scene.people[0].place, "");
+        assert_eq!(scene.items[0].at, "");
+        assert_eq!(scene.threats[0].place, "");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn a_later_read_does_not_hide_the_reply_to_an_action() {

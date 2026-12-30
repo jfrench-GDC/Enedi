@@ -454,11 +454,11 @@ fn camera_bar(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         strip = strip.child(view.build(k, layer));
     }
 
-    if s.board_reverse.is_some() {
+    if s.section == Section::Locations && s.board_reverse.is_some() {
         strip = strip.child(
-            Button::new("Link back")
-                .variant(ButtonVariant::Submit)
-                .help("Finish the two-way link")
+            Button::new("Add the way back")
+                .variant(ButtonVariant::Outline)
+                .help("The new link goes one way. Press to let players come back too.")
                 .on_press(|s: &mut Studio| s.board_accept_reverse())
                 .build(k)
                 .key("board-link-back"),
@@ -2187,6 +2187,36 @@ mod tests {
         assert_eq!(forward.ops.len(), both.ops.len() + 1);
         assert_eq!(reverse.ops.len(), both.ops.len() + 1);
         assert_ne!(forward.ops.last(), reverse.ops.last());
+    }
+
+    #[test]
+    fn the_way_back_is_offered_on_the_places_tab_only() {
+        use rune::{Env, Runtime};
+
+        let mut s = Studio::sample();
+        s.scenarios = vec![scene(vec![place("a", &[], &[]), place("b", &[], &[])])];
+        s.choose_scenario(&s.scenarios[0].id.clone());
+        s.section = Section::Locations;
+        s.board_begin_connect("a", (0.0, 0.0));
+        s.board_try_complete_connect("b");
+        let mut rt = Runtime::new(
+            s,
+            |s, _| {
+                let k = Kit::neutral(true);
+                let (_, main, _) = panes(s, &k, &mut vec![]);
+                main
+            },
+            (1100.0, 640.0),
+            Env {
+                system_dark: true,
+                scale: 1.0,
+            },
+        );
+        rt.frame(0.0);
+        assert!(rt.find("board-link-back").is_some());
+        rt.state.section = Section::Items;
+        rt.frame(0.0);
+        assert!(rt.find("board-link-back").is_none());
     }
 
     #[test]

@@ -1756,7 +1756,7 @@ mod tests {
                     "id": "start", "name": "Start", "exits": [], "features": []
                 }},
                 {"op": "upsert", "collection": "locations", "id": "far", "value": {
-                    "id": "far", "name": "Far", "exits": [], "features": []
+                    "id": "far", "name": "Far", "exits": ["nowhere"], "features": []
                 }},
             ],
             "rows": [{
