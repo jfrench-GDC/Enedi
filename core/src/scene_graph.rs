@@ -8,18 +8,251 @@
 //! bounds what that person says.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use serde_json::{json, Map, Value};
 
 use crate::graph_mirror;
 use crate::provider::phrase_in_sentence;
+use crate::remembered;
 use crate::scenario_play::{self, document};
+use crate::table_facts::{self, Looks, Standing};
 
-/// The table's graph, and who sits at it.
+/// The table's graph, and who sits at it. The engine decides what is true and
+/// this follows it: a table keeps one, and brings it in step with every change
+/// ([`crate::native_host::NativeHost::world`]). Nothing here is ever written back.
+#[derive(Debug, Clone, PartialEq)]
 pub struct SceneGraph {
     graph: Value,
     here: String,
     seats: Vec<String>,
+    counts: Vec<Standing>,
+    looks: Vec<Looks>,
+    memories: usize,
+}
+
+/// A campaign with the graph that is in step with it.
+#[derive(Debug, Clone)]
+pub struct World {
+    pub campaign: Value,
+    pub graph: Arc<SceneGraph>,
+}
+
+/// The same, on loan. A campaign alone brings a graph made for it.
+pub struct Seen<'a> {
+    pub campaign: &'a Value,
+    pub graph: Arc<SceneGraph>,
+}
+
+impl<'a> From<&'a World> for Seen<'a> {
+    fn from(world: &'a World) -> Self {
+        Self {
+            campaign: &world.campaign,
+            graph: world.graph.clone(),
+        }
+    }
+}
+
+impl<'a> From<&'a Value> for Seen<'a> {
+    fn from(campaign: &'a Value) -> Self {
+        Self {
+            campaign,
+            graph: Arc::new(SceneGraph::of(campaign)),
+        }
+    }
+}
+
+/// Someone a person knows of, though they may be somewhere else.
+#[derive(Debug, PartialEq)]
+pub struct Acquaintance {
+    pub id: String,
+    pub name: String,
+    /// What the two are to each other, in the author's words. It may be empty.
+    pub tie: String,
+    /// Where they live, when the one who knows them knows that place.
+    pub home: String,
+}
+
+/// How a person knows a place.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Familiar {
+    /// They live or work there.
+    Home,
+    /// The way there is open, and one step from their home.
+    Near,
+    /// It is in what they know, and nothing says they have been there.
+    HeardOf,
+}
+
+/// What a person's name begins with, which names nobody by itself.
+const TITLES: &[&str] = &[
+    "the", "old", "young", "mr", "mrs", "ms", "miss", "dr", "sir", "lady", "lord", "guard",
+    "captain", "father", "mother", "sister", "brother",
+];
+
+/// The one person a line of notes names. A family name shared by two is nobody's.
+fn person_named<'a>(doc: &'a Value, line: &str) -> Vec<&'a str> {
+    let said: BTreeSet<&str> = line
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| word.chars().next().is_some_and(char::is_uppercase))
+        .collect();
+    let called = |row: &'a Value| {
+        text(row, "name")
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|word| word.len() > 1 && !TITLES.contains(&word.to_lowercase().as_str()))
+    };
+    let mut out = Vec::new();
+    for row in rows(doc, "npcs") {
+        let named = called(row).any(|word| {
+            said.contains(word)
+                && !rows(doc, "npcs")
+                    .any(|other| other["id"] != row["id"] && called(other).any(|own| own == word))
+        });
+        if named {
+            out.push(text(row, "id"));
+        }
+    }
+    out
+}
+
+/// What an author's line says before a name that the person does not know.
+const UNKNOWN: &[&str] = &[
+    "nothing of",
+    "nothing about",
+    "never heard of",
+    "not know of",
+    "not know about",
+    "no idea",
+];
+
+/// The part of an author's line that is about something the person does not know.
+fn denied(line: &str) -> Option<&str> {
+    UNKNOWN
+        .iter()
+        .filter_map(|words| line.find(words))
+        .min()
+        .map(|at| &line[at..])
+}
+
+/// The people and places one person knows of from living where they do, and from
+/// what the author gave them: (relation, id, data). Nobody hidden is among them,
+/// and no place behind a lock, unless the author's own words for them say so.
+fn acquainted(campaign: &Value, person: &Value) -> Vec<(&'static str, String, Value)> {
+    let doc = document(campaign);
+    let me = text(person, "id");
+    let home = text(person, "location");
+    let mut own = notes(&person["knowledge"]);
+    own.extend(notes(&person["relationships"]));
+    own.extend(notes(&person["motivations"]));
+    let things: Vec<String> = rows(doc, "items")
+        .filter(|item| {
+            let name = scenario_play::bare_name(text(item, "name"));
+            let named = |line: &String| phrase_in_sentence(line, name);
+            !name.is_empty() && own.iter().any(|line| named(line) && denied(line).is_none())
+        })
+        .map(|item| text(item, "id").to_string())
+        .collect();
+    // The author's "knows nothing of" goes before what the map says.
+    let strange: Vec<String> = own
+        .iter()
+        .filter_map(|line| denied(line).map(str::to_string))
+        .collect();
+
+    let mut places: Vec<(String, &str)> = Vec::new();
+    if !home.is_empty() {
+        places.push((home.to_string(), "home"));
+        for near in scenario_play::ways(campaign, home) {
+            if !places.iter().any(|(id, _)| *id == near) {
+                places.push((near, "near"));
+            }
+        }
+    }
+    for place in rows(doc, "locations") {
+        let id = text(place, "id");
+        let name = scenario_play::bare_name(text(place, "name"));
+        let heard = !name.is_empty() && own.iter().any(|line| phrase_in_sentence(line, name));
+        if heard && !places.iter().any(|(known, _)| known == id) {
+            places.push((id.to_string(), "heard_of"));
+        }
+    }
+
+    let may_know = |id: &str| {
+        let row = rows(doc, "locations").find(|row| row["id"] == id);
+        let name = row.map_or("", |row| scenario_play::bare_name(text(row, "name")));
+        name.is_empty() || !strange.iter().any(|line| phrase_in_sentence(line, name))
+    };
+    places.retain(|(id, _)| may_know(id));
+
+    // Whom they are tied to comes first, with the words for it.
+    let mut people: Vec<(String, String)> = Vec::new();
+    let mut meet = |id: &str, tie: &str| match people.iter_mut().find(|(known, _)| known == id) {
+        _ if id == me || id.is_empty() => {}
+        Some((_, words)) if words.is_empty() => *words = tie.to_string(),
+        Some((_, words)) if !tie.is_empty() => *words = format!("{words}; {tie}"),
+        Some(_) => {}
+        None => people.push((id.to_string(), tie.to_string())),
+    };
+    for tie in notes(&person["relationships"]) {
+        for id in person_named(doc, &tie) {
+            meet(id, &tie);
+        }
+    }
+    // Words they have for anyone who asks. What a topic waits for may be a secret.
+    let told = rows(&doc["play"], "topics")
+        .filter(|topic| text(topic, "person") == me && topic["needs"].is_null())
+        .flat_map(|topic| notes(&topic["says"]));
+    for line in own.iter().cloned().chain(told) {
+        for id in person_named(doc, &line) {
+            meet(id, "");
+        }
+    }
+    for other in rows(doc, "npcs").filter(|row| row["hidden"] != true) {
+        let theirs = text(other, "location");
+        if places
+            .iter()
+            .any(|(id, well)| id == theirs && *well != "heard_of")
+        {
+            meet(text(other, "id"), "");
+        }
+    }
+    let nobody: Vec<&str> = strange
+        .iter()
+        .flat_map(|line| person_named(doc, line))
+        .collect();
+    people.retain(|(id, _)| !nobody.contains(&id.as_str()));
+    // They know where to look for someone they are tied to, unless a lock is on
+    // the way: whom the story hides stays hidden.
+    let mut open = vec![home.to_string()];
+    let mut at = 0;
+    while at < open.len() {
+        for next in scenario_play::ways(campaign, &open[at]) {
+            if !open.contains(&next) {
+                open.push(next);
+            }
+        }
+        at += 1;
+    }
+    for (id, _) in people.iter().filter(|(_, tie)| !tie.is_empty()) {
+        let other = rows(doc, "npcs").find(|row| row["id"] == id.as_str());
+        let theirs = other
+            .filter(|row| row["hidden"] != true)
+            .map_or("", |row| text(row, "location"));
+        if open.iter().any(|place| place == theirs)
+            && !theirs.is_empty()
+            && may_know(theirs)
+            && !places.iter().any(|(known, _)| known == theirs)
+        {
+            places.push((theirs.to_string(), "heard_of"));
+        }
+    }
+    let places = places
+        .into_iter()
+        .map(|(id, well)| ("knows_place", id, json!({"well": well})));
+    let people = people
+        .into_iter()
+        .map(|(id, tie)| ("knows_person", id, json!({"tie": tie})));
+    let things = things.into_iter().map(|id| ("knows_thing", id, json!({})));
+    places.chain(people).chain(things).collect()
 }
 
 fn text<'a>(row: &'a Value, key: &str) -> &'a str {
@@ -50,6 +283,11 @@ pub(crate) fn notes(value: &Value) -> Vec<String> {
 
 impl SceneGraph {
     pub fn of(campaign: &Value) -> Self {
+        Self::recalling(campaign, remembered::of(campaign))
+    }
+
+    /// The same, for a campaign whose `memories` are kept beside it.
+    pub(crate) fn recalling(campaign: &Value, memories: Vec<&Value>) -> Self {
         let doc = document(campaign);
         let here = text(campaign, "current_location").to_string();
         let seats = scenario_play::seats(campaign);
@@ -79,6 +317,9 @@ impl SceneGraph {
                 );
                 edges.push(edge(id, &own, "has_feature"));
             }
+            for to in scenario_play::exits_of(campaign, id) {
+                edges.push(edge(id, &to, "leads_to"));
+            }
         }
         for person in rows(doc, "npcs") {
             // Someone the players have not noticed is not in the scene for anybody.
@@ -90,8 +331,17 @@ impl SceneGraph {
                 text(person, "id"),
                 "npc",
                 text(person, "name"),
-                json!({"location": place, "knowledge": notes(&person["knowledge"])}),
+                json!({"location": place, "home": text(person, "location"),
+                    "knowledge": notes(&person["knowledge"]),
+                    "personality": notes(&person["personality"]),
+                    "motivations": notes(&person["motivations"]),
+                    "relationships": notes(&person["relationships"])}),
             );
+            for (relation, to, data) in acquainted(campaign, person) {
+                let mut known = edge(text(person, "id"), &to, relation);
+                known["data"] = data;
+                edges.push(known);
+            }
         }
         let foes = scenario_play::foes_at(campaign, &here);
         for (foe, beaten) in &foes {
@@ -104,21 +354,27 @@ impl SceneGraph {
                 );
             }
         }
+        let (counts, looks) = table_facts::readings(campaign);
         for item in rows(doc, "items") {
             let id = text(item, "id");
             node(id, "object", text(item, "name"), json!({}));
-            match progress["held"][id].as_str() {
-                Some(holder) => edges.push(edge(holder, id, "holds")),
+            match scenario_play::holder(campaign, id) {
+                // What is equipped is on show. What is packed is its owner's to know of.
+                Some(owner) => {
+                    let shown = looks
+                        .iter()
+                        .any(|row| row.seat == owner && row.shown.iter().any(|on| on == id));
+                    let relation = if shown { "holds" } else { "carries" };
+                    edges.push(edge(&owner, id, relation));
+                }
                 None => {
                     let at = [text(item, "at"), text(item, "location")];
                     if let Some(at) = at.into_iter().find(|at| !at.is_empty()) {
-                        edges.push(edge(id, at, "located_at"));
+                        let mut lies = edge(id, at, "located_at");
+                        lies["data"] = json!({"feature": text(item, "feature")});
+                        edges.push(lies);
                     }
                 }
-            }
-            let owner = text(item, "held_by");
-            if !owner.is_empty() {
-                edges.push(edge(owner, id, "holds"));
             }
         }
         for seat in &seats {
@@ -144,6 +400,28 @@ impl SceneGraph {
                 json!({"known_places": list("known_places"), "scenes": {here.as_str(): scene}}),
             );
         }
+        for aim in rows(doc, "objectives") {
+            let name = text(aim, "name");
+            let status = scenario_play::objective_status(campaign, name);
+            node(
+                &format!("aim:{name}"),
+                "aim",
+                name,
+                json!({"status": status}),
+            );
+        }
+        for (at, row) in counts.iter().enumerate() {
+            let data = json!({"who": row.who, "now": row.now});
+            node(&format!("count:{at}"), "count", &row.label, data);
+        }
+        for row in &memories {
+            let id = format!("memory:{}", row["seq"]);
+            let data = json!({"place": row["place"], "words": row["words"]});
+            node(&id, "memory", "", data);
+            for who in rows(row, "who").filter_map(Value::as_str) {
+                edges.push(edge(who, &id, "remembers"));
+            }
+        }
         Self {
             graph: json!({
                 "current_location": here,
@@ -153,7 +431,90 @@ impl SceneGraph {
             }),
             here,
             seats,
+            counts,
+            looks,
+            memories: memories.len(),
         }
+    }
+
+    pub(crate) fn memories(&self) -> usize {
+        self.memories
+    }
+
+    /// What someone saw and heard: (place, words), oldest first.
+    pub(crate) fn remembers(&self, who: &str) -> Vec<(&str, &str)> {
+        rows(&self.graph, "edges")
+            .filter(|row| row["relation"] == "remembers" && row["src"] == who)
+            .map(|row| &self.graph["entities"][text(row, "dst")]["data"])
+            .map(|data| (self.name(text(data, "place")), text(data, "words")))
+            .collect()
+    }
+
+    /// Every count that all the players may read.
+    pub(crate) fn standings(&self) -> &[Standing] {
+        &self.counts
+    }
+
+    /// How the players' characters look to anyone who stands with them.
+    pub(crate) fn looks(&self) -> &[Looks] {
+        &self.looks
+    }
+
+    /// What the author wrote of a person, such as their `personality`.
+    pub(crate) fn notes_of(&self, person: &str, key: &str) -> Vec<String> {
+        notes(&self.graph["entities"][person]["data"][key])
+    }
+
+    fn known<'a>(
+        &'a self,
+        person: &'a str,
+        relation: &'a str,
+    ) -> impl Iterator<Item = (&'a str, &'a Value)> {
+        rows(&self.graph, "edges")
+            .filter(move |row| row["src"] == person && row["relation"] == relation)
+            .map(|row| (text(row, "dst"), &row["data"]))
+    }
+
+    /// The places a person knows, by id: their home first.
+    pub fn places_known(&self, person: &str) -> Vec<(String, Familiar)> {
+        self.known(person, "knows_place")
+            .map(|(id, data)| {
+                let well = match text(data, "well") {
+                    "home" => Familiar::Home,
+                    "near" => Familiar::Near,
+                    _ => Familiar::HeardOf,
+                };
+                (id.to_string(), well)
+            })
+            .collect()
+    }
+
+    /// The people a person knows of, those they are tied to first.
+    pub fn people_known(&self, person: &str) -> Vec<Acquaintance> {
+        let places = self.places_known(person);
+        self.known(person, "knows_person")
+            .map(|(id, data)| {
+                let home = text(&self.graph["entities"][id]["data"], "home");
+                let known = places.iter().any(|(place, _)| place == home);
+                Acquaintance {
+                    id: id.to_string(),
+                    name: self.name(id).to_string(),
+                    tie: text(data, "tie").to_string(),
+                    home: if known { self.name(home) } else { "" }.to_string(),
+                }
+            })
+            .collect()
+    }
+
+    /// The names a person may use though the players have not learned them.
+    pub(crate) fn names_known(&self, person: &str) -> Vec<String> {
+        let places = self.places_known(person).into_iter().map(|(id, _)| id);
+        let people = self.people_known(person).into_iter().map(|row| row.id);
+        places
+            .chain(people)
+            .map(|id| scenario_play::bare_name(self.name(&id)).to_string())
+            .filter(|name| !name.is_empty())
+            .collect()
     }
 
     /// Every node one person reaches: where they stand, who and what is in
@@ -161,7 +522,37 @@ impl SceneGraph {
     pub fn reach(&self, knower: &str) -> BTreeSet<String> {
         graph_mirror::evidence_of_campaign(&self.graph, knower)
             .into_iter()
+            .chain(self.known(knower, "carries").map(|(id, _)| id.to_string()))
             .collect()
+    }
+
+    /// The things a person knows of that the players have not come across, each
+    /// with where it is: on the person, or where the author's words for them put
+    /// it. Being in the same place shows nobody a hidden thing.
+    pub(crate) fn things_known(&self, person: &str) -> Vec<(String, String)> {
+        let scene = self.scene();
+        let carried = self
+            .known(person, "carries")
+            .map(|(id, _)| (id, "on them, out of sight".to_string()));
+        let told_of = self.known(person, "knows_thing").map(|(id, _)| {
+            let lies = self.known(id, "located_at").next();
+            let at = lies.map_or(String::new(), |(place, data)| {
+                let feature = feature_node(place, text(data, "feature"));
+                match (self.name(&feature), self.name(place)) {
+                    ("", place) => format!("at {place}"),
+                    (feature, place) => format!("at {place}, by {feature}"),
+                }
+            });
+            (id, at)
+        });
+        let mut out: Vec<(String, String)> = Vec::new();
+        for (id, at) in carried.chain(told_of) {
+            let name = self.name(id).to_string();
+            if !scene.contains(id) && !name.is_empty() && !out.iter().any(|row| row.0 == name) {
+                out.push((name, at));
+            }
+        }
+        out
     }
 
     /// What every player reaches, which is all a line read to the table may use.
@@ -580,5 +971,101 @@ mod tests {
         assert!(SceneGraph::of(&campaign).stands_here("maren"));
         campaign["progress"]["moved"]["maren"] = json!("");
         assert!(!SceneGraph::of(&campaign).stands_here("maren"));
+    }
+
+    fn neighbors() -> Value {
+        let mut campaign = village();
+        let doc = &mut campaign["scenario"];
+        doc["locations"] = json!([
+            {"id": "square", "name": "The Square", "exits": ["bridge", "crypt"],
+             "exit_locks": {"crypt": {"hint": "Barred."}}},
+            {"id": "bridge", "name": "The Bridge", "exits": ["square", "hollow"]},
+            {"id": "hollow", "name": "The Hollow", "exits": ["bridge"]},
+            {"id": "crypt", "name": "The Crypt", "exits": ["square"]}]);
+        doc["npcs"] = json!([
+            {"id": "maren", "name": "Old Maren", "location": "square",
+             "knowledge": "the cold came out of the Hollow"},
+            {"id": "halven", "name": "Guard Halven", "location": "bridge",
+             "relationships": ["brother of Wren", "warms to anyone who has helped Wren"],
+             "knowledge": ["knows nothing of the Square"]},
+            {"id": "wren", "name": "Wren", "location": "crypt"},
+            {"id": "spy", "name": "Old Finch", "location": "bridge", "hidden": true}]);
+        campaign
+    }
+
+    #[test]
+    fn a_person_knows_their_neighborhood_and_nothing_behind_a_lock() {
+        let graph = SceneGraph::of(&neighbors());
+        let places = |who: &str| graph.places_known(who);
+        let place = |id: &str, well| (id.to_string(), well);
+        assert_eq!(
+            places("maren"),
+            [
+                place("square", Familiar::Home),
+                place("bridge", Familiar::Near),
+                place("hollow", Familiar::HeardOf)
+            ]
+        );
+        // The author says that Halven does not know the square, one step away.
+        assert_eq!(
+            places("halven"),
+            [
+                place("bridge", Familiar::Home),
+                place("hollow", Familiar::Near)
+            ]
+        );
+        let known = |who: &str| -> Vec<String> {
+            let rows = graph.people_known(who).into_iter();
+            rows.map(|row| format!("{}|{}|{}", row.id, row.tie, row.home))
+                .collect()
+        };
+        assert_eq!(known("maren"), ["halven||The Bridge"]);
+        assert_eq!(
+            known("halven"),
+            ["wren|brother of Wren; warms to anyone who has helped Wren|"]
+        );
+        // None of it widens what the players may be told.
+        assert!(!graph.reach("maren").contains("bridge"));
+        assert!(!graph.scene().contains("bridge"));
+    }
+
+    #[test]
+    fn a_hidden_thing_is_known_only_to_who_carries_it_or_was_told() {
+        let mut campaign = neighbors();
+        campaign["scenario"]["npcs"][1]["location"] = json!("square");
+        campaign["scenario"]["npcs"][1]["knowledge"] =
+            json!(["the Silver Coin is behind the well"]);
+        campaign["scenario"]["locations"][0]["features"] =
+            json!([{"id": "well", "name": "The Well", "hidden": true}]);
+        campaign["scenario"]["items"] = json!([
+            {"id": "coin", "name": "A Silver Coin", "at": "square", "feature": "well"},
+            {"id": "knife", "name": "A Small Knife", "held_by": "maren"}]);
+        let graph = SceneGraph::of(&campaign);
+        let coin = |at: &str| vec![("A Silver Coin".to_string(), at.to_string())];
+        let knife = ("A Small Knife".to_string(), "on them, out of sight".into());
+        // Both stand in the square. Neither sees what the other knows of.
+        assert_eq!(graph.things_known("maren"), [knife]);
+        assert_eq!(
+            graph.things_known("halven"),
+            coin("at The Square, by The Well")
+        );
+        for who in ["ada", "bram", "halven"] {
+            assert!(!graph.reach(who).contains("knife"), "{who}");
+        }
+        assert!(!graph.reach("maren").contains("coin"));
+        // Once every player has found the well, the coin is in plain sight.
+        campaign["progress"]["found"] = json!({"ada": ["well"], "bram": ["well"]});
+        assert!(SceneGraph::of(&campaign).things_known("halven").is_empty());
+    }
+
+    #[test]
+    fn a_shared_family_name_is_nobodys() {
+        let doc = json!({"npcs": [
+            {"id": "vittorio", "name": "Vittorio Macario"},
+            {"id": "gabriela", "name": "Gabriela Macario"},
+            {"id": "knott", "name": "Mr. Steven Knott"}]});
+        assert!(person_named(&doc, "head of the Macario family").is_empty());
+        assert_eq!(person_named(&doc, "Vittorio's wife"), ["vittorio"]);
+        assert_eq!(person_named(&doc, "Old Mr. Knott pays"), ["knott"]);
     }
 }

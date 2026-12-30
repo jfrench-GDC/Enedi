@@ -8,11 +8,15 @@
 //! back is a proposal: its words are checked against what is still hidden,
 //! and its actions become `scenario` commands that the host may refuse.
 
+use std::collections::BTreeSet;
+
 use serde_json::{json, Value};
 
-use crate::provider::{assemble_messages, gate_actions, ground_speech, phrase_in_sentence};
+use crate::provider::{
+    assemble_messages, gate_actions, ground_speech, phrase_in_sentence, HISTORY,
+};
 use crate::scenario_play;
-use crate::scene_graph::{notes, SceneGraph};
+use crate::scene_graph::{notes, Familiar, SceneGraph, Seen};
 use crate::table_facts::{self, seat_name};
 use crate::typed_line;
 
@@ -69,23 +73,40 @@ pub struct Outcome {
 
 /// Write the prompt for one player line. `transcript` is the host's transcript
 /// before this line, and `seat` is who spoke.
-pub fn prompt(campaign: &Value, transcript: &[Value], seat: &str, line: &str) -> Prompt {
-    let person = typed_line::addressed(&typed_line::people(campaign), line);
-    prompt_to(campaign, transcript, seat, line, person.as_deref(), None)
+pub fn prompt<'a>(
+    table: impl Into<Seen<'a>>,
+    transcript: &[Value],
+    seat: &str,
+    line: &str,
+) -> Prompt {
+    let table = table.into();
+    let person = typed_line::addressed(&typed_line::people(&table.graph), line);
+    prompt_to(table, transcript, seat, line, person.as_deref(), None)
 }
 
 /// The same for a line spoken to `person`, or to nobody. The reply is then
 /// bound by what that person knows, or by the scene.
-pub fn prompt_to(
-    campaign: &Value,
+pub fn prompt_to<'a>(
+    table: impl Into<Seen<'a>>,
     transcript: &[Value],
     seat: &str,
     line: &str,
     person: Option<&str>,
     outcome: Option<&Outcome>,
 ) -> Prompt {
-    let graph = SceneGraph::of(campaign);
+    let Seen { campaign, graph } = table.into();
     let person = person.filter(|person| graph.stands_here(person));
+    let past = history(
+        campaign,
+        transcript,
+        line,
+        person.map(|person| (&*graph, person)),
+    );
+    let mut state = told(campaign, &graph, person);
+    if let Some(person) = person {
+        let hidden = hidden(campaign, transcript, line, Some((&graph, person)));
+        state.push_str(&recalled(&graph, person, line, &past, &hidden));
+    }
     let speaker = if seat.is_empty() {
         line.to_string()
     } else {
@@ -103,8 +124,8 @@ pub fn prompt_to(
     Prompt {
         messages: assemble_messages(
             &system(campaign, &graph, person),
-            &told(campaign, &graph, person),
-            &history(campaign, transcript, line),
+            &state,
+            &past,
             &asked,
             "narrate",
             "",
@@ -143,13 +164,15 @@ fn bounds(campaign: &Value, graph: &SceneGraph, person: Option<&str>) -> String 
             true => "nothing that would help".to_string(),
             false => known
                 .iter()
-                .chain(&ties(campaign, person))
+                .chain(&graph.notes_of(person, "relationships"))
+                .chain(&reminders(graph, person))
                 .map(|line| line.trim_end_matches('.'))
                 .collect::<Vec<_>>()
                 .join("; "),
         };
-        let own = table_facts::standings(campaign)
-            .into_iter()
+        let own = graph
+            .standings()
+            .iter()
             .find(|row| row.label == "Foe" && row.who == name)
             .map_or(String::new(), |row| {
                 format!(" How {name} stands now: {}.", row.now)
@@ -163,7 +186,7 @@ fn bounds(campaign: &Value, graph: &SceneGraph, person: Option<&str>) -> String 
         );
     }
     let mut counts = Vec::new();
-    standings(&mut counts, campaign);
+    standings(&mut counts, graph);
     let counts = match counts.is_empty() {
         true => String::new(),
         false => {
@@ -246,10 +269,72 @@ fn came_of_it(campaign: &Value, outcome: &Outcome) -> String {
     out.join("\n")
 }
 
+/// How many things a person recalls for one reply. The local models are small.
+const RECALLED: usize = 6;
+
+/// What a person saw and heard before what `past` still holds: what bears on
+/// `line` first, and then the latest.
+fn recalled(
+    graph: &SceneGraph,
+    person: &str,
+    line: &str,
+    past: &[Value],
+    hidden: &[String],
+) -> String {
+    let words = |text: &str| -> BTreeSet<String> {
+        text.split(|c: char| !c.is_alphanumeric())
+            .filter(|word| word.chars().count() > 3)
+            .map(str::to_lowercase)
+            .collect()
+    };
+    let asked = words(line);
+    let recent = &past[past.len().saturating_sub(HISTORY)..];
+    let still_told = |heard: &str| {
+        let bare = heard.split_once(": ").map_or(heard, |(_, words)| words);
+        bare == line
+            || recent
+                .iter()
+                .any(|row| text(row, "content").contains(heard) || text(row, "content") == bare)
+    };
+    let mut rows: Vec<(usize, usize, String)> = graph
+        .remembers(person)
+        .into_iter()
+        .enumerate()
+        .filter(|(_, (_, heard))| !still_told(heard))
+        .map(|(at, (place, heard))| {
+            let bears = words(heard).intersection(&asked).count();
+            let heard = ground_speech(heard, hidden);
+            let at_place = match place {
+                "" => String::new(),
+                place => format!("at {place}, "),
+            };
+            (bears, at, format!("  - {at_place}{heard}"))
+        })
+        .filter(|(_, _, row)| !row.trim_end().ends_with(','))
+        .collect();
+    rows.sort_by_key(|(bears, at, _)| std::cmp::Reverse((*bears, *at)));
+    rows.truncate(RECALLED);
+    rows.sort_by_key(|(_, at, _)| *at);
+    if rows.is_empty() {
+        return String::new();
+    }
+    let rows: Vec<String> = rows.into_iter().map(|(_, _, row)| row).collect();
+    let name = graph.name(person);
+    format!(
+        "\nWhat {name} saw and heard earlier, oldest first:\n{}",
+        rows.join("\n")
+    )
+}
+
 /// What was said and done since the party came here. Whoever they spoke to
 /// before is somewhere else now.
-fn history(campaign: &Value, transcript: &[Value], line: &str) -> Vec<Value> {
-    let hidden = hidden(campaign, transcript, line);
+fn history(
+    campaign: &Value,
+    transcript: &[Value],
+    line: &str,
+    person: Option<(&SceneGraph, &str)>,
+) -> Vec<Value> {
+    let hidden = hidden(campaign, transcript, line, person);
     let at = |entry: &Value| entry["at"].as_u64().unwrap_or(0) as usize;
     let arrived = table_facts::lately(campaign)
         .rfind(|entry| entry["moved"] == true)
@@ -289,8 +374,15 @@ fn history(campaign: &Value, transcript: &[Value], line: &str) -> Vec<Value> {
 }
 
 /// The names and secrets a reply must not contain. What a player has typed, or
-/// the author's own words have told the table, is no secret any more.
-fn hidden(campaign: &Value, transcript: &[Value], line: &str) -> Vec<String> {
+/// the author's own words have told the table, is no secret any more. A person
+/// may also name the places and people that they know of.
+fn hidden(
+    campaign: &Value,
+    transcript: &[Value],
+    line: &str,
+    person: Option<(&SceneGraph, &str)>,
+) -> Vec<String> {
+    let theirs = person.map_or(Vec::new(), |(graph, person)| graph.names_known(person));
     let heard: Vec<&str> = transcript
         .iter()
         .filter(|row| {
@@ -302,13 +394,14 @@ fn hidden(campaign: &Value, transcript: &[Value], line: &str) -> Vec<String> {
     scenario_play::unspoken(campaign)
         .into_iter()
         .filter(|name| !heard.iter().any(|words| phrase_in_sentence(words, name)))
+        .filter(|name| !theirs.iter().any(|known| known.eq_ignore_ascii_case(name)))
         .collect()
 }
 
 /// A reply's words without what the one who speaks could not know. `given` is
 /// the prompt it answers, and `read` what the players have just read.
-pub fn grounded(
-    campaign: &Value,
+pub fn grounded<'a>(
+    table: impl Into<Seen<'a>>,
     transcript: &[Value],
     line: &str,
     words: &str,
@@ -316,25 +409,35 @@ pub fn grounded(
     given: &Prompt,
     read: &[String],
 ) -> String {
+    let Seen { campaign, graph } = table.into();
     let told: Vec<&str> = given
         .messages
         .iter()
         .filter_map(|row| row["content"].as_str())
         .collect();
-    let mut words = ground_speech(words, &hidden(campaign, transcript, line));
-    if in_company(campaign) {
+    let mut words = ground_speech(
+        words,
+        &hidden(
+            campaign,
+            transcript,
+            line,
+            person.map(|person| (&*graph, person)),
+        ),
+    );
+    if in_company(campaign, &graph) {
         words = crate::provider::split_sentences(&words)
             .into_iter()
             .filter(|sentence| !says_alone(sentence))
             .collect();
     }
-    SceneGraph::of(campaign).grounded(&words, person, &told.join("\n"), &read.join("\n"))
+    graph.grounded(&words, person, &told.join("\n"), &read.join("\n"))
 }
 
 /// Whether a foe that still stands, or anybody else, is here with the players.
-fn in_company(campaign: &Value) -> bool {
+fn in_company(campaign: &Value, graph: &SceneGraph) -> bool {
     !scenario_play::people_here(campaign).is_empty()
-        || table_facts::standings(campaign)
+        || graph
+            .standings()
             .iter()
             .any(|row| row.label == "Foe" && !row.now.starts_with("down"))
 }
@@ -450,8 +553,9 @@ fn system(campaign: &Value, graph: &SceneGraph, person: Option<&str>) -> String 
 }
 
 /// What is true at the table, in words every seat may hear.
-pub fn context(campaign: &Value) -> String {
-    told(campaign, &SceneGraph::of(campaign), None)
+pub fn context<'a>(table: impl Into<Seen<'a>>) -> String {
+    let Seen { campaign, graph } = table.into();
+    told(campaign, &graph, None)
 }
 
 /// GAME STATE for one reply. The scene is what every player reaches in the
@@ -500,15 +604,24 @@ fn told(campaign: &Value, graph: &SceneGraph, person: Option<&str>) -> String {
         list(&open, "items").filter(reached),
         |row| text(row, "name").to_string(),
     );
-    section(&mut lines, "Carried", list(&open, "held"), |row| {
-        format!(
-            "{}: {}",
-            seat_name(campaign, text(row, "seat")),
-            text(row, "name")
-        )
-    });
-    people(&mut lines, campaign, graph, person);
-    standings(&mut lines, campaign);
+    match person.map(|person| graph.name(person)) {
+        // What is in a pack, and the numbers of the game, are in nobody's sight.
+        Some(name) => {
+            sight(&mut lines, campaign, graph, name);
+            people(&mut lines, campaign, graph, person);
+        }
+        None => {
+            section(&mut lines, "Carried", list(&open, "held"), |row| {
+                format!(
+                    "{}: {}",
+                    seat_name(campaign, text(row, "seat")),
+                    text(row, "name")
+                )
+            });
+            people(&mut lines, campaign, graph, person);
+            standings(&mut lines, graph);
+        }
+    }
 
     if person.is_none() {
         section(&mut lines, "Everyone knows", list(&open, "facts"), |row| {
@@ -559,14 +672,28 @@ fn people(lines: &mut Vec<String>, campaign: &Value, graph: &SceneGraph, person:
     lines.push(format!(
         "{name}, for you to act from and never to read out:"
     ));
+    let person = text(row, "id");
     for (key, label) in [
         ("personality", "manner"),
         ("motivations", "wants"),
         ("relationships", "ties"),
     ] {
-        push_text(lines, &format!("  {label}: "), &notes(&row[key]).join("; "));
+        let words = graph.notes_of(person, key).join("; ");
+        push_text(lines, &format!("  {label}: "), &words);
     }
-    let known = knows(campaign, graph, text(row, "id"));
+    acquainted(lines, graph, person);
+    let things = graph.things_known(person);
+    if !things.is_empty() {
+        lines.push(format!(
+            "What {name} knows of and the players do not see. {name} keeps it to themselves unless \
+             a player names it:"
+        ));
+        lines.extend(things.iter().map(|(thing, at)| match at.trim() {
+            "" => format!("  - {thing}"),
+            at => format!("  - {thing}: {at}"),
+        }));
+    }
+    let known = knows(campaign, graph, person);
     if known.is_empty() {
         lines.push(format!("What {name} knows: nothing that would help."));
         return;
@@ -575,12 +702,100 @@ fn people(lines: &mut Vec<String>, campaign: &Value, graph: &SceneGraph, person:
     lines.extend(known.iter().map(|line| format!("  - {line}")));
 }
 
-/// Whom a person is tied to, and how.
-fn ties(campaign: &Value, person: &str) -> Vec<String> {
-    scenario_play::people_here(campaign)
+/// What a person sees of the players, of the foes, and of the light around them.
+fn sight(lines: &mut Vec<String>, campaign: &Value, graph: &SceneGraph, name: &str) {
+    lines.push(format!(
+        "What {name} sees of the players. {name} does not see what is in their packs:"
+    ));
+    for looks in graph.looks() {
+        let mut seen: Vec<String> = looks
+            .gear
+            .iter()
+            .map(|(slot, items)| format!("{slot}: {}", table_facts::on_show(items)))
+            .collect();
+        if seen.is_empty() {
+            seen.push("nothing in their hands that stands out".into());
+        }
+        seen.extend(
+            [looks.hurt, looks.states.as_str()]
+                .into_iter()
+                .filter(|words| !words.is_empty())
+                .map(str::to_string),
+        );
+        let who = seat_name(campaign, &looks.seat);
+        lines.push(format!("  - {who}: {}", seen.join("; ")));
+    }
+    let around = |label: &str| {
+        let rows = graph.standings().iter();
+        rows.filter(|row| row.label == label).collect::<Vec<_>>()
+    };
+    for row in around("Around them") {
+        lines.push(format!("Around them: {}", row.now));
+    }
+    let foes = around("Foe");
+    if !foes.is_empty() {
+        lines.push("Foes here:".into());
+        lines.extend(
+            foes.iter()
+                .map(|row| format!("  - {}: {}", row.who, row.now)),
+        );
+    }
+}
+
+/// The people and places a person knows of, for them to speak from.
+fn acquainted(lines: &mut Vec<String>, graph: &SceneGraph, person: &str) {
+    let name = graph.name(person);
+    let people = graph.people_known(person);
+    if !people.is_empty() {
+        lines.push(format!("Whom {name} knows:"));
+        lines.extend(people.iter().map(|row| {
+            let tie = match row.tie.as_str() {
+                "" => String::new(),
+                // Said plainly, or a small model has them deny their own family.
+                tie => format!(". True of {name}, who never denies it: {tie}"),
+            };
+            let at = match (graph.stands_here(&row.id), row.home.as_str()) {
+                (true, _) => ", who is here".to_string(),
+                (_, "") => String::new(),
+                (_, home) => format!(", usually found at {home}"),
+            };
+            format!("  - {}{at}{tie}", row.name)
+        }));
+    }
+    let places = graph.places_known(person);
+    if !places.is_empty() {
+        lines.push(format!("Places {name} knows:"));
+        lines.extend(places.iter().map(|(id, well)| {
+            let how = match well {
+                Familiar::Home => "where they are usually found",
+                Familiar::Near => "one step from there",
+                Familiar::HeardOf => "known by name",
+            };
+            format!("  - {}: {how}", graph.name(id))
+        }));
+    }
+}
+
+/// The same in a line, beside what the player said.
+fn reminders(graph: &SceneGraph, person: &str) -> Vec<String> {
+    let people: Vec<String> = graph
+        .people_known(person)
         .into_iter()
-        .find(|row| text(row, "id") == person)
-        .map_or(Vec::new(), |row| notes(&row["relationships"]))
+        .map(|row| row.name)
+        .collect();
+    let places: Vec<String> = graph
+        .places_known(person)
+        .into_iter()
+        .map(|(id, _)| graph.name(&id).to_string())
+        .collect();
+    [
+        ("they know", people),
+        ("they know of these places:", places),
+    ]
+    .into_iter()
+    .filter(|(_, names)| !names.is_empty())
+    .map(|(label, names)| format!("{label} {}", names.join(", ")))
+    .collect()
 }
 
 /// What a person knows, with what they have told the players already.
@@ -605,8 +820,8 @@ fn left(now: &str) -> String {
 }
 
 /// The numbers the players can read on their desks.
-fn standings(lines: &mut Vec<String>, campaign: &Value) {
-    let all = table_facts::standings(campaign);
+fn standings(lines: &mut Vec<String>, graph: &SceneGraph) {
+    let all = graph.standings();
     let foes: Vec<_> = all.iter().filter(|row| row.label == "Foe").collect();
     if !foes.is_empty() {
         lines.push("Foes here:".into());

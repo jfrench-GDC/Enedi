@@ -424,8 +424,7 @@ fn only_asks(line: &str) -> bool {
 }
 
 /// The people here a line may be spoken to, by id.
-pub fn people(campaign: &Value) -> Vec<(String, String)> {
-    let graph = SceneGraph::of(campaign);
+pub fn people(graph: &SceneGraph) -> Vec<(String, String)> {
     let scene = graph.scene();
     graph
         .people()

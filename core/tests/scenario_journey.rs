@@ -17,6 +17,7 @@ use enedi_core::native_host::NativeHost;
 use enedi_core::packages::{campaign_pin, listing_key, Dependency};
 use enedi_core::scenario_file;
 use enedi_core::scenario_seed::campaign_from_scenario;
+use enedi_core::scene_graph::SceneGraph;
 use serde_json::{json, Value};
 use support::{Shop, BUYER, SELLER};
 
@@ -105,13 +106,18 @@ fn holds_files(scenarios: &Path, stem: &str) {
 
 struct Table {
     host: NativeHost,
+    id: String,
     count: usize,
 }
 
 impl Table {
     fn open(database: &str, id: &str, seed: Value) -> Self {
         let host = NativeHost::open(database, id, seed).unwrap();
-        let table = Self { host, count: 0 };
+        let table = Self {
+            host,
+            id: id.into(),
+            count: 0,
+        };
         let (gm, guest) = ("host", "guest");
         table.ask(json!({"op": "tokens", "host_token": gm, "guest_token": guest}));
         table.ask(json!({"op": "authenticate", "connection_id": "gm", "token": gm}));
@@ -128,6 +134,10 @@ impl Table {
     fn ask(&self, body: Value) -> Value {
         let reply = self.host.request(body).unwrap();
         assert_eq!(reply["ok"], true, "{}: {}", reply["code"], reply["message"]);
+        // Whatever was asked, the live graph is in step with the campaign.
+        let saved = self.host.snapshot();
+        let campaign = &saved["campaigns"][&self.id];
+        assert_eq!(*self.host.world().graph, SceneGraph::of(campaign));
         reply
     }
 
@@ -289,6 +299,24 @@ fn requirement_28_a_scenario_keeps_itself_from_import_to_a_reopened_table() {
     for private in ["LEDGER-PAGE", "ENTRY-TIDE", "MARA-PRIVATE", "SMUGGLER"] {
         assert!(!bram.to_string().contains(private), "{private}: {bram}");
     }
+    let graph = table.host.world().graph;
+    assert!(graph.reach("ada").contains("ledger"));
+    assert!(!graph.reach("bram").contains("ledger"));
+    // Those who stand in the harbour remember what is said there.
+    let said = json!({"op": "transcript", "connection_id": "ada", "text": "Remember the tide."});
+    table.ask(said);
+    let memories = |table: &Table| {
+        let saved = table.host.snapshot();
+        saved["campaigns"][&table.id]["memories"].clone()
+    };
+    let remembered = memories(&table);
+    assert!(
+        remembered.to_string().contains("Remember the tide."),
+        "{remembered}"
+    );
+    for who in ["ada", "bram", "gm"] {
+        assert!(table.view(who).get("memories").is_none(), "{who}");
+    }
     let played = table.view("gm");
     drop(table);
 
@@ -297,6 +325,7 @@ fn requirement_28_a_scenario_keeps_itself_from_import_to_a_reopened_table() {
     assert_eq!(table.view("ada"), ada);
     assert_eq!(table.view("bram"), bram);
     assert_eq!(table.view("gm"), played);
+    assert_eq!(memories(&table), remembered);
     let saved = saved_campaign(database, &row.local_id).unwrap();
     assert_eq!(campaign_pin(&saved).unwrap().scenario.version, 1);
     assert_eq!(saved["current_location"], "vault");
