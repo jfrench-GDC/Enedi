@@ -18,7 +18,7 @@ Baseline [main at a7ed53e](https://github.com/jfrench-GDC/Enedi/tree/a7ed53e5200
 
 ## Delivery order
 
-The M milestones below sequence the original P phases and numbered requirements. M labels are planning references. They do not replace the locked IDs or change their acceptance text. Track work by both milestone and requirement. M0 is signed off at eb0747607157c80852b5fdb6aeef80ebc04960de. M1 is signed off at 25f84b7e71181c6072c38861f51ef8e59469d6a1. M3 was signed off again at 8838b00de9fe274133be57e5400684bd3db15d78. Requirement 25 was reopened and then accepted against 1b5b811. M5 was signed off again at 704de0d26c79cb603b5ca7421147fa9ac535fbc3. M2, M4 and M6–M8 remain unsigned.
+The M milestones below sequence the original P phases and numbered requirements. M labels are planning references. They do not replace the locked IDs or change their acceptance text. Track work by both milestone and requirement. M0 is signed off at eb0747607157c80852b5fdb6aeef80ebc04960de. M1 is signed off at 25f84b7e71181c6072c38861f51ef8e59469d6a1. M3 was signed off again at 8838b00de9fe274133be57e5400684bd3db15d78. Requirement 25 was reopened and then accepted against 1b5b811. M5 was signed off again at 704de0d26c79cb603b5ca7421147fa9ac535fbc3. M2 was signed off at e003c5f765ab32fda3b7164dbc8f5097af3f3b99. M4 and M6–M8 remain unsigned.
 
 | Order | Deliverable | Existing work it advances |
 |---|---|---|
@@ -41,7 +41,7 @@ Start measurement, compatibility fixtures and Rust test replacements in M0. Extr
 Three levels. A local Mac run does not replace a release build, and a queued GitHub job does not replace the local milestone gate.
 
 - **Development.** Every meaningful change runs the relevant local regression tests, compilation, and diagnostics.
-- **Milestone acceptance.** Completing M0, M1, or a later milestone runs the full local `python tools/agent_ci.py`, builds a fresh Rust wheel, and collects the applicable acceptance evidence, with no unexplained failures. Record the exact commit SHA, the Rust and Python versions, the commands, the passed, failed, skipped, and ignored counts, confirmation that the Rust extension was freshly built, and the outstanding limitations. Recording that run does not by itself sign the milestone off. The 17 Dec 2026 run is under M0 item 5. M0 is signed off in the record after item 5. M1 is signed off in the record under M1. M3 is signed off in the record under M3. M2 and M4–M8 are not.
+- **Milestone acceptance.** Completing M0, M1, or a later milestone runs the full local `python tools/agent_ci.py`, builds a fresh Rust wheel, and collects the applicable acceptance evidence, with no unexplained failures. Record the exact commit SHA, the Rust and Python versions, the commands, the passed, failed, skipped, and ignored counts, confirmation that the Rust extension was freshly built, and the outstanding limitations. Recording that run does not by itself sign the milestone off. The 17 Dec 2026 run is under M0 item 5. M0 is signed off in the record after item 5. M1 is signed off in the record under M1. M3 is signed off in the record under M3. M2 is signed off in the record under M2. M5 is signed off in the record under M5. M4 and M6–M8 are not.
 - **Release acceptance.** A release candidate is built and installed independently on macOS and Windows, including packaging and cross-platform regression tests. GitHub CI keeps running asynchronously. A genuine CI failure reopens the affected requirement. Windows and macOS remain a release requirement, not a milestone gate.
 
 The installed-wheel gate for requirements 01, R5, and 22 stays a local run of `python tools/agent_ci.py` on this Mac.
@@ -117,7 +117,25 @@ Use [the family inventory](native-dependencies.md). Migrate one complete player 
 | Studio `cargo test` | 393 passed, 0 failed, 20 ignored |
 | `python engine/tools/record_procedure_tapes.py --check` and again with `--executor rust` | 461 of 461 matched on each executor |
 
-M2 as a whole stays open. Requirement 24 waits for the built-in games to stop asking the host for rules, which is M4 work. The unticked M2.0 and M2 items above were not part of this sign-off. The host still rolls damage dice and writes the sheet's hit points, as the [source audit](mechanics-audit.md) lists.
+That sign-off left M2 itself open. The items above were still unticked, and the built-in games kept rules code of their own.
+
+**M2 signed off on 30 Dec 2026.** The version is `e003c5f765ab32fda3b7164dbc8f5097af3f3b99`, the merge of #71 into `main`. The product owner was told that milestone sign-offs stayed with them, and answered "No, just automate everything" that day. This record follows that answer, because every requirement and check has passed. The product owner did not review this version separately. On 29 Dec the product owner decided that M2 would also need every shipped game rebuilt as editable data, and #71 finishes that.
+
+On Linux, `python tools/agent_ci.py` from the repository root exited 0 on that commit. `rustc 1.99.1 (58cf8f9c3 2026-10-13)`. Python 3.13.18. The run compiled `enedi-core`, built its wheel and installed it before any test.
+
+| Check | Result |
+| --- | --- |
+| Engine pytest from `engine/` | 3,147 passed, 0 failed, 4 skipped |
+| Pytest files that compile Studio | 5 passed, 0 failed |
+| Rules pytest, `core/tests` | 29 passed, 0 failed |
+| Core `cargo test`, with rustfmt and clippy clean | 631 passed, 0 failed |
+| Browser desk `cargo test` in `web/` | 54 passed, 0 failed |
+| Studio `cargo test` | 475 passed, 0 failed, 24 ignored |
+| Procedure tapes, on Python and with `--executor rust` | 461 of 461 matched on each |
+
+The four skips are a missing footstep sound, the Studio journey that Studio itself sends, a parity case the native host already covers, and the check for an absent Rust core. GitHub passed every check on the same commit, including the browser tables in Chromium, Firefox and WebKit, the Windows jobs, and the macOS rules, engine and Studio runs with the package.
+
+Limits at this sign-off. Campaigns saved on the old rules of these games are refused and left unchanged. `core/src/catalogue_play` stays for the recorded older pins until M6. The rest of the [additional procedure catalogue](blank-book-procedures.md) waits until the other milestones are done. No person reviewed #71. Of the two automatic code reviewers, one found it too large and the other had no quota left.
 
 ### After the current M2 routes land
 
@@ -677,12 +695,12 @@ Apply these throughout the migration and subsequent product work.
 11. Preserve existing campaigns throughout migration.
 12. Complete the dedicated visual overhaul after the underlying architecture stabilises.
 
-**Next change.** Close M2.0 alongside the seated work before certifying any family. M0, M1, M3, and M5 stay signed off. Keep production changes separate from evidence registration. For each PR record the milestone, original IDs, source caller, Rust replacement, retained legacy paths, test commands, results, remaining gaps and rollback route. Update the ownership ledger with each transfer. Never claim a full port from passing procedure tapes or a successful wheel alone.
+**Next change.** Finish M4. M0, M1, M2, M3, and M5 stay signed off. Keep production changes separate from evidence registration. For each PR record the milestone, original IDs, source caller, Rust replacement, retained legacy paths, test commands, results, remaining gaps and rollback route. Update the ownership ledger with each transfer. Never claim a full port from passing procedure tapes or a successful wheel alone.
 
 ## Development quality enforcement
 
 `enedi-check` and `.githooks` are the development-level checks: the staged snapshot for Rust formatting and acceptance, secrets, conflict markers, JSON/YAML/TOML parse, protected fixtures, and the migration heuristics in `quality.toml`. `just check` is that fast check. `just verify` remains the broader acceptance, contrast, Rust, and browser bundle. Neither is milestone acceptance, and neither is a release. The Linux `enedi-check` job runs the same checker on the pull-request range.
 
-Milestone acceptance stays `python tools/agent_ci.py` (`just verify-milestone`) until a Rust replacement of that script exists. A green hook does not sign a milestone off. M0, M1, M3, and M5 are signed off. Requirement 25 was accepted against `1b5b811`. M2 is not.
+Milestone acceptance stays `python tools/agent_ci.py` (`just verify-milestone`) until a Rust replacement of that script exists. A green hook does not sign a milestone off. M0, M1, M2, M3, and M5 are signed off. Requirement 25 was accepted against `1b5b811`.
 
 Release acceptance stays an independent macOS and Windows install, including packaging and cross-platform regression tests. `just verify-release` runs `python -m tools.quality.commands verify-release`, which fails while a stage is unbuilt. That command is not the packaging run. A skipped check is not a pass. Hooks can be bypassed; CI keeps the milestone script and the Quality workflow.
