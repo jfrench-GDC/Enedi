@@ -22,8 +22,15 @@ def _plan(game):
 
 def _held(new, old):
     """What the new sheet has under the old one's names. A rating nobody raised
-    is written as nought, where the old sheet could leave it out."""
+    is written as nought, where the old sheet could leave it out. Boxes to mark
+    are numbers a rule can use, and a labelled line is kept as what it says."""
     def trim(value, before):
+        if isinstance(before, list) and isinstance(value, dict):
+            return [int(name[-1]) for name, free in value.items() if free]
+        if isinstance(before, list) and all(isinstance(row, dict) and len(row) == 1 for row in before):
+            return [{label: text} for row, text in zip(before, value) for label in row]
+        if before == "" and value == 1:
+            return ""  # an empty line to write on is a box that is free
         if isinstance(before, float) and isinstance(value, str):
             return float(value)  # quarters are written out, such as 5.25
         if not isinstance(value, dict) or not isinstance(before, dict):

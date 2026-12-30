@@ -1017,11 +1017,19 @@ impl Runner {
                 .iter()
                 .map(|row| (row.deed.id.clone(), row.deed.label.clone())),
         );
-        if options.len() == 1 {
+        if defences.is_empty() {
             return Ok("next");
         }
-        let Some(picked) = self.ask(step, &options)? else {
-            return Ok("wait");
+        if step["must"] == true {
+            options.remove(0);
+        }
+        // A blow that has to be answered in the only way there is asks nothing.
+        let picked = match options.as_slice() {
+            [(only, _)] => only.clone(),
+            _ => match self.ask(step, &options)? {
+                Some(picked) => picked,
+                None => return Ok("wait"),
+            },
         };
         let Some(chosen) = defences.into_iter().find(|row| row.deed.id == picked) else {
             return Ok("next");

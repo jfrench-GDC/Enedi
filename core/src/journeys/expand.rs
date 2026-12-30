@@ -497,7 +497,11 @@ fn foe_move(book: &Journeys, foe: &str, row: &Move, names: &mut Names) -> Value 
     let mut steps = Vec::new();
     if !answers.is_empty() {
         let ids: Vec<&str> = answers.iter().map(|d| d.deed.id.as_str()).collect();
-        steps.push(json!({"op": "journey", "do": "defend", "answers": ids, "prompt": row.label}));
+        let mut ask = json!({"op": "journey", "do": "defend", "answers": ids, "prompt": row.label});
+        if row.answered {
+            ask["must"] = json!(true);
+        }
+        steps.push(ask);
         for defence in &answers {
             let held = body(book, &defence.deed, false, Vec::new(), names);
             if !held.is_empty() {

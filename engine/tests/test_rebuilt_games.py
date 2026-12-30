@@ -760,3 +760,80 @@ if __name__ == "__main__":
     import unittest
 
     unittest.main()
+
+class Fate(Desk):
+    """Four dice of minus, blank and plus, luck to spend after them, and hits that cost something."""
+
+    def sit(self, boxes=3, points=3, **more):
+        held = {f"Box {n}": 1 for n in range(1, boxes + 1)}
+        self.seat("fate", skills={"Fight": 3, "Will": 2, "Athletics": 1}, physical_stress=held, mental_stress={"Box 1": 1, "Box 2": 1},
+                  consequences={"Mild": 1, "Moderate": 1, "Severe": 1}, fate_points=points, refresh=3, max_hp=boxes, max_mind=2, **more)
+
+    def test_every_roll_ends_as_it_did_before(self):
+        old = engines.fate
+        self.sit(points=0)
+        for against, words in ((0, "Mediocre (+0)"), (3, "Good (+3)"), (6, "Fantastic (+6)")):
+            for faces in combinations_with_replacement((-1, 0, 1), 4):
+                with self.subTest(words, faces=faces):
+                    before = old.resolve(list(faces), 3, against)
+                    outputs = self.ends("overcome", "Fight", words, dice=[face + 2 for face in faces])
+                    self.assertEqual((outputs["success"], outputs["shifts"]), (before.success, before.margin))
+
+    def test_a_point_adds_two_or_rolls_again(self):
+        old = engines.fate
+        self.sit()
+        faces, again = (-1, -1, 0, 0), (1, 1, 0, 0)
+        dice = [face + 2 for face in faces]
+        plus = self.ends("overcome", "Fight", "Good (+3)", "Spend a fate point: +2", "No, let it stand", dice=dice)
+        self.assertEqual(plus["shifts"], old.invoke(list(faces), 3, 3).margin)
+        fresh = self.ends("overcome", "Fight", "Good (+3)", "Spend a fate point: roll again", "No, let it stand", dice=[*dice, *(face + 2 for face in again)])
+        self.assertEqual(fresh["shifts"], old.invoke(list(faces), 3, 3, mode="reroll", new_dice=list(again)).margin)
+        self.assertEqual(self.sheet("fate_points"), 1)
+        # An advantage won is a free +2 later, and style wins two.
+        self.ends("advantage", "Fight", "Mediocre (+0)", "No, let it stand", dice=[2, 2, 2, 2])
+        free = self.ends("overcome", "Fight", "Good (+3)", "Use a free invoke: +2", "Use a free invoke: +2", "No, let it stand", dice=dice)
+        self.assertEqual(free["shifts"], old.resolve(list(faces), 3, 3, invokes=2).margin)
+
+    def test_a_hit_is_dealt_with_as_it_was_before(self):
+        old = engines.fate
+        takes = {"mild": "A mild consequence (takes 2)", "moderate": "A moderate consequence (takes 4)", "severe": "A severe consequence (takes 6)"}
+        for boxes, shifts in product((2, 3, 4), range(1, 13)):
+            with self.subTest(boxes=boxes, shifts=shifts):
+                self.sit(boxes=boxes)
+                before = old.absorb_hit(shifts, range(1, boxes + 1))
+                answers = [f"Box {before['stress_box']}", *(takes[row["severity"]] for row in before["consequences"])]
+                self.assertEqual(self.ends("withstand", "Your body", str(shifts), *answers)["success"], before["ok"])
+                left = [int(name[-1]) for name, free in self.sheet("physical_stress").items() if free]
+                self.assertEqual(left, before["open_boxes"])
+                self.assertEqual([low.lower() for low, free in self.sheet("consequences").items() if free], before["available"])
+
+    def test_a_fight_is_rolled_by_both_sides(self):
+        self.sit(points=0, enemies=[_enemy(hp=6, numbers={"fighting": 2, "guard": 2})])
+        self.ends("attack-strike", "Fight", dice=[2, 2, 2, 2, 2, 2, 2, 3], target="thing")
+        self.assertEqual(self.foe(), 4, "3 and a plus against 2")
+        # Whoever is struck defends, and says what a hit costs.
+        self.ends("foe-turn", "Athletics", "Box 1", "A mild consequence (takes 2)", dice=[3, 3, 2, 2, 2, 2, 2, 2])
+        self.assertEqual((self.sheet("physical_stress")["Box 1"], self.sheet("consequences")["Mild"]), (0, 0))
+        self.live.end_turn()
+        self.ends("attack-strike", "Fight", dice=[2, 2, 2, 3, 2, 2, 2, 2], target="thing")
+        self.assertEqual(self.foe(), 4, "a tie harms nobody")
+        self.ends("foe-turn", "Fight", "No, let it stand", dice=[2, 2, 2, 2, 2, 2, 2, 2])
+        self.live.end_turn()
+        self.ends("foe-turn", "None of these fits (+0)", "No, let it stand", "None", "Be taken out", dice=[3, 3, 3, 3, 2, 2, 2, 2])
+        with self.refused(self.live):
+            self.live.play("ada", "overcome")
+
+    def test_giving_in_pays_and_the_quiet_after_mends(self):
+        self.sit(others=[{"id": "bo", "name": "Bo"}], enemies=[_enemy(hp=1, numbers={"fighting": 0, "guard": 0})])
+        self.ends("withstand", "Your body", "3", "Box 1", "A mild consequence (takes 2)")
+        self.ends("concede")
+        self.assertEqual(self.sheet("fate_points"), 4)
+        with self.refused(self.live):
+            self.live.play("ada", "overcome")
+        self.ends("attack-strike", "None of these fits (+0)", "No, let it stand", dice=[2, 2, 2, 2, 2, 2, 2, 3], target="thing", actor="bo")
+        self.assertIsNone(self.foe())
+        self.ends("breathe")
+        self.assertEqual(self.sheet("physical_stress"), {"Box 1": 1, "Box 2": 1, "Box 3": 1})
+        self.ends("recover", "The mild one (against +2)", "Will", "No, let it stand", dice=[2, 2, 2, 2])
+        self.assertEqual(self.sheet("consequences")["Mild"], 1)
+

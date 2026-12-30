@@ -1199,6 +1199,21 @@ fn a_defence_can_strike_back_with_a_roll_that_reads_the_foe() {
         );
         desk.end_turn().unwrap();
     }
+    // A blow that has to be answered leaves out "Take it". With one way to
+    // answer it, there is nothing to ask.
+    let mut held = doc.clone();
+    held["journeys"]["fight"]["foes"][0]["moves"][0]["answered"] = json!(true);
+    let mut desk = Desk::new(held.clone()).with("beast", eel());
+    desk.rolls = vec![6];
+    desk.play("ada", "foe-turn", None, &[]).unwrap();
+    assert_eq!((foe(&desk), desk.value("ada", "grit")), (json!(2), 6));
+    held["journeys"]["fight"]["defences"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id": "duck", "label": "Duck", "avoids": true}));
+    let mut desk = Desk::new(held).with("beast", eel());
+    desk.play("ada", "foe-turn", None, &["duck"]).unwrap();
+    assert_eq!((foe(&desk), desk.value("ada", "grit")), (json!(6), 6));
     doc["journeys"]["fight"]["defences"][0]["harm"]["twice"] = json!("superb");
     assert!(json!(diagnose(&doc))
         .to_string()

@@ -664,6 +664,13 @@ fn a_book_says_where_somebody_falls_and_what_softens_a_blow() {
     a.number(&format!("{gaff}-harm-amount"), 3);
     a.click(&format!("{gaff}-harm-less-{hide}"));
     a.shot(1440, 1100, "/tmp/less.png");
+    a.name("play-journeys-fight-defences", "Duck");
+    a.name("play-journeys-fight-foes", "Harbour eel");
+    let eel = "play-journeys-fight-foes-0";
+    a.click(&format!("{eel}-moves-add"));
+    a.click(&format!("{eel}-moves-0-answered"));
+    let lash = a.doc()["journeys"]["fight"]["foes"][0]["moves"][0].clone();
+    assert_eq!(lash["answered"], true, "{lash}");
     let harm = a.doc()["journeys"]["fight"]["attacks"][0]["harm"].clone();
     assert_eq!(harm["less"], *hide, "{harm}");
 }

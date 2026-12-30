@@ -597,6 +597,9 @@ pub struct Move {
     /// Which defences answer it. Empty lets any defence answer.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub answers: Vec<String>,
+    /// Whoever is struck answers it, and may not just take it.
+    #[serde(skip_serializing_if = "is_false")]
+    pub answered: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

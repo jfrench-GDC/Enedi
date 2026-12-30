@@ -821,8 +821,12 @@ impl Words<'_> {
                 "counts this use".into()
             }
             "defend" => {
-                said.push("answers");
-                format!("lets the defender answer with {}", listed(&step["answers"]))
+                said.extend(["answers", "must"]);
+                let may = if step["must"] == true { "has" } else { "lets" };
+                format!(
+                    "{may} the defender answer with {}",
+                    listed(&step["answers"])
+                )
             }
             "shield" => "lets a defence answer".into(),
             "part" => "lets the player choose a part of the target".into(),

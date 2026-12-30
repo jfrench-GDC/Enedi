@@ -588,6 +588,7 @@ const MOVE: &[Field] = &[
     Part("harm", "Harms someone", blank_harm, HARM),
     Kinds("gives", "What follows", true),
     Many("answers", "Only these defences answer it", From::Defences),
+    Flag("answered", "Whoever is struck must choose a defence"),
 ];
 fn blank_move() -> Value {
     json!({"label": "", "copies": 1})
