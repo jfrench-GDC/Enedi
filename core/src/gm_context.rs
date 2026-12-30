@@ -755,7 +755,7 @@ fn people(lines: &mut Vec<String>, campaign: &Value, graph: &SceneGraph, person:
         ("backstory", "past"),
         ("relationships", "ties"),
         ("voice", "voice"),
-        ("mannerisms", "habits"),
+        ("mannerisms", "habits, now and then and not in every reply"),
     ] {
         let words = graph.notes_of(person, key).join("; ");
         push_text(lines, &format!("  {label}: "), &words);
@@ -764,13 +764,26 @@ fn people(lines: &mut Vec<String>, campaign: &Value, graph: &SceneGraph, person:
     let sample = graph.notes_of(person, "dialogue_exemplars");
     if !sample.is_empty() {
         lines.push(format!(
-            "How {name} sounds. Speak in this way, and do not repeat these lines:"
+            "How {name} sounds. {name} said these lines on another day. Take the tone from them, \
+             and use other words:"
         ));
         lines.extend(sample.iter().map(|line| format!("  - {line}")));
     }
-    if graph.keeps_back(person) {
+    let told = graph.notes_of(person, "ready_to_tell");
+    if !told.is_empty() {
         lines.push(format!(
-            "{name} is keeping something back. If pressed, {name} turns the talk elsewhere and \
+            "{name} no longer hides this, and tells it when asked, even after denying it before: \
+             {}",
+            told.join("; ")
+        ));
+    }
+    if graph.keeps_back(person) {
+        let what = match told.is_empty() {
+            true => "something",
+            false => "one other thing",
+        };
+        lines.push(format!(
+            "{name} is keeping {what} back. If pressed on it, {name} turns the talk elsewhere and \
              never says what it is."
         ));
     }
@@ -870,7 +883,7 @@ fn acquainted(lines: &mut Vec<String>, graph: &SceneGraph, person: &str) {
             };
             let feels = match row.feels.as_str() {
                 "" => String::new(),
-                feels => format!(". {name} feels: {feels}"),
+                feels => format!(". {name} feels this, and shows it rather than says it: {feels}"),
             };
             let at = match (graph.stands_here(&row.id), row.home.as_str()) {
                 (true, _) => ", who is here".to_string(),
@@ -926,7 +939,12 @@ fn reminders(graph: &SceneGraph, person: &str) -> Vec<String> {
 fn knows(campaign: &Value, graph: &SceneGraph, person: &str) -> Vec<String> {
     let mut out = graph.may_say(person);
     out.extend(graph.notes_of(person, "false_beliefs"));
-    out.extend(graph.notes_of(person, "ready_to_tell"));
+    out.extend(
+        graph
+            .notes_of(person, "ready_to_tell")
+            .into_iter()
+            .map(|line| format!("they now tell this, even after denying it: {line}")),
+    );
     out.extend(
         graph
             .notes_of(person, "knowledge_boundaries")

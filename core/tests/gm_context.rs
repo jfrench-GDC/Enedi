@@ -419,7 +419,7 @@ fn asking_after_someone_elsewhere_says_that_they_are_not_here() {
     );
     assert!(!wren.contains(plain), "{wren}");
     let look = json!(asked("I look about.", None).messages).to_string();
-    assert!(!look.contains("is somewhere else"), "{look}");
+    assert!(!look.contains("cannot hear or answer"), "{look}");
     table["current_location"] = json!("the-bridge");
     let there = prompt_to(&table, &[], "pc", line, None, Some(&Outcome::default()));
     assert!(!json!(there.messages).to_string().contains(plain));
@@ -569,13 +569,13 @@ fn a_person_is_played_from_their_character_sheet() {
     let words = told(&table);
     for part in [
         "voice: Low and fast.",
-        "habits: Looks at the fire",
+        "habits, now and then and not in every reply: Looks at the fire",
         "fears: The cold finding her",
         "Shut the door. It gets in.",
         "the guardian cannot leave its clearing",
         "they know nothing of this: who gave the guard his orders",
         "Said of Wren, not of Guard Halven, and Wren never denies it: her brother",
-        "Wren feels: angry that he stayed",
+        "Wren feels this, and shows it rather than says it: angry that he stayed",
         "The Hollow: known well. Wren thinks: terrified of it",
         "Frost on the window: it is spreading",
         "Warm Hearthstone: on them, out of sight. still warm",
@@ -590,7 +590,12 @@ fn a_person_is_played_from_their_character_sheet() {
     // One secret waits for a fact, and the other for nothing that can come.
     table["facts"] = facts(json!(["pc"]));
     let words = told(&table);
-    assert!(words.contains("she left a friend behind"), "{words}");
+    let now = "tells it when asked, even after denying it before: she left a friend behind";
+    assert!(words.contains(now), "{words}");
+    assert!(
+        words.contains("Wren is keeping one other thing back"),
+        "{words}"
+    );
     assert!(!words.contains("stole the ember"), "{words}");
 }
 
