@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { pressToSend } from "../../core/tests/desk_press.mjs";
+import { press, pressToSend } from "../../core/tests/desk_press.mjs";
 
 const root = resolve(__dirname, "../..");
 
@@ -73,6 +73,15 @@ test("the browser reuses a player id, a GM id, and every outstanding id", async 
     await (lost.delete(command) ? route.abort() : route.continue());
   });
   const button = (name: string | RegExp) => page.getByRole("button", { name }).first();
+  // A press that lands while the page redraws is lost, so press again until a request goes out.
+  const pressUntilSent = async (name: string | RegExp, command: string) => {
+    const before = sent[command].length;
+    for (let tries = 0; tries < 4 && sent[command].length === before; tries++) {
+      await press(button(name));
+      await expect.poll(() => sent[command].length, { timeout: 6_000 }).toBeGreaterThan(before).catch(() => {});
+    }
+    expect(sent[command]).toHaveLength(before + 1);
+  };
 
   try {
     const base = `http://${await opened}`;
@@ -81,37 +90,30 @@ test("the browser reuses a player id, a GM id, and every outstanding id", async 
     await expect(button("Mark")).toBeVisible({ timeout: 20_000 });
 
     // Two actions are lost on the way. The browser keeps an id for each.
-    await expect(button("Mark")).toBeEnabled({ timeout: 20_000 });
-    await button("Mark").press("Enter");
-    await expect.poll(() => sent.mark.length, { timeout: 20_000 }).toBe(1);
-    await expect(button("Gain")).toBeEnabled({ timeout: 20_000 });
-    await button("Gain").press("Enter");
-    await expect.poll(() => sent.gain.length, { timeout: 20_000 }).toBe(1);
+    await pressUntilSent("Mark", "mark");
+    await pressUntilSent("Gain", "gain");
     const [mark] = sent.mark;
     const [gain] = sent.gain;
     expect(new Set([mark, gain, ""]).size).toBe(3);
     await expect.poll(async () => (await pendingIds(page)).sort()).toEqual([gain, mark].sort());
 
     // Pressed again, Mark goes with the id it had. Gain's id is still kept.
-    await button("Mark").press("Enter");
-    await expect.poll(() => sent.mark, { timeout: 20_000 }).toEqual([mark, mark]);
+    await pressUntilSent("Mark", "mark");
+    expect(sent.mark).toEqual([mark, mark]);
     await expect.poll(() => pendingIds(page)).toEqual([gain]);
 
     // A vow waits for the GM. The GM's desk in the same browser does the same with its answer.
-    await expect(button("Vow")).toBeEnabled({ timeout: 20_000 });
     const heard = page.waitForResponse((reply) => reply.url().endsWith("/api/act"));
     await pressToSend(button("Vow"), "/api/act");
     expect((await heard).status()).toBe(200);
     await page.goto(`${base}/gm?k=host-token`);
     await expect(button(/Approve/)).toBeVisible({ timeout: 30_000 });
-    await button(/Approve/).press("Enter");
-    await expect.poll(() => sent.procedure_answer.length, { timeout: 20_000 }).toBe(1);
+    await pressUntilSent(/Approve/, "procedure_answer");
     const [answer] = sent.procedure_answer;
     expect(new Set([mark, gain, answer, ""]).size).toBe(4);
     expect(await pendingIds(page)).toEqual(expect.arrayContaining([gain, answer]));
-    await expect(button(/Approve/)).toBeEnabled({ timeout: 20_000 });
-    await button(/Approve/).press("Enter");
-    await expect.poll(() => sent.procedure_answer, { timeout: 20_000 }).toEqual([answer, answer]);
+    await pressUntilSent(/Approve/, "procedure_answer");
+    expect(sent.procedure_answer).toEqual([answer, answer]);
     await expect.poll(async () => (await pendingIds(page)).includes(answer)).toBe(false);
     expect(await pendingIds(page)).toContain(gain);
   } finally {
