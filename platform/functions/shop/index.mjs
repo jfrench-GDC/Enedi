@@ -8,7 +8,7 @@ import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import pg from 'pg';
-import { b64, loadRust, rustCall } from './rust.mjs';
+import { loadRust, rustCall } from './rust.mjs';
 
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 4 });
 attachDatabasePool(pool);
@@ -30,9 +30,9 @@ class HttpError extends Error {
 
 class Rejected extends Error {}
 
-async function decide(op, input) {
+async function decide(op, input, bytes) {
   try {
-    return await rustCall(op, input);
+    return await rustCall(op, input, bytes);
   } catch (err) {
     if (err.rejected) throw new Rejected(err.message);
     if (err.status) throw new HttpError(err.status, err.message);
@@ -172,16 +172,15 @@ async function uploaded(row) {
     await decide('shop.missing_upload', {});
   });
   await decide('shop.verify_package_bytes', {
-    bytes_b64: b64(bytes),
     bytes: Number(row.package_bytes),
     sha256: row.package_sha256,
-  });
+  }, bytes);
   return bytes;
 }
 
 // The listings a package needs, or a refusal naming one the shop lacks.
 async function neededListings(row, bytes) {
-  const needs = await decide('shop.package_needs', { bytes_b64: b64(bytes), kind: row.kind, item_id: row.item_id });
+  const needs = await decide('shop.package_needs', { kind: row.kind, item_id: row.item_id }, bytes);
   if (!needs.listing_keys.length) return [];
   const { rows } = await pool.query(
     `select id, owner_id, kind, item_id, title, version, status from shop_submissions
@@ -193,10 +192,9 @@ async function neededListings(row, bytes) {
 
 async function runChecks(row, bytes, reviewer = reviewAi) {
   const preview = await decide('shop.fingerprint', {
-    bytes_b64: b64(bytes),
     kind: row.kind,
     item_id: row.item_id,
-  });
+  }, bytes);
   const { rows: catalog } = await pool.query('select item_key as key, title, fingerprint from catalog_fingerprints');
   const { rows: peers } = await pool.query(
     `select s.id as key, s.title, c.fingerprint from shop_submissions s join shop_checks c on c.submission_id = s.id
@@ -211,14 +209,13 @@ async function runChecks(row, bytes, reviewer = reviewAi) {
   const ai = await reviewer(row, preview, row.declarations);
   const record = await decide('shop.assemble_checks', {
     row: asSubmission(row),
-    package_b64: b64(bytes),
     catalog: catalog.map((c) => ({ ...c, source: 'catalog' })),
     peers: peers.map((p) => ({ ...p, source: 'submission' })),
     same_package: samePackage,
     seller,
     now_ms: Date.now(),
     ai,
-  });
+  }, bytes);
 
   if (record.cover_key && record.cover_b64) {
     await s3.send(new PutObjectCommand({

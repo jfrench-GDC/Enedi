@@ -12,7 +12,7 @@ The production handlers load `enedi_platform.wasm` and call one JSON entry point
 { "op": "shop.assemble_checks", "input": { } }
 ```
 
-The wasm32 module is built from this crate (`crate-type` includes `cdylib`). Node instantiates it with `WebAssembly.instantiate` and the C ABI exports `enedi_alloc`, `enedi_call`, `enedi_result_ptr`, and `enedi_dealloc`. The adapter also supplies `enedi.enedi_now_ms` so parsers can stamp invalid dates the way Node `Date` does. Zip and image package checks run inside that module. There is no second decision implementation in the deployed handlers.
+The wasm32 module is built from this crate (`crate-type` includes `cdylib`). Node instantiates it with `WebAssembly.instantiate` and the C ABI exports `enedi_alloc`, `enedi_call`, `enedi_result_ptr`, and `enedi_dealloc`. The adapter also supplies `enedi.enedi_now_ms` so parsers can stamp invalid dates the way Node `Date` does. Zip and image package checks run inside that module. An uploaded package goes to `enedi_call` as raw bytes beside the JSON request, because a package near the 100 MB limit written into the JSON as base64 needs more memory than Neon gives a function. There is no second decision implementation in the deployed handlers.
 
 `platform/functions/shop/checks.mjs` and `platform/functions/socialsync/sources.mjs` remain in the tree so the previous vectors stay readable. The adapter tests call Rust for those same vectors. The unused files are not imported by `index.mjs`. `wasm.test.mjs` in each function folder fails if the production handler stops loading the WASM module or starts importing those old files again.
 
