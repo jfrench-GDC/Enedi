@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import os
 import shutil
+import sqlite3
 import threading
 import unittest
+from contextlib import closing
 
 from dmcore.dice import Roll
 from dmcore.engine import Engine
@@ -152,11 +154,44 @@ def signature(campaign):
 
 
 def save_on_the_python_rules(database, scenario, campaign: str) -> None:
-    """Leave a built-in game's save that is pinned to the Python rules: the one
-    kind of save the host still hands to its Python worker."""
+    """Leave a built-in game's save that is pinned to the Python rules, which
+    the host refuses to open."""
     from dmcore.serve import build_app
 
     app = build_app(str(scenario), db=f"{database}.catalog.sqlite", campaign_id=campaign, seed=5, manual=True)
     app.engine.campaign.procedure_state = {**(app.engine.campaign.procedure_state or {}), "executor": "python"}
     app.engine._save()
     app.engine.store.close()
+
+
+WRITTEN_TABLE = (
+    "id: room\ntitle: Room\nstarting_location: hall\n"
+    "locations:\n- id: hall\n  name: Hall\nparty:\n- id: pc\n"
+    "procedures:\n- id: mark\n  player_action: true\n  steps:\n"
+    "  - op: set\n    name: found\n    type: number\n    value: {lit: 1}\n"
+)
+
+
+def refused_unchanged(database, campaign: str) -> str:
+    """The words the table host refuses a written game's save with, after
+    checking that every byte beside the save is what it was."""
+    from pathlib import Path
+
+    import enedi_core
+
+    folder = Path(database).parent
+    scenario = folder / "written-table.yaml"
+    with closing(sqlite3.connect(database)) as file:
+        (played,), = file.execute("SELECT scenario_id FROM campaigns WHERE id = ?", (campaign,))
+    if played != campaign:
+        # A table that goes to another written game leaves this save waiting.
+        scenario.write_text(WRITTEN_TABLE.replace("id: room", "id: another-game", 1), encoding="utf-8")
+        enedi_core.refuse_old_save(str(scenario), str(database), campaign)
+    scenario.write_text(WRITTEN_TABLE.replace("id: room", f"id: {played}", 1), encoding="utf-8")
+    files = {path: path.read_bytes() for path in folder.iterdir() if path.is_file()}
+    try:
+        enedi_core.refuse_old_save(str(scenario), str(database), campaign)
+    except ValueError as refused:
+        assert {path: path.read_bytes() for path in folder.iterdir() if path.is_file()} == files
+        return str(refused)
+    raise AssertionError(f"{campaign} was not refused")

@@ -43,7 +43,7 @@ A feature is done when the user can find it, configure it, save it, have the eng
 Follow [the full Rust platform plan](docs/plan.md). All first-party implementation, including the host, storage, services, application logic and tools, is moving to Rust. Use Rust for new implementation. Limit changes in legacy languages to compatibility, tests and migration work. Keep current behaviour until the replacement passes its gates.
 
 - Rust (`core/`) owns executable gameplay semantics for migrated systems. New supported procedure campaigns pin `executor: rust`. `apply_command` is the supported mutation path.
-- During migration Python (`engine/`) hosts persistence, transport, integration, and legacy execution for saves still pinned to Python. It does not decide a Rust-pinned action.
+- During migration Python (`engine/`) hosts persistence, transport and integration for the tests that compare with the Python rules. No table runs on it: a save pinned to Python is refused with a plain message, and its file is left unchanged.
 - Studio consumes authoritative engine results. Rehearsal and live play must produce the same mechanical outcome for a migrated mechanic.
 - A refused action leaves gameplay state unchanged.
 - Every executable field has an identifiable runtime consumer. Every supported mechanic has a structured authoring route.

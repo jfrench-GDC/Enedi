@@ -24,6 +24,8 @@ from dmcore.scenario import Scenario
 from dmcore.session import execute_action
 from dmcore.state import Entity, StateStore
 
+from ._util import refused_unchanged
+
 if sys.platform == "win32":
     import msvcrt
 else:
@@ -433,6 +435,22 @@ class RustAuthority(unittest.TestCase):
         )
         self.store.create_campaign(built)
         return Engine(built, store=self.store, roller=Roller(seed=seed))
+
+    def _refused_python_save(self, doc, campaign):
+        """What the table host says to a save on disk that is pinned to Python."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        memory = self.store
+        self.store = StateStore(str(Path(folder.name) / "old.sqlite"), enable_mirror=False)
+        try:
+            engine = self._open(doc, campaign)
+            engine.campaign.procedure_state = {"executor": core_bridge.PYTHON}
+            self.store.save(engine.campaign)
+            path = self.store.path
+        finally:
+            self.store.close()
+            self.store = memory
+        return refused_unchanged(path, campaign)
 
     def _desk(self, engine, actor="pc"):
         from dmcore.serve import App
@@ -1491,7 +1509,7 @@ class RustAuthority(unittest.TestCase):
             self.assertEqual(_resource(engine, "light"), before)
 
     def test_legacy_runner_methods_raise_while_python_gameplay_is_disabled(self):
-        """R3. Runner.start, Runner.tick, and Runner._truth raise while Python gameplay evaluation is disabled. A Python pin still uses that path."""
+        """R3. Runner.start, Runner.tick, and Runner._truth raise while Python gameplay evaluation is disabled. A save pinned to Python is refused with a plain message, and its file is left unchanged."""
         mark = procedures.construct(
             "mark", "Mark",
             [{"op": "set", "name": "found", "type": "number", "value": {"lit": 1}}],
@@ -1514,11 +1532,7 @@ class RustAuthority(unittest.TestCase):
                     core_bridge.PYTHON, procedures.Runner(doc, seed=1), "mark",
                 )
             self.assertIn("PYTHON_GAMEPLAY_DISABLED", str(pinned.exception))
-        played = core_bridge.start_runner(
-            core_bridge.PYTHON, procedures.Runner(doc, seed=1), "mark",
-        )
-        self.assertEqual(played["status"], "completed")
-        self.assertEqual(played["outputs"]["found"], 1)
+        self.assertIn("older version of Enedi", self._refused_python_save(doc, "r3-python"))
 
     def test_play_answer_cancel_and_end_turn_each_return_one_receipt(self):
         """R2. play, answer, cancel, and end_turn each return one receipt with schema, digest, and id."""
@@ -1574,21 +1588,18 @@ class RustAuthority(unittest.TestCase):
             self.assertTrue(receipt["digest"], kind)
             self.assertEqual(receipt["id"], expected_ids[kind], kind)
 
-    def test_a_legacy_pin_and_the_gm_prompt_stay_on_the_host(self):
-        """R4. A legacy pin projects on the host, and the GM desk prompt stays there."""
+    def test_a_legacy_pin_is_refused_and_the_gm_prompt_stays_on_the_host(self):
+        """R4. The GM desk prompt stays on the host. A legacy pin is refused before the first seat projection."""
         book = _held("adjudicated")
         book["tracks"] = [{"id": "tide", "label": "Tide", "initial": 1, "max": 4}]
         engine = self._open(book, "legacy-host")
-        engine.campaign.procedure_state = {"executor": core_bridge.PYTHON}
-        self.store.save(engine.campaign)
-        with patch.object(core_bridge, "offers", side_effect=AssertionError("rust offers")), \
-             patch.object(core_bridge, "apply_command", side_effect=AssertionError("rust command")):
+        with core_bridge.python_gameplay_disabled():
             view = panel(engine, engine.campaign.entities["pc"])
             started = execute_action({
                 "type": "kernel_action", "actor": "pc", "action": "mark",
             }, engine)
             ask = gm_prompt(engine.campaign)
-        self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.PYTHON)
+        self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.RUST)
         light = next(row for row in view["resources"] if row["id"] == "light")
         tide = next(row for row in view["tracks"] if row["id"] == "tide")
         self.assertEqual(light["current"], 0)
@@ -1598,6 +1609,9 @@ class RustAuthority(unittest.TestCase):
         self.assertEqual(ask["allowed"], ["Approve"])
         self.assertEqual(ask["actor"], "pc")
         self.assertTrue(ask["decision"])
+
+        with patch.object(core_bridge, "offers", side_effect=AssertionError("projected")):
+            self.assertIn("older version of Enedi", self._refused_python_save(book, "legacy-pin"))
 
     def test_replay_keeps_the_roller_stream_while_python_gameplay_is_disabled(self):
         """R5. Replay while Python gameplay evaluation is disabled. Rust builds the fingerprint and returns the verdict. A rolled-back save is not a replay step, a stale decision ticket is rejected again, and the host walks the action log so the roller stream stays intact."""

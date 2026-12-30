@@ -808,7 +808,7 @@ def table_rules() -> dict:
             "shipped": key in PROFILES,
             "kit": shipped_kit(key, profile["sheet"]),
             **({"bare": bare_rules(key)[0]} if key in PROFILES and overlay.is_file() else {}),
-            "edited": hashlib.sha256(overlay.read_bytes()).hexdigest() if overlay.is_file() else "",
+            "edited": hashlib.sha256(overlay.read_bytes().replace(b"\r", b"")).hexdigest() if overlay.is_file() else "",
             "profile": profile,
             "runtime": runtime,
             "genre": genre_for(key),

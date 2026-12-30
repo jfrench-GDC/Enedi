@@ -3,7 +3,7 @@
 //! Python used to issue these SELECT statements through the host handle.
 //! The queries stay here so the host adapter does not own the SQL.
 
-use crate::catalogue_play::live::Stop;
+use crate::catalogue_play::live::{self, Stop, OLD_SAVE};
 use crate::catalogue_play::playtest::{self, Batch};
 use crate::store::Store;
 use rusqlite::{params_from_iter, types::Value as SqlValue, Connection};
@@ -369,11 +369,11 @@ pub fn query(db: &str, root: &str, args: &[String]) -> Result<Option<Value>, Str
     };
     let mut store = Store::open(path)?;
     if cmd == "batch" {
-        return batch_playtests(store, db, root, args).map(Some);
+        return batch_playtests(store, root, args).map(Some);
     }
     store.begin_read()?;
     let result = if cmd == "replay" {
-        replay_campaign(&store, db, args)
+        replay_campaign(&store, args)
     } else {
         run_query(&store, root, args, cmd)
     };
@@ -384,7 +384,7 @@ pub fn query(db: &str, root: &str, args: &[String]) -> Result<Option<Value>, Str
 /// The file that holds catalogue games, when it has the game or the scenario
 /// that is asked for. The native host keeps those games beside its own file.
 fn catalog_games(db: &str, args: &[String], root: &str) -> Option<String> {
-    let beside = crate::catalog_worker::catalog_database(db);
+    let beside = crate::game_files::catalog_database(db);
     if !Path::new(&beside).is_file() {
         return None;
     }
@@ -1412,7 +1412,7 @@ fn sql_to_json(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<Value>
     }
 }
 
-fn replay_campaign(store: &Store, db: &str, args: &[String]) -> Result<Value, String> {
+fn replay_campaign(store: &Store, args: &[String]) -> Result<Value, String> {
     let campaign_id = flag(args, "--campaign").ok_or("--campaign required")?;
     let meta = campaign_metadata(&store.conn, campaign_id)?;
     let campaign = store.load_campaign(campaign_id)?;
@@ -1459,34 +1459,15 @@ fn replay_campaign(store: &Store, db: &str, args: &[String]) -> Result<Value, St
         return replay_procedure(&campaign, &meta, &document, &actions, seed.as_i64());
     }
     match playtest::replay(store, campaign_id, &document, &actions) {
-        Ok(verdict) => return Ok(verdict),
-        Err(Stop::Failed(why)) => {
-            return Ok(json!({
-                "ok": false,
-                "reason": "catalog_engine_unavailable",
-                "message": why,
-            }))
-        }
-        // A save from before its rules were pinned.
-        Err(Stop::Elsewhere(_)) => {}
-    }
-    let scenario = meta["scenario_id"].as_str().unwrap_or("");
-    let command = [
-        "--cmd",
-        "replay",
-        "--scenario-id",
-        scenario,
-        "--campaign",
-        campaign_id,
-    ];
-    let played = crate::catalog_worker::stats(db, &command.map(String::from));
-    Ok(played.unwrap_or_else(|message| {
-        json!({
+        Ok(verdict) => Ok(verdict),
+        Err(Stop::Failed(why)) if live::rules(&live::ruleset_of(&document)).is_ok() => Err(why),
+        Err(Stop::Failed(why)) => Ok(json!({
             "ok": false,
             "reason": "catalog_engine_unavailable",
-            "message": message,
-        })
-    }))
+            "message": why,
+        })),
+        Err(Stop::Old) => Ok(json!({"ok": false, "reason": "old_save", "message": OLD_SAVE})),
+    }
 }
 
 fn procedure_document(campaign: &crate::store::CampaignRecord, scenario: &Value) -> Option<Value> {
@@ -1603,12 +1584,7 @@ fn procedure_spec(spec: &Value) -> Value {
     spec.clone()
 }
 
-fn batch_playtests(
-    mut store: Store,
-    db: &str,
-    root: &str,
-    args: &[String],
-) -> Result<Value, String> {
+fn batch_playtests(mut store: Store, root: &str, args: &[String]) -> Result<Value, String> {
     let scenario_path = scenario_path(args, root);
     let doc = scenario_path
         .as_deref()
@@ -1621,7 +1597,7 @@ fn batch_playtests(
         .unwrap_or("")
         .to_string();
     let path = scenario_path.ok_or("The scenario file was not found.")?;
-    let path = crate::catalog_worker::absolute(&path);
+    let path = crate::game_files::absolute(&path);
     let path = path.to_string_lossy().into_owned();
     let Some(document) = play_document(&path, &doc) else {
         let count = |name: &str, unset: i64| {
@@ -1633,18 +1609,7 @@ fn batch_playtests(
             live: count("--n-live", 5),
             most_steps: count("--step-cap", 80),
         };
-        match playtest::batch(&mut store, &doc, &batch) {
-            Ok(played) => return Ok(played),
-            Err(Stop::Failed(why)) => return Err(why),
-            Err(Stop::Elsewhere(_)) => drop(store),
-        }
-        let mut command = vec!["--scenario".into(), path, "--no-llm".into()];
-        for name in ["--cmd", "--n-det", "--n-live", "--step-cap"] {
-            if let Some(value) = flag(args, name) {
-                command.extend([name.to_string(), value.to_string()]);
-            }
-        }
-        return crate::catalog_worker::stats(db, &command);
+        return playtest::batch(&mut store, &doc, &batch).map_err(String::from);
     };
     let store = &mut store;
     let n_det = flag(args, "--n-det")

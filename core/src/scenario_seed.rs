@@ -1,8 +1,7 @@
 //! Load a scenario file into the campaign seed the native host already stores.
 //!
-//! A procedure list keeps the table on the native host. An empty list is a
-//! catalogue table: the host still owns HTTP, and the Python worker applies
-//! the builtins.
+//! A procedure list makes a written table. An empty list is a catalogue
+//! table, which `catalogue_play::live` runs.
 
 use std::path::{Path, PathBuf};
 

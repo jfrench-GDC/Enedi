@@ -7865,7 +7865,7 @@ with tempfile.TemporaryDirectory() as directory:
         assert!(rt.find("engine-source-fresh").is_some());
         assert!(rt.find("engine-source-line").is_none());
         let hit = rt.state.source_hit.clone().expect("a source");
-        assert_eq!(hit.path, "dmcore/procedure_sets.py");
+        assert_eq!(hit.path, "procedures.open_pool");
         assert!(!hit.path.starts_with('/'));
         assert!(!hit.path.contains("Users"));
         let index = hit.index;

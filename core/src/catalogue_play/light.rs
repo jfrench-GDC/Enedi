@@ -105,6 +105,12 @@ impl Tables {
         at(&self.severity, &status).map(|rank| -rank)
     }
 
+    /// How bright a place must be to count as lit. A place with no climate stands
+    /// at 0, and a ladder with no step there must not make it lit.
+    fn lit_at(&self) -> i64 {
+        self.value("lit").filter(|lit| *lit != 0).unwrap_or(1)
+    }
+
     fn layers(status: &str, weather: &[String]) -> Vec<String> {
         let status = plain(status);
         weather
@@ -127,7 +133,7 @@ impl Tables {
     }
 
     fn level(&self, place: i64, added: i64) -> String {
-        if place >= self.value("lit").unwrap_or(1) {
+        if place >= self.lit_at() {
             return "lit".into();
         }
         // The last rung wins when two share a rank.
@@ -164,7 +170,7 @@ impl Tables {
             ("base_light", self.value(status).unwrap_or(0)),
             ("weather_light", layers.iter().map(dimmed).sum()),
             ("has_weather", i64::from(!layers.is_empty())),
-            ("lit_at", self.value("lit").unwrap_or(1)),
+            ("lit_at", self.lit_at()),
             ("light_floor", rungs().min().unwrap_or(0)),
             ("light_top", rungs().max().unwrap_or(0)),
         ]

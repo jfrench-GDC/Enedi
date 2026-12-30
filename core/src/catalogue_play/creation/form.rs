@@ -140,7 +140,10 @@ pub(in crate::catalogue_play) fn sheet(form: &Value, profile: &Value) -> Value {
                 shares.resize(groups.len(), json!(0));
                 let title = raw_text(&section["title"]);
                 let title = title.split(" (").next().unwrap_or_default();
-                let said: Vec<String> = shares.iter().map(raw_text).collect();
+                let said: Vec<String> = shares
+                    .iter()
+                    .map(|share| whole(share).to_string())
+                    .collect();
                 section["title"] = json!(format!("{title} ({})", said.join("/")));
                 section["priorities"] = json!(shares);
             }

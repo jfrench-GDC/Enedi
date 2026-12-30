@@ -15,6 +15,7 @@ from dmcore import serve
 from dmcore.provider import SCRIPTED_HOLDING, ScriptedProvider
 from dmcore.serve import build_app
 
+from . import test_catalogue_live_table as live
 from .test_catalogue_live_table import SCENARIOS, Seat, _host, _log, _saved, _scenario
 from .test_catalogue_play_parity import _differences
 
@@ -327,7 +328,7 @@ def test_with_no_model_a_scripted_gm_answers_every_line(name, tmp_path):
     def told(state):
         return [(row["role"], row.get("text"), row.get("bubbles")) for row in state["transcript"]]
 
-    with _host(path, tmp_path / "table.sqlite", host, player, gm={"DM_PROVIDER": "scripted"}):
+    with live._host(path, tmp_path / "table.sqlite", host, player, gm={"DM_PROVIDER": "scripted"}):
         assert player.ask("/api/seats/claim", {"seat": seat})[0] == 200
         assert player.ask("/api/state")[1]["gm_mode"] == "ai"
         for line in lines:

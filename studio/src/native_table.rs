@@ -136,25 +136,19 @@ pub fn host_binary() -> Result<PathBuf, String> {
     Err("The native host binary is missing. Build enedi_host before starting a table.".into())
 }
 
-/// The interpreter for the catalogue worker: an explicit `DM_PYTHON`, the
-/// runtime bundled beside the engine, the usual install locations (a Finder
-/// launch does not see the shell `PATH`), then `PATH`.
-pub(crate) fn worker_python() -> String {
+/// The interpreter some tests check Studio's work with: an explicit `DM_PYTHON`,
+/// the usual install locations, then `PATH`.
+#[cfg(test)]
+pub(crate) fn test_python() -> String {
     static PROGRAM: OnceLock<String> = OnceLock::new();
     PROGRAM.get_or_init(find_python).clone()
 }
 
+#[cfg(test)]
 fn python_candidates() -> Vec<String> {
     let mut out = Vec::new();
     if let Ok(path) = std::env::var("DM_PYTHON") {
         out.push(path);
-    }
-    let bundled = crate::hold::engine_root().join("..").join("python");
-    for rel in ["bin/python3", "python.exe", "python3.exe"] {
-        let path = bundled.join(rel);
-        if path.is_file() {
-            out.push(path.to_string_lossy().into_owned());
-        }
     }
     if cfg!(windows) {
         out.extend(["py", "python", "python3"].map(String::from));
@@ -173,6 +167,7 @@ fn python_candidates() -> Vec<String> {
     out
 }
 
+#[cfg(test)]
 fn python_runs(program: &str, check: &str) -> bool {
     Command::new(program)
         .args(["-c", check])
@@ -183,7 +178,8 @@ fn python_runs(program: &str, check: &str) -> bool {
         .is_ok_and(|status| status.success())
 }
 
-/// The first Python 3 that can load the worker's dependencies, else the first Python 3 at all.
+/// The first Python 3 that can load the engine's dependencies, else the first Python 3 at all.
+#[cfg(test)]
 fn find_python() -> String {
     let candidates = python_candidates();
     let ready = "import sys, yaml; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)";
@@ -206,7 +202,7 @@ fn find_python() -> String {
         })
 }
 
-/// The chosen GM, in the settings the host and its worker read. A blank field
+/// The chosen GM, in the settings the host reads. A blank field
 /// leaves the usual choice. The key goes this way because arguments are visible
 /// to every program on the computer.
 fn ai_env(launch: &Launch) -> Vec<(&'static str, String)> {
@@ -315,6 +311,9 @@ fn start_from(
     } else {
         scenario_id.to_string()
     };
+    if !fresh {
+        enedi_core::catalogue_play::live::refuse_old(&scenario_path, database, &campaign_id)?;
+    }
     let current = library::current_pin(file, installed);
     let saved = (!fresh)
         .then(|| library::saved_campaign(database, &campaign_id))
@@ -348,7 +347,6 @@ fn start_from(
     let bind = format!("{}:0", enedi_core::table_host::bind_host(launch.lan));
     let binary = host_binary()?;
     let seed = seed_path(database, &campaign_id);
-    let catalog = scenario_is_catalog(&scenario_path)?;
     let scenario_arg = scenario_path.to_string_lossy().into_owned();
     let mut command = Command::new(&binary);
     command
@@ -371,9 +369,6 @@ fn start_from(
         .stderr(Stdio::piped());
     for (name, value) in ai_env(launch) {
         command.env(name, value);
-    }
-    if catalog {
-        command.env("DM_PYTHON", worker_python());
     }
     if let Some(content) = table_content {
         command.env("ENEDI_TABLE_CONTENT", content);
@@ -1009,8 +1004,13 @@ fn prepare_campaign(
     }
     std::fs::write(&seed, campaign.to_string()).map_err(|err| err.to_string())?;
     let mut store = enedi_core::store::Store::open(database).map_err(|err| err.to_string())?;
-    let saved = store.load_snapshot(campaign_id).ok();
-    if fresh || saved.is_none() {
+    // A row with pinned rules is a built-in game from before those had a file of
+    // their own. A new game starts in that file, so the old one stays here.
+    let (saved, old_game) = match store.load_snapshot(campaign_id) {
+        Ok(saved) => (true, saved["runtime"].is_object()),
+        Err(_) => (false, false),
+    };
+    if !saved || (fresh && !old_game) {
         store
             .save_snapshot(&campaign)
             .map_err(|err| err.to_string())?;
@@ -1298,13 +1298,13 @@ pub mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// Open the player's screen as Play does, and wait for its first look at the table.
     /// Studio keeps one inbox for its desk, so only one test at a time reads it.
     fn only_desk() -> std::sync::MutexGuard<'static, ()> {
         static DESK: Mutex<()> = Mutex::new(());
         DESK.lock().unwrap_or_else(|err| err.into_inner())
     }
 
+    /// Open the player's screen as Play does, and wait for its first look at the table.
     fn sit_down(desk: Desk) -> crate::model::Studio {
         let mut studio = crate::model::Studio::sample();
         studio.table.company = Some(crate::model::Company::Solo);
@@ -1335,7 +1335,6 @@ pub mod tests {
         let _desk = only_desk();
         unsafe { std::env::set_var("ENEDI_HOST", host_bin()) };
         unsafe { std::env::set_var("ENEDI_CATALOG_SEED", "23") };
-        unsafe { std::env::set_var("DM_PYTHON", worker_python()) };
         let root = temp_root("studio-solo-player");
         std::fs::create_dir_all(&root).unwrap();
         let db = root.join("table.sqlite");
@@ -1472,7 +1471,6 @@ pub mod tests {
     pub fn a_person_runs_a_table_from_the_gm_desk() {
         let _desk = only_desk();
         unsafe { std::env::set_var("ENEDI_HOST", host_bin()) };
-        unsafe { std::env::set_var("DM_PYTHON", worker_python()) };
         let root = temp_root("studio-person-gm");
         std::fs::create_dir_all(&root).unwrap();
         let shipped = crate::hold::scenarios_dir();
@@ -1590,7 +1588,6 @@ pub mod tests {
         assert!(bin.is_file(), "build enedi_host before this Studio test");
         unsafe { std::env::set_var("ENEDI_HOST", &bin) };
         unsafe { std::env::set_var("ENEDI_CATALOG_SEED", "23") };
-        unsafe { std::env::set_var("DM_PYTHON", worker_python()) };
         let root = temp_root("studio-native-catalog");
         std::fs::create_dir_all(&root).unwrap();
         let db = root.join("table.sqlite");
@@ -1748,7 +1745,6 @@ pub mod tests {
         assert!(bin.is_file(), "build enedi_host before this Studio test");
         unsafe { std::env::set_var("ENEDI_HOST", &bin) };
         unsafe { std::env::set_var("ENEDI_CATALOG_SEED", "23") };
-        unsafe { std::env::set_var("DM_PYTHON", worker_python()) };
         let root = temp_root("studio-native-catalog-restart");
         std::fs::create_dir_all(&root).unwrap();
         let db = root.join("table.sqlite");
@@ -1847,8 +1843,7 @@ pub mod tests {
     /// live. A seeded game of the same scenario ends in the same place when it
     /// is played again, and a log that someone changed does not.
     fn stats_replays_the_table(db: &Path, scenario: &Path) {
-        enedi_core::catalog_worker::set_home(|| enedi_core::catalog_worker::Home {
-            python: worker_python(),
+        enedi_core::game_files::set_home(|| enedi_core::game_files::Home {
             engine: crate::hold::engine_root(),
             content: crate::hold::content_root(),
         });
@@ -1879,13 +1874,13 @@ pub mod tests {
         let played = ask(&["--cmd", "replay", "--campaign", game]);
         assert_eq!(played["ok"], true, "{played}");
 
-        let beside = enedi_core::catalog_worker::catalog_database(db.to_str().unwrap());
+        let beside = enedi_core::game_files::catalog_database(db.to_str().unwrap());
         let edit = "import sqlite3, sys
 db = sqlite3.connect(sys.argv[1])
 done = db.execute(\"DELETE FROM action_log WHERE campaign_id = ? AND spec LIKE '%move%'\", sys.argv[2:])
 db.commit()
 print(done.rowcount)";
-        let done = std::process::Command::new(worker_python())
+        let done = std::process::Command::new(test_python())
             .args(["-c", edit, &beside, game])
             .output()
             .unwrap();
@@ -1899,7 +1894,6 @@ print(done.rowcount)";
         let bin = host_bin();
         assert!(bin.is_file(), "build enedi_host before this Studio test");
         unsafe { std::env::set_var("ENEDI_HOST", &bin) };
-        unsafe { std::env::set_var("DM_PYTHON", worker_python()) };
         let root = temp_root("studio-native-editions");
         let shelf = Shelf::at(&root.join("library"));
         let row = |kind: &str, id: &str, file: &str, version, needs: &[&str]| Installed {
@@ -1912,7 +1906,7 @@ print(done.rowcount)";
             ..Installed::default()
         };
         // A procedure table takes its rules from an installed rule set. A
-        // catalogue table reads its scenario through the worker.
+        // catalogue table reads its scenario itself.
         let harbour =
             std::fs::read_to_string(crate::hold::scenarios_dir().join("nightmare_dicebound.yaml"))
                 .unwrap();
@@ -2028,7 +2022,6 @@ print(done.rowcount)";
         assert!(bin.is_file(), "build enedi_host before this Studio test");
         unsafe { std::env::set_var("ENEDI_HOST", &bin) };
         unsafe { std::env::set_var("ENEDI_CATALOG_SEED", "23") };
-        unsafe { std::env::set_var("DM_PYTHON", worker_python()) };
         let root = temp_root("studio-native-catalog-round");
         std::fs::create_dir_all(&root).unwrap();
         let db = root.join("table.sqlite");
@@ -2782,6 +2775,46 @@ print(done.rowcount)";
         (url, asked)
     }
 
+    /// Play on a save that the Python rules began says so and leaves the save
+    /// alone. A new game of the same scenario still starts.
+    #[test]
+    fn an_old_save_is_refused_and_a_new_game_starts() {
+        unsafe { std::env::set_var("ENEDI_HOST", host_bin()) };
+        let root = temp_root("studio-native-old-save");
+        std::fs::create_dir_all(&root).unwrap();
+        let db = root.join("table.sqlite");
+        let scenario = crate::hold::scenarios_dir().join("ember_hollow.yaml");
+        let mut old = campaign_from_scenario(&scenario, "ember-hollow").unwrap();
+        old["procedure_state"] = json!({"executor": "python"});
+        old["runtime"] = json!({"kind": "checks", "executor": "python"});
+        let mut store = enedi_core::store::Store::open(db.to_str().unwrap()).unwrap();
+        store.save_snapshot(&old).unwrap();
+        store.close().map_err(|err| err.1).unwrap();
+        // A Mac's own SQLite leaves files beside the save, so the folder is compared whole.
+        let kept = || -> std::collections::BTreeMap<_, _> {
+            let files = std::fs::read_dir(&root).unwrap().map(Result::unwrap);
+            files
+                .map(|file| (file.file_name(), std::fs::read(file.path()).unwrap()))
+                .collect()
+        };
+        let before = kept();
+        let play = |fresh| {
+            start(
+                scenario.to_str().unwrap(),
+                "ember-hollow",
+                &launch(),
+                fresh,
+                db.to_str().unwrap(),
+            )
+        };
+        let refused = play(false).err().expect("an old save is refused");
+        assert_eq!(refused, enedi_core::catalogue_play::live::OLD_SAVE);
+        assert!(kept() == before, "a refusal changed the save");
+        drop(play(true).expect("a new game starts"));
+        drop(play(false).expect("the new game goes on"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// The model picked in Studio's settings narrates both kinds of table, and
     /// its key is on no command line and in no reply.
     #[test]
@@ -2790,7 +2823,6 @@ print(done.rowcount)";
         let key = format!("studio-model-{}", std::process::id());
         let key = key.as_str();
         unsafe { std::env::set_var("ENEDI_HOST", host_bin()) };
-        unsafe { std::env::set_var("DM_PYTHON", worker_python()) };
         let root = temp_root("studio-native-ai");
         std::fs::create_dir_all(&root).unwrap();
         let dock = root.join("dock.yaml");

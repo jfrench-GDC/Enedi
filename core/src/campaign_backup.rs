@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use crate::catalog_worker::{adopt_saved_tables, catalog_database};
+use crate::game_files::{adopt_saved_tables, catalog_database};
 use crate::host_store::{ensure_past_commands, probe_sqlite_file};
 use crate::native_host::is_saved;
 use crate::store::{iso_utc, Store};

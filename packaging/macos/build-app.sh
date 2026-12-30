@@ -4,9 +4,6 @@
 #   packaging/macos/build-app.sh
 #
 # Optional environment:
-#   PYTHON_STANDALONE  path to a python-build-standalone "install_only" .tar.gz to bundle
-#                      (https://github.com/astral-sh/python-build-standalone/releases).
-#                      Without it the app uses the Python it finds on the machine.
 #   CODESIGN_IDENTITY  "Developer ID Application: …" to sign; ad-hoc signing otherwise.
 #   NOTARY_PROFILE     notarytool keychain profile; notarizes and staples the DMG when set.
 #   SKIP_DMG=1         stop after the .app.
@@ -65,10 +62,7 @@ done
 iconutil -c icns "$ICONSET" -o "$RESOURCES/Enedi.icns"
 rm -rf "$ICONSET"
 
-echo "==> Engine and content"
-rsync -a --exclude '__pycache__' --exclude '*.pyc' "$ROOT/engine/dmcore" "$ENGINE_BUNDLE/"
-cp "$ROOT/engine/requirements.txt" "$ENGINE_BUNDLE/"
-cp "$ROOT/studio/build_catalog.py" "$ENGINE_BUNDLE/"
+echo "==> Content"
 rsync -a --delete --exclude '.next' "$ROOT/studio/target/web/" "$ENGINE_BUNDLE/studio-web/"
 python3 - "$ROOT/engine" "$ENGINE_BUNDLE" "$ROOT/packaging/content-allowlist.txt" <<'PY'
 import shutil, sys
@@ -97,34 +91,10 @@ if missing:
 print(f"    {copied} content files")
 PY
 
-if [[ -n "${PYTHON_STANDALONE:-}" ]]; then
-    echo "==> Bundled Python"
-    tar -xzf "$PYTHON_STANDALONE" -C "$RESOURCES"
-    "$RESOURCES/python/bin/python3" -m pip install --quiet --no-warn-script-location \
-        -r "$ENGINE_BUNDLE/requirements.txt"
-    # Built-in games run in this Python and need the Rust core as a module.
-    "$RESOURCES/python/bin/python3" -m venv "$WORK/maturin"
-    "$WORK/maturin/bin/pip" install --quiet "maturin>=1.7,<2"
-    (cd "$ROOT/core" && "$WORK/maturin/bin/maturin" build --release --locked \
-        --interpreter "$RESOURCES/python/bin/python3" --out "$WORK/wheels")
-    "$RESOURCES/python/bin/python3" -m pip install --quiet --no-deps "$WORK"/wheels/*.whl
-    find "$RESOURCES/python" -name '__pycache__' -type d -prune -exec rm -rf {} +
-else
-    echo "==> No PYTHON_STANDALONE: the app will use the Python 3 it finds on the machine"
-fi
-
 echo "==> Signing"
 xattr -cr "$APP"
 IDENTITY="${CODESIGN_IDENTITY:--}"
 ENTITLEMENTS="$ROOT/packaging/macos/entitlements.plist"
-if [[ -d "$RESOURCES/python" ]]; then
-    # Libraries first, then the interpreter, which needs the app's entitlements so hardened
-    # runtime lets it load extension modules.
-    find "$RESOURCES/python" -type f \( -name '*.so' -o -name '*.dylib' \) -print0 |
-        xargs -0 codesign --force --timestamp --options runtime --sign "$IDENTITY"
-    find "$RESOURCES/python/bin" -type f -perm -111 -print0 |
-        xargs -0 codesign --force --timestamp --options runtime --entitlements "$ENTITLEMENTS" --sign "$IDENTITY"
-fi
 # Signing the app does not sign the second program in it, and Apple refuses to notarize one it missed.
 codesign --force --timestamp --options runtime --sign "$IDENTITY" "$CONTENTS/MacOS/enedi_host"
 codesign --force --timestamp --options runtime \
@@ -132,11 +102,8 @@ codesign --force --timestamp --options runtime \
     --sign "$IDENTITY" "$APP"
 codesign --verify --strict "$APP"
 
-if [[ -d "$RESOURCES/python" ]]; then
-    echo "==> Starting a built-in game from the app"
-    "$ROOT/packaging/check-table.sh" "$CONTENTS/MacOS/enedi_host" "$ENGINE_BUNDLE" \
-        "$RESOURCES/python/bin/python3"
-fi
+echo "==> Starting a built-in game from the app"
+"$ROOT/packaging/check-table.sh" "$CONTENTS/MacOS/enedi_host" "$ENGINE_BUNDLE"
 
 rm -rf "$DIST/Enedi.app"
 ditto "$APP" "$DIST/Enedi.app"

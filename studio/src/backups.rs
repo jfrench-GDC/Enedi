@@ -438,7 +438,6 @@ mod tests {
     #[test]
     fn a_built_in_game_goes_back_to_its_backup_and_forward_again() {
         unsafe { std::env::set_var("ENEDI_HOST", host_bin()) };
-        unsafe { std::env::set_var("DM_PYTHON", crate::native_table::worker_python()) };
         let root = temp_root("studio-backup-game");
         std::fs::create_dir_all(&root).unwrap();
         let db = root.join("table.sqlite");

@@ -73,7 +73,7 @@ class Desk:
 
 
 class NativeTable:
-    def __init__(self, tmp: Path, scenario: Path, content: Path, *extra: str) -> None:
+    def __init__(self, tmp: Path, scenario: Path, content: Path, *extra: str, seed: str = "7") -> None:
         # The desk page only has to exist; these tests read what it would ask for.
         web = tmp / "web"
         web.mkdir()
@@ -85,7 +85,7 @@ class NativeTable:
                      "--bind", "127.0.0.1:0", *extra]
         self.env = {**os.environ, "ENEDI_HOST_TOKEN": HOST_TOKEN,
                     "ENEDI_GUEST_TOKEN": GUEST_TOKEN, "DM_CONTENT": str(content),
-                    "DM_ENGINE_DIR": str(ROOT), "ENEDI_CATALOG_SEED": "7",
+                    "DM_ENGINE_DIR": str(ROOT), "ENEDI_CATALOG_SEED": seed,
                     "PYTHONPATH": str(ROOT), "DM_STUDIO_WEB": str(web)}
         self.start(scenario, "--reset")
 
@@ -371,7 +371,7 @@ def test_a_table_changes_scenario_and_goes_back(tables, content):
 
 
 def test_requirement_26_an_attached_rules_table_plays_saves_and_restarts_without_python(tmp_path, content, monkeypatch):
-    """The host decides the play, the GM desk and the save. Python only serves the catalogue families."""
+    """The host decides the play, the GM desk and the save. Nothing calls Python."""
     called = tmp_path / "python-was-called"
     trap = tmp_path / "trap" / "python3"
     trap.parent.mkdir()
@@ -411,15 +411,16 @@ def test_requirement_26_an_attached_rules_table_plays_saves_and_restarts_without
         table.stop()
         assert not called.exists(), called.read_text(encoding="utf-8")
 
-        # The same trap catches the one kind of table that still needs Python:
-        # a built-in game's save that was started on the Python rules.
+        # A built-in game's save that was started on the Python rules is refused,
+        # and still nothing calls Python.
         save_on_the_python_rules(tmp_path / "ember.sqlite", shelf / "nightmare_dicebound.yaml", table.args[4])
         host = subprocess.run(
             [*table.args[:2], str(tmp_path / "ember.sqlite"), *table.args[3:],
              "--scenario", str(shelf / "nightmare_dicebound.yaml")],
             cwd=ROOT, env=table.env, capture_output=True, text=True, timeout=60)
         assert host.returncode != 0
-        assert "--catalog-worker" in called.read_text(encoding="utf-8")
+        assert "older version of Enedi" in host.stderr
+        assert not called.exists(), called.read_text(encoding="utf-8")
     finally:
         if table.proc.poll() is None:
             table.stop()

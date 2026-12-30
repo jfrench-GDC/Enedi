@@ -2,8 +2,7 @@
 //!
 //! Join cookies, `/api/state`, seats, and procedure `/api/act` stay the
 //! shapes the wasm desk already uses. A procedure GM desk keeps and reveals
-//! facts on this host. A catalogue table asks the Python worker for glance,
-//! take, strike, and the other builtins. Secrets stay out of player payloads.
+//! facts on this host. A built-in game answers for itself. Secrets stay out of player payloads.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -151,20 +150,12 @@ fn api(host: &NativeHost, http: &HttpMessage) -> DeskReply {
         ("POST", path) if path.starts_with("/api/studio/") => {
             with_session(host, http, |session| studio_write(host, session, http))
         }
-        ("GET" | "POST", "/api/scenario") => with_session(host, http, |session| {
-            if host.uses_worker() {
-                catalog_reply(host, session, http)
-            } else {
-                design_sheet(host, session, http)
-            }
-        }),
-        ("POST", "/api/scenario/assist") => with_session(host, http, |session| {
-            if host.uses_worker() {
-                catalog_reply(host, session, http)
-            } else {
-                scenario_edits(host, session, http)
-            }
-        }),
+        ("GET" | "POST", "/api/scenario") => {
+            with_session(host, http, |session| design_sheet(host, session, http))
+        }
+        ("POST", "/api/scenario/assist") => {
+            with_session(host, http, |session| scenario_edits(host, session, http))
+        }
         ("GET", "/api/state") => {
             with_session(host, http, |session| state_payload(host, session, http))
         }
@@ -260,7 +251,7 @@ fn api(host: &NativeHost, http: &HttpMessage) -> DeskReply {
             json_reply(
                 400,
                 json!({
-                    "error": "This table is on the native host. That catalog action is not on this host yet.",
+                    "error": "This table is on the native host. It does not have that catalog action.",
                     "state": state,
                 }),
                 session.cookies.clone(),
@@ -777,41 +768,20 @@ fn catalog_call(
         "gm": session.role == "gm",
         "body": body,
     });
-    // The worker narrates and answers one request at a time. While it narrates,
-    // a desk is shown what it last read, and a change waits for the reply.
     if http.method.eq_ignore_ascii_case("GET") {
-        let key = format!("{} {} {}", session.role, session.seat, http.path);
-        let here = host.narrates_here();
-        if host.turn_pending() && !here {
-            if let Some(mut view) = host.catalog_view(&key) {
-                view["turn_pending"] = json!(true);
-                return Ok((200, view));
-            }
-        }
         let (status, mut view) = host.catalog_request(request)?;
-        if status == 200 {
-            host.remember_catalog_view(key, &view);
-        }
         if http.path == "/api/state" {
-            view["turn_pending"] = json!(here && host.turn_pending());
-            if here {
+            view["turn_pending"] = json!(host.turn_pending());
+            if host.narrates_here() {
                 let may = host.may_stop_reply(&session.seat, session.role == "gm");
                 view["can_stop_turn"] = json!(may);
             }
         }
         return Ok((status, view));
     }
-    let narrates = http.path == "/api/turn" && host.table_ai().is_some();
-    let _pending = if narrates && !host.turn_pending() && host.uses_worker() {
-        match host.begin_turn() {
-            Some(turn) => Some(turn),
-            None => return Ok((409, json!({"error": STILL_ANSWERING}))),
-        }
-    } else if host.turn_pending() {
+    if host.turn_pending() {
         return Ok((409, json!({"error": STILL_ANSWERING})));
-    } else {
-        None
-    };
+    }
     host.catalog_request(request)
 }
 
@@ -824,7 +794,7 @@ fn overlay_catalog_session(
     let snapshot = host.table();
     let campaign = campaign_of(&snapshot, &host.campaign_id);
     let party = roster(&snapshot, campaign);
-    // The worker holds no claims, so its rows say every seat is open.
+    // A built-in game holds no claims, so its rows say every seat is open.
     for list in ["seats", "party"] {
         for row in body
             .get_mut(list)
@@ -1294,9 +1264,7 @@ fn stop_turn(host: &NativeHost, session: &DeskSession) -> DeskReply {
     if host.stop_reply(&session.seat, session.role == "gm") {
         return json_reply(200, json!({"ok": true}), cookies);
     }
-    let error = if host.turn_pending() && host.uses_worker() {
-        "This game's GM cannot be stopped while it answers. Wait for the reply."
-    } else if host.turn_pending() {
+    let error = if host.turn_pending() {
         "Only the player who spoke, or the GM, can stop this reply."
     } else {
         "The GM is not answering anyone."
