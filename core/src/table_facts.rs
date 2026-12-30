@@ -39,9 +39,68 @@ pub(crate) fn seat_name(campaign: &Value, seat: &str) -> String {
         .to_string()
 }
 
+/// What anyone who stands there sees of a player's character.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct Looks {
+    pub seat: String,
+    /// What they hold and wear, under the author's name for where it goes.
+    pub gear: Vec<(String, Vec<String>)>,
+    /// The same things by their ids.
+    pub shown: Vec<String>,
+    /// How hurt they are, without the number. It is empty when nothing says.
+    pub hurt: &'static str,
+    /// The states they are in, such as poisoned.
+    pub states: String,
+}
+
+/// How hurt somebody with `now` of `most` health looks.
+fn hurt(now: i64, most: i64, out_at: i64) -> &'static str {
+    let (now, most) = (now - out_at, most - out_at);
+    match () {
+        _ if most <= 0 => "",
+        _ if now <= 0 => "down",
+        _ if now >= most => "not hurt",
+        _ if now * 2 > most => "a little hurt",
+        _ => "badly hurt",
+    }
+}
+
+/// What a character has equipped, by slot. What is in a pack is not in it.
+fn gear(document: &Value, journey: &Value) -> Vec<(String, Vec<String>)> {
+    let book = &document["journeys"];
+    let mut out: Vec<(String, Vec<String>)> = Vec::new();
+    for row in rows(journey, "items").filter(|row| row["worn"] == true) {
+        let slot = rows(book, "items")
+            .find(|item| item["id"] == row["item"])
+            .map_or("", |item| text(item, "slot"));
+        let label = rows(book, "slots")
+            .find(|kind| text(kind, "id") == slot)
+            .map_or("", |kind| text(kind, "label"));
+        let label = if label.is_empty() {
+            "Has on show"
+        } else {
+            label
+        };
+        let item = text(row, "label").to_string();
+        match out.iter_mut().find(|(at, _)| at == label) {
+            Some((_, items)) => items.push(item),
+            None => out.push((label.to_string(), vec![item])),
+        }
+    }
+    out
+}
+
 /// Every count that all the players may read: their own, the foes', the clocks
 /// and the open piles.
 pub(crate) fn standings(campaign: &Value) -> Vec<Standing> {
+    readings(campaign).0
+}
+
+/// The same, with how each player's character looks to the others.
+pub(crate) fn readings(campaign: &Value) -> (Vec<Standing>, Vec<Looks>) {
+    let mut looks = Vec::new();
+    let document = seat_view::document_of(campaign);
+    let health = rows(&document, "resources").find(|row| crate::sheet::is_health(row));
     let seats = scenario_play::seats(campaign);
     let mut out: Vec<Standing> = Vec::new();
     let mut add = |who: &str, label: &str, now: String| {
@@ -80,6 +139,30 @@ pub(crate) fn standings(campaign: &Value) -> Vec<Standing> {
                 .join(", ")
         };
         let statuses = said("statuses", None);
+        let wounds = health.and_then(|health| {
+            let row = rows(&desk, "resources").find(|row| row["id"] == health["id"])?;
+            let sheet = rows(scenario_play::document(campaign), "party")
+                .find(|sheet| text(sheet, "id") == seat);
+            let most = sheet
+                .and_then(|sheet| sheet["max_hp"].as_i64())
+                .or(row["maximum"].as_i64())?;
+            let out_at = health["out_at"].as_i64().unwrap_or(0);
+            Some(hurt(row["current"].as_i64()?, most, out_at))
+        });
+        let gear = gear(&document, journey);
+        for (slot, items) in &gear {
+            add(&name, slot, items.join(", "));
+        }
+        looks.push(Looks {
+            seat: seat.clone(),
+            gear,
+            shown: rows(journey, "items")
+                .filter(|row| row["worn"] == true)
+                .map(|row| text(row, "item").to_string())
+                .collect(),
+            hurt: wounds.unwrap_or(""),
+            states: statuses.clone(),
+        });
         if !statuses.is_empty() {
             add(&name, "State", statuses);
         }
@@ -127,7 +210,7 @@ pub(crate) fn standings(campaign: &Value) -> Vec<Standing> {
             }
         }
     }
-    out
+    (out, looks)
 }
 
 /// What changed between two readings, in words.
@@ -453,6 +536,31 @@ pub(crate) fn happened(entry: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wounds_are_seen_and_not_counted() {
+        let seen = |now| hurt(now, 10, 0);
+        assert_eq!(
+            [seen(10), seen(6), seen(5), seen(0)],
+            ["not hurt", "a little hurt", "badly hurt", "down"]
+        );
+        assert_eq!(hurt(4, 0, 0), "");
+    }
+
+    #[test]
+    fn only_what_is_equipped_is_on_show() {
+        let document = json!({"journeys": {
+            "slots": [{"id": "grip", "label": "In hand"}],
+            "items": [{"id": "bar", "slot": "grip"}, {"id": "lamp", "slot": "grip"}, {"id": "note"}]}});
+        let journey = json!({"items": [
+            {"item": "bar", "label": "Crowbar", "worn": true},
+            {"item": "lamp", "label": "Lamp", "worn": false},
+            {"item": "note", "label": "A letter", "worn": false}]});
+        assert_eq!(
+            gear(&document, &journey),
+            [("In hand".to_string(), vec!["Crowbar".to_string()])]
+        );
+    }
 
     #[test]
     fn a_roll_that_came_to_too_little_is_told_as_a_failure() {

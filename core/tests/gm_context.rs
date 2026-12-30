@@ -90,12 +90,14 @@ fn the_prompt_holds_the_live_table_and_only_what_every_seat_may_hear() {
         assert!(!elsewhere.contains(known), "{known}: {elsewhere}");
     }
     let words = format!("{scene}{spoken_to}");
+    // Mara lives one open step from the vault. The players have not been there.
+    assert!(!scene.contains("The Vault"), "{scene}");
+    assert!(spoken_to.contains("The Vault: one step"), "{spoken_to}");
     for hidden in [
         "The tide turns at nine",
         "runs the smugglers",
         "hatch",
         "HATCH-TEXT",
-        "The Vault",
         "AIM-SMUGGLER",
         "Old Finch",
         "SPY-NOTE",
@@ -108,10 +110,16 @@ fn the_prompt_holds_the_live_table_and_only_what_every_seat_may_hear() {
         sent.messages.last().unwrap()["content"],
         "Ada: I greet Mara."
     );
-    assert_eq!(
-        sent.messages[3],
-        json!({"role": "assistant", "content": "Rain falls."})
-    );
+    // Mara may hear again of a place that she knows. The scene may not name it.
+    let recalled = |line: &str| {
+        let before = [
+            json!({"text": "I wait."}),
+            json!({"role": "gm", "text": "Rain falls. The Vault is east."}),
+        ];
+        prompt(&table, &before, "ada", line).messages[3]["content"].clone()
+    };
+    assert_eq!(recalled("I look about."), "Rain falls.");
+    assert_eq!(recalled("I greet Mara."), "Rain falls. The Vault is east.");
 }
 
 #[test]
@@ -211,7 +219,7 @@ fn a_person_answers_from_their_own_knowledge_and_nobody_elses() {
     table["scenario"]["npcs"].as_array_mut().unwrap().extend([
         json!({"id": "tom", "name": "Tom", "location": "quay",
                "knowledge": ["Mara keeps a red lantern under the stairs."]}),
-        json!({"id": "far", "name": "Isolde", "location": "vault",
+        json!({"id": "far", "name": "Isolde", "location": "cellar",
                "knowledge": ["The crown lies in the cistern."]}),
     ]);
     let line = "Mara, what do you hide?";
@@ -271,4 +279,116 @@ fn a_name_the_player_says_does_not_silence_the_gm() {
         grounded(&table, &[], "I wait.", reply, None, &asked, &[]),
         ""
     );
+}
+
+/// The shipped adventure, as it starts.
+fn ember_hollow() -> Value {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../engine/scenarios/ember_hollow.yaml");
+    enedi_core::scenario_seed::campaign_from_scenario(&path, "ember").unwrap()
+}
+
+#[test]
+fn someone_who_lives_there_knows_the_way_about_and_who_is_who() {
+    let table = ember_hollow();
+    assert_eq!(table["current_location"], "the-square");
+    let line = "Maren, is Halven at the bridge? And where is Wren?";
+    let sent = prompt_to(
+        &table,
+        &[],
+        "pc",
+        line,
+        Some("maren"),
+        Some(&Outcome::default()),
+    );
+    let words = json!(sent.messages).to_string();
+    for known in [
+        "Guard Halven, usually found at The Cold Bridge",
+        "Wren, usually found at Maren's Cottage",
+        "The Cold Bridge: one step from there",
+        "they know Wren, Guard Halven",
+    ] {
+        assert!(words.contains(known), "missing {known}: {words}");
+    }
+    // What only Wren, or nobody, can tell stays out.
+    for secret in ["feeds on the cold", "Ashward", "rescued Wren"] {
+        assert!(!words.contains(secret), "leaked {secret}: {words}");
+    }
+    let said = |reply: &str, person: Option<&str>| {
+        grounded(&table, &[], "Who else is there?", reply, person, &sent, &[])
+    };
+    // The players have not been to the bridge, but Maren may speak of it.
+    let reply = "Maren: \"Halven keeps The Cold Bridge. Wren is in my cottage.\"";
+    assert_eq!(said(reply, Some("maren")), reply);
+    assert_eq!(said("The Cold Bridge lies ahead.", None), "");
+}
+
+/// Halven is Wren's brother, and each knows it when the other is elsewhere.
+#[test]
+fn a_person_knows_whom_they_are_tied_to_wherever_the_other_is() {
+    let mut table = ember_hollow();
+    table["current_location"] = json!("the-cottage");
+    let outcome = Outcome::default();
+    let line = "I would never hit you, Halven.";
+    let sent = prompt_to(&table, &[], "pc", line, Some("wren"), Some(&outcome));
+    let wren = json!(sent.messages).to_string();
+    assert!(
+        wren.contains("Guard Halven (Wren: sister of Guard Halven)"),
+        "{wren}"
+    );
+    table["current_location"] = json!("the-bridge");
+    let sent = prompt_to(&table, &[], "pc", "Hello.", Some("halven"), Some(&outcome));
+    let halven = json!(sent.messages).to_string();
+    assert!(
+        halven.contains("Wren (Guard Halven: brother of Wren)"),
+        "{halven}"
+    );
+}
+
+/// The adventure whose rules say what a hand can hold, a few plays in.
+#[test]
+fn a_person_sees_what_a_player_holds_and_not_what_is_packed() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../engine/scenarios/nightmare_dicebound.yaml");
+    let mut table = enedi_core::scenario_seed::campaign_from_scenario(&path, "dock").unwrap();
+    let person = table["scenario"]["npcs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["location"] == table["current_location"])
+        .expect("someone stands where the adventure starts")["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let copy = |id: &str, item: &str, worn: bool| json!({"id": id, "item": item, "owner": "pc", "worn": worn});
+    table["session"]["journey"] = json!({"open": true, "items": [
+        copy("copy-1", "crowbar", true), copy("copy-2", "jamersons-letter", false)]});
+    let told = |person: Option<&str>| {
+        let sent = prompt_to(&table, &[], "pc", "Hello.", person, None);
+        json!(sent.messages).to_string()
+    };
+    let seen = told(Some(&person));
+    assert!(seen.contains("In hand: Iron Wedge"), "{seen}");
+    assert!(seen.contains("not hurt"), "{seen}");
+    assert!(!seen.contains("On the table now"), "{seen}");
+    assert!(!seen.contains("Letter"), "{seen}");
+    // Their notes tell of the knife at their belt, which no player has seen.
+    assert!(seen.contains("- Fisher's Knife"), "{seen}");
+    assert!(!told(None).contains("Fisher's Knife"));
+}
+
+#[test]
+fn a_person_keeps_a_hidden_thing_to_themselves_until_a_player_names_it() {
+    let mut table = table();
+    table["scenario"]["items"][0]["held_by"] = json!("mara");
+    let told = |line: &str| prompt(&table, &[], "ada", line);
+    let asked = told("Mara, what have you there?");
+    let words = json!(asked.messages).to_string();
+    assert!(words.contains("A ledger: on them, out of sight"), "{words}");
+    let look = json!(told("I look about.").messages).to_string();
+    assert!(!look.contains("ledger"), "{look}");
+    let reply = "Mara: \"I have the ledger.\"";
+    let said = |line: &str| grounded(&table, &[], line, reply, Some("mara"), &asked, &[]);
+    assert_eq!(said("Mara, what have you there?"), "");
+    assert_eq!(said("Mara, do you have the ledger?"), reply);
 }

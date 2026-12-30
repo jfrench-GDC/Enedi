@@ -5,6 +5,18 @@
 **Code today:** `engine/dmcore/mnestic_store.py`, `engine/dmcore/graph.py`, `engine/dmcore/state.py` (dual-write on save), `engine/tests/test_mnestic_parity.py`  
 **Related:** [concept.md § graph-first](concept.md#game-state-and-memory-graph-first-approach), [decision-log D-002b](decision-log.md), [open-questions O-012](open-questions.md), [mnestic-licence.md](mnestic-licence.md) (eng note; not legal clearance)
 
+### The live graph (2026-12-30)
+
+The Rust table keeps one graph in memory ([`core/src/scene_graph.rs`](../core/src/scene_graph.rs)). `NativeHost` rebuilds it from the engine's state whenever that state changes, so it is never saved and never decides anything. It also holds what each character knows for themselves. The AI GM speaks for a character from these alone:
+
+- what the author wrote for them: manner, wants, ties and knowledge;
+- where they live, the open places one step away, and the places their notes name;
+- the people who live there, and those their notes name;
+- what they see: the scene that every player reaches, what each player's character has equipped, how hurt they look, the light and the foes. Packs and exact numbers are not seen;
+- things no player has seen, only when the character carries them or the author's notes for them name them. A reply may not name one until a player has.
+
+"Knows nothing of" in an author's notes wins over the map. The Mnestic copy described below belongs to the Python engine and is not used by the Rust table.
+
 ---
 
 ## 1. Problem / goals / non-goals

@@ -17,6 +17,7 @@ use enedi_core::native_host::NativeHost;
 use enedi_core::packages::{campaign_pin, listing_key, Dependency};
 use enedi_core::scenario_file;
 use enedi_core::scenario_seed::campaign_from_scenario;
+use enedi_core::scene_graph::SceneGraph;
 use serde_json::{json, Value};
 use support::{Shop, BUYER, SELLER};
 
@@ -128,6 +129,9 @@ impl Table {
     fn ask(&self, body: Value) -> Value {
         let reply = self.host.request(body).unwrap();
         assert_eq!(reply["ok"], true, "{}: {}", reply["code"], reply["message"]);
+        // Whatever was asked, the live graph is in step with the campaign.
+        let world = self.host.world();
+        assert_eq!(*world.graph, SceneGraph::of(&world.campaign));
         reply
     }
 
@@ -289,6 +293,9 @@ fn requirement_28_a_scenario_keeps_itself_from_import_to_a_reopened_table() {
     for private in ["LEDGER-PAGE", "ENTRY-TIDE", "MARA-PRIVATE", "SMUGGLER"] {
         assert!(!bram.to_string().contains(private), "{private}: {bram}");
     }
+    let graph = table.host.world().graph;
+    assert!(graph.reach("ada").contains("ledger"));
+    assert!(!graph.reach("bram").contains("ledger"));
     let played = table.view("gm");
     drop(table);
 
