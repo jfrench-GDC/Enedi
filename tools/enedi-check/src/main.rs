@@ -892,9 +892,12 @@ fn run_pre_commit_family(
         argv.push(root.display().to_string());
         match view {
             View::Index => argv.push("--index".to_string()),
+            // A range reads every commit's own record. The evidence tests would run on
+            // the checked-out tree each time, and the standards job runs them on it once.
             View::Revision { head, .. } | View::Merge { head, .. } => {
                 argv.push("--revision".to_string());
                 argv.push(head.clone());
+                argv.push("--record-only".to_string());
             }
             View::Worktree => {}
         }

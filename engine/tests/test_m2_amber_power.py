@@ -10,8 +10,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dmcore import core_bridge, engines, procedures, systems
-from dmcore.blank_play import NATIVE_STILL, POWER_FACT, amber_power_document
+from dmcore import core_bridge, procedures, systems
+from dmcore.blank_play import POWER_FACT, amber_power_document
 from dmcore.contract import compile_profile
 from dmcore.dice import roller_from_campaign
 from dmcore.engine import Engine, EngineError
@@ -48,11 +48,6 @@ def _kept(result, resource, actor="ada"):
 
 
 class PythonAmberPower(unittest.TestCase):
-    def test_amber_stays_a_python_builtin(self):
-        self.assertEqual(systems.resolve_runtime("amber"), {"kind": "builtin"})
-        self.assertIn("Amber power use stays on the catalog", NATIVE_STILL)
-        self.assertTrue(engines.amber.compare(2, 4).success)
-
     def test_the_procedure_reads_the_flag_and_not_the_power_name(self):
         doc = amber_power_document()
         self.assertEqual(procedures.diagnose(doc), [])

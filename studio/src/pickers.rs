@@ -71,6 +71,17 @@ pub fn select(
         .key(menu.to_string())
 }
 
+/// Names a built `Select` for a test or a scroll. The key goes on a box around it: the
+/// open list hangs from the trigger's own key, and draws nowhere once that is replaced.
+pub fn keyed(key: impl Into<String>, select: El) -> El {
+    col()
+        .key(key.into())
+        .w_full()
+        .min_w(0.0)
+        .shrink()
+        .child(select)
+}
+
 /// An integer field kept in `Studio::rules_numbers` under `key` and reported on commit.
 pub fn number(
     k: &Kit,

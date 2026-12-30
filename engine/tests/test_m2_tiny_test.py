@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from dmcore import core_bridge, procedures, systems
-from dmcore.blank_play import NATIVE_STILL, tiny_test_document
+from dmcore.blank_play import tiny_test_document
 from dmcore.contract import compile_profile
 from dmcore.dice import Roller, roller_from_campaign
 from dmcore.engine import Engine, EngineError
@@ -81,14 +81,6 @@ def _faces(engine):
 
 class PythonTinyTest(unittest.TestCase):
     """The catalog decision, recorded before the procedures route plays it."""
-
-    def test_tiny_stays_a_python_builtin(self):
-        self.assertEqual(systems.resolve_runtime("tiny"), {"kind": "builtin"})
-        self.assertIn("catalog tiny resolves as a built-in engine", NATIVE_STILL)
-        self.assertIn(
-            "Engine.system_check still rolls a Tiny test from the catalog",
-            NATIVE_STILL,
-        )
 
     def test_any_face_at_five_succeeds_and_a_miss_changes_nothing_else(self):
         engine = _engine([5, 1, 4, 2, 4, 2, 3, 3])

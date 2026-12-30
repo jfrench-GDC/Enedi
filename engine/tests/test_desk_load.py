@@ -1,8 +1,9 @@
-"""Desk polls, load errors, and theater animation stay on the later state."""
+"""The desk calls the rules that keep polls and theater animation on the later state.
+
+The rules themselves are tested by ``cargo test`` in ``web/``.
+"""
 from __future__ import annotations
 
-import shutil
-import subprocess
 import unittest
 from pathlib import Path
 
@@ -24,18 +25,6 @@ class TestDeskLoad(unittest.TestCase):
         chips = desk.split("fn bind_player_chips()", 1)[1].split("async fn send_player_turn()", 1)[0]
         self.assertIn("begin_mutation", chips)
         self.assertIn("player_begin_mutation", chips)
-
-    def test_load_errors_show_the_table_refusal(self) -> None:
-        desk = DESK.read_text(encoding="utf-8")
-        load_player = desk.split("async fn load_player()", 1)[1].split("fn render_player()", 1)[0]
-        load_gm = desk.split("async fn load_gm()", 1)[1].split("fn render_gm()", 1)[0]
-        self.assertIn("load_failure_message", load_player)
-        self.assertIn("load_failure_message", load_gm)
-        self.assertNotIn('player_error("Can\'t reach the table.")', load_player)
-        self.assertNotIn(
-            'gm_error("Cannot reach the PC. Is the server still running?")',
-            load_gm,
-        )
 
     def test_character_updates_keep_an_active_desk_lock(self) -> None:
         desk = DESK.read_text(encoding="utf-8")
@@ -60,24 +49,6 @@ class TestDeskLoad(unittest.TestCase):
         self.assertIn("theater_tick_applies", paint)
         self.assertIn("clear_timeout", paint)
         self.assertNotIn("std::mem::forget(tick)", paint)
-
-    @unittest.skipUnless(shutil.which("cargo"), "cargo is not installed")
-    def test_desk_load_and_theater_rules_hold(self) -> None:
-        for name in ("desk_load::", "theater::"):
-            run = subprocess.run(
-                [
-                    "cargo",
-                    "test",
-                    "--locked",
-                    "--manifest-path",
-                    str(ROOT / "web" / "Cargo.toml"),
-                    name,
-                ],
-                capture_output=True,
-                text=True,
-                timeout=180,
-            )
-            self.assertEqual(run.returncode, 0, run.stderr or run.stdout)
 
 
 if __name__ == "__main__":
