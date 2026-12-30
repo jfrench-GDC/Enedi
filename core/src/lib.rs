@@ -69,6 +69,7 @@ pub mod procedure_diagnose;
 pub mod protocol;
 pub mod provider;
 pub mod rehearsal;
+pub(crate) mod remembered;
 pub mod replay;
 pub mod resolution;
 pub mod rule_words;

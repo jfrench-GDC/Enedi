@@ -806,7 +806,7 @@ fn read_aloud<'a>(value: &'a Value, out: &mut Vec<&'a str>) {
 }
 
 /// "The Vault" and "vault" are one name.
-fn bare_name(name: &str) -> &str {
+pub(crate) fn bare_name(name: &str) -> &str {
     let name = name.trim();
     for article in ["the ", "an ", "a "] {
         if name
@@ -1521,7 +1521,14 @@ fn every_feature(campaign: &Value) -> impl Iterator<Item = &Value> {
     rows(document(campaign), "locations").flat_map(|row| rows(row, "features"))
 }
 
-fn exits_of(campaign: &Value, id: &str) -> Vec<String> {
+/// The places one step from another that nothing is written to bar, either way.
+pub(crate) fn ways(campaign: &Value, from: &str) -> Vec<String> {
+    let mut out = exits_of(campaign, from);
+    out.retain(|to| lock_on(campaign, from, to).is_none() && lock_on(campaign, to, from).is_none());
+    out
+}
+
+pub(crate) fn exits_of(campaign: &Value, id: &str) -> Vec<String> {
     words(place(campaign, id).and_then(|row| row.get("exits")))
 }
 

@@ -268,7 +268,7 @@ pub fn turn(
             Err(message) => Turn::Unanswered(message),
         }
     };
-    let now = campaign(host, &host.table());
+    let now = host.world();
     let prompt =
         gm_context::prompt_to(&now, &spoken, seat, line, person.as_deref(), Some(&outcome));
     let mut messages = prompt.messages.clone();
@@ -287,7 +287,7 @@ pub fn turn(
         let Some(reply) = host.wait_for_reply(seat, move || reply(&request)) else {
             return Turn::Stopped;
         };
-        let proposal = gm_context::proposal(&campaign(host, &host.table()), &reply);
+        let proposal = gm_context::proposal(&host.world().campaign, &reply);
         if proposal.error.is_some() {
             return unanswered(model.unavailable());
         }
@@ -307,7 +307,7 @@ pub fn turn(
             .filter(|command| !(played && is_move(command)))
             .take(MOST_COMMANDS)
             .collect();
-        if asked_to_move && !would_move(campaign(host, &host.table()), &commands) {
+        if asked_to_move && !would_move(host.world().campaign, &commands) {
             // The prose describes an arrival that cannot happen, so it is not read
             // out, and nothing else it proposed changes unseen.
             return Turn::Unanswered(
@@ -327,8 +327,8 @@ pub fn turn(
             );
         }
         // The words are checked after the changes, since a move can teach a name.
-        let now = campaign(host, &host.table());
-        let words = gm_context::proposal(&now, &reply).narration;
+        let now = host.world();
+        let words = gm_context::proposal(&now.campaign, &reply).narration;
         let raw = reply["narration"].as_str().unwrap_or("");
         let words = if model.kind == SCRIPTED {
             words
@@ -407,8 +407,9 @@ fn play_line(
     // without it, since the right choice may be beside it.
     let mut misread: Option<Value> = None;
     for _ in 0..MOST_STEPS {
-        let now = campaign(host, &host.table());
-        let mut choices = typed_line::choices(&now, said.seat, said.line);
+        let world = host.world();
+        let now = &world.campaign;
+        let mut choices = typed_line::choices(now, said.seat, said.line);
         // A step already taken keeps its number, so that a model which gives the
         // same answer twice does not press whatever has moved up in its place.
         been.push(now["current_location"].clone());
@@ -420,13 +421,13 @@ fn play_line(
         for (at, done) in &tried {
             choices.insert((*at).min(choices.len()), done.clone());
         }
-        let people = typed_line::people(&now);
+        let people = typed_line::people(&world.graph);
         if choices.is_empty() && people.is_empty() {
             break;
         }
-        let last = typed_line::last_spoken_to(&now);
+        let last = typed_line::last_spoken_to(now);
         let messages = typed_line::question(
-            &now,
+            now,
             said.seat,
             said.line,
             &choices,
@@ -447,12 +448,12 @@ fn play_line(
         // A name in the line is surer than the model's own count.
         person = typed_line::addressed(&people, said.line)
             .or(reading.to)
-            .or_else(|| typed_line::you(&now, &people, said.line));
+            .or_else(|| typed_line::you(now, &people, said.line));
         let done: Vec<&Choice> = tried.iter().map(|(_, done)| done).collect();
         let mut picked = reading.choice;
         // The words name another thing than the pick strikes with.
         let named =
-            picked.and_then(|at| typed_line::with_the_thing_named(&now, said.line, at, &choices));
+            picked.and_then(|at| typed_line::with_the_thing_named(now, said.line, at, &choices));
         picked = named.or(picked);
         if let Some(choice) = picked.map(|at| &choices[at]) {
             let known = choice.blocked == typed_line::DONE;
@@ -463,7 +464,7 @@ fn play_line(
             // step that goes somewhere has to be in the words themselves.
             // A second guess, after one was turned down, is more often wrong. It
             // may not spend a person's topic on a check alone.
-            let guess = misread.is_some() && typed_line::is_topic(&now, choice);
+            let guess = misread.is_some() && typed_line::is_topic(now, choice);
             if !(known || meant || guess || (typed_line::is_way(choice) && !done.is_empty())) {
                 let look = typed_line::check(said.line, choice);
                 let ask = model.deciding(&look, typed_line::check_form());
@@ -501,8 +502,8 @@ fn play_line(
         tried.insert(place, (at, done));
         let mut command = choice.command.clone();
         command["id"] = json!(crate::native_desk::fresh_id("cmd"));
-        let deeds = table_facts::lately(&now).count();
-        let last_deed = table_facts::lately(&now).last().cloned();
+        let deeds = table_facts::lately(now).count();
+        let last_deed = table_facts::lately(now).last().cloned();
         let pressed = accepted(host.client_request(json!({
             "op": choice.op,
             "connection_id": said.connection_id,
@@ -514,9 +515,9 @@ fn play_line(
             outcome.refused = refused(&why);
             break;
         }
-        let after = campaign(host, &host.table());
+        let after = host.world().campaign;
         let mut told = false;
-        for entry in newer(&after, deeds, last_deed.as_ref()) {
+        for entry in table_facts::newer(&after, deeds, last_deed.as_ref()) {
             outcome.played.push(table_facts::happened(entry));
             outcome.read.extend(table_facts::said(entry));
             told = true;
@@ -533,20 +534,6 @@ fn play_line(
         }
     }
     Ok((person, outcome))
-}
-
-/// The deeds a table remembers since it held `count` of them, the last being
-/// `last`. A full memory drops its oldest, so the count alone cannot tell.
-fn newer<'a>(campaign: &'a Value, count: usize, last: Option<&Value>) -> Vec<&'a Value> {
-    let rows: Vec<&Value> = table_facts::lately(campaign).collect();
-    let from = match last {
-        Some(last) => rows
-            .iter()
-            .rposition(|row| *row == last)
-            .map_or(0, |at| at + 1),
-        None => count,
-    };
-    rows[from..].to_vec()
 }
 
 /// Whether one of these commands moves the party, each played on what the ones
@@ -668,14 +655,6 @@ fn transcript(snapshot: &Value) -> Vec<Value> {
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default()
-}
-
-fn campaign(host: &NativeHost, snapshot: &Value) -> Value {
-    snapshot
-        .get("campaigns")
-        .and_then(|campaigns| campaigns.get(&host.campaign_id))
-        .cloned()
-        .unwrap_or(Value::Null)
 }
 
 #[cfg(test)]

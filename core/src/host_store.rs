@@ -490,7 +490,10 @@ impl Store {
         if !holds_past_commands(&self.conn)? {
             return Ok(Vec::new());
         }
-        self.texts("SELECT DISTINCT campaign_id FROM session_command", &[])
+        self.texts(
+            "SELECT DISTINCT campaign_id FROM session_command WHERE kind NOT LIKE 'memory:%'",
+            &[],
+        )
     }
 
     /// The ids of the commands a table settled, in order.

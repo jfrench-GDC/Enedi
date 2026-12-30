@@ -2895,6 +2895,9 @@ pub(crate) fn project_campaign(campaign: &Value, seat: &str, role: &str) -> Valu
     if let Some(session) = campaign.get_mut("session").and_then(Value::as_object_mut) {
         session.remove("command_log");
     }
+    if let Some(all) = campaign.as_object_mut() {
+        all.remove(crate::remembered::MEMORIES);
+    }
     if role == "gm" {
         return campaign;
     }
