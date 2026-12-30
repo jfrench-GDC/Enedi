@@ -113,10 +113,10 @@ async function start(who, body) {
   const version = await rustCall('shop.next_version', { max_version: maxVersion });
   const { rows } = await pool.query(
     `insert into shop_submissions (owner_id, owner_name, kind, item_id, title, summary, credits, declarations,
-       version, package_sha256, package_bytes)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+       version, package_sha256, package_bytes, price_minor, price_currency)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
      returning id, version`,
-    [who.id, who.name ?? '', plan.kind, plan.item_id, plan.title, plan.summary, plan.credits, plan.declarations, version, plan.hash, plan.bytes],
+    [who.id, who.name ?? '', plan.kind, plan.item_id, plan.title, plan.summary, plan.credits, plan.declarations, version, plan.hash, plan.bytes, plan.price_minor, plan.price_currency],
   );
   const { id } = rows[0];
   const stored = await rustCall('shop.package_key', { owner_id: who.id, id });
@@ -126,7 +126,7 @@ async function start(who, body) {
     new PutObjectCommand({ Bucket: BUCKET, Key: stored.key, ContentType: 'application/zip' }),
     { expiresIn: stored.expires_in },
   );
-  return { id, version, upload_url };
+  return { id, version, price_minor: plan.price_minor, price_currency: plan.price_currency, upload_url };
 }
 
 // The Neon AI Gateway when the plan includes it; otherwise any

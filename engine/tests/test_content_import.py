@@ -319,7 +319,7 @@ def test_scenario_places_round_trip_credits_and_the_named_start():
     assert compiled["diagnostics"][0]["message"] == "missing format; expected authoring_v2"
 
 
-def test_a_missing_start_or_unreachable_place_is_not_imported():
+def test_a_missing_start_is_not_imported_and_an_unreachable_place_is():
     missing_title = corridor()
     del missing_title["title"]
     kept_title = scenario_report(json.dumps(missing_title))
@@ -361,14 +361,9 @@ def test_a_missing_start_or_unreachable_place_is_not_imported():
 
     unreachable = corridor()
     unreachable["locations"].append({"id": "hollow", "name": "The Hollow"})
-    refused_far = scenario_report(json.dumps(unreachable))
-    assert refused_far["ok"] is False
-    assert "document" not in refused_far
-    assert refused_far["diagnostics"][0]["code"] == "UNREACHABLE_PLACE"
-    assert refused_far["diagnostics"][0]["path"] == "/locations/2"
-    assert "The Hollow" in refused_far["diagnostics"][0]["message"]
-    assert "The Square" in refused_far["diagnostics"][0]["message"]
-    assert "not imported" in refused_far["diagnostics"][0]["message"]
+    far = scenario_report(json.dumps(unreachable))
+    assert far["ok"] is True, far
+    assert far["document"]["locations"][2]["name"] == "The Hollow"
 
     duplicate = corridor()
     duplicate["locations"][1]["id"] = "square"
@@ -600,15 +595,12 @@ def test_scenario_facts_round_trip_the_text_and_who_knows_it():
     assert compiled["plan"] is None
 
 
-def test_a_fact_without_its_text_or_an_unknown_person_is_not_imported():
+def test_a_fact_without_its_text_is_kept_and_an_unknown_person_is_not_imported():
     missing_text = with_cold(with_maren(corridor()))
     del missing_text["facts"][0]["text"]
-    refused_text = scenario_report(json.dumps(missing_text))
-    assert refused_text["ok"] is False
-    assert "document" not in refused_text
-    assert refused_text["diagnostics"][0]["path"] == "/facts/0/text"
-    assert refused_text["diagnostics"][0]["code"] == "MISSING_FIELD"
-    assert "not imported" in refused_text["diagnostics"][0]["message"]
+    kept = scenario_report(json.dumps(missing_text))
+    assert kept["ok"] is True, kept
+    assert "text" not in kept["document"]["facts"][0]
 
     unknown_person = with_cold(with_maren(corridor()))
     unknown_person["facts"][0]["known_by"] = ["wren"]

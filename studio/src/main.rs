@@ -40,6 +40,7 @@ mod kit_controls;
 mod library;
 mod login;
 mod model;
+mod money;
 #[cfg(feature = "native")]
 mod native_platform;
 #[cfg(not(target_arch = "wasm32"))]
@@ -130,7 +131,7 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         model::Surface::Custom => pages::custom(s, &k),
         model::Surface::Assets => pages::assets(s, &k),
         model::Surface::PackImport => pack_import::page(s, &k),
-        model::Surface::Account => account::page(s, &k),
+        model::Surface::Account => account::page(s, &k, &mut layer),
         model::Surface::Desk => desk::panes(s, &k, &mut layer),
         model::Surface::Users => users::page(s, &k),
         model::Surface::Review => review::page(s, &k),
@@ -143,8 +144,10 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     } else if let Some(sheet) = welcome::sheet(s, &k, cx.window_size()) {
         layer.push(sheet);
     }
-    if let Some(sheet) = community::submit_sheet(s, &k, cx.window_size()) {
+    let mut menus = Vec::new();
+    if let Some(sheet) = community::submit_sheet(s, &k, cx.window_size(), &mut menus) {
         layer.push(sheet);
+        layer.append(&mut menus);
     }
     if let Some(sheet) = community::report_sheet(s, &k, cx.window_size()) {
         layer.push(sheet);
@@ -311,6 +314,10 @@ fn poll(s: &mut Studio, _time: f64, tx: &mut Tx) -> bool {
         s.confirm_quit = false;
     }
     s.note_status_page();
+    if matches!(s.surface, model::Surface::Library | model::Surface::Rules) {
+        s.refresh_rates();
+        tx.wake_after(std::time::Duration::from_secs(600));
+    }
     if s.surface == model::Surface::Account && account::voice_checking() {
         tx.wake_after(std::time::Duration::from_millis(250));
     }
@@ -892,6 +899,47 @@ mod tests {
         click(&mut rt, "enedi-sign-out");
         assert!(rt.state.platform.session.is_none());
         assert!(!rt.state.platform.admin);
+    }
+
+    #[test]
+    fn the_submit_sheet_keeps_what_is_typed_in_every_box() {
+        let mut rt = studio();
+        demo::submit(&mut rt.state);
+        rt.invalidate();
+        rt.frame(0.0);
+        for key in ["submit-title", "submit-summary", "submit-credit-designer"] {
+            click(&mut rt, key);
+            type_into(&mut rt, "Zq");
+        }
+        let draft = rt.state.platform.store.submit.as_ref().unwrap();
+        for text in [&draft.title.text, &draft.summary.text, &draft.designer.text] {
+            assert!(text.contains("Zq"), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_saved_admin_sign_in_shows_store_review_before_news_is_opened() {
+        let mut banned = admin_session();
+        banned.banned = true;
+        let mut player = admin_session();
+        player.role = "user".into();
+        for (session, shown) in [
+            (Some(admin_session()), true),
+            (Some(player), false),
+            (Some(banned), false),
+            (None, false),
+        ] {
+            let mut rt = studio();
+            rt.state.platform = platform::Platform::restored(session.clone());
+            rt.state.show_play();
+            rt.invalidate();
+            rt.frame(0.0);
+            assert_eq!(rt.find("nav-review").is_some(), shown, "{session:?}");
+            if shown {
+                click(&mut rt, "nav-review");
+                assert_eq!(rt.state.surface, model::Surface::Review);
+            }
+        }
     }
 
     #[test]
@@ -5960,6 +6008,44 @@ mod tests {
         paint_studio(&mut opened, 1680, 1000, "/tmp/enedi-start-from-engine.png");
     }
 
+    /// Gear offers weapons, tools and armour, and Items every other kind, so choosing a
+    /// kind never takes the open item out of the list beside it.
+    #[test]
+    fn an_items_kinds_are_the_ones_its_own_tab_lists() {
+        let mut rt = studio();
+        let id = rt.state.scenarios[0].id.clone();
+        rt.state.scenarios[0].built_in = false;
+        rt.state.open_scenario_board(&id);
+        rt.invalidate();
+        settle(&mut rt);
+        let gear = ["weapon", "tool", "armor"];
+        let other = ["document", "clue", "collectable", "consumable", "generic"];
+        for (section, add, kinds) in [
+            (model::Section::Items, "add-item", &other[..]),
+            (model::Section::Weapons, "add-weapon", &gear[..]),
+        ] {
+            click(&mut rt, &format!("section-{}", section.index()));
+            settle(&mut rt);
+            click(&mut rt, add);
+            settle(&mut rt);
+            let model::Selection::Item(item) = rt.state.selection.clone() else {
+                panic!("the new item is open");
+            };
+            for (index, wanted) in kinds.iter().enumerate() {
+                click(&mut rt, "inspect-select-kind-trigger");
+                settle(&mut rt);
+                assert!(rt.find(&format!("option{}", kinds.len())).is_none());
+                click(&mut rt, &format!("option{index}"));
+                settle(&mut rt);
+                let scene = rt.state.open_scenario().unwrap();
+                let held = scene.items.iter().find(|held| held.id == item).unwrap();
+                assert_eq!(held.kind, *wanted);
+                assert_eq!(rt.state.section, section);
+                assert!(rt.find(&format!("item-{item}")).is_some(), "{wanted}");
+            }
+        }
+    }
+
     /// `cargo test shoot_m2_studio_authoring -- --ignored`.
     #[test]
     #[ignore]
@@ -8573,6 +8659,75 @@ with tempfile.TemporaryDirectory() as directory:
     }
 
     #[test]
+    fn a_planned_price_can_be_typed_and_a_wrong_one_stops_the_submission() {
+        let mut rt = studio();
+        demo::submit(&mut rt.state);
+        rt.invalidate();
+        rt.frame(0.0);
+        click(&mut rt, "submit-price");
+        rt.paste("4.505");
+        rt.frame(0.0);
+        let draft = rt.state.platform.store.submit.as_mut().unwrap();
+        assert_eq!(draft.price.text, "4.505");
+        (
+            draft.owns_rights,
+            draft.credits_sources,
+            draft.accepts_terms,
+        ) = (true, true, true);
+        rt.state.send_submission();
+        let draft = rt.state.platform.store.submit.as_ref().unwrap();
+        assert!(draft.error.contains("planned price"), "{}", draft.error);
+        assert!(!draft.sending, "nothing was sent");
+    }
+
+    #[test]
+    fn a_listing_shows_its_planned_price_in_the_buyers_currency_and_stays_free() {
+        let mut rt = studio();
+        demo::community(&mut rt.state);
+        let line = |rt: &mut Runtime<Studio>| {
+            rt.invalidate();
+            rt.frame(0.0);
+            assert!(rt.find("community-add").is_some(), "it can still be added");
+            assert!(rt.find("community-price").is_some());
+            community::free_line(&rt.state, &rt.state.platform.store.listings[0])
+        };
+        rt.state.account.currency = "GBP".into();
+        assert!(
+            line(&mut rt).ends_with("plans to ask $4.50 USD later."),
+            "with no rate, the seller's own price"
+        );
+        rt.state.platform.rates.seed(&[("USD", 1.0), ("GBP", 0.8)]);
+        let shown = line(&mut rt);
+        assert!(shown.starts_with("Free while"), "{shown}");
+        assert!(shown.contains("about £3.60 GBP ($4.50 USD)"), "{shown}");
+        rt.state.account.currency = "USD".into();
+        assert!(line(&mut rt).ends_with("plans to ask $4.50 USD later."));
+        rt.state.platform.store.listings[0].price_minor = 0;
+        assert_eq!(line(&mut rt), "Free while the store is in early access.");
+    }
+
+    #[test]
+    fn a_seller_picks_the_currency_of_the_price() {
+        let mut rt = studio();
+        rt.state.account.currency = "GBP".into();
+        demo::submit(&mut rt.state);
+        rt.invalidate();
+        rt.frame(0.0);
+        let code = |rt: &Runtime<Studio>| {
+            let draft = rt.state.platform.store.submit.as_ref().unwrap();
+            draft.currency.code
+        };
+        assert_eq!(code(&rt), "GBP", "it starts as the seller's own");
+        click(&mut rt, "submit-currency-trigger");
+        rt.frame(1.0);
+        assert_eq!(rt.state.audio_menu, "submit-currency", "the list opens");
+        click(&mut rt, "option1");
+        rt.frame(1.0);
+        assert_eq!(code(&rt), "EUR");
+        assert!(rt.state.audio_menu.is_empty());
+    }
+
+    #[test]
     fn the_exchange_lists_and_adds_without_charging() {
         let mut rt = studio();
         rt.state.hold.scenarios.clear();
@@ -8912,6 +9067,50 @@ with tempfile.TemporaryDirectory() as directory:
         }
     }
 
+    /// The planned price where it is typed, shown and reviewed.
+    /// `cargo test shoot_shop_price -- --ignored`.
+    #[test]
+    #[ignore]
+    fn shoot_shop_price() {
+        use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer};
+        let gpu = Gpu::headless();
+        std::fs::create_dir_all("/tmp/shop-price").ok();
+        let mut renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
+        let target = Offscreen::new(&gpu.device, 2880, 1800);
+        for (name, scene, menu) in [
+            ("submit", demo::submit as fn(&mut Studio), false),
+            ("submit-menu", demo::submit, true),
+            ("community", demo::community, false),
+            ("review", demo::review, false),
+            ("account", Studio::show_account, false),
+        ] {
+            let env = Env {
+                system_dark: true,
+                scale: 2.0,
+            };
+            let mut rt = Runtime::new(Studio::sample(), view, (1440.0, 900.0), env);
+            scene(&mut rt.state);
+            if let Some(draft) = rt.state.platform.store.submit.as_mut() {
+                draft.price = rune::TextEdit::new("4.50");
+            }
+            rt.state.account.currency = "GBP".into();
+            rt.state.platform.rates.seed(&[("USD", 1.0), ("GBP", 0.78)]);
+            if menu {
+                rt.state.audio_menu = "submit-currency".into();
+            }
+            rt.invalidate();
+            rt.frame(1.0 / 60.0);
+            renderer.render_runtime_to_offscreen(&gpu.device, &gpu.queue, &target, &mut rt);
+            rune::render::write_png(
+                std::path::Path::new(&format!("/tmp/shop-price/{name}.png")),
+                2880,
+                1800,
+                &target.read(&gpu.device),
+            )
+            .expect("png");
+        }
+    }
+
     /// Scrolls the Play panel's exits, actions and dice until `key` is in view.
     fn scroll_foot_to(rt: &mut Runtime<Studio>, key: &str) {
         rt.set_wheel_glide(false);
@@ -8978,6 +9177,91 @@ with tempfile.TemporaryDirectory() as directory:
                 settle(&mut rt);
                 let ([_, line, _, _], _) = rt.presented(end).unwrap();
                 assert!(line < y + h, "{end} at {line} in {width}x{height}");
+            }
+        }
+    }
+
+    /// The scenario board's Playtest page: loaded, empty, failed, and one playthrough.
+    /// `cargo test shoot_playtest_page -- --ignored`.
+    #[test]
+    #[ignore]
+    fn shoot_playtest_page() {
+        use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer};
+        let runs: Vec<_> = (0..9)
+            .map(|n| {
+                serde_json::json!({
+                    "id": format!("run-{n}"),
+                    "outcome": (["won", "lost", "incomplete"][n % 3]),
+                    "play_source": if n % 2 == 0 { "scripted" } else { "human" },
+                    "deterministic": n % 2 == 0,
+                    "last_location_name": "The Harbour Inn", "revision_short": "3f2a91c",
+                    "action_count": 12 + n, "roll_count": n,
+                })
+            })
+            .collect();
+        let loaded = serde_json::json!({
+            "empty": false,
+            "kpi": {"runs": 9, "win_rate": 33.3, "loss_rate": 33.3, "incomplete_rate": 33.4,
+                    "median_events": 14, "p90_events": 20, "deterministic_pct": 55.6},
+            "outcomes": {"won": 3, "lost": 3, "incomplete": 3},
+            "routes": [{"name": "The Harbour Inn", "rate": 100.0}, {"name": "The Square", "rate": 66.7},
+                       {"name": "The Warehouse", "rate": 22.2}],
+            "discoveries": [{"name": "Loose plank", "rate": 44.4}],
+            "stuck": [{"kind": "locked door", "count": 5}, {"kind": "out of reach", "count": 2}],
+            "versions": [{"revision_short": "3f2a91c", "play_count": 6, "win_rate": 50.0, "is_live": true},
+                         {"revision_short": "91bc04e", "play_count": 3, "win_rate": 0.0}],
+            "playthroughs": runs,
+        });
+        let empty = serde_json::json!({"empty": true, "playthroughs": []});
+        let run = serde_json::json!({
+            "header": {"outcome": "won", "play_source": "scripted", "deterministic": true,
+                       "last_location_name": "The Harbour Inn", "revision_short": "3f2a91c",
+                       "replayable": true},
+            "path": [{"name": "The Square"}, {"name": "The Harbour Inn"}],
+            "timeline": [{"kind": "action", "type": "travel"}, {"kind": "event", "type": "arrived"}],
+            "rolls": [{"purpose": "Notice", "formula": "1d20+2", "total": 15, "outcome": "success"}],
+            "blocked": [{"kind": "locked door", "reason": "It needs a key."}],
+            "objectives": [{"name": "Find the ledger", "status": "done"}],
+        });
+        let gpu = Gpu::headless();
+        std::fs::create_dir_all("/tmp/playtest").ok();
+        for (width, height) in [(1440u32, 900u32), (1024, 1400)] {
+            let mut renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
+            let target = Offscreen::new(&gpu.device, width * 2, height * 2);
+            for shot in ["loaded", "focused", "empty", "failed", "run"] {
+                let env = Env {
+                    system_dark: true,
+                    scale: 2.0,
+                };
+                let size = (width as f32, height as f32);
+                let mut rt = Runtime::new(Studio::sample(), view, size, env);
+                rt.state.surface = crate::model::Surface::Board;
+                rt.state.section = crate::model::Section::Stats;
+                rt.state.selection = crate::model::Selection::StatsOverview;
+                match shot {
+                    "empty" => rt.state.stats_dashboard = Some(empty.clone()),
+                    "failed" => rt.state.stats_jobs.fail("The campaign file is locked."),
+                    "run" => {
+                        rt.state.selection = crate::model::Selection::Playthrough("run-0".into());
+                        rt.state.stats_dossier = Some(run.clone());
+                    }
+                    _ => {
+                        rt.state.stats_dashboard = Some(loaded.clone());
+                        if shot == "focused" {
+                            rt.state.stats_focus_campaign = Some("run-1".into());
+                        }
+                    }
+                }
+                rt.invalidate();
+                settle(&mut rt);
+                renderer.render_runtime_to_offscreen(&gpu.device, &gpu.queue, &target, &mut rt);
+                rune::render::write_png(
+                    std::path::Path::new(&format!("/tmp/playtest/{shot}-{width}.png")),
+                    width * 2,
+                    height * 2,
+                    &target.read(&gpu.device),
+                )
+                .expect("png");
             }
         }
     }

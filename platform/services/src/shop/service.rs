@@ -2,10 +2,10 @@
 
 use super::ai::{AiReviewInput, AiReviewer, UnavailableAiReviewer};
 use super::checks::{
-    ai_flags, clean_credits, clean_declarations, compile_flag, duplicate_flags, find_duplicates,
-    fingerprint, read_package, risk_of, seller_flags, verify_package_bytes, AiNotes, Credits,
-    Declarations, DuplicateHit, DuplicateSource, Fingerprint, Flag, Rejected, SellerRecord,
-    MAX_PACKAGE_BYTES,
+    ai_flags, clean_credits, clean_declarations, clean_price, compile_flag, duplicate_flags,
+    find_duplicates, fingerprint, read_package, risk_of, seller_flags, verify_package_bytes,
+    AiNotes, Credits, Declarations, DuplicateHit, DuplicateSource, Fingerprint, Flag, Rejected,
+    SellerRecord, MAX_PACKAGE_BYTES,
 };
 use crate::auth::{require_admin, require_verified_email, HttpReject, ShopCaller};
 use enedi_core::platform::checks::ai_question;
@@ -22,6 +22,10 @@ pub struct Submission {
     pub item_id: String,
     pub title: String,
     pub summary: String,
+    #[serde(default)]
+    pub price_minor: i64,
+    #[serde(default)]
+    pub price_currency: String,
     pub credits: Credits,
     pub declarations: Declarations,
     pub version: i64,
@@ -137,6 +141,8 @@ pub struct StartPlan {
     pub item_id: String,
     pub title: String,
     pub summary: String,
+    pub price_minor: i64,
+    pub price_currency: &'static str,
     pub bytes: u64,
     pub hash: String,
     pub declarations: Declarations,
@@ -187,7 +193,10 @@ pub fn decide_start(caller: &ShopCaller, body: &Value) -> Result<StartPlan, Http
     let declarations = clean_declarations(body.get("declarations").unwrap_or(&Value::Null))
         .map_err(|e| HttpReject::new(422, e.0))?;
     let credits = clean_credits(body.get("credits").unwrap_or(&json!({})));
+    let (price_minor, price_currency) = clean_price(body).map_err(|e| HttpReject::new(422, e.0))?;
     Ok(StartPlan {
+        price_minor,
+        price_currency,
         kind,
         item_id,
         title: title.chars().take(200).collect(),
@@ -233,6 +242,8 @@ pub fn start<S: ShopStore, O: ObjectStore>(
         item_id: plan.item_id,
         title: plan.title,
         summary: plan.summary,
+        price_minor: plan.price_minor,
+        price_currency: plan.price_currency.into(),
         credits: plan.credits,
         declarations: plan.declarations,
         version,
@@ -248,6 +259,8 @@ pub fn start<S: ShopStore, O: ObjectStore>(
     Ok(json!({
         "id": id,
         "version": version,
+        "price_minor": plan.price_minor,
+        "price_currency": plan.price_currency,
         "upload_url": objects.sign_put(&key),
     }))
 }

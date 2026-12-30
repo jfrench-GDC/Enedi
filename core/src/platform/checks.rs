@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Cursor, Read};
 
+use super::currency;
 use serde_json::{json, Value};
 use unicode_normalization::UnicodeNormalization;
 
@@ -132,6 +133,26 @@ pub fn clean_credits(c: &Value) -> Value {
         "publisher": pick("publisher"),
         "developer": pick("developer"),
     })
+}
+
+/// The price a seller plans to ask, in the smallest unit of the currency they
+/// chose. None given means free.
+pub fn clean_price(body: &Value) -> Result<(i64, &'static str), Rejected> {
+    let currency = match body.get("price_currency") {
+        None | Some(Value::Null) => currency::fallback(),
+        Some(code) => code
+            .as_str()
+            .and_then(currency::find)
+            .ok_or_else(|| Rejected::new("The Shop does not know that currency."))?,
+    };
+    let price = match body.get("price_minor") {
+        None | Some(Value::Null) => 0,
+        Some(price) => price
+            .as_i64()
+            .filter(|minor| (0..=currency::MAX_PRICE_MINOR).contains(minor))
+            .ok_or_else(|| Rejected::new("That planned price is not one the Shop can show."))?,
+    };
+    Ok((price, currency.code))
 }
 
 pub fn read_package(bytes: &[u8], kind: &str, item_id: &str) -> Result<Package, Rejected> {

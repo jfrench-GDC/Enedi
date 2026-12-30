@@ -14,6 +14,7 @@
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod blobs;
 pub mod checks;
+pub mod currency;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod fetch;
 #[cfg(not(target_arch = "wasm32"))]
@@ -1086,6 +1087,42 @@ mod tests {
         assert_eq!(refused["ok"], false);
         assert_eq!(refused["status"], 422);
         assert_eq!(refused["state"]["submissions"][&id]["status"], "draft");
+    }
+
+    #[test]
+    fn a_planned_price_is_kept_from_the_submission_to_the_listing() {
+        let (bytes, hash) = scenario_zip();
+        let start = |price: Value| {
+            call(json!({
+                "op": "shop", "route": "/submit/start", "method": "POST", "now": NOW,
+                "headers": headers("seller-1"), "providers": providers(),
+                "body": {
+                    "kind": "scenario", "item_id": "fog-chapel", "title": "Fog chapel",
+                    "price_minor": price, "price_currency": "GBP",
+                    "package": {"bytes": bytes.len(), "sha256": hash},
+                    "declarations": declared()
+                }
+            }))
+        };
+        for wrong in [json!(-1), json!(1_000_000_001), json!(4.5), json!("4.50")] {
+            let refused = start(wrong.clone());
+            assert_eq!(refused["status"], 422, "{wrong}");
+            assert_eq!(refused["state"]["submissions"], json!({}));
+        }
+        let free = start(Value::Null);
+        assert_eq!(free["result"]["price_minor"], 0);
+
+        let started = start(json!(450));
+        assert_eq!(started["result"]["price_minor"], 450);
+        assert_eq!(started["result"]["price_currency"], "GBP");
+        let id = started["result"]["id"].as_str().unwrap();
+        let mut row = started["state"]["submissions"][id].clone();
+        row["status"] = json!("approved");
+        let mut state = PlatformState::default();
+        state.submissions.insert(id.to_string(), row);
+        let seen = shop::player_view(&state);
+        assert_eq!(seen["listings"][0]["price_minor"], 450);
+        assert_eq!(seen["listings"][0]["price_currency"], "GBP");
     }
 
     #[test]

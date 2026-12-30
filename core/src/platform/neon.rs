@@ -521,6 +521,11 @@ fn upsert_submission(
     let summary = row.get("summary").and_then(Value::as_str).unwrap_or("");
     let credits = row.get("credits").cloned().unwrap_or(json!({}));
     let declarations = row.get("declarations").cloned().unwrap_or(json!({}));
+    let price = row.get("price_minor").and_then(Value::as_i64).unwrap_or(0) as i32;
+    let currency = row
+        .get("price_currency")
+        .and_then(Value::as_str)
+        .unwrap_or("USD");
     let version = row.get("version").and_then(Value::as_i64).unwrap_or(1) as i32;
     let status = row.get("status").and_then(Value::as_str).unwrap_or("draft");
     let risk = row.get("risk").and_then(Value::as_str).unwrap_or("");
@@ -542,12 +547,12 @@ fn upsert_submission(
             "insert into shop_submissions (
                 id, owner_id, owner_name, kind, item_id, title, summary, credits, declarations,
                 version, status, risk, package_key, package_sha256, package_bytes, cover_key, files, review_note,
-                reviewed_by, reviewed_at, submitted_at, approved_at
+                reviewed_by, reviewed_at, submitted_at, approved_at, price_minor, price_currency
              ) values (
                 $1::uuid, $2, $3, $4, $5, $6, $7, $8, $9,
                 $10, $11, $12, $13, $14, $15, $16, $17, $18,
                 nullif($19, ''), nullif($20, '')::timestamptz, nullif($21, '')::timestamptz,
-                nullif($22, '')::timestamptz
+                nullif($22, '')::timestamptz, $24, $25
              )
              on conflict (id) do update set
                 owner_id = excluded.owner_id, owner_name = excluded.owner_name, kind = excluded.kind,
@@ -558,7 +563,7 @@ fn upsert_submission(
                 cover_key = excluded.cover_key, files = excluded.files, review_note = excluded.review_note,
                 reviewed_by = excluded.reviewed_by, reviewed_at = excluded.reviewed_at,
                 submitted_at = excluded.submitted_at, approved_at = excluded.approved_at,
-                updated_at = now()
+                price_minor = excluded.price_minor, price_currency = excluded.price_currency, updated_at = now()
              where shop_submissions.status = $23",
             &[
                 &id,
@@ -584,6 +589,8 @@ fn upsert_submission(
                 &text("submitted_at"),
                 &text("approved_at"),
                 &status_before,
+                &price,
+                &currency,
             ],
         )
         .map_err(|err| err.to_string())?;
@@ -950,6 +957,8 @@ mod tests {
                     title text,
                     fingerprint jsonb
                  );
+                 alter table shop_submissions add column if not exists price_minor integer not null default 0;
+                 alter table shop_submissions add column if not exists price_currency text not null default 'USD';
                  alter table shop_submissions add column if not exists reviewed_by text;
                  alter table shop_submissions add column if not exists reviewed_at timestamptz;
                  alter table shop_submissions add column if not exists submitted_at timestamptz;
@@ -1096,7 +1105,9 @@ mod tests {
             .expect("shop tables");
         client
             .batch_execute(
-                "alter table shop_submissions add column if not exists reviewed_by text;
+                "alter table shop_submissions add column if not exists price_minor integer not null default 0;
+                 alter table shop_submissions add column if not exists price_currency text not null default 'USD';
+                 alter table shop_submissions add column if not exists reviewed_by text;
                  alter table shop_submissions add column if not exists reviewed_at timestamptz;
                  alter table shop_submissions add column if not exists submitted_at timestamptz;
                  alter table shop_submissions add column if not exists approved_at timestamptz;

@@ -1126,6 +1126,7 @@ struct ScenarioObjective {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
 struct ScenarioFact {
     id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     text: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     kind: String,
@@ -2190,12 +2191,9 @@ fn fact_list(object: &mut Map<String, Value>) -> Option<Diagnostic> {
         ) {
             return Some(at_path(&path, problem));
         }
-        if let Some(problem) = required_text(
-            fact,
-            "text",
-            "each fact needs the text this file already gives. This file was not imported.",
-        ) {
-            return Some(at_path(&path, problem));
+        // A fact still to be worded stays in a draft; `scenario_check` warns about it.
+        if let Some(problem) = optional_text(fact, "text", &path) {
+            return Some(problem);
         }
         drop_if_blank(fact, "text");
         if let Some(problem) = optional_text(fact, "kind", &path) {
@@ -2898,52 +2896,7 @@ fn scenario_links(document: &SavedScenario) -> Vec<Diagnostic> {
         }
     }
     problems.extend(journal_links(document));
-    if !problems.is_empty() {
-        return problems;
-    }
-    let reached = reachable_places(document);
-    let start_name = document
-        .locations
-        .iter()
-        .find(|place| place.id == document.starting_location)
-        .map(|place| place.name.as_str())
-        .unwrap_or(document.starting_location.as_str());
-    for (index, place) in document.locations.iter().enumerate() {
-        if !reached.contains(place.id.as_str()) {
-            problems.push(diagnostic(
-                &format!("/locations/{index}"),
-                "UNREACHABLE_PLACE",
-                format!(
-                    "place \"{}\" cannot be reached from \"{start_name}\". Connect it from a place this file already names. This file was not imported.",
-                    place.name
-                ),
-            ));
-        }
-    }
     problems
-}
-
-fn reachable_places(document: &SavedScenario) -> BTreeSet<String> {
-    let mut reached = BTreeSet::new();
-    let mut pending = vec![document.starting_location.clone()];
-    reached.insert(document.starting_location.clone());
-    while let Some(current) = pending.pop() {
-        let Some(place) = document.locations.iter().find(|place| place.id == current) else {
-            continue;
-        };
-        let exits = place.exits.clone();
-        for exit in exits {
-            if document
-                .locations
-                .iter()
-                .any(|candidate| candidate.id == exit)
-                && reached.insert(exit.clone())
-            {
-                pending.push(exit);
-            }
-        }
-    }
-    reached
 }
 
 fn unsupported_key(
@@ -3411,7 +3364,7 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_start_or_unreachable_place_is_not_imported() {
+    fn a_missing_start_is_not_imported_and_an_unreachable_place_is() {
         let mut missing_title = corridor();
         missing_title.as_object_mut().unwrap().remove("title");
         let kept_title = parsed(&import_scenario(&missing_title.to_string()));
@@ -3467,15 +3420,9 @@ mod tests {
             .as_array_mut()
             .unwrap()
             .push(json!({"id": "hollow", "name": "The Hollow"}));
-        let refused_far = parsed(&import_scenario(&unreachable.to_string()));
-        assert_eq!(refused_far["ok"], json!(false));
-        assert!(refused_far.get("document").is_none());
-        assert_eq!(refused_far["diagnostics"][0]["code"], "UNREACHABLE_PLACE");
-        assert_eq!(refused_far["diagnostics"][0]["path"], "/locations/2");
-        let far_message = refused_far["diagnostics"][0]["message"].as_str().unwrap();
-        assert!(far_message.contains("The Hollow"), "{far_message}");
-        assert!(far_message.contains("The Square"), "{far_message}");
-        assert!(far_message.contains("not imported"), "{far_message}");
+        let far = parsed(&import_scenario(&unreachable.to_string()));
+        assert_eq!(far["ok"], json!(true), "{far}");
+        assert_eq!(far["document"]["locations"][2]["name"], json!("The Hollow"));
 
         let mut duplicate = corridor();
         duplicate["locations"][1]["id"] = json!("square");
@@ -3755,21 +3702,15 @@ mod tests {
     }
 
     #[test]
-    fn a_fact_without_its_text_or_an_unknown_person_is_not_imported() {
+    fn a_fact_without_its_text_is_kept_and_an_unknown_person_is_not_imported() {
         let mut missing_text = with_cold(with_maren(corridor()));
         missing_text["facts"][0]
             .as_object_mut()
             .unwrap()
             .remove("text");
-        let refused_text = parsed(&import_scenario(&missing_text.to_string()));
-        assert_eq!(refused_text["ok"], json!(false));
-        assert!(refused_text.get("document").is_none());
-        assert_eq!(refused_text["diagnostics"][0]["path"], "/facts/0/text");
-        assert_eq!(refused_text["diagnostics"][0]["code"], "MISSING_FIELD");
-        assert!(refused_text["diagnostics"][0]["message"]
-            .as_str()
-            .unwrap()
-            .contains("not imported"));
+        let kept = parsed(&import_scenario(&missing_text.to_string()));
+        assert_eq!(kept["ok"], json!(true), "{kept}");
+        assert!(kept["document"]["facts"][0].get("text").is_none());
 
         let mut unknown_person = with_cold(with_maren(corridor()));
         unknown_person["facts"][0]["known_by"] = json!(["wren"]);
