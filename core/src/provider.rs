@@ -579,50 +579,6 @@ fn match_phrase_at(hay: &str, start: usize, parts: &[String]) -> Option<usize> {
     Some(at)
 }
 
-pub fn scripted_chat(queue: &mut Vec<Value>, fallback: &str, raw: &str) -> Value {
-    if is_cancelled() {
-        return response("", &[], raw, Some("cancelled"));
-    }
-    if queue.is_empty() {
-        return response(fallback, &[], "", None);
-    }
-    let item = queue.remove(0);
-    match item {
-        Value::String(text) => {
-            let (narration, actions) = parse_actions(&text);
-            json!({
-                "narration": narration,
-                "actions": actions,
-                "raw": text,
-                "error": Value::Null,
-            })
-        }
-        Value::Object(map) => {
-            if map.contains_key("narration") || map.contains_key("actions") {
-                let narration = map
-                    .get("narration")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string();
-                let actions = map
-                    .get("actions")
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default();
-                json!({
-                    "narration": narration,
-                    "actions": gate_actions(&actions),
-                    "raw": Value::Object(map).to_string(),
-                    "error": Value::Null,
-                })
-            } else {
-                response(fallback, &[], "", None)
-            }
-        }
-        _ => response(fallback, &[], "", None),
-    }
-}
-
 #[cfg(not(target_arch = "wasm32"))]
 pub fn http_chat(request: &Value) -> Value {
     let seq = cancel_seq();
@@ -681,134 +637,6 @@ pub fn provider_available(base_url: &str) -> bool {
         .timeout(Duration::from_secs(3))
         .call()
         .is_ok()
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub fn build_provider(request: &Value) -> Value {
-    let name = request
-        .get("name")
-        .and_then(Value::as_str)
-        .unwrap_or("auto")
-        .to_ascii_lowercase();
-    let auto_local = request
-        .get("auto_local")
-        .and_then(Value::as_bool)
-        .unwrap_or(true);
-    let ollama_url = request
-        .get("ollama_url")
-        .and_then(Value::as_str)
-        .unwrap_or("http://localhost:11434");
-    let model = request
-        .get("model")
-        .and_then(Value::as_str)
-        .unwrap_or("qwen3:8b");
-    match name.as_str() {
-        "scripted" | "offline" => json!({"ok": true, "name": "scripted", "offline": true}),
-        "ollama" | "local" => {
-            if provider_available(ollama_url) {
-                json!({"ok": true, "name": "ollama", "model": model, "base_url": ollama_url})
-            } else if auto_local {
-                json!({"ok": true, "name": "scripted", "offline": true, "degraded": true})
-            } else {
-                json!({"ok": false, "error": format!("Ollama not reachable at {ollama_url}")})
-            }
-        }
-        "openai" => json!({
-            "ok": true,
-            "name": "openai",
-            "model": request.get("model").and_then(Value::as_str).unwrap_or("gpt-4o-mini"),
-        }),
-        "routed" | "split" => {
-            if provider_available(ollama_url) {
-                json!({"ok": true, "name": "routed", "model": model, "base_url": ollama_url})
-            } else if auto_local {
-                json!({"ok": true, "name": "scripted", "offline": true, "degraded": true})
-            } else {
-                json!({"ok": false, "error": "routed provider needs a reachable decider and narrator"})
-            }
-        }
-        "auto" => {
-            if provider_available(ollama_url) {
-                json!({"ok": true, "name": "ollama", "model": model, "base_url": ollama_url})
-            } else {
-                json!({"ok": true, "name": "scripted", "offline": true, "degraded": true})
-            }
-        }
-        other => json!({"ok": false, "error": format!("unknown provider: {other:?}")}),
-    }
-}
-
-pub fn parse_report(text: &str) -> String {
-    let (narration, actions) = parse_actions(text);
-    json!({"narration": narration, "actions": actions}).to_string()
-}
-
-pub fn gate_report(actions_json: &str) -> String {
-    let parsed: Value = serde_json::from_str(actions_json).unwrap_or(Value::Array(vec![]));
-    let actions = parsed.as_array().cloned().unwrap_or_default();
-    json!({"actions": gate_actions(&actions)}).to_string()
-}
-
-pub fn assemble_report(request: &str) -> String {
-    let value: Value = serde_json::from_str(request).unwrap_or(json!({}));
-    let history = value
-        .get("history")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let msgs = assemble_messages(
-        value.get("system").and_then(Value::as_str).unwrap_or(""),
-        value.get("context").and_then(Value::as_str).unwrap_or(""),
-        &history,
-        value
-            .get("player_text")
-            .and_then(Value::as_str)
-            .unwrap_or(""),
-        value
-            .get("phase")
-            .and_then(Value::as_str)
-            .unwrap_or("narrate"),
-        value
-            .get("decision_system")
-            .and_then(Value::as_str)
-            .unwrap_or(""),
-    );
-    json!({"messages": msgs}).to_string()
-}
-
-pub fn ground_report(request: &str) -> String {
-    let value: Value = serde_json::from_str(request).unwrap_or(json!({}));
-    let text = value.get("text").and_then(Value::as_str).unwrap_or("");
-    let forbidden = value
-        .get("forbidden")
-        .and_then(Value::as_array)
-        .map(|rows| {
-            rows.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-    json!({"text": ground_speech(text, &forbidden)}).to_string()
-}
-
-pub fn intent_report(request: &str) -> String {
-    let value: Value = serde_json::from_str(request).unwrap_or(json!({}));
-    let text = value.get("text").and_then(Value::as_str).unwrap_or("");
-    json!({
-        "look": player_wants_to_look(text),
-        "glance": player_wants_to_glance(text),
-        "search": player_wants_to_search(text),
-        "take": player_wants_to_take(text),
-        "move": player_wants_to_move(text),
-        "stay": player_stays_put(text),
-        "names_item": text_names_item(
-            text,
-            value.get("item_id").and_then(Value::as_str).unwrap_or(""),
-            value.get("item_name").and_then(Value::as_str).unwrap_or(""),
-        ),
-    })
-    .to_string()
 }
 
 fn response(narration: &str, actions: &[Value], raw: &str, error: Option<&str>) -> Value {
@@ -1406,19 +1234,6 @@ mod tests {
     }
 
     #[test]
-    fn cancelled_scripted_chat_returns_no_actions() {
-        let _guard = cancel_test_lock();
-        clear_cancel();
-        request_cancel();
-        let mut queue = vec![json!("You take the ring.")];
-        let reply = scripted_chat(&mut queue, "fallback", "");
-        assert_eq!(reply["error"], "cancelled");
-        assert_eq!(reply["actions"].as_array().unwrap().len(), 0);
-        clear_cancel();
-        assert_eq!(queue.len(), 1);
-    }
-
-    #[test]
     fn assemble_messages_puts_game_state_before_the_player_line() {
         let msgs = assemble_messages(
             "You are the GM.",
@@ -1444,18 +1259,6 @@ mod tests {
         assert_eq!(kept, "The iron die comes up blank.");
         let hyphen = ground_speech("The harbour-chart is folded.", &["Harbour Chart".into()]);
         assert!(!hyphen.contains("harbour-chart"));
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    #[test]
-    fn missing_ollama_degrades_to_scripted_when_auto_local() {
-        let report = build_provider(&json!({
-            "name": "ollama",
-            "ollama_url": "http://127.0.0.1:9",
-            "auto_local": true,
-        }));
-        assert_eq!(report["name"], "scripted");
-        assert_eq!(report["offline"], true);
     }
 
     #[cfg(not(target_arch = "wasm32"))]

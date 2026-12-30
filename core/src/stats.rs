@@ -1,6 +1,5 @@
 //! Playtest inspection reads on the live campaign connection.
 //!
-//! Python used to issue these SELECT statements through the host handle.
 //! The queries stay here so the host adapter does not own the SQL.
 
 use crate::book_history;
@@ -23,24 +22,6 @@ pub struct RunFilter {
 }
 
 impl RunFilter {
-    pub fn from_json(raw: &Value) -> Result<Self, String> {
-        let scenario_id = raw
-            .get("scenario_id")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        if scenario_id.is_empty() {
-            return Err("stats filter needs scenario_id".into());
-        }
-        Ok(Self {
-            scenario_id,
-            source: optional_text(raw.get("source")),
-            revision: optional_text(raw.get("revision")),
-            deterministic: raw.get("deterministic").and_then(Value::as_bool),
-            campaign_id: optional_text(raw.get("campaign_id")),
-        })
-    }
-
     fn where_clause(&self) -> (String, Vec<SqlValue>) {
         let mut terms = vec!["c.scenario_id = ?".to_string()];
         let mut params = vec![SqlValue::Text(self.scenario_id.clone())];
@@ -62,13 +43,6 @@ impl RunFilter {
         }
         (terms.join(" AND "), params)
     }
-}
-
-fn optional_text(value: Option<&Value>) -> Option<String> {
-    value
-        .and_then(Value::as_str)
-        .filter(|text| !text.is_empty())
-        .map(str::to_string)
 }
 
 impl Store {

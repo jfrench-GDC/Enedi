@@ -238,89 +238,6 @@ pub fn prepare_wav(raw: &[u8], content_type: &str, workdir: &Path) -> Result<Pat
     Ok(wav)
 }
 
-pub fn voice_report(request: &str) -> String {
-    let value: Value = serde_json::from_str(request).unwrap_or(json!({}));
-    let op = value.get("op").and_then(Value::as_str).unwrap_or("");
-    match op {
-        "default_cache" => {
-            let path = default_cache(
-                value.get("platform").and_then(Value::as_str).unwrap_or(""),
-                value.get("home").and_then(Value::as_str).unwrap_or(""),
-                value.get("env").unwrap_or(&json!({})),
-            );
-            json!({"path": path.to_string_lossy()}).to_string()
-        }
-        "model_ready" => {
-            let dir = Path::new(value.get("dir").and_then(Value::as_str).unwrap_or(""));
-            json!({"ready": model_ready(dir)}).to_string()
-        }
-        "status" => {
-            let dir = Path::new(value.get("dir").and_then(Value::as_str).unwrap_or(""));
-            status_report(
-                dir,
-                value.get("ffmpeg").and_then(Value::as_str).unwrap_or(""),
-                value
-                    .get("decode_injected")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false),
-                value.get("fetch").and_then(Value::as_bool).unwrap_or(false),
-            )
-            .to_string()
-        }
-        "refuse_clip" => {
-            let raw = decode_b64(value.get("data_b64").and_then(Value::as_str).unwrap_or(""));
-            match refuse_clip(&raw) {
-                Some(error) => json!({"ok": false, "error": error}).to_string(),
-                None => json!({"ok": true}).to_string(),
-            }
-        }
-        "finish" => {
-            finish_transcript(value.get("text").and_then(Value::as_str).unwrap_or("")).to_string()
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        "install_archive" => {
-            let archive = Path::new(value.get("archive").and_then(Value::as_str).unwrap_or(""));
-            let dest = Path::new(value.get("dest").and_then(Value::as_str).unwrap_or(""));
-            match install_archive(archive, dest) {
-                Ok(()) => json!({"ok": true, "ready": model_ready(dest)}).to_string(),
-                Err(error) => json!({"ok": false, "error": error}).to_string(),
-            }
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        "prepare_wav" => {
-            let raw = decode_b64(value.get("data_b64").and_then(Value::as_str).unwrap_or(""));
-            let workdir = Path::new(value.get("workdir").and_then(Value::as_str).unwrap_or(""));
-            let content_type = value
-                .get("content_type")
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            match prepare_wav(&raw, content_type, workdir) {
-                Ok(wav) => match read_wav_samples(&wav) {
-                    Ok((samples, rate)) => json!({
-                        "ok": true,
-                        "wav": wav.to_string_lossy(),
-                        "samples": samples.len(),
-                        "rate": rate,
-                    })
-                    .to_string(),
-                    Err(error) => json!({"ok": false, "error": error}).to_string(),
-                },
-                Err(error) => json!({"ok": false, "error": error}).to_string(),
-            }
-        }
-        "read_wav" => {
-            let path = Path::new(value.get("path").and_then(Value::as_str).unwrap_or(""));
-            match read_wav_samples(path) {
-                Ok((samples, rate)) => {
-                    json!({"ok": true, "samples": samples, "rate": rate}).to_string()
-                }
-                Err(error) => json!({"ok": false, "error": error}).to_string(),
-            }
-        }
-        _ => json!({"ok": false, "error": "unknown voice operation"}).to_string(),
-    }
-}
-
 fn suffix_for(content_type: &str) -> &'static str {
     let ctype = content_type.to_ascii_lowercase();
     if ctype.contains("wav") {
@@ -348,40 +265,6 @@ pub(crate) fn which_ffmpeg() -> Option<String> {
         }
     }
     None
-}
-
-fn decode_b64(text: &str) -> Vec<u8> {
-    fn val(c: u8) -> Option<u8> {
-        match c {
-            b'A'..=b'Z' => Some(c - b'A'),
-            b'a'..=b'z' => Some(c - b'a' + 26),
-            b'0'..=b'9' => Some(c - b'0' + 52),
-            b'+' => Some(62),
-            b'/' => Some(63),
-            _ => None,
-        }
-    }
-    let bytes: Vec<u8> = text
-        .bytes()
-        .filter(|b| *b != b'=' && !b.is_ascii_whitespace())
-        .collect();
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < bytes.len() {
-        let a = val(bytes[i]).unwrap_or(0);
-        let b = bytes.get(i + 1).copied().and_then(val).unwrap_or(0);
-        let c = bytes.get(i + 2).copied().and_then(val);
-        let d = bytes.get(i + 3).copied().and_then(val);
-        out.push((a << 2) | (b >> 4));
-        if let Some(c) = c {
-            out.push((b << 4) | (c >> 2));
-            if let Some(d) = d {
-                out.push((c << 6) | d);
-            }
-        }
-        i += 4;
-    }
-    out
 }
 
 #[cfg(test)]

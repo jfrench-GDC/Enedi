@@ -1,35 +1,27 @@
-//! Open the campaign SQLite file the Python host already writes.
+//! The campaign SQLite file.
 //!
-//! Rust owns schema 4 open/migrate, campaign outcomes, content versions, action
-//! and event logs, and seated command identities. An optional
-//! [`crate::mirror::GraphMirror`] dual-writes after commit; a missing or failing
-//! mirror never changes the SQLite result. Live host callers open this store
-//! for writes; Archive lives in [`crate::archive`].
+//! Rust owns schema 4 open/migrate, content versions, action and event logs, and
+//! seated command identities. Live host callers open this store for writes.
 
-use crate::mirror::{mirror_after_commit, GraphMirror};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Matches `engine/dmcore/state.py` `SCHEMA_VERSION`.
+/// The campaign file format this build writes.
 pub const SCHEMA_VERSION: i32 = 4;
 
 /// An open campaign database. One connection; callers serialise writers.
 pub struct Store {
     pub(crate) conn: Connection,
     pub(crate) path: String,
-    pub(crate) mirror: Option<Box<dyn GraphMirror>>,
     pub(crate) tx_hold: u32,
     pub(crate) writer: Option<std::thread::ThreadId>,
 }
 
 impl std::fmt::Debug for Store {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Store")
-            .field("path", &self.path)
-            .field("mirror", &self.mirror.is_some())
-            .finish()
+        f.debug_struct("Store").field("path", &self.path).finish()
     }
 }
 
@@ -44,14 +36,6 @@ pub struct CampaignRecord {
     pub procedure_state: Value,
     pub roller_state: Option<Value>,
     pub runtime: Option<Value>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct EntityRecord {
-    pub id: String,
-    pub kind: String,
-    pub name: String,
-    pub data: Value,
 }
 
 pub(crate) fn supported_schema(conn: &Connection, path: &str) -> Result<i32, String> {
@@ -110,7 +94,6 @@ impl Store {
         let mut store = Self {
             conn,
             path: path.to_string(),
-            mirror: None,
             tx_hold: 0,
             writer: None,
         };
@@ -137,7 +120,6 @@ impl Store {
         Ok(Self {
             conn,
             path: path.to_string(),
-            mirror: None,
             tx_hold: 0,
             writer: None,
         })
@@ -157,11 +139,6 @@ impl Store {
 
     pub fn path(&self) -> &str {
         &self.path
-    }
-
-    /// Attach or clear the optional graph mirror. SQLite remains authoritative.
-    pub fn set_mirror(&mut self, mirror: Option<Box<dyn GraphMirror>>) {
-        self.mirror = mirror;
     }
 
     pub fn schema_version(&self) -> Result<i32, String> {
@@ -229,101 +206,6 @@ impl Store {
             .optional()
             .map_err(|err| err.to_string())?
             .ok_or_else(|| format!("No campaign {campaign_id:?} in {}", self.path))
-    }
-
-    pub fn load_entities(&self, campaign_id: &str) -> Result<Vec<EntityRecord>, String> {
-        let mut stmt = self
-            .conn
-            .prepare(
-                "SELECT id, kind, name, data FROM entities
-                 WHERE campaign_id = ? ORDER BY id",
-            )
-            .map_err(|err| err.to_string())?;
-        let rows = stmt
-            .query_map([campaign_id], |row| {
-                let data_raw: Option<String> = row.get(3)?;
-                Ok(EntityRecord {
-                    id: row.get(0)?,
-                    kind: row.get(1)?,
-                    name: row.get(2)?,
-                    data: parse_object(data_raw, "{}")?,
-                })
-            })
-            .map_err(|err| err.to_string())?;
-        let mut out = Vec::new();
-        for row in rows {
-            out.push(row.map_err(|err| err.to_string())?);
-        }
-        Ok(out)
-    }
-
-    pub fn load_action_receipts(&self, campaign_id: &str) -> Result<Vec<Option<Value>>, String> {
-        let mut stmt = self
-            .conn
-            .prepare(
-                "SELECT receipt FROM action_log
-                 WHERE campaign_id = ? ORDER BY seq",
-            )
-            .map_err(|err| err.to_string())?;
-        let rows = stmt
-            .query_map([campaign_id], |row| {
-                let raw: Option<String> = row.get(0)?;
-                parse_optional(raw)
-            })
-            .map_err(|err| err.to_string())?;
-        let mut out = Vec::new();
-        for row in rows {
-            out.push(row.map_err(|err| err.to_string())?);
-        }
-        Ok(out)
-    }
-
-    /// Persist the campaign with the receipt and replay entry of that step.
-    ///
-    /// The three writes share one immediate transaction. A crash before the log
-    /// row leaves the previous campaign. A receipt `id` already on this
-    /// campaign's log is refused so a retry cannot store the same outcome twice.
-    pub fn commit_outcome(
-        &mut self,
-        campaign: &CampaignRecord,
-        entities: &[EntityRecord],
-        spec: &Value,
-        receipt: &Value,
-    ) -> Result<i64, String> {
-        let seq = self.commit_outcome_inner(campaign, entities, spec, receipt, false)?;
-        mirror_after_commit(&mut self.mirror, campaign, entities);
-        Ok(seq)
-    }
-
-    fn commit_outcome_inner(
-        &mut self,
-        campaign: &CampaignRecord,
-        entities: &[EntityRecord],
-        spec: &Value,
-        receipt: &Value,
-        crash_before_log: bool,
-    ) -> Result<i64, String> {
-        self.with_write(|conn| {
-            save_campaign(conn, campaign)?;
-            for entity in entities {
-                upsert_entity(conn, &campaign.id, entity)?;
-            }
-            if crash_before_log {
-                return Err("crash between writes".into());
-            }
-            append_action(conn, &campaign.id, spec, receipt)
-        })
-    }
-
-    #[cfg(test)]
-    fn commit_outcome_crash_before_log(
-        &mut self,
-        campaign: &CampaignRecord,
-        entities: &[EntityRecord],
-        spec: &Value,
-        receipt: &Value,
-    ) -> Result<i64, String> {
-        self.commit_outcome_inner(campaign, entities, spec, receipt, true)
     }
 
     /// Path-independent digest of a scenario document for `scenario_versions`.
@@ -481,27 +363,6 @@ impl Store {
             .map_err(|err| err.to_string())
     }
 
-    pub fn remember_seated_command(
-        &mut self,
-        campaign_id: &str,
-        command_id: &str,
-        kind: &str,
-        digest: &str,
-        result: &Value,
-    ) -> Result<(), String> {
-        let payload = serde_json::to_string(result).map_err(|err| err.to_string())?;
-        self.with_write(|conn| {
-            conn.execute(
-                "INSERT INTO procedure_commands
-                 (campaign_id, command_id, kind, request_digest, result, receipt)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                rusqlite::params![campaign_id, command_id, kind, digest, payload, command_id],
-            )
-            .map_err(|err| err.to_string())?;
-            Ok(())
-        })
-    }
-
     /// Connection borrowed by Archive when both share one campaign file.
     pub fn connection(&self) -> &Connection {
         &self.conn
@@ -521,7 +382,6 @@ impl Store {
         let Store {
             conn,
             path,
-            mirror,
             tx_hold,
             writer,
         } = self;
@@ -531,7 +391,6 @@ impl Store {
                 Store {
                     conn,
                     path,
-                    mirror,
                     tx_hold,
                     writer,
                 },
@@ -539,106 +398,6 @@ impl Store {
             ))),
         }
     }
-}
-
-fn save_campaign(tx: &Connection, campaign: &CampaignRecord) -> Result<(), String> {
-    let procedure =
-        serde_json::to_string(&campaign.procedure_state).map_err(|err| err.to_string())?;
-    let roller = match &campaign.roller_state {
-        Some(value) => Some(serde_json::to_string(value).map_err(|err| err.to_string())?),
-        None => None,
-    };
-    let runtime = match &campaign.runtime {
-        Some(value) => Some(serde_json::to_string(value).map_err(|err| err.to_string())?),
-        None => None,
-    };
-    let updated = stamp();
-    let changed = tx
-        .execute(
-            "UPDATE campaigns
-             SET status = ?1,
-                 updated_at = ?2,
-                 current_location = ?3,
-                 procedure_state = ?4,
-                 roller_state = ?5,
-                 runtime = ?6
-             WHERE id = ?7",
-            rusqlite::params![
-                campaign.status,
-                updated,
-                campaign.current_location,
-                procedure,
-                roller,
-                runtime,
-                campaign.id,
-            ],
-        )
-        .map_err(|err| err.to_string())?;
-    if changed == 0 {
-        return Err(format!("No campaign {:?} to update", campaign.id));
-    }
-    Ok(())
-}
-
-fn upsert_entity(tx: &Connection, campaign_id: &str, entity: &EntityRecord) -> Result<(), String> {
-    let data = serde_json::to_string(&entity.data).map_err(|err| err.to_string())?;
-    tx.execute(
-        "INSERT INTO entities (id, campaign_id, kind, name, data)
-         VALUES (?1, ?2, ?3, ?4, ?5)
-         ON CONFLICT(id, campaign_id) DO UPDATE SET
-           kind = excluded.kind,
-           name = excluded.name,
-           data = excluded.data",
-        rusqlite::params![entity.id, campaign_id, entity.kind, entity.name, data],
-    )
-    .map_err(|err| err.to_string())?;
-    Ok(())
-}
-
-fn append_action(
-    tx: &Connection,
-    campaign_id: &str,
-    spec: &Value,
-    receipt: &Value,
-) -> Result<i64, String> {
-    if let Some(receipt_id) = receipt.get("id").and_then(Value::as_str) {
-        if !receipt_id.is_empty() {
-            let mut stmt = tx
-                .prepare("SELECT receipt FROM action_log WHERE campaign_id = ?")
-                .map_err(|err| err.to_string())?;
-            let rows = stmt
-                .query_map([campaign_id], |row| {
-                    let raw: Option<String> = row.get(0)?;
-                    parse_optional(raw)
-                })
-                .map_err(|err| err.to_string())?;
-            for row in rows {
-                let prior = row.map_err(|err| err.to_string())?;
-                if let Some(Value::Object(map)) = prior {
-                    if map.get("id").and_then(Value::as_str) == Some(receipt_id) {
-                        return Err("duplicate receipt".into());
-                    }
-                }
-            }
-        }
-    }
-    let next: i64 = tx
-        .query_row(
-            "SELECT COALESCE(MAX(seq), 0) + 1 FROM action_log WHERE campaign_id = ?",
-            [campaign_id],
-            |row| row.get(0),
-        )
-        .map_err(|err| err.to_string())?;
-    let spec_text = serde_json::to_string(spec).map_err(|err| err.to_string())?;
-    let receipt_text = serde_json::to_string(receipt).map_err(|err| err.to_string())?;
-    tx.execute(
-        "INSERT INTO action_log
-         (campaign_id, seq, ts, spec, ok, error, chooser, state, receipt)
-         VALUES (?1, ?2, ?3, ?4, 1, NULL, NULL, NULL, ?5)",
-        rusqlite::params![campaign_id, next, stamp(), spec_text, receipt_text],
-    )
-    .map_err(|err| err.to_string())?;
-    Ok(next)
 }
 
 pub(crate) fn stamp() -> String {
@@ -1229,7 +988,7 @@ mod tests {
     }
 
     #[test]
-    fn rust_reads_the_campaign_file_python_already_writes() {
+    fn an_older_campaign_file_opens_with_everything_it_holds() {
         let path = temp_db("readable");
         write_readable_campaign(&path);
         let store = Store::open(path.to_str().unwrap()).unwrap();
@@ -1245,14 +1004,13 @@ mod tests {
         assert_eq!(played.roller_state.as_ref().unwrap()["seed"], json!(3));
         assert!(played.runtime.is_none());
 
-        let entities = store.load_entities("played").unwrap();
-        assert_eq!(entities.len(), 1);
-        assert_eq!(entities[0].name, "Vessa");
-        assert_eq!(entities[0].data["hp"], json!(9));
+        let entities = store.load_snapshot("played").unwrap()["entities"].clone();
+        assert_eq!(entities["pc"]["name"], json!("Vessa"));
+        assert_eq!(entities["pc"]["data"]["hp"], json!(9));
 
-        let receipts = store.load_action_receipts("played").unwrap();
-        assert_eq!(receipts.len(), 1);
-        assert_eq!(receipts[0].as_ref().unwrap()["id"], json!("rcpt-search"));
+        let log = store.load_action_log("played").unwrap();
+        assert_eq!(log.len(), 1);
+        assert_eq!(log[0]["receipt"]["id"], json!("rcpt-search"));
 
         let other = store.load_campaign("other").unwrap();
         assert_eq!(other.procedure_state, json!({}));
@@ -1303,63 +1061,6 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
-    fn write_open_table(path: &std::path::Path) {
-        let conn = Connection::open(path).unwrap();
-        conn.execute_batch(
-            r#"
-            PRAGMA user_version=3;
-            CREATE TABLE session_host (
-                campaign_id TEXT PRIMARY KEY,
-                state TEXT NOT NULL
-            );
-            INSERT INTO session_host (campaign_id, state)
-            VALUES ('played', '{"connections":{"ada":"played"}}');
-            CREATE TABLE campaigns (
-                id TEXT PRIMARY KEY,
-                scenario_id TEXT NOT NULL,
-                ruleset TEXT NOT NULL,
-                status TEXT NOT NULL DEFAULT 'active',
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL,
-                current_location TEXT,
-                objectives TEXT NOT NULL DEFAULT '{}',
-                procedure_state TEXT,
-                roller_state TEXT,
-                runtime TEXT
-            );
-            CREATE TABLE entities (
-                id TEXT NOT NULL,
-                campaign_id TEXT NOT NULL,
-                kind TEXT NOT NULL,
-                name TEXT NOT NULL,
-                data TEXT NOT NULL,
-                PRIMARY KEY (id, campaign_id)
-            );
-            CREATE TABLE action_log (
-                campaign_id TEXT NOT NULL,
-                seq INTEGER NOT NULL,
-                ts TEXT NOT NULL,
-                spec TEXT NOT NULL,
-                ok INTEGER NOT NULL DEFAULT 1,
-                error TEXT,
-                chooser TEXT,
-                state TEXT,
-                receipt TEXT,
-                PRIMARY KEY (campaign_id, seq)
-            );
-            INSERT INTO campaigns
-                (id, scenario_id, ruleset, status, created_at, updated_at, current_location,
-                 procedure_state, roller_state)
-            VALUES
-                ('played', 'square', 'harbour', 'active', '2026', '2026', 'square', '{}', NULL),
-                ('other', 'square', 'harbour', 'active', '2026', '2026', 'square', '{}', NULL);
-            INSERT INTO entities (id, campaign_id, kind, name, data)
-            VALUES ('pc', 'played', 'pc', 'Vessa', '{"hp":10,"max_hp":12}');
-            "#,
-        )
-        .unwrap();
-    }
-
     #[test]
     fn an_old_schema_migrates_and_keeps_the_campaign() {
         let path = temp_db("v1-migrate");
@@ -1387,7 +1088,7 @@ mod tests {
         .unwrap();
         drop(conn);
 
-        let mut store = Store::open(path.to_str().unwrap()).unwrap();
+        let store = Store::open(path.to_str().unwrap()).unwrap();
         assert_eq!(store.schema_version().unwrap(), SCHEMA_VERSION);
         let legacy = store.load_campaign("legacy").unwrap();
         assert_eq!(legacy.ruleset, "harbour");
@@ -1397,218 +1098,7 @@ mod tests {
         let other = store.load_campaign("other").unwrap();
         assert_eq!(other.current_location.as_deref(), Some("keep"));
 
-        let mut campaign = legacy.clone();
-        campaign.procedure_state = json!({"pending": {"decision": "d1"}});
-        campaign.roller_state = Some(json!({"seed": 7}));
-        store
-            .commit_outcome(
-                &campaign,
-                &[],
-                &json!({"type": "kernel_action", "action": "search"}),
-                &json!({"id": "rcpt-legacy", "ok": true}),
-            )
-            .unwrap();
-        assert_eq!(
-            store.load_campaign("legacy").unwrap().roller_state.unwrap()["seed"],
-            json!(7)
-        );
-        assert_eq!(
-            store.load_action_receipts("legacy").unwrap()[0]
-                .as_ref()
-                .unwrap()["id"],
-            json!("rcpt-legacy")
-        );
-        assert_eq!(
-            store
-                .load_campaign("other")
-                .unwrap()
-                .current_location
-                .as_deref(),
-            Some("keep")
-        );
         let _ = std::fs::remove_file(&path);
-    }
-
-    #[test]
-    fn a_rust_retry_commits_once_and_a_duplicate_receipt_is_refused() {
-        let path = temp_db("commit-once");
-        write_open_table(&path);
-        let mut store = Store::open(path.to_str().unwrap()).unwrap();
-        let before = store.load_campaign("played").unwrap();
-        let other_before = store.load_campaign("other").unwrap();
-        let entities_before = store.load_entities("played").unwrap();
-        assert!(store.load_action_receipts("played").unwrap().is_empty());
-
-        let mut campaign = before.clone();
-        campaign.procedure_state = json!({"pending": {"decision": "decision-1", "name": "search"}});
-        campaign.roller_state = Some(json!({"seed": 3, "version": 3, "state": [1], "gauss": null}));
-        let entities = vec![EntityRecord {
-            id: "pc".into(),
-            kind: "pc".into(),
-            name: "Vessa".into(),
-            data: json!({"hp": 9, "max_hp": 12}),
-        }];
-        let spec = json!({"type": "kernel_action", "action": "search"});
-        let receipt = json!({
-            "id": "rcpt-search",
-            "ok": true,
-            "outcome": {"id": "waiting"},
-            "decision": "decision-1"
-        });
-
-        let err = store
-            .commit_outcome_crash_before_log(&campaign, &entities, &spec, &receipt)
-            .unwrap_err();
-        assert!(err.contains("crash between writes"), "{err}");
-        assert_eq!(store.load_campaign("played").unwrap(), before);
-        assert_eq!(store.load_entities("played").unwrap(), entities_before);
-        assert!(store.load_action_receipts("played").unwrap().is_empty());
-        assert_eq!(store.load_campaign("other").unwrap(), other_before);
-
-        let seq = store
-            .commit_outcome(&campaign, &entities, &spec, &receipt)
-            .unwrap();
-        assert_eq!(seq, 1);
-        let kept = store.load_campaign("played").unwrap();
-        assert_eq!(
-            kept.procedure_state["pending"]["decision"],
-            json!("decision-1")
-        );
-        assert_eq!(kept.roller_state.as_ref().unwrap()["seed"], json!(3));
-        assert_eq!(
-            store.load_entities("played").unwrap()[0].data["hp"],
-            json!(9)
-        );
-        let receipts = store.load_action_receipts("played").unwrap();
-        assert_eq!(receipts.len(), 1);
-        assert_eq!(receipts[0].as_ref().unwrap()["id"], json!("rcpt-search"));
-        assert_eq!(store.load_campaign("other").unwrap(), other_before);
-
-        let mut again = kept.clone();
-        again.procedure_state = json!({});
-        again.roller_state = Some(json!({"seed": 99, "version": 3, "state": [2], "gauss": null}));
-        let again_entities = vec![EntityRecord {
-            id: "pc".into(),
-            kind: "pc".into(),
-            name: "Vessa".into(),
-            data: json!({"hp": 1, "max_hp": 12}),
-        }];
-        let dup = store
-            .commit_outcome(
-                &again,
-                &again_entities,
-                &json!({"type": "kernel_action", "action": "answer"}),
-                &json!({
-                    "id": "rcpt-search",
-                    "ok": true,
-                    "outcome": {"id": "waiting"},
-                    "decision": "decision-1"
-                }),
-            )
-            .unwrap_err();
-        assert!(dup.contains("duplicate receipt"), "{dup}");
-        assert_eq!(store.load_campaign("played").unwrap(), kept);
-        assert_eq!(
-            store.load_entities("played").unwrap()[0].data["hp"],
-            json!(9)
-        );
-        assert_eq!(store.load_action_receipts("played").unwrap().len(), 1);
-        assert_eq!(store.load_campaign("other").unwrap(), other_before);
-        let _ = std::fs::remove_file(&path);
-    }
-
-    struct CountingMirror {
-        calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
-        fail: bool,
-    }
-
-    impl GraphMirror for CountingMirror {
-        fn sync_campaign(
-            &mut self,
-            campaign: &CampaignRecord,
-            entities: &[EntityRecord],
-        ) -> Result<(), String> {
-            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            assert_eq!(campaign.id, "played");
-            assert_eq!(entities[0].data["hp"], json!(9));
-            if self.fail {
-                Err("mirror offline".into())
-            } else {
-                Ok(())
-            }
-        }
-    }
-
-    #[test]
-    fn a_missing_or_failing_mirror_leaves_the_sqlite_result_alone() {
-        let path = temp_db("mirror-neutral");
-        write_open_table(&path);
-        let mut store = Store::open(path.to_str().unwrap()).unwrap();
-        let other_before = store.load_campaign("other").unwrap();
-        let mut campaign = store.load_campaign("played").unwrap();
-        campaign.procedure_state = json!({"pending": {"decision": "d1"}});
-        campaign.roller_state = Some(json!({"seed": 3}));
-        let entities = vec![EntityRecord {
-            id: "pc".into(),
-            kind: "pc".into(),
-            name: "Vessa".into(),
-            data: json!({"hp": 9, "max_hp": 12}),
-        }];
-        let spec = json!({"type": "kernel_action", "action": "search"});
-        let receipt = json!({"id": "rcpt-mirror", "ok": true});
-
-        store
-            .commit_outcome(&campaign, &entities, &spec, &receipt)
-            .unwrap();
-        let without_mirror = store.load_campaign("played").unwrap();
-        let without_entities = store.load_entities("played").unwrap();
-        let without_receipts = store.load_action_receipts("played").unwrap();
-        assert_eq!(without_receipts.len(), 1);
-        assert_eq!(store.load_campaign("other").unwrap(), other_before);
-
-        let path_fail = temp_db("mirror-fail");
-        write_open_table(&path_fail);
-        let mut failing = Store::open(path_fail.to_str().unwrap()).unwrap();
-        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        failing.set_mirror(Some(Box::new(CountingMirror {
-            calls: calls.clone(),
-            fail: true,
-        })));
-        failing
-            .commit_outcome(&campaign, &entities, &spec, &receipt)
-            .unwrap();
-        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
-        assert_eq!(failing.load_campaign("played").unwrap(), without_mirror);
-        assert_eq!(failing.load_entities("played").unwrap(), without_entities);
-        assert_eq!(
-            failing.load_action_receipts("played").unwrap(),
-            without_receipts
-        );
-        assert_eq!(failing.load_campaign("other").unwrap(), other_before);
-
-        let path_ok = temp_db("mirror-ok");
-        write_open_table(&path_ok);
-        let mut working = Store::open(path_ok.to_str().unwrap()).unwrap();
-        let ok_calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        working.set_mirror(Some(Box::new(CountingMirror {
-            calls: ok_calls.clone(),
-            fail: false,
-        })));
-        working
-            .commit_outcome(&campaign, &entities, &spec, &receipt)
-            .unwrap();
-        assert_eq!(ok_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
-        assert_eq!(working.load_campaign("played").unwrap(), without_mirror);
-        assert_eq!(working.load_entities("played").unwrap(), without_entities);
-        assert_eq!(
-            working.load_action_receipts("played").unwrap(),
-            without_receipts
-        );
-        assert_eq!(working.load_campaign("other").unwrap(), other_before);
-
-        let _ = std::fs::remove_file(&path);
-        let _ = std::fs::remove_file(&path_fail);
-        let _ = std::fs::remove_file(&path_ok);
     }
 
     #[test]
