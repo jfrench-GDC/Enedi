@@ -31,6 +31,8 @@ locations:
       - alley
 
 objectives:
+  - name: Get inside unseen
+    description: Leave the alley by the service door, with nobody left who can say what you are.
   - name: Open the door
     description: Force or finesse the service door without a scene.
   - name: Handle the witness
@@ -44,19 +46,24 @@ npcs:
     personality: Curious, scared, filming
     knowledge: Saw someone too pale near the door.
 
+  - id: doorman
+    template_id: doorman
+    name: The Voice Behind the Door
+    location: alley
+    personality: Bored, underpaid, loyal to whoever pays next
+    knowledge: The bar drops if the right name is said.
+
 encounters:
   - id: hunter-cell
     name: Hunter Cell
-    location: alley
-    note: Optional escalation if the Masquerade breaks.
+    trigger: Headlights fill the mouth of the alley. Doors open on both sides of the car.
     enemies:
       - id: hunter-cell
         name: Hunter Cell
         template_id: hunter-cell
-        hp: 10
-        max_hp: 10
-        ac: 12
-        damage: 2d6
+        hp: 6
+        numbers: { dice: 5, soak: 2 }
+        damage: "1"
 
 items:
   - id: stake
@@ -64,12 +71,21 @@ items:
     name: Wooden Stake
     at: alley
     kind: weapon
-    note: Ash wood. Masquerade risk.
+    found: Ash wood, sharpened with care. Somebody came here with a plan.
 
 facts:
   - id: door-barred
-    text: The service door is barred from inside; Strength+Athletics can force it.
-    gm_only: true
+    kind: gm_secret
+    text: The service door is barred from inside. Strength and Athletics can force it, loudly.
+    known_by: []
+  - id: door-open
+    kind: world
+    text: The service door is open.
+    known_by: []
+  - id: witness-handled
+    kind: world
+    text: The mortal on the fire escape will not talk about tonight.
+    known_by: []
 
 party:
   - id: alex
@@ -97,3 +113,90 @@ party:
       willpower: 5
       blood: 10
       humanity: 7
+
+# --- what can be done here ----------------------------------------------
+# The rulebook brings the pools, Willpower, blood and the blows. This is what
+# only this adventure has: a door, a witness, and what breaking the Masquerade
+# brings down on you.
+play:
+  tracks:
+    - { id: exposure, label: The Masquerade frays, min: 0, max: 3, initial: 0, owner: shared }
+
+  alarms:
+    - id: hunters
+      label: Hunters come
+      track: exposure
+      at: 3
+      gives:
+        - { do: bring, fight: hunter-cell }
+      says: >
+        Headlights fill the mouth of the alley. They have stakes, and they
+        know which of you to look at.
+
+  topics:
+    - id: talk-the-door-open
+      person: doorman
+      label: Talk the bar off the door with Manipulation
+      needs: &door-shut
+        - { is: fact, fact: door-open, not: true }
+      check: { uses: test, settled: { attribute: Manipulation, ability: none, hard: standard-6 } }
+      success: &door-opens
+        - { do: learn, fact: door-open }
+        - { do: aim, aim: Open the door, status: complete }
+      failure: &frays
+        - { do: clock, track: exposure, by: 1 }
+      says: >
+        A pause, a sigh, and iron scraping out of its brackets. "Quick, then."
+
+    - id: dominate-the-witness
+      person: witness
+      label: Tell the witness to forget, with Manipulation and Intimidation
+      needs: &still-watching
+        - { is: fact, fact: witness-handled, not: true }
+      cost:
+        - { resource: willpower, amount: 1 }
+      check: { uses: test, settled: { attribute: Manipulation, ability: Intimidation, hard: standard-6 } }
+      success: &forgets
+        - { do: learn, fact: witness-handled }
+        - { do: aim, aim: Handle the witness, status: complete }
+        - { do: send, person: witness }
+      failure: *frays
+      says: >
+        The phone goes back into a pocket. The witness frowns at the rain, as
+        if at a dream, and climbs down into the dark.
+
+    - id: frighten-the-witness
+      person: witness
+      label: Let the witness see your teeth, with Charisma and Intimidation
+      needs: *still-watching
+      gives: *frays
+      check: { uses: test, settled: { attribute: Charisma, ability: Intimidation, hard: easy-3 } }
+      success: *forgets
+      says: >
+        The phone breaks on the iron stairs. The witness runs, and will spend
+        years not saying why.
+
+  doings:
+    - id: force-the-door
+      place: alley
+      label: Force the door with Strength and Athletics
+      needs: *door-shut
+      gives: *frays
+      check: { uses: test, settled: { attribute: Strength, ability: Athletics, hard: standard-6 } }
+      success: *door-opens
+      says: >
+        The bar bends, the brackets tear out of the brick, and the whole
+        street hears it.
+
+    - id: go-in
+      place: alley
+      label: Slip inside and close the door behind you
+      quiet: true
+      needs:
+        - { is: fact, fact: door-open }
+        - { is: fact, fact: witness-handled }
+      gives:
+        - { do: aim, aim: Get inside unseen, status: complete }
+        - { do: end, outcome: won }
+      says: >
+        The alley keeps its one flickering light, and nobody who saw you in it.

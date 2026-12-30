@@ -325,14 +325,6 @@
         "owner": "personal"
       },
       {
-        "id": "gloom",
-        "label": "Darkness, against Vision",
-        "min": 0,
-        "max": 3,
-        "initial": 0,
-        "owner": "shared"
-      },
-      {
         "id": "hp-seen",
         "label": "Health when you last rolled the round",
         "min": 0,
@@ -2202,6 +2194,14 @@
             ]
           },
           {
+            "op": "set",
+            "name": "sight",
+            "type": "number",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
             "op": "branch",
             "when": {
               "calc": "eq",
@@ -2216,50 +2216,57 @@
             },
             "then": [
               {
+                "op": "call",
+                "procedure": "look",
+                "as": "seen",
+                "inputs": {}
+              },
+              {
                 "op": "set",
-                "name": "target",
+                "name": "natural",
                 "type": "number",
                 "value": {
-                  "calc": "add",
-                  "of": [
-                    {
-                      "ref": "target"
-                    },
-                    {
-                      "ref": "resource.gloom"
-                    }
-                  ]
+                  "ref": "seen.natural"
+                }
+              },
+              {
+                "op": "set",
+                "name": "sight",
+                "type": "number",
+                "value": {
+                  "ref": "seen.sight"
                 }
               }
             ],
-            "else": []
-          },
-          {
-            "op": "roll",
-            "as": "die",
-            "count": {
-              "calc": "add",
-              "of": [
-                {
-                  "lit": 1
+            "else": [
+              {
+                "op": "roll",
+                "as": "die",
+                "count": {
+                  "calc": "add",
+                  "of": [
+                    {
+                      "lit": 1
+                    },
+                    {
+                      "ref": "resource.doubled"
+                    }
+                  ]
                 },
-                {
-                  "ref": "resource.doubled"
+                "sides": 20,
+                "mode": "sum",
+                "modifiers": []
+              },
+              {
+                "op": "set",
+                "name": "natural",
+                "type": "number",
+                "value": {
+                  "read": "die",
+                  "reading": "lowest"
                 }
-              ]
-            },
-            "sides": 20,
-            "mode": "sum",
-            "modifiers": []
-          },
-          {
-            "op": "set",
-            "name": "natural",
-            "type": "number",
-            "value": {
-              "read": "die",
-              "reading": "lowest"
-            }
+              }
+            ]
           },
           {
             "op": "set",
@@ -2279,6 +2286,9 @@
                     },
                     {
                       "ref": "extra"
+                    },
+                    {
+                      "ref": "sight"
                     }
                   ]
                 },
@@ -2371,6 +2381,70 @@
                       "ref": "target"
                     }
                   ]
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "look",
+        "label": "Vision roll",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "natural",
+            "type": "number"
+          },
+          {
+            "name": "sight",
+            "type": "number"
+          }
+        ],
+        "player_action": false,
+        "steps": [
+          {
+            "op": "roll",
+            "as": "die",
+            "count": {
+              "calc": "add",
+              "of": [
+                {
+                  "lit": 1
+                },
+                {
+                  "ref": "resource.doubled"
+                }
+              ]
+            },
+            "sides": 20,
+            "mode": "sum",
+            "modifiers": []
+          },
+          {
+            "op": "set",
+            "name": "natural",
+            "type": "number",
+            "value": {
+              "read": "die",
+              "reading": "lowest"
+            }
+          },
+          {
+            "op": "set",
+            "name": "sight",
+            "type": "number",
+            "value": {
+              "calc": "sub",
+              "of": [
+                {
+                  "read": "die",
+                  "reading": "margin"
+                },
+                {
+                  "read": "die",
+                  "reading": "sum"
                 }
               ]
             }
@@ -3598,6 +3672,262 @@
         ]
       },
       {
+        "id": "armed-brawn",
+        "label": "Weapon, with Brawn",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "critical",
+            "type": "boolean"
+          },
+          {
+            "name": "total",
+            "type": "number"
+          }
+        ],
+        "player_action": false,
+        "steps": [
+          {
+            "op": "roll",
+            "as": "die",
+            "count": {
+              "calc": "add",
+              "of": [
+                {
+                  "lit": 1
+                },
+                {
+                  "ref": "resource.doubled"
+                }
+              ]
+            },
+            "sides": 20,
+            "mode": "sum",
+            "modifiers": []
+          },
+          {
+            "op": "set",
+            "name": "natural",
+            "type": "number",
+            "value": {
+              "read": "die",
+              "reading": "lowest"
+            }
+          },
+          {
+            "op": "set",
+            "name": "total",
+            "type": "number",
+            "value": {
+              "calc": "sub",
+              "of": [
+                {
+                  "calc": "add",
+                  "of": [
+                    {
+                      "ref": "natural"
+                    },
+                    {
+                      "ref": "resource.brawn-faces"
+                    }
+                  ]
+                },
+                {
+                  "ref": "resource.shakes"
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "critical",
+            "type": "boolean",
+            "value": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "natural"
+                },
+                {
+                  "lit": 20
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "all": [
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "natural"
+                    },
+                    {
+                      "lit": 2
+                    }
+                  ]
+                },
+                {
+                  "any": [
+                    {
+                      "ref": "critical"
+                    },
+                    {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "ref": "total"
+                        },
+                        {
+                          "ref": "aim.resource.armour"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "armed-finesse",
+        "label": "Weapon, with Finesse",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "critical",
+            "type": "boolean"
+          },
+          {
+            "name": "total",
+            "type": "number"
+          }
+        ],
+        "player_action": false,
+        "steps": [
+          {
+            "op": "roll",
+            "as": "die",
+            "count": {
+              "calc": "add",
+              "of": [
+                {
+                  "lit": 1
+                },
+                {
+                  "ref": "resource.doubled"
+                }
+              ]
+            },
+            "sides": 20,
+            "mode": "sum",
+            "modifiers": []
+          },
+          {
+            "op": "set",
+            "name": "natural",
+            "type": "number",
+            "value": {
+              "read": "die",
+              "reading": "lowest"
+            }
+          },
+          {
+            "op": "set",
+            "name": "total",
+            "type": "number",
+            "value": {
+              "calc": "sub",
+              "of": [
+                {
+                  "calc": "add",
+                  "of": [
+                    {
+                      "ref": "natural"
+                    },
+                    {
+                      "ref": "resource.finesse-faces"
+                    }
+                  ]
+                },
+                {
+                  "ref": "resource.shakes"
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "critical",
+            "type": "boolean",
+            "value": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "natural"
+                },
+                {
+                  "lit": 20
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "all": [
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "natural"
+                    },
+                    {
+                      "lit": 2
+                    }
+                  ]
+                },
+                {
+                  "any": [
+                    {
+                      "ref": "critical"
+                    },
+                    {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "ref": "total"
+                        },
+                        {
+                          "ref": "aim.resource.armour"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
         "id": "foe-blow",
         "label": "An enemy's attack roll",
         "actor": "self",
@@ -4252,7 +4582,37 @@
             "avoids": true
           }
         ]
-      }
+      },
+      "climates": [
+        {
+          "id": "lit",
+          "label": "Lamplight"
+        },
+        {
+          "id": "dim",
+          "label": "Half-light"
+        },
+        {
+          "id": "fog",
+          "label": "Red fog",
+          "bonuses": [
+            {
+              "to": "look",
+              "by": -1
+            }
+          ]
+        },
+        {
+          "id": "darkness",
+          "label": "Darkness",
+          "bonuses": [
+            {
+              "to": "look",
+              "by": -2
+            }
+          ]
+        }
+      ]
     },
     "dice": [
       {

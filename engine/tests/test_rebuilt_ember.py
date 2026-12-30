@@ -2,22 +2,23 @@
 
 from tests.test_rebuilt_live import ROOT, Desk, _held, table
 
-ADVENTURE = (ROOT / "rulesets" / "rebuilt" / "ember_hollow.yaml").read_text(encoding="utf-8")
+ADVENTURE = (ROOT / "scenarios" / "ember_hollow.yaml").read_text(encoding="utf-8")
 
 
 class Player(Desk):
-    """Vessa, played by pressing what the desk offers."""
+    """One character, played by pressing what the desk offers."""
 
     count = 0
 
-    def __init__(self, base):
+    def __init__(self, base, seat="pc"):
         super().__init__(base, "guesttok")
-        self.ask("/api/seats/claim", {"seat": "pc"})
+        self.seat = seat
+        self.ask("/api/seats/claim", {"seat": seat})
         self.state = self.ask("/api/character/choose", {"mode": "written"})[1]
 
     def send(self, body):
         self.count += 1
-        status, reply = self.ask("/api/act", {**body, "command_id": f"c{self.count}"})
+        status, reply = self.ask("/api/act", {**body, "command_id": f"{self.seat}-{self.count}"})
         if status != 200:
             return reply["error"]
         self.state = reply

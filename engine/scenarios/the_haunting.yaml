@@ -1,4 +1,3 @@
-# Written by the scenario editor.
 id: the-haunting
 built_in: true
 title: The Haunting
@@ -222,13 +221,7 @@ locations:
   id: house-basement
   name: Corbitt House — Basement
 items:
-- abilities:
-  - effect:
-      learn:
-      - corbitt-buried
-      sanity: -1
-    name: study
-  at: house-ground
+- at: house-ground
   feature: cupboard
   found: Three bound volumes, English but strangely phrased, in a boarded cupboard.
   id: corbitt-diaries
@@ -236,20 +229,14 @@ items:
   name: The Corbitt Diaries
   notes: Three bound volumes, English but strangely phrased, in a boarded cupboard.
   template_id: corbitt-diaries
-  tucked: false
-- abilities:
-  - effect:
-      sanity: -1
-    name: wrest
-  at: house-upper
-  feature: window
-  found: An old knife, ornate hilt, blade caked with what looks like dried blood — it floats.
+  tucked: true
+- found: An old knife, ornate hilt, blade caked with what looks like dried blood.
   id: corbitts-dagger
   kind: weapon
   name: Corbitt's Dagger
-  notes: An old knife, ornate hilt, blade caked with what looks like dried blood — it floats.
+  notes: An old knife, ornate hilt, blade caked with what looks like dried blood. It pulls
+    in your hand, always downwards.
   template_id: corbitts-dagger
-  tucked: false
 - at: house-basement
   feature: cabinet
   found: A huge, worm-eaten Latin volume — the Liber Ivonis — its pages so rotten that whole
@@ -270,18 +257,17 @@ party:
     INT: 60
     POW: 55
     STR: 55
-  hp: 6
+  hp: 12
   id: pc
   luck: 55
-  max_hp: 6
+  max_hp: 12
   name: Private Detective
   sanity: 60
   skills:
-    Brawl: 30
+    Fighting (Brawl): 30
     Cthulhu Mythos: 0
     Drive Auto: 40
-    Fight: 25
-    Firearms: 15
+    Firearms (Handgun): 15
     Intimidate: 20
     Law: 10
     Library Use: 15
@@ -297,14 +283,14 @@ party:
     INT: 65
     POW: 50
     STR: 45
-  hp: 5
+  hp: 10
   id: grad-student
   luck: 50
-  max_hp: 5
+  max_hp: 10
   name: Graduate Student
   sanity: 60
   skills:
-    Brawl: 20
+    Fighting (Brawl): 20
     Cthulhu Mythos: 5
     Library Use: 35
     Spot Hidden: 20
@@ -316,14 +302,14 @@ party:
     INT: 65
     POW: 50
     STR: 50
-  hp: 6
+  hp: 12
   id: academic
   luck: 50
-  max_hp: 6
+  max_hp: 12
   name: Open-minded Academic
   sanity: 60
   skills:
-    Brawl: 20
+    Fighting (Brawl): 20
     Law: 20
     Library Use: 40
     Persuade: 25
@@ -335,14 +321,14 @@ party:
     INT: 60
     POW: 55
     STR: 40
-  hp: 5
+  hp: 10
   id: author
   luck: 55
-  max_hp: 5
+  max_hp: 10
   name: Occultist Author
   sanity: 60
   skills:
-    Brawl: 20
+    Fighting (Brawl): 20
     Cthulhu Mythos: 10
     Persuade: 30
     Read Latin: 25
@@ -352,73 +338,38 @@ encounters:
     damage: 1d3
     hp: 9
     id: rat-pack
-    journal: Rats, ten to a pack. Not worth fighting alone, but a swarm is daunting. Kill
-      one and the rest flee.
+    journal: Rats, ten to a pack. One alone is nothing. Together they come up your legs.
+      Kill one and the rest flee.
     name: Rat Pack
+    numbers: { fighting: 40, dodge: 42 }
     template_id: rat-pack
     tier: minion
     to_hit: 0
   id: rat-pack
-  location: house-basement
   name: The Rat Pack
-  note: |
-    A pack of rats (ten to a pack). Not worth fighting alone, but a swarm is
-    daunting.
-    STR 35 · CON 55 · SIZ 35 · POW 50 · DEX 70
-    HP 9 · Damage bonus -1 · Build -1 · Move 9
-    Attacks/round: 1
-    Fighting 40% (Hard 20 / Extreme 8), damage 1D3
-    Overwhelm (fighting maneuver): 2D6, with a bonus die for the pack's numbers
-    Dodge 42% (Hard 21 / Extreme 8)
-    A successful investigator attack kills one or two rats and chases the rest
-    away; the rats flee once one is killed.
-  reward:
-  - the nest is cleared
-  trigger: the investigators break through the basement wall, or disturb the nest
+  trigger: The boards come away, and the wall pours rats.
 - enemies:
   - ac: 10
-    damage: 1d4
+    damage: 1d6
     hp: 16
     id: corbitt
-    journal: Walter Corbitt, buried under his own house in 1852 and not dead. He drives a
-      floating dagger and dominates the living. His own blade, or ruin of his body, puts him
-      down for good.
+    journal: Walter Corbitt, buried under his own house in 1852 and not dead.
     name: Walter Corbitt, Undead Fiend
+    numbers: { fighting: 50, dodge: 17 }
     template_id: walter-corbitt
     tier: elite
     to_hit: 0
   id: corbitt
-  location: house-basement
   name: The Undead Fiend
-  note: |
-    Walter Corbitt, Undead Fiend. (CoC has no AC; ac/to_hit are placeholders.)
-    STR 90 · CON 115 · SIZ 55 · INT 80 · POW 90 · DEX 35 · APP 05 · EDU 80
-    SAN 0 (ignore Sanity costs for his spells) · HP 16
-    Damage bonus +1D4 · Build 1 · Move 8 · Magic points 18 (recover 1 per hour)
-    Attacks/round: 1
-    Fighting 50% (Hard 25 / Extreme 10); damage 1D3 + 1D4 (damage bonus) + infection
-    Dodge 17% (Hard 8 / Extreme 3)
-    Skills: Cthulhu Mythos 17, Intimidate 64, Listen 60, Sleight of Hand 30, Stealth 72
-    Armor: Flesh Ward — 2D6 at first, reduced by 1 per point of damage it blocks (24h)
-    Spells: Dominate (variant), Flesh Ward, Summon/Bind a Dimensional Shambler
-    Weapon: the floating magical dagger — 1 MP per round to attack with it
-    Sanity loss: 1/1D8 to see him move
-    Corbitt is reluctant to move (2 MP for five rounds) unless threatened. By
-    spending Magic points he can cast Dominate on an investigator in the house
-    (opposed POW vs 90; a daze of 1D6+1 rounds). He is killed by his own dagger,
-    or reduced to 0 HP, when he crumbles to dust and never returns.
-  reward:
-  - Corbitt is put down; each investigator recovers 1D6 Sanity
-  - the landlord pays the fee plus a thirty-dollar bonus
-  trigger: the investigators enter Corbitt's hiding place in the basement
+  trigger: On a table in the dark, a thing like dried wood opens its eyes and sits up.
 objectives:
 - description: Use the Globe, the Library, and the records to learn what happened at the Corbitt
     House.
   name: Research the house's history
-- description: Get into the house and deal with whatever haunts it.
-  name: Reach and clear the Corbitt House
 - description: Confront and destroy what Corbitt has become, so the house can rest.
   name: Dispose of Walter Corbitt
+- description: Tell Mr. Knott that his house is clear.
+  name: Clear the Corbitt House
 facts:
 - id: corbitt-buried
   kind: gm_secret
@@ -444,8 +395,7 @@ facts:
   kind: world
   known_by:
   - vittorio-macario
-  text: Vittorio mumbles, 'By his own weapon is the devil worsted' — a clue that Corbitt can
-    be killed with his own dagger.
+  text: "Vittorio mumbles: 'By his own weapon is the devil worsted.'"
 - id: corbitt-disposed
   kind: world
   known_by:
@@ -455,4 +405,241 @@ facts:
   kind: gm_secret
   known_by: []
   text: Corbitt knows Dominate (a variant), Flesh Ward, and Summon/Bind a Dimensional Shambler;
-    the last is written up in the diaries (2D6 weeks to learn).
+    the last is written up in his diaries.
+- id: clippings-open
+  kind: world
+  known_by: []
+  text: Arty Wilmot has let you down to the Globe's clippings.
+- id: suit-of-1852
+  kind: world
+  known_by: []
+  text: In 1852 the neighbours went to law to stop Walter Corbitt being buried in his own
+    basement. The church that pressed his side was the Chapel of Contemplation.
+- id: wall-open
+  kind: world
+  known_by: []
+  text: The boards are off the basement wall, and a crawl space runs behind them.
+- id: rats-gone
+  kind: world
+  known_by: []
+  text: The rats have fled the crawl space.
+- id: corbitt-awake
+  kind: world
+  known_by: []
+  text: Walter Corbitt is awake.
+
+play:
+  topics:
+  - id: ask-knott
+    person: knott
+    label: Ask why nobody will live there
+    limit: 1
+    says: >
+      "Accidents," Knott tells the desk. "The Macarios were the last. He is in
+      Roxbury now, and so is she. Talk to whoever you like. Read what you like.
+      Then go in and make it stop."
+  - id: report-to-knott
+    person: knott
+    label: Tell Knott that the house is clear
+    quiet: true
+    needs:
+    - { is: fact, fact: corbitt-disposed }
+    gives:
+    - { do: aim, aim: Clear the Corbitt House, status: complete }
+    - { do: end, outcome: won }
+    says: >
+      He looks at you for the first time. He counts out the fee, and thirty
+      dollars over it, and does not ask what was behind the wall.
+  - id: get-past-arty
+    person: arty-wilmot
+    label: Talk your way down to the clippings, with Persuade
+    needs: &files-shut
+    - { is: fact, fact: clippings-open, not: true }
+    check: &persuade { uses: skill, settled: { rating: Persuade, need: "Regular: your rating or less", edge: "Neither, or both" } }
+    success: &to-the-files
+    - { do: learn, fact: clippings-open }
+    says: >
+      "Ten minutes," says Wilmot, as if it were his own blood. "Touch nothing
+      that Ruth does not hand you."
+  - id: flatter-arty
+    person: arty-wilmot
+    label: Let him tell you how important he is, with a test of APP
+    needs: *files-shut
+    check: { uses: test, settled: { rating: APP, need: "Hard: half your rating or less", edge: "Neither, or both" } }
+    success: *to-the-files
+    says: >
+      It takes a quarter of an hour. At the end of it he opens the basement door
+      himself, so that you can see where it all happens.
+  - id: ask-ruth
+    person: ruth-blake
+    label: Ask Ruth for everything on the house
+    limit: 1
+    needs:
+    - { is: fact, fact: clippings-open }
+    gives:
+    - { do: learn, fact: macario-tragedy }
+    says: >
+      She has the Macario cuttings ready before you finish asking. "Our files
+      begin with the fire of 1878, and that house is older. For the rest you
+      want the Library, or the Hall of Records."
+  - id: ask-dooley
+    person: dooley
+    label: Buy a cigar and ask about the Macarios
+    limit: 1
+    gives:
+    - { do: learn, fact: macario-tragedy }
+    says: >
+      "Nice people, till they weren't," says Dooley, and tells you about the
+      father, the mother, and the train that took the children to Baltimore.
+  - id: ask-about-the-chapel
+    person: dooley
+    label: Ask about the ruin down the street
+    limit: 1
+    gives:
+    - { do: learn, fact: chapel-raid-1912 }
+    says: >
+      "The Chapel of Contemplation. Police went in with guns, back in 1912, and
+      three of them came out under sheets. Nobody has built there since."
+  - id: listen-to-vittorio
+    person: vittorio-macario
+    label: Sit down and listen to what he is saying
+    limit: 1
+    gives:
+    - { do: learn, fact: own-weapon-clue }
+    says: >
+      It is the same sentence every time. "By his own weapon is the devil
+      worsted. By his own weapon." He grips your sleeve on the last word.
+  - id: sit-with-gabriela
+    person: gabriela-macario
+    label: Ask her what came at night
+    limit: 1
+    gives:
+    - { do: learn, fact: macario-tragedy }
+    says: >
+      "It leaned over me. It hated Vittorio most. There was a knife, and nobody
+      was holding it." She will not say which room. She looks up at the ceiling.
+
+  doings:
+  - id: search-the-library
+    place: central-library
+    label: Search the old newspapers, with Library Use
+    needs: &suit-unknown
+    - { is: fact, fact: suit-of-1852, not: true }
+    check: { uses: skill, settled: { rating: Library Use, need: "Regular: your rating or less", edge: "Neither, or both" } }
+    success: &suit-found
+    - { do: learn, fact: suit-of-1852 }
+    - { do: aim, aim: Research the house's history, status: complete }
+    says: >
+      A column from 1852, no longer than your hand: neighbours, a lawsuit, a
+      grave nobody wanted next to their own cellars.
+  - id: read-the-court-files
+    place: hall-records
+    label: Read through the civil court files, with Law
+    needs: *suit-unknown
+    check: { uses: skill, settled: { rating: Law, need: "Regular: your rating or less", edge: "A bonus die: keep the lower tens" } }
+    success: *suit-found
+    says: >
+      The suit was dropped, and never decided. Whoever wanted Walter Corbitt
+      under his own house had their way.
+  - id: ask-for-the-raid-file
+    place: the-higher-courts
+    label: Talk a clerk into finding the raid file, with Persuade
+    needs:
+    - { is: fact, fact: chapel-raid-1912, not: true }
+    check: *persuade
+    success:
+    - { do: learn, fact: chapel-raid-1912 }
+    says: >
+      The drawer sticks. The file is thin, and most of it has been cut out with
+      a very sharp knife.
+  - id: dig-in-the-rubble
+    place: the-chapel
+    label: Search the rubble, with Spot Hidden
+    needs:
+    - { is: fact, fact: corbitt-buried, not: true }
+    check: { uses: skill, settled: { rating: Spot Hidden, need: "Regular: your rating or less", edge: "A bonus die: keep the lower tens" } }
+    success:
+    - { do: learn, fact: corbitt-buried }
+    - { do: change, resource: sanity, by: -1 }
+    says: >
+      A floor gives, and there is a cellar with two men in it who never got out.
+      Between them is the chapel's own ledger. It says where Walter Corbitt was
+      laid, and it says that he was laid there to wait.
+  - id: catch-the-dagger
+    place: house-upper
+    label: Snatch the floating knife out of the air, with a test of DEX
+    needs:
+    - { is: item, item: corbitts-dagger, not: true }
+    check: { uses: test, settled: { rating: DEX, need: "Regular: your rating or less", edge: "Neither, or both" } }
+    success:
+    - { do: gain, item: corbitts-dagger }
+    - { do: change, resource: sanity, by: -1 }
+    failure:
+    - { do: change, resource: hp, by: -1, dice: { count: 1, sides: 3 } }
+    says: >
+      It comes off the windowsill by itself and crosses the room at the height of
+      a throat. You close your hand on the hilt, and it goes on pulling.
+  - id: open-the-wall
+    place: house-basement
+    label: Pull the boards off the hollow wall
+    needs:
+    - { is: fact, fact: wall-open, not: true }
+    gives:
+    - { do: learn, fact: wall-open }
+    - { do: bring, fight: rat-pack }
+    says: >
+      The nails are new. Somebody inside the wall has been putting them in.
+  - id: crawl-into-the-dark
+    place: house-basement
+    label: Crawl into the dark behind the wall
+    needs:
+    - { is: fact, fact: wall-open }
+    - { is: fact, fact: rats-gone }
+    - { is: fact, fact: corbitt-awake, not: true }
+    gives:
+    - { do: learn, fact: corbitt-awake }
+    - { do: bring, fight: corbitt }
+    check: { uses: horror, settled: { kind: "A thing from outside (1 or 1D8)" } }
+    says: >
+      A low room, a table, and a man the colour of old wood lying on it. Then
+      the head turns.
+
+  items:
+  - id: corbitt-diaries
+    used:
+      label: Read the Corbitt diaries
+      needs:
+      - { is: fact, fact: corbitt-spells, not: true }
+      gives:
+      - { do: learn, fact: corbitt-buried }
+      - { do: learn, fact: corbitt-spells }
+      - { do: change, resource: sanity, by: -1 }
+      says: >
+        He writes about his own death as other men write about a journey they
+        have booked. The last entry is a list of what he will need down there.
+  - id: corbitts-dagger
+    used:
+      label: Drive Corbitt's own dagger into him, with Fighting (Brawl)
+      needs:
+      - { is: place, place: house-basement }
+      - { is: fact, fact: corbitt-awake }
+      - { is: fact, fact: corbitt-disposed, not: true }
+      cost:
+      - { resource: actions, amount: 1 }
+      check: { uses: skill, settled: { rating: Fighting (Brawl), need: "Regular: your rating or less", edge: "A bonus die: keep the lower tens" } }
+      success:
+      - { do: calm, foe: walter-corbitt }
+      - &put-down { do: learn, fact: corbitt-disposed }
+      - &aim-down { do: aim, aim: Dispose of Walter Corbitt, status: complete }
+      - &relief { do: change, resource: sanity, by: 1, dice: { count: 1, sides: 5 } }
+      says: >
+        It stops pulling. It was only ever trying to get back here. Corbitt looks
+        down at the hilt, and comes apart into dust from the edges inwards.
+
+  fight:
+    foes:
+    - id: rat-pack
+      falls:
+      - { do: learn, fact: rats-gone }
+    - id: walter-corbitt
+      falls: [*put-down, *aim-down, *relief]

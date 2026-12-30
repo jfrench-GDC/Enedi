@@ -1,274 +1,310 @@
-# Written by the scenario editor.
 id: army-of-the-damned
 built_in: true
 title: Army Of The Damned
 ruleset: ember-lite
 author: Community
 developer: Enedi
-setup: The archangel Avacyn has vanished, leaving the Church of Avacyn without its divine
-  power. The world is falling into darkness as vampires, werewolves, and other horrors run
-  rampant. The adventure begins in the province of Stensia, where the village of Shadowgrange
-  is under siege by the Voldaren vampires. The player characters must uncover the mystery
-  of Avacyn's disappearance and stop the growing threat of undead forces led by Siegfried
-  Reinholdt.
+
+setup: >
+  The archangel Avacyn has vanished, and the prayers of her Church bring no
+  light any more. In the valleys of Stensia the vampire houses hunt openly, and
+  in an empty estate a grieving man is sewing himself an army. You come over
+  the Hofsaddel Pass at sunset, looking for a tuning fork that can wake an
+  angel, and for the paladin who was guarding it when she was taken.
+
+voice: >
+  Gothic horror with a dark, mysterious tone: eerie, supernatural, and close to
+  the macabre.
+
 starting_location: hofsaddel-pass
+
 locations:
-- id: entrance
-  name: Entrance
-  exits: []
-  features: []
-- name: Hofsaddel Pass
-  description: A winding stone path through the outer valley of Stensia, flanked by towering
-    mountains. A haze of fog obscures the distant objects, and the sky is painted in warm
-    orange-red hues with dark purplish-red clouds.
-  id: hofsaddel-pass
-  text: A winding stone path through the outer valley of Stensia, flanked by towering mountains.
-    A haze of fog obscures the distant objects, and the sky is painted in warm orange-red
-    hues with dark purplish-red clouds.
-  exits:
-  - castle-falkenrath
-  features: []
-- name: Castle Falkenrath
-  description: A looming castle with many spires, perched on a mountain peak. It is the home
-    of the Falkenrath vampire bloodline and a place to avoid.
-  id: castle-falkenrath
-  text: A looming castle with many spires, perched on a mountain peak. It is the home of the
-    Falkenrath vampire bloodline and a place to avoid.
-  exits:
-  - silbern
-  - hofsaddel-pass
-  features: []
-- name: Silbern
-  description: A small settlement in the inner valley of Stensia, known for its quiet farmlands
-    and small villages.
-  id: silbern
-  text: A small settlement in the inner valley of Stensia, known for its quiet farmlands and
-    small villages.
-  exits:
-  - shadowgrange
-  - castle-falkenrath
-  features: []
-- name: Shadowgrange
-  description: A bleak village deep in the heart of Stensia, surrounded by vampire estates.
-    The villagers are paranoid and fearful, with a history of disappearances.
-  id: shadowgrange
-  text: A bleak village deep in the heart of Stensia, surrounded by vampire estates. The villagers
-    are paranoid and fearful, with a history of disappearances.
-  exits:
-  - maurer-estate
-  - silbern
-  features: []
-- name: Maurer Estate
-  description: An abandoned estate where Siegfried Reinholdt resides. It is a place of necro-alchemy
-    and the creation of an army of undead.
-  id: maurer-estate
-  text: An abandoned estate where Siegfried Reinholdt resides. It is a place of necro-alchemy
-    and the creation of an army of undead.
-  exits:
-  - innistrad-map
-  - shadowgrange
-  features: []
-- id: innistrad-map
-  name: Innistrad Map
-  text: Mapped place from Maps/Innistrad Map.png.
-  exits:
-  - hall
-  - iso-shadowgrange
-  - maurer-estate
-  features: []
-- id: iso-shadowgrange
-  name: Iso Shadowgrange
-  text: Mapped place from Maps/Iso Shadowgrange.png.
-  exits:
-  - hall
-  - mauer-estate
-  - innistrad-map
-  features: []
-- id: mauer-estate
-  name: Mauer Estate
-  text: Mapped place from Maps/Mauer Estate.png.
-  exits:
-  - hall
-  - stensia-map
-  - iso-shadowgrange
-  features: []
-- id: stensia-map
-  name: Stensia Map
-  text: Mapped place from Maps/Stensia Map.png.
-  exits:
-  - hall
-  - mauer-estate
-  features: []
-- id: hall
-  name: Main Hall
-  text: A broad hall drawn from the imported material.
-  exits:
-  - entrance
-  - innistrad-map
-  - iso-shadowgrange
-  - mauer-estate
-  - stensia-map
-  features: []
+  - id: hofsaddel-pass
+    name: Hofsaddel Pass
+    text: >
+      A winding stone path through the outer valley of Stensia, flanked by
+      towering mountains. Fog hides whatever is far off, and the sky burns
+      orange under purple clouds. A coach lies on its side across the road.
+    exits: [castle-falkenrath]
+    features:
+      - { id: fallen-coach, name: Overturned coach, text: "The horses are gone. Something small and bright has rolled under the seat." }
+
+  - id: castle-falkenrath
+    name: Castle Falkenrath
+    text: >
+      A looming castle with many spires, perched on a mountain peak. It is the
+      home of the Falkenrath vampires, and the road runs close under its gate.
+    exits: [hofsaddel-pass, silbern]
+    features: []
+
+  - id: silbern
+    name: Silbern
+    text: >
+      A small settlement in the inner valley, all quiet farmland and shuttered
+      windows. The Lunarch's plain black carriage stands by the chapel.
+    exits: [castle-falkenrath, shadowgrange]
+    features: []
+
+  - id: shadowgrange
+    name: Shadowgrange
+    text: >
+      A bleak village deep in the heart of Stensia, with a vampire estate on
+      every hill around it. The villagers count each other every morning.
+    exits: [silbern, maurer-estate]
+    features: []
+
+  - id: maurer-estate
+    name: Maurer Estate
+    text: >
+      An abandoned estate with lights in the cellar. The graves in its garden
+      are open, and all of them were opened from below.
+    exits: [shadowgrange, hall]
+    exit_locks:
+      hall:
+        requires_fact: way-in
+        hint: The dead stand in front of the doors.
+    features: []
+
+  - id: hall
+    name: Main Hall
+    text: >
+      Copper wire, slabs and stitched shapes fill the great hall. Above them, in
+      an iron cradle, hangs a splinter of the silver that swallowed an angel.
+    exits: [maurer-estate]
+    features: []
+
 party:
-- id: pc
-  name: Adventurer
-  kind: pc
+  - id: pc
+    name: Adventurer
+    kind: pc
+
 npcs:
-- name: Katarina Brunn
-  description: A musical prodigy and former paladin who was taken by the Voldaren vampires.
-    She is the guardian of the tuning fork.
-  id: katarina-brunn
-  template_id: katarina-brunn
-  text: A musical prodigy and former paladin who was taken by the Voldaren vampires. She is
-    the guardian of the tuning fork.
-- name: Siegfried Reinholdt
-  description: An alchemist who lost his fiancée, Katarina, to the vampires. He now seeks
-    vengeance and has turned to necro-alchemy.
-  id: siegfried-reinholdt
-  template_id: siegfried-reinholdt
-  text: An alchemist who lost his fiancée, Katarina, to the vampires. He now seeks vengeance
-    and has turned to necro-alchemy.
-- name: Rinelda Smit
-  description: A ghoulcaller who has allied with Siegfried to create an army of undead. She
-    is a master of necromancy.
-  id: rinelda-smit
-  template_id: rinelda-smit
-  text: A ghoulcaller who has allied with Siegfried to create an army of undead. She is a
-    master of necromancy.
-- name: Mikaeus
-  description: The ruling Lunarch of the Church of Avacyn. He is the one who sent the tuning
-    fork to Katarina.
-  id: mikaeus
-  template_id: mikaeus
-  text: The ruling Lunarch of the Church of Avacyn. He is the one who sent the tuning fork
-    to Katarina.
+  - id: mikaeus
+    template_id: mikaeus
+    name: Mikaeus
+    location: silbern
+    text: The ruling Lunarch of the Church of Avacyn. He sent the tuning fork to Katarina.
+  - id: katarina-brunn
+    template_id: katarina-brunn
+    name: Katarina Brunn
+    location: shadowgrange
+    text: A musical prodigy and former paladin, taken by the Voldaren vampires. She guards the tuning fork.
+  - id: rinelda-smit
+    template_id: rinelda-smit
+    name: Rinelda Smit
+    location: maurer-estate
+    text: A ghoulcaller who has thrown in her lot with Siegfried, and brings him his dead.
+  - id: siegfried-reinholdt
+    template_id: siegfried-reinholdt
+    name: Siegfried Reinholdt
+    location: hall
+    text: An alchemist who lost his fiancée, Katarina, to the vampires, and has turned to the dead for his revenge.
+
 items:
-- name: Tuning Fork
-  description: A mystical artifact that holds the key to retrieving Avacyn from the Helvault.
-    It is under the care of Katarina Brunn.
-  id: tuning-fork
-  template_id: tuning-fork
-  text: A mystical artifact that holds the key to retrieving Avacyn from the Helvault. It
-    is under the care of Katarina Brunn.
-- name: Silver Bullet
-  description: A bullet made of pure silver, effective against supernatural creatures like
-    vampires and werewolves.
-  id: silver-bullet
-  template_id: silver-bullet
-  text: A bullet made of pure silver, effective against supernatural creatures like vampires
-    and werewolves.
-- name: Holy Symbol
-  description: A symbol of Avacyn, used to channel divine magic. It is a relic of the Church
-    of Avacyn.
-  id: holy-symbol
-  template_id: holy-symbol
-  text: A symbol of Avacyn, used to channel divine magic. It is a relic of the Church of Avacyn.
+  - id: tuning-fork
+    template_id: tuning-fork
+    name: Tuning Fork
+    text: It holds one note, and the note can open the Helvault.
+  - id: silver-bullet
+    template_id: silver-bullet
+    at: hofsaddel-pass
+    feature: fallen-coach
+    tucked: true
+    name: Silver Bullet
+    text: A bullet of pure silver. Vampires and werewolves do not get up from it.
+  - id: holy-symbol
+    template_id: holy-symbol
+    name: Holy Symbol
+    text: A relic of the Church of Avacyn. It is a little warm, even now.
+
 facts:
-- name: Avacyn's Disappearance
-  description: The archangel Avacyn has vanished, leaving the Church of Avacyn without its
-    divine power. She is trapped in the Helvault after a battle with the demon Griselbrand.
-  id: avacyn-s-disappearance
-  kind: gm_secret
-  text: The archangel Avacyn has vanished, leaving the Church of Avacyn without its divine
-    power. She is trapped in the Helvault after a battle with the demon Griselbrand.
-- name: The Moon's Connection
-  description: The moon is a massive portal to the Shadowfell, which explains the presence
-    of supernatural creatures in Innistrad. A full moon strengthens werewolves, while silver
-    from the moon can defeat them.
-  id: the-moon-s-connection
-  kind: gm_secret
-  text: The moon is a massive portal to the Shadowfell, which explains the presence of supernatural
-    creatures in Innistrad. A full moon strengthens werewolves, while silver from the moon
-    can defeat them.
-- name: The Skirsdag Cult
-  description: A demon-worshipping cult that has infiltrated the Church of Avacyn. They are
-    responsible for the disappearance of Katarina and the spread of darkness in Stensia.
-  id: the-skirsdag-cult
-  kind: gm_secret
-  text: A demon-worshipping cult that has infiltrated the Church of Avacyn. They are responsible
-    for the disappearance of Katarina and the spread of darkness in Stensia.
+  - id: avacyn-s-disappearance
+    kind: gm_secret
+    text: Avacyn is trapped in the Helvault, after her battle with the demon Griselbrand.
+  - id: the-moon-s-connection
+    kind: gm_secret
+    text: The moon is a doorway to the Shadowfell. When it is full, werewolves are stronger, and only silver from the moon can put them down.
+  - id: the-skirsdag-cult
+    kind: gm_secret
+    text: The Skirsdag, a cult that worships demons, has people inside the Church of Avacyn. They told the vampires where to find Katarina.
+  - id: village-saved
+    kind: world
+    text: The Voldaren rider has been driven out of Shadowgrange.
+  - id: katarina-lives
+    kind: world
+    text: Katarina is alive, and wants Siegfried to know it.
+  - id: way-in
+    kind: world
+    text: Nothing stands between you and the doors of the Main Hall.
+  - id: army-stopped
+    kind: world
+    text: Siegfried's army will not march.
+
 encounters:
-- name: Vampire Encounter
-  description: The player characters encounter a group of vampires in the outer valley of
-    Stensia. They must fight or outwit them to survive.
-  id: vampire-encounter
-  note: The player characters encounter a group of vampires in the outer valley of Stensia.
-    They must fight or outwit them to survive.
-  trigger: The player characters encounter a group of vampires in the outer valley of Stensia.
-    They must fight or outwit them to survive.
-  enemies:
-  - id: vampire-encounter-foe
-    name: Falkenrath Marauders
-    template_id: falkenrath-marauders
-    hp: 10
-    ac: 12
-    to_hit: 1
-    damage: 1d6
-- name: Ghoulcaller's Lair
-  description: The player characters enter the lair of a ghoulcaller, where they must navigate
-    through traps and undead creatures.
-  id: ghoulcaller-s-lair
-  note: The player characters enter the lair of a ghoulcaller, where they must navigate through
-    traps and undead creatures.
-  trigger: The player characters enter the lair of a ghoulcaller, where they must navigate
-    through traps and undead creatures.
-  enemies:
-  - id: ghoulcaller-s-lair-foe
-    name: Walking Corpse
-    template_id: walking-corpse
-    hp: 10
-    ac: 12
-    to_hit: 1
-    damage: 1d6
-- name: Shadowgrange Attack
-  description: The player characters arrive in Shadowgrange to find the village under attack
-    by the Voldaren vampires. They must defend the village or lead an evacuation.
-  id: shadowgrange-attack
-  note: The player characters arrive in Shadowgrange to find the village under attack by the
-    Voldaren vampires. They must defend the village or lead an evacuation.
-  trigger: The player characters arrive in Shadowgrange to find the village under attack by
-    the Voldaren vampires. They must defend the village or lead an evacuation.
-  enemies:
-  - id: shadowgrange-attack-foe
-    name: Voldaren Hellrider
-    template_id: voldaren-hellrider
-    hp: 10
-    ac: 12
-    to_hit: 1
-    damage: 1d6
-- name: Maurer Estate Infiltration
-  description: The player characters infiltrate the abandoned Maurer Estate, where Siegfried
-    is creating an army of undead. They must navigate through traps and fight his creations.
-  id: maurer-estate-infiltration
-  note: The player characters infiltrate the abandoned Maurer Estate, where Siegfried is creating
-    an army of undead. They must navigate through traps and fight his creations.
-  trigger: The player characters infiltrate the abandoned Maurer Estate, where Siegfried is
-    creating an army of undead. They must navigate through traps and fight his creations.
-  enemies:
-  - id: maurer-estate-infiltration-foe
-    name: Skaab Goliath
-    template_id: skaab-goliath
-    hp: 10
-    ac: 12
-    to_hit: 1
-    damage: 1d6
+  - id: vampire-encounter
+    name: Vampires on the Pass
+    location: hofsaddel-pass
+    trigger: A Falkenrath marauder drops from the rocks between you and the road.
+    enemies:
+      - { id: vampire-encounter-foe, name: Falkenrath Marauders, template_id: falkenrath-marauders, hp: 10, ac: 12, to_hit: 1, damage: 1d6 }
+  - id: shadowgrange-attack
+    name: Shadowgrange Attack
+    location: shadowgrange
+    trigger: Bells and screaming. A Voldaren rider is dragging people out into the street.
+    enemies:
+      - { id: shadowgrange-attack-foe, name: Voldaren Hellrider, template_id: voldaren-hellrider, hp: 10, ac: 12, to_hit: 1, damage: 1d6 }
+  - id: ghoulcaller-s-lair
+    name: Ghoulcaller's Lair
+    location: maurer-estate
+    trigger: The garden stands up. A walking corpse turns its head towards you.
+    enemies:
+      - { id: ghoulcaller-s-lair-foe, name: Walking Corpse, template_id: walking-corpse, hp: 10, ac: 12, to_hit: 1, damage: 1d6 }
+  - id: maurer-estate-infiltration
+    name: The Finished Work
+    location: hall
+    trigger: The largest shape in the hall pulls the copper wires out of its own back.
+    enemies:
+      - { id: maurer-estate-infiltration-foe, name: Skaab Goliath, template_id: skaab-goliath, hp: 10, ac: 12, to_hit: 1, damage: 1d6 }
+
 objectives:
-- name: Retrieve the Tuning Fork
-  description: Find and retrieve the tuning fork from Katarina, who was taken by the Voldaren
-    vampires.
-  id: retrieve-the-tuning-fork
-  text: Find and retrieve the tuning fork from Katarina, who was taken by the Voldaren vampires.
-- name: Stop the Creation of the Undead Army
-  description: Prevent Siegfried from completing his army of undead, which he plans to use
-    to attack the Voldaren estate.
-  id: stop-the-creation-of-the-undead-army
-  text: Prevent Siegfried from completing his army of undead, which he plans to use to attack
-    the Voldaren estate.
-- name: Free Avacyn
-  description: Rescue Avacyn from the Helvault and restore her power to the Church of Avacyn.
-  id: free-avacyn
-  text: Rescue Avacyn from the Helvault and restore her power to the Church of Avacyn.
+  - id: retrieve-the-tuning-fork
+    name: Retrieve the Tuning Fork
+    text: Find Katarina, who was taken by the Voldaren vampires, and get the tuning fork from her.
+  - id: stop-the-creation-of-the-undead-army
+    name: Stop the Creation of the Undead Army
+    text: Keep Siegfried from finishing his army of undead.
+  - id: free-avacyn
+    name: Free Avacyn
+    text: Free Avacyn from the Helvault, and give the Church its light back.
+
 reactions: []
-voice: Gothic horror with a dark, mysterious tone. The voice should reflect the eerie atmosphere
-  of Innistrad, with a focus on the supernatural and the macabre.
-ending_location: Maurer Estate
+
+play:
+  topics:
+    - id: ask-about-the-angel
+      person: mikaeus
+      label: Ask what became of Avacyn
+      limit: 1
+      gives:
+        - { do: learn, fact: avacyn-s-disappearance }
+        - { do: gain, item: holy-symbol }
+      says: >
+        "She is not dead. She is shut in the Helvault, in the dark, with the
+        demon she fought." Mikaeus presses his own symbol into your hand. "I
+        gave Katarina Brunn a tuning fork that can call her out. Find them both."
+
+    - id: ask-about-the-moon
+      person: mikaeus
+      label: Ask why the nights have grown worse
+      limit: 1
+      gives:
+        - { do: learn, fact: the-moon-s-connection }
+      says: >
+        He looks up before he answers. "It was never only a moon. It is a door,
+        and nobody is left to hold it shut."
+
+    - id: ask-for-the-fork
+      person: katarina-brunn
+      label: Ask Katarina for the tuning fork
+      limit: 1
+      needs:
+        - { is: fact, fact: village-saved }
+      gives:
+        - { do: gain, item: tuning-fork }
+        - { do: aim, aim: Retrieve the Tuning Fork, status: complete }
+      says: >
+        She unpicks the lining of her sleeve with her teeth. "They never thought
+        to ask what a prisoner hums." The fork is cold, and it is already
+        sounding, very softly.
+
+    - id: tell-her-about-siegfried
+      person: katarina-brunn
+      label: Ask who is building the army at the Maurer Estate
+      limit: 1
+      needs:
+        - { is: fact, fact: village-saved }
+      gives:
+        - { do: learn, fact: katarina-lives }
+      says: >
+        She is quiet for a long time. "Siegfried. We were to be married. He
+        thinks that I am dead. Tell him. Please, before you do anything else,
+        tell him."
+
+    - id: tell-him-she-lives
+      person: siegfried-reinholdt
+      label: Tell Siegfried that Katarina is alive
+      needs:
+        - { is: fact, fact: katarina-lives }
+        - { is: fact, fact: army-stopped, not: true }
+      check: { dice: { count: 1, sides: 20 }, plus: [cha], against: 10 }
+      success:
+        - { do: calm, foe: skaab-goliath }
+        - &stopped { do: learn, fact: army-stopped }
+        - &aim-stopped { do: aim, aim: Stop the Creation of the Undead Army, status: complete }
+      says: >
+        The scalpel stops. He asks you what she was humming, and you tell him.
+        One by one, all along the hall, the lamps in the wires go out.
+
+  doings:
+    - id: listen-at-the-gate
+      place: castle-falkenrath
+      label: Listen under the castle gate
+      limit: 1
+      check: { dice: { count: 1, sides: 20 }, plus: [wis], against: 10 }
+      success:
+        - { do: learn, fact: the-skirsdag-cult }
+      failure:
+        - { do: change, resource: hp, by: -1 }
+      says: >
+        Two voices, laughing about a priest who prays to the wrong thing, and
+        the price he took for a paladin.
+
+  items:
+    - id: silver-bullet
+      used:
+        label: Fire the silver bullet at the Voldaren rider
+        needs:
+          - { is: place, place: shadowgrange }
+          - { is: fact, fact: village-saved, not: true }
+        gives:
+          - { do: lose, item: silver-bullet }
+          - { do: calm, foe: voldaren-hellrider }
+          - &saved { do: learn, fact: village-saved }
+        says: >
+          The rider looks down at the small hole, more surprised than hurt, and
+          then there is only a coat in the road.
+    - id: holy-symbol
+      used:
+        label: Hold up the holy symbol before the dead
+        needs:
+          - { is: place, place: maurer-estate }
+          - { is: fact, fact: way-in, not: true }
+        gives:
+          - { do: lose, item: holy-symbol }
+          - { do: calm, foe: walking-corpse }
+          - &doors { do: learn, fact: way-in }
+        says: >
+          For one breath it burns like noon. The dead lie down, quite gently,
+          and the symbol is only metal now.
+    - id: tuning-fork
+      used:
+        label: Strike the tuning fork against the Helvault splinter
+        needs:
+          - { is: place, place: hall }
+          - { is: fact, fact: army-stopped }
+        gives:
+          - { do: aim, aim: Free Avacyn, status: complete }
+          - { do: end, outcome: won }
+        says: >
+          One note. The splinter answers it, and so does something very far away
+          and very large. Outside, for the first time in a year, the night has
+          wings in it.
+
+  fight:
+    foes:
+      - id: voldaren-hellrider
+        falls: [*saved]
+      - id: walking-corpse
+        falls: [*doors]
+      - id: skaab-goliath
+        falls: [*stopped, *aim-stopped]
