@@ -113,6 +113,11 @@ fn main() {
     if !host.has_table_tokens() {
         let host_token = required_token("ENEDI_HOST_TOKEN");
         let guest_token = required_token("ENEDI_GUEST_TOKEN");
+        if host_token == guest_token {
+            // Every player who opens the invite would be the GM.
+            eprintln!("ENEDI_HOST_TOKEN and ENEDI_GUEST_TOKEN must differ");
+            std::process::exit(1);
+        }
         host.request(json!({
             "op": "tokens",
             "host_token": host_token,

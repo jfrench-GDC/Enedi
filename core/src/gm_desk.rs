@@ -1329,10 +1329,7 @@ pub fn table_scene(campaign: &Value) -> Value {
     let mut foes = BTreeSet::new();
     for fight in rows(&world, "encounters") {
         for foe in rows(fight, "enemies") {
-            let id = match text(foe, "id") {
-                id if id.is_empty() => format!("enemy-{}", text(foe, "name")),
-                id => id,
-            };
+            let id = foe_id(foe);
             let beaten = text(fight, "state") == "defeated"
                 || defeated.contains(&id)
                 || defeated.contains(&text(foe, "name"));
@@ -1376,6 +1373,14 @@ pub fn table_scene(campaign: &Value) -> Value {
     })
 }
 
+/// A foe without an id of its own goes by its name.
+fn foe_id(foe: &Value) -> String {
+    match text(foe, "id") {
+        id if id.is_empty() => format!("enemy-{}", text(foe, "name")),
+        id => id,
+    }
+}
+
 /// The side of a card that players may read.
 fn public_card(world: &Value, id: &str) -> Value {
     let foes: Vec<&Value> = rows(world, "encounters")
@@ -1383,7 +1388,8 @@ fn public_card(world: &Value, id: &str) -> Value {
         .flat_map(|fight| rows(fight, "enemies"))
         .collect();
     let find = |list: Vec<&Value>| list.into_iter().find(|row| has_id(row, id)).cloned();
-    let (kind, found) = if let Some(foe) = find(foes) {
+    let foe = foes.into_iter().find(|foe| foe_id(foe) == id).cloned();
+    let (kind, found) = if let Some(foe) = foe {
         ("enemies", foe)
     } else if let Some(person) = find(rows(world, "npcs").iter().collect()) {
         ("npcs", person)
