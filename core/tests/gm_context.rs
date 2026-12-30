@@ -345,6 +345,35 @@ fn a_person_knows_whom_they_are_tied_to_wherever_the_other_is() {
     );
 }
 
+/// With nobody spoken to, a question about someone elsewhere has a plain answer.
+#[test]
+fn asking_after_someone_elsewhere_says_that_they_are_not_here() {
+    let mut table = ember_hollow();
+    table["current_location"] = json!("the-cottage");
+    let line = "How hurt is Halven?";
+    let asked = |line: &str, person: Option<&str>| {
+        prompt_to(&table, &[], "pc", line, person, Some(&Outcome::default()))
+    };
+    let plain = "say only that Halven is not here";
+    let sent = asked(line, None);
+    let words = json!(sent.messages).to_string();
+    assert!(words.contains(plain), "{words}");
+    let reply = "Halven is not here, and you cannot tell how he is.";
+    assert_eq!(grounded(&table, &[], line, reply, None, &sent, &[]), reply);
+    // Wren may know more of her brother, so she answers for herself.
+    let wren = json!(asked(line, Some("wren")).messages).to_string();
+    assert!(
+        wren.contains("Not here, and not able to hear or answer: Halven."),
+        "{wren}"
+    );
+    assert!(!wren.contains(plain), "{wren}");
+    let look = json!(asked("I look about.", None).messages).to_string();
+    assert!(!look.contains("Not here, and"), "{look}");
+    table["current_location"] = json!("the-bridge");
+    let there = prompt_to(&table, &[], "pc", line, None, Some(&Outcome::default()));
+    assert!(!json!(there.messages).to_string().contains(plain));
+}
+
 /// The adventure whose rules say what a hand can hold, a few plays in.
 #[test]
 fn a_person_sees_what_a_player_holds_and_not_what_is_packed() {

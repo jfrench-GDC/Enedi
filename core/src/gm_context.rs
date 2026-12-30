@@ -116,8 +116,8 @@ pub fn prompt_to<'a>(
         Some(outcome) => format!(
             "{speaker}\n\n{}\n{}{}",
             came_of_it(campaign, outcome),
-            elsewhere(&graph, line),
-            bounds(campaign, &graph, person)
+            bounds(campaign, &graph, person),
+            elsewhere(&graph, line, person)
         ),
         None => speaker,
     };
@@ -133,8 +133,9 @@ pub fn prompt_to<'a>(
     }
 }
 
-/// A line may call on someone who is not here to hear it.
-fn elsewhere(graph: &SceneGraph, line: &str) -> String {
+/// A line may call on someone who is not here to hear it, or ask after them. With
+/// nobody spoken to, the players themselves can tell no more than that.
+fn elsewhere(graph: &SceneGraph, line: &str, person: Option<&str>) -> String {
     let everyone: Vec<(String, String)> = graph
         .people()
         .into_iter()
@@ -145,13 +146,18 @@ fn elsewhere(graph: &SceneGraph, line: &str) -> String {
         .filter(|id| !graph.stands_here(id))
         .map(|id| graph.name(id).split_whitespace().last().unwrap_or(""))
         .collect();
-    match away.is_empty() {
-        true => String::new(),
-        false => format!(
-            "[Not here, and not able to hear or answer: {}.]\n",
-            away.join(", ")
-        ),
+    if away.is_empty() {
+        return String::new();
     }
+    let who = away.join(", ");
+    let mut note = format!("\n[Not here, and not able to hear or answer: {who}.");
+    if person.is_none() {
+        note.push_str(&format!(
+            " If the player asks about {who}, say only that {who} is not here, and that the \
+             player cannot tell from here how {who} is now."
+        ));
+    }
+    note + "]"
 }
 
 /// Who may speak and of what, said again beside the line. A small model holds to
