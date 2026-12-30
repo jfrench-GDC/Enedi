@@ -27,11 +27,6 @@ pub struct Open {
     said: String,
 }
 
-/// Backups are kept beside the save file.
-pub(crate) fn folder_for(database: &str) -> PathBuf {
-    Path::new(database).with_file_name("backups")
-}
-
 impl Open {
     fn read(&mut self) {
         self.saved = campaign_backup::has_campaign(&self.database, &self.campaign);
@@ -42,7 +37,7 @@ impl Open {
 impl Studio {
     pub fn open_backups(&mut self) {
         let database = crate::table::campaign_database();
-        let folder = folder_for(&database);
+        let folder = campaign_backup::folder_beside(&database);
         self.open_backups_in(database, folder);
     }
 
@@ -495,8 +490,41 @@ mod tests {
         ask(&desk, "POST", "/api/take", json!({"item": "lantern"}));
         drop(desk);
 
-        // The game that was replaced comes back from the list.
-        let kept = rows.iter().position(|row| row.reason == Reason::Replaced);
+        // New game on the desk keeps the one it ends, or leaves it on the table.
+        let desk = open(false);
+        std::fs::rename(root.join("backups"), root.join("aside")).unwrap();
+        std::fs::write(root.join("backups"), "a file").unwrap();
+        let refused = desk_http(
+            desk.port,
+            desk.token(),
+            true,
+            "POST",
+            "/api/reset",
+            Some(&json!({})),
+        );
+        let refused = refused.expect_err("it is refused");
+        assert!(refused.contains("could not be backed up"), "{refused}");
+        assert!(held_lantern(&ask(&desk, "GET", "/api/state", Value::Null)));
+        std::fs::remove_file(root.join("backups")).unwrap();
+        std::fs::rename(root.join("aside"), root.join("backups")).unwrap();
+        ask(&desk, "POST", "/api/reset", json!({}));
+        assert!(!held_lantern(&ask(&desk, "GET", "/api/state", Value::Null)));
+        drop(desk);
+        open_sheet(&mut rt, &root);
+        let rows = &rt.state.backups.as_ref().unwrap().rows;
+        let kept = rows
+            .iter()
+            .position(|row| row.reason == Reason::NewCampaign);
+        press(&mut rt, &format!("backup-restore-{}", kept.unwrap()));
+        press(&mut rt, "backup-confirm");
+        assert!(said(&rt).starts_with("Restored."), "{}", said(&rt));
+        let desk = open(false);
+        assert!(held_lantern(&ask(&desk, "GET", "/api/state", Value::Null)));
+        drop(desk);
+        let rows = &rt.state.backups.as_ref().unwrap().rows;
+
+        // The game that was replaced first comes back from the list.
+        let kept = rows.iter().rposition(|row| row.reason == Reason::Replaced);
         press(&mut rt, &format!("backup-restore-{}", kept.unwrap()));
         press(&mut rt, "backup-confirm");
         assert!(said(&rt).starts_with("Restored."), "{}", said(&rt));
@@ -596,6 +624,24 @@ mod tests {
         let desk = open(false).unwrap();
         assert!(state(&desk).contains("the old note"));
         drop(desk);
+
+        // New game on the desk keeps it too, and so does New campaign.
+        let desk = open(false).unwrap();
+        ask(&desk, "POST", "/api/reset", json!({}));
+        assert!(!state(&desk).contains("the old note"));
+        let kept = campaign_backup::list(&root.join("backups"), "dock");
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].reason, Reason::NewCampaign);
+        assert_eq!(kept[0].title, "Dock");
+        drop(desk);
+        campaign_backup::restore(
+            db.to_str().unwrap(),
+            "dock",
+            &kept[0].file,
+            &root.join("elsewhere"),
+        )
+        .unwrap();
+        std::fs::remove_dir_all(root.join("backups")).unwrap();
 
         let desk = open(true).unwrap();
         assert!(!state(&desk).contains("the old note"));
