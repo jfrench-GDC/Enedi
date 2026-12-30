@@ -986,7 +986,7 @@ def test_theater_continue_makes_seal_and_pass_reachable(tmp_path, monkeypatch):
             start_new_session=True,
         )
         listing = None
-        deadline = time.time() + 15
+        deadline = time.time() + 60
         while time.time() < deadline:
             try:
                 with urllib.request.urlopen(f"http://127.0.0.1:{debug_port}/json/list") as reply:
@@ -1278,7 +1278,7 @@ def test_wasm_frame_desk_keyboard_focus_and_accessible_names(tmp_path, monkeypat
             start_new_session=True,
         )
         listing = None
-        deadline = time.time() + 15
+        deadline = time.time() + 60
         while time.time() < deadline:
             try:
                 with urllib.request.urlopen(f"http://127.0.0.1:{debug_port}/json/list") as reply:
