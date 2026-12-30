@@ -711,7 +711,7 @@ fn sight(lines: &mut Vec<String>, campaign: &Value, graph: &SceneGraph, name: &s
         let mut seen: Vec<String> = looks
             .gear
             .iter()
-            .map(|(slot, items)| format!("{slot}: {}", items.join(", ")))
+            .map(|(slot, items)| format!("{slot}: {}", table_facts::on_show(items)))
             .collect();
         if seen.is_empty() {
             seen.push("nothing in their hands that stands out".into());
@@ -751,14 +751,15 @@ fn acquainted(lines: &mut Vec<String>, graph: &SceneGraph, person: &str) {
         lines.extend(people.iter().map(|row| {
             let tie = match row.tie.as_str() {
                 "" => String::new(),
-                tie => format!(" ({name}: {tie})"),
+                // Said plainly, or a small model has them deny their own family.
+                tie => format!(". True of {name}, who never denies it: {tie}"),
             };
             let at = match (graph.stands_here(&row.id), row.home.as_str()) {
                 (true, _) => ", who is here".to_string(),
                 (_, "") => String::new(),
                 (_, home) => format!(", usually found at {home}"),
             };
-            format!("  - {}{tie}{at}", row.name)
+            format!("  - {}{at}{tie}", row.name)
         }));
     }
     let places = graph.places_known(person);

@@ -34,11 +34,16 @@ fn present(campaign: &Value, place: &str) -> Vec<String> {
 /// What a deed looks like to someone who stands by, without a die or a count.
 fn witnessed(campaign: &Value, entry: &Value) -> String {
     let mut out = vec![table_facts::deed(entry)];
-    if entry["short"] == true {
+    let short = |key: &str| {
+        let rolls = entry[key].as_array().into_iter().flatten();
+        rolls.filter(|roll| roll["short"] == true)
+    };
+    if short("own_rolls").next().is_some() {
         out.push("It failed.".into());
     }
     let foes = entry["foes"].as_array().into_iter().flatten();
     out.extend(foes.filter_map(|row| Some(format!("{}.", row.as_str()?.trim_end_matches('.')))));
+    out.extend(short("their_rolls").map(|roll| format!("{} failed.", text(roll, "who"))));
     let with = text(entry, "with");
     let person = scenario_play::people_at(campaign, text(entry, "place"))
         .into_iter()
@@ -188,6 +193,20 @@ mod tests {
         assert_eq!(words(&moved, "mara"), [heard[0], heard[1], left]);
         assert_eq!(words(&moved, "miller"), [left]);
         assert_eq!(of(&moved["campaigns"]["t"]).len(), 3);
+    }
+
+    #[test]
+    fn a_try_that_fell_short_is_remembered_as_one() {
+        let state = table("square");
+        let mut next = state.clone();
+        next["campaigns"]["t"]["lately"] = json!([{"at": 1, "place": "square", "who": "Ada",
+            "label": "Climb", "own_rolls": [{"roll": "Total 5", "short": true}],
+            "their_rolls": [{"who": "Rook", "roll": "Total 4", "short": true}]}]);
+        keep(&state, &mut next, "t");
+        let seen = words(&next, "mara");
+        assert_eq!(seen.len(), 1);
+        assert!(seen[0].ends_with("It failed. Rook failed."), "{seen:?}");
+        assert!(!seen[0].contains("Total"), "{seen:?}");
     }
 
     #[test]

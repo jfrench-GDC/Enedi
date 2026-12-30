@@ -65,10 +65,26 @@ fn hurt(now: i64, most: i64, out_at: i64) -> &'static str {
     }
 }
 
-/// What a character has equipped, by slot. What is in a pack is not in it.
+/// What one slot holds, in words. An empty one is said to be empty, since a
+/// model fills in what it is not told.
+pub(crate) fn on_show(items: &[String]) -> String {
+    match items {
+        [] => "nothing".into(),
+        items => items.join(", "),
+    }
+}
+
+/// What a character has equipped, by slot, with the empty slots too. What is in a
+/// pack is not in it.
 fn gear(document: &Value, journey: &Value) -> Vec<(String, Vec<String>)> {
     let book = &document["journeys"];
     let mut out: Vec<(String, Vec<String>)> = Vec::new();
+    for slot in rows(book, "slots") {
+        let label = text(slot, "label");
+        if !label.is_empty() && !out.iter().any(|(at, _)| at == label) {
+            out.push((label.to_string(), Vec::new()));
+        }
+    }
     for row in rows(journey, "items").filter(|row| row["worn"] == true) {
         let slot = rows(book, "items")
             .find(|item| item["id"] == row["item"])
@@ -151,7 +167,7 @@ pub(crate) fn readings(campaign: &Value) -> (Vec<Standing>, Vec<Looks>) {
         });
         let gear = gear(&document, journey);
         for (slot, items) in &gear {
-            add(&name, slot, items.join(", "));
+            add(&name, slot, on_show(items));
         }
         looks.push(Looks {
             seat: seat.clone(),
@@ -583,6 +599,10 @@ mod tests {
             gear(&document, &journey),
             [("In hand".to_string(), vec!["Crowbar".to_string()])]
         );
+        // Empty hands are told as empty.
+        let bare = gear(&document, &json!({"items": []}));
+        assert_eq!(bare, [("In hand".to_string(), Vec::new())]);
+        assert_eq!(on_show(&bare[0].1), "nothing");
     }
 
     #[test]

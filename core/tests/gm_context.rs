@@ -333,14 +333,14 @@ fn a_person_knows_whom_they_are_tied_to_wherever_the_other_is() {
     let sent = prompt_to(&table, &[], "pc", line, Some("wren"), Some(&outcome));
     let wren = json!(sent.messages).to_string();
     assert!(
-        wren.contains("Guard Halven (Wren: sister of Guard Halven)"),
+        wren.contains("Guard Halven, usually found at The Cold Bridge. True of Wren, who never denies it: sister of Guard Halven"),
         "{wren}"
     );
     table["current_location"] = json!("the-bridge");
     let sent = prompt_to(&table, &[], "pc", "Hello.", Some("halven"), Some(&outcome));
     let halven = json!(sent.messages).to_string();
     assert!(
-        halven.contains("Wren (Guard Halven: brother of Wren;"),
+        halven.contains("Wren, usually found at Maren's Cottage. True of Guard Halven, who never denies it: brother of Wren;"),
         "{halven}"
     );
 }

@@ -453,7 +453,7 @@ fn play_line(
         let mut picked = reading.choice;
         // The words name another thing than the pick strikes with.
         let named =
-            picked.and_then(|at| typed_line::with_the_thing_named(&now, said.line, at, &choices));
+            picked.and_then(|at| typed_line::with_the_thing_named(now, said.line, at, &choices));
         picked = named.or(picked);
         if let Some(choice) = picked.map(|at| &choices[at]) {
             let known = choice.blocked == typed_line::DONE;

@@ -176,11 +176,12 @@ fn acquainted(campaign: &Value, person: &Value) -> Vec<(&'static str, String, Va
         }
     }
 
-    places.retain(|(id, _)| {
-        let row = rows(doc, "locations").find(|row| row["id"] == id.as_str());
+    let may_know = |id: &str| {
+        let row = rows(doc, "locations").find(|row| row["id"] == id);
         let name = row.map_or("", |row| scenario_play::bare_name(text(row, "name")));
         name.is_empty() || !strange.iter().any(|line| phrase_in_sentence(line, name))
-    });
+    };
+    places.retain(|(id, _)| may_know(id));
 
     // Whom they are tied to comes first, with the words for it.
     let mut people: Vec<(String, String)> = Vec::new();
@@ -219,6 +220,31 @@ fn acquainted(campaign: &Value, person: &Value) -> Vec<(&'static str, String, Va
         .flat_map(|line| person_named(doc, line))
         .collect();
     people.retain(|(id, _)| !nobody.contains(&id.as_str()));
+    // They know where to look for someone they are tied to, unless a lock is on
+    // the way: whom the story hides stays hidden.
+    let mut open = vec![home.to_string()];
+    let mut at = 0;
+    while at < open.len() {
+        for next in scenario_play::ways(campaign, &open[at]) {
+            if !open.contains(&next) {
+                open.push(next);
+            }
+        }
+        at += 1;
+    }
+    for (id, _) in people.iter().filter(|(_, tie)| !tie.is_empty()) {
+        let other = rows(doc, "npcs").find(|row| row["id"] == id.as_str());
+        let theirs = other
+            .filter(|row| row["hidden"] != true)
+            .map_or("", |row| text(row, "location"));
+        if open.iter().any(|place| place == theirs)
+            && !theirs.is_empty()
+            && may_know(theirs)
+            && !places.iter().any(|(known, _)| known == theirs)
+        {
+            places.push((theirs.to_string(), "heard_of"));
+        }
+    }
     let places = places
         .into_iter()
         .map(|(id, well)| ("knows_place", id, json!({"well": well})));
