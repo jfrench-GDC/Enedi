@@ -9,6 +9,8 @@ pub enum Upload {
     Takes(String, String),
     /// The draft that names the loop.
     Loop(String),
+    /// The picture for the Shop listing being edited.
+    ListingPicture,
 }
 
 pub(super) const AUDIO_EXT: &[&str] = &["ogg", "mp3", "wav", "m4a", "aac", "flac", "webm"];
@@ -77,7 +79,7 @@ impl Studio {
         self.choose_files(options, false, Upload::Loop(draft_key.to_string()), tx);
     }
 
-    pub(super) fn choose_files(
+    pub(crate) fn choose_files(
         &mut self,
         options: rune::FileDialogOptions,
         many: bool,
@@ -132,6 +134,9 @@ impl Studio {
                 Upload::Library(AssetKind::Sfx) => self.store_sfx(files),
                 Upload::Library(kind) => files.iter().for_each(|file| self.store_asset(kind, file)),
                 Upload::Takes(scenario, card) => self.attach_takes(&scenario, &card, files),
+                Upload::ListingPicture => files
+                    .iter()
+                    .for_each(|file| self.take_listing_picture(file)),
                 Upload::Loop(draft) => files.iter().for_each(|file| self.store_loop(&draft, file)),
             }
         }

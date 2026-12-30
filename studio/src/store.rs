@@ -65,6 +65,8 @@ pub struct Listing {
     pub has_cover: bool,
     pub approved_at: Option<String>,
     pub listing_key: String,
+    /// A picture an admin chose in place of the seller's cover.
+    pub picture_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -92,6 +94,7 @@ pub struct Submission {
     pub submitted_at: Option<String>,
     pub approved_at: Option<String>,
     pub created_at: String,
+    pub picture_id: Option<String>,
 }
 
 impl Submission {
@@ -339,6 +342,10 @@ pub struct Store {
     pub pick: Option<String>,
     pub review_tab: ReviewTab,
     pub review_pick: Option<String>,
+    /// Catalog item open on the review page, as `kind:id`.
+    pub catalog_pick: Option<String>,
+    /// The listing being edited on the review page.
+    pub editing: Option<crate::listings::ListingDraft>,
     pub checks: Option<Checks>,
     pub events: Vec<Event>,
     pub review_note: TextEdit,
@@ -365,6 +372,8 @@ impl Store {
             pick: None,
             review_tab: ReviewTab::Pending,
             review_pick: None,
+            catalog_pick: None,
+            editing: None,
             checks: None,
             events: Vec::new(),
             review_note: TextEdit::new(""),
@@ -839,6 +848,15 @@ impl Studio {
                 ids.sort();
                 ids.dedup();
                 fetch_covers(&session, ids);
+                if let Ok(token) = platform::bearer(Some(&session)) {
+                    crate::listings::fetch_pictures(
+                        &token,
+                        loaded
+                            .listings
+                            .iter()
+                            .filter_map(|row| row.picture_id.clone()),
+                    );
+                }
             }
             Box::new(move |s: &mut Studio| {
                 let store = &mut s.platform.store;
@@ -1491,14 +1509,24 @@ impl Studio {
         let store = &mut self.platform.store;
         store.review_tab = tab;
         store.review_pick = None;
+        store.catalog_pick = None;
+        store.editing = None;
         store.checks = None;
         store.events.clear();
         store.confirm = None;
     }
 
+    /// Open something from Enedi's own catalog. There is nothing to decide on it.
+    pub fn pick_review_catalog(&mut self, key: &str) {
+        self.set_review_tab(ReviewTab::Approved);
+        self.platform.store.catalog_pick = Some(key.to_string());
+    }
+
     pub fn pick_review(&mut self, id: &str) {
         let store = &mut self.platform.store;
         store.review_pick = Some(id.to_string());
+        store.catalog_pick = None;
+        store.editing = None;
         store.checks = None;
         store.events.clear();
         store.confirm = None;
