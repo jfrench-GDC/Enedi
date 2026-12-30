@@ -1,5 +1,7 @@
 # Engine completeness contract (D-022)
 
+> The Python files named here were removed in M6. [The ownership ledger](ownership.md) says which Rust code does each job now.
+
 Each studied family must be a **full, scenario-ready engine**: exact to the family's
 published dice procedures (as already stated in `engine/dmcore/book.py`), usable
 to author scenarios, with a customized RHSP.

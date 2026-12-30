@@ -5,10 +5,10 @@
 | Tool | Where |
 | --- | --- |
 | rustfmt | `python tools/agent_ci.py --core` (`cargo fmt --check` on `core/`); `cargo fmt --check` on `studio/` in the Tests and Studio workflows |
-| Clippy, warnings denied | same script, `--all-targets --features python -- -D warnings` |
+| Clippy, warnings denied | same script, `--all-targets -- -D warnings` |
 | `cargo test` | `core/` on macOS and Windows; `studio/` and `web/` on the Tests workflow (Linux) and the Studio workflow (macOS), all via `tools/agent_ci.py` |
-| pytest | Engine suite from `engine/`, then `core/tests`, in the `engine` job of the Tests and Studio workflows (`--engine`); the Rules core file list including `core/tests` on Windows (`--rules`). `test_m2_pile_game.py` compiles Studio, so it runs in the `studio` job of the same two workflows (`--studio`) and in its own Windows job (`--studio-book`) |
-| Golden procedure tapes | `python tools/agent_ci.py --tapes` (`--check` and `--executor rust` from `engine/`) |
+| pytest | Engine suite from `engine/`, in the `engine` job of the Tests and Studio workflows (`--engine`), and on Windows (`--rules`). The tests talk to `enedi_host` and `test_table`, which they build |
+| Golden procedure tapes | `cargo test --locked --manifest-path core/Cargo.toml --test executor_tapes`, which `--core` runs with the rest |
 | Acceptance, contrast, screenshot diff, Playwright, axe fixture | `.github/workflows/quality.yml` |
 | Shop and social-sync function tests | Quality workflow `platform-functions` (`npm test` in each function folder). Rust service logic is `cargo test --locked --manifest-path core/Cargo.toml --lib platform`. Native join, LAN and stream are `cargo test --locked --manifest-path core/Cargo.toml --lib table_host` and `--lib host_http` |
 | Design-system token check and lab fixtures | Quality workflow `design-system` (`design/system/build.py --check`, `node --test design/system/lab.test.js`) |
@@ -18,7 +18,7 @@
 | Tool | What it is for |
 | --- | --- |
 | Ignored `shoot_*` tests | Look at native Studio after a UI change |
-| Playwright (`e2e/`) | Light marketing page, player and GM desk smoke, axe fixture. The Quality workflow runs them |
+| Playwright (`e2e/`) | Light marketing page, the site demo, live tables in three browsers, axe fixture. The Quality workflow runs them |
 | axe-core | `e2e/tests/axe.spec.ts` fails a nameless button. Full desk pages are not gated yet |
 | `cargo-mutants` | Tests that still pass when the behaviour is broken |
 | `proptest` / Hypothesis | Combinations of rules state the examples miss |

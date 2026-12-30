@@ -31,4 +31,4 @@ npx playwright test
 
 Add an axe pass (`@axe-core/playwright`) when you change a web flow. That package is not installed yet. Keyboard the same flow even after axe is clean.
 
-Player and GM pages under `engine/dmcore/web/` need their own Playwright projects when those screens change. A marketing screenshot does not cover them, and a Studio PNG does not cover either.
+The player and GM desks in a browser are Studio itself. `e2e/tables` plays live tables there. A marketing screenshot does not cover them.

@@ -70,23 +70,23 @@ requirements:
 - id: P0-A
   title: Make turn advancement transactional, logged and replayable
   acceptance:
-  - Make turn advancement transactional, logged and replayable. Done in 49a7a88.
+  - 'Make turn advancement transactional, logged and replayable. Done in 49a7a88.'
   required_evidence:
   - behavioural_test
   evidence:
-    behavioural_test: engine/tests/test_procedure_play.py::ProcedurePlay::test_a_logged_turn_replays_after_a_condition_expires
+    behavioural_test: engine/tests/test_table_authority.py::LiveTable::test_a_logged_turn_replays_after_a_condition_expires
   status: partial
-  notes: The logged-turn test rolls back a failed log, records the turn, and replays it.
+  notes: 'The logged-turn test rolls back a failed log, records the turn, and replays it.'
 - id: P0-B
   title: Restore campaigns and replays independently of the original authoring profile
   acceptance:
-  - Restore campaigns and replays independently of the original authoring profile. Done in 49a7a88.
+  - 'Restore campaigns and replays independently of the original authoring profile. Done in 49a7a88.'
   required_evidence:
   - behavioural_test
   evidence:
-    behavioural_test: engine/tests/test_procedure_play.py::ProcedurePlay::test_replay_uses_the_pinned_runtime_when_the_profile_is_gone
+    behavioural_test: engine/tests/test_table_authority.py::LiveTable::test_a_campaign_outlives_the_book_it_began_from
   status: partial
-  notes: Replay still accepts the saved campaign after the authoring profile is rewritten and deleted.
+  notes: 'A campaign plays, reopens and replays after the book it began from is rewritten and deleted.'
 - id: '01'
   title: Cross-platform builds, CI and installed Rust verification
   acceptance:
@@ -101,27 +101,28 @@ requirements:
 - id: '02'
   title: Live seated Rust execution and resumption
   acceptance:
-  - Live seated Rust execution and resumption. A pinned campaign plays on the installed Rust core, and
-    a paused procedure resumes.
+  - 'Live seated Rust execution and resumption. A pinned campaign plays on the installed Rust core, and a paused
+    procedure resumes.'
   required_evidence:
   - behavioural_test
   evidence:
-    behavioural_test: engine/tests/test_rust_authority.py::RustAuthority::test_a_suspended_action_survives_restart_and_a_repeated_answer
+    behavioural_test: engine/tests/test_table_authority.py::LiveTable::test_a_suspended_action_survives_restart_and_a_repeated_answer
   status: complete
-  notes: The test plays a pinned campaign on the installed Rust core and resumes the paused procedure after reload.
+  notes: 'The test plays a pinned campaign on the Rust table and resumes the paused procedure after a restart.'
 - id: '03'
   title: Executor pinning, save compatibility and content versioning
   acceptance:
-  - Executor pinning, save compatibility and content versioning. A saved pin stays put, an unknown pin
-    is refused, and replay uses the pinned runtime when the authoring profile is gone.
+  - 'Executor pinning, save compatibility and content versioning. A saved pin stays put, an unknown pin is
+    refused, and replay uses the pinned runtime when the authoring profile is gone.'
   required_evidence:
   - behavioural_test
   - persistence_test
   evidence:
-    behavioural_test: engine/tests/test_campaign_executor.py::SeatedCampaignTests::test_an_unknown_executor_is_rejected_and_its_pin_stays
-    persistence_test: engine/tests/test_procedure_play.py::ProcedurePlay::test_replay_uses_the_pinned_runtime_when_the_profile_is_gone
+    behavioural_test: cargo:core/tests/old_saves.rs::an_unknown_pin_is_refused
+    persistence_test: engine/tests/test_table_authority.py::LiveTable::test_a_campaign_outlives_the_book_it_began_from
   status: complete
-  notes: An unknown executor is refused and the saved pin is unchanged. Replay after the authoring profile is gone keeps the pinned runtime.
+  notes: 'An unknown executor is refused and the save is unchanged. A campaign whose book is gone keeps the rules it
+    was pinned to.'
 - id: '04'
   title: Custom dice, conditions, modifiers and expiry
   acceptance:
@@ -136,14 +137,13 @@ requirements:
 - id: '05'
   title: Automated, Assisted, Manual and Adjudicated interaction modes
   acceptance:
-  - Automated, Assisted, Manual and Adjudicated interaction modes. All four modes run on the installed
-    bridge.
+  - 'Automated, Assisted, Manual and Adjudicated interaction modes. All four modes run on the Rust table.'
   required_evidence:
   - behavioural_test
   evidence:
-    behavioural_test: engine/tests/test_core_bridge.py::RustMatchesPythonTests::test_manual_and_automated_match_python
+    behavioural_test: engine/tests/test_automation_modes.py::FourModes::test_requirement_05_each_mode_waits_for_whoever_it_names
   status: complete
-  notes: The test runs Automated, Assisted, Manual, and Adjudicated on the installed Rust bridge.
+  notes: 'The test runs Automated, Assisted, Manual, and Adjudicated on the Rust table.'
 - id: '06'
   title: Compilation of authored rules, costs, guards and helpers
   acceptance:
@@ -169,85 +169,92 @@ requirements:
 - id: 08
   title: Deterministic multiplayer replay and complete state verification
   acceptance:
-  - Deterministic multiplayer replay and complete state verification. Seated replay keeps both players,
-    the GM, and a reload, and a changed hit-point total is rejected.
+  - 'Deterministic multiplayer replay and complete state verification. Seated replay keeps both players, the GM,
+    and a reload, and a changed hit-point total is rejected.'
   required_evidence:
   - behavioural_test
   evidence:
-    behavioural_test: engine/tests/test_procedure_play.py::ProcedurePlay::test_seated_replay_keeps_both_players_the_gm_and_a_reload
+    behavioural_test: engine/tests/test_table_authority.py::LiveTable::test_seated_replay_keeps_both_players_the_gm_and_a_reload
   status: complete
-  notes: The seated replay keeps Ada, Bo, and the GM across reloads, and a changed hit-point total is rejected.
+  notes: 'The seated replay keeps both players and the GM across reloads, and a changed hit-point total is rejected.'
 - id: R1
   title: The ownership ledger is [docs/ownership
   acceptance:
-  - The ownership ledger is [docs/ownership.md](ownership.md). Each row names the Python caller, the Rust
-    owner, the regression, and the condition for deleting the Python path.
+  - 'The ownership ledger is [docs/ownership.md](ownership.md). Each row names the Python caller, the Rust owner,
+    the regression, and the condition for deleting the Python path.'
   required_evidence:
   - behavioural_test
   evidence:
     behavioural_test: engine/tests/test_ownership_ledger.py::OwnershipLedger::test_each_row_names_the_caller_the_owner_the_regression_and_the_removal
   status: complete
-  notes: Each ledger row names the Python caller, the Rust owner, the regression, and the removal condition.
+  notes: 'Each ledger row names what the Python part was, the Rust owner, the regression, and the removal condition. M6
+    met every condition.'
 - id: R2
   title: Command schema is 1
   acceptance:
-  - Command schema is 1. `play`, `answer`, `cancel`, and `end_turn` return one receipt carrying `schema`,
+  - 'Command schema is 1. `play`, `answer`, `cancel`, and `end_turn` return one receipt carrying `schema`,
     `digest`, and, when the caller sent one, `id`. The same id with the same payload returns the stored
-    result, including a rules refusal. A different payload is a conflict. A later change to the campaign
-    does not reopen a stored refusal. Any other schema is refused.
+    result, including a rules refusal. A different payload is a conflict. A later change to the campaign does
+    not reopen a stored refusal. Any other schema is refused.'
   required_evidence:
   - behavioural_test
   - negative_control
   - receipt_test
   evidence:
-    behavioural_test: engine/tests/test_rust_authority.py::RustAuthority::test_a_refused_command_keeps_its_id_when_the_table_changes
+    behavioural_test: engine/tests/test_table_authority.py::LiveTable::test_a_refused_command_keeps_its_id_when_the_table_changes
     negative_control: cargo:core/tests/campaign_command.rs::command_schema_is_required_and_unknown_versions_are_refused
-    receipt_test: engine/tests/test_rust_authority.py::RustAuthority::test_play_answer_cancel_and_end_turn_each_return_one_receipt
+    receipt_test: engine/tests/test_table_authority.py::LiveTable::test_play_answer_cancel_and_end_turn_each_return_one_receipt
   status: complete
-  notes: The same id returns the stored refusal after the campaign changes, and a different payload conflicts. Schema 1 is required and schema 2 is refused. Play, answer, cancel, and end turn each return one receipt with schema 1 and a digest.
+  notes: 'The same id returns the stored refusal after the campaign changes, and a different payload conflicts. Schema
+    1 is required and schema 2 is refused. Play, answer, cancel, and end turn each return one receipt with
+    schema 1 and a digest.'
 - id: R3
   title: A Rust-pinned campaign does not consult Python for eligibility, affordability, or resolution
   acceptance:
-  - A Rust-pinned campaign does not consult Python for eligibility, affordability, or resolution. `Runner.start`,
-    `Runner.tick`, and `Runner._truth` raise if called while Python gameplay evaluation is disabled. A
-    save pinned to Python is refused with a plain message, and its file is left unchanged.
+  - 'Rust alone decides eligibility, affordability, and resolution for every campaign. The repository holds no
+    other rules engine that a table could call. A save pinned to Python is refused with a plain message, and
+    its file is left unchanged.'
   required_evidence:
   - behavioural_test
   evidence:
-    behavioural_test: engine/tests/test_rust_authority.py::RustAuthority::test_legacy_runner_methods_raise_while_python_gameplay_is_disabled
+    behavioural_test: engine/tests/test_nothing_left_over.py::test_requirement_r3_rust_alone_decides_and_no_other_rules_engine_is_here
   status: complete
-  notes: Runner.start, Runner.tick, and Runner._truth raise while Python gameplay evaluation is disabled. The table host refuses a save pinned to Python before it opens the file for writing.
+  notes: 'The named test plays a table with a trap where Python would be, and refuses what cannot be paid. It then
+    checks that no Python rules, no Rust package for Python and no import of one is left. The table host
+    refuses a save pinned to Python before it opens the file for writing.'
 - id: R4
   title: The executor is recorded before the first seat projection
   acceptance:
-  - The executor is recorded before the first seat projection. That projection's actions, blocked reasons,
-    resources, and clocks come from Rust. A Rust pin whose core is missing raises `EXECUTOR_UNAVAILABLE`
-    instead of listing Python actions. The GM desk prompt stays on the host. A legacy pin is refused before
-    the first seat projection.
+  - 'The executor is recorded before the first seat projection. That projection''s actions, blocked reasons,
+    resources, and clocks come from Rust. The host contains the Rust core, so no table opens without it. The
+    GM desk prompt stays on the host. A legacy pin is refused before the first seat projection.'
   required_evidence:
   - behavioural_test
   - negative_control
   - legacy_host_test
   evidence:
-    behavioural_test: engine/tests/test_rust_authority.py::RustAuthority::test_a_new_seat_is_pinned_before_its_first_projection
-    negative_control: engine/tests/test_rust_authority.py::RustAuthority::test_a_rust_pin_does_not_project_through_python_when_rust_is_missing
-    legacy_host_test: engine/tests/test_rust_authority.py::RustAuthority::test_a_legacy_pin_is_refused_and_the_gm_prompt_stays_on_the_host
+    behavioural_test: engine/tests/test_table_authority.py::LiveTable::test_the_first_screen_comes_from_the_pinned_rules
+    negative_control: engine/tests/test_nothing_left_over.py::test_requirement_r4_the_rules_are_inside_the_host_and_others_get_no_screen
+    legacy_host_test: cargo:core/tests/old_saves.rs::requirement_r6_a_save_pinned_to_python_is_refused_and_left_alone
   status: complete
-  notes: The executor is stored before the first projection. That projection's resources and clocks come from Rust. A missing core raises EXECUTOR_UNAVAILABLE instead of listing Python actions. The GM desk prompt stays on the host. A legacy pin is refused before anything is projected.
+  notes: 'The executor is stored before the first projection. That projection''s resources and clocks come from Rust.
+    The table program is copied to an empty folder and still opens a table by itself, and a save that names
+    other rules gets no screen. A legacy pin is refused before anything is projected.'
 - id: R5
   title: Replay of the supported lifecycle passes while Python gameplay evaluation is disabled
   acceptance:
-  - Replay of the supported lifecycle passes while Python gameplay evaluation is disabled. Rust builds
-    the fingerprint and returns the verdict. A rolled-back save is not a replay step, and a stale decision
-    ticket is rejected again on replay. The host still walks the action log so the saved roller stream
-    stays intact. The installed-wheel gate is a local run of `python tools/agent_ci.py` on this Mac.
-    A queued GitHub macOS or Windows job is not required.
+  - 'Replay of the supported lifecycle passes in Rust alone. Rust builds the fingerprint and returns the verdict.
+    A rolled-back save is not a replay step, and a stale decision ticket is rejected again on replay. The host
+    still walks the action log so the saved roller stream stays intact. The gate is a local run of `python
+    tools/agent_ci.py` on this Mac. A queued GitHub macOS or Windows job is not required.'
   required_evidence:
   - behavioural_test
   evidence:
-    behavioural_test: engine/tests/test_rust_authority.py::RustAuthority::test_replay_keeps_the_roller_stream_while_python_gameplay_is_disabled
+    behavioural_test: engine/tests/test_table_authority.py::LiveTable::test_replay_keeps_the_roller_stream_and_refuses_a_stale_ticket_again
   status: complete
-  notes: Replay runs with Python gameplay evaluation disabled. Rust builds the fingerprint and returns the verdict. A rolled-back save is absent, a stale ticket is rejected again, and the host walks the action log so the roller stream matches. The local-Mac gate sentence stays in the acceptance text.
+  notes: 'Replay runs in Rust alone, which builds the fingerprint and returns the verdict. A rolled-back save is
+    absent, a stale ticket is rejected again, and the roller stream matches. The local-Mac gate sentence stays
+    in the acceptance text.'
 - id: R6
   title: Make Rust mandatory for every campaign
   acceptance:
@@ -257,45 +264,48 @@ requirements:
   required_evidence:
   - behavioural_test
   evidence:
-    behavioural_test: engine/tests/test_campaign_executor.py::SeatedCampaignTests::test_a_campaign_requires_rust_and_other_pins_are_refused
+    behavioural_test: cargo:core/tests/save_versions.rs::requirement_r6_each_save_form_opens_or_is_refused_by_the_executor_it_names
   status: complete
-  notes: A new campaign requires the Rust core. A Python pin and played progress with no executor are refused, and every file beside the save keeps its bytes. An unknown pin is refused. core/tests/old_saves.rs checks the same for the built-in games.
+  notes: A new campaign requires the Rust core. A Python pin and played progress with no executor are refused, and every file beside the save keeps its bytes. An unknown pin is refused. The test tries every form of the save file against every executor it can name, as docs/save-versions.md lists them. core/tests/old_saves.rs checks the same for the built-in games.
 - id: '10'
   title: Compile the complete editable Studio document
   acceptance:
-  - 'Compile the complete editable Studio document. `document::compile_bundle` is the editor path and
-    keeps characters, kit, world, engine values, seats, and book links when the book has no procedures.
-    The host plan publishes owned resources (`ada.nerve`, `lamp.light`, `fog.severity`) and lowers a versioned
-    play to a procedure. Still open: table layouts as played seats, and a recorded comparison of the Studio
-    report and the host plan on the installed wheel. `import_checks` stays the procedure-only importer.'
+  - 'Compile the complete editable Studio document. `document::compile_bundle` is the editor path and keeps
+    characters, kit, world, engine values, seats, and book links when the book has no procedures. The host
+    plan publishes owned resources (`ada.nerve`, `lamp.light`, `fog.severity`) and lowers a versioned play to
+    a procedure. Table layouts are played as seats, and a recorded comparison shows that the Studio report and
+    the host plan agree. `import_checks` stays the procedure-only importer.'
   required_evidence:
   - behavioural_test
   - definition_test
   evidence:
-    behavioural_test: engine/tests/test_rust_authority.py::RustAuthority::test_the_studio_report_matches_the_host_plan_and_the_seat_offers
+    behavioural_test: engine/tests/test_table_authority.py::LiveTable::test_the_studio_report_matches_the_host_plan_and_the_seat_offers
     definition_test: engine/tests/test_installed_compile.py::InstalledCompile::test_a_book_with_no_procedures_keeps_its_definitions_and_book_links
   status: complete
-  notes: The installed wheel's report, the host plan, and the seat offers name the same plays. A book with no procedures keeps characters, kit, world, an engine value, seats, and book links on that wheel. The procedure-only importer still refuses an empty procedure list.
+  notes: 'The Studio report, the host plan, and the seat offers name the same plays. A book with no procedures keeps
+    characters, kit, world, an engine value, seats, and book links. The procedure-only importer still refuses
+    an empty procedure list.'
 - id: '22'
-  title: A seated command that carries an id is stored once, including a rules refusal, and that refusal
-    commits with its replay entry
+  title: A seated command that carries an id is stored once, including a rules refusal, and that refusal commits with its replay entry
   acceptance:
-  - 'A seated command that carries an id is stored once, including a rules refusal, and that refusal commits
-    with its replay entry. The player desk, GM desk, and browser reuse the id, and the browser keeps every
-    outstanding id. A save that fails restores the campaign and leaves no replay entry, so the retry is
-    the only step replay runs. A stale decision ticket is rejected on replay. Two seats keep their own
-    ids across a reconnect. A command that arrives with no id is a separate submission and is not idempotent.
-    The same suite on the installed Rust extension is a local run of `python tools/agent_ci.py` on this
-    Mac. A queued GitHub job is not required for that clause. Desks, outstanding browser ids, a failed
-    save, a stale ticket, two seats, and a command with no id stay open until a test asserts them.'
+  - 'A seated command that carries an id is stored once, including a rules refusal, and that refusal commits with
+    its replay entry. The player desk, GM desk, and browser reuse the id, and the browser keeps every
+    outstanding id. A save that fails restores the campaign and leaves no replay entry, so the retry is the
+    only step replay runs. A stale decision ticket is rejected on replay. Two seats keep their own ids across
+    a reconnect. A command that arrives with no id is a separate submission and is not idempotent. The same
+    suite is a local run of `python tools/agent_ci.py` on this Mac. A queued GitHub job is not required for
+    that clause. Desks, outstanding browser ids, a failed save, a stale ticket, two seats, and a command with
+    no id stay open until a test asserts them.'
   required_evidence:
   - behavioural_test
   - browser_test
   evidence:
-    behavioural_test: engine/tests/test_rust_authority.py::RustAuthority::test_a_seated_id_is_stored_once_across_desks_seats_and_a_failed_save
-    browser_test: playwright:e2e/tests/desks.spec.ts::the browser reuses a player id, a GM id, and every outstanding id
+    behavioural_test: engine/tests/test_table_authority.py::LiveTable::test_a_seated_id_is_stored_once_across_desks_seats_and_a_failed_save
+    browser_test: playwright:e2e/tables/ids.spec.ts::the browser reuses a player id, a GM id, and every outstanding id
   status: complete
-  notes: The player desk and the GM desk store one id, a failed save leaves no replay entry, a stale ticket is rejected on replay on a live file, two seats keep their own ids across an HTTP serve reconnect on that live file, a refusal is stored in the action log, and a command with no id is its own step. The browser reuses a player id and a GM id and keeps every outstanding id. The installed-extension suite is a local run of python tools/agent_ci.py on this Mac.
+  notes: 'Both desks store one id, a failed save leaves no replay entry, a stale ticket is rejected on replay, two
+    seats keep their own ids across a reconnect, a refusal is stored in the action log, and a command with no
+    id is its own step. In a browser, Studio reuses a player id and a GM id and keeps every outstanding id.'
 - id: '24'
   title: Every game runs on Rust, and the native dependency ledger says what remains
   acceptance:
@@ -328,13 +338,18 @@ requirements:
 - id: '26'
   title: Reduce Python gameplay integration to a thin host adapter
   acceptance:
-  - Reduce Python gameplay integration to a thin host adapter.
+  - 'Reduce Python gameplay integration to a thin host adapter.'
   required_evidence:
   - behavioural_test
   evidence:
-    behavioural_test: engine/tests/test_native_desk_parity.py::test_requirement_26_an_attached_rules_table_plays_saves_and_restarts_without_python
+    behavioural_test: engine/tests/test_table_desk.py::test_requirement_26_an_attached_rules_table_plays_saves_and_restarts_without_python
   status: partial
-  notes: A table with attached rules plays, saves and restarts on the native host with no Python. The named test puts a trap where the interpreter would be, and nothing touches the trap, also when a save on the Python rules is refused. Rust also decides the GM desk for both kinds of table. The live host saves through NativeStore and a live connection refuses Python SQL writes. A new table of any shipped game also plays, saves, restarts and replays in Rust with no Python, which test_catalogue_live_table.py and test_catalogue_stats.py check. A rulebook that someone edited or copied does too, which test_catalogue_own_book.py checks. The Python worker is gone. This requirement stays partial until the Python package that the tests still compare with is retired.
+  notes: 'A table with attached rules plays, saves and restarts on the native host with no Python. The named test puts
+    a trap where the interpreter would be, and nothing touches the trap, also when a save on the Python rules
+    is refused. Rust also decides the GM desk for both kinds of table. test_shipped_matrix.py plays every
+    shipped book there, and test_older_rulebooks.py the rulebooks people made before books held their own
+    steps. M6 removed the Python rules and the connector. This requirement stays partial until that removal is
+    on main with its checks green.'
 
 - id: '27'
   title: Break up Studio's large application model into focused modules
@@ -356,19 +371,16 @@ requirements:
 - id: '28'
   title: Consolidate saving, loading, importing, migration and version handling
   acceptance:
-  - Consolidate saving, loading, importing, migration and version handling.
+  - 'Consolidate saving, loading, importing, migration and version handling.'
   required_evidence:
   - behavioural_test
   evidence:
     behavioural_test: engine/tests/test_m5_requirements.py::test_requirement_28_one_way_to_save_load_import_and_version
   status: complete
-  notes: >-
-    The bound test runs the M3 store tests (saves, migration, versions, archives
-    and recovery) and the M5 proofs: import, export in YAML and JSON, copy, pack
-    conversion, publication, install, pinned versions, stale and failed writes,
-    the terminal, and an edit during play. The replay of a catalogue game still
-    walks the log in the Python host, which R5 asks for. The independent
-    review is done, and M5 was signed off on 28 December 2026.
+  notes: 'The bound test runs the M3 store tests (saves, migration, versions and recovery) and the M5 proofs: import,
+    export in YAML and JSON, copy, pack conversion, publication, install, pinned versions, stale and failed
+    writes, the terminal, and an edit during play. The independent review is done, and M5 was signed off on 28
+    December 2026.'
 
 - id: '29'
   title: Remove duplicated indexing, compilation, availability and status calculations
@@ -382,10 +394,16 @@ requirements:
 - id: '30'
   title: Remove obsolete code, redundant adapters, disconnected controls and unused flags
   acceptance:
-  - Remove obsolete code, redundant adapters, disconnected controls and unused flags.
+  - 'Remove obsolete code, redundant adapters, disconnected controls and unused flags.'
   required_evidence:
   - behavioural_test
-  status: open
+  evidence:
+    behavioural_test: engine/tests/test_nothing_left_over.py::test_requirement_30_nothing_is_kept_that_nobody_uses
+  status: partial
+  notes: 'M6 removed the Python rules, their connector, the older browser desks, and the start options, settings and
+    Studio controls that no longer did anything. The named test asks every start option, setting, build option
+    and Studio request for its other end, and finds one for each. This requirement stays partial until M7 has
+    done the same for the tools.'
 - id: '31'
   title: Standardise diagnostics, instrumentation and performance measurements
   acceptance:

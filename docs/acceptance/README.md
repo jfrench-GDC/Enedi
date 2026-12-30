@@ -8,9 +8,9 @@ Evidence identities:
 
 | Identity | Example |
 | --- | --- |
-| Pytest file or node | `engine/tests/test_executable_fields.py::test_the_inventory_is_closed_and_each_edit_changes_play` |
+| Pytest file or node | `engine/tests/test_nothing_left_over.py::test_requirement_30_nothing_is_kept_that_nobody_uses` |
 | Rust test | `cargo:core/tests/file.rs::test_name` |
-| Browser test | `playwright:e2e/tests/desks.spec.ts` |
+| Browser test | `playwright:e2e/tables/ids.spec.ts` |
 
 The checker compares the worktree with the trusted base: `origin/main`, or the pull-request base on GitHub. Rewriting a requirement and updating `locks.json` in the same change is rejected. Deleting a requirement and its lock together is rejected. A new entry in `approvals.yaml` can name the new hash, the approver, and the reason, and the lock has to match that text. An approval that is already on the base does not cover a later rewrite. `ACCEPTANCE_BASE` cannot point the checker at another commit while `origin/main` exists.
 

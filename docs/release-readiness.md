@@ -1,5 +1,7 @@
 # Release readiness: first external users
 
+> The Python files named here were removed in M6. [The ownership ledger](ownership.md) says which Rust code does each job now.
+
 **Status:** working list, updated 2026-12-10 after the first fix pass. Opened 2026-12-10 from a code audit and a fresh-profile visual pass of the native Studio.
 **Goal:** a signed build a cold creator can install, open, edit Dicebound, Check, Save, play, quit, and resume — the U5/U6 gates in [roadmap-platform.md](./roadmap-platform.md) — without a facilitator, a terminal, or YAML.
 

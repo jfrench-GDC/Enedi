@@ -1,5 +1,7 @@
 # Mnestic / Cozo licence note (engineering)
 
+> The Python files named here were removed in M6. [The ownership ledger](ownership.md) says which Rust code does each job now.
+
 **Status:** eng-facing inventory for desktop dual-write evaluation — **not** a legal opinion.  
 **Related:** [open-questions O-012](open-questions.md), [design-graph-memory.md](design-graph-memory.md), [decision-log D-002b](decision-log.md)
 

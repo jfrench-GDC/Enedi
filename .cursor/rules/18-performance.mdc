@@ -3,7 +3,6 @@ description: Keep authoring and play responsive
 globs:
   - "studio/src/**/*.rs"
   - "core/src/**/*.rs"
-  - "engine/dmcore/**/*.py"
 alwaysApply: false
 ---
 

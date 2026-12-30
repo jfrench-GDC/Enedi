@@ -1,7 +1,6 @@
 ---
 description: Campaign saves, command identity, and reproducible resume
 globs:
-  - "engine/dmcore/**/*.py"
   - "core/src/**/*.rs"
 alwaysApply: false
 ---

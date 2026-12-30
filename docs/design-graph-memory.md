@@ -1,5 +1,7 @@
 # Design: Graph Memory (Mnestic dual-write)
 
+> The Python files named here were removed in M6. [The ownership ledger](ownership.md) says which Rust code does each job now.
+
 **Status:** design + tech plan (in progress)  
 **Scope:** durable graph memory for world, rules/procedures, scenario content, play events, and speech — queried for AI GM evidence packs without replacing the engine store.  
 **Code today:** `engine/dmcore/mnestic_store.py`, `engine/dmcore/graph.py`, `engine/dmcore/state.py` (dual-write on save), `engine/tests/test_mnestic_parity.py`  
@@ -35,7 +37,7 @@ Kinds are logical; physical Mnestic relations may denormalize fields (as today: 
 
 ### Frozen (P3+) — O-021 resolved 2026-12-03
 
-**Single source of truth:** [`engine/dmcore/ontology.py`](../engine/dmcore/ontology.py).
+**Single source of truth:** `engine/dmcore/ontology.py`.
 
 P0–P3 landed the emit shapes; they are now pinned so packs/tests do not thrash:
 

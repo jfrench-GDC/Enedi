@@ -18,18 +18,18 @@ Each row was played side by side with the Python rules until both gave the same 
 | Games that the Playtest page plays by itself, and their replay | `core/src/stats` | 21 games, each played twice and replayed | `core/tests/recorded_tables.rs` |
 | Procedure games | `core/src/executor.rs`, `core/src/session_host.rs` | 461 tapes | `core/tests/executor_tapes.rs` |
 
-`engine/tests/record_play.py` and `engine/tests/record_table.py` made the recordings. Each keeps a game only when the comparison with the Python rules passed.
+The recordings were made while the Python rules were still here, and each game was kept only when both gave the same answers. They are fixed expected values now. Nothing in the repository can make them again.
 
 ## What still uses Python
 
-None of these is part of playing. [M6](plan.md#m6--retire-the-interpreter-safely) and [M7](plan.md#m7--port-the-tools-that-build-and-verify-enedi) remove them.
+None of these is part of playing, and the app does not carry a Python. [M6](plan.md#m6--retire-the-interpreter-safely) removed the Python rules, the Python bindings of the Rust core, the older browser desks and the generator of Studio's catalogue. [M7](plan.md#m7--port-the-tools-that-build-and-verify-enedi) moves the rest.
 
 | Use | Where | Removed in |
 |---|---|---|
-| The Python rules, which the engine tests still run and compare with | `engine/dmcore`, `engine/tests` | M6 |
-| The Python bindings of the Rust core, which those tests call | `core/src/lib.rs`, feature `python` | M6 |
-| Making the shipped rules and Studio's catalogue from the Python rules | `studio/build_catalog.py` | M7 |
-| Quality checks, the acceptance register and the test runner | `tools`, `engine/scripts` | M7 |
+| Tests that start `enedi_host` or `test_table` and talk to it as a player would | `engine/tests` | M7 |
+| Quality checks, the acceptance register and the test runner | `tools` | M7 |
+| Building and checking the Mac app | `packaging/macos` | M7 |
+| The website's own checks | `site` | M7 |
 
 ## Libraries outside Rust
 
@@ -40,4 +40,4 @@ None of these is part of playing. [M6](plan.md#m6--retire-the-interpreter-safely
 
 ## Related
 
-[What stays in Python after M2](mechanics-audit.md#what-stays-in-python-after-m2) lists the parts of the Python rules and what lets each one go. [The ownership ledger](ownership.md) names the caller, the Rust owner and the regression for each responsibility.
+[The ownership ledger](ownership.md) says what each part of the Python rules did, which Rust code does it now, and the regression for it. [The retired Python tests](python-test-retirement.md) names the replacement of each test that left with them.

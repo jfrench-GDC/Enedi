@@ -1,5 +1,7 @@
 # Roadmap: Platform North Star + Usability
 
+> The Python files named here were removed in M6. [The ownership ledger](ownership.md) says which Rust code does each job now.
+
 **Status:** living plan (design accepted — [D-025](decision-log.md); build phased)  
 **North star:** a local-first, multi-seat table where authors compose playable rules from kernels, the world and talk live in a queryable graph, AI proposes document patches (not silent state), and the desk stays legible under real play.  
 **Design pillars:** [design-rules-kernels.md](./design-rules-kernels.md) · [design-graph-memory.md](./design-graph-memory.md) · [design-ai-authoring.md](./design-ai-authoring.md)

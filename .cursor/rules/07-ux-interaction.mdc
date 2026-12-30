@@ -4,9 +4,6 @@ globs:
   - "studio/src/**/*.rs"
   - "site/**/*.css"
   - "site/**/*.html"
-  - "engine/dmcore/web/**/*.css"
-  - "engine/dmcore/web/**/*.html"
-  - "engine/dmcore/web/**/*.js"
 alwaysApply: false
 ---
 
