@@ -94,7 +94,7 @@ _STEP_KEYS = {
     "face": _STEP_COMMON | {"die", "index", "attribute", "resource"},
     "pool": _STEP_COMMON,
     "react": _STEP_COMMON | {"die", "blow", "attribute", "cost", "defence"},
-    "strike": _STEP_COMMON | {"attribute", "damage", "ac", "sides", "cost", "auto_hit", "auto_miss"},
+    "strike": _STEP_COMMON | {"attribute", "damage", "ac", "sides", "cost", "auto_hit", "auto_miss", "penalty"},
     "reveal": _STEP_COMMON | {"card", "zone"},
     "search": _STEP_COMMON | {"zone", "card"},
     "exchange": _STEP_COMMON | {"left", "right"},
@@ -3135,7 +3135,7 @@ class Runner:
 
     def strike_room(self, actor: str, step: dict) -> None:
         """Refuse before the roll when this pool cannot pay the named point."""
-        if any(key in step for key in ("sides", "cost", "auto_hit", "auto_miss")):
+        if any(key in step for key in ("sides", "cost", "auto_hit", "auto_miss", "penalty")):
             raise ValueError("This authored check requires the Rust executor")
         self._seed_pool(actor)
         attribute = str(step.get("attribute") or "")

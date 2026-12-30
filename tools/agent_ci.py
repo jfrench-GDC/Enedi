@@ -199,9 +199,10 @@ def _engine_pytest(*args: str) -> Step:
     )
 
 
-def engine_pytest_step() -> Step:
+def engine_pytest_step(part: str | None = None) -> Step:
     ignored = [f"--ignore={path}" for path in BUILDS_STUDIO]
-    return _engine_pytest("-rs", "--durations=15", *SIDE_BY_SIDE, *ignored)
+    share = [f"--part={part}", "tests"] if part else []
+    return _engine_pytest("-rs", "--durations=15", *SIDE_BY_SIDE, *ignored, *share)
 
 
 def studio_pytest_step(full: bool) -> Step:
@@ -293,6 +294,8 @@ def build_plan(args: argparse.Namespace) -> list[Step]:
         args.core or args.engine or args.studio or args.tapes or args.rules or args.studio_book
     )
     full = args.all or (not named and args.executor is None)
+    # Only the engine suite is split. What goes with it runs beside part 1.
+    first = args.part is None or args.part.startswith("1/")
     steps: list[Step] = []
     if full or args.engine or args.rules or args.studio or args.studio_book:
         steps.append(maturin_step())
@@ -300,9 +303,10 @@ def build_plan(args: argparse.Namespace) -> list[Step]:
     if full or args.engine or args.studio:
         steps.append(host_step())
     if full or args.engine:
-        steps.append(web_step())
-        steps.append(engine_pytest_step())
-    if full or args.engine or args.rules:
+        if first:
+            steps.append(web_step())
+        steps.append(engine_pytest_step(args.part))
+    if (full or args.engine or args.rules) and first:
         # The engine suite has run the rest of the rules list by now.
         steps.append(rules_pytest_step(RULES_PYTEST if args.rules else ("core/tests",)))
     if full or args.core:
@@ -456,6 +460,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--engine",
         action="store_true",
         help="rebuild the core wheel, cargo test in web/, pytest from engine/, and core/tests",
+    )
+    parser.add_argument(
+        "--part",
+        metavar="N/M",
+        help="with --engine: run part N of M of the engine suite, for machines that share it",
     )
     parser.add_argument(
         "--studio",

@@ -30,7 +30,7 @@ pub(crate) const OWNERS: &[&str] = &[
     "personal", "shared", "party", "opponent", "location", "global",
 ];
 pub(crate) const TARGETS: &[&str] = &["self", "ally", "opponent", "object", "everyone", "random"];
-pub(crate) const OPS: &[&str] = &[
+pub const OPS: &[&str] = &[
     "roll",
     "read",
     "compare",
@@ -844,6 +844,103 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
     }
     cycles(&calls, &mut diags);
     diags
+}
+
+/// Roll settings that call one family's rules instead of the book's own.
+const FAMILY_ROLL: &[&str] = &["family", "call", "with"];
+const STORYTELLER_ROLL: &[&str] = &[
+    "difficulty",
+    "marginal_at",
+    "complete_at",
+    "exceptional_at",
+    "extra",
+];
+
+/// What a step names outside itself: the condition it may put on another
+/// character, the balance that lowers a strike, and the two rolls that belong
+/// to one family. Only a book with no binding version may still use those.
+fn named_targets(document: &Value, diags: &mut Vec<Diagnostic>) {
+    for (index, row) in rows(document, "conditions").iter().enumerate() {
+        if row
+            .get("other_write")
+            .is_some_and(|flag| !flag.is_boolean())
+        {
+            diags.push(diag(
+                &format!("conditions.{index}.other_write"),
+                "choose yes or no",
+            ));
+        }
+    }
+    let current = crate::input_sources::explicit(document);
+    for proc in rows(document, "procedures") {
+        let id = proc["id"].as_str().unwrap_or("?");
+        let steps = proc["steps"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+        step_targets(
+            document,
+            current,
+            steps,
+            &format!("procedures.{id}.steps"),
+            diags,
+        );
+    }
+}
+
+fn step_targets(
+    document: &Value,
+    current: bool,
+    steps: &[Value],
+    path: &str,
+    diags: &mut Vec<Diagnostic>,
+) {
+    for (index, step) in steps.iter().enumerate() {
+        let at = format!("{path}.{index}");
+        match step["op"].as_str() {
+            Some("condition") if step["target"] == "other" => {
+                let id = step["id"].as_str().or(step["as"].as_str()).unwrap_or("");
+                if !crate::offers::permits_other_condition(&document["conditions"], id) {
+                    diags.push(diag(
+                        &format!("{at}.target"),
+                        "allow another seat to change this condition",
+                    ));
+                }
+            }
+            Some("strike") => {
+                let named = step.get("penalty").filter(|id| !id.is_null());
+                if named.is_some_and(|id| {
+                    !rows(document, "resources")
+                        .iter()
+                        .any(|row| row["id"] == *id)
+                }) {
+                    diags.push(diag(
+                        &format!("{at}.penalty"),
+                        "missing reference. Choose a balance this book has",
+                    ));
+                }
+            }
+            Some("roll") if current => {
+                if matches!(step["instrument"].as_str(), Some("family" | "storyteller")) {
+                    diags.push(diag(
+                        &format!("{at}.instrument"),
+                        "only an older book can roll by one family's rules. Set this roll's dice, difficulty and results here",
+                    ));
+                }
+                for key in FAMILY_ROLL.iter().chain(STORYTELLER_ROLL) {
+                    if step.get(*key).is_some() {
+                        diags.push(diag(
+                            &format!("{at}.{key}"),
+                            &format!("ignored argument {key}"),
+                        ));
+                    }
+                }
+            }
+            _ => {}
+        }
+        for key in NESTED_STEPS {
+            if let Some(nested) = step[key].as_array() {
+                step_targets(document, current, nested, &format!("{at}.{key}"), diags);
+            }
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1705,7 +1802,8 @@ fn sheet_binding(sheet: Option<&Value>, path: &str, diags: &mut Vec<Diagnostic>)
     diags.push(diag(path, "unknown sheet binding"));
 }
 
-pub(crate) fn step_keys(op: &str) -> Vec<&'static str> {
+/// Every field one operation reads. Studio checks that it can edit each one.
+pub fn step_keys(op: &str) -> Vec<&'static str> {
     let extra: &[&str] = match op {
         "roll" => &[
             "count",
@@ -1766,6 +1864,7 @@ pub(crate) fn step_keys(op: &str) -> Vec<&'static str> {
             "cost",
             "auto_hit",
             "auto_miss",
+            "penalty",
         ],
         "reveal" => &["card", "zone"],
         "search" => &["zone", "card"],
@@ -1985,6 +2084,7 @@ pub fn unplayable(document: &Value) -> Vec<Diagnostic> {
             unplayable_steps(document, steps, &at, &mut wanted, &mut diags);
         }
     }
+    named_targets(document, &mut diags);
     diags
 }
 

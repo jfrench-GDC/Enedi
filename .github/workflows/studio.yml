@@ -1,12 +1,11 @@
 name: Studio
 
+# GitHub lends this repository five Macs at a time, so a pull request does not queue for
+# them. tests.yml runs the same tests on Linux there. To try a branch on a Mac, or to get
+# its app, start this workflow by hand on that branch.
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - "docs/**"
-      - ".cursor/**"
-  pull_request:
     paths-ignore:
       - "docs/**"
       - ".cursor/**"
@@ -14,16 +13,12 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
-# Three machines share the work, so a pull request waits for the slowest and not for the sum.
 jobs:
   engine:
     runs-on: macos-latest
     timeout-minutes: 60
-    permissions:
-      contents: read
-      pull-requests: write
     steps:
       # test_field_consumers.py compares the acceptance register with main.
       - uses: actions/checkout@v4
@@ -44,22 +39,15 @@ jobs:
             core
             web
           save-if: ${{ github.ref == 'refs/heads/main' }}
+          # Compiled code is good even when a test then fails.
+          cache-on-failure: true
       - uses: ./.github/actions/wasm-bindgen
       - name: Browser Wasm for the desks
         run: bash web/build.sh
       - name: Engine tests
-        run: |
-          set -o pipefail
-          python tools/agent_ci.py --engine | tee "$RUNNER_TEMP/rules-pytest.txt"
+        run: python tools/agent_ci.py --engine
       - name: Replay the reference tapes in Python and in Rust
-        run: |
-          set -o pipefail
-          python tools/agent_ci.py --tapes | tee "$RUNNER_TEMP/rules-tapes.txt"
-      - name: Publish the rules-core review
-        if: github.event_name == 'pull_request'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python .github/scripts/rules_core_artifact.py --pytest "$RUNNER_TEMP/rules-pytest.txt" --tapes "$RUNNER_TEMP/rules-tapes.txt" --sha "${{ github.event.pull_request.head.sha }}" --pr "${{ github.event.pull_request.number }}" --runner macos-latest
+        run: python tools/agent_ci.py --tapes
 
   studio:
     runs-on: macos-latest
@@ -87,6 +75,8 @@ jobs:
             core
             studio
           save-if: ${{ github.ref == 'refs/heads/main' }}
+          # Compiled code is good even when a test then fails.
+          cache-on-failure: true
       - name: Studio format
         working-directory: studio
         run: cargo fmt --check
@@ -140,6 +130,8 @@ jobs:
             studio
             web
           save-if: ${{ github.ref == 'refs/heads/main' }}
+          # Compiled code is good even when a test then fails.
+          cache-on-failure: true
       - uses: ./.github/actions/wasm-bindgen
       # The app carries the older desks' pages too, with this in them.
       - name: Browser Wasm for the desks
