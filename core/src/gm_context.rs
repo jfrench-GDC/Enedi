@@ -143,15 +143,23 @@ fn bounds(campaign: &Value, graph: &SceneGraph, person: Option<&str>) -> String 
             true => "nothing that would help".to_string(),
             false => known
                 .iter()
+                .chain(&ties(campaign, person))
                 .map(|line| line.trim_end_matches('.'))
                 .collect::<Vec<_>>()
                 .join("; "),
         };
+        let own = table_facts::standings(campaign)
+            .into_iter()
+            .find(|row| row.label == "Foe" && row.who == name)
+            .map_or(String::new(), |row| {
+                format!(" How {name} stands now: {}.", row.now)
+            });
         return format!(
-            "[Answer as {name}. All that {name} knows: {known}. If that does not answer the \
+            "[Answer as {name}. All that {name} knows: {known}.{own} If that does not answer the \
              player, {name} says so, in character, and guesses nothing. The player may be wrong or \
              lying: {name} has never heard of a thing or a deed that is not listed here or in \
-             GAME STATE, and says so.]"
+             GAME STATE, and says so. If the player speaks of doing something, {name} does not say \
+             that it would fail or be refused.]"
         );
     }
     let mut counts = Vec::new();
@@ -201,6 +209,16 @@ fn came_of_it(campaign: &Value, outcome: &Outcome) -> String {
              Add no other result.]",
             outcome.played.join(" ")
         ));
+        if outcome
+            .played
+            .iter()
+            .any(|deed| deed.contains(table_facts::FAILED))
+        {
+            out.push(
+                "[The attempt failed. Show it going wrong or missing. Nobody gives way to it.]"
+                    .into(),
+            );
+        }
     }
     if !outcome.read.is_empty() {
         out.push(format!(
@@ -234,10 +252,8 @@ fn history(campaign: &Value, transcript: &[Value], line: &str) -> Vec<Value> {
     let hidden = hidden(campaign, transcript, line);
     let at = |entry: &Value| entry["at"].as_u64().unwrap_or(0) as usize;
     let arrived = table_facts::lately(campaign)
-        .filter(|entry| entry["moved"] == true)
-        .map(at)
-        .last()
-        .unwrap_or(0);
+        .rfind(|entry| entry["moved"] == true)
+        .map_or(0, at);
     let mut deeds = table_facts::lately(campaign)
         .filter(|entry| entry["moved"] != true && at(entry) >= arrived)
         .peekable();
@@ -559,6 +575,14 @@ fn people(lines: &mut Vec<String>, campaign: &Value, graph: &SceneGraph, person:
     lines.extend(known.iter().map(|line| format!("  - {line}")));
 }
 
+/// Whom a person is tied to, and how.
+fn ties(campaign: &Value, person: &str) -> Vec<String> {
+    scenario_play::people_here(campaign)
+        .into_iter()
+        .find(|row| text(row, "id") == person)
+        .map_or(Vec::new(), |row| notes(&row["relationships"]))
+}
+
 /// What a person knows, with what they have told the players already.
 fn knows(campaign: &Value, graph: &SceneGraph, person: &str) -> Vec<String> {
     let mut out = graph.may_say(person);
@@ -568,6 +592,16 @@ fn knows(campaign: &Value, graph: &SceneGraph, person: &str) -> Vec<String> {
             .map(|words| format!("they have told the players: {words}")),
     );
     out
+}
+
+/// "1 of 6" with what is left of it, which a model takes for the 1.
+fn left(now: &str) -> String {
+    let parts = now.split_once(" of ");
+    let numbers =
+        parts.and_then(|(at, of)| Some((at.parse::<i64>().ok()?, of.parse::<i64>().ok()?)));
+    numbers.map_or(String::new(), |(at, of)| {
+        format!(" ({} short of the end)", of - at)
+    })
 }
 
 /// The numbers the players can read on their desks.
@@ -595,7 +629,7 @@ fn standings(lines: &mut Vec<String>, campaign: &Value) {
         let counts: Vec<String> = all
             .iter()
             .filter(|row| row.who == who && row.label != "Foe")
-            .map(|row| format!("{} {}", row.label, row.now))
+            .map(|row| format!("{} {}{}", row.label, row.now, left(&row.now)))
             .collect();
         let owner = if who.is_empty() { "The table" } else { who };
         lines.push(format!("  - {owner}: {}", counts.join(", ")));

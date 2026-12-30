@@ -903,11 +903,14 @@ fn http_once(kind: &str, request: &Value) -> Result<String, String> {
             .timeout(Duration::from_secs_f64(timeout.max(1.0)))
             .set("Content-Type", "application/json")
             .send_string(&Value::Object(payload.clone()).to_string())
+            .map_err(Box::new)
     };
     let mut answer = send(&payload);
     // Ollama cannot hold every model to a form, and refuses the whole request
     // then. The words still ask for the form, so the model is asked without it.
-    let refused = matches!(answer, Err(ureq::Error::Status(400..=501, _)));
+    let refused = answer
+        .as_ref()
+        .is_err_and(|error| matches!(**error, ureq::Error::Status(400..=501, _)));
     if refused && payload.remove("format").is_some() {
         answer = send(&payload);
     }
@@ -950,7 +953,11 @@ fn strip_think(text: &str) -> String {
     }
     let low = body.to_ascii_lowercase();
     if let Some(index) = low.rfind("</think>") {
-        body = body[index + 8..].to_string();
+        // A model told not to think can write its reply, then a stray closing
+        // tag and a full stop. The reply is what came before the tag then.
+        let after = &body[index + 8..];
+        let bare = !after.chars().any(char::is_alphanumeric);
+        body = if bare { &body[..index] } else { after }.to_string();
     }
     body.replace("<think>", "")
         .replace("</think>", "")
@@ -1245,6 +1252,12 @@ pub(crate) fn split_sentences(line: &str) -> Vec<String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_stray_closing_tag_does_not_swallow_the_reply() {
+        assert_eq!(strip_think("He waits.\n</think>\n.").trim(), "He waits.");
+        assert_eq!(strip_think("draft</think>He waits."), "He waits.");
+    }
 
     #[test]
     fn parse_keeps_the_scene_and_drops_the_guess() {

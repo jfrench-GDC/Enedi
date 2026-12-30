@@ -259,9 +259,12 @@ impl SceneGraph {
             .filter(|line| !silent.iter().any(|name| speaks(line, name)))
             .map(|line| {
                 let mut quoted = false;
-                let kept: String = sentences(line)
-                    .into_iter()
-                    .filter(|sentence| {
+                let mut kept = String::new();
+                // Whether a speech is still open in what is kept so far.
+                let mut open = false;
+                for sentence in &sentences(line) {
+                    let before = quoted;
+                    let stays = {
                         let (narrated, speech) = parted(sentence, &mut quoted);
                         let speech = plain(&speech);
                         let words = plain(sentence);
@@ -274,8 +277,26 @@ impl SceneGraph {
                                 .iter()
                                 .any(|span| phrase_in_sentence(sentence, span))
                             && !invents_a_name(sentence, &told)
-                    })
-                    .collect();
+                    };
+                    if !stays {
+                        continue;
+                    }
+                    // A cut sentence may have held the mark that ends a speech,
+                    // or the one that begins it.
+                    match (open, before) {
+                        (true, false) => {
+                            kept.truncate(kept.trim_end().len());
+                            kept.push('"');
+                            kept.push_str(sentence);
+                        }
+                        (false, true) => {
+                            kept.push_str(" \"");
+                            kept.push_str(sentence.trim_start());
+                        }
+                        _ => kept.push_str(sentence),
+                    }
+                    open = quoted;
+                }
                 closed(kept.trim())
             })
             .collect();
@@ -364,6 +385,11 @@ fn unquoted<'a>(line: &'a str, name: &str) -> &'a str {
 /// waits", but not "Maren's cottage".
 fn is_shown(narrated: &str, name: &str) -> bool {
     let last = name.split_whitespace().last().unwrap_or(name);
+    // "Halven is not here" shows nobody.
+    let away = ["not here", "isn't here", "nowhere", "elsewhere"];
+    if away.iter().any(|words| narrated.contains(words)) {
+        return false;
+    }
     narrated
         .split_whitespace()
         .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()))
@@ -415,6 +441,8 @@ fn spans(line: &str) -> Vec<String> {
 /// word of a sentence has a capital for no reason of its own, so it is not read.
 fn invents_a_name(sentence: &str, told: &str) -> bool {
     let mut opening = true;
+    // "the Drift—just one mark" is five words, not four.
+    let sentence = sentence.replace('—', " — ");
     for word in sentence.split_whitespace() {
         let quoted = word.starts_with(['"', '“', '‘', '\'', '(']);
         let bare = word.trim_matches(|c: char| !c.is_alphanumeric());
@@ -518,9 +546,31 @@ mod tests {
             said("\"Three nights now,\" she repeats.", "Three nights now."),
             ""
         );
+        assert!(!invents_a_name(
+            "You feel the Drift—just one mark.",
+            "drift 1 of 6"
+        ));
         assert_eq!(
             sentences("Mr. Knott nods. \"Go... now!\" He sits."),
             ["Mr. Knott nods.", " \"Go...", " now!\"", " He sits."]
+        );
+    }
+
+    #[test]
+    fn a_cut_leaves_speech_and_telling_apart() {
+        let graph = SceneGraph::of(&village());
+        let said = |words: &str| graph.grounded(words, Some("maren"), "maren", "Take it.");
+        assert_eq!(
+            said("\"You have the stone. Take it.\" She steps aside."),
+            "\"You have the stone.\" She steps aside."
+        );
+        assert_eq!(
+            said("She nods. \"Take it. Keep it warm.\" She waits."),
+            "She nods. \"Keep it warm.\" She waits."
+        );
+        assert_eq!(
+            said("Wren is not here, and you cannot see her."),
+            "Wren is not here, and you cannot see her."
         );
     }
 

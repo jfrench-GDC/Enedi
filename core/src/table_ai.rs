@@ -272,12 +272,13 @@ pub fn turn(
     let prompt =
         gm_context::prompt_to(&now, &spoken, seat, line, person.as_deref(), Some(&outcome));
     let mut messages = prompt.messages.clone();
-    let last_told = spoken
+    let told: Vec<&str> = spoken
         .iter()
-        .rfind(|row| row["role"] == "gm")
-        .and_then(|row| row["text"].as_str())
-        .unwrap_or("")
-        .to_string();
+        .rev()
+        .filter(|row| row["role"] == "gm")
+        .filter_map(|row| row["text"].as_str())
+        .take(6)
+        .collect();
     for again in [false, true] {
         let request = model.request(&messages);
         let Some(reply) = host.wait_for_reply(seat, move || reply(&request)) else {
@@ -339,8 +340,8 @@ pub fn turn(
                 &outcome.read,
             )
         };
-        // A small model can send its last reply again, word for word.
-        let parrots = !again && model.kind != SCRIPTED && !played && words == last_told;
+        // A small model can send an earlier reply again, word for word.
+        let parrots = !again && model.kind != SCRIPTED && !played && told.contains(&words.as_str());
         if !words.is_empty() && !parrots {
             return match narrator.say(&words) {
                 Ok(()) => Turn::Done,
@@ -366,7 +367,7 @@ pub fn turn(
 /// What the model is told when none of its reply could be read out.
 const AGAIN: &str = "[That reply told things that are not in GAME STATE, or spoke for someone who may not speak now, so it was not read out. Answer the player again, shorter, and only with what GAME STATE holds.]";
 
-const SAME: &str = "[That is what you said last time, word for word, so it was not read out. Answer what the player has just said.]";
+const SAME: &str = "[You have said that already, word for word, so it was not read out. Answer what the player has just said.]";
 
 /// Who said a line, and the words.
 struct Speaker<'a> {
@@ -444,7 +445,10 @@ fn play_line(
             let mut meant = !known && typed_line::plainly(said.line, choice, &done);
             // A second look, so that no press comes of a misread line. A later
             // step that goes somewhere has to be in the words themselves.
-            if !(known || meant || (typed_line::is_way(choice) && !done.is_empty())) {
+            // A second guess, after one was turned down, is more often wrong. It
+            // may not spend a person's topic on a check alone.
+            let guess = misread.is_some() && typed_line::is_topic(&now, choice);
+            if !(known || meant || guess || (typed_line::is_way(choice) && !done.is_empty())) {
                 let look = typed_line::check(said.line, choice);
                 let ask = model.deciding(&look, typed_line::check_form());
                 let reply = host.wait_for_reply(said.seat, ask).ok_or(Turn::Stopped)?;

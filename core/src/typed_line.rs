@@ -222,6 +222,17 @@ fn shared(line: &str, choice: &Choice, done: &[&Choice]) -> (usize, usize) {
 /// model's pick needs no second look then.
 pub fn plainly(line: &str, choice: &Choice, done: &[&Choice]) -> bool {
     let (held, of) = shared(line, choice, done);
+    // Naming a bell does not say whether it is looked at or rung.
+    let looks = |word: &str| {
+        [
+            "look", "examin", "inspect", "stud", "search", "check", "peer",
+        ]
+        .iter()
+        .any(|start| word.starts_with(start))
+    };
+    if choice.command["type"] == "examine" && !line.to_lowercase().split(' ').any(looks) {
+        return false;
+    }
     held > 0 && held * 2 >= of && !hedged(line)
 }
 
@@ -281,6 +292,16 @@ fn sets_off(line: &str, choices: &[Choice]) -> Option<usize> {
     found.next().is_none().then_some(first)
 }
 
+/// Whether a choice speaks to a person.
+pub fn is_topic(campaign: &Value, choice: &Choice) -> bool {
+    let doc = crate::seat_view::document_of(campaign);
+    let mut rules = rows(&doc, "procedures");
+    rules
+        .find(|rule| rule["id"] == choice.command["procedure"])
+        .and_then(crate::offers::spoken_to)
+        .is_some()
+}
+
 /// Whether a choice takes the party somewhere.
 pub fn is_way(choice: &Choice) -> bool {
     choice.command["type"] == "move"
@@ -290,6 +311,7 @@ const CHECKING: &str = "You check one thing about a player's typed words at a ga
 
 - true: the words say it, in any words. \"I punch him\" is the deed \"Attack\". \"I swing the plank at the red man\" is \"Swing the nail board, at Red Townsman\".
 - false: the words only talk, plead, threaten, think, wonder, refuse, or ask what would happen.
+- false: the words leave the acting to someone else. \"I let him strike\" is not \"Attack\".
 - false: the words are about another thing, person or place than the deed is, or ask a different question.
 - false: the deed gives, spends or uses something that the words do not mention.
 
@@ -603,6 +625,12 @@ mod tests {
         };
         assert!(!plainly("Stay back, Ashward!", &strike, &[]));
         assert!(plainly("I attack Ashward!", &strike, &[]));
+        let bell = Choice {
+            command: json!({"type": "examine"}),
+            ..choice("Look closely at The Old Town Bell")
+        };
+        assert!(plainly("I look at the old town bell.", &bell, &[]));
+        assert!(!plainly("I ring the old town bell.", &bell, &[]));
     }
 
     #[test]

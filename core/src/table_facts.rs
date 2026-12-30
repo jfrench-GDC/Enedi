@@ -213,6 +213,14 @@ fn open_rolls(saved: &Value, applied: &Value, alone: bool) -> Vec<String> {
         .collect()
 }
 
+/// Whether the last roll came to less than it was against.
+fn fell_short(saved: &Value) -> bool {
+    rows(&saved["last_rolls"], "rolls").any(|roll| {
+        let number = |key: &str| roll[key].as_i64();
+        matches!((number("total"), number("against")), (Some(total), Some(against)) if total < against)
+    })
+}
+
 /// The words an author wrote for what a rule just did, which the table reads.
 pub(crate) fn told(applied: &Value) -> Vec<String> {
     rows(applied, "events")
@@ -307,6 +315,7 @@ pub(crate) fn remember_press(
         .into_iter()
         .map(|roll| roll.strip_prefix(&again).unwrap_or(&roll).to_string())
         .collect::<Vec<_>>();
+    entry["short"] = json!(rolls.len() == 1 && fell_short(saved));
     entry["rolls"] = json!(rolls);
     entry["changes"] = json!(changes(&standings(before), &standings(saved)));
     entry["foes"] = json!(rows(applied, "events")
@@ -414,20 +423,54 @@ pub(crate) fn said_by(campaign: &Value, person: &str) -> Vec<String> {
         .collect()
 }
 
+/// Said of a roll that came to too little. A model reads the two numbers wrong.
+pub(crate) const FAILED: &str = "That is too low, so the attempt FAILED.";
+
 /// One thing that happened, whole, for the GM's model.
 pub(crate) fn happened(entry: &Value) -> String {
     let mut out = vec![deed(entry)];
     for key in ["rolls", "foes", "changes"] {
         out.extend(rows(entry, key).filter_map(|row| Some(format!("{}.", row.as_str()?))));
+        if key == "rolls" && entry["short"] == true {
+            out.push(FAILED.into());
+        }
     }
     out.retain(|words| !words.is_empty());
-    let target = text(entry, "target");
+    let (who, target) = (text(entry, "who"), text(entry, "target"));
     let changed = |name: &str| {
         rows(entry, "changes").any(|row| row.as_str().is_some_and(|row| row.starts_with(name)))
     };
+    if rows(entry, "foes").next().is_some() && !who.is_empty() && !changed(who) {
+        out.push(format!("{who} was not hurt."));
+    }
     // A model takes a total that missed for a hit unless it is told so.
     if !target.is_empty() && !changed(target) {
         out.push(format!("{target} is as before."));
     }
     out.join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_roll_that_came_to_too_little_is_told_as_a_failure() {
+        let rolled = |total: i64| {
+            let saved = json!({"last_rolls": {"rolls": [{"total": total, "against": 14}]}});
+            let entry = json!({
+                "who": "Vessa", "did": "Attack", "target": "Ashward",
+                "rolls": [format!("Total {total} · against 14")],
+                "changes": [], "short": fell_short(&saved)});
+            happened(&entry)
+        };
+        let missed = rolled(5);
+        assert!(missed.contains(FAILED), "{missed}");
+        assert!(missed.ends_with("Ashward is as before."), "{missed}");
+        assert!(!rolled(14).contains(FAILED));
+        // A roll with nothing to beat neither fails nor succeeds.
+        assert!(!fell_short(
+            &json!({"last_rolls": {"rolls": [{"total": 5}]}})
+        ));
+    }
 }
