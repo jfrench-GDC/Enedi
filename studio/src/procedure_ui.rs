@@ -26,6 +26,8 @@ mod native_check;
 pub(super) mod piles;
 #[path = "procedure_wave3.rs"]
 mod wave3;
+#[cfg(test)]
+pub(crate) use wave3::{fresh_step, step_fields};
 
 const PANE: &str = "@engine.pane";
 const OPEN: &str = "@engine.proc";
@@ -4254,28 +4256,6 @@ fn push_nested(s: &mut Studio, side: &'static str) {
     });
 }
 
-/// The field the evaluator reads for this operation. A control is offered only for that field.
-fn primary_field(op: &str) -> Option<(&'static str, &'static str)> {
-    match op {
-        "read" | "reroll" => Some(("roll", "Roll")),
-        "compare" | "exchange" => Some(("left", "Left")),
-        "set" => Some(("name", "Name")),
-        "adjust" => Some(("resource", "Resource")),
-        "condition" | "effect" => Some(("id", "Id")),
-        "wait" => Some(("kind", "Kind")),
-        "draw" | "token_draw" => Some(("from", "From")),
-        "shuffle" | "search" => Some(("zone", "Zone")),
-        "move" | "reveal" | "exhaust" | "ready" => Some(("card", "Card")),
-        "token_transfer" | "token_face" | "token_return" => Some(("token", "Token")),
-        "emit" => Some(("event", "Event")),
-        "end" => Some(("outcome", "Outcome")),
-        "advance" => Some(("track", "Track")),
-        "unlock" => Some(("ability", "Ability")),
-        "target" => Some(("who", "Who")),
-        _ => None,
-    }
-}
-
 fn choice_row(
     k: &Kit,
     choices: &[(String, String)],
@@ -4535,39 +4515,7 @@ fn step_controls(s: &Studio, k: &Kit, at: usize, step: &Value) -> El {
                     object.insert("to".into(), json!(id));
                 }));
         }
-        "cancel" => {
-            let refund = step.get("refund").and_then(Value::as_bool).unwrap_or(false);
-            panel = panel.child(press(
-                k,
-                "Refund the cost",
-                "engine-cancel-refund",
-                refund,
-                |studio| {
-                    edit_selected(studio, |object| {
-                        let next = !object
-                            .get("refund")
-                            .and_then(Value::as_bool)
-                            .unwrap_or(false);
-                        object.insert("refund".into(), json!(next));
-                    });
-                },
-            ));
-        }
-        _ => {
-            if let Some((field, label)) = primary_field(op) {
-                panel = panel.child(crate::pickers::text_line(
-                    k,
-                    s,
-                    &format!("@engine.step.{field}"),
-                    label,
-                    move |studio, value| {
-                        edit_selected(studio, move |object| {
-                            object.insert(field.into(), json!(value));
-                        });
-                    },
-                ));
-            }
-        }
+        _ => {}
     }
     panel
 }
