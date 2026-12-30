@@ -42,11 +42,10 @@ jobs:
 
   # The Tests workflow runs the same tests on Linux, and the Studio workflow on macOS.
   windows-rules:
-    # Maturin emits UTF-8 wheel paths and status icons on Windows too.
-    env:
-      PYTHONUTF8: "1"
     runs-on: windows-latest
     timeout-minutes: 30
+    env:
+      PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -56,30 +55,20 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: windows-rules
-          workspaces: |
-            core
-            web
+          workspaces: core
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: true
-      - run: python -m pip install "maturin>=1.7,<2" pytest pytest-xdist jsonschema PyYAML
-      - uses: ./.github/actions/wasm-bindgen
-      # The Frame route tests in the rules list click the real desk in Chrome.
-      - name: Browser Wasm for the desks
-        shell: bash
-        run: bash web/build.sh
-      - name: Require the installed compiler and compare all fields
+      - run: python -m pip install pytest pytest-xdist PyYAML
+      - name: Play tables on the rules
         shell: bash
         run: python tools/agent_ci.py --rules
-      - name: Replay the reference tapes in Python and in Rust
-        shell: bash
-        run: python tools/agent_ci.py --tapes
 
   # Studio is compiled on Windows only here.
   windows-studio-book:
-    env:
-      PYTHONUTF8: "1"
     runs-on: windows-latest
     timeout-minutes: 30
+    env:
+      PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -94,7 +83,7 @@ jobs:
             studio
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: true
-      - run: python -m pip install "maturin>=1.7,<2" pytest jsonschema PyYAML
+      - run: python -m pip install pytest PyYAML
       - name: Play the book that Studio writes
         shell: bash
         run: python tools/agent_ci.py --studio-book

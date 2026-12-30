@@ -30,7 +30,7 @@ class AcceptanceRegister(unittest.TestCase):
         forged = copy.deepcopy(requirements)
         row = next(item for item in forged["requirements"] if item["id"] == "P1A-12")
         row["status"] = "complete"
-        row["evidence"] = {"behavioural_test": "engine/tests/test_executable_fields.py"}
+        row["evidence"] = {"behavioural_test": "engine/tests/test_executable_play.py"}
         errors = validate(forged, locks, approvals, Path("."), run_test=None)
         self.assertTrue(any("negative_control" in error for error in errors))
         self.assertTrue(any("persistence_test" in error for error in errors))
@@ -630,18 +630,19 @@ class AcceptanceWorkflow(unittest.TestCase):
             (step.get("run") or "") + (step.get("uses") or "") for step in steps[:check]
         )
         self.assertIn("setup-acceptance", prepared)
-        build = (REPO / "web" / "build.sh").read_text()
-        self.assertIn("rustup target add wasm32-unknown-unknown", build)
-        self.assertIn("wasm-bindgen", build)
+        self.assertIn("studio/web/build.sh", prepared)
+        self.assertIn("--bin enedi_host", prepared)
 
     def test_the_app_package_holds_a_freshly_built_desk(self):
         workflow = yaml.safe_load((REPO / ".github/workflows/studio.yml").read_text())
         runs = [step.get("run") or "" for step in workflow["jobs"]["package"]["steps"]]
-        built = next(i for i, run in enumerate(runs) if "web/build.sh" in run)
-        packaged = next(i for i, run in enumerate(runs) if "build-app.sh" in run)
-        self.assertLess(built, packaged)
+        self.assertTrue(any("build-app.sh" in run for run in runs))
+        packing = (REPO / "packaging/macos/build-app.sh").read_text().splitlines()
+        built = next(i for i, line in enumerate(packing) if "web/build.sh" in line)
+        copied = next(i for i, line in enumerate(packing) if "target/web" in line)
+        self.assertLess(built, copied)
 
-    def test_the_desk_browser_test_has_time_to_build(self):
+    def test_the_site_browser_test_has_time_to_build(self):
         config = (REPO / "e2e" / "playwright.config.ts").read_text()
         self.assertIn("timeout: 180_000", config)
 

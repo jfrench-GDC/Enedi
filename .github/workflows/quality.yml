@@ -15,10 +15,16 @@ jobs:
   standards:
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    env:
+      HAS_RUNE_TOKEN: ${{ secrets.RUNE_TOKEN != '' }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      # Rune is a git dependency. Set RUNE_TOKEN if that repository is private.
+      - name: Git access for Rune
+        if: env.HAS_RUNE_TOKEN == 'true'
+        run: git config --global url."https://x-access-token:${{ secrets.RUNE_TOKEN }}@github.com/".insteadOf "https://github.com/"
       - name: Fetch the trusted acceptance base
         env:
           ENEDI_CI_BEFORE: ${{ github.event.before }}
@@ -26,18 +32,13 @@ jobs:
           ENEDI_CI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: tools/enedi-check/ci-base.sh
       - uses: ./.github/actions/setup-acceptance
-      - name: Browser Wasm
-        run: bash web/build.sh
+      # Requirement 22 plays a table in Studio's browser build.
+      - name: Native host
+        run: cargo build --locked --manifest-path core/Cargo.toml --bin enedi_host --example test_table
+      - name: Studio for browsers
+        run: bash studio/web/build.sh
       - name: Acceptance record
         run: python -m tools.quality.commands verify-acceptance
-
-      # Firefox starts sound only when the machine has an audio device.
-      - name: Silent sound device
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils
-          pulseaudio --start --exit-idle-time=-1
-          pactl load-module module-null-sink
       - name: Browser journeys
         run: python -m tools.quality.commands verify-browser
       - uses: actions/upload-artifact@v4
