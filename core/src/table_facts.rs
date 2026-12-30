@@ -441,11 +441,14 @@ pub(crate) fn happened(entry: &Value) -> String {
         rows(entry, "changes").any(|row| row.as_str().is_some_and(|row| row.starts_with(name)))
     };
     if rows(entry, "foes").next().is_some() && !who.is_empty() && !changed(who) {
-        out.push(format!("{who} was not hurt."));
+        out.push(format!("No blow landed on {who}."));
     }
     // A model takes a total that missed for a hit unless it is told so.
     if !target.is_empty() && !changed(target) {
-        out.push(format!("{target} is as before."));
+        let nothing = rows(entry, "rolls")
+            .next()
+            .map_or("", |_| " It did nothing to them.");
+        out.push(format!("{target} is as before.{nothing}"));
     }
     out.join(" ")
 }
@@ -466,7 +469,10 @@ mod tests {
         };
         let missed = rolled(5);
         assert!(missed.contains(FAILED), "{missed}");
-        assert!(missed.ends_with("Ashward is as before."), "{missed}");
+        assert!(
+            missed.ends_with("Ashward is as before. It did nothing to them."),
+            "{missed}"
+        );
         assert!(!rolled(14).contains(FAILED));
         // A roll with nothing to beat neither fails nor succeeds.
         assert!(!fell_short(

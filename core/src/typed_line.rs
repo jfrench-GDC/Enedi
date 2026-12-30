@@ -302,6 +302,40 @@ pub fn is_topic(campaign: &Value, choice: &Choice) -> bool {
         .is_some()
 }
 
+/// Whether a choice puts something the seat carries in its hand.
+fn is_equip(campaign: &Value, choice: &Choice) -> bool {
+    let doc = crate::seat_view::document_of(campaign);
+    let mut rules = rows(&doc, "procedures");
+    rules
+        .find(|rule| rule["id"] == choice.command["procedure"])
+        .is_some_and(|rule| {
+            rows(rule, "steps").any(|step| step["op"] == "journey" && step["do"] == "equip")
+        })
+}
+
+/// What a line means that names a thing for a deed with something else. "I
+/// swing the board at him" is no punch: it is the blow with the board, or the
+/// board has to come to hand first.
+pub fn with_the_thing_named(
+    campaign: &Value,
+    line: &str,
+    at: usize,
+    choices: &[Choice],
+) -> Option<usize> {
+    let names = |choice: &Choice| shared(line, choice, &[]).0 > 0;
+    let pick = &choices[at];
+    if !pick.command["target"].is_string() || names(pick) || hedged(line) {
+        return None;
+    }
+    let only = |fits: &dyn Fn(&Choice) -> bool| {
+        let mut found = choices.iter().enumerate().filter(|(_, row)| fits(row));
+        let first = found.next()?.0;
+        found.next().is_none().then_some(first)
+    };
+    only(&|row| row.command["target"] == pick.command["target"] && names(row))
+        .or_else(|| only(&|row| row.blocked != DONE && names(row) && is_equip(campaign, row)))
+}
+
 /// Whether a choice takes the party somewhere.
 pub fn is_way(choice: &Choice) -> bool {
     choice.command["type"] == "move"
@@ -631,6 +665,31 @@ mod tests {
         };
         assert!(plainly("I look at the old town bell.", &bell, &[]));
         assert!(!plainly("I ring the old town bell.", &bell, &[]));
+    }
+
+    #[test]
+    fn a_blow_is_struck_with_the_thing_the_line_names() {
+        let table = json!({"document": {"procedures": [
+            {"id": "equip-board", "steps": [{"op": "journey", "do": "equip", "item": "board"}]}]}});
+        let blow = |label: &str| Choice {
+            command: json!({"type": "play", "target": "ashward"}),
+            ..choice(&format!("{label}, at Ashward"))
+        };
+        let equip = Choice {
+            command: json!({"type": "play", "procedure": "equip-board"}),
+            ..choice("Equip The Nail Board")
+        };
+        let line = "I swing the board at Ashward.";
+        let meant = |line: &str, desk: &[Choice]| with_the_thing_named(&table, line, 1, desk);
+        let stowed = [equip, blow("Bare fist")];
+        assert_eq!(meant(line, &stowed), Some(0));
+        assert_eq!(meant("I punch Ashward.", &stowed), None);
+        assert_eq!(meant("I would not swing the board.", &stowed), None);
+        let in_hand = [blow("Swing the nail board"), blow("Bare fist")];
+        assert_eq!(meant(line, &in_hand), Some(0));
+        // A thing that is only lying near is not in anyone's hand.
+        let near = [choice("Take The Nail Board"), blow("Bare fist")];
+        assert_eq!(meant(line, &near), None);
     }
 
     #[test]
