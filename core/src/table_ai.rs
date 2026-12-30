@@ -467,7 +467,10 @@ fn play_line(
         person = typed_line::addressed(&people, said.line)
             .or(reading.to)
             .or_else(|| typed_line::you(now, &people, said.line))
-            .filter(|_| !typed_line::asks_how_it_stands(said.line));
+            .filter(|_| {
+                !typed_line::asks_how_it_stands(said.line)
+                    || typed_line::called(&people, said.line).is_some()
+            });
         let done: Vec<&Choice> = tried.iter().map(|(_, done)| done).collect();
         let mut picked = reading.choice;
         // The words name another thing than the pick strikes with.

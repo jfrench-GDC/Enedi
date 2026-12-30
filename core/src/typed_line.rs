@@ -453,8 +453,36 @@ pub fn named<'a>(people: &'a [(String, String)], line: &str) -> Vec<&'a str> {
         .collect()
 }
 
-/// The one person here whom a line names, if it names just one.
+/// The person here whom a line calls by name before or after the rest of it:
+/// "Wren, how hurt is Halven?" is said to Wren.
+pub fn called<'a>(people: &'a [(String, String)], line: &str) -> Option<&'a str> {
+    let hails = |part: &str| {
+        let [id] = named(people, part)[..] else {
+            return None;
+        };
+        let (_, name) = people.iter().find(|(at, _)| at == id)?;
+        let name = name.to_lowercase();
+        let own: Vec<&str> = name.split_whitespace().collect();
+        let only_calls = part
+            .to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .all(|word| own.contains(&word) || HAILS.contains(&word));
+        only_calls.then_some(id)
+    };
+    let (first, _) = line.split_once(',')?;
+    let (_, last) = line.rsplit_once(',')?;
+    hails(first).or_else(|| hails(last))
+}
+
+/// What may stand beside a name that is called.
+const HAILS: &[&str] = &["hey", "hi", "hello", "so", "well", "ok", "okay", "please"];
+
+/// The one person here whom a line calls, or names if it names just one.
 pub fn addressed(people: &[(String, String)], line: &str) -> Option<String> {
+    if let Some(id) = called(people, line) {
+        return Some(id.to_string());
+    }
     match named(people, line)[..] {
         [one] => Some(one.to_string()),
         _ => None,
@@ -514,7 +542,7 @@ pub fn asks_to_hear_again(line: &str) -> bool {
 }
 
 /// Whether a line asks how someone is faring, which the table answers and no
-/// character does: "How hurt is he, and how hurt am I?"
+/// character does unless the line calls them: "How hurt is he, and how hurt am I?"
 pub fn asks_how_it_stands(line: &str) -> bool {
     let line = line.to_lowercase();
     let words: Vec<&str> = line
@@ -843,5 +871,22 @@ mod tests {
         assert_eq!(to("Maren, who is there?").as_deref(), Some("maren"));
         assert_eq!(to("I wave at Maren and Halven."), None);
         assert_eq!(to("I walk on."), None);
+        // Whoever is called is spoken to, whoever else the line is about.
+        for line in [
+            "Maren, how hurt is Halven?",
+            "Hey Old Maren, how hurt is Halven?",
+            "How hurt is Halven, Maren?",
+        ] {
+            assert_eq!(called(&people, line), Some("maren"), "{line}");
+            assert_eq!(to(line).as_deref(), Some("maren"), "{line}");
+        }
+        for line in [
+            "How hurt is Halven?",
+            "I hit Halven, how hurt is he?",
+            "How hurt is Halven, and how hurt am I?",
+            "Maren and Halven, listen.",
+        ] {
+            assert_eq!(called(&people, line), None, "{line}");
+        }
     }
 }
