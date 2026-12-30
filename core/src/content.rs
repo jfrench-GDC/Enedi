@@ -1126,6 +1126,7 @@ struct ScenarioObjective {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
 struct ScenarioFact {
     id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     text: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     kind: String,
@@ -2190,12 +2191,9 @@ fn fact_list(object: &mut Map<String, Value>) -> Option<Diagnostic> {
         ) {
             return Some(at_path(&path, problem));
         }
-        if let Some(problem) = required_text(
-            fact,
-            "text",
-            "each fact needs the text this file already gives. This file was not imported.",
-        ) {
-            return Some(at_path(&path, problem));
+        // A fact still to be worded stays in a draft; `scenario_check` warns about it.
+        if let Some(problem) = optional_text(fact, "text", &path) {
+            return Some(problem);
         }
         drop_if_blank(fact, "text");
         if let Some(problem) = optional_text(fact, "kind", &path) {
@@ -3704,21 +3702,15 @@ mod tests {
     }
 
     #[test]
-    fn a_fact_without_its_text_or_an_unknown_person_is_not_imported() {
+    fn a_fact_without_its_text_is_kept_and_an_unknown_person_is_not_imported() {
         let mut missing_text = with_cold(with_maren(corridor()));
         missing_text["facts"][0]
             .as_object_mut()
             .unwrap()
             .remove("text");
-        let refused_text = parsed(&import_scenario(&missing_text.to_string()));
-        assert_eq!(refused_text["ok"], json!(false));
-        assert!(refused_text.get("document").is_none());
-        assert_eq!(refused_text["diagnostics"][0]["path"], "/facts/0/text");
-        assert_eq!(refused_text["diagnostics"][0]["code"], "MISSING_FIELD");
-        assert!(refused_text["diagnostics"][0]["message"]
-            .as_str()
-            .unwrap()
-            .contains("not imported"));
+        let kept = parsed(&import_scenario(&missing_text.to_string()));
+        assert_eq!(kept["ok"], json!(true), "{kept}");
+        assert!(kept["document"]["facts"][0].get("text").is_none());
 
         let mut unknown_person = with_cold(with_maren(corridor()));
         unknown_person["facts"][0]["known_by"] = json!(["wren"]);

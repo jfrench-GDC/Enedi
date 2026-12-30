@@ -1555,9 +1555,14 @@ mod live_tests {
         studio.set_draft("name", "Cross the water");
         studio.add_fact();
         studio.set_draft("text", "The tide turns at nine.");
+        // A fact not written yet is part of a draft too.
+        studio.add_fact();
+        studio.set_draft("text", "");
         assert!(studio.has_unsaved());
         let saved = save(&studio).expect("the first window saves");
         assert_eq!(saved["ok"], true, "{saved}");
+        let warned = saved["warnings"].to_string();
+        assert!(warned.contains("a fact has no text"), "{warned}");
         let written = std::fs::read_to_string(&path).unwrap();
 
         late.select_place("quay");
@@ -1587,6 +1592,15 @@ mod live_tests {
         assert_eq!(kinds, ["clue", "tool", "weapon"]);
         assert_eq!(count(scene), count(studio.open_scenario().unwrap()));
         assert_eq!(count(scene), ([1, 1, 1], [3, 1, 2]));
+
+        // So is an encounter with no enemies, and the party can walk into its place.
+        let mut draft = open();
+        draft.add_threat();
+        draft.set_draft("place", &place);
+        let saved = save(&draft).expect("the draft saves");
+        assert_eq!(saved["ok"], true, "{saved}");
+        let warned = saved["warnings"].to_string();
+        assert!(warned.contains("no enemies and no trigger"), "{warned}");
 
         let desk = crate::native_table::tests::start_pier(&path, &root.join("pier.sqlite"));
         let ask = |method: &str, path: &str, body: Option<&Value>| {

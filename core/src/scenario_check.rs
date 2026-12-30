@@ -15,7 +15,7 @@ pub fn issues(document: &Value) -> Vec<String> {
     encounters(document, &mut out);
     for fact in rows(document, "facts") {
         if text(fact, "text").is_empty() {
-            out.push("a fact has no text".into());
+            out.push("warning: a fact has no text".into());
         }
     }
     aims(document, &mut out);
@@ -75,7 +75,7 @@ fn encounters(document: &Value, out: &mut Vec<String>) {
     for fight in rows(document, "encounters") {
         if rows(fight, "enemies").next().is_none() && !truthy(fight.get("trigger")) {
             out.push(format!(
-                "encounter {} has no enemies and no trigger",
+                "warning: encounter {} has no enemies and no trigger",
                 quoted(text(fight, "name"))
             ));
         }
@@ -243,8 +243,8 @@ mod tests {
         assert_eq!(
             issues(&document),
             [
-                "encounter 'Rats' has no enemies and no trigger",
-                "a fact has no text",
+                "warning: encounter 'Rats' has no enemies and no trigger",
+                "warning: a fact has no text",
                 "warning: aim 'Leave' update waits on fact 'tide', which no item teaches; the wording never changes",
                 "journal entry 'a' has no unlock trigger",
             ]
