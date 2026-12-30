@@ -270,7 +270,10 @@ def save_book(folder, book, *, inside=False):
     if isinstance(rules, dict) and rules.get("journeys") is not None:
         kit = book.get("kit") or {}
         book["procedures"] = call("gather", rules, book.get("world") or {}, kit)
-    faults = call("problems", book["procedures"]) or call("diagnose", book["procedures"])
+    faults = (call("problems", book["procedures"]) or call("diagnose", book["procedures"])) if rules else []
+    if (book.get("creation") or {}).get("sections"):
+        faults += [{**row, "message": f"{row['path']}: {row['message']}"}
+                   for row in call("creation", "faults", book["creation"])]
     if faults:
         raise Refused(faults[0]["message"], faults)
     shelf = Path(folder) if inside else Path(folder) / "rulesets"
@@ -295,3 +298,9 @@ def use_shelf(folder):
     """Save books in ``folder``, until the returned call puts the last one back."""
     _SHELF.append(str(folder))
     return _SHELF.pop
+
+
+def cast(game):
+    """The ready-made characters that Studio offers for this game."""
+    shelf = Path(__file__).resolve().parents[2] / "studio" / "catalog" / "starting_rules.json"
+    return json.loads(shelf.read_text(encoding="utf-8"))["shipped"].get(game, [])
