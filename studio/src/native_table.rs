@@ -361,6 +361,9 @@ fn start_from(
         ))
         .env("ENEDI_HOST_TOKEN", &host_token)
         .env("ENEDI_GUEST_TOKEN", &guest_token)
+        // The host ends when this pipe closes, however Studio went away.
+        .env("ENEDI_HOST_OWNED", "1")
+        .stdin(Stdio::piped())
         .env("DM_ENGINE_DIR", crate::hold::engine_root())
         .env("DM_CONTENT", crate::hold::content_root())
         .stdout(Stdio::piped())
@@ -1295,6 +1298,12 @@ pub mod tests {
     }
 
     /// Open the player's screen as Play does, and wait for its first look at the table.
+    /// Studio keeps one inbox for its desk, so only one test at a time reads it.
+    fn only_desk() -> std::sync::MutexGuard<'static, ()> {
+        static DESK: Mutex<()> = Mutex::new(());
+        DESK.lock().unwrap_or_else(|err| err.into_inner())
+    }
+
     fn sit_down(desk: Desk) -> crate::model::Studio {
         let mut studio = crate::model::Studio::sample();
         studio.table.company = Some(crate::model::Company::Solo);
@@ -1322,6 +1331,7 @@ pub mod tests {
     }
 
     pub fn a_solo_player_makes_a_character_and_finishes_a_roll_after_a_restart() {
+        let _desk = only_desk();
         unsafe { std::env::set_var("ENEDI_HOST", host_bin()) };
         unsafe { std::env::set_var("ENEDI_CATALOG_SEED", "23") };
         unsafe { std::env::set_var("DM_PYTHON", worker_python()) };
@@ -1458,7 +1468,103 @@ pub mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    pub fn a_person_runs_a_table_from_the_gm_desk() {
+        let _desk = only_desk();
+        unsafe { std::env::set_var("ENEDI_HOST", host_bin()) };
+        unsafe { std::env::set_var("DM_PYTHON", worker_python()) };
+        let root = temp_root("studio-person-gm");
+        std::fs::create_dir_all(&root).unwrap();
+        let shipped = crate::hold::scenarios_dir();
+        let (dock, dock_db) = write_dock(&root);
+        for (scenario, id, db) in [
+            (
+                shipped.join("ember_hollow.yaml"),
+                "ember-hollow",
+                root.join("ember.sqlite"),
+            ),
+            (dock, "dock", dock_db),
+        ] {
+            let desk = start(
+                scenario.to_str().unwrap(),
+                id,
+                &launch(),
+                true,
+                db.to_str().unwrap(),
+            )
+            .expect("the table starts");
+            let mut studio = crate::model::Studio::sample();
+            studio.table.company = Some(crate::model::Company::Group);
+            studio.table.guide = crate::model::Guide::Human;
+            studio.desk = Some(desk);
+            studio.gm_world = None;
+            studio.seat_desk(crate::model::DeskFace::Gm, "The table");
+            read_desk(&mut studio, |studio| studio.gm_world.is_some());
+            let world = studio.gm_world.clone().unwrap();
+            assert!(world["desk"].is_object(), "{id}: {world}");
+            if id == "ember-hollow" {
+                for list in ["locations", "npcs", "enemies", "items", "encounters"] {
+                    assert!(
+                        world[list].as_array().is_some_and(|rows| !rows.is_empty()),
+                        "{list}: {world}"
+                    );
+                }
+            }
+
+            let mut rt =
+                rune::Runtime::new(studio, crate::view, (1440.0, 900.0), rune::Env::default());
+            for _ in 0..60 {
+                rt.frame(1.0 / 60.0);
+            }
+            assert!(rt.find("desk-seat-picker").is_none(), "{id}");
+            assert!(rt.find("desk-say").is_some(), "{id}");
+            let mut studio = rt.state;
+            studio.desk_line = rune::TextEdit::new("The lamp gutters.");
+            studio.say_line();
+            read_desk(&mut studio, |studio| {
+                studio.table_state.as_ref().unwrap()["transcript"]
+                    .to_string()
+                    .contains("The lamp gutters.")
+            });
+
+            let (port, token) = {
+                let desk = studio.desk.as_ref().unwrap();
+                (desk.port, desk.token().to_string())
+            };
+            let player = desk_http(port, &token, false, "GET", "/api/state", None).unwrap();
+            let seat = player["party"][0]["id"].clone();
+            let claim = json!({"seat": seat});
+            desk_http(
+                port,
+                &token,
+                false,
+                "POST",
+                "/api/seats/claim",
+                Some(&claim),
+            )
+            .unwrap();
+            let heard = desk_http(port, &token, false, "GET", "/api/state", None).unwrap();
+            assert!(
+                heard["transcript"]
+                    .to_string()
+                    .contains("The lamp gutters."),
+                "{id}: {heard}"
+            );
+
+            // Studio is gone, so its table ends by itself.
+            let mut desk = studio.desk.take().unwrap();
+            let host = desk.host_process().unwrap();
+            drop(host.stdin.take());
+            let asked = Instant::now();
+            while host.try_wait().unwrap().is_none() {
+                assert!(asked.elapsed() < Duration::from_secs(10), "{id}");
+                thread::sleep(Duration::from_millis(20));
+            }
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     pub fn a_solo_player_opens_a_written_game() {
+        let _desk = only_desk();
         let root = temp_root("studio-solo-written");
         let (scenario, db) = write_dock(&root);
         unsafe { std::env::set_var("ENEDI_HOST", host_bin()) };
