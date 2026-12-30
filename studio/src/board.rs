@@ -131,7 +131,7 @@ fn item_section(s: &Studio, k: &Kit, scene: &crate::model::Scenario, gear: bool)
         .collect();
     let (title, add) = if gear {
         (
-            "Weapons",
+            "Gear",
             add_button(k, "Add", "add-weapon", |s: &mut Studio| s.add_weapon()),
         )
     } else {
@@ -622,7 +622,7 @@ fn section_bar(s: &Studio, k: &Kit) -> El {
         (4, "Flow"),
         (7, "Rules"),
         (5, "Sheets"),
-        (6, "Stats"),
+        (6, "Playtest"),
     ] {
         let on = s.section.index() == index;
         bar = bar.child(
@@ -642,7 +642,7 @@ fn section_bar(s: &Studio, k: &Kit) -> El {
 
 fn inspector(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
     if !s.shows_board_inspector() {
-        // Stats owns the full main pane; RHSP is omitted via shows_board_inspector.
+        // Playtest owns the full main pane; RHSP is omitted via shows_board_inspector.
         return col().key("stats-no-inspector").w(0.0).h_full();
     }
     // The inspector owns its rail + scrolling page, like the desk RHSP.
@@ -1334,7 +1334,7 @@ fn lay_inside(s: &Studio, scene: &Scenario, focus: &str) -> Laid {
             y: 0.0,
             w: 220.0,
             h: 84.0,
-            kind: if item.is_gear() { "Weapon" } else { "Item" },
+            kind: item.card_kind(),
             mark: None,
             title: item.name.clone(),
             detail: brief(&item.note),
@@ -1485,7 +1485,7 @@ fn item_nodes(s: &Studio, scene: &crate::model::Scenario, gear: bool) -> Vec<Not
         .iter()
         .filter(|item| item.is_gear() == gear)
         .map(|item| Note {
-            kind: if gear { "Weapon" } else { "Item" },
+            kind: item.card_kind(),
             title: item.name.clone(),
             detail: if item.at.is_empty() {
                 brief(&item.note)

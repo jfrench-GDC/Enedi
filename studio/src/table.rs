@@ -1545,6 +1545,9 @@ mod live_tests {
         studio.add_item();
         studio.set_draft("name", "A ledger");
         studio.add_weapon();
+        studio.set_draft("name", "A rope");
+        studio.set_draft("kind", "tool");
+        studio.add_weapon();
         studio.add_threat();
         studio.set_draft("enemies", r#"[{"id": "rat", "name": "Rat", "hp": 2}]"#);
         studio.add_sheet();
@@ -1585,8 +1588,10 @@ mod live_tests {
             let lists = [scene.items.len(), scene.threats.len(), scene.sheets.len()];
             (rows, lists)
         };
+        let kinds: Vec<_> = scene.items.iter().map(|item| item.kind.as_str()).collect();
+        assert_eq!(kinds, ["clue", "tool", "weapon"]);
         assert_eq!(count(scene), count(studio.open_scenario().unwrap()));
-        assert_eq!(count(scene), ([1, 1, 1], [2, 1, 2]));
+        assert_eq!(count(scene), ([1, 1, 1], [3, 1, 2]));
 
         // So is an encounter with no enemies, and the party can walk into its place.
         let mut draft = open();
