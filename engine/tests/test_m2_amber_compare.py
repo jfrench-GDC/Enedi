@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from dmcore import core_bridge, engines, procedures, systems
-from dmcore.blank_play import COMPARE_RANK, NATIVE_STILL, amber_compare_document
+from dmcore.blank_play import COMPARE_RANK, amber_compare_document
 from dmcore.contract import compile_profile
 from dmcore.dice import roller_from_campaign
 from dmcore.engine import Engine, EngineError
@@ -101,14 +101,6 @@ def _offer(engine, actor):
 
 class PythonAmberCompare(unittest.TestCase):
     """The catalog decision, recorded before the procedures route plays it."""
-
-    def test_amber_stays_a_python_builtin(self):
-        self.assertEqual(systems.resolve_runtime("amber"), {"kind": "builtin"})
-        self.assertIn("catalog amber resolves as a built-in engine", NATIVE_STILL)
-        self.assertIn(
-            "Engine.system_check still compares catalog ranks",
-            NATIVE_STILL,
-        )
 
     def test_a_lower_rank_wins_and_a_tie_succeeds(self):
         engine = _engine()

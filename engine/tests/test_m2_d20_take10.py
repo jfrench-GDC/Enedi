@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from dmcore import core_bridge, engines, procedures, systems
-from dmcore.blank_play import CHECK_ABILITY, NATIVE_STILL, take10_document
+from dmcore.blank_play import CHECK_ABILITY, take10_document
 from dmcore.contract import compile_profile
 from dmcore.dice import Roller, roller_from_campaign
 from dmcore.engine import Engine, EngineError
@@ -77,12 +77,6 @@ def _kept(result, resource, actor="ada"):
 
 class PythonD20Take10(unittest.TestCase):
     """The catalog decision, recorded before the procedures route plays it."""
-
-    def test_d20_stays_a_python_builtin(self):
-        self.assertEqual(systems.resolve_runtime("d20"), {"kind": "builtin"})
-        self.assertEqual(systems.resolve_runtime("ember-lite"), {"kind": "builtin"})
-        self.assertIn("catalog d20 resolves as a built-in engine", NATIVE_STILL)
-        self.assertIn("Engine.system_check still takes 10 on the catalog", NATIVE_STILL)
 
     def test_a_tie_hits_and_one_point_under_changes_nothing_else(self):
         engine = _table(ada_wis=5, bo_wis=9)

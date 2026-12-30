@@ -157,6 +157,7 @@ pub(crate) fn answer_on(campaign: &Value, memory: &Value, mut request: Value) ->
     };
     desk.table.cast = json!({
         "template": desk.around["sheet_schema"]["template"], "premades": desk.around["premades"],
+        "unfit": desk.around["unfit"],
     });
     let answered = desk.respond(&asked);
     if desk.asking.is_object() {

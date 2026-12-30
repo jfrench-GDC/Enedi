@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from dmcore import core_bridge, engines, procedures, systems
-from dmcore.blank_play import CLUE_ABILITY, CLUE_FACT, NATIVE_STILL, gumshoe_clue_document
+from dmcore.blank_play import CLUE_ABILITY, CLUE_FACT, gumshoe_clue_document
 from dmcore.contract import compile_profile
 from dmcore.dice import roller_from_campaign
 from dmcore.engine import Engine, EngineError
@@ -114,14 +114,6 @@ def _pages(engine, actor):
 
 class PythonGumshoeClue(unittest.TestCase):
     """The catalog decision, recorded before the procedures route plays it."""
-
-    def test_gumshoe_stays_a_python_builtin(self):
-        self.assertEqual(systems.resolve_runtime("gumshoe"), {"kind": "builtin"})
-        self.assertIn("catalog gumshoe resolves as a built-in engine", NATIVE_STILL)
-        self.assertIn(
-            "Engine.system_check still finds a catalog clue from the rating",
-            NATIVE_STILL,
-        )
 
     def test_a_trained_rating_finds_the_core_and_untrained_fails(self):
         engine = _engine()

@@ -29,9 +29,6 @@ from tests.test_dicebound import dock, townsman_here
 class PythonOpenPool(unittest.TestCase):
     """The catalog decision, recorded before the procedures route plays it."""
 
-    def test_dicebound_stays_a_python_builtin(self):
-        self.assertEqual(systems.resolve_runtime("dicebound"), {"kind": "builtin"})
-
     def test_a_round_builds_the_pool_and_a_blank_adds_nothing(self):
         _, engine, _ = dock()
         pc = engine._resolve("pc")

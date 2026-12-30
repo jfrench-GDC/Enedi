@@ -102,6 +102,12 @@ if [[ -n "${PYTHON_STANDALONE:-}" ]]; then
     tar -xzf "$PYTHON_STANDALONE" -C "$RESOURCES"
     "$RESOURCES/python/bin/python3" -m pip install --quiet --no-warn-script-location \
         -r "$ENGINE_BUNDLE/requirements.txt"
+    # Built-in games run in this Python and need the Rust core as a module.
+    "$RESOURCES/python/bin/python3" -m venv "$WORK/maturin"
+    "$WORK/maturin/bin/pip" install --quiet "maturin>=1.7,<2"
+    (cd "$ROOT/core" && "$WORK/maturin/bin/maturin" build --release --locked \
+        --interpreter "$RESOURCES/python/bin/python3" --out "$WORK/wheels")
+    "$RESOURCES/python/bin/python3" -m pip install --quiet --no-deps "$WORK"/wheels/*.whl
     find "$RESOURCES/python" -name '__pycache__' -type d -prune -exec rm -rf {} +
 else
     echo "==> No PYTHON_STANDALONE: the app will use the Python 3 it finds on the machine"
@@ -119,10 +125,18 @@ if [[ -d "$RESOURCES/python" ]]; then
     find "$RESOURCES/python/bin" -type f -perm -111 -print0 |
         xargs -0 codesign --force --timestamp --options runtime --entitlements "$ENTITLEMENTS" --sign "$IDENTITY"
 fi
+# Signing the app does not sign the second program in it, and Apple refuses to notarize one it missed.
+codesign --force --timestamp --options runtime --sign "$IDENTITY" "$CONTENTS/MacOS/enedi_host"
 codesign --force --timestamp --options runtime \
     --entitlements "$ENTITLEMENTS" \
     --sign "$IDENTITY" "$APP"
 codesign --verify --strict "$APP"
+
+if [[ -d "$RESOURCES/python" ]]; then
+    echo "==> Starting a built-in game from the app"
+    "$ROOT/packaging/check-table.sh" "$CONTENTS/MacOS/enedi_host" "$ENGINE_BUNDLE" \
+        "$RESOURCES/python/bin/python3"
+fi
 
 rm -rf "$DIST/Enedi.app"
 ditto "$APP" "$DIST/Enedi.app"

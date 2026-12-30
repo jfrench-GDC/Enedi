@@ -832,11 +832,20 @@ fn story(s: &Studio, k: &Kit) -> El {
         .gap(12.0)
         .items_center();
     if state.is_none() {
-        page = page.child(shell::prose(k, "Opening the table."));
+        let mut opening = col()
+            .key("desk-opening")
+            .w_full()
+            .max_w(608.0)
+            .grow(1.0)
+            .min_h(0.0)
+            .gap(12.0)
+            .child(shell::prose(k, "Opening the table."));
         if !s.status.is_empty() {
-            page = page.child(table_status(s, k));
+            opening = opening.child(table_status(s, k));
         }
-        return page.child(composer(s, k));
+        return page
+            .child(opening)
+            .child(composer(s, k).w_full().max_w(720.0));
     }
     if state.is_some_and(|state| state.get("seated") == Some(&Value::Bool(false))) {
         let state = state.unwrap();
@@ -1963,6 +1972,7 @@ fn composer(s: &Studio, k: &Kit) -> El {
                         .width(None)
                         .on_edit(|s: &mut Studio| &mut s.desk_line)
                         .on_change(|_s: &mut Studio, _| {})
+                        .on_submit(|s: &mut Studio, _| s.say_line())
                         .build(k),
                 )
                 .build(k)
@@ -2013,6 +2023,9 @@ fn composer(s: &Studio, k: &Kit) -> El {
 pub(crate) fn table_rail(s: &Studio, k: &Kit) -> El {
     rail(s, k)
 }
+
+/// What a short window leaves of the scene above the pinned controls.
+const SCENE_MIN_H: f32 = 120.0;
 
 fn rail(s: &Studio, k: &Kit) -> El {
     let tabs = if s.desk_face == DeskFace::Gm {
@@ -2099,33 +2112,37 @@ fn rail(s: &Studio, k: &Kit) -> El {
     let pin_dice = play_page && pool && can_roll;
     let pin_tray = play_page && !pool && authored.is_none() && can_roll;
     let hits = play_page.then(|| pending_hits_well(s)).flatten();
-    let mut page = col()
-        .w_full()
-        .h_full()
-        .min_h(0.0)
-        .min_w(0.0)
-        .fill(shell::color("#121A24"))
-        .child(shell::scrolling(body).grow(1.0).min_w(0.0).min_h(0.0));
+    // Exits, actions and the dice sit under the scene. On a short window they scroll
+    // as one, and the button that moves the round on stays below them, always in view.
+    let mut foot = col().w_full();
+    let mut last: Option<El> = None;
     let split_play = pinned_notes.is_some() && pinned_actions.is_some();
+    let mut has_foot = pinned_notes.is_some() || pinned_actions.is_some();
     if let Some(notes) = pinned_notes {
-        page = page.child(notes.px(12.0).pt(10.0));
+        foot = foot.child(notes.px(12.0).pt(10.0));
     }
     if split_play {
-        page = page.child(pinned_split("play-split"));
+        foot = foot.child(pinned_split("play-split"));
     }
     if let Some(actions) = pinned_actions {
-        page = page.child(actions.px(12.0).pt(if split_play { 10.0 } else { 8.0 }));
+        foot = foot.child(actions.px(12.0).pt(if split_play { 10.0 } else { 8.0 }));
     }
     if let Some((result, key)) = hits {
-        page = page
+        let (well, on) = hits_well(s, k, result, key);
+        has_foot = true;
+        foot = foot
             .child(pinned_split("hits-well-split"))
-            .child(hits_well(s, k, result, key).px(12.0).pt(10.0).pb(12.0));
+            .child(well.px(12.0).pt(10.0));
+        last = Some(on);
     } else if pin_dice {
         if let Some(state) = state {
             let pc = state.get("pc").cloned().unwrap_or(Value::Null);
-            page = page
+            let (well, on) = dice_well(s, k, state, &pc);
+            has_foot = true;
+            foot = foot
                 .child(pinned_split("dice-well-split"))
-                .child(dice_well(s, k, state, &pc).px(12.0).pt(10.0).pb(12.0));
+                .child(well.px(12.0).pt(10.0));
+            last = Some(on);
         }
     } else if pin_tray {
         if let Some(state) = state {
@@ -2135,11 +2152,51 @@ fn rail(s: &Studio, k: &Kit) -> El {
                 .is_some_and(|pc| !pc.is_empty())
                 && state.get("system").is_some_and(Value::is_object);
             if seated {
-                page = page
+                has_foot = true;
+                foot = foot
                     .child(pinned_split("roll-tray-split"))
                     .child(roll_tray(s, k, state).px(12.0).pt(10.0).pb(12.0));
             }
         }
+    }
+    let mut page = col()
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .min_w(0.0)
+        .fill(shell::ink_deep())
+        .child(
+            col()
+                .w_full()
+                .h(0.0)
+                .grow(1.0)
+                .min_h(if has_foot { SCENE_MIN_H } else { 0.0 })
+                .min_w(0.0)
+                .child(shell::scrolling(body)),
+        );
+    if has_foot {
+        page = page.child(
+            col()
+                .key("play-foot")
+                .w_full()
+                .shrink()
+                .min_h(0.0)
+                .scroll(rune::ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(foot),
+        );
+    }
+    if let Some(on) = last {
+        page = page.child(
+            col()
+                .w_full()
+                .items_center()
+                .px(12.0)
+                .pt(8.0)
+                .pb(12.0)
+                .child(on),
+        );
     }
     row()
         .w_full()
@@ -2987,6 +3044,19 @@ mod placement_tests {
     }
 
     #[test]
+    fn the_typing_box_stays_at_the_bottom_while_a_table_opens() {
+        let mut rt = desk(sample());
+        rt.state.table_state = None;
+        rt.invalidate();
+        for frame in 0..40 {
+            rt.frame(frame as f64 * 0.05);
+        }
+        // The window here is 900 points tall.
+        let (_, y) = rt.find("desk-say").unwrap();
+        assert!(y > 800.0, "{y}");
+    }
+
+    #[test]
     fn native_components_do_not_cross_desk_roles() {
         let mut gm = sample();
         gm["party_sheets"] = json!([{"id": "private", "name": "Private sheet"}]);
@@ -3523,32 +3593,70 @@ fn authored_roll(action: &Value) -> Option<String> {
     (!bands.is_empty()).then(|| format!("d{} · {}", int_of(roll, "sides"), bands.join(" · ")))
 }
 
-/// A roll holds the table until its seat presses Continue. Every family says so
+/// A roll holds the table until its seat continues it. The rest of the table reads so
 /// here, above the page, because most panels have no wait line of their own.
 fn roll_wait(k: &Kit, state: &Value) -> Option<El> {
-    let mine = truth(state, "roll_continue");
     let waiting = string(state, "waiting");
-    if waiting.is_empty() || (!mine && authored_panel(state).is_some()) {
+    if waiting.is_empty() || truth(state, "roll_continue") || authored_panel(state).is_some() {
         return None;
     }
-    let mut strip = col()
-        .key("roll-wait")
-        .w_full()
-        .gap(6.0)
-        .child(shell::prose(k, &waiting));
-    if mine {
-        strip = strip.child(
+    Some(
+        col()
+            .key("roll-wait")
+            .w_full()
+            .child(shell::prose(k, &waiting)),
+    )
+}
+
+/// The player's own waiting roll, over the middle of the window. The card of the roll
+/// before it is read first.
+pub(crate) fn roll_modal(s: &Studio, k: &Kit, window: (f32, f32)) -> Option<El> {
+    let state = s.table_state.as_ref()?;
+    if s.surface != crate::model::Surface::Desk
+        || s.desk_face != DeskFace::Player
+        || s.editor_open
+        || s.platform.gated()
+        || !truth(state, "roll_continue")
+        || truth(state, "turn_pending")
+        || creating(s)
+        || pending_theater(s).is_some()
+    {
+        return None;
+    }
+    let card = col()
+        .key("roll-modal")
+        .w((window.0 - 32.0).min(420.0))
+        .gap(16.0)
+        .padding(28.0)
+        .radius(8.0)
+        .fill(shell::ink())
+        .border(1.0, shell::brass().alpha(0.65))
+        .child(shell::stack_title(k, "A roll is waiting"))
+        .child(shell::prose(k, "Continue to throw your dice."))
+        .child(
             Button::new("Continue")
                 .variant(ButtonVariant::Submit)
-                .disabled(crate::table::busy() || truth(state, "turn_pending"))
+                .disabled(crate::table::pending_action().is_some())
                 .on_press(|s: &mut Studio| {
                     s.desk_act("/api/act", serde_json::json!({"type": "continue_roll"}));
                 })
                 .build(k)
+                .w_full()
                 .key("roll-continue"),
         );
-    }
-    Some(strip)
+    Some(
+        rune::el()
+            .key("roll-scrim")
+            .absolute(0.0, 0.0)
+            .w(window.0)
+            .h(window.1)
+            .fill(shell::ink_deep().alpha(0.55))
+            .center()
+            // The table takes nothing else until the dice are thrown.
+            .modal(false, |_: &mut Studio| {})
+            .on_press(|_: &mut Studio| {})
+            .child(card),
+    )
 }
 
 fn authored_actions(k: &Kit, state: &Value, authored: &Value, preview: bool) -> El {
@@ -8682,7 +8790,10 @@ fn a_waiting_roll_offers_continue_to_the_rolling_seat_only() {
         rt
     };
     let rolling = desk(true);
-    assert!(rolling.find("roll-continue").is_some());
+    let (x, y) = rolling.find("roll-continue").unwrap();
+    assert!((x - 600.0).abs() < 1.0, "{x}");
+    assert!((y - 380.0).abs() < 100.0, "{y}");
+    assert!(rolling.find("roll-wait").is_none(), "not on the panel too");
     let watching = desk(false);
     assert!(watching.find("roll-wait").is_some());
     assert!(watching.find("roll-continue").is_none());
@@ -10456,7 +10567,8 @@ pub fn pending_theater_sfx_kind(s: &Studio) -> DiceSfxKind {
     }
 }
 
-fn hits_well(s: &Studio, k: &Kit, result: &Value, key: String) -> El {
+/// A rolled pool's hits, and the button that puts them away.
+fn hits_well(s: &Studio, k: &Kit, result: &Value, key: String) -> (El, El) {
     let tumbling = s
         .theater_dice_until
         .is_some_and(|until| web_time::Instant::now() < until);
@@ -10477,17 +10589,15 @@ fn hits_well(s: &Studio, k: &Kit, result: &Value, key: String) -> El {
     if let Some(math) = theater_math(result) {
         well = well.child(shell::prose(k, &math));
     }
-    well.child(
-        Button::new("Continue")
-            .variant(ButtonVariant::Submit)
-            .disabled(tumbling)
-            .on_press(move |s: &mut Studio| {
-                s.desk_theater_seen[0] = Some(key.clone());
-            })
-            .build(k)
-            .key("hits-well-continue"),
-    )
-    .key("hits-well")
+    let on = Button::new("Continue")
+        .variant(ButtonVariant::Submit)
+        .disabled(tumbling)
+        .on_press(move |s: &mut Studio| {
+            s.desk_theater_seen[0] = Some(key.clone());
+        })
+        .build(k)
+        .key("hits-well-continue");
+    (well.key("hits-well"), on)
 }
 
 /// How a rolled die sits against the points still in the pool.
@@ -10684,7 +10794,8 @@ fn die_use_key(state: DieUse) -> &'static str {
     }
 }
 
-fn dice_well(s: &Studio, k: &Kit, state: &Value, pc: &Value) -> El {
+/// The round's dice, and the button that rolls the next pool.
+fn dice_well(s: &Studio, k: &Kit, state: &Value, pc: &Value) -> (El, El) {
     let shown = array(state, "last_shown");
     let (_, book_sides, _, _) = s.forge_shape();
     let round = pc.get("round").and_then(Value::as_i64).unwrap_or(0);
@@ -10762,12 +10873,10 @@ fn dice_well(s: &Studio, k: &Kit, state: &Value, pc: &Value) -> El {
         };
         well = well.child(shell::prose(k, hint));
     }
-    well = well.child(
-        play_face(k, &roll, "", true)
-            .on_press(|s: &mut Studio| s.begin_dice_roll())
-            .key("roll-pool"),
-    );
-    well
+    let next = play_face(k, &roll, "", true)
+        .on_press(|s: &mut Studio| s.begin_dice_roll())
+        .key("roll-pool");
+    (well, next)
 }
 
 fn pool_die_sides(pc: &Value, shown: &Value, fallback: usize) -> usize {

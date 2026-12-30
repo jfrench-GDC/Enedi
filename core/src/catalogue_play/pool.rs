@@ -9,7 +9,7 @@ use super::table::{refuse, Play, Table};
 use super::value::*;
 
 /// Where saves keep the rules of these games.
-const PIN: &str = "dicebound";
+pub(super) const PIN: &str = "dicebound";
 const ATTRIBUTES: &[&str] = &["Brawn", "Finesse", "Vision", "Insight"];
 const DIE_NAMES: &[&str] = &[
     "iron", "glass", "bone", "ash", "ember", "slate", "oak", "steel",
@@ -230,9 +230,10 @@ pub(super) fn output<'a>(played: &'a Value, name: &str) -> &'a Value {
 }
 
 impl Table {
-    /// Whether this is a game with a pool of dice.
+    /// Whether this is the game with a pool of dice. A book of another game can
+    /// say `pool` too, and plays by its own family.
     pub fn pooled(&self) -> bool {
-        truthy(&self.profile["pool"])
+        self.campaign["ruleset"] == PIN
     }
 
     pub(super) fn pool_pin(&self) -> Option<&Value> {
