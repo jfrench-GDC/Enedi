@@ -895,6 +895,47 @@ mod tests {
     }
 
     #[test]
+    fn the_submit_sheet_keeps_what_is_typed_in_every_box() {
+        let mut rt = studio();
+        demo::submit(&mut rt.state);
+        rt.invalidate();
+        rt.frame(0.0);
+        for key in ["submit-title", "submit-summary", "submit-credit-designer"] {
+            click(&mut rt, key);
+            type_into(&mut rt, "Zq");
+        }
+        let draft = rt.state.platform.store.submit.as_ref().unwrap();
+        for text in [&draft.title.text, &draft.summary.text, &draft.designer.text] {
+            assert!(text.contains("Zq"), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_saved_admin_sign_in_shows_store_review_before_news_is_opened() {
+        let mut banned = admin_session();
+        banned.banned = true;
+        let mut player = admin_session();
+        player.role = "user".into();
+        for (session, shown) in [
+            (Some(admin_session()), true),
+            (Some(player), false),
+            (Some(banned), false),
+            (None, false),
+        ] {
+            let mut rt = studio();
+            rt.state.platform = platform::Platform::restored(session.clone());
+            rt.state.show_play();
+            rt.invalidate();
+            rt.frame(0.0);
+            assert_eq!(rt.find("nav-review").is_some(), shown, "{session:?}");
+            if shown {
+                click(&mut rt, "nav-review");
+                assert_eq!(rt.state.surface, model::Surface::Review);
+            }
+        }
+    }
+
+    #[test]
     fn studio_opens_on_the_sign_in_screen_and_lands_on_news() {
         let mut rt = studio();
         rt.state.platform.gate = true;

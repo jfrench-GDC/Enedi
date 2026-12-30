@@ -555,11 +555,17 @@ pub struct Platform {
 
 impl Platform {
     pub fn new() -> Self {
+        Self::restored(load_session())
+    }
+
+    /// Start from the sign-in saved last time. Its role shows the Admin pages at
+    /// once; the server still decides what they may do, and News reads it again.
+    pub(crate) fn restored(session: Option<Session>) -> Self {
         let (tx, rx) = mpsc::channel();
         Self {
             feed: load_cached_feed(),
-            session: load_session(),
-            admin: false,
+            admin: session.as_ref().is_some_and(Session::is_admin_role),
+            session,
             note: String::new(),
             account_note: String::new(),
             loading: false,
