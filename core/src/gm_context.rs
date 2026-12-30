@@ -16,7 +16,7 @@ use crate::provider::{
     assemble_messages, gate_actions, ground_speech, phrase_in_sentence, HISTORY,
 };
 use crate::scenario_play;
-use crate::scene_graph::{self, notes, Familiar, SceneGraph, Seen};
+use crate::scene_graph::{self, notes, role_of, Acquaintance, Familiar, SceneGraph, Seen};
 use crate::table_facts::{self, seat_name};
 use crate::typed_line;
 
@@ -105,6 +105,16 @@ pub fn prompt_to<'a>(
     let mut state = told(campaign, &graph, person);
     let unheard = scene_graph::unheard(line, &state.to_lowercase());
     if let Some(person) = person {
+        // A model shows a habit in every reply that it is told of it, so it is
+        // told on every third line.
+        let lines = transcript
+            .iter()
+            .filter(|row| matches!(text(row, "role"), "" | "player" | "user"));
+        let habits = graph.notes_of(person, "mannerisms");
+        if lines.count() % 3 == 0 && !habits.is_empty() {
+            let name = graph.name(person);
+            state.push_str(&format!("\n{name} has these habits: {}", habits.join("; ")));
+        }
         let hidden = hidden(campaign, transcript, line, Some((&graph, person)));
         state.push_str(&recalled(&graph, person, line, &past, &hidden));
     }
@@ -197,7 +207,14 @@ fn strangers(graph: &SceneGraph, unheard: &[String], person: Option<&str>) -> St
         .people_known(person)
         .into_iter()
         .filter(|row| !row.tie.is_empty())
-        .map(|row| format!("{} ({})", row.name, row.tie.trim_end_matches('.')))
+        .map(|row| {
+            let tie = if row.both.is_empty() {
+                row.tie
+            } else {
+                row.both
+            };
+            format!("{} ({})", row.name, tie.trim_end_matches('.'))
+        })
         .collect();
     let ties = match ties.is_empty() {
         true => String::new(),
@@ -219,7 +236,7 @@ fn bounds(campaign: &Value, graph: &SceneGraph, person: Option<&str>) -> String 
             true => "nothing that would help".to_string(),
             false => known
                 .iter()
-                .chain(&graph.notes_of(person, "relationships"))
+                .chain(&ties(graph, person))
                 .chain(&reminders(graph, person))
                 .map(|line| line.trim_end_matches('.'))
                 .collect::<Vec<_>>()
@@ -232,12 +249,19 @@ fn bounds(campaign: &Value, graph: &SceneGraph, person: Option<&str>) -> String 
             .map_or(String::new(), |row| {
                 format!(" How {name} stands now: {}.", row.now)
             });
+        // Last, or "never heard of a deed" has them deny it once more.
+        let admits = match graph.notes_of(person, "ready_to_tell").join("; ") {
+            told if told.is_empty() => told,
+            told => {
+                format!(" But the player has found this out, and {name} admits it if asked: {told}")
+            }
+        };
         return format!(
             "[Answer as {name}. All that {name} knows: {known}.{own} If that does not answer the \
              player, {name} says so, in character, and guesses nothing. The player may be wrong or \
              lying: {name} has never heard of a person, a thing or a deed that is not listed here \
              or in GAME STATE, and says so. If the player speaks of doing something, {name} does \
-             not say that it would fail or be refused.]"
+             not say that it would fail or be refused.{admits}]"
         );
     }
     let mut counts = Vec::new();
@@ -764,10 +788,12 @@ fn people(lines: &mut Vec<String>, campaign: &Value, graph: &SceneGraph, person:
         ("backstory", "past"),
         ("relationships", "ties"),
         ("voice", "voice"),
-        ("mannerisms", "habits, now and then and not in every reply"),
     ] {
-        let words = graph.notes_of(person, key).join("; ");
-        push_text(lines, &format!("  {label}: "), &words);
+        let words = match key {
+            "relationships" => ties(graph, person),
+            _ => graph.notes_of(person, key),
+        };
+        push_text(lines, &format!("  {label}: "), &words.join("; "));
     }
     push_text(lines, "  looks: ", &graph.appearance(person));
     let sample = graph.notes_of(person, "dialogue_exemplars");
@@ -778,22 +804,14 @@ fn people(lines: &mut Vec<String>, campaign: &Value, graph: &SceneGraph, person:
         ));
         lines.extend(sample.iter().map(|line| format!("  - {line}")));
     }
+    // With one secret out, a word about another only gives away that there is one.
     let told = graph.notes_of(person, "ready_to_tell");
     if !told.is_empty() {
+        lines.push(format!("{name} no longer hides this: {}", told.join("; ")));
+    } else if graph.keeps_back(person) {
         lines.push(format!(
-            "{name} no longer hides this, and tells it when asked, even after denying it before: \
-             {}",
-            told.join("; ")
-        ));
-    }
-    if graph.keeps_back(person) {
-        let what = match told.is_empty() {
-            true => "something",
-            false => "one other thing",
-        };
-        lines.push(format!(
-            "{name} is keeping {what} back. If pressed on it, {name} turns the talk elsewhere and \
-             never says what it is."
+            "{name} is keeping something back. If pressed on it, {name} turns the talk elsewhere \
+             and never says what it is."
         ));
     }
     acquainted(lines, graph, person);
@@ -883,6 +901,7 @@ fn acquainted(lines: &mut Vec<String>, graph: &SceneGraph, person: &str) {
                     format!(". They know each other, and {name} adds nothing about how")
                 }
                 "" => String::new(),
+                _ if !row.both.is_empty() => format!(". {}. {name} never denies it", row.both),
                 // Said plainly, or a small model has them deny their own family
                 // or read the tie the wrong way round.
                 tie => format!(
@@ -922,6 +941,20 @@ fn acquainted(lines: &mut Vec<String>, graph: &SceneGraph, person: &str) {
     }
 }
 
+/// A person's authored ties. One that both sides have is said for both.
+fn ties(graph: &SceneGraph, person: &str) -> Vec<String> {
+    let known = graph.people_known(person);
+    let mutual: Vec<&Acquaintance> = known.iter().filter(|row| !row.both.is_empty()).collect();
+    let mut out: Vec<String> = mutual.iter().map(|row| row.both.clone()).collect();
+    out.extend(
+        graph
+            .notes_of(person, "relationships")
+            .into_iter()
+            .filter(|note| !mutual.iter().any(|row| role_of(note, &row.name).is_some())),
+    );
+    out
+}
+
 /// The same in a line, beside what the player said.
 fn reminders(graph: &SceneGraph, person: &str) -> Vec<String> {
     let people: Vec<String> = graph
@@ -948,12 +981,6 @@ fn reminders(graph: &SceneGraph, person: &str) -> Vec<String> {
 fn knows(campaign: &Value, graph: &SceneGraph, person: &str) -> Vec<String> {
     let mut out = graph.may_say(person);
     out.extend(graph.notes_of(person, "false_beliefs"));
-    out.extend(
-        graph
-            .notes_of(person, "ready_to_tell")
-            .into_iter()
-            .map(|line| format!("they now tell this, even after denying it: {line}")),
-    );
     out.extend(
         graph
             .notes_of(person, "knowledge_boundaries")

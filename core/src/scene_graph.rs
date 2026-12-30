@@ -69,6 +69,9 @@ pub struct Acquaintance {
     pub name: String,
     /// What the two are to each other, in the author's words. It may be empty.
     pub tie: String,
+    /// What each is to the other, where both of their authored notes say it:
+    /// "Halven is brother of Wren, and Wren is sister of Halven".
+    pub both: String,
     /// How the one who knows them feels about them.
     pub feels: String,
     /// Where they live, when the one who knows them knows that place.
@@ -120,6 +123,17 @@ fn person_named<'a>(doc: &'a Value, line: &str) -> Vec<&'a str> {
         }
     }
     out
+}
+
+/// What a note says that its owner is to `other`: "brother" in "brother of
+/// Wren". A note that says anything more is not read this way.
+pub(crate) fn role_of<'a>(note: &'a str, other: &str) -> Option<&'a str> {
+    let (role, who) = note.trim().trim_end_matches('.').rsplit_once(" of ")?;
+    let who = who.trim();
+    let last = other.split_whitespace().last().unwrap_or(other);
+    let theirs = who.eq_ignore_ascii_case(other) || who.eq_ignore_ascii_case(last);
+    let role = role.trim();
+    (theirs && !role.is_empty() && role.split_whitespace().count() < 3).then_some(role)
 }
 
 /// The links that lie in a person's loose notes on their ties, and not yet on
@@ -309,7 +323,27 @@ fn acquainted(campaign: &Value, person: &Value) -> Vec<(&'static str, String, Va
     });
     let people = people.into_iter().map(|(id, tie)| {
         let feels = sheet("knows", "person", &id, "feels");
-        ("knows_person", id, json!({"tie": tie, "feels": feels}))
+        // Small models read one side alone the wrong way round.
+        let other = rows(doc, "npcs").find(|row| row["id"] == id.as_str());
+        let both = other.and_then(|other| {
+            let (mine, theirs) = (text(person, "name"), text(other, "name"));
+            let role = |row: &Value, name: &str| {
+                let notes = notes(&row["relationships"]);
+                notes
+                    .iter()
+                    .find_map(|note| role_of(note, name).map(str::to_string))
+            };
+            let (i_am, they_are) = (role(person, theirs)?, role(other, mine)?);
+            Some(format!(
+                "{theirs} is {they_are} of {mine}, and {mine} is {i_am} of {theirs}"
+            ))
+        });
+        let both = both.unwrap_or_default();
+        (
+            "knows_person",
+            id,
+            json!({"tie": tie, "both": both, "feels": feels}),
+        )
     });
     let kept = rows(person, "hidden_things").enumerate().map(|(at, row)| {
         let id = match text(row, "item") {
@@ -662,6 +696,7 @@ impl SceneGraph {
                     name: self.name(id).to_string(),
                     feels: text(data, "feels").to_string(),
                     tie: text(data, "tie").to_string(),
+                    both: text(data, "both").to_string(),
                     home: if known { self.name(home) } else { "" }.to_string(),
                 }
             })
@@ -1135,6 +1170,23 @@ mod tests {
             sentences("Mr. Knott nods. \"Go... now!\" He sits."),
             ["Mr. Knott nods.", " \"Go...", " now!\"", " He sits."]
         );
+    }
+
+    #[test]
+    fn a_note_says_what_its_owner_is_to_another_only_when_it_says_no_more() {
+        assert_eq!(
+            role_of("sister of Guard Halven", "Guard Halven"),
+            Some("sister")
+        );
+        assert_eq!(role_of("Brother of Wren.", "Wren"), Some("Brother"));
+        for more in [
+            "sister of Maren",
+            "warms to anyone who has helped Wren",
+            "has been afraid for years of Wren",
+            "of Wren",
+        ] {
+            assert_eq!(role_of(more, "Wren"), None, "{more}");
+        }
     }
 
     #[test]

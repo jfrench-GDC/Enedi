@@ -336,14 +336,14 @@ fn a_person_knows_whom_they_are_tied_to_wherever_the_other_is() {
     let sent = prompt_to(&table, &[], "pc", line, Some("wren"), Some(&outcome));
     let wren = json!(sent.messages).to_string();
     assert!(
-        wren.contains("Guard Halven, at The Cold Bridge most days. Said of Wren, not of Guard Halven, and Wren never denies it: sister of Guard Halven"),
+        wren.contains("Guard Halven, at The Cold Bridge most days. Guard Halven is brother of Wren, and Wren is sister of Guard Halven. Wren never denies it"),
         "{wren}"
     );
     table["current_location"] = json!("the-bridge");
     let sent = prompt_to(&table, &[], "pc", "Hello.", Some("halven"), Some(&outcome));
     let halven = json!(sent.messages).to_string();
     assert!(
-        halven.contains("Wren, at Maren's Cottage most days. Said of Guard Halven, not of Wren, and Guard Halven never denies it: brother of Wren;"),
+        halven.contains("Wren, at Maren's Cottage most days. Wren is sister of Guard Halven, and Guard Halven is brother of Wren. Guard Halven never denies it"),
         "{halven}"
     );
 }
@@ -369,7 +369,7 @@ fn a_person_is_told_who_they_never_heard_of_and_whom_they_are_tied_to() {
     assert!(!maren.contains("truly tied"), "{maren}");
     let halven = last("Halven, where is your wife Elise?", Some("halven"));
     assert!(
-        halven.contains("Guard Halven is truly tied to Wren (brother of Wren"),
+        halven.contains("Guard Halven is truly tied to Wren (Wren is sister of Guard Halven"),
         "{halven}"
     );
     // A name that is known needs no such note, and neither does a line with none.
@@ -590,7 +590,7 @@ fn a_person_is_played_from_their_character_sheet() {
     let words = told(&table);
     for part in [
         "voice: Low and fast.",
-        "habits, now and then and not in every reply: Looks at the fire",
+        "Wren has these habits: Looks at the fire",
         "fears: The cold finding her",
         "Shut the door. It gets in.",
         "the guardian cannot leave its clearing",
@@ -608,15 +608,35 @@ fn a_person_is_played_from_their_character_sheet() {
     for part in ["left a friend", "stole the ember", "The Square: "] {
         assert!(!words.contains(part), "leaked {part}: {words}");
     }
+    // Habits come on every third line, or every reply shows them.
+    let later = [
+        json!({"text": "Hello."}),
+        json!({"role": "gm", "text": "Wren nods."}),
+    ];
+    let sent = prompt_to(&table, &later, "pc", "And you?", Some("wren"), None);
+    assert!(!json!(sent.messages).to_string().contains("these habits"));
     // One secret waits for a fact, and the other for nothing that can come.
     table["facts"] = facts(json!(["pc"]));
     let words = told(&table);
-    let now = "tells it when asked, even after denying it before: she left a friend behind";
-    assert!(words.contains(now), "{words}");
+    let now =
+        "the player has found this out, and Wren admits it if asked: she left a friend behind";
+    let asked = Some(Outcome::default());
+    let sent = prompt_to(
+        &table,
+        &[],
+        "pc",
+        "What did you take?",
+        Some("wren"),
+        asked.as_ref(),
+    );
+    let last = sent.messages.last().unwrap()["content"].to_string();
+    assert!(last.contains(now), "{last}");
     assert!(
-        words.contains("Wren is keeping one other thing back"),
+        words.contains("Wren no longer hides this: she left a friend behind"),
         "{words}"
     );
+    // A word about the other secret would give away that there is one.
+    assert!(!words.contains("keeping something back"), "{words}");
     assert!(!words.contains("stole the ember"), "{words}");
 }
 
