@@ -21,9 +21,11 @@ use crate::catalogue_play::live::{Answer, LiveTable, Opening};
 use crate::connections::{body_time, read_before, Place, HEAD_TIME, WRITE_TIMEOUT};
 use crate::content;
 use crate::past_commands::Past;
+use crate::remembered;
 use crate::scenario_edit;
 use crate::scenario_file::{self, Expect};
 use crate::scenario_seed::{campaign_from_parts, campaign_from_scenario, scenario_is_catalog};
+use crate::scene_graph::{SceneGraph, World};
 use crate::session_host::session_host_value;
 use crate::store::Store;
 use crate::table_ai::TableAi;
@@ -48,6 +50,8 @@ pub struct NativeHost {
     /// The table without its settled commands. It is locked before `past`.
     state: Mutex<Value>,
     past: Mutex<Past>,
+    /// Who and what is in the campaign, in step with `state`. It is locked after it.
+    graph: Mutex<Arc<SceneGraph>>,
     catalog: Mutex<Option<Box<LiveTable>>>,
     ai: Option<TableAi>,
     public_url: String,
@@ -148,11 +152,14 @@ impl NativeHost {
         }
         persist(path, campaign_id, &state)?;
         let past = Past::split(&mut state);
+        let graph =
+            SceneGraph::recalling(&state["campaigns"][campaign_id], past.memories(campaign_id));
         Ok(Self {
             path: path.to_string(),
             campaign_id: campaign_id.to_string(),
             state: Mutex::new(state),
             past: Mutex::new(past),
+            graph: Mutex::new(Arc::new(graph)),
             catalog: Mutex::new(None),
             ai: None,
             public_url: String::new(),
@@ -727,6 +734,7 @@ impl NativeHost {
             return Ok(());
         };
         let mut past = locked(&self.past);
+        remembered::keep(state, &mut next, &self.campaign_id);
         let shown = Past::split(&mut next);
         if let Some(news) = past.news(given, &shown) {
             Store::open(&self.path)?.save_session_step(&self.campaign_id, &next, &news)?;
@@ -738,14 +746,36 @@ impl NativeHost {
             persist(&self.path, &self.campaign_id, &whole)?;
             *past = replaced;
         }
-        *state = next;
+        self.stand(state, next, &past);
         Ok(())
     }
 
     /// Go on from `next`, which holds all of its settled commands.
     fn hold(&self, state: &mut Value, mut next: Value) {
-        *locked(&self.past) = Past::split(&mut next);
+        let mut past = locked(&self.past);
+        *past = Past::split(&mut next);
+        self.stand(state, next, &past);
+    }
+
+    /// Put `next` on the table, and bring the graph in step with its campaign.
+    fn stand(&self, state: &mut Value, next: Value, past: &Past) {
+        let campaign = &next["campaigns"][&self.campaign_id];
+        let memories = past.memories(&self.campaign_id);
+        let mut graph = locked(&self.graph);
+        if state["campaigns"][&self.campaign_id] != *campaign || graph.memories() != memories.len()
+        {
+            *graph = Arc::new(SceneGraph::recalling(campaign, memories));
+        }
         *state = next;
+    }
+
+    /// The campaign as it stands, with its live graph. The two are of one moment.
+    pub fn world(&self) -> World {
+        let state = locked(&self.state);
+        World {
+            campaign: state["campaigns"][&self.campaign_id].clone(),
+            graph: locked(&self.graph).clone(),
+        }
     }
 
     pub fn request(&self, body: Value) -> Result<Value, String> {

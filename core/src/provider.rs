@@ -427,6 +427,9 @@ pub fn text_names_item(text: &str, item_id: &str, item_name: &str) -> bool {
     false
 }
 
+/// How much of what was said and done goes with a line.
+pub(crate) const HISTORY: usize = 8;
+
 /// Assemble the GM prompt from authoritative context. History is already
 /// grounded by the caller. This function does not invent a fact.
 pub fn assemble_messages(
@@ -453,7 +456,7 @@ pub fn assemble_messages(
             "role": "system",
             "content": format!("GAME STATE\n{context}"),
         }));
-        let window = history.len().saturating_sub(8);
+        let window = history.len().saturating_sub(HISTORY);
         for item in &history[window..] {
             msgs.push(item.clone());
         }
