@@ -615,8 +615,26 @@ fn a_person_is_played_from_their_character_sheet() {
     ];
     let sent = prompt_to(&table, &later, "pc", "And you?", Some("wren"), None);
     assert!(!json!(sent.messages).to_string().contains("these habits"));
+    // What she denied before is left out once it is found out.
+    let denied = [
+        json!({"text": "Did you take anything?"}),
+        json!({"role": "gm", "text": "Wren sits down. \"I didn’t take a thing. Go home.\""}),
+    ];
+    let past = |table: &Value| {
+        let sent = prompt_to(table, &denied, "pc", "Truly?", Some("wren"), None);
+        let said = sent
+            .messages
+            .iter()
+            .filter(|row| row["role"] == "assistant");
+        json!(said.collect::<Vec<_>>()).to_string()
+    };
+    assert!(past(&table).contains("take a thing"));
     // One secret waits for a fact, and the other for nothing that can come.
     table["facts"] = facts(json!(["pc"]));
+    let left = past(&table);
+    let mended = json!("Wren sits down. \"Go home.\"").to_string();
+    assert!(left.contains(&mended), "{left}");
+    assert!(!left.contains("take a thing"), "{left}");
     let words = told(&table);
     let now =
         "the player has found this out, and Wren admits it if asked: she left a friend behind";

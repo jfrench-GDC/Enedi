@@ -857,55 +857,36 @@ impl SceneGraph {
             .map(|id| self.name(id))
             .filter(|name| !name.is_empty())
             .collect();
+        let speaker = person.map(|person| self.name(person));
         let already = plain(read);
         let read: Vec<String> = sentences(read).iter().map(|row| plain(row)).collect();
         let lines: Vec<String> = words
             .lines()
             .filter(|line| !silent.iter().any(|name| speaks(line, name)))
             .map(|line| {
-                let mut quoted = false;
-                let mut kept = String::new();
-                // Whether a speech is still open in what is kept so far.
-                let mut open = false;
-                for sentence in &sentences(line) {
-                    let before = quoted;
-                    let stays = {
-                        let (narrated, speech) = parted(sentence, &mut quoted);
-                        let speech = plain(&speech);
-                        let words = plain(sentence);
-                        // One word alone, such as "Yes", may be said again.
-                        let again = (words.contains(' ') && read.contains(&words))
-                            || (speech.matches(' ').count() > 1 && already.contains(&speech));
-                        !again
-                            && !absent.iter().any(|name| is_shown(&narrated, name))
-                            && !secrets
-                                .iter()
-                                .any(|span| phrase_in_sentence(sentence, span))
-                            && unheard(sentence, &told).is_empty()
+                // A small model may write a speech with a name and a colon, and
+                // no quotation marks. All of it is said then, and none is told.
+                let bare = !line.contains(['"', '“', '”'])
+                    && speaker.is_some_and(|name| speaks(line, name));
+                keeping(line, |sentence, narrated, speech| {
+                    let (narrated, speech) = match bare {
+                        true => ("", sentence),
+                        false => (narrated, speech),
                     };
-                    if !stays {
-                        continue;
-                    }
-                    // A cut sentence may have held the mark that ends a speech,
-                    // or the one that begins it.
-                    match (open, before) {
-                        (true, false) => {
-                            kept.truncate(kept.trim_end().len());
-                            kept.push('"');
-                            kept.push_str(sentence);
-                        }
-                        (false, true) => {
-                            kept.push_str(" \"");
-                            kept.push_str(sentence.trim_start());
-                        }
-                        _ => kept.push_str(sentence),
-                    }
-                    open = quoted;
-                }
-                closed(kept.trim())
+                    let speech = plain(speech);
+                    let words = plain(sentence);
+                    // One word alone, such as "Yes", may be said again.
+                    let again = (words.contains(' ') && read.contains(&words))
+                        || (speech.matches(' ').count() > 1 && already.contains(&speech));
+                    !again
+                        && !absent.iter().any(|name| is_shown(narrated, name))
+                        && !secrets
+                            .iter()
+                            .any(|span| phrase_in_sentence(sentence, span))
+                        && unheard(sentence, &told).is_empty()
+                })
             })
             .collect();
-        let speaker = person.map(|person| self.name(person));
         let mut out = lines
             .iter()
             .map(|line| speaker.map_or(line.as_str(), |name| unquoted(line, name)))
@@ -916,6 +897,38 @@ impl SceneGraph {
         }
         out.trim().to_string()
     }
+}
+
+/// A line with only the sentences that may stay, and its quotation marks mended.
+/// `stays` is given a sentence, its own words and the words spoken in it.
+pub(crate) fn keeping(line: &str, stays: impl Fn(&str, &str, &str) -> bool) -> String {
+    let mut quoted = false;
+    let mut kept = String::new();
+    // Whether a speech is still open in what is kept so far.
+    let mut open = false;
+    for sentence in &sentences(line) {
+        let before = quoted;
+        let (narrated, speech) = parted(sentence, &mut quoted);
+        if !stays(sentence, &narrated, &speech) {
+            continue;
+        }
+        // A cut sentence may have held the mark that ends a speech,
+        // or the one that begins it.
+        match (open, before) {
+            (true, false) => {
+                kept.truncate(kept.trim_end().len());
+                kept.push('"');
+                kept.push_str(sentence);
+            }
+            (false, true) => {
+                kept.push_str(" \"");
+                kept.push_str(sentence.trim_start());
+            }
+            _ => kept.push_str(sentence),
+        }
+        open = quoted;
+    }
+    closed(kept.trim())
 }
 
 /// The sentences of a line, each with the quotation mark that closes it.
@@ -1212,6 +1225,21 @@ mod tests {
         ] {
             assert_eq!(graph.grounded(told, None, "maren wren", ""), told);
         }
+    }
+
+    #[test]
+    fn a_speech_without_quotation_marks_may_name_someone_elsewhere() {
+        let graph = SceneGraph::of(&village());
+        let said = |words: &str| graph.grounded(words, Some("maren"), "maren wren", "");
+        for speech in ["Maren: Wren is my friend.", "Old Maren: Go. Wren keeps it."] {
+            assert_eq!(said(speech), speech);
+        }
+        // Telling still shows nobody from elsewhere, and a secret stays one.
+        assert_eq!(said("Wren steps closer."), "");
+        assert_eq!(
+            said("Maren: Go. A warm stone can drive the guardian back."),
+            "Maren: Go."
+        );
     }
 
     #[test]
