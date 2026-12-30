@@ -20,6 +20,7 @@ import os
 import re
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import yaml
@@ -35,6 +36,7 @@ from tools.quality.evidence import (
 
 ROOT = Path(__file__).resolve().parents[2]
 _REV = re.compile(r"[A-Za-z0-9._/-]+")
+EVIDENCE_WORKERS = os.cpu_count() or 1
 
 
 class BaseUnavailable(RuntimeError):
@@ -205,6 +207,46 @@ def _as_result(value: EvidenceResult | bool) -> EvidenceResult:
     return EvidenceResult(False, "failed")
 
 
+def _run_named_evidence(
+    complete: list[tuple[str, list[tuple[str, str]]]],
+    root: Path,
+    run_test,
+) -> list[str]:
+    """Collect every named test, then run each one that no other category uses.
+
+    Each piece of evidence is its own process, so several wait side by side.
+    The browser evidence shares one pair of web servers and runs on its own.
+    """
+    errors: list[str] = []
+    specs = sorted({spec for _ident, named in complete for _kind, spec in named})
+    with ThreadPoolExecutor(max_workers=EVIDENCE_WORKERS) as pool:
+        nodes = dict(zip(specs, pool.map(lambda spec: collect_identities(root, spec), specs)))
+        wanted: list[tuple[str, str, str]] = []
+        for ident, named in complete:
+            collected: list[tuple[str, set[str]]] = []
+            for kind, spec in named:
+                prior = next(
+                    (name for name, earlier in collected if identities_overlap(nodes[spec], earlier)),
+                    None,
+                )
+                if prior:
+                    errors.append(f"{ident}: {kind} reuses a test already collected for {prior}")
+                    continue
+                collected.append((kind, nodes[spec]))
+                wanted.append((ident, kind, spec))
+        # Two requirements may name one test. It is the same run for both.
+        once = list(dict.fromkeys(spec for _ident, _kind, spec in wanted))
+        browser = [spec for spec in once if split_spec(spec)[0] == "playwright"]
+        others = [spec for spec in once if spec not in browser]
+        results = dict(zip(others, pool.map(lambda spec: _as_result(run_test(root, spec)), others)))
+    for spec in browser:
+        results[spec] = _as_result(run_test(root, spec))
+    for ident, kind, spec in wanted:
+        if not results[spec].ok:
+            errors.append(f"{ident}: {kind} {results[spec].detail}".rstrip())
+    return errors
+
+
 def validate(
     requirements: dict,
     locks: dict,
@@ -224,6 +266,7 @@ def validate(
         if item.get("action") != "remove"
     }
     seen: set[str] = set()
+    complete: list[tuple[str, list[tuple[str, str]]]] = []
     for req in requirements.get("requirements") or []:
         ident = str(req.get("id") or "?")
         if ident in seen:
@@ -255,7 +298,7 @@ def validate(
             continue
         evidence = req.get("evidence") or {}
         seen_specs: set[str] = set()
-        collected: list[tuple[str, set[str]]] = []
+        named: list[tuple[str, str]] = []
         for kind in categories:
             spec = evidence.get(kind)
             if not spec:
@@ -269,20 +312,10 @@ def validate(
             if problem:
                 errors.append(problem)
                 continue
-            nodes = collect_identities(root, spec)
-            prior = next(
-                (name for name, earlier in collected if identities_overlap(nodes, earlier)),
-                None,
-            )
-            if prior:
-                errors.append(f"{ident}: {kind} reuses a test already collected for {prior}")
-                continue
-            collected.append((kind, nodes))
-            if run_test is None:
-                continue
-            result = _as_result(run_test(root, spec))
-            if not result.ok:
-                errors.append(f"{ident}: {kind} {result.detail}".rstrip())
+            named.append((kind, spec))
+        complete.append((ident, named))
+    if run_test is not None:
+        errors.extend(_run_named_evidence(complete, root, run_test))
     if base is None:
         for ident in locks:
             if ident in seen:
@@ -415,7 +448,10 @@ def check(
     *,
     from_index: bool = False,
     revision: str | None = None,
+    record_only: bool = False,
 ) -> list[str]:
+    """Every problem with the register. ``record_only`` reads the wording, locks,
+    approvals and evidence names, and leaves the evidence tests to another run."""
     if from_index and revision:
         return ["acceptance check cannot read the index and a revision together"]
     try:
@@ -430,7 +466,8 @@ def check(
         return [str(exc)]
     except (OSError, yaml.YAMLError, json.JSONDecodeError) as exc:
         return [f"acceptance register could not be read: {exc}"]
-    return validate(requirements, locks, approvals, root, base=base)
+    run_test = None if record_only else run_evidence
+    return validate(requirements, locks, approvals, root, run_test=run_test, base=base)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -438,11 +475,14 @@ def main(argv: list[str] | None = None) -> int:
     root = ROOT
     from_index = False
     revision: str | None = None
+    record_only = False
     index = 0
     while index < len(args):
         arg = args[index]
         if arg == "--index":
             from_index = True
+        elif arg == "--record-only":
+            record_only = True
         elif arg == "--root":
             index += 1
             if index >= len(args):
@@ -459,11 +499,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"acceptance: unknown argument {arg}", file=sys.stderr)
             return 2
         index += 1
-    errors = check(root, from_index=from_index, revision=revision)
+    errors = check(root, from_index=from_index, revision=revision, record_only=record_only)
     if errors:
         print("\n".join(errors))
         return 1
-    print("acceptance register holds")
+    print("acceptance record holds, evidence not run" if record_only else "acceptance register holds")
     return 0
 
 

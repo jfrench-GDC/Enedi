@@ -222,7 +222,7 @@ impl Studio {
     }
 
     #[cfg_attr(test, allow(dead_code))]
-    pub(super) fn seat_desk(&mut self, face: DeskFace, title: &str) {
+    pub(crate) fn seat_desk(&mut self, face: DeskFace, title: &str) {
         self.desk_face = face;
         self.desk_ability = None;
         self.desk_theater_seen = [None, None];
@@ -463,20 +463,34 @@ impl Studio {
         };
         let port = desk.port;
         let token = desk.token().to_string();
-        crate::table::kick(port, &token, self.desk_face == DeskFace::Gm, None)
+        crate::table::kick(port, &token, self.desk_face == DeskFace::Gm, None, false)
     }
 
     pub fn desk_act(&mut self, path: &str, body: serde_json::Value) {
         let Some(desk) = self.desk.as_ref() else {
             return;
         };
+        // Typed words can lead to a roll the player did not ask for. That one, and a
+        // roll already waiting before this press, stay with the Continue button.
+        let throws = self.desk_face == DeskFace::Player
+            && path != "/api/turn"
+            && body["type"] != "continue_roll"
+            && !self.roll_waits();
         let body = crate::commands::stamp(path, &body);
         crate::table::kick(
             desk.port,
             desk.token(),
             self.desk_face == DeskFace::Gm,
             Some((path.to_string(), body)),
+            throws,
         );
+    }
+
+    /// A roll waits for this seat to throw it.
+    pub(super) fn roll_waits(&self) -> bool {
+        self.table_state
+            .as_ref()
+            .is_some_and(|state| state["roll_continue"] == true)
     }
 
     pub fn set_vital_hp(&mut self, hp: f32) {
@@ -512,7 +526,10 @@ impl Studio {
         if text.is_empty() {
             return;
         }
+        // Sent with Return, the box keeps the cursor for the next line.
+        let focused = self.desk_line.focused;
         self.desk_line = TextEdit::new("");
+        self.desk_line.focused = focused;
         let mut body = serde_json::json!({ "text": text });
         if self.desk_face == DeskFace::Gm {
             body["as"] = "gm".into();

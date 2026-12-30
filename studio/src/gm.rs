@@ -321,7 +321,7 @@ fn menu(
     let choose = std::rc::Rc::new(choose);
     let open_id = id.to_string();
     let close_id = id.to_string();
-    Select::new(id, &labels)
+    let select = Select::new(id, &labels)
         .appearance(SelectAppearance::Field)
         .fill()
         .label(label)
@@ -346,8 +346,8 @@ fn menu(
                 choose(s, &values[index]);
             }
         })
-        .build(k, layer)
-        .key(id.to_string())
+        .build(k, layer);
+    crate::pickers::keyed(id, select)
 }
 
 fn place_options(world: &Value) -> Vec<(String, String)> {

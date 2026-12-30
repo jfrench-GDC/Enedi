@@ -807,7 +807,8 @@ fn ability_check_select(s: &Studio, k: &Kit, layer: &mut Vec<El>, index: usize) 
     };
     Field::new()
         .label("Check ability")
-        .control(
+        .control(crate::pickers::keyed(
+            format!("ab-check-{index}"),
             Select::new(&menu, &options)
                 .appearance(SelectAppearance::Field)
                 .fill()
@@ -840,9 +841,8 @@ fn ability_check_select(s: &Studio, k: &Kit, layer: &mut Vec<El>, index: usize) 
                     s.draft_mut(&key).text = ability.into();
                     s.set_kit_ability_field(index, "check_ability", ability);
                 })
-                .build(k, layer)
-                .key(format!("ab-check-{index}")),
-        )
+                .build(k, layer),
+        ))
         .build(k)
 }
 
@@ -1177,7 +1177,8 @@ fn puzzle_elements(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
                 .border(1.0, shell::cream().alpha(0.12))
                 .child(shell::kicker(k, &format!("Step {}", index + 1)))
                 .child(puzzle_line(s, k, index, "Label", "label"))
-                .child(
+                .child(crate::pickers::keyed(
+                    format!("puzzle-kind-{index}"),
                     Select::new(&menu, &kinds)
                         .appearance(SelectAppearance::Field)
                         .fill()
@@ -1203,9 +1204,8 @@ fn puzzle_elements(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
                             s.audio_menu.clear();
                             s.set_kit_puzzle_element_field(index, "kind", value);
                         })
-                        .build(k, layer)
-                        .key(format!("puzzle-kind-{index}")),
-                )
+                        .build(k, layer),
+                ))
                 .child(puzzle_detail(s, k, layer, index, kind))
                 .child(puzzle_line(s, k, index, "On success", "on_success"))
                 .child(puzzle_line(s, k, index, "On fail", "on_fail"))

@@ -62,5 +62,9 @@ accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "f80b6982dee
 [profile.dev]
 debug = "line-tables-only"
 
+# Studio's tests lay out and paint real pages. With the crates it depends on
+# lightly optimised they finish about five times as fast. Studio itself is not,
+# so an edit still compiles quickly.
 [profile.dev.package."*"]
+opt-level = 1
 debug = false
