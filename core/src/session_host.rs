@@ -633,7 +633,7 @@ fn scenario_command(state: &HostState, connection_id: &Value, command: &Value) -
         .insert(campaign_id.to_string(), saved.clone());
     next.receipts.insert(
         id.to_string(),
-        json!({"kind": "scenario", "connection_id": connection_id, "command": command}),
+        json!({"kind": "scenario", "connection_id": connection_id, "seat": seat, "command": command}),
     );
     let view = project_campaign(&saved, &seat, &role);
     ok(
@@ -929,10 +929,30 @@ pub(crate) fn keep_session(
             object.insert("session".into(), session);
         }
     }
+    keep_rolls(saved, campaign, applied);
     seat_view::write_sheets(saved)?;
     seat_view::keep_journey(saved);
     scenario_play::settle_rule(saved);
     Ok(())
+}
+
+/// The dice of the last command that threw any, for the desk to show.
+fn keep_rolls(saved: &mut Value, campaign: &Value, applied: &Value) {
+    let Some(rolls) = applied["rolled"].as_array().filter(|rows| !rows.is_empty()) else {
+        return;
+    };
+    let mut rolls = rolls.clone();
+    for roll in &mut rolls {
+        let rule = roll["procedure"].as_str().unwrap_or("");
+        if roll["visibility"] == "public"
+            && !crate::disclosure::open_dice(&campaign["document"], rule)
+        {
+            // The rule threw these because of something not everyone knows.
+            roll["visibility"] = json!("owner");
+        }
+    }
+    let number = campaign["last_rolls"]["number"].as_i64().unwrap_or(0) + 1;
+    saved["last_rolls"] = json!({"number": number, "rolls": rolls});
 }
 
 /// What a finished rule did to the story: what was learned, found, brought and sent.
@@ -2641,6 +2661,9 @@ fn visible_result(applied: &Value, campaign: &Value, seat: &str, role: &str) -> 
     let mut result = redact_value(applied, seat, &catalog);
     hide_gm_pause(&mut result);
     hide_piles(&mut result, campaign, seat);
+    if let Some(all) = result.as_object_mut() {
+        all.remove("rolled");
+    }
     result
 }
 
@@ -2742,7 +2765,7 @@ fn rebind_seat(state: &mut HostState, connection_id: &str, seat: &str, claim_id:
     }
 }
 
-fn project_campaign(campaign: &Value, seat: &str, role: &str) -> Value {
+pub(crate) fn project_campaign(campaign: &Value, seat: &str, role: &str) -> Value {
     // The command history belongs to the save. No desk shows it.
     let mut campaign = campaign.clone();
     if let Some(session) = campaign.get_mut("session").and_then(Value::as_object_mut) {
@@ -2750,6 +2773,10 @@ fn project_campaign(campaign: &Value, seat: &str, role: &str) -> Value {
     }
     if role == "gm" {
         return campaign;
+    }
+    // The desk shows the dice through `native_desk`, which leaves out what a seat may not see.
+    if let Some(all) = campaign.as_object_mut() {
+        all.remove("last_rolls");
     }
     let campaign = &campaign;
     let catalog = fact_catalog(campaign, campaign);

@@ -2,26 +2,13 @@
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::path::Path;
 
-const NATIVE: &[&str] = &[
-    "open_pool",
-    "check",
-    "gate",
-    "attack",
-    "boss_attack",
-    "counter",
-    "sanity_toll",
-];
-
-/// The source of one procedure. `engine_root` is the folder that holds `dmcore/`.
+/// The source of one procedure: its place in the open book, which owns every rule it holds.
 pub fn resolve_source(
     document: &Value,
     procedure_id: &str,
     mechanics: &Value,
     step: Option<&str>,
-    recorded_file: Option<&str>,
-    engine_root: &Path,
 ) -> Value {
     let proc = document
         .get("procedures")
@@ -59,36 +46,15 @@ pub fn resolve_source(
     let current = current_reaction(mechanics);
     let recorded = baked.map(|value| digest_of(&json!({"reactions_per_round": value})));
     let live = current.map(|value| digest_of(&json!({"reactions_per_round": value})));
-    let native = NATIVE.contains(&procedure_id);
-    let file_digest = if native {
-        file_digest(engine_root)
-    } else {
-        String::new()
-    };
-    let mut stale = recorded.is_some() && live.is_some() && recorded != live;
-    if recorded_file.is_some_and(|want| want != file_digest) {
-        stale = true;
-    }
-    let (path, symbol, package) = if native {
-        ("dmcore/procedure_sets.py", "dicebound_set", "dmcore")
-    } else {
-        ("", procedure_id, "")
-    };
-    let path = if native {
-        path.to_string()
-    } else {
-        format!("procedures.{procedure_id}")
-    };
+    let stale = recorded.is_some() && live.is_some() && recorded != live;
     json!({
         "id": procedure_id,
-        "package": package,
-        "path": path,
-        "symbol": symbol,
+        "path": format!("procedures.{procedure_id}"),
+        "symbol": procedure_id,
         "steps": listed,
         "step": chosen,
         "recorded": recorded,
         "current": live,
-        "file": file_digest,
         "stale": stale,
     })
 }
@@ -148,13 +114,6 @@ fn current_reaction(mechanics: &Value) -> Option<i64> {
     mechanics.get("reactions_per_round").and_then(Value::as_i64)
 }
 
-fn file_digest(engine_root: &Path) -> String {
-    let path = engine_root.join("dmcore").join("procedure_sets.py");
-    std::fs::read(path)
-        .map(|raw| format!("{:x}", Sha256::digest(raw)))
-        .unwrap_or_default()
-}
-
 fn digest_of(value: &Value) -> String {
     format!("{:x}", Sha256::digest(canonical(value).as_bytes()))
 }
@@ -211,16 +170,13 @@ mod tests {
                 ]
             }]
         });
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../engine");
         let first = resolve_source(
             &document,
             "open_pool",
             &json!({"reactions_per_round": 1}),
             None,
-            None,
-            &root,
         );
-        assert_eq!(first["path"], "dmcore/procedure_sets.py");
+        assert_eq!(first["path"], "procedures.open_pool");
         assert_eq!(first["stale"], false);
         let identity = first["steps"][0]["identity"].as_str().unwrap().to_string();
         let mut renamed = document.clone();
@@ -231,8 +187,6 @@ mod tests {
             "open_pool",
             &json!({"reactions_per_round": 2}),
             Some(&identity),
-            first["file"].as_str(),
-            &root,
         );
         assert_eq!(again["steps"][0]["identity"], identity);
         assert_eq!(again["stale"], true);

@@ -6,6 +6,7 @@ import http.cookiejar
 import json
 import os
 import re
+import shutil
 import sqlite3
 import subprocess
 import urllib.error
@@ -200,10 +201,12 @@ objectives:
 """
 GAMES = ["d20", "fifth", "fourth", "gurps", "icrpg", "ore", "osr", "tiny", "fitd", "gumshoe", "amber",
          "dicebound"]
+# The rest of the shipped games that no scenario above is written for.
+WITHOUT_A_SCENE = ["brp", "fate", "storyteller", "world-of-darkness"]
 
 
 def _scenario(name: str, tmp_path: Path) -> Path:
-    if name not in GAMES:
+    if name not in [*GAMES, *WITHOUT_A_SCENE]:
         return SCENARIOS / f"{name}.yaml"
     path = tmp_path / "yard.yaml"
     path.write_text(FIGHT.format(ruleset=name), encoding="utf-8")
@@ -218,7 +221,7 @@ def _numbered(value, seen: dict):
 
 @pytest.mark.parametrize("name", ["ember_hollow", "the_haunting", "nightmare_dicebound", "vampire_smoke", "year_zero_smoke",
                                   "lattice_handshake", "army-of-the-damned", "signal_accord",
-                                  "fixtures/relay_compact", *GAMES])
+                                  "fixtures/relay_compact", *GAMES, *WITHOUT_A_SCENE])
 def test_a_live_table_plays_without_python_and_saves_what_python_saves(name, tmp_path):
     path = _scenario(name, tmp_path)
     theirs = tmp_path / "python.sqlite"
@@ -415,7 +418,7 @@ def _numbered(value, seen: dict):
 
 @pytest.mark.parametrize("name", ["ember_hollow", "the_haunting", "nightmare_dicebound", "vampire_smoke", "year_zero_smoke",
                                   "lattice_handshake", "army-of-the-damned", "signal_accord",
-                                  "fixtures/relay_compact", *GAMES])
+                                  "fixtures/relay_compact", *GAMES, *WITHOUT_A_SCENE])
 def test_a_gm_runs_a_live_table_without_python(name, tmp_path):
     path = _scenario(name, tmp_path)
     theirs = tmp_path / "python.sqlite"
@@ -577,6 +580,57 @@ def test_python_goes_on_from_a_table_that_rust_saved(name, ability, tmp_path):
         assert theirs["transcript"][:len(ours["transcript"])] == ours["transcript"]
     finally:
         app.store.close()
+
+
+@pytest.mark.parametrize("name,press", [
+    ("ember_hollow", {"type": "check", "ability": "STR", "dc": 9}),
+    ("the_haunting", {"type": "check", "ability": "Spot Hidden"}),
+    ("signal_accord", {"type": "retrieve"}),
+    ("nightmare_dicebound", {"type": "check", "ability": "Vision", "dc": 9}),
+    ("vampire_smoke", {"type": "attack", "target": "hunter-cell"})])
+def test_a_roll_that_waited_on_the_python_table_is_thrown_here(name, press, tmp_path):
+    """The table was closed before the throw. No die had fallen, so both throw the same."""
+    path, player = _scenario(name, tmp_path), Seat("guest-of-this-test")
+    here, there = tmp_path / "table.sqlite.catalog.sqlite", tmp_path / "python.sqlite"
+
+    def python(database, body):
+        app = build_app(str(path), db=str(database), campaign_id="table", seed=5, manual=True,
+                        provider=ScriptedProvider(), validate=True)
+        app._hold_live_rolls()
+        seat = app._party_pcs()[0].id
+        asked = {"method": "POST", "path": "/api/act", "body": body, "gm": False, "seat": seat}
+        status, answer = serve.catalog_dispatch(app, asked)
+        app.store.close()
+        assert status == 200, answer
+        return seat
+
+    seat = python(here, press)
+    assert _campaign(here).procedure_state["pending"]["resume"]
+    shutil.copy(here, there)
+    python(there, {"type": "continue_roll"})
+    with _host(path, tmp_path / "table.sqlite", player):
+        assert player.ask("/api/seats/claim", {"seat": seat})[0] == 200
+        status, answer = player.ask("/api/act", {"type": "continue_roll"})
+        assert status == 200, answer
+    assert not _differences(_saved(here), _saved(there))
+
+
+def test_a_round_that_no_one_can_throw_does_not_hold_up_the_table(tmp_path):
+    """The Python table let a round wait in a game with no dice pool, and then refused everything."""
+    path, player = _scenario("ember_hollow", tmp_path), Seat("guest-of-this-test")
+    app = build_app(str(path), db=str(tmp_path / "table.sqlite.catalog.sqlite"), campaign_id="table", seed=5,
+                    manual=True, provider=ScriptedProvider(), validate=True)
+    app._hold_live_rolls()
+    seat = app._party_pcs()[0].id
+    serve.catalog_dispatch(app, {"method": "POST", "path": "/api/round", "body": {}, "gm": False, "seat": seat})
+    assert app.engine.campaign.procedure_state["pending"]["name"] == "roll_round"
+    app.store.close()
+    with _host(path, tmp_path / "table.sqlite", player):
+        assert player.ask("/api/seats/claim", {"seat": seat})[0] == 200
+        assert not player.ask("/api/state")[1]["waiting"]
+        for body in ({"type": "check", "ability": "STR", "dc": 9}, {"type": "continue_roll"}):
+            status, answer = player.ask("/api/act", body)
+            assert status == 200, answer
 
 
 LANTERN = SCENARIOS / "fixtures" / "lantern_struggle.yaml"

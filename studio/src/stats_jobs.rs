@@ -16,8 +16,7 @@ fn native_query(args: &[String]) -> Result {
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        enedi_core::catalog_worker::set_home(|| enedi_core::catalog_worker::Home {
-            python: crate::native_table::worker_python(),
+        enedi_core::game_files::set_home(|| enedi_core::game_files::Home {
             engine: crate::hold::engine_root(),
             content: crate::hold::content_root(),
         });

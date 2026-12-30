@@ -231,7 +231,7 @@ pub fn ensure_host_procedure_columns(tx: &Transaction<'_>) -> Result<(), String>
 }
 
 fn add_column_if_missing(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     table: &str,
     column: &str,
     decl: &str,
@@ -489,6 +489,114 @@ impl Store {
         })
     }
 
+    /// The tables this file holds that keep their commands one row each.
+    pub(crate) fn hosted_campaigns(&self) -> Result<Vec<String>, String> {
+        if !holds_past_commands(&self.conn)? {
+            return Ok(Vec::new());
+        }
+        self.texts("SELECT DISTINCT campaign_id FROM session_command", &[])
+    }
+
+    /// The ids of the commands a table settled, in order.
+    pub(crate) fn settled_commands(&self, campaign_id: &str) -> Result<Vec<String>, String> {
+        self.texts(
+            "SELECT id FROM session_command WHERE campaign_id=?1 AND kind='receipts' ORDER BY rowid",
+            &[campaign_id],
+        )
+    }
+
+    /// The ids of the commands whose history is already written out.
+    pub(crate) fn told_commands(&self, campaign_id: &str) -> Result<Vec<String>, String> {
+        self.texts(
+            "SELECT COALESCE(json_extract(receipt, '$.id'), '') FROM action_log
+             WHERE campaign_id=?1 ORDER BY seq",
+            &[campaign_id],
+        )
+    }
+
+    fn texts(&self, sql: &str, given: &[&str]) -> Result<Vec<String>, String> {
+        let mut stmt = self.conn.prepare(sql).map_err(|err| err.to_string())?;
+        let rows = stmt
+            .query_map(rusqlite::params_from_iter(given), |row| row.get(0))
+            .map_err(|err| err.to_string())?;
+        rows.collect::<Result<_, _>>()
+            .map_err(|err| err.to_string())
+    }
+
+    /// Write out what a table did after its first `known` commands, and where it stands.
+    pub(crate) fn write_history(
+        &mut self,
+        campaign_id: &str,
+        campaign: &Value,
+        known: usize,
+    ) -> Result<(), String> {
+        self.with_write(|conn| {
+            ensure_past_commands(conn)?;
+            if known == 0 {
+                for table in ["action_log", "event_log", "roll_log"] {
+                    conn.execute(
+                        &format!("DELETE FROM {table} WHERE campaign_id=?1"),
+                        [campaign_id],
+                    )
+                    .map_err(|err| err.to_string())?;
+                }
+            }
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id, body, COALESCE(at, '') FROM session_command
+                     WHERE campaign_id=?1 AND kind='receipts' ORDER BY rowid LIMIT -1 OFFSET ?2",
+                )
+                .map_err(|err| err.to_string())?;
+            let mut rows = stmt
+                .query(rusqlite::params![campaign_id, known as i64])
+                .map_err(|err| err.to_string())?;
+            let mut last = String::new();
+            let mut seq = known;
+            while let Some(row) = rows.next().map_err(|err| err.to_string())? {
+                let read = |at: usize| row.get::<_, String>(at).map_err(|err| err.to_string());
+                let receipt: Value =
+                    serde_json::from_str(&read(1)?).map_err(|err| err.to_string())?;
+                last = read(2)?;
+                seq += 1;
+                let told = crate::book_history::told(&receipt);
+                write_told(conn, campaign_id, seq, &read(0)?, &last, &told, None)?;
+            }
+            conn.execute(
+                "UPDATE campaigns SET status=?2, current_location=?3, objectives=?4,
+                    play_source=CASE WHEN play_source='unknown' THEN 'human' ELSE play_source END,
+                    deterministic=CASE WHEN seed IS NULL THEN 0 ELSE deterministic END,
+                    updated_at=CASE WHEN ?5='' THEN updated_at ELSE ?5 END
+                 WHERE id=?1",
+                rusqlite::params![
+                    campaign_id,
+                    campaign["status"].as_str().unwrap_or("active"),
+                    campaign["current_location"].as_str(),
+                    json_text(&crate::book_history::aims(campaign))?,
+                    last,
+                ],
+            )
+            .map_err(|err| err.to_string())?;
+            Ok(())
+        })
+    }
+
+    /// Keep a playtest: the campaign as it ended, and each command with what came of it.
+    pub(crate) fn save_playtest(
+        &mut self,
+        campaign: &Value,
+        steps: &[crate::book_playtest::Step],
+    ) -> Result<(), String> {
+        let id = as_str(campaign, "id");
+        self.with_write(|conn| {
+            let now = iso_now(conn)?;
+            write_snapshot(conn, campaign, None, &now)?;
+            for (at, step) in steps.iter().enumerate() {
+                write_told(conn, id, at + 1, &step.id, &now, &step.told, Some(step))?;
+            }
+            Ok(())
+        })
+    }
+
     pub fn save_session_host(&mut self, campaign_id: &str, state: &str) -> Result<(), String> {
         self.save_session_host_with_crash(campaign_id, state, None)
     }
@@ -507,9 +615,17 @@ impl Store {
             } else {
                 write_session_state(conn, campaign_id, &slim.to_string())?;
             }
+            let hours = settled_at(conn, campaign_id)?;
             clear_past_commands(conn, campaign_id)?;
             for row in past.rows() {
                 write_past_command(conn, campaign_id, row)?;
+            }
+            for (kind, id, at) in hours {
+                conn.execute(
+                    "UPDATE session_command SET at=?4 WHERE campaign_id=?1 AND kind=?2 AND id=?3",
+                    [campaign_id, &kind, &id, &at],
+                )
+                .map_err(|err| err.to_string())?;
             }
             if crash_after == Some("session") {
                 hold_crash_if_asked("session");
@@ -1114,10 +1230,12 @@ pub(crate) fn ensure_past_commands(conn: &Connection) -> Result<(), String> {
              kind TEXT NOT NULL,
              id TEXT NOT NULL,
              body TEXT NOT NULL,
+             at TEXT,
              PRIMARY KEY (campaign_id, kind, id)
          )",
     )
-    .map_err(|err| err.to_string())
+    .map_err(|err| err.to_string())?;
+    add_column_if_missing(conn, "session_command", "at", "TEXT")
 }
 
 fn write_past_command(
@@ -1127,12 +1245,97 @@ fn write_past_command(
 ) -> Result<(), String> {
     ensure_past_commands(conn)?;
     conn.execute(
-        "INSERT INTO session_command (campaign_id, kind, id, body) VALUES (?1, ?2, ?3, ?4)
+        "INSERT INTO session_command (campaign_id, kind, id, body, at) VALUES (?1, ?2, ?3, ?4, ?5)
          ON CONFLICT(campaign_id, kind, id) DO UPDATE SET body=excluded.body",
-        rusqlite::params![campaign_id, kind, id, json_text(body)?],
+        rusqlite::params![campaign_id, kind, id, json_text(body)?, iso_now(conn)?],
     )
     .map_err(|err| err.to_string())?;
     Ok(())
+}
+
+/// One command in the logs that Stats reads.
+fn write_told(
+    conn: &Connection,
+    campaign_id: &str,
+    seq: usize,
+    command: &str,
+    at: &str,
+    told: &crate::book_history::Told,
+    tried: Option<&crate::book_playtest::Step>,
+) -> Result<(), String> {
+    let failed = |err: rusqlite::Error| err.to_string();
+    let error = tried.and_then(|step| step.error.as_deref());
+    conn.execute(
+        "INSERT INTO action_log (campaign_id, seq, ts, spec, ok, error, chooser, state, receipt)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+        rusqlite::params![
+            campaign_id,
+            seq as i64,
+            at,
+            json_text(&told.spec)?,
+            i64::from(error.is_none()),
+            error,
+            tried.map(|_| "heuristic"),
+            tried.map(|step| json_text(&step.state)).transpose()?,
+            json_text(&json!({"id": command}))?,
+        ],
+    )
+    .map_err(failed)?;
+    for (n, event) in told.events.iter().enumerate() {
+        conn.execute(
+            "INSERT INTO event_log (id, campaign_id, ts, type, payload) VALUES (?1,?2,?3,?4,?5)",
+            rusqlite::params![
+                format!("{campaign_id}:{seq}:{n}"),
+                campaign_id,
+                at,
+                as_str(event, "type"),
+                json_text(&event["payload"])?,
+            ],
+        )
+        .map_err(failed)?;
+    }
+    for (n, roll) in told.rolls.iter().enumerate() {
+        conn.execute(
+            "INSERT INTO roll_log
+             (id, campaign_id, ts, actor, formula, total, dice, modifier, purpose, outcome)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+            rusqlite::params![
+                format!("{campaign_id}:{seq}:{n}"),
+                campaign_id,
+                at,
+                as_str(roll, "actor"),
+                as_str(roll, "formula"),
+                roll["total"].as_i64(),
+                json_text(&roll["dice"])?,
+                roll["modifier"].as_i64(),
+                as_str(roll, "purpose"),
+                roll["outcome"].as_str(),
+            ],
+        )
+        .map_err(failed)?;
+    }
+    Ok(())
+}
+
+/// When each settled command was saved, for the rows that say so.
+fn settled_at(
+    conn: &Connection,
+    campaign_id: &str,
+) -> Result<Vec<(String, String, String)>, String> {
+    if !holds_past_commands(conn)? {
+        return Ok(Vec::new());
+    }
+    ensure_past_commands(conn)?;
+    let mut stmt = conn
+        .prepare("SELECT kind, id, at FROM session_command WHERE campaign_id=?1 AND at IS NOT NULL")
+        .map_err(|err| err.to_string())?;
+    let rows = stmt
+        .query_map([campaign_id], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })
+        .map_err(|err| err.to_string())?;
+    rows.collect::<Result<_, _>>()
+        .map_err(|err| err.to_string())
 }
 
 fn clear_past_commands(conn: &Connection, campaign_id: &str) -> Result<(), String> {

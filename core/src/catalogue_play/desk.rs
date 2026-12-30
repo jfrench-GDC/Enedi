@@ -447,51 +447,8 @@ impl Desk {
             return;
         }
         let place = &self.around["places"][raw_text(&card["id"]).as_str()];
+        crate::place_sounds::play(card, place, &|name| self.sound(name));
         let desk = &self.around["sound"];
-        let gain = |value: &Value, other: f64| value.as_f64().unwrap_or(other);
-        let (bed, song) = (text(&place["ambience"]), raw_text(&place["music"]));
-        let bed_gain = gain(&place["ambience_gain"], 0.82);
-        let mut layers: Vec<Value> = Vec::new();
-        let mut add = |name: String, gain: f64| {
-            let url = self.sound(&name);
-            if !url.is_empty() && !layers.iter().any(|row| row["url"] == url.as_str()) {
-                layers.push(json!({"url": url, "file": name, "gain": gain}));
-            }
-        };
-        add(bed, bed_gain);
-        for row in rows(&place["ambience_layers"]) {
-            if row.is_object() {
-                add(
-                    first(row, &["file", "name"], "").trim().to_string(),
-                    gain(&row["gain"], 0.32),
-                );
-            } else {
-                add(text(row), 0.32);
-            }
-        }
-        let step: String = raw_text(&place["surface"])
-            .to_lowercase()
-            .chars()
-            .filter(char::is_ascii_alphanumeric)
-            .collect();
-        let step = if step.is_empty() {
-            step
-        } else {
-            self.sound(&format!("footsteps-{step}.mp3"))
-        };
-        for (key, value) in [
-            ("ambience", json!(self.sound(&raw_text(&place["ambience"])))),
-            ("ambience_file", json!(raw_text(&place["ambience"]))),
-            ("ambience_gain", json!(bed_gain)),
-            ("ambience_layers", json!(layers)),
-            ("music", json!(self.sound(&song))),
-            ("music_file", json!(song)),
-            ("music_gain", json!(gain(&place["music_gain"], 0.55))),
-            ("surface", json!(raw_text(&place["surface"]))),
-            ("footsteps", json!(step)),
-        ] {
-            card[key] = value;
-        }
         for key in ["ambience", "music"] {
             if truthy(&desk[key]) {
                 let file = raw_text(&desk[key]);

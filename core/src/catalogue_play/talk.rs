@@ -395,7 +395,7 @@ pub(super) struct Turn {
     pub refused: Vec<Value>,
     /// A player typed it, and their line is not in the transcript yet.
     pub by_player: bool,
-    /// The look, or the move, was heard in the words and not proposed.
+    /// The look, or whether to move, was heard in the words and not proposed.
     pub looked: bool,
     pub moved: bool,
 }

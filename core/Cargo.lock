@@ -504,6 +504,7 @@ dependencies = [
  "getrandom 0.2.17",
  "jpeg-decoder",
  "libc",
+ "lzma-rust2",
  "md-5 0.10.6",
  "native-tls",
  "pdf-extract",

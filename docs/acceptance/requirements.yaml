@@ -210,19 +210,20 @@ requirements:
   acceptance:
   - A Rust-pinned campaign does not consult Python for eligibility, affordability, or resolution. `Runner.start`,
     `Runner.tick`, and `Runner._truth` raise if called while Python gameplay evaluation is disabled. A
-    Python pin still uses that legacy path.
+    save pinned to Python is refused with a plain message, and its file is left unchanged.
   required_evidence:
   - behavioural_test
   evidence:
     behavioural_test: engine/tests/test_rust_authority.py::RustAuthority::test_legacy_runner_methods_raise_while_python_gameplay_is_disabled
   status: complete
-  notes: Runner.start, Runner.tick, and Runner._truth raise while Python gameplay evaluation is disabled. A Python executor still uses that path when evaluation is enabled.
+  notes: Runner.start, Runner.tick, and Runner._truth raise while Python gameplay evaluation is disabled. The table host refuses a save pinned to Python before it opens the file for writing.
 - id: R4
   title: The executor is recorded before the first seat projection
   acceptance:
   - The executor is recorded before the first seat projection. That projection's actions, blocked reasons,
     resources, and clocks come from Rust. A Rust pin whose core is missing raises `EXECUTOR_UNAVAILABLE`
-    instead of listing Python actions. Legacy pins and the GM desk prompt stay on the host.
+    instead of listing Python actions. The GM desk prompt stays on the host. A legacy pin is refused before
+    the first seat projection.
   required_evidence:
   - behavioural_test
   - negative_control
@@ -230,9 +231,9 @@ requirements:
   evidence:
     behavioural_test: engine/tests/test_rust_authority.py::RustAuthority::test_a_new_seat_is_pinned_before_its_first_projection
     negative_control: engine/tests/test_rust_authority.py::RustAuthority::test_a_rust_pin_does_not_project_through_python_when_rust_is_missing
-    legacy_host_test: engine/tests/test_rust_authority.py::RustAuthority::test_a_legacy_pin_and_the_gm_prompt_stay_on_the_host
+    legacy_host_test: engine/tests/test_rust_authority.py::RustAuthority::test_a_legacy_pin_is_refused_and_the_gm_prompt_stays_on_the_host
   status: complete
-  notes: The executor is stored before the first projection. That projection's resources and clocks come from Rust. A missing core raises EXECUTOR_UNAVAILABLE instead of listing Python actions. A legacy pin and the GM desk prompt stay on the host.
+  notes: The executor is stored before the first projection. That projection's resources and clocks come from Rust. A missing core raises EXECUTOR_UNAVAILABLE instead of listing Python actions. The GM desk prompt stays on the host. A legacy pin is refused before anything is projected.
 - id: R5
   title: Replay of the supported lifecycle passes while Python gameplay evaluation is disabled
   acceptance:
@@ -248,17 +249,17 @@ requirements:
   status: complete
   notes: Replay runs with Python gameplay evaluation disabled. Rust builds the fingerprint and returns the verdict. A rolled-back save is absent, a stale ticket is rejected again, and the host walks the action log so the roller stream matches. The local-Mac gate sentence stays in the acceptance text.
 - id: R6
-  title: Make Rust mandatory for supported new campaigns, with explicit legacy compatibility
+  title: Make Rust mandatory for every campaign
   acceptance:
-  - Make Rust mandatory for supported new campaigns, with explicit legacy compatibility. A new campaign
-    requires the Rust core. A save already pinned to Python, including played progress that never recorded
-    an executor, stays on Python. An unknown pin is refused.
+  - Make Rust mandatory for every campaign. A campaign requires the Rust core. A save pinned to Python,
+    including played progress that never recorded an executor, is refused with a plain message and its
+    file is left unchanged. An unknown pin is refused.
   required_evidence:
   - behavioural_test
   evidence:
-    behavioural_test: engine/tests/test_campaign_executor.py::SeatedCampaignTests::test_a_new_campaign_requires_rust_and_legacy_pins_stay
+    behavioural_test: engine/tests/test_campaign_executor.py::SeatedCampaignTests::test_a_campaign_requires_rust_and_other_pins_are_refused
   status: complete
-  notes: A new campaign requires the Rust core. A Python pin and played progress with no executor stay on Python. An unknown pin is refused.
+  notes: A new campaign requires the Rust core. A Python pin and played progress with no executor are refused, and every file beside the save keeps its bytes. An unknown pin is refused. core/tests/old_saves.rs checks the same for the built-in games.
 - id: '10'
   title: Compile the complete editable Studio document
   acceptance:
@@ -296,15 +297,19 @@ requirements:
   status: complete
   notes: The player desk and the GM desk store one id, a failed save leaves no replay entry, a stale ticket is rejected on replay on a live file, two seats keep their own ids across an HTTP serve reconnect on that live file, a refusal is stored in the action log, and a command with no id is its own step. The browser reuses a player id and a GM id and keeps every outstanding id. The installed-extension suite is a local run of python tools/agent_ci.py on this Mac.
 - id: '24'
-  title: The native dependency ledger is [docs/native-dependencies
+  title: Every game runs on Rust, and the native dependency ledger says what remains
   acceptance:
-  - 'The native dependency ledger is [docs/native-dependencies.md](native-dependencies.md). Supported
-    blank procedure games run on Rust. Dicebound, Ember, BRP / Call of Cthulhu, and the other catalogue
-    families stay on their Python builtins. Still open: replacement tests and before-and-after play for
-    each native decision that moves.'
+  - 'The native dependency ledger is docs/native-dependencies.md. Supported blank procedure games, every
+    shipped catalogue game including Dicebound, Ember and BRP / Call of Cthulhu, and rulebooks edited
+    or copied from them run on Rust. A campaign starts, plays, saves and replays without Python. Each
+    native decision that moved has a replacement test, and before-and-after play against the Python rules
+    is kept as recorded results.'
   required_evidence:
   - behavioural_test
-  status: open
+  evidence:
+    behavioural_test: cargo:core/tests/recorded_tables.rs::requirement_24_every_shipped_game_plays_a_whole_table_without_python
+  status: complete
+  notes: The named test plays 142 recorded tables again on enedi_host with no Python on the computer. They cover all 23 shipped rulebooks, edited and copied ones, restarts, saves, play logs, the scripted GM, and replays by Stats. Each was kept only once the Python rules had agreed. requirement_24_recorded_games_play_the_same in recorded_play.rs does the same for 175 games, action by action, and the 461 procedure tapes cover blank games. The product owner has not signed this off.
 - id: '25'
   title: Separate Rust compiler, evaluator, execution, projection and replay responsibilities
   acceptance:
@@ -329,7 +334,7 @@ requirements:
   evidence:
     behavioural_test: engine/tests/test_native_desk_parity.py::test_requirement_26_an_attached_rules_table_plays_saves_and_restarts_without_python
   status: partial
-  notes: A table with attached rules plays, saves and restarts on the native host with no Python. The named test puts a trap where the interpreter would be, and the trap stays untouched until a catalogue table opens. Rust also decides the GM desk for both kinds of table. The live host saves through NativeStore and a live connection refuses Python SQL writes. A new table of any shipped game also plays, saves, restarts and replays in Rust with no Python, which test_catalogue_live_table.py and test_catalogue_stats.py check. A rulebook that someone edited or copied does too, which test_catalogue_own_book.py checks. A Python worker still opens a save that is not pinned to Rust, so this requirement stays partial until those are retired.
+  notes: A table with attached rules plays, saves and restarts on the native host with no Python. The named test puts a trap where the interpreter would be, and nothing touches the trap, also when a save on the Python rules is refused. Rust also decides the GM desk for both kinds of table. The live host saves through NativeStore and a live connection refuses Python SQL writes. A new table of any shipped game also plays, saves, restarts and replays in Rust with no Python, which test_catalogue_live_table.py and test_catalogue_stats.py check. A rulebook that someone edited or copied does too, which test_catalogue_own_book.py checks. The Python worker is gone. This requirement stays partial until the Python package that the tests still compare with is retired.
 
 - id: '27'
   title: Break up Studio's large application model into focused modules
@@ -843,7 +848,7 @@ requirements:
   evidence:
     behavioural_test: cargo:core/tests/packages.rs::requirement_53_a_package_goes_from_seller_to_a_campaign_that_keeps_its_version
   status: partial
-  notes: The named test takes one rule set and one scenario from the seller's files through the Shop service into a buyer's library, then updates, rolls back and moves a saved campaign on the native host. tools/check-shop.sh has passed on a temporary copy of the live store. The new shop functions have not been deployed, and the product owner has not signed this off.
+  notes: The named test takes one rule set and one scenario from the seller's files through the Shop service into a buyer's library, then updates, rolls back and moves a saved campaign on the native host. tools/check-shop.sh has passed on a temporary copy of the live store. The new shop and social feed functions, built from 8b44a4a, have been live since 29 December 2026. The same check passed against the new shop on a temporary Neon copy first. A signed-in sale and install on the live shop has not been tried, and the product owner has not signed this off.
 - id: '54'
   title: Final release approval
   acceptance:

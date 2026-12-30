@@ -2847,7 +2847,6 @@ pub struct SourceHit {
     pub symbol: String,
     pub identity: String,
     pub index: i64,
-    pub file: String,
     pub stale: bool,
 }
 
@@ -2943,17 +2942,12 @@ fn read_source(s: &mut Studio) {
         if !hit.identity.is_empty() {
             payload["step"] = json!(hit.identity);
         }
-        if !hit.file.is_empty() {
-            payload["recorded_file"] = json!(hit.file);
-        }
     }
     let body = enedi_core::source::resolve_source(
         payload.get("document").unwrap_or(&json!({})),
         &procedure,
         payload.get("mechanics").unwrap_or(&json!({})),
         payload.get("step").and_then(Value::as_str),
-        payload.get("recorded_file").and_then(Value::as_str),
-        &crate::hold::engine_root(),
     );
     if body.get("error").is_some() {
         note("This procedure has no source.");
@@ -3005,11 +2999,6 @@ fn read_source(s: &mut Studio) {
             .to_string(),
         identity,
         index,
-        file: body
-            .get("file")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string(),
         stale: body.get("stale").and_then(Value::as_bool).unwrap_or(false),
     });
 }

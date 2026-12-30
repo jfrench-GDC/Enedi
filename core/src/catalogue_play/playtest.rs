@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 
 use super::live::{self, Stop};
 use super::log;
-use super::table::{new_id, refuse, Play, Refusal, Table};
+use super::table::{new_id, refuse, Play, Table};
 use super::value::*;
 use crate::store::Store;
 
@@ -83,7 +83,7 @@ pub fn replay(store: &Store, id: &str, document: &Value, actions: &[Value]) -> R
             }
         }
         if let Some(missing) = done.as_ref().err().filter(|refusal| refusal.missing) {
-            return Err(Stop::Elsewhere(missing.reason.clone()));
+            return Err((*missing).clone().into());
         }
         let error = done.as_ref().err().filter(|_| expected);
         steps.push(json!({
@@ -345,11 +345,7 @@ impl Game<'_> {
             table.rolled_before = rows(&table.campaign["roll_log"]).len();
             let mut step = match play(&mut table, &spec) {
                 Ok(done) => log::step(&table, &spec, &done, true),
-                Err(Refusal {
-                    missing: true,
-                    reason,
-                    ..
-                }) => return Err(Stop::Elsewhere(reason)),
+                Err(refusal) if refusal.missing => return Err(refusal.into()),
                 Err(refusal) => {
                     skip.insert(key(&spec));
                     log::refused(&table, &spec, &refusal.reason)

@@ -22,6 +22,8 @@ const FLAGS: [&str; 6] = [
     "conditions",
 ];
 const MOST_REACTIONS: i64 = 9;
+/// As many as Studio lets an author write.
+const MOST_OF_A_DIE: i64 = 1000;
 
 /// Where each block of the screen sits before anyone moves it: its id, the
 /// player's zone, the table runner's zone, and what the rules must have.
@@ -70,6 +72,12 @@ pub(super) fn rules(id: &str, book: &Value, base: &Value, usual: &Value) -> Resu
     }
     let shipped = truthy(&base["shipped"]);
     let profile = profile(id, book, start, &base["kit"], usual);
+    let many = |key: &str| whole(&profile["rules"][key]) > MOST_OF_A_DIE;
+    if ["die_count", "die_sides", "face_cap"].into_iter().any(many) {
+        return Err(wrong(
+            "cannot be played. It has over 1,000 dice, or sides or points on a die.",
+        ));
+    }
     let runtime = runtime(id, book, &profile, &base["runtime"], shipped)
         .map_err(|why| wrong(&format!("could not be used. {why}")))?;
     let mut out = json!({
@@ -194,6 +202,24 @@ fn profile(id: &str, book: &Value, start: &Value, shelf: &Value, usual: &Value) 
     });
     if let Some(kit) = book.get("kit") {
         out["kit"] = shelves(kit, shelf);
+        let engine: Vec<&Value> = rows(&shelf["kinds"])
+            .iter()
+            .filter(|row| row["id"] == "items" || row["id"] == "enemies")
+            .collect();
+        let has = |field: &str| {
+            engine
+                .iter()
+                .any(|row| ids(&row["fields"]).contains(&field.into()))
+        };
+        if !engine.is_empty() && !has("ac") {
+            // An engine with no armour has no light or bonus to hit either, whatever the
+            // author's file lists.
+            for kind in out["kit"]["kinds"].as_array_mut().into_iter().flatten() {
+                if let Some(same) = engine.iter().find(|row| row["id"] == kind["id"]) {
+                    kind["fields"] = same["fields"].clone();
+                }
+            }
+        }
     }
     if let Some(world) = book.get("world") {
         let mut whole = usual["world"].clone();
@@ -389,8 +415,30 @@ fn shelves(kit: &Value, shipped: &Value) -> Value {
             out[kind] = own;
             continue;
         }
-        for (id, row) in fields(&own) {
-            out[kind.as_str()][id] = row;
+        // The author's own come first.
+        let mut shelf = own;
+        for (id, row) in fields(&out[kind.as_str()]) {
+            if shelf.get(&id).is_none() {
+                shelf[id] = row;
+            }
+        }
+        out[kind] = shelf;
+    }
+    // A check that an ability asks for has a number to beat, also where its author gave none.
+    for item in out["items"].as_object_mut().into_iter().flatten() {
+        let abilities = item.1.get_mut("abilities").and_then(Value::as_array_mut);
+        let checks = abilities.into_iter().flatten();
+        for check in checks.filter_map(|row| row.get_mut("check")?.as_object_mut()) {
+            for (key, usual) in [
+                ("ability", json!("")),
+                ("dc", json!(10)),
+                ("partial", json!(0)),
+                ("tag", json!("")),
+            ] {
+                if check.get(key).is_none_or(Value::is_null) {
+                    check.insert(key.into(), usual);
+                }
+            }
         }
     }
     out

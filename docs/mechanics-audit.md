@@ -141,7 +141,7 @@ Running `python -m pytest -q tests/test_m2*.py -k test_cp0` from engine with the
 
 A new campaign asks none of these to decide a check, a blow, an answer or an offer. Each row names what has to be true before it can be deleted.
 
-Since M4 a live table of a built-in game keeps its scene and its people in Rust (`core/src/catalogue_play`). The omen penalty, light tiers, glance flags, mark numbers, damage dice, hit points and the enemy's staged answer are all worked out there, with no Python process. `test_catalogue_live_table.py`, `test_catalogue_live_gm.py` and `test_catalogue_stats.py` run with no Python to start and compare every save and log row with the Python game. A rulebook that someone edited or copied plays there too, by its author's numbers, which `test_catalogue_own_book.py` compares with Python. A rules file with no places is refused with a reason. Python still opens one kind of table: a save that is not pinned to Rust.
+Since M4 a live table of a built-in game keeps its scene and its people in Rust (`core/src/catalogue_play`). The omen penalty, light tiers, glance flags, mark numbers, damage dice, hit points and the enemy's staged answer are all worked out there, with no Python process. `test_catalogue_live_table.py`, `test_catalogue_live_gm.py` and `test_catalogue_stats.py` run with no Python to start and compare every save and log row with the Python game. A rulebook that someone edited or copied plays there too, by its author's numbers, which `test_catalogue_own_book.py` compares with Python. A rules file with no places is refused with a reason. A save on the Python rules is refused with a plain message, and its file is left unchanged.
 
 | Kept | Why | Remove when |
 |---|---|---|

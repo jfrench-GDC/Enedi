@@ -159,14 +159,8 @@ jobs:
             --team-id "${{ secrets.NOTARY_TEAM_ID }}" \
             --password "${{ secrets.NOTARY_PASSWORD }}"
 
-      - name: Bundled Python
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: packaging/macos/fetch-python.sh python.tar.gz
-
       - name: Package
         env:
-          PYTHON_STANDALONE: ${{ github.workspace }}/python.tar.gz
           CODESIGN_IDENTITY: ${{ secrets.CODESIGN_IDENTITY }}
           NOTARY_PROFILE: ${{ env.HAS_NOTARY == 'true' && 'enedi-notary' || '' }}
         run: packaging/macos/build-app.sh

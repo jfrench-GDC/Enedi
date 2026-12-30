@@ -5227,7 +5227,7 @@ mod tests {
         rt
     }
 
-    fn paint_studio(rt: &mut Runtime<Studio>, w: u32, h: u32, path: &str) {
+    pub(crate) fn paint_studio(rt: &mut Runtime<Studio>, w: u32, h: u32, path: &str) {
         use rune::render::cpu_boot::{Scene, Target, attach_text, fill_masks, paint};
         attach_text(&mut rt.text.atlas);
         rt.invalidate();
@@ -7881,7 +7881,7 @@ with tempfile.TemporaryDirectory() as directory:
         assert!(rt.find("engine-source-fresh").is_some());
         assert!(rt.find("engine-source-line").is_none());
         let hit = rt.state.source_hit.clone().expect("a source");
-        assert_eq!(hit.path, "dmcore/procedure_sets.py");
+        assert_eq!(hit.path, "procedures.open_pool");
         assert!(!hit.path.starts_with('/'));
         assert!(!hit.path.contains("Users"));
         let index = hit.index;

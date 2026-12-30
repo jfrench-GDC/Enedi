@@ -458,7 +458,12 @@ pub fn authored_play(state: &Value, show_actions: bool) -> (String, String) {
     };
     (
         readouts,
-        format!("{}{}{play}", roll_wait(state), piles(authored)),
+        format!(
+            "{}{}{}{play}",
+            roll_wait(state),
+            block("Last roll", &rolled(authored)),
+            piles(authored)
+        ),
     )
 }
 
@@ -591,6 +596,38 @@ fn card_line(card: &Value) -> String {
 }
 
 /// Each pile this seat may see: its cards where they are open, else a count.
+/// The dice of the last action, in words.
+fn rolled(authored: &Value) -> Vec<String> {
+    let rolls = authored
+        .get("rolled")
+        .map_or(&[][..], |row| rows(row, "rolls"));
+    let word = |roll: &Value, key: &str| {
+        let word = roll.get(key).and_then(Value::as_str).unwrap_or("");
+        word.to_string()
+    };
+    rolls
+        .iter()
+        .map(|roll| {
+            let who: Vec<String> = [word(roll, "by"), word(roll, "label")]
+                .into_iter()
+                .filter(|word| !word.is_empty())
+                .collect();
+            let faces: Vec<String> = rows(roll, "dice")
+                .iter()
+                .filter(|die| die.get("shows").is_none())
+                .filter_map(|die| die.get("face").and_then(Value::as_i64))
+                .map(|face| face.to_string())
+                .collect();
+            let dice = if faces.is_empty() {
+                String::new()
+            } else {
+                format!("Dice {}. ", faces.join(", "))
+            };
+            format!("{}: {dice}{}", who.join(" · "), word(roll, "says"))
+        })
+        .collect()
+}
+
 fn piles(authored: &Value) -> String {
     let lines: Vec<String> = rows(authored, "zones")
         .iter()
@@ -708,6 +745,21 @@ pub fn card_plays(hand: &Value) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_last_roll_is_told_with_its_dice() {
+        let (_, play) = authored_play(
+            &serde_json::json!({"authored": {"actions": [], "rolled": {"number": 2, "rolls": [
+                {"by": "Ada", "label": "Climb", "dice": [{"sides": 20, "face": 9}], "says": "Total 11 with +2"},
+                {"by": "Ada", "label": "Round", "dice": [{"sides": 4, "face": 2, "shows": {"Wit": 1}}], "says": "Wit 1"}]}}}),
+            true,
+        );
+        assert!(
+            play.contains("Ada · Climb: Dice 9. Total 11 with +2"),
+            "{play}"
+        );
+        assert!(play.contains("Ada · Round: Wit 1"), "{play}");
+    }
 
     #[test]
     fn a_written_sheet_shows_only_the_numbers_its_book_declares() {

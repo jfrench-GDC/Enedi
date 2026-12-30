@@ -27,11 +27,6 @@ pub struct Open {
     said: String,
 }
 
-/// Backups are kept beside the save file.
-pub(crate) fn folder_for(database: &str) -> PathBuf {
-    Path::new(database).with_file_name("backups")
-}
-
 impl Open {
     fn read(&mut self) {
         self.saved = campaign_backup::has_campaign(&self.database, &self.campaign);
@@ -42,7 +37,7 @@ impl Open {
 impl Studio {
     pub fn open_backups(&mut self) {
         let database = crate::table::campaign_database();
-        let folder = folder_for(&database);
+        let folder = campaign_backup::folder_beside(&database);
         self.open_backups_in(database, folder);
     }
 
@@ -384,7 +379,7 @@ fn asking(s: &Studio, k: &Kit, open: &Open, backup: &Backup) -> El {
 mod tests {
     use super::*;
     use crate::native_table::desk_http;
-    use crate::native_table::tests::{held_lantern, host_bin, launch, temp_root, write_dock};
+    use crate::native_table::tests::{host_bin, launch, temp_root, write_dock};
     use crate::table::Desk;
     use rune::Runtime;
     use serde_json::{Value, json};
@@ -416,6 +411,21 @@ mod tests {
             .unwrap_or_else(|err| panic!("{path}: {err}"))
     }
 
+    /// The same, from the player's screen.
+    fn press_as_player(desk: &Desk, path: &str, body: Value) -> Value {
+        desk_http(desk.port, desk.token(), false, "POST", path, Some(&body))
+            .unwrap_or_else(|err| panic!("{path}: {err}"))
+    }
+
+    fn player_sees(desk: &Desk) -> Value {
+        desk_http(desk.port, desk.token(), false, "GET", "/api/state", None).unwrap()
+    }
+
+    fn holds_the_board(state: &Value) -> bool {
+        let held = state["pc"]["inventory"].as_array().unwrap();
+        held.iter().any(|item| item["id"] == "nail-board")
+    }
+
     /// The Play page with `campaign` picked and `desk` on its table.
     fn at_play(campaign: &str, desk: Desk) -> Runtime<Studio> {
         let mut studio = Studio::sample();
@@ -443,7 +453,6 @@ mod tests {
     #[test]
     fn a_built_in_game_goes_back_to_its_backup_and_forward_again() {
         unsafe { std::env::set_var("ENEDI_HOST", host_bin()) };
-        unsafe { std::env::set_var("DM_PYTHON", crate::native_table::worker_python()) };
         let root = temp_root("studio-backup-game");
         std::fs::create_dir_all(&root).unwrap();
         let db = root.join("table.sqlite");
@@ -459,12 +468,11 @@ mod tests {
             .expect("the table starts")
         };
         let desk = open(true);
-        ask(&desk, "POST", "/api/seats/claim", json!({"seat": "pc"}));
-        let ready = json!({"skip": true, "hp": 15, "sanity": 10});
-        ask(&desk, "POST", "/api/character", ready);
-        ask(&desk, "POST", "/api/glance", json!({}));
-        let before = ask(&desk, "GET", "/api/state", Value::Null);
-        assert!(!held_lantern(&before));
+        press_as_player(&desk, "/api/seats/claim", json!({"seat": "pc"}));
+        let written = json!({"mode": "written"});
+        press_as_player(&desk, "/api/character/choose", written);
+        let before = player_sees(&desk);
+        assert!(!holds_the_board(&before));
 
         // The backup is made while the game is on the table.
         let mut rt = at_play("minster-requiem", desk);
@@ -472,8 +480,8 @@ mod tests {
         press(&mut rt, "backup-now");
         assert_eq!(said(&rt), "Backed up.");
         let desk = rt.state.desk.as_ref().unwrap();
-        let taken = ask(desk, "POST", "/api/take", json!({"item": "lantern"}));
-        assert!(held_lantern(&taken));
+        let taken = press_as_player(desk, "/api/take", json!({"item": "nail-board"}));
+        assert!(holds_the_board(&taken));
 
         // Nothing happens before a yes.
         press(&mut rt, "backup-restore-0");
@@ -487,21 +495,57 @@ mod tests {
         assert_eq!(rows.len(), 2);
         assert!(!rows[0].place.is_empty());
         let desk = open(false);
-        let back = ask(&desk, "GET", "/api/state", Value::Null);
-        assert!(!held_lantern(&back), "{back}");
+        let back = player_sees(&desk);
+        assert!(!holds_the_board(&back), "{back}");
         assert_eq!(back["transcript"], before["transcript"]);
-        assert_eq!(back["pc"]["pool"], before["pc"]["pool"]);
-        ask(&desk, "POST", "/api/seats/claim", json!({"seat": "pc"}));
-        ask(&desk, "POST", "/api/take", json!({"item": "lantern"}));
+        assert_eq!(
+            back["authored"]["resources"],
+            before["authored"]["resources"]
+        );
+        press_as_player(&desk, "/api/seats/claim", json!({"seat": "pc"}));
+        press_as_player(&desk, "/api/take", json!({"item": "nail-board"}));
         drop(desk);
 
-        // The game that was replaced comes back from the list.
-        let kept = rows.iter().position(|row| row.reason == Reason::Replaced);
+        // New game on the desk keeps the one it ends, or leaves it on the table.
+        let desk = open(false);
+        std::fs::rename(root.join("backups"), root.join("aside")).unwrap();
+        std::fs::write(root.join("backups"), "a file").unwrap();
+        let refused = desk_http(
+            desk.port,
+            desk.token(),
+            true,
+            "POST",
+            "/api/reset",
+            Some(&json!({})),
+        );
+        let refused = refused.expect_err("it is refused");
+        assert!(refused.contains("could not be backed up"), "{refused}");
+        assert!(holds_the_board(&player_sees(&desk)));
+        std::fs::remove_file(root.join("backups")).unwrap();
+        std::fs::rename(root.join("aside"), root.join("backups")).unwrap();
+        ask(&desk, "POST", "/api/reset", json!({}));
+        assert!(!holds_the_board(&player_sees(&desk)));
+        drop(desk);
+        open_sheet(&mut rt, &root);
+        let rows = &rt.state.backups.as_ref().unwrap().rows;
+        let kept = rows
+            .iter()
+            .position(|row| row.reason == Reason::NewCampaign);
         press(&mut rt, &format!("backup-restore-{}", kept.unwrap()));
         press(&mut rt, "backup-confirm");
         assert!(said(&rt).starts_with("Restored."), "{}", said(&rt));
         let desk = open(false);
-        assert!(held_lantern(&ask(&desk, "GET", "/api/state", Value::Null)));
+        assert!(holds_the_board(&player_sees(&desk)));
+        drop(desk);
+        let rows = &rt.state.backups.as_ref().unwrap().rows;
+
+        // The game that was replaced first comes back from the list.
+        let kept = rows.iter().rposition(|row| row.reason == Reason::Replaced);
+        press(&mut rt, &format!("backup-restore-{}", kept.unwrap()));
+        press(&mut rt, "backup-confirm");
+        assert!(said(&rt).starts_with("Restored."), "{}", said(&rt));
+        let desk = open(false);
+        assert!(holds_the_board(&player_sees(&desk)));
         drop(desk);
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -596,6 +640,24 @@ mod tests {
         let desk = open(false).unwrap();
         assert!(state(&desk).contains("the old note"));
         drop(desk);
+
+        // New game on the desk keeps it too, and so does New campaign.
+        let desk = open(false).unwrap();
+        ask(&desk, "POST", "/api/reset", json!({}));
+        assert!(!state(&desk).contains("the old note"));
+        let kept = campaign_backup::list(&root.join("backups"), "dock");
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].reason, Reason::NewCampaign);
+        assert_eq!(kept[0].title, "Dock");
+        drop(desk);
+        campaign_backup::restore(
+            db.to_str().unwrap(),
+            "dock",
+            &kept[0].file,
+            &root.join("elsewhere"),
+        )
+        .unwrap();
+        std::fs::remove_dir_all(root.join("backups")).unwrap();
 
         let desk = open(true).unwrap();
         assert!(!state(&desk).contains("the old note"));

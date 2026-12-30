@@ -5,11 +5,13 @@ pub mod archive;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod asset_file;
 pub mod assist;
+#[cfg(not(target_arch = "wasm32"))]
+mod book_history;
 pub mod book_plan;
 #[cfg(not(target_arch = "wasm32"))]
-pub mod campaign_backup;
+mod book_playtest;
 #[cfg(not(target_arch = "wasm32"))]
-pub mod catalog_worker;
+pub mod campaign_backup;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod catalogue_play;
 mod catalogues;
@@ -26,6 +28,8 @@ pub mod disclosure;
 pub mod document;
 pub mod executor;
 pub mod frame;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod game_files;
 pub mod gm_context;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod gm_desk;
@@ -62,6 +66,7 @@ pub mod pack_launch;
 pub mod packages;
 pub mod past_commands;
 pub mod piles;
+mod place_sounds;
 pub mod platform;
 pub mod procedure_diagnose;
 pub mod protocol;
@@ -88,6 +93,7 @@ pub mod source;
 pub mod stats;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod store;
+pub mod story_beat;
 mod symbol_dice;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod table_ai;
@@ -998,6 +1004,12 @@ mod python {
             Err(err) => Err(PyValueError::new_err(err)),
         }
     }
+    /// Refuse a save that only the Python rules could go on with.
+    #[pyfunction]
+    fn refuse_old_save(scenario: &str, database: &str, campaign: &str) -> PyResult<()> {
+        crate::catalogue_play::live::refuse_old(std::path::Path::new(scenario), database, campaign)
+            .map_err(PyValueError::new_err)
+    }
     #[pymodule]
     fn enedi_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.add("AUTHORING_FORMAT", AUTHORING_FORMAT)?;
@@ -1113,6 +1125,7 @@ mod python {
         m.add_function(wrap_pyfunction!(host_verify_object, m)?)?;
         m.add_function(wrap_pyfunction!(host_verify_session, m)?)?;
         m.add_function(wrap_pyfunction!(host_seller_profile, m)?)?;
+        m.add_function(wrap_pyfunction!(refuse_old_save, m)?)?;
         Ok(())
     }
 }

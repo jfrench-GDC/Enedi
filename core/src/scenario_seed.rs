@@ -1,8 +1,7 @@
 //! Load a scenario file into the campaign seed the native host already stores.
 //!
-//! A procedure list keeps the table on the native host. An empty list is a
-//! catalogue table: the host still owns HTTP, and the Python worker applies
-//! the builtins.
+//! A procedure list makes a written table. An empty list is a catalogue
+//! table, which `catalogue_play::live` runs.
 
 use std::path::{Path, PathBuf};
 
@@ -247,10 +246,26 @@ mod tests {
     #[test]
     fn a_catalog_scenario_has_no_procedure_list() {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../engine/scenarios/nightmare_dicebound.yaml");
+            .join("../engine/tests/python_games/scenarios/nightmare_dicebound.yaml");
         assert!(scenario_is_catalog(&path).unwrap());
         let campaign = campaign_from_scenario(&path, "minster-requiem").unwrap();
         assert_eq!(campaign["seats"], json!(["pc"]));
+    }
+
+    #[test]
+    fn every_shipped_scenario_plays_from_its_own_rulebook() {
+        let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../engine/scenarios");
+        let mut games = 0;
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            // The journal beside an adventure names no game.
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            if text.lines().any(|line| line.starts_with("ruleset:")) {
+                assert!(!scenario_is_catalog(&path).unwrap(), "{}", path.display());
+                games += 1;
+            }
+        }
+        assert!(games >= 5, "{games}");
     }
 
     #[test]

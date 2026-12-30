@@ -148,6 +148,10 @@ struct Runner {
     snapshots: Vec<Value>,
     projection: Vec<Value>,
     tape: Vec<Value>,
+    /// The dice this command threw, for the players to look at. Not saved.
+    rolled: Vec<Value>,
+    /// How many sides the last dice drawn had.
+    width: i64,
     prompt_epoch: i64,
     pause: Value,
     revealed: bool,
@@ -1672,6 +1676,8 @@ impl Runner {
             snapshots: vec![],
             projection: vec![],
             tape: vec![],
+            rolled: vec![],
+            width: 0,
             prompt_epoch: 0,
             pause: Value::Null,
             revealed: false,
@@ -2175,46 +2181,138 @@ impl Runner {
             .or_else(|| step.get("name").filter(|v| truthy(Some(v))));
         let label = text.map(json_str).unwrap_or_else(|| op.clone());
         self.line_top(&op, &label);
-        match op.as_str() {
-            "roll" => self.op_roll(&step),
-            "read" => self.op_read(&step),
-            "compare" => self.op_compare(&step),
-            "set" => self.op_set(&step),
-            "adjust" => self.op_adjust(&step),
-            "condition" => self.op_condition(&step),
-            "choice" => self.op_choice(&step),
-            "wait" => self.op_wait(&step),
-            "call" => self.op_call(&step),
-            "repeat" => self.op_repeat(&step),
-            "branch" => self.op_branch(&step),
+        let thrown = self.tape.len();
+        let done = self.perform(&op, &step)?;
+        if done == "next" && matches!(op.as_str(), "roll" | "reroll" | "pool") {
+            self.show_roll(&op, &step, thrown);
+        }
+        Ok(done)
+    }
+
+    /// Keep what was thrown as people see it: each die, what it came to, and whose it was.
+    fn show_roll(&mut self, op: &str, step: &Value, thrown: usize) {
+        let name = match op {
+            "pool" => String::new(),
+            "reroll" => step.get("roll").map(json_str).unwrap_or_default(),
+            _ => step
+                .get("as")
+                .map(json_str)
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| "roll".into()),
+        };
+        let mut faces: Vec<Value> = self
+            .tape
+            .iter()
+            .skip(thrown)
+            .flat_map(|draw| arr(draw, "faces"))
+            .cloned()
+            .collect();
+        let frame = &self.top().map;
+        let cap = &frame["captures"][&name];
+        if faces.is_empty() {
+            // The dice were thrown before the table stopped to ask something.
+            faces = arr(cap, "faces").into_iter().cloned().collect();
+        }
+        let owner = frame["actor"].as_str().unwrap_or("").to_string();
+        let dice: Vec<Value> = if op == "pool" {
+            let held = self.dice.get(&owner).and_then(Value::as_array);
+            held.into_iter()
+                .flatten()
+                .zip(&faces)
+                .map(|(die, face)| {
+                    let at = face.as_u64().unwrap_or(0) as usize;
+                    let shows = &die["faces"][at.wrapping_sub(1)];
+                    json!({"sides": crate::symbol_dice::saved_die_width(die), "face": face,
+                        "shows": crate::symbol_dice::saved_pips(shows)})
+                })
+                .collect()
+        } else {
+            let sides = self.width;
+            // A die that the step does not keep is shown, and shown as put aside.
+            let mut kept = arr(cap, "faces");
+            let all = matches!(op, "reroll") || truthy(step.get("zero"));
+            faces
+                .iter()
+                .map(|face| {
+                    let at = kept.iter().position(|one| *one == face);
+                    let aside = at.map(|at| kept.remove(at)).is_none() && !all;
+                    let mut die = json!({"sides": sides, "face": face});
+                    if aside {
+                        die["aside"] = json!(true);
+                    }
+                    die
+                })
+                .collect()
+        };
+        if dice.is_empty() {
+            return;
+        }
+        let frame = &self.top().map;
+        let cap = &frame["captures"][&name];
+        let named = |frame: &Frame| {
+            let label = frame.map["procedure"]["label"].as_str().unwrap_or("");
+            Some(label.to_string()).filter(|label| !label.is_empty())
+        };
+        // A rule that another one calls goes by the name of what the player pressed.
+        let label = self.stack.first().and_then(named);
+        let label = label.or_else(|| self.stack.last().and_then(named));
+        let mut row = json!({
+            "procedure": frame["id"], "label": label, "name": name, "owner": owner, "dice": dice,
+            "visibility": step.get("visibility").cloned().unwrap_or(json!("public")),
+        });
+        if op != "pool" {
+            row["total"] = cap["value"].clone();
+            row["counts"] = json!(step["mode"] == "successes");
+            for key in ["bonus", "against", "level"] {
+                if truthy(cap.get(key)) {
+                    row[key] = cap[key].clone();
+                }
+            }
+        }
+        self.rolled.push(row);
+    }
+
+    fn perform(&mut self, op: &str, step: &Value) -> Result<&'static str, String> {
+        match op {
+            "roll" => self.op_roll(step),
+            "read" => self.op_read(step),
+            "compare" => self.op_compare(step),
+            "set" => self.op_set(step),
+            "adjust" => self.op_adjust(step),
+            "condition" => self.op_condition(step),
+            "choice" => self.op_choice(step),
+            "wait" => self.op_wait(step),
+            "call" => self.op_call(step),
+            "repeat" => self.op_repeat(step),
+            "branch" => self.op_branch(step),
             "commit" => self.op_commit(),
-            "cancel" => self.op_cancel(&step),
-            "draw" => self.op_draw(&step),
-            "shuffle" => self.op_shuffle(&step),
-            "move" => self.op_move(&step),
-            "place" => self.op_place(&step),
-            "amend" => self.op_amend(&step),
-            "face" => self.op_face(&step),
-            "pool" => self.op_pool(&step),
-            "react" => self.op_react(&step),
-            "strike" => self.op_strike(&step),
-            "reveal" => self.op_reveal(&step),
-            "search" => self.op_search(&step),
-            "exchange" => self.op_exchange(&step),
-            "exhaust" => self.op_mark(&step, true),
-            "ready" => self.op_mark(&step, false),
-            "token_draw" => self.op_token_draw(&step),
-            "token_transfer" => self.op_token_transfer(&step),
-            "token_face" => self.op_token_face(&step),
-            "token_return" => self.op_token_return(&step),
-            "effect" => self.op_effect(&step),
-            "emit" => self.op_emit(&step),
-            "end" => self.op_end(&step),
-            "advance" => self.op_advance(&step),
-            "unlock" => self.op_unlock(&step),
-            "target" => self.op_target(&step),
-            "reroll" => self.op_reroll(&step),
-            "journey" => self.op_journey(&step),
+            "cancel" => self.op_cancel(step),
+            "draw" => self.op_draw(step),
+            "shuffle" => self.op_shuffle(step),
+            "move" => self.op_move(step),
+            "place" => self.op_place(step),
+            "amend" => self.op_amend(step),
+            "face" => self.op_face(step),
+            "pool" => self.op_pool(step),
+            "react" => self.op_react(step),
+            "strike" => self.op_strike(step),
+            "reveal" => self.op_reveal(step),
+            "search" => self.op_search(step),
+            "exchange" => self.op_exchange(step),
+            "exhaust" => self.op_mark(step, true),
+            "ready" => self.op_mark(step, false),
+            "token_draw" => self.op_token_draw(step),
+            "token_transfer" => self.op_token_transfer(step),
+            "token_face" => self.op_token_face(step),
+            "token_return" => self.op_token_return(step),
+            "effect" => self.op_effect(step),
+            "emit" => self.op_emit(step),
+            "end" => self.op_end(step),
+            "advance" => self.op_advance(step),
+            "unlock" => self.op_unlock(step),
+            "target" => self.op_target(step),
+            "reroll" => self.op_reroll(step),
+            "journey" => self.op_journey(step),
             _ => Err(format!("unknown operation {op}")),
         }
     }
@@ -2937,22 +3035,7 @@ impl Runner {
                 .map(|id| json!({"id": id, "label": crate::journeys::label(&live, "cards", &id)}))
                 .collect();
         }
-        let least = as_i64(row.get("at_least")).unwrap_or(1);
-        let start = crate::sheet::entry_id(table, "");
-        let only = row["only"].as_str().unwrap_or("any");
-        let mut rows: Vec<Value> = (self.values.iter())
-            .filter(|(key, value)| key.contains(&start) && as_i64(Some(value)) >= Some(least))
-            .filter_map(|(key, value)| {
-                let parts: Vec<Value> = serde_json::from_str(key).ok()?;
-                let name = parts.get(1)?.as_str()?.strip_prefix(&start)?;
-                let wanted = crate::creation_plan::fits(only, name);
-                (parts[0] == actor.as_str() && wanted).then(|| {
-                    json!({"id": crate::sheet::entry_id(table, name), "label": name, "value": value})
-                })
-            })
-            .collect();
-        rows.sort_by_key(|row| json_str(&row["label"]));
-        rows
+        crate::sheet::own_entries(self.values.iter(), table, row, &actor)
     }
 
     /// The answer whoever called this rule has already given, when it is open.
@@ -4496,6 +4579,7 @@ impl Runner {
         sides: i64,
         die: &Value,
     ) -> Result<Option<Vec<Value>>, String> {
+        self.width = sides;
         let supply = die
             .get("faces")
             .and_then(Value::as_array)
@@ -4605,6 +4689,7 @@ impl Runner {
         count: i64,
         sides: i64,
     ) -> Result<Option<Vec<i64>>, String> {
+        self.width = sides;
         let forced = self
             .force
             .get(name)
@@ -6283,6 +6368,9 @@ impl Runner {
         });
         if let Some(settled) = &self.settled {
             result["settled"] = settled.clone();
+        }
+        if !self.rolled.is_empty() {
+            result["rolled"] = json!(self.rolled);
         }
         if !self.originals.is_empty() {
             result["originals"] = Value::Object(self.originals.clone());

@@ -1128,8 +1128,8 @@ class Scenario:
                 template = str(
                     enemy.get("template_id") or enemy.get("template") or ""
                 ).strip()
-                # Encounter note is the basic Enemies-tab blurb until intel grows.
-                journal = str(enemy.get("journal") or enc.note or "").strip()
+                # Players read this. The encounter's note is the author's word to the GM.
+                journal = str(enemy.get("journal") or "").strip()
                 trigger = str(enemy.get("trigger") or enc.trigger or "").strip()
                 art = str(enemy.get("art") or "").strip()
                 data = {
@@ -1175,12 +1175,9 @@ class Scenario:
                 clocks = enemy.get("clocks")
                 if isinstance(clocks, list) and clocks:
                     data["clocks"] = [dict(row) for row in clocks if isinstance(row, dict)]
-                if runtime.get("kind") == "procedures":
-                    # A book may open a foe's balance at a number it named itself.
-                    data = {**(enemy.get("numbers") or {}), **data}
                 c.entities[eid] = Entity(
-                    id=eid, kind="enemy", name=enemy.get("name", "enemy"),
-                    data=data,
+                    id=eid, kind="enemy", name=enemy.get("name", "enemy"),  # A written book names numbers of its own.
+                    data={**(enemy.get("numbers") or {}), **data} if runtime.get("kind") == "procedures" else data,
                 )
 
         # Quorum protocol state: Ledger / Frame / Pulse clock on a meta entity.

@@ -34,7 +34,7 @@ HOUSE = {
 }
 CHANGED = {
     "d20": {"attributes": ["STR", "DEX", "CON", "INT", "WIS", "CHA", "LCK"], "rules": {"crit_mult": 3}},
-    "storyteller": {"rules": {"difficulty": 7, "attributes": ["Strength", "Wits", "Nerve"], "abilities": ["Brawl", "Hexes"]}},
+    "storyteller": {"rules": {"difficulty": 7, "attributes": ["Strength", "Charisma", "Wits", "Nerve"], "abilities": ["Brawl", "Hexes"]}},
     "pool": {"rules": {"attributes": ["Strength", "Wits"], "skills": ["Fight", "Endure", "Shoot"], "success_on": 5}},
     "ore": {"attributes": ["Body", "Mind"]},
     "brp": {"forked_from": "brp"},
@@ -68,6 +68,23 @@ def test_a_copied_rulebook_plays_without_python(family, changed, tmp_path, monke
 @pytest.mark.parametrize("game", ["d20", "coc7", "ember-lite", "contextbound", "storyteller", "dicebound"])
 def test_a_changed_shipped_rulebook_plays_without_python(game, tmp_path, monkeypatch):
     _plays(game, {**HOUSE, **CHANGED.get(game, {})}, tmp_path, monkeypatch)
+
+
+# Shipped as rulebook files, so an author changes the file itself. Each has its own cast and shelf.
+@pytest.mark.parametrize("change", ["word", "copy"])
+@pytest.mark.parametrize("game", ["contextbound", "relay-compact", "vampire-masquerade",
+                                  "world-of-darkness", "year-zero"])
+def test_a_shipped_rulebook_file_with_one_word_changed_plays_without_python(game, change, tmp_path, monkeypatch):
+    book = json.loads((systems.OVERLAY_DIR / f"{game}.json").read_text(encoding="utf-8"))
+    ruleset = game
+    if change == "copy":
+        ruleset = f"our-{game}"
+        cast = [{"id": row["id"], **row["draft"]} for row in premades(game)]
+        book |= {"name": "Ours", "forked_from": game, "characters": cast}
+        source = systems.PROFILES.get(game, {})
+        book |= {key: source[key] for key in ("check_program", "action_programs") if key in source}
+        book.pop("id")
+    _plays(ruleset, book | {"voice": "Short words."}, tmp_path, monkeypatch)
 
 
 RELAY = json.loads((systems.OVERLAY_DIR / "relay-compact.json").read_text(encoding="utf-8"))
@@ -110,10 +127,14 @@ def test_a_copied_debate_plays_without_python(renamed, tmp_path, monkeypatch):
     assert done >= {named.format(move) for move in ("propose", "pass", *([] if renamed else ["seal"]))}
 
 
-def test_the_desk_of_a_copied_debate_has_the_same_calendar_and_names(tmp_path, monkeypatch):
-    _book("our-relay", _relay(False), tmp_path, monkeypatch)
+@pytest.mark.parametrize("name", ["our-relay", "dicebound"])
+def test_the_gm_desk_of_a_copied_game_has_the_same_calendar_and_shelf(name, tmp_path, monkeypatch):
+    # The author's knife has the id of a shipped one, and it is the author's that counts.
+    knife = {"id": "knife", "name": "Our Knife", "notes": "Blunt."}
+    book = _relay(False) if name == "our-relay" else {**HOUSE, "kit": {"items": {**HOUSE["kit"]["items"], "knife": knife}}}
+    _book(name, book, tmp_path, monkeypatch)
     path = tmp_path / "yard.yaml"
-    path.write_text(live.FIGHT.format(ruleset="our-relay"), encoding="utf-8")
+    path.write_text(live.FIGHT.format(ruleset=name), encoding="utf-8")
     app = build_app(str(path), db=str(tmp_path / "python.sqlite"), campaign_id="table", seed=5, manual=True,
                     provider=ScriptedProvider(), validate=True)
     asked = {"method": "GET", "path": "/api/gm/world", "seat": "", "gm": True, "body": None}
@@ -123,8 +144,20 @@ def test_the_desk_of_a_copied_debate_has_the_same_calendar_and_names(tmp_path, m
     monkeypatch.setitem(os.environ, "ENEDI_TABLE_CONTENT", str(tmp_path))
     with live._host(path, tmp_path / "table.sqlite", gm):
         _, told = gm.ask("/api/gm/world")
-    assert told["genre"] == expected["genre"] == "fantasy"
+    assert told["genre"] == expected["genre"]
+    assert told["kit_items"] == expected["kit_items"]
+    assert name != "dicebound" or knife["name"] in [row["name"] for row in told["kit_items"]]
     assert told["desk"]["calendar"]["months"] == expected["desk"]["calendar"]["months"]
+
+
+def test_a_die_with_too_many_sides_is_refused(tmp_path, monkeypatch):
+    _book("dicebound", {"rules": {"die_sides": 10**12}}, tmp_path, monkeypatch)
+    path = tmp_path / "yard.yaml"
+    path.write_text(live.FIGHT.format(ruleset="dicebound"), encoding="utf-8")
+    monkeypatch.setitem(os.environ, "ENEDI_TABLE_CONTENT", str(tmp_path))
+    with pytest.raises(AssertionError, match="dicebound. cannot be played. It has over 1,000"):
+        with live._host(path, tmp_path / "table.sqlite"):
+            pass
 
 
 @pytest.mark.parametrize("ruleset, book, why", [
@@ -157,6 +190,7 @@ DICE_BOOKS = {
     "numbers": CHANGED["dicebound"],
     "words": {"name": "Ours"},
     "light": {"rules": {"env_severity": {"dim": 0, "deep fog": 1, "fog": 1, "night": 4}, "env_sanity": {"night": -2, "lit": 1}}},
+    "no_step_at_0": {"rules": {"env_severity": {"dim": 1, "fog": 6}, "env_sanity": {"dim": 0, "lit": -2}}},
     "free": {"rules": {"bargain_npc": "", "bargain": {}, "recall_cost": {}, "fist_attributes": ["Nothing"], "fumble_natural": 2}},
     "party": {"starter_party": [{"name": "Ash", "dice": [{"id": "oak", "faces": [{"Brawn": 1}, "blank", 3]}]}]},
 }

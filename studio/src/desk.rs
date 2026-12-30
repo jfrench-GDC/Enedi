@@ -16,6 +16,7 @@ use crate::icons;
 use crate::model::{Book, DeskFace, ScreenBlock, Studio};
 use crate::pickers;
 use crate::shell;
+use enedi_core::story_beat::is_told;
 
 thread_local! {
     /// The instant this paint started. One frame is one moment on the desk.
@@ -2077,9 +2078,17 @@ fn rail(s: &Studio, k: &Kit) -> El {
     // Ways out stay pinned. A scrolling body under the dice well collapsed to
     // nothing once Look harder and the pool filled the rail.
     let mut pinned_notes: Option<El> = None;
+    // Tables that play from a rulebook offer everything in one page: pinned, the ways
+    // out would leave no room for the actions.
+    let mut notes_after: Option<El> = None;
     if play_page {
         if let Some(state) = state {
-            pinned_notes = play_notes(k, state, reach);
+            let notes = play_notes(k, state, reach);
+            if authored.is_some() {
+                notes_after = notes;
+            } else {
+                pinned_notes = notes;
+            }
         }
     }
     if blocks.is_empty() {
@@ -2106,6 +2115,9 @@ fn rail(s: &Studio, k: &Kit) -> El {
                 body = body.child(standard_answer(s, k, state));
             }
         }
+    }
+    if let Some(notes) = notes_after {
+        body = body.child(notes);
     }
     let pool = authored.is_none()
         && state.is_some_and(|state| truth(state.get("system").unwrap_or(&Value::Null), "pool"));
@@ -2146,6 +2158,11 @@ fn rail(s: &Studio, k: &Kit) -> El {
                 .child(well.px(12.0).pt(10.0));
             last = Some(on);
         }
+    } else if let Some(rolled) = authored
+        .filter(|_| play_page)
+        .and_then(|authored| authored_rolls(s, k, authored))
+    {
+        last = Some(rolled);
     } else if pin_tray {
         if let Some(state) = state {
             let seated = state
@@ -3474,24 +3491,64 @@ fn authored_label(row: &Value, key: &str) -> String {
     }
 }
 
+/// A rulebook writes a limit this high for a number that has none, and a bar
+/// that is always almost empty says nothing.
+const NO_LIMIT: i64 = 99;
+
+fn count(k: &Kit, label: &str, now: i64, most: i64) -> El {
+    let shown = if most < NO_LIMIT {
+        format!("{now}/{most}")
+    } else {
+        now.to_string()
+    };
+    row()
+        .gap(8.0)
+        .px(10.0)
+        .py(6.0)
+        .radius(6.0)
+        .items_center()
+        .fill(shell::color("#2a2622"))
+        .child(
+            text(label.to_owned())
+                .font(k.ty.small)
+                .color(shell::muted()),
+        )
+        .child(
+            text(shown)
+                .font(TextStyle {
+                    weight: 700.0,
+                    size: 15.0,
+                    ..k.ty.small
+                })
+                .color(shell::cream()),
+        )
+}
+
 fn authored_resources(k: &Kit, authored: &Value) -> El {
     let mut column = col()
         .w_full()
         .gap(8.0)
         .key("authored-resources")
         .child(shell::kicker(k, "Resources"));
-    for resource in array(authored, "resources") {
-        let label = authored_label(&resource, "label");
-        column = column.child(
-            meter(
-                k,
-                &label,
-                int_of(&resource, "current"),
-                int_of(&resource, "maximum"),
-                "#C6A15A",
-            )
-            .key(format!("authored-resource-{}", string(&resource, "id"))),
-        );
+    // A few numbers with limits are bars. A long sheet of them is a page of bars that
+    // hides the actions, so there each number is a small plate.
+    let resources = array(authored, "resources");
+    let bars = resources.len() <= 4;
+    let mut plates = row().w_full().gap(6.0).flex_wrap().key("authored-numbers");
+    let mut any = false;
+    for resource in &resources {
+        let label = authored_label(resource, "label");
+        let key = format!("authored-resource-{}", string(resource, "id"));
+        let (now, most) = (int_of(resource, "current"), int_of(resource, "maximum"));
+        if bars && most < NO_LIMIT {
+            column = column.child(meter(k, &label, now, most, "#C6A15A").key(key));
+        } else {
+            any = true;
+            plates = plates.child(count(k, &label, now, most).key(key));
+        }
+    }
+    if any {
+        column = column.child(plates);
     }
     let tracks = array(authored, "tracks");
     if !tracks.is_empty() {
@@ -3545,11 +3602,7 @@ fn authored_cost(action: &Value, resources: &[Value]) -> String {
             format!("{amount} {label}")
         })
         .collect();
-    if costs.is_empty() {
-        "Free".into()
-    } else {
-        costs.join(" · ")
-    }
+    costs.join(" · ")
 }
 
 fn authored_request(action: &str, target: Option<&str>) -> Value {
@@ -3785,6 +3838,12 @@ fn authored_actions(s: &Studio, k: &Kit, state: &Value, authored: &Value, previe
     {
         column = column.child(shell::prose(k, waiting));
     }
+    // A player's own dice stay in view below the page.
+    if s.desk_face != DeskFace::Player {
+        if let Some(rolled) = authored_rolls(s, k, authored) {
+            column = column.child(rolled);
+        }
+    }
     if let Some(journey) = authored_journey(k, authored) {
         column = column.child(journey);
     }
@@ -3851,6 +3910,10 @@ fn authored_actions(s: &Studio, k: &Kit, state: &Value, authored: &Value, previe
         column = column.child(cards);
     }
     column = column.child(shell::kicker(k, "Actions"));
+    // What needs no more words than its name is one button beside the others.
+    let mut short = row().w_full().gap(6.0).flex_wrap().key("authored-short");
+    let mut any_short = false;
+    let mut long = Vec::new();
     for action in &actions {
         let id = string(action, "id");
         if id.is_empty() {
@@ -3873,12 +3936,24 @@ fn authored_actions(s: &Studio, k: &Kit, state: &Value, authored: &Value, previe
             reason = "No available target".into();
         }
         let disabled = pending || !reason.is_empty();
-        let mut card = col()
-            .w_full()
-            .gap(4.0)
-            .key(format!("authored-action-{id}"))
-            .child(shell::kicker(k, &label))
-            .child(shell::prose(k, &authored_cost(action, &resources)));
+        let bare = action.get("write").is_none()
+            && action.get("card").is_none()
+            && authored_roll(action).is_none()
+            && authored_cost(action, &resources).is_empty();
+        if aimed == Some("self") && reason.is_empty() && bare {
+            any_short = true;
+            short = short.child(authored_button(k, label, &id, None, disabled, preview));
+            continue;
+        }
+        let mut card = col().w_full().gap(4.0).key(format!("authored-action-{id}"));
+        // The button names an action on yourself.
+        if aimed != Some("self") || action.get("write").is_some() {
+            card = card.child(shell::kicker(k, &label));
+        }
+        let cost = authored_cost(action, &resources);
+        if !cost.is_empty() {
+            card = card.child(shell::prose(k, &cost));
+        }
         if let Some(card_id) = action.get("card").and_then(Value::as_str) {
             let icon = string(action, "icon");
             card = card.child(shell::prose(
@@ -3905,7 +3980,7 @@ fn authored_actions(s: &Studio, k: &Kit, state: &Value, authored: &Value, previe
                 .get(&key)
                 .is_none_or(|line| line.text.trim().is_empty());
             let button = authored_button(k, "Send".into(), &id, None, disabled || empty, preview);
-            column = column.child(card.child(button));
+            long.push(card.child(button));
             continue;
         }
         match aimed {
@@ -3936,9 +4011,78 @@ fn authored_actions(s: &Studio, k: &Kit, state: &Value, authored: &Value, previe
             }
             _ => {}
         }
+        long.push(card);
+    }
+    if any_short {
+        column = column.child(short);
+    }
+    for card in long {
         column = column.child(card);
     }
     column
+}
+
+/// The newest dice at a table that plays from a rulebook, and which throw they are.
+fn authored_throw(state: &Value) -> Option<(String, &Value)> {
+    let rolled = state.get("authored")?.get("rolled")?;
+    let number = rolled.get("number").and_then(Value::as_i64)?;
+    Some((format!("rolled-{number}"), rolled))
+}
+
+fn authored_dice(roll: &Value) -> Vec<TheaterDie> {
+    array(roll, "dice")
+        .iter()
+        .take(12)
+        .map(|die| {
+            let shown = match die.get("shows").and_then(Value::as_object) {
+                Some(symbols) => symbols
+                    .iter()
+                    .flat_map(|(name, count)| {
+                        let first = name.chars().next().unwrap_or('·').to_string();
+                        std::iter::repeat_n(first, count.as_i64().unwrap_or(0).clamp(0, 3) as usize)
+                    })
+                    .collect::<String>(),
+                None => value_text(die.get("face").unwrap_or(&Value::Null)),
+            };
+            TheaterDie {
+                sides: int_of(die, "sides").clamp(3, 20) as usize,
+                shown: if shown.is_empty() { "·".into() } else { shown },
+                tone: DieTone::Plain,
+                frames: D6_FRAMES,
+            }
+        })
+        .collect()
+}
+
+/// The dice of the last action, whose they were, and what they came to.
+fn authored_rolls(s: &Studio, k: &Kit, authored: &Value) -> Option<El> {
+    let rolls = array(authored.get("rolled")?, "rolls");
+    let mut tray = col().w_full().gap(8.0).key("authored-rolled");
+    for (at, roll) in rolls.iter().enumerate() {
+        let who = [string(roll, "by"), string(roll, "label")];
+        let who: Vec<String> = who.into_iter().filter(|word| !word.is_empty()).collect();
+        let dice = authored_dice(roll);
+        let thrown = array(roll, "dice");
+        let tile = if dice.len() > 4 { 38.0 } else { 48.0 };
+        let mut plates = row().gap(8.0).items_center().flex_wrap().w_full();
+        for (index, die) in dice.iter().enumerate() {
+            let aside = truth(&thrown[index], "aside");
+            plates = plates.child(
+                theater_die_plate(k, die, s.theater_dice_until, index, tile)
+                    .opacity(if aside { 0.45 } else { 1.0 })
+                    .key(format!("rolled-die-{at}-{index}")),
+            );
+        }
+        tray = tray.child(
+            col()
+                .w_full()
+                .gap(4.0)
+                .child(shell::kicker(k, &who.join(" · ")))
+                .child(plates)
+                .child(shell::prose(k, &string(roll, "says"))),
+        );
+    }
+    Some(tray)
 }
 
 fn authored_button(
@@ -8664,125 +8808,22 @@ fn visible_rows(state: &Value, gm: bool) -> Vec<Value> {
 }
 
 fn narrative_beat(state: &Value, entries: &[Value]) -> Vec<Value> {
-    let here = &entries[location_cut(entries)..];
-    if case_closed(state) {
-        return here
-            .iter()
-            .filter(|row| {
-                let role = string(row, "role");
-                role == "player" || role == "gm" || role == "npc" || is_narrative(row)
-            })
-            .cloned()
-            .collect();
-    }
-    let mut from = 0;
-    for (index, row) in here.iter().enumerate().rev() {
-        if string(row, "role") == "player" {
-            from = index;
-            break;
-        }
-    }
-    let slice = &here[from..];
-    let you = slice
-        .first()
-        .filter(|row| string(row, "role") == "player")
-        .cloned();
-    let you_line = you
-        .as_ref()
-        .map(|row| string(row, "text"))
-        .unwrap_or_default();
-    let replies: Vec<Value> = slice
+    enedi_core::story_beat::beat(case_closed(state), entries)
+}
+
+/// Whether the last omen has its own line in the story. An omen is one blow, and
+/// a second card for it reads as a second one.
+fn omen_in_story(state: &Value, entries: &[Value]) -> bool {
+    let last = &state["last_omen"];
+    let told = entries
         .iter()
-        .filter(|row| is_narrative(row) && check_belongs_to_line(row, &you_line))
-        .cloned()
-        .collect();
-    let mut out = Vec::new();
-    if let Some(you) = you {
-        out.push(you);
-        let start = replies.len().saturating_sub(2);
-        out.extend(replies.into_iter().skip(start));
-    } else {
-        let start = replies.len().saturating_sub(2);
-        out.extend(replies.into_iter().skip(start));
-    }
-    out
-}
-
-fn check_belongs_to_line(row: &Value, you: &str) -> bool {
-    let action = row
-        .get("meta")
-        .and_then(|meta| meta.get("gate"))
-        .map(|gate| string(gate, "action"))
-        .unwrap_or_default();
-    if action.is_empty() {
-        return true;
-    }
-    let you = you.trim();
-    if you.is_empty() {
-        return true;
-    }
-    you.eq_ignore_ascii_case(action.trim())
-}
-
-fn location_cut(entries: &[Value]) -> usize {
-    let mut cut = 0;
-    for (index, row) in entries.iter().enumerate() {
-        let meta = row.get("meta");
-        let kind = meta
-            .and_then(|meta| meta.get("kind"))
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        if kind != "move" {
-            continue;
-        }
-        if meta
-            .and_then(|meta| meta.get("ok"))
-            .and_then(Value::as_bool)
-            == Some(false)
-        {
-            continue;
-        }
-        cut = index;
-    }
-    cut
-}
-
-fn is_narrative(row: &Value) -> bool {
-    let role = string(row, "role");
-    if role == "gm" || role == "npc" {
-        return true;
-    }
-    if role != "system" {
-        return false;
-    }
-    let kind = row
-        .get("meta")
-        .and_then(|meta| meta.get("kind"))
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    if kind == "roll_round" {
-        return false;
-    }
-    matches!(
-        kind,
-        "omen"
-            | "glance"
-            | "look"
-            | "examine"
-            | "read"
-            | "talk"
-            | "depart"
-            | "remain"
-            | "move"
-            | "take"
-            | "cure"
-            | "quorum_move"
-            | "objective"
-            | "victory"
-            | "rejection"
-            | "study"
-            | "recall"
-    )
+        .rev()
+        .find(|row| row["meta"]["kind"] == "omen");
+    told.is_some_and(|row| {
+        ["d20", "name"]
+            .iter()
+            .all(|key| row["meta"][*key] == last[*key])
+    })
 }
 
 fn case_closed(state: &Value) -> bool {
@@ -8930,7 +8971,7 @@ fn authored_desk_uses_kernel_ids_and_optional_target() {
     let actions = array(panel, "actions");
     assert!(!creation_open(&state));
     assert!(authored_panel(&serde_json::json!({"authored": null})).is_none());
-    assert_eq!(authored_cost(&actions[0], &resources), "Free");
+    assert_eq!(authored_cost(&actions[0], &resources), "");
     assert_eq!(authored_cost(&actions[1], &resources), "2 Stamina");
     let rest = authored_request(&string(&actions[0], "id"), None);
     assert_eq!(
@@ -9233,7 +9274,7 @@ fn transcript(s: &Studio, k: &Kit) -> El {
     };
     let started = all.iter().any(|row| {
         let role = string(row, "role");
-        role == "player" || role == "gm" || is_narrative(row)
+        role == "player" || is_told(row)
     });
     let mut lines = col().w_full().max_w(608.0).gap(18.0);
     let mut shown = false;
@@ -9253,8 +9294,10 @@ fn transcript(s: &Studio, k: &Kit) -> El {
             }
         }
         // A closed case is the ending, not another blow. The last omen stays in
-        // the log; it does not keep sitting on the victory screen.
+        // the log; it does not keep sitting on the victory screen. One that is
+        // written in the story is shown there, with the line that told it.
         if campaign_ending(state).is_none()
+            && !omen_in_story(state, &all)
             && let Some(omen) = state.get("last_omen").filter(|value| value.is_object())
         {
             let face = omen.get("d20").and_then(Value::as_i64).unwrap_or(0);
@@ -9369,10 +9412,17 @@ fn story_turn(
         let outcome = string(&meta, "outcome");
         let title = {
             let action = string(&meta, "name");
-            if !action.is_empty() {
+            let tier = string(&meta, "tier");
+            if !action.is_empty() && kind == "omen" && !tier.is_empty() {
+                format!("{action} · {tier}")
+            } else if !action.is_empty() {
                 action
             } else if chrome == DieChrome::Omen {
                 "Red Die".into()
+            } else if kind == "strike" {
+                "Bare fist".into()
+            } else if kind == "enemy_attack" && !string(&meta, "attacker_name").is_empty() {
+                string(&meta, "attacker_name")
             } else if outcome.is_empty() {
                 "Check".into()
             } else {
@@ -10801,6 +10851,12 @@ pub fn dice_hit_schedule(index: usize, kind: DiceSfxKind) -> Vec<(u64, f32)> {
 
 /// Hits well or story theater roll waiting on the player desk.
 pub fn pending_theater_roll(s: &Studio) -> Option<(String, usize)> {
+    if let Some((key, rolled)) = s.table_state.as_ref().and_then(authored_throw) {
+        let rolls = array(rolled, "rolls");
+        let dice = rolls.iter().map(|roll| array(roll, "dice").len());
+        return (s.desk_face == DeskFace::Player)
+            .then(|| (key, dice.max().unwrap_or(1).clamp(1, 12)));
+    }
     if let Some((result, key)) = pending_hits_well(s) {
         let n = array(result, "dice")
             .iter()
@@ -10841,7 +10897,8 @@ pub fn pending_theater_roll(s: &Studio) -> Option<(String, usize)> {
 }
 
 pub fn pending_theater_sfx_kind(s: &Studio) -> DiceSfxKind {
-    if pending_hits_well(s).is_some() {
+    let authored = s.table_state.as_ref().and_then(authored_throw);
+    if authored.is_some() || pending_hits_well(s).is_some() {
         DiceSfxKind::Hits
     } else {
         DiceSfxKind::D20
@@ -12439,6 +12496,19 @@ mod die_spend_tests {
     }
 
     #[test]
+    fn an_omen_the_story_tells_has_one_card() {
+        let bells = json!({"kind": "omen", "d20": 9, "name": "Sudden Bells", "tier": "Jinx"});
+        let state = json!({"last_omen": bells});
+        let told = json!({"role": "gm", "text": "Bells crash in the skull.", "meta": bells});
+        let look = json!({"role": "gm", "text": "Fog.", "meta": {"kind": "glance"}});
+        assert!(super::omen_in_story(&state, &[told.clone(), look.clone()]));
+        // One with no line of its own keeps the card above the story.
+        assert!(!super::omen_in_story(&state, &[look]));
+        let older = json!({"role": "gm", "text": "Cold.", "meta": {"kind": "omen", "d20": 4, "name": "Chill"}});
+        assert!(!super::omen_in_story(&state, &[told, older]));
+    }
+
+    #[test]
     fn omens_mark_the_faces_they_hurt() {
         let pc = json!({"ailments": [
             {"does": "damage-face:Brawn", "undo": {"die": "iron", "index": 2, "face": {"Brawn": 1}}},
@@ -12677,6 +12747,38 @@ mod reveal_tests {
         assert!(
             rt.find("desk-typing").is_some(),
             "then the next entry writes"
+        );
+    }
+
+    #[test]
+    fn a_fight_played_with_buttons_reaches_the_narrative() {
+        let mut rt = desk();
+        let said = |kind: &str, text: &str, d20: Value| {
+            json!({"role": "system", "text": text,
+                   "meta": {"kind": kind, "d20": d20, "attacker_name": "Red Townsman"}})
+        };
+        let state = rt.state.table_state.as_mut().unwrap();
+        state["transcript"].as_array_mut().unwrap().extend([
+            said(
+                "enemy_attack",
+                "Red Townsman strikes: d20 14 vs AC 10 → hit, 2 damage.",
+                json!(14),
+            ),
+            said("roll_round", "Rolled iron → Brawn 1.", Value::Null),
+            said("strike", "Bare fist: d20 6 vs AC 8 → miss.", json!(6)),
+            said("death", "Your mind gives out. You die.", Value::Null),
+        ]);
+        rt.state.desk_typed_primed = false;
+        rt.invalidate();
+        rt.frame(0.0);
+        // Three lines were there. The blow, the punch and the death follow; the pool does not.
+        assert!(
+            rt.find("desk-turn-5").is_some(),
+            "every blow and the death are told"
+        );
+        assert!(
+            rt.find("desk-turn-6").is_none(),
+            "the pool roll stays in the log"
         );
     }
 

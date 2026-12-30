@@ -2,8 +2,7 @@
 //!
 //! Join cookies, `/api/state`, seats, and procedure `/api/act` stay the
 //! shapes the wasm desk already uses. A procedure GM desk keeps and reveals
-//! facts on this host. A catalogue table asks the Python worker for glance,
-//! take, strike, and the other builtins. Secrets stay out of player payloads.
+//! facts on this host. A built-in game answers for itself. Secrets stay out of player payloads.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -153,20 +152,12 @@ fn api(host: &NativeHost, http: &HttpMessage) -> DeskReply {
         ("POST", path) if path.starts_with("/api/studio/") => {
             with_session(host, http, |session| studio_write(host, session, http))
         }
-        ("GET" | "POST", "/api/scenario") => with_session(host, http, |session| {
-            if host.uses_worker() {
-                catalog_reply(host, session, http)
-            } else {
-                design_sheet(host, session, http)
-            }
-        }),
-        ("POST", "/api/scenario/assist") => with_session(host, http, |session| {
-            if host.uses_worker() {
-                catalog_reply(host, session, http)
-            } else {
-                scenario_edits(host, session, http)
-            }
-        }),
+        ("GET" | "POST", "/api/scenario") => {
+            with_session(host, http, |session| design_sheet(host, session, http))
+        }
+        ("POST", "/api/scenario/assist") => {
+            with_session(host, http, |session| scenario_edits(host, session, http))
+        }
         ("GET", "/api/state") => {
             with_session(host, http, |session| state_payload(host, session, http))
         }
@@ -274,7 +265,7 @@ fn api(host: &NativeHost, http: &HttpMessage) -> DeskReply {
             json_reply(
                 400,
                 json!({
-                    "error": "This table is on the native host. That catalog action is not on this host yet.",
+                    "error": "This table is on the native host. It does not have that catalog action.",
                     "state": state,
                 }),
                 session.cookies.clone(),
@@ -791,41 +782,20 @@ fn catalog_call(
         "gm": session.role == "gm",
         "body": body,
     });
-    // The worker narrates and answers one request at a time. While it narrates,
-    // a desk is shown what it last read, and a change waits for the reply.
     if http.method.eq_ignore_ascii_case("GET") {
-        let key = format!("{} {} {}", session.role, session.seat, http.path);
-        let here = host.narrates_here();
-        if host.turn_pending() && !here {
-            if let Some(mut view) = host.catalog_view(&key) {
-                view["turn_pending"] = json!(true);
-                return Ok((200, view));
-            }
-        }
         let (status, mut view) = host.catalog_request(request)?;
-        if status == 200 {
-            host.remember_catalog_view(key, &view);
-        }
         if http.path == "/api/state" {
-            view["turn_pending"] = json!(here && host.turn_pending());
-            if here {
+            view["turn_pending"] = json!(host.turn_pending());
+            if host.narrates_here() {
                 let may = host.may_stop_reply(&session.seat, session.role == "gm");
                 view["can_stop_turn"] = json!(may);
             }
         }
         return Ok((status, view));
     }
-    let narrates = http.path == "/api/turn" && host.table_ai().is_some();
-    let _pending = if narrates && !host.turn_pending() && host.uses_worker() {
-        match host.begin_turn() {
-            Some(turn) => Some(turn),
-            None => return Ok((409, json!({"error": STILL_ANSWERING}))),
-        }
-    } else if host.turn_pending() {
+    if host.turn_pending() {
         return Ok((409, json!({"error": STILL_ANSWERING})));
-    } else {
-        None
-    };
+    }
     host.catalog_request(request)
 }
 
@@ -838,7 +808,7 @@ fn overlay_catalog_session(
     let snapshot = host.table();
     let campaign = campaign_of(&snapshot, &host.campaign_id);
     let party = roster(&snapshot, campaign);
-    // The worker holds no claims, so its rows say every seat is open.
+    // A built-in game holds no claims, so its rows say every seat is open.
     for list in ["seats", "party"] {
         for row in body
             .get_mut(list)
@@ -1329,9 +1299,7 @@ fn stop_turn(host: &NativeHost, session: &DeskSession) -> DeskReply {
     if host.stop_reply(&session.seat, session.role == "gm") {
         return json_reply(200, json!({"ok": true}), cookies);
     }
-    let error = if host.turn_pending() && host.uses_worker() {
-        "This game's GM cannot be stopped while it answers. Wait for the reply."
-    } else if host.turn_pending() {
+    let error = if host.turn_pending() {
         "Only the player who spoke, or the GM, can stop this reply."
     } else {
         "The GM is not answering anyone."
@@ -1392,6 +1360,10 @@ fn desk_state(
         .filter(|name| !name.is_empty())
         .unwrap_or(&session.seat);
     let authored = authored_panel(campaign, &view, &session.seat, &session.role);
+    let mut authored = authored;
+    if let Some(rolled) = rolls_seen(campaign, &session.seat, &session.role) {
+        authored["rolled"] = rolled;
+    }
     let transcript = desk_transcript(&snapshot);
     let mut state = json!({
         "ok": true,
@@ -1428,6 +1400,7 @@ fn desk_state(
     });
     if campaign.get("scenario").is_some_and(Value::is_object) {
         show_scenario(&mut state, campaign, &view, session);
+        show_looks(host, &mut state, campaign);
     }
     let choice = own_creation::choice(campaign, &session.seat);
     if session.role != "gm" && choice.is_object() {
@@ -1533,7 +1506,121 @@ fn show_scenario(state: &mut Value, campaign: &Value, view: &Value, session: &De
     }
 }
 
-fn authored_panel(campaign: &Value, projected: &Value, seat: &str, role: &str) -> Value {
+/// How the table looks and sounds: the opening words, the rulebook the desk is dressed
+/// from, faces, and what plays where the party stands.
+fn show_looks(host: &NativeHost, state: &mut Value, campaign: &Value) {
+    use crate::catalogue_play::{place_card, portrait};
+    let scenario = &campaign["scenario"];
+    state["ruleset"] = campaign["ruleset"].clone();
+    state["intro"] = json!(scenario["setup"].as_str().unwrap_or(""));
+    let row = |list: &str, id: &Value| -> Value {
+        let mut rows = scenario[list].as_array().into_iter().flatten();
+        let named = |row: &&Value| row["id"] == *id || (row["id"].is_null() && row["name"] == *id);
+        rows.find(named).cloned().unwrap_or_default()
+    };
+    for person in state["present"].as_array_mut().into_iter().flatten() {
+        person["portrait"] = json!(portrait(&row("npcs", &person["id"])["portrait"]));
+    }
+    let seat = state["pc"]["id"].clone();
+    state["pc"]["portrait"] = json!(portrait(&row("party", &seat)["portrait"]));
+    if state["location"].is_object() {
+        let place = place_card(&row("locations", &state["location"]["id"]));
+        let scenario = scenario_path(host).unwrap_or_default();
+        let find = |name: &str| {
+            let file = (!name.is_empty()).then(|| media::resolve_loop(&scenario, name));
+            let name = file
+                .flatten()
+                .and_then(|file| Some(file.file_name()?.to_str()?.to_string()));
+            name.map_or(String::new(), |name| format!("/audio/{name}"))
+        };
+        crate::place_sounds::play(&mut state["location"], &place, &find);
+    }
+}
+
+/// The last dice thrown at the table, as far as this seat may see them.
+fn rolls_seen(campaign: &Value, seat: &str, role: &str) -> Option<Value> {
+    let kept = &campaign["last_rolls"];
+    let names = |id: &Value| {
+        let rows = ["party", "encounters"].iter();
+        let rows =
+            rows.flat_map(|list| campaign["scenario"][*list].as_array().into_iter().flatten());
+        rows.flat_map(|row| {
+            std::iter::once(row).chain(row["enemies"].as_array().into_iter().flatten())
+        })
+        .find(|row| row["id"] == *id)
+        .and_then(|row| row["name"].as_str().map(str::to_string))
+    };
+    let seen: Vec<Value> = kept["rolls"]
+        .as_array()?
+        .iter()
+        .filter(|roll| {
+            role == "gm"
+                || match roll["visibility"].as_str() {
+                    Some("gm") => false,
+                    Some("owner" | "selected") => roll["owner"] == seat,
+                    _ => true,
+                }
+        })
+        .map(|roll| {
+            let mut shown = roll.clone();
+            let by = names(&roll["owner"]);
+            let unnamed = roll["owner"]
+                .as_str()
+                .and_then(|id| id.strip_prefix("enemy-"));
+            shown["by"] = json!(by.or_else(|| unnamed.map(str::to_string)));
+            shown["says"] = json!(roll_words(roll));
+            for key in ["procedure", "visibility", "owner"] {
+                shown.as_object_mut().unwrap().remove(key);
+            }
+            shown
+        })
+        .collect();
+    (!seen.is_empty()).then(|| json!({"number": kept["number"], "rolls": seen}))
+}
+
+/// What the dice came to, in a line: "Total 11 (8, +3) against 10", or the symbols they show.
+fn roll_words(roll: &Value) -> String {
+    if roll["total"].is_null() {
+        let mut found: Vec<(String, i64)> = Vec::new();
+        for (name, count) in roll["dice"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|die| die["shows"].as_object())
+            .flatten()
+        {
+            let count = count.as_i64().unwrap_or(0);
+            match found.iter_mut().find(|row| row.0 == *name) {
+                Some(row) => row.1 += count,
+                None => found.push((name.clone(), count)),
+            }
+        }
+        let shown: Vec<String> = found
+            .iter()
+            .map(|(name, n)| format!("{name} {n}"))
+            .collect();
+        return if shown.is_empty() {
+            "Nothing shows.".into()
+        } else {
+            shown.join(" · ")
+        };
+    }
+    let total = roll["total"].as_i64().unwrap_or(0);
+    let mut words = match (roll["counts"] == json!(true), total) {
+        (true, 1) => "1 success".to_string(),
+        (true, _) => format!("{total} successes"),
+        _ => format!("Total {total}"),
+    };
+    if let Some(bonus) = roll["bonus"].as_i64() {
+        words.push_str(&format!(" with {bonus:+}"));
+    }
+    if let Some(against) = roll["against"].as_i64() {
+        words.push_str(&format!(" · against {against}"));
+    }
+    words
+}
+
+pub(crate) fn authored_panel(campaign: &Value, projected: &Value, seat: &str, role: &str) -> Value {
     let pending = projected
         .get("pending")
         .or_else(|| campaign.get("pending"))
@@ -1982,8 +2069,11 @@ fn add_gm_desk(host: &NativeHost, state: &mut Value) {
         .collect();
     for row in scene["entities"].as_array_mut().into_iter().flatten() {
         if let Some(now) = people.iter().find(|now| now["id"] == row["id"]) {
+            // Rules with no health leave the number the scenario wrote.
             for key in ["hp", "max_hp", "alive"] {
-                row[key] = now[key].clone();
+                if !now[key].is_null() {
+                    row[key] = now[key].clone();
+                }
             }
         }
     }
@@ -2657,3 +2747,40 @@ const DENIED_PAGE: &str = r##"<!doctype html>
 </body>
 </html>
 "##;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dice_reach_only_the_seats_that_may_see_them() {
+        let roll = |owner: &str, visibility: &str, total: i64| {
+            json!({"procedure": "look", "owner": owner, "visibility": visibility, "total": total,
+                "against": 9})
+        };
+        let campaign = json!({
+            "scenario": {"party": [{"id": "ada", "name": "Ada"}, {"id": "bo", "name": "Bo"}]},
+            "last_rolls": {"number": 3, "rolls": [
+                roll("ada", "public", 11), roll("ada", "owner", 12), roll("ada", "gm", 13),
+            ]},
+        });
+        let says = |seat: &str, role: &str| -> Vec<String> {
+            let seen = rolls_seen(&campaign, seat, role).unwrap();
+            assert_eq!(seen["number"], 3);
+            let rows = seen["rolls"].as_array().unwrap().iter();
+            rows.map(|row| {
+                assert_eq!(row["by"], "Ada");
+                assert!(row.get("procedure").is_none() && row.get("visibility").is_none());
+                row["says"].as_str().unwrap().to_string()
+            })
+            .collect()
+        };
+        let line = |total: i64| format!("Total {total} · against 9");
+        assert_eq!(says("bo", "player"), [line(11)]);
+        assert_eq!(says("ada", "player"), [line(11), line(12)]);
+        assert_eq!(says("", "gm"), [line(11), line(12), line(13)]);
+        // The campaign a player's desk reads holds none of it.
+        let sent = crate::session_host::project_campaign(&campaign, "bo", "player");
+        assert!(sent.get("last_rolls").is_none());
+    }
+}

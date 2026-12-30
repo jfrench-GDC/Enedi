@@ -134,17 +134,6 @@ pub fn is_packaged() -> bool {
         && engine_dir_override().is_none()
 }
 
-/// A Studio-side Python script: bundled beside the engine, or in `studio/` in a checkout.
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-pub fn studio_script(name: &str) -> PathBuf {
-    let engine_dir = engine_root();
-    let bundled = engine_dir.join(name);
-    if bundled.is_file() {
-        return bundled;
-    }
-    engine_dir.join("..").join("studio").join(name)
-}
-
 /// Writable studio data (settings, archive, campaign db). Defaults beside the engine.
 pub fn data_root() -> PathBuf {
     if let Ok(path) = std::env::var("DM_DATA") {

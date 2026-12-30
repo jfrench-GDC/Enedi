@@ -47,7 +47,9 @@ use crate::provider;
 use table::{missing, refuse, Play, Table};
 use value::{either, ids, quoted, raw_text, truthy, whole};
 
+pub(crate) use start::location as place_card;
 pub use table::Refusal;
+pub(crate) use view::portrait;
 
 /// Apply one action to a saved campaign.
 ///

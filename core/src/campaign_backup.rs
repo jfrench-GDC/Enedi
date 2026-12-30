@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use crate::catalog_worker::{adopt_saved_tables, catalog_database};
+use crate::game_files::{adopt_saved_tables, catalog_database};
 use crate::host_store::{ensure_past_commands, probe_sqlite_file};
 use crate::native_host::is_saved;
 use crate::store::{iso_utc, Store};
@@ -171,6 +171,11 @@ pub fn back_up(
     Ok(backup)
 }
 
+/// Backups are kept beside the save file.
+pub fn folder_beside(database: &str) -> PathBuf {
+    Path::new(database).with_file_name("backups")
+}
+
 /// Back up the campaign that a new one takes the place of, if there is one. A save
 /// that cannot be read is an error here, since the new campaign would write over it.
 pub fn keep_before_new(
@@ -190,6 +195,18 @@ pub fn keep_before_new(
     kept.map_err(|err| {
         format!("The campaign you have now could not be backed up, so it was left as it is. {err}")
     })
+}
+
+/// Take a campaign out of a save, so that another may start under its name. Whoever
+/// asks has backed it up.
+pub fn make_room(database: &str, campaign: &str) -> Result<(), String> {
+    let mut store = Store::open(database)?;
+    let tx = store.connection_mut().transaction().map_err(sql)?;
+    tx.pragma_update(None, "defer_foreign_keys", "ON")
+        .map_err(sql)?;
+    let games = games_of(&tx, "main", campaign)?;
+    clear(&tx, "main", campaign, &games)?;
+    tx.commit().map_err(sql)
 }
 
 fn has_rows(file: &str, campaign: &str) -> Result<bool, String> {

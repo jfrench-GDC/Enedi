@@ -13,11 +13,18 @@ the pack, so it cannot be named. The engine remains the source of truth.
 """
 from __future__ import annotations
 
+import re
+
 from . import environment
 from .engine import Engine
 from .graph import describe, ground_text
 from .scenario import Scenario
 from .provider import Provider, ProviderResponse
+
+
+# Where a sheet keeps what it is rated in.
+_RATED_IN = ("investigative", "general", "skills", "abilities", "attributes", "actions", "pools", "ranks",
+             "stats", "characteristics", "effort", "modifiers", "proficiency")
 
 
 def _assemble_messages(system, context, history, player_text, phase, decision_system):
@@ -78,7 +85,7 @@ RULES OF PLAY
 ACTIONS (emit one fenced json block at most, only when a rule outcome is needed)
 {
   "actions": [
-    {"type": "check", "actor": "<player or npc>", "ability": "STR|DEX|WIS|INT|CHA", "dc": 15, "purpose": "…"},
+    [check],
     {"type": "attack", "actor": "<id or name>", "target": "<id or name>", "purpose": "…"},
     {"type": "damage", "target": "<id or name>", "amount": 5, "source": "…"},
     {"type": "heal", "target": "<id or name>", "amount": 3},
@@ -287,20 +294,22 @@ an id, a place, or an object. Journal section names (scenario, locations, eviden
 enemies, gear) are NOT actions. If the words change nothing the engine records,
 output {"actions": []}.
 
-Shapes (use REAL ids from GAME STATE — never copy these examples or angle brackets):
-{"type":"move","location":"the-causeway"}
-{"type":"take","actor":"pc","item":"lantern"}
-{"type":"transfer","from":"pc","to":"the-captain","item":"lantern"}
-{"type":"check","actor":"pc","ability":"Spot Hidden","difficulty":"regular","purpose":"why"}
-{"type":"damage","target":"ashward","amount":5}
+Shapes (put a REAL id from GAME STATE in place of every <...>):
+{"type":"glance","actor":"pc"}
+{"type":"move","location":"<id from Ways out>"}
+{"type":"take","actor":"pc","item":"<id from Objects here>"}
+{"type":"transfer","from":"pc","to":"<character id>","item":"<object id>"}
+[check]
+{"type":"damage","target":"<character id>","amount":5}
 {"type":"heal","target":"pc","amount":3}
-{"type":"objective","name":"Find Lodgings","status":"complete"}
+{"type":"objective","name":"<objective name>","status":"complete"}
 {"type":"look","actor":"pc"}
-{"type":"examine","actor":"pc","feature":"barrel"}
-{"type":"read","actor":"pc","item":"jamersons-letter"}
+{"type":"examine","actor":"pc","feature":"<place id>"}
+{"type":"read","actor":"pc","item":"<id from Pages they can read>"}
 {"type":"talk","actor":"pc","topic":"ask"}
 {"type":"depart"}
 {"type":"remain"}
+Looking around is glance. Emit move only when the player's words say they go somewhere.
 Getting off the boat to stay on the dock is talk / remain — not move.
 Reading a letter or chart they carry or can see is read, not look and not examine. Do not roll for it.
 Output raw JSON only."""
@@ -336,6 +345,31 @@ class GM:
         if self.engine.supports_quorum:
             self.decision_system = DECISION_SYSTEM + "\n" + QUORUM_DECISION_EXTRA
         self.history: list[dict] = []  # conversation, for context
+
+    def _fitted(self, prompt: str) -> str:
+        """The prompt with a sample check that this game would roll."""
+        pc = self.engine.campaign.entities.get("pc") or next(
+            (e for e in self.engine.campaign.entities.values() if e.kind == "pc"), None)
+        names: list[str] = []
+        for section in _RATED_IN:
+            rated = pc.data.get(section) if pc is not None else None
+            if isinstance(rated, dict):
+                names.extend(name for name in rated if name not in names)
+        if not names and not self.engine.supports_quorum:
+            from .systems import profile_for
+            names = [str(name) for name in profile_for(self.engine.campaign.ruleset).get("attributes") or []]
+        if not names:
+            return re.sub(r"(?m)^ *\[check\],?\n", "", prompt)
+        spec = self.engine._check_spec or {}
+        medium = int(self.engine._rules().get("dc_medium") or 0)
+        hard = ""
+        if spec.get("receipt") == "percentile":
+            hard = '"difficulty":"regular",'
+        elif spec.get("receipt") == "check" or medium:
+            hard = f'"dc":{medium or 15},'
+        sample = (f'{{"type":"check","actor":"pc","ability":"<one of: {", ".join(names)}>",'
+                  f'{hard}"purpose":"why"}}')
+        return prompt.replace("[check]", sample)
 
     # -- context / recall --
     def context_block(self) -> str:
@@ -717,10 +751,10 @@ class GM:
     def _messages(self, player_text: str) -> list[dict]:
         history = [self._grounded(h) for h in self.history]
         assembled = _assemble_messages(
-            self.system, self.context_block(), history, player_text, "narrate", "")
+            self._fitted(self.system), self.context_block(), history, player_text, "narrate", "")
         if assembled is not None:
             return assembled
-        msgs = [{"role": "system", "content": self.system}]
+        msgs = [{"role": "system", "content": self._fitted(self.system)}]
         msgs.append({"role": "system", "content": "GAME STATE\n" + self.context_block()})
         for h in self.history[-8:]:  # bounded window
             msgs.append(self._grounded(h))
@@ -736,11 +770,11 @@ class GM:
         """
         history = [self._grounded(h) for h in self.history]
         assembled = _assemble_messages(
-            self.system, self.context_block(), history, player_text,
-            "decide", self.decision_system)
+            self._fitted(self.system), self.context_block(), history, player_text,
+            "decide", self._fitted(self.decision_system))
         if assembled is not None:
             return assembled
-        msgs = [{"role": "system", "content": self.decision_system + "\n\n"
+        msgs = [{"role": "system", "content": self._fitted(self.decision_system) + "\n\n"
                                      + "GAME STATE\n" + self.context_block()}]
         for h in self.history[-3:]:
             msgs.append(self._grounded(h))
@@ -759,9 +793,9 @@ class GM:
         if log_player:
             self.history.append({"role": "user", "content": player_text})
         if self.is_routed and phase == "decide":
-            msgs, sys_ = self._decision_messages(player_text), self.decision_system
+            msgs, sys_ = self._decision_messages(player_text), self._fitted(self.decision_system)
         else:
-            msgs, sys_ = self._messages(player_text), self.system
+            msgs, sys_ = self._messages(player_text), self._fitted(self.system)
         response = self.provider.chat(msgs, system=sys_, phase=phase)
         # Record the GM's narration for continuity — a decider turn writes nothing,
         # so it adds no empty assistant turn to the window.

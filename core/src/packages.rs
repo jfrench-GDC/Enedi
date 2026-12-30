@@ -418,10 +418,10 @@ pub fn record_pin(database: &str, campaign_id: &str, pin: &Pin) -> Result<(), St
     Ok(())
 }
 
-/// A catalogue table keeps its place and party in the worker's own file.
+/// A catalogue table keeps its place and party in a file of its own, beside this one.
 #[cfg(not(target_arch = "wasm32"))]
 fn check_catalogue(database: &str, campaign_id: &str, next: &Value) -> Result<(), String> {
-    let path = crate::catalog_worker::catalog_database(database);
+    let path = crate::game_files::catalog_database(database);
     if !std::path::Path::new(&path).is_file() {
         return Ok(());
     }

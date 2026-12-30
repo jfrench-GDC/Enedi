@@ -80,6 +80,7 @@ fn copied(value: &Value) -> bool {
 fn made_up(action: &Value) -> bool {
     match action["type"].as_str().unwrap_or_default() {
         "move" => copied(&action["location"]),
+        "check" => copied(&action["ability"]),
         "take" | "read" | "examine" | "use_ability" | "equip" | "unequip" | "improvise" => {
             let named = ["item", "feature"]
                 .iter()
@@ -97,7 +98,8 @@ fn made_up(action: &Value) -> bool {
 /// What a line comes to, once the player's words have had their say.
 pub(super) struct Meant {
     pub actions: Vec<Value>,
-    /// The model did not ask for the look, or for the move.
+    /// The model did not ask for the look, or it had the move wrong. What it
+    /// told of either was a guess.
     pub looked: bool,
     pub moved: bool,
 }
@@ -355,7 +357,13 @@ impl Table {
             let kind = raw_text(&action["type"]);
             (provider::known_action(&kind) || self.debates_with(&kind)) && !made_up(action)
         });
-        let moved = !any(&actions, &["move"])
+        // A line that only looks, reads or talks walks nobody out of the place.
+        let going = |action: &Value| is(action, &["move", "force_exit"]);
+        let stays = provider::player_stays_put(said) && actions.iter().any(going);
+        if stays {
+            actions.retain(|action| !going(action));
+        }
+        let left = !any(&actions, &["move"])
             && provider::player_wants_to_move(said)
             && self.way_named(said).is_some_and(|to| {
                 actions.insert(0, json!({"type": "move", "actor": who, "location": to}));
@@ -366,7 +374,7 @@ impl Table {
         Meant {
             actions,
             looked,
-            moved,
+            moved: left || stays,
         }
     }
 

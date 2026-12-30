@@ -36,6 +36,33 @@ pub(crate) fn entry_id(resource: &str, name: &str) -> String {
     format!("{resource}.{name}")
 }
 
+/// An answer for every number a character has in a table, as one choice row asks for them.
+pub(crate) fn own_entries<'a>(
+    values: impl Iterator<Item = (&'a String, &'a Value)>,
+    table: &str,
+    row: &Value,
+    actor: &str,
+) -> Vec<Value> {
+    let least = row["at_least"].as_i64().unwrap_or(1);
+    let start = entry_id(table, "");
+    let only = row["only"].as_str().unwrap_or("any");
+    let mut rows: Vec<(String, Value)> = values
+        .filter(|(key, value)| key.contains(&start) && value.as_i64().is_some_and(|n| n >= least))
+        .filter_map(|(key, value)| {
+            let parts: Vec<Value> = serde_json::from_str(key).ok()?;
+            let name = parts.get(1)?.as_str()?.strip_prefix(&start)?;
+            let wanted = crate::creation_plan::fits(only, name);
+            (parts[0] == actor && wanted).then(|| {
+                let row =
+                    serde_json::json!({"id": entry_id(table, name), "label": name, "value": value});
+                (name.to_string(), row)
+            })
+        })
+        .collect();
+    rows.sort_by(|a, b| a.0.cmp(&b.0));
+    rows.into_iter().map(|(_, row)| row).collect()
+}
+
 /// The ids of every number this table has on one sheet.
 pub(crate) fn entries(resource: &Value, id: &str, sheet: &Value) -> Vec<String> {
     let field = crate::migration::sheet_binding(&resource["sheet"], id).map(|from| from.field);

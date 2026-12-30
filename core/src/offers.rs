@@ -530,6 +530,9 @@ fn blocked(view: &Value, actor: &str, row: &Value) -> Result<String, String> {
             Err(_) => return Ok("Check the action bindings in Studio".into()),
         }
     }
+    if nothing_to_pick(view, actor, row) {
+        return Ok("You have nothing to choose here".into());
+    }
     if let Err(reason) = check_path(view, row, &[], &json!({})) {
         if reason.starts_with("Bind the input ")
             || reason.starts_with("a face may hold")
@@ -556,6 +559,26 @@ fn blocked(view: &Value, actor: &str, row: &Value) -> Result<String, String> {
         return Ok("Add a step in Studio".into());
     }
     shortage(view, actor, row)
+}
+
+/// Whether the first thing an action asks is which of the character's own numbers to
+/// use, and the character has none of them.
+fn nothing_to_pick(view: &Value, actor: &str, row: &Value) -> bool {
+    let mut steps = row["steps"].as_array().into_iter().flatten();
+    let Some(first) = steps.find(|step| step["op"] != "set") else {
+        return false;
+    };
+    let options = first["options"].as_array().filter(|rows| !rows.is_empty());
+    let Some(options) = options.filter(|_| first["op"] == "choice") else {
+        return false;
+    };
+    options.iter().all(|option| {
+        let table = option["each"].as_str().unwrap_or("dice");
+        let values = view["values"].as_object().into_iter().flatten();
+        table != "dice"
+            && !table.starts_with("zone.")
+            && crate::sheet::own_entries(values, table, option, actor).is_empty()
+    })
 }
 
 /// An action whose own requirement reads the sheet's hit points decides for itself

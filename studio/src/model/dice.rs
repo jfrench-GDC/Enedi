@@ -216,7 +216,15 @@ impl Studio {
         if self.theater_dice_mark.as_deref() == Some(key.as_str()) {
             return;
         }
+        // A table that opens again shows its last throw at rest.
+        let resting = self.theater_dice_mark.is_none()
+            && key
+                .strip_prefix("rolled-")
+                .is_some_and(|number| number != "1");
         self.theater_dice_mark = Some(key);
+        if resting {
+            return;
+        }
         self.start_dice_tumble_n(count, crate::desk::pending_theater_sfx_kind(self));
     }
 

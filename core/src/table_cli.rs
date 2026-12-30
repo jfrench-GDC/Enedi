@@ -8,7 +8,6 @@ use std::thread;
 
 use serde_json::{json, Value};
 
-use crate::catalog_worker;
 use crate::catalogue_play::live;
 use crate::content;
 use crate::native_host::NativeHost;
@@ -28,10 +27,7 @@ pub fn validate(scenario: &str) -> Result<String, String> {
     let document = document(scenario)?;
     let mut issues = scenario_check::issues(&document);
     if scenario_is_catalog(path)? {
-        issues.extend(match live::check(&document) {
-            Some(issues) => issues,
-            None => catalog_worker::check(path)?,
-        });
+        issues.extend(live::check(&document));
     } else {
         let campaign = campaign_from_scenario(path, "check")?;
         if let Some(message) = crate::packages::compile_note(&campaign["document"].to_string()) {
@@ -138,7 +134,7 @@ pub fn demo(scenario: &str, seed: Option<&str>, out: &mut dyn Write) -> Result<(
         })
         .collect();
     let url = stand_in(turns.clone())?;
-    // The worker reads the same settings a real model would arrive in.
+    // The table reads the same settings a real model would arrive in.
     for (name, value) in [
         ("DM_TABLE_MANUAL", ""),
         ("DM_PROVIDER", "openai"),
