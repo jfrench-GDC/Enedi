@@ -1,6 +1,6 @@
 //! The GM's desk: notes, calendar, weather, roll tables, initiative, battle
 //! map, player screen and sound. None of it is game state, so the same desk
-//! serves a table whose rules run here and one whose builtins run in Python.
+//! serves every table.
 //!
 //! The host supplies the scene (who and what is where) and the dice. A power
 //! that needs a die says which one, and the host asks again with the draw.

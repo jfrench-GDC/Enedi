@@ -250,7 +250,7 @@ pub fn read_ref(
             }
             "ungrounded" => {
                 // A warrant with no metadata has no cites and no gap, so it is
-                // ungrounded. Python `_grounded(_card_meta(...) or {})` agrees.
+                // ungrounded.
                 let total = cards
                     .iter()
                     .filter(|id| !card_meta(doc, id).is_some_and(grounded))

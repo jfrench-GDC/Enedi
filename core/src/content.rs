@@ -118,15 +118,6 @@ pub fn import_saved(text: &str) -> String {
     saved_report(parse_text(text))
 }
 
-/// Select the reader from the parsed mapping without a second YAML parser.
-pub fn import_content(text: &str) -> String {
-    match parse_text(text) {
-        Ok(value) if value.get("format").is_some() => saved_report(Ok(value)),
-        Ok(value) => scenario_report(Ok(value)),
-        Err(errors) => refused(errors),
-    }
-}
-
 fn saved_report(value: Result<Value, Vec<Diagnostic>>) -> String {
     match value.and_then(load) {
         Ok(document) => serde_json::to_string(&json!({

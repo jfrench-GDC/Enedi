@@ -1,7 +1,6 @@
 //! The model a native table asks to narrate, and the turn that asks it.
 //!
-//! The settings are the ones Studio and `dmcore.serve` already share. They
-//! arrive in the environment, so the key is never on a command line, and
+//! The settings come from Studio. They arrive in the environment, so the key is never on a command line, and
 //! nothing here prints it. A table with no provider, or with `DM_TABLE_MANUAL`
 //! set, is run by a person. The `scripted` provider answers without a model.
 
@@ -57,6 +56,7 @@ impl TableAi {
             // host decides, so only the narrator is asked.
             "ollama" | "local" | "auto" | "routed" | "split" => Some(Self {
                 kind: "ollama",
+                // `DM_MODEL` names one model for everything.
                 model: first(&["DM_NARRATOR_MODEL", "DM_MODEL"], "qwen3:8b"),
                 decider: matches!(provider.as_str(), "routed" | "split")
                     .then(|| first(&["DM_DECIDER_MODEL"], DECIDER)),

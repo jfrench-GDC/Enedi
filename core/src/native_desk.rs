@@ -517,7 +517,7 @@ fn scenario_edits(host: &NativeHost, session: &DeskSession, http: &HttpMessage) 
         _ => return design_sheet(host, session, &page),
     };
     let document = &read["document"];
-    let gate = crate::assist::gate_assist_ops("scenario", edits);
+    let gate = crate::assist::gate_assist_ops(edits);
     let posted = if gate["ok"] == json!(true) {
         scenario_edit::posted(document, edits).map_err(|issues| json!(issues))
     } else {
@@ -2682,12 +2682,6 @@ pub fn web_root() -> Option<PathBuf> {
         if path.is_empty() {
             return None;
         }
-        let root = PathBuf::from(path);
-        if desk_ready(&root) {
-            return Some(root);
-        }
-    }
-    if let Ok(path) = std::env::var("ENEDI_WEB") {
         let root = PathBuf::from(path);
         if desk_ready(&root) {
             return Some(root);

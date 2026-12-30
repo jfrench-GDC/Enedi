@@ -96,6 +96,7 @@ fn refused(folder: &Path, database: &str, why: &str, case: &str) {
     );
 }
 
+/// R6. Rust is mandatory for every campaign.
 #[test]
 fn requirement_r6_each_save_form_opens_or_is_refused_by_the_executor_it_names() {
     let played = json!({"note": true});
