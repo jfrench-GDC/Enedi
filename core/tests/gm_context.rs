@@ -396,6 +396,27 @@ fn a_person_is_told_who_they_never_heard_of_and_whom_they_are_tied_to() {
     assert!(maren.contains(bare), "{maren}");
 }
 
+/// A fact that is theirs to tell may be told in its own words, and no other.
+#[test]
+fn a_person_may_say_their_own_fact_word_for_word() {
+    let mut table = table();
+    let facts = table["facts"].as_array_mut().unwrap();
+    facts.push(
+        json!({"id": "cold", "text": "The cold began three nights ago.", "known_by": ["mara"]}),
+    );
+    facts.push(
+        json!({"id": "oath", "text": "The guard swore an oath at the shrine.", "known_by": []}),
+    );
+    let line = "Mara, why did the fires die?";
+    let sent = prompt(&table, &[], "ada", line);
+    let said = |reply: &str, person| grounded(&table, &[], line, reply, person, &sent, &[]);
+    let own = "Mara: \"The cold began three nights ago.\"";
+    assert_eq!(said(own, Some("mara")), own);
+    assert_eq!(said("The cold began three nights ago.", None), "");
+    let secret = "Mara: \"The guard swore an oath at the shrine.\"";
+    assert_eq!(said(secret, Some("mara")), "");
+}
+
 /// With nobody spoken to, a question about someone elsewhere has a plain answer.
 #[test]
 fn asking_after_someone_elsewhere_says_that_they_are_not_here() {
