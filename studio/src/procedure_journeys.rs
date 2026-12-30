@@ -553,6 +553,28 @@ fn blank_part() -> Value {
 /// The numbers a scenario writes on an enemy.
 const ENEMY_NUMBERS: &[(&str, &str)] =
     &[("hp", "Hit points"), ("ac", "Armour"), ("to_hit", "To hit")];
+/// The numbers a book reads from an enemy besides the usual three, each with
+/// its name and the number used when the enemy has none.
+pub(crate) fn enemy_numbers(doc: &Value) -> Vec<(String, String, i64)> {
+    let mut found: Vec<(String, String, i64)> = Vec::new();
+    for foe in rows_of(&doc["journeys"]["fight"]["foes"]) {
+        for (resource, name) in foe["reads"].as_object().into_iter().flatten() {
+            let Some(name) = name.as_str() else { continue };
+            if ENEMY_NUMBERS.iter().any(|(id, _)| *id == name)
+                || found.iter().any(|(id, _, _)| id == name)
+            {
+                continue;
+            }
+            let label = rows_of(&doc["resources"])
+                .find(|row| row["id"] == json!(resource))
+                .and_then(|row| row["label"].as_str())
+                .map_or_else(|| pretty(name), str::to_string);
+            let usual = foe["starts"][resource].as_i64().unwrap_or(0);
+            found.push((name.to_string(), label, usual));
+        }
+    }
+    found
+}
 const MOVE: &[Field] = &[
     Text("label", "Name"),
     Number("copies", "Copies in its deck", 1, 20),
@@ -802,6 +824,7 @@ const SETS: &[Set] = &[
             AIMED_CHECK,
             Number("lessens", "Harm it takes off", 0, 999),
             Flag("avoids", "Stops the blow and all that follows it"),
+            Part("harm", "Harm back to whoever struck", blank_harm, HARM),
         ),
         aims: true,
         alone: false,
@@ -1563,9 +1586,12 @@ fn field(
                 let to = format!("{}/{id}", at(key));
                 let now = held[key][id].as_str().unwrap_or("").to_string();
                 let others: Vec<(String, String)> = match spec {
+                    // A number of the book's own is written on the enemy under the name it has here.
                     Named(_, _, _, fixed) => fixed
                         .iter()
-                        .map(|(id, name)| (id.to_string(), name.to_string()))
+                        .filter(|(one, _)| one != id)
+                        .map(|(one, name)| (one.to_string(), name.to_string()))
+                        .chain([(id.clone(), format!("Own number: {name}"))])
                         .collect(),
                     _ => list.iter().filter(|(one, _)| one != id).cloned().collect(),
                 };

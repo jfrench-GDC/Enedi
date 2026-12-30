@@ -1175,6 +1175,9 @@ class Scenario:
                 clocks = enemy.get("clocks")
                 if isinstance(clocks, list) and clocks:
                     data["clocks"] = [dict(row) for row in clocks if isinstance(row, dict)]
+                if runtime.get("kind") == "procedures":
+                    # A book may open a foe's balance at a number it named itself.
+                    data = {**(enemy.get("numbers") or {}), **data}
                 c.entities[eid] = Entity(
                     id=eid, kind="enemy", name=enemy.get("name", "enemy"),
                     data=data,

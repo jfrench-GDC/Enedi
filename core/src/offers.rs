@@ -301,7 +301,8 @@ pub(crate) fn spoken_to(row: &Value) -> Option<&str> {
 /// A literal object is data even if it contains a step-shaped value.
 pub(crate) fn target_use(doc: &Value, row: &Value) -> TargetUse {
     // Whoever a topic is asked of is the target, so there is nobody to choose.
-    if spoken_to(row).is_some() {
+    // A defence rolled in a foe's turn faces the foe that struck.
+    if spoken_to(row).is_some() || row["journey"]["kind"] == "foe" {
         return TargetUse::default();
     }
     let scene = row["target"] == "other_actor";

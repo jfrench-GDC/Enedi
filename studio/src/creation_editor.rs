@@ -50,6 +50,7 @@ const FORMULAS: &[(&str, &str)] = &[
     ("text", "Words run together"),
     ("lines", "Several lines as one list"),
     ("signed", "A bonus with its sign"),
+    ("commas", "A large number with commas"),
     ("card", "A card with named parts"),
     ("costs", "What a list costs in all"),
     ("rank", "The largest, second largest and so on"),
@@ -384,6 +385,7 @@ impl Known {
                 format!("{} has {what}", held("has"))
             }
             "signed" => format!("{} with its sign", self.say(&node["signed"])),
+            "commas" => format!("{} with commas", self.say(&node["commas"])),
             "card" => {
                 let one = |row: &Value| format!("{} {}", word(row, "key"), self.say(&row["use"]));
                 let parts: Vec<String> = list(node, "card").iter().map(one).collect();
@@ -508,6 +510,7 @@ fn blank(kind: &str, known: &Known) -> Value {
         "text" => json!({"text": [{"lit": "Words"}]}),
         "lines" => json!({"lines": [{"lit": "A line"}]}),
         "signed" => json!({"signed": {"ref": first(&known.values)}}),
+        "commas" => json!({"commas": {"ref": first(&known.values)}}),
         "card" => json!({"card": [{"key": "name", "use": {"lit": "Its name"}}]}),
         _ => json!({"lit": 0}),
     }
@@ -698,6 +701,9 @@ impl Page<'_, '_> {
             }
             "signed" => {
                 body = body.child(self.formula(&under("signed"), "Bonus", &node["signed"]));
+            }
+            "commas" => {
+                body = body.child(self.formula(&under("commas"), "Number", &node["commas"]));
             }
             "card" => {
                 for (at, part) in list(node, "card").iter().enumerate() {

@@ -506,6 +506,12 @@ fn foe_move(book: &Journeys, foe: &str, row: &Move, names: &mut Names) -> Value 
         }
     }
     steps.push(json!({"op": "journey", "do": "shield"}));
+    for defence in &answers {
+        let Some(harm) = &defence.harm else { continue };
+        let back = harm_steps(harm, "target", names);
+        steps.push(json!({"op": "branch", "then": back, "else": [], "when":
+            {"all": [same("guard", &defence.deed.id), {"ref": "held"}]}}));
+    }
     let mut lands = Vec::new();
     if let Some(harm) = &row.harm {
         lands.extend(harm_steps(harm, "self", names));

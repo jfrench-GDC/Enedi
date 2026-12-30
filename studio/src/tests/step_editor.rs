@@ -148,6 +148,7 @@ fn a_blank_book_asks_for_any_name_on_a_list_and_changes_that_one() {
         press_key(&mut rt, &format!("{ask}/options/1/remove"));
     }
     choose(&mut rt, &format!("{ask}/options/0/each"), "knack");
+    write(&mut rt, &format!("{ask}/options/0/only"), "Climb or Swim");
     press_key(&mut rt, &format!("{ask}/more"));
     write(&mut rt, &format!("{ask}/name_as"), "picked");
     choose(&mut rt, &format!("{AT}/add-step"), "adjust");
@@ -157,6 +158,7 @@ fn a_blank_book_asks_for_any_name_on_a_list_and_changes_that_one() {
     choose(&mut rt, &format!("{change}/by"), "picked");
     let saved = publishes(&rt)["procedures"][0]["steps"].clone();
     assert_eq!(saved[2]["options"][0]["each"], "knack", "{saved}");
+    assert_eq!(saved[2]["options"][0]["only"], "Climb or Swim");
     assert_eq!(saved[2]["name_as"], "picked");
     assert_eq!(saved[3]["resource"], "knack");
     assert_eq!(saved[3]["by"], json!({"ref": "picked"}));

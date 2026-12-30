@@ -630,6 +630,9 @@ pub struct Defence {
     /// Stops the harm and everything that would follow it.
     #[serde(skip_serializing_if = "is_false")]
     pub avoids: bool,
+    /// What whoever struck takes when the defence works.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub harm: Option<Harm>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

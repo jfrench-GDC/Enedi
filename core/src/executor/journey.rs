@@ -483,6 +483,7 @@ impl Runner {
                 } else {
                     0
                 };
+                self.keep("held", json!(works), "boolean");
                 self.keep("avoided", json!(avoids), "boolean");
                 self.keep("lessens", json!(lessens), "number");
             }

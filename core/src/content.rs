@@ -154,7 +154,7 @@ pub fn export_saved(document: &str, encoding: &str) -> String {
                 "/",
                 "INVALID_DOCUMENT",
                 format!("could not read the document as JSON: {err} Nothing was exported."),
-            )])
+            )]);
         }
     };
     let text = serde_json::to_string(&value).expect("document json");
@@ -397,14 +397,14 @@ fn reference_shape(references: Option<&Value>) -> Option<Diagnostic> {
                     format!(
                         "unsupported reference kind \"{kind}\". Use procedure, book, seat, or asset. This file was not imported."
                     ),
-                ))
+                ));
             }
             None => {
                 return Some(diagnostic(
                     &format!("{path}/kind"),
                     "INVALID_REFERENCE",
                     "each reference needs kind procedure, book, seat, or asset. This file was not imported.",
-                ))
+                ));
             }
         }
         if object.get("id").and_then(Value::as_str).is_none() {
@@ -770,6 +770,7 @@ const ENEMY_FIELDS: &[&str] = &[
     "clocks",
     "journal",
     "max_hp",
+    "numbers",
     "resist",
     "tier",
     "vuln",
@@ -1159,7 +1160,7 @@ pub fn import_scenario_file(path: &str) -> String {
                 "/",
                 "UNREADABLE",
                 format!("could not read {path}: {err} This file was not imported."),
-            )])
+            )]);
         }
     };
     match parse_text(&text).and_then(|value| scenario_with(value, beside_file(path))) {
@@ -1338,7 +1339,7 @@ pub fn export_scenario(document: &str, encoding: &str) -> String {
                 "/",
                 "INVALID_DOCUMENT",
                 format!("could not read the scenario as JSON: {err} Nothing was exported."),
-            )])
+            )]);
         }
     };
     let text = serde_json::to_string(&value).expect("scenario json");
@@ -1658,7 +1659,7 @@ fn exit_list(place: &mut Map<String, Value>, path: &str) -> Option<Diagnostic> {
                     &format!("{path}/exits/{index}"),
                     "INVALID_PLACE",
                     "each exit must name a place. This file was not imported.",
-                ))
+                ));
             }
         };
         if trimmed.is_empty() {
@@ -1898,6 +1899,24 @@ fn optional_whole(
     }
 }
 
+/// The numbers an enemy has under names its rulebook made.
+fn own_numbers(enemy: &mut Map<String, Value>, path: &str) -> Option<Diagnostic> {
+    drop_if_null(enemy, "numbers");
+    let path = format!("{path}/numbers");
+    let Some(numbers) = enemy.get("numbers")?.as_object() else {
+        return Some(diagnostic(
+            &path,
+            "INVALID_ENCOUNTER",
+            "\"numbers\" must be a list of named whole numbers. This file was not imported.",
+        ));
+    };
+    if numbers.is_empty() {
+        enemy.remove("numbers");
+        return None;
+    }
+    (numbers.keys()).find_map(|key| optional_whole(numbers, key, &path, "INVALID_ENCOUNTER"))
+}
+
 fn word_list(feature: &mut Map<String, Value>, path: &str) -> Option<Diagnostic> {
     drop_if_null(feature, "words");
     let words = feature.get_mut("words")?;
@@ -1909,15 +1928,16 @@ fn word_list(feature: &mut Map<String, Value>, path: &str) -> Option<Diagnostic>
         ));
     };
     for (index, word) in rows.iter_mut().enumerate() {
-        let trimmed =
-            match word.as_str() {
-                Some(text) => text.trim().to_string(),
-                None => return Some(diagnostic(
+        let trimmed = match word.as_str() {
+            Some(text) => text.trim().to_string(),
+            None => {
+                return Some(diagnostic(
                     &format!("{path}/words/{index}"),
                     "INVALID_FEATURE",
                     "each word must be text this file already gives. This file was not imported.",
-                )),
-            };
+                ));
+            }
+        };
         if trimmed.is_empty() {
             return Some(diagnostic(
                 &format!("{path}/words/{index}"),
@@ -2119,7 +2139,7 @@ fn prose_lines(
                     format!(
                         "each {key} line must be text this file already gives. This file was not imported."
                     ),
-                ))
+                ));
             }
         };
         if trimmed.is_empty() {
@@ -2393,26 +2413,28 @@ fn reward_list(encounter: &mut Map<String, Value>, path: &str) -> Option<Diagnos
         let reward = encounter.get_mut("reward")?;
         let Some(rows) = reward.as_array_mut() else {
             return Some(diagnostic(
-            &format!("{path}/reward"),
-            "INVALID_ENCOUNTER",
-            "reward must be a list of the lines this file already gives. This file was not imported.",
-        ));
+                &format!("{path}/reward"),
+                "INVALID_ENCOUNTER",
+                "reward must be a list of the lines this file already gives. This file was not imported.",
+            ));
         };
         for (index, line) in rows.iter_mut().enumerate() {
             let trimmed = match line.as_str() {
                 Some(text) => text.trim().to_string(),
-                None => return Some(diagnostic(
-                    &format!("{path}/reward/{index}"),
-                    "INVALID_ENCOUNTER",
-                    "each reward must be text this file already gives. This file was not imported.",
-                )),
+                None => {
+                    return Some(diagnostic(
+                        &format!("{path}/reward/{index}"),
+                        "INVALID_ENCOUNTER",
+                        "each reward must be text this file already gives. This file was not imported.",
+                    ));
+                }
             };
             if trimmed.is_empty() {
                 return Some(diagnostic(
-                &format!("{path}/reward/{index}"),
-                "MISSING_FIELD",
-                "each reward needs the text this file already gives. This file was not imported.",
-            ));
+                    &format!("{path}/reward/{index}"),
+                    "MISSING_FIELD",
+                    "each reward needs the text this file already gives. This file was not imported.",
+                ));
             }
             *line = json!(trimmed);
         }
@@ -2440,10 +2462,10 @@ fn enemy_list(encounter: &mut Map<String, Value>, path: &str) -> Option<Diagnost
             let enemy_path = format!("{path}/enemies/{index}");
             let Some(enemy) = row.as_object_mut() else {
                 return Some(diagnostic(
-                &enemy_path,
-                "INVALID_ENCOUNTER",
-                "each enemy needs the name this file already gives. This file was not imported.",
-            ));
+                    &enemy_path,
+                    "INVALID_ENCOUNTER",
+                    "each enemy needs the name this file already gives. This file was not imported.",
+                ));
             };
             if let Some(problem) = unsupported_key(enemy, ENEMY_FIELDS, &enemy_path) {
                 return Some(problem);
@@ -2472,15 +2494,18 @@ fn enemy_list(encounter: &mut Map<String, Value>, path: &str) -> Option<Diagnost
                     return Some(problem);
                 }
             }
+            if let Some(problem) = own_numbers(enemy, &enemy_path) {
+                return Some(problem);
+            }
             if let Some(id) = enemy.get("id").and_then(Value::as_str) {
                 if !seen.insert(id.to_string()) {
                     return Some(diagnostic(
-                    &format!("{enemy_path}/id"),
-                    "DUPLICATE_ENEMY",
-                    format!(
-                        "duplicate enemy id \"{id}\". Keep the id this encounter already uses. This file was not imported."
-                    ),
-                ));
+                        &format!("{enemy_path}/id"),
+                        "DUPLICATE_ENEMY",
+                        format!(
+                            "duplicate enemy id \"{id}\". Keep the id this encounter already uses. This file was not imported."
+                        ),
+                    ));
                 }
             }
         }
@@ -2498,10 +2523,10 @@ fn journal_list(object: &mut Map<String, Value>) -> Option<Diagnostic> {
         let journal = object.get_mut("journal")?;
         let Some(rows) = journal.as_array_mut() else {
             return Some(diagnostic(
-            "/journal",
-            "INVALID_JOURNAL",
-            "journal must be a list of the entries this file already gives. This file was not imported.",
-        ));
+                "/journal",
+                "INVALID_JOURNAL",
+                "journal must be a list of the entries this file already gives. This file was not imported.",
+            ));
         };
         let mut seen = BTreeSet::new();
         let mut kept = Vec::new();
@@ -2509,10 +2534,10 @@ fn journal_list(object: &mut Map<String, Value>) -> Option<Diagnostic> {
             let path = format!("/journal/{index}");
             let Some(entry) = row.as_object_mut() else {
                 return Some(diagnostic(
-                &path,
-                "INVALID_JOURNAL",
-                "each journal entry needs an id and the text this file already gives. This file was not imported.",
-            ));
+                    &path,
+                    "INVALID_JOURNAL",
+                    "each journal entry needs an id and the text this file already gives. This file was not imported.",
+                ));
             };
             if let Some(problem) = unsupported_key(entry, JOURNAL_FIELDS, &path) {
                 return Some(problem);
@@ -2540,12 +2565,12 @@ fn journal_list(object: &mut Map<String, Value>) -> Option<Diagnostic> {
             let id = entry.get("id").and_then(Value::as_str).unwrap_or("");
             if !seen.insert(id.to_string()) {
                 return Some(diagnostic(
-                &format!("{path}/id"),
-                "DUPLICATE_JOURNAL",
-                format!(
-                    "duplicate journal id \"{id}\". Keep the id this document already uses. This file was not imported."
-                ),
-            ));
+                    &format!("{path}/id"),
+                    "DUPLICATE_JOURNAL",
+                    format!(
+                        "duplicate journal id \"{id}\". Keep the id this document already uses. This file was not imported."
+                    ),
+                ));
             }
             if let Some(problem) = journal_unlock(entry, &path) {
                 return Some(problem);
@@ -4236,6 +4261,20 @@ mod tests {
         assert_eq!(ashward["template_id"], "ashward");
         assert!(ashward.get("hp").is_none());
         assert!(ashward.get("ac").is_none());
+
+        let with_numbers = |numbers: Value| {
+            let mut source = with_guard(corridor());
+            source["encounters"][0]["enemies"][0]["numbers"] = numbers;
+            parsed(&import_scenario(&source.to_string()))
+        };
+        let own = with_numbers(json!({"guile": 45}));
+        let kept = &own["document"]["encounters"][0]["enemies"][0];
+        assert_eq!(kept["numbers"], json!({"guile": 45}), "{own}");
+        let refused = with_numbers(json!({"guile": "high"}));
+        assert_eq!(
+            refused["diagnostics"][0]["path"],
+            "/encounters/0/enemies/0/numbers/guile"
+        );
         assert!(ashward.get("damage").is_none());
         assert_eq!(document["party"][0]["name"], "Vessa");
 

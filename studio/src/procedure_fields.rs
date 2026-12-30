@@ -193,6 +193,7 @@ pub(super) fn entries(op: &str) -> &'static [Entry] {
         ],
         "wait" => &[entry!("prompt", "Words the player sees", Words)],
         "call" => &[
+            entry!("as", "Name of this run", Name),
             entry!("inputs", "Values to pass in", Special),
             entry!("max_depth", "Most times it may call itself", Maybe(1, 32)),
         ],
@@ -513,6 +514,7 @@ pub(crate) fn answer_with(step: &mut serde_json::Map<String, Value>, kind: &str)
         if let (false, Some(row)) = (number, option.as_object_mut()) {
             row.remove("each");
             row.remove("at_least");
+            row.remove("only");
             row.entry("label")
                 .or_insert_with(|| json!("Another answer"));
         }
@@ -723,9 +725,17 @@ impl Editor<'_> {
                         Some("number") => "number",
                         _ => continue,
                     };
-                    if let Some(id) = out["name"].as_str() {
-                        known.insert(id.into(), plain(pretty(id), kind));
-                    }
+                    let Some(name) = out["name"].as_str() else {
+                        continue;
+                    };
+                    // A run with its own name keeps its results apart from another's.
+                    let (id, label) = if id.is_empty() {
+                        (name.to_owned(), pretty(name))
+                    } else {
+                        let label = format!("{} · {}", pretty(id), pretty(name));
+                        (format!("{id}.{name}"), label)
+                    };
+                    known.insert(id, plain(label, kind));
                 }
                 return;
             }
@@ -1687,6 +1697,25 @@ impl Editor<'_> {
                 option["at_least"].as_i64().unwrap_or(1),
                 -9999..=9999,
                 move |s, n| place.put(s, "at_least", json!(n)),
+            ));
+            let place = at.clone();
+            let only = option["only"].as_str().unwrap_or("");
+            panel = panel.child(self.words(
+                &at.key("only"),
+                "Only these, such as Climb or Swim",
+                only,
+                move |s, words| {
+                    let words = words.trim();
+                    place.put(
+                        s,
+                        "only",
+                        if words.is_empty() {
+                            Value::Null
+                        } else {
+                            json!(words)
+                        },
+                    )
+                },
             ));
         }
         panel

@@ -2775,12 +2775,14 @@ impl Runner {
         self.ensure_actor(&actor);
         let least = as_i64(row.get("at_least")).unwrap_or(1);
         let start = crate::sheet::entry_id(table, "");
+        let only = row["only"].as_str().unwrap_or("any");
         let mut rows: Vec<Value> = (self.values.iter())
             .filter(|(key, value)| key.contains(&start) && as_i64(Some(value)) >= Some(least))
             .filter_map(|(key, value)| {
                 let parts: Vec<Value> = serde_json::from_str(key).ok()?;
                 let name = parts.get(1)?.as_str()?.strip_prefix(&start)?;
-                (parts[0] == actor.as_str()).then(|| {
+                let wanted = crate::creation_plan::fits(only, name);
+                (parts[0] == actor.as_str() && wanted).then(|| {
                     json!({"id": crate::sheet::entry_id(table, name), "label": name, "value": value})
                 })
             })
@@ -4968,6 +4970,17 @@ impl Runner {
         if let Some(name) = refer.strip_prefix("aim.resource.") {
             let acting = frame.map["actor"].as_str().unwrap_or("table");
             let mut aim = self.aim.clone();
+            if aim.is_empty() {
+                // In a foe's turn, whoever it strikes faces that foe.
+                let turn = self.stack.first().map(|root| root.map.get("locals"));
+                let foe = turn
+                    .flatten()
+                    .and_then(|held| held["foe"].as_str())
+                    .unwrap_or("");
+                if foe != acting {
+                    aim = foe.to_string();
+                }
+            }
             if aim.is_empty() || aim == acting {
                 // A foe's own roll faces whoever it was called to strike.
                 let callers = std::iter::successors(frame.parent, |at| self.stack.get(*at)?.parent);

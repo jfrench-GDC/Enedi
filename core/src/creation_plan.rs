@@ -256,6 +256,19 @@ fn value_of(node: &Value, sheet: &Value) -> Result<Value, String> {
         let number = whole(&value_of(number, sheet)?).unwrap_or(0);
         return Ok(json!(format!("{number:+}")));
     }
+    // A number written with commas, the way a sum of money is.
+    if let Some(number) = map.get("commas") {
+        let number = whole(&value_of(number, sheet)?).unwrap_or(0);
+        let digits = number.unsigned_abs().to_string();
+        let mut out = String::from(if number < 0 { "-" } else { "" });
+        for (at, digit) in digits.chars().enumerate() {
+            if at > 0 && (digits.len() - at).is_multiple_of(3) {
+                out.push(',');
+            }
+            out.push(digit);
+        }
+        return Ok(json!(out));
+    }
     // One entry with its own named parts, such as a weapon.
     if map.contains_key("card") {
         let mut card = Map::new();
@@ -321,7 +334,7 @@ fn parts_of(line: &str) -> Value {
 
 /// The places a slot can be filled by: "Climb or Swim", "any", or
 /// "Language other than Language (Own)".
-fn fits(slot: &str, name: &str) -> bool {
+pub(crate) fn fits(slot: &str, name: &str) -> bool {
     let (slot, never) = slot.split_once(" other than ").unwrap_or((slot, ""));
     let is = |wanted: &str| wanted == name || general(name) == wanted;
     !never.split(" or ").any(is)
@@ -584,15 +597,23 @@ impl Draft {
                     &item[key]
                 }
             };
+            // Its least and most may be read from where it starts.
+            let begins = number(part("start"), &self.sheet, 0);
+            self.sheet["each"]["start"] = json!(begins);
             let low = number(part("min"), &self.sheet, 0);
             let high = number(part("max"), &self.sheet, MOST);
-            let start = number(part("start"), &self.sheet, low);
+            let start = if part("start").is_null() { low } else { begins };
             let value = held.get(&name).and_then(whole).unwrap_or(start);
             self.sheet["each"]["start"] = json!(start);
             self.sheet["each"]["value"] = json!(value);
             if value < low || value > high {
+                let range = if high < MOST {
+                    format!("{low}–{high}")
+                } else {
+                    format!("{low} or more")
+                };
                 self.issue(format!(
-                    "{name} must be {low}–{high} at creation (it is {value})."
+                    "{name} must be {range} at creation (it is {value})."
                 ));
             }
             self.must(section, &name);
@@ -1043,6 +1064,7 @@ pub fn form(plan: &Value, sheet: &Value) -> Value {
         .map(|section| {
             let mut section = section.clone();
             let (low, high) = (section["min"].clone(), section["max"].clone());
+            let begins = section["start"].clone();
             for key in ["min", "max"] {
                 if section[key].is_object() {
                     section[key] = json!(number(&section[key], sheet, 0));
@@ -1054,7 +1076,8 @@ pub fn form(plan: &Value, sheet: &Value) -> Value {
                 for item in items {
                     let mut seen = sheet.clone();
                     seen["each"] = item.clone();
-                    for (key, whole) in [("min", &low), ("max", &high)] {
+                    // The start first, since the other two may read it.
+                    for (key, whole) in [("start", &begins), ("min", &low), ("max", &high)] {
                         let limit = if item[key].is_null() {
                             whole.clone()
                         } else {
@@ -1062,6 +1085,7 @@ pub fn form(plan: &Value, sheet: &Value) -> Value {
                         };
                         if !limit.is_null() {
                             item[key] = json!(number(&limit, &seen, 0));
+                            seen["each"][key] = item[key].clone();
                         }
                     }
                 }
@@ -1437,6 +1461,8 @@ fn wrong(node: &Value, known: &BTreeSet<String>) -> Option<String> {
     }
     let parts: &[&str] = if map.contains_key("signed") {
         &["signed"]
+    } else if map.contains_key("commas") {
+        &["commas"]
     } else if map.contains_key("lines") {
         &["lines"]
     } else if map.contains_key("text") {
@@ -1671,7 +1697,7 @@ mod tests {
                  "add": {"calc": "sub", "of": [{"ref": "each.value"}, {"ref": "each.start"}]}},
                 {"key": "work.high", "only": {"calc": "gte", "of": [{"ref": "each.value"}, {"lit": 50}]}}],
              "items": [{"name": "Climb", "start": 20, "group": "Body"}, {"name": "Swim", "start": 20, "group": "Body"},
-                       {"name": "Lore (Own)", "start": 40}, {"name": "Lore", "named": true, "start": 5}]},
+                       {"name": "Lore (Own)", "start": 40, "min": {"ref": "each.start"}}, {"name": "Lore", "named": true, "start": 5}]},
             {"kind": "points", "label": "Trained points", "beside": "skills",
              "used": {"calc": "min", "of": [{"ref": "work.trained"}, {"lit": 40}]}, "total": 40},
             {"kind": "points", "label": "Other points", "beside": "skills", "spare": true, "total": 30,
@@ -1686,7 +1712,8 @@ mod tests {
                 {"key": "high", "label": "High", "value": {"ref": "work.high"}},
                 {"key": "spent", "label": "Spent", "value": {"costs": "perks"}},
                 {"key": "second", "label": "Second", "value": {"rank": 2, "among": "skills"}},
-                {"key": "least", "label": "Least", "value": {"rank": 3, "of": [{"lit": 4}, {"lit": 9}, {"lit": 6}]}}]},
+                {"key": "least", "label": "Least", "value": {"rank": 3, "of": [{"lit": 4}, {"lit": 9}, {"lit": 6}]}},
+                {"key": "purse", "label": "Purse", "value": {"text": ["$", {"commas": 1234500}, " and ", {"commas": -999}]}}]},
         ]});
         assert_eq!(faults(&plan), []);
         let draft = json!({"job": "Healer", "past.home": "ignored", "past": {"home": "Hill"},
@@ -1712,6 +1739,7 @@ mod tests {
             ],
             [&json!(25), &json!(1), &json!(5), &json!(40), &json!(4)]
         );
+        assert_eq!(sheet["purse"], "$1,234,500 and -999");
         assert_eq!(
             sheet["arms"],
             json!([{"name": "Fist", "harm": "1d3"}, {"name": "Oar", "harm": "1d6"}])
@@ -1730,6 +1758,7 @@ mod tests {
                 "Lore (Sea)"
             ])
         );
+        assert_eq!(shown["sections"][2]["items"][2]["min"], 40);
         assert_eq!(
             (
                 &shown["sections"][2]["open"],
@@ -1740,7 +1769,7 @@ mod tests {
         let read = check(
             &plan,
             &json!({"job": "Healer", "perks": ["Rich"],
-            "trained": ["Climb", "Swim", "Lore (Own)"], "skills": {"Climb": 61, "Lore": 6}}),
+            "trained": ["Climb", "Swim", "Lore (Own)"], "skills": {"Climb": 61, "Lore": 6, "Lore (Own)": 39}}),
         );
         assert_eq!(
             read["issues"],
@@ -1748,6 +1777,7 @@ mod tests {
                 "Trained skills still need Lore other than Lore (Own).",
                 "Lore is not one of the skills.",
                 "Climb: nobody starts past 60.",
+                "Lore (Own) must be 40 or more at creation (it is 39).",
                 "Rich: write what it costs."
             ])
         );

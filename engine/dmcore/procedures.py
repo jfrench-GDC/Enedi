@@ -912,9 +912,11 @@ def _walk_steps(steps, env, assigned, calls, path, diags, resources, procedures=
                         ))
                 for out in callee_proc.get("outputs") or []:
                     if isinstance(out, dict) and out.get("name"):
-                        produced = str(out["name"])
-                        env[produced] = out.get("type") or "number"
-                        assigned.add(produced)
+                        # Two calls to one procedure are told apart by the call's own name.
+                        own = [f"{step['as']}.{out['name']}"] if step.get("as") else []
+                        for produced in (*own, str(out["name"])):
+                            env[produced] = out.get("type") or "number"
+                            assigned.add(produced)
                 if step.get("as"):
                     env[str(step["as"])] = "number"
                     assigned.add(str(step["as"]))

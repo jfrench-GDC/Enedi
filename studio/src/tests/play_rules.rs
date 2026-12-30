@@ -547,6 +547,84 @@ fn one_foe_entry_stands_for_every_enemy_of_a_scenario() {
     reopen(&mut a);
 }
 
+/// A book gives its enemies a number of its own. The adventure writes it on
+/// each of them, and a defence hurts whoever struck.
+#[test]
+fn an_enemy_holds_a_number_the_book_made_and_a_defence_strikes_back() {
+    let mut a = Author::blank("Fenland", &["Ada", "Bo"]);
+    a.tab("tracks");
+    let grit = a.value("resource", "Grit", 10, 6, false);
+    let guile = a.value("resource", "Guile", 90, 0, false);
+    let marks = a.value("resource", "Marks", 1, 0, false);
+    let book = a.0.state.book.clone().unwrap();
+    let kept = format!("definition-{book}-resources-{marks}-each");
+    a.click(&kept);
+    let rows = a.doc()["resources"].clone();
+    let row = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == marks);
+    let row = row.expect("the marks");
+    assert_eq!(row["each"], true, "{row}");
+    assert!(row["sheet"].is_null(), "{row}");
+    a.tab("play");
+    a.topic("fight");
+    a.name("play-journeys-fight-foes", "Anyone in the way");
+    let foe = "play-journeys-fight-foes-0";
+    a.click(&format!("{foe}-others"));
+    a.click(&format!("{foe}-health-{grit}"));
+    a.click(&format!("{foe}-reads-{guile}-{guile}"));
+    a.name("play-journeys-fight-defences", "Riposte");
+    let riposte = "play-journeys-fight-defences-0";
+    a.click(&format!("{riposte}-harm"));
+    a.click(&format!("{riposte}-harm-resource-{grit}"));
+    a.number(&format!("{riposte}-harm-amount"), 2);
+    let doc = a.doc();
+    let fight = &doc["journeys"]["fight"];
+    assert_eq!(fight["foes"][0]["reads"], json!({&guile: guile}));
+    assert_eq!(fight["defences"][0]["harm"]["resource"], *grit);
+    assert_eq!(fight["defences"][0]["harm"]["amount"], 2);
+
+    let folder = std::env::temp_dir().join(format!("fen-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("moor.yaml");
+    std::fs::write(&path, MOOR.replace("BOOK", &book)).unwrap();
+    let scene = crate::catalog::read_scenario(&path).expect("a readable adventure");
+    a.0.state.scenarios.push(scene);
+    a.0.state.dirty = false;
+    a.0.state.open_scenario_board("moor");
+    a.0.state.select_threat("dogs");
+    a.0.state.set_draft("@inspector.tab", "Enemies");
+    a.0.invalidate();
+    settle(&mut a.0);
+    let typed = format!("typed-enemies-0-numbers-{guile}");
+    let (x, y) =
+        a.0.find(&typed)
+            .expect("a control for the book's own number");
+    a.0.pointer_down(x, y);
+    a.0.pointer_up(x, y);
+    press(&mut a.0, rune::Key::End);
+    press(&mut a.0, rune::Key::Backspace);
+    type_into(&mut a.0, "45");
+    a.shot(1440, 1100, "/tmp/enemy-number.png");
+    a.0.state.commit_selection();
+
+    let saved =
+        crate::catalog::apply_board_in(a.0.state.open_scenario().unwrap(), false, false, &folder);
+    let saved = saved.unwrap();
+    assert_eq!(saved["ok"], true, "{saved}");
+    let again: serde_yaml::Value =
+        serde_yaml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let dog = &again["encounters"][0]["enemies"][0];
+    assert_eq!(
+        dog["numbers"][guile.as_str()].as_i64(),
+        Some(45),
+        "{again:?}"
+    );
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
 const MOOR: &str = r#"id: moor
 title: The Moor
 ruleset: BOOK

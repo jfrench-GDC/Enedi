@@ -381,6 +381,157 @@ class SystemD20(Swords):
             self.assertEqual(self.sheet("hp"), hp)
 
 
+class Percentile(Rebuilt):
+    """Two rulebooks that share one kind of roll, played on the ratings their sheets hold."""
+    LEVELS = ("fumble", "fail", "regular", "hard", "extreme", "critical")
+    EDGES = {0: "Neither, or both", 1: "A bonus die: keep the lower tens", -2: "Two penalty dice"}
+    NEEDS = {"regular": "Regular: your rating or less", "hard": "Hard: half your rating or less",
+             "extreme": "Extreme: a fifth of your rating or less"}
+
+    def sit(self, game="coc7", enemies=(), **ada):
+        skills = {"Dodge": 40, "Fighting (Axe)": 60, "First Aid": 30, "Stealth": 25, "Firearms (Handgun)": 45}
+        sheet = {"id": "ada", "name": "Ada", "hp": 60, "max_hp": 60, "sanity": 50, "luck": 45, "magic_points": 3,
+                 "max_magic_points": 9, "build": 1, "skills": skills, "characteristics": {"INT": 70, "CON": 55}, **ada}
+        bo = {"id": "bo", "name": "Bo", "hp": 5, "max_hp": 9, "sanity": 40, "skills": {"Stealth": 50}}
+        self.live = self.table(game, rolls=[], party=[sheet, bo], enemies=enemies)
+        self.live.engine.campaign.entities["ada"].data.update(sheet)
+        return self.live
+
+    def ends(self, action, *answers, dice=(), actor="ada", **how):
+        self.live.engine.roller.queue = list(dice)
+        played = self.live.play(actor, action, *answers, **how)
+        self.assertEqual(self.live.engine.roller.queue, [], "every die was asked for")
+        return played.get("outputs")
+
+    def sheet(self, name, actor="ada"):
+        return self.live.engine.campaign.entities[actor].data[name]
+
+    def held(self, name):
+        return next(row["current"] for row in self.live.panel("ada")["resources"] if row["id"] == name)
+
+    def test_every_roll_ends_as_it_did_before(self):
+        old = engines.brp
+        self.sit()
+        axe = "Fighting (Axe)", 60
+        cases = [("Stealth", 25, [face // 10], face % 10, 0) for face in (1, 5, 6, 12, 13, 25, 95, 96)] + [
+            (*axe, [9], 6, 0), (*axe, [0], 0, 0), (*axe, [6], 0, 0), (*axe, [7, 1], 2, 1), (*axe, [1, 3, 5], 9, -2)]
+        for (skill, rating, tens, units, edge), need in zip(cases, [*self.NEEDS] * 9):
+            face = old.percentile(old.choose_tens(tens, bonus=max(edge, 0), penalty=max(-edge, 0)), units)
+            faces = [digit or 10 for digit in (*tens, units)]
+            before = old.resolve(face, rating, need)
+            with self.subTest(skill, face=face, need=need, edge=edge):
+                stop = ["Leave it there"] if before.level == "fail" else []
+                outputs = self.ends("skill", skill, self.NEEDS[need], self.EDGES[edge], *stop, dice=faces)
+                self.assertEqual((outputs["success"], self.LEVELS[outputs["level"]]), (before.success, before.level))
+
+    def test_a_failed_roll_can_be_pushed_once(self):
+        self.sit()
+        plain = "Stealth", self.NEEDS["regular"], self.EDGES[0]
+        self.live.engine.roller.queue = [5, 5]
+        self.live.play("ada", "skill", *plain)
+        shown = [row["label"] for row in self.live.panel("ada")["actions"]]
+        self.assertIn("Push the roll", shown)
+        self.live.reload()
+        self.assertEqual([row["label"] for row in self.live.panel("ada")["actions"]], shown)
+        self.live.engine.roller = FakeRoller([1, 3])
+        push = next(row for row in self.live.panel("ada")["actions"] if row["label"] == "Push the roll")
+        self.assertTrue(self.live.play("ada", push["id"])["outputs"]["success"])
+        self.assertEqual(self.ends("skill", *plain, "Push the roll", dice=[5, 5, 5, 5])["level"], 1)
+        self.assertEqual(self.ends("test", "Luck", *plain[1:], dice=[5, 5])["level"], 1, "Luck is never pushed")
+
+    def test_an_opposed_roll_goes_to_the_better_level_then_rating_then_roll(self):
+        old = engines.brp
+        self.sit()
+        for mine, theirs in ((55, 55), (20, 35), (35, 20), (41, 39), (39, 41), (90, 95), (5, 1)):
+            for action, rating, whom in (("versus", 60, "Skilled (60)"), ("versus", 60, "Expert (80)"), ("oppose", 25, None)):
+                other = {"Skilled (60)": 60, "Expert (80)": 80, None: 50}[whom]
+                sides = [part for face in (mine, theirs) for part in (face // 10 or 10, face % 10 or 10)]
+                with self.subTest(action, mine=mine, theirs=theirs, other=other):
+                    skill = "Fighting (Axe)" if whom else "Stealth"
+                    how = {} if whom else {"target": "bo"}
+                    outputs = self.ends(action, skill, *([whom] if whom else []), self.EDGES[0], dice=sides, **how)
+                    winner = old.opposed(old.grade(mine, rating), rating, mine, old.grade(theirs, other), other, theirs)
+                    self.assertEqual(outputs["success"], winner == "a")
+
+    def test_a_horror_costs_sanity_and_can_break_a_mind(self):
+        old = engines.brp
+        self.sit(sanity=50)
+        told = lambda: {row["id"] for row in self.live.engine.campaign.procedure_state["conditions"]}
+        day = 0
+        for dice, answer, loss in (([3, 5], "A walking corpse (1 or 1D6)", 1), ([6, 5, 4], "A walking corpse (1 or 1D6)", 4),
+                                   ([6, 5, 6, 9, 9], "A walking corpse (1 or 1D6)", 6), ([10, 10, 3, 3], "A thing from outside (1 or 1D8)", 8)):
+            outputs, day = self.ends("horror", answer, dice=dice), day + loss
+            with self.subTest(answer, dice=dice):
+                self.assertEqual(self.sheet("sanity"), 50 - day)
+                self.assertEqual(outputs, {"success": dice[0] == 3, "loss": loss, "shaken": old.temporary_insanity(loss),
+                                           "broken": old.indefinite_insanity(day, 50 - day)})
+        self.assertEqual(told(), {"temporary-insanity", "indefinite-insanity"})
+        self.ends("rest")
+        self.assertEqual((told(), self.held("lost-today"), self.sheet("magic_points")), ({"indefinite-insanity"}, 0, 9))
+
+    def test_a_skill_that_went_well_can_grow(self):
+        self.sit()
+        with self.assertRaisesRegex(Exception, "No answer is open here"):
+            self.live.play("ada", "learn")
+        for roll, gain in ((24, None), (25, None), (26, 7)):
+            self.ends("skill", "Stealth", self.NEEDS["regular"], self.EDGES[0], dice=[2, 1])
+            before = engines.brp.skill_tick_check(roll, 25)
+            self.assertEqual(self.ends("learn", "Stealth", dice=[roll] + [gain] * before)["success"], before)
+        self.assertEqual(self.sheet("skills")["Stealth"], 25 + engines.brp.skill_tick_gain(7))
+
+    def test_a_blow_is_dodged_answered_or_does_its_harm(self):
+        self.exchange("coc7")
+
+    def test_a_blow_goes_the_same_way_in_the_other_book(self):
+        self.exchange("brp")
+
+    def exchange(self, game):
+        blade = "A sword or an axe (1D8)"
+        self.sit(game, enemies=[_enemy(hp=60, numbers={"fighting": 50, "dodge": 20}, damage="1d6")])
+        foe = lambda: self.live.panel("ada")["journey"]["foes"][0]["health"]["current"]
+        with_axe = "Fighting (Axe)", blade, self.EDGES[0]
+
+        def strike(dice, *answers):
+            was = foe()
+            self.ends("attack-strike", *(answers or with_axe), dice=dice, target="thing")
+            return was - foe()
+
+        def struck(dice, *answers):
+            was = self.sheet("hp"), foe()
+            self.ends("foe-turn", *answers, dice=dice)
+            self.live.end_turn()
+            return was[0] - self.sheet("hp"), was[1] - foe()
+
+        self.assertEqual(strike([5, 5, 9, 5, 5, 3]), 8, "1D8 and 1D4 for Build 1")
+        self.assertEqual(struck([4, 5, 4], "Take it"), (4, 0))
+        self.assertEqual(strike([5, 5, 1, 10]), 0, "a better roll dodges it")
+        self.assertEqual(struck([8, 5]), (0, 0), "a miss asks for no defence")
+        self.assertEqual(strike([1, 2, 9, 5]), 12, "an extreme success does the most it can")
+        self.assertEqual(struck([4, 5, 1, 5], "Dodge"), (0, 0))
+        self.assertEqual(strike([8, 5]), 0)
+        self.assertEqual(struck([1, 10, 6], "Take it"), (6, 0), "so does a foe's")
+        self.assertEqual(strike([5, 5, 9, 5, 5, 3]), 8)
+        self.assertEqual(struck([4, 5, 2, 9, 5, 3], "Fight back", "Fighting (Axe)", blade), (0, 8))
+        self.assertEqual(strike([5, 5, 9, 5, 5, 3]), 8)
+        self.assertEqual(struck([4, 5, 7, 5, 2], "Fight back", "Fighting (Axe)", blade), (2, 0))
+
+    def test_the_fallen_hold_on_and_are_tended(self):
+        self.sit(hp=0, max_hp=9)
+        self.assertTrue(self.ends("hold-on", dice=[5, 5])["success"])
+        self.ends("come-round")
+        self.assertTrue(self.ends("tend", dice=[2, 9])["success"])
+        self.assertEqual(self.sheet("hp"), 2)
+        with self.refused(self.live):
+            self.live.play("ada", "tend")
+        self.ends("first-aid", dice=[2, 9], target="bo")
+        self.assertEqual(self.sheet("hp", "bo"), 6)
+        self.sit(hp=0, max_hp=9)
+        self.assertFalse(self.ends("hold-on", dice=[5, 6])["success"])
+        for action in ("hold-on", "come-round", "skill"):
+            with self.subTest(action), self.refused(self.live):
+                self.live.play("ada", action)
+
+
 class ScenarioEnemies(Rebuilt):
     """Any book can let one foe entry stand for the enemies a scenario brings."""
 

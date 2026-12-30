@@ -215,15 +215,15 @@ pub(crate) fn foe_of<'a>(book: &'a Journeys, state: &State, actor: &str) -> Opti
         })
 }
 
-/// The whole numbers and the damage dice written on a scenario's character.
+/// The whole numbers and the damage dice written on a scenario's character,
+/// with those it holds under names of the rulebook's own.
 pub(crate) fn card(row: &Value) -> Value {
     let whole = |value: &Value| {
         let text = value.as_str().map(str::trim);
         value.as_i64().or_else(|| text?.parse().ok())
     };
-    let numbers: Map<String, Value> = row
-        .as_object()
-        .into_iter()
+    let own = row.get("numbers").and_then(Value::as_object);
+    let numbers: Map<String, Value> = (own.into_iter().chain(row.as_object()))
         .flatten()
         .filter_map(|(name, value)| Some((name.clone(), json!(whole(value)?))))
         .collect();

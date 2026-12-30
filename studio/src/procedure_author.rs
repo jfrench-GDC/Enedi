@@ -1256,7 +1256,7 @@ fn definition_form(s: &Studio, k: &Kit, kind: &str, id: &str) -> El {
                 k,
                 "Choose a named field or track, or a number the character's own creation gives. Zero is a value.",
             ));
-            let bound_none = sheet_caption_of(&v).is_none();
+            let bound_none = sheet_caption_of(&v).is_none() && v["each"] != true;
             let clear_id = id.to_string();
             form = form.child(press(
                 k,
@@ -1307,6 +1307,17 @@ fn definition_form(s: &Studio, k: &Kit, kind: &str, id: &str) -> El {
                     },
                 ));
             }
+            let bind_id = id.to_string();
+            form = form.child(press(
+                k,
+                "One for each name · Filled in during play",
+                format!("{prefix}-each"),
+                v["each"] == true && v["sheet"].is_null(),
+                move |studio| {
+                    patch_sheet(studio, &bind_id, None);
+                    patch_value(studio, "resources", &bind_id, "each", json!(true));
+                },
+            ));
             for (path, label) in creation_numbers(s) {
                 let bind_id = id.to_string();
                 form = form.child(press(

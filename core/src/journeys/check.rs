@@ -919,7 +919,10 @@ pub fn diagnose(doc: &Value) -> Vec<Problem> {
         for (index, row) in fight.defences.iter().enumerate() {
             let at = format!("fight.defences.{index}");
             report.deed(&at, &row.deed, true, false);
-            if row.lessens < 1 && !row.avoids {
+            if let Some(harm) = &row.harm {
+                report.harm(&format!("{at}.harm"), harm, row.deed.check.as_ref());
+            }
+            if row.lessens < 1 && !row.avoids && row.harm.is_none() {
                 report.say(&at, "This defence stops nothing.", "Set what it stops.");
             }
         }

@@ -326,7 +326,7 @@ fn balance(
         Some(Value::Bool(each)) => Some(*each),
         Some(_) => return Err(format!("{path}/each: expected true or false")),
     };
-    if each == Some(true) && sheet.as_ref().is_none_or(|from| from.source != "entry") {
+    if each == Some(true) && sheet.as_ref().is_some_and(|from| from.source != "entry") {
         return Err(format!(
             "{path}/sheet: choose the part of the sheet that holds these numbers"
         ));

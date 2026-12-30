@@ -62,6 +62,7 @@ def _others(plan, draft):
 REFUSED_NOW = {
     "osr": ("shield",), "fifth": ("shield", "class_skills", "expertise"),
     "fourth": ("shield", "weapon_ability", "alignment", "trained"),
+    "coc7": ("method",), "brp": ("method",),
 }
 
 

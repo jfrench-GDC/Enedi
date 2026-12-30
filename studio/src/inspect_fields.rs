@@ -149,6 +149,22 @@ impl Input {
     }
 }
 
+/// Write a field. One shown with its usual value has no place yet, so make it.
+fn place_in(doc: &mut Value, target: &str, value: Value) {
+    let mut at = doc;
+    for name in target.split('/').skip(1) {
+        let name = name.replace("~1", "/").replace("~0", "~");
+        let next = match at {
+            Value::Object(held) => Some(held.entry(name).or_insert_with(|| json!({}))),
+            Value::Array(rows) => name.parse().ok().and_then(|i: usize| rows.get_mut(i)),
+            _ => None,
+        };
+        let Some(next) = next else { return };
+        at = next;
+    }
+    *at = value;
+}
+
 fn value_input(
     s: &Studio,
     k: &Kit,
@@ -173,29 +189,30 @@ fn value_input(
     let edit = s.drafts.get(&key).unwrap_or(&fallback);
     let invalid = kind.read(&edit.text).is_none();
     let read = key.clone();
+    let place = format!("typed-{root}{}", target.replace('/', "-"));
     Field::new()
         .label(label)
         .control(
-            TextInput::new(edit)
-                .label(label)
-                .width(None)
-                .invalid(invalid)
-                .on_edit(move |s: &mut Studio| {
-                    s.drafts
-                        .entry(key.clone())
-                        .or_insert_with(|| TextEdit::new(&initial))
-                })
-                .on_change(move |s: &mut Studio, _| {
-                    let Some(next) = kind.read(draft(s, &read)) else {
-                        return;
-                    };
-                    update(s, root, false, |doc| {
-                        if let Some(value) = doc.pointer_mut(&target) {
-                            *value = next;
-                        }
-                    });
-                })
-                .build(k),
+            col().w_full().key(place).child(
+                TextInput::new(edit)
+                    .label(label)
+                    .width(None)
+                    .invalid(invalid)
+                    .on_edit(move |s: &mut Studio| {
+                        s.drafts
+                            .entry(key.clone())
+                            .or_insert_with(|| TextEdit::new(&initial))
+                    })
+                    .on_change(move |s: &mut Studio, _| {
+                        let Some(next) = kind.read(draft(s, &read)) else {
+                            return;
+                        };
+                        update(s, root, false, |doc| {
+                            place_in(doc, &target, next);
+                        });
+                    })
+                    .build(k),
+            ),
         )
         .build(k)
 }
@@ -843,6 +860,13 @@ pub(super) fn enemies(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         k,
         "Each enemy needs a name. Hit points, armor, to-hit, and damage are optional. Clocks use the World catalog.",
     ));
+    // A book with rules of its own can read further numbers from an enemy.
+    let own = s
+        .open_scenario()
+        .and_then(|scene| s.books.iter().find(|book| book.id == scene.ruleset))
+        .and_then(|book| book.mechanics.get("procedures"))
+        .map(crate::procedure_ui::journeys_page::enemy_numbers)
+        .unwrap_or_default();
     match parsed {
         Ok(Value::Array(rows)) => {
             for (i, row) in rows.iter().enumerate() {
@@ -863,6 +887,12 @@ pub(super) fn enemies(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
                     };
                     let path = format!("{target}/{key}");
                     card = card.child(value_input(s, k, root, path, label, &value, kind));
+                }
+                for (key, label, usual) in &own {
+                    let value = row["numbers"].get(key).cloned();
+                    let value = value.unwrap_or(json!(usual));
+                    let path = format!("{target}/numbers/{key}");
+                    card = card.child(value_input(s, k, root, path, label, &value, Input::Integer));
                 }
                 let scope = match &s.selection {
                     crate::model::Selection::Threat(id) => format!("{id}.{i}"),

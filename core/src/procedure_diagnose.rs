@@ -289,7 +289,8 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
         if row.get("each").is_some_and(|value| !value.is_boolean()) {
             diags.push(diag(&format!("{path}.each"), "expected true or false"));
         }
-        if row["each"] == true && !row["sheet"]["entry"].is_string() {
+        // Without a part of the sheet, play alone fills these in.
+        if row["each"] == true && !row["sheet"].is_null() && !row["sheet"]["entry"].is_string() {
             diags.push(diag(
                 &format!("{path}.sheet"),
                 "choose the part of the sheet that holds these numbers",
@@ -1204,6 +1205,13 @@ fn walk_steps(
                             ));
                         }
                     }
+                    let only = &option["only"];
+                    if !only.is_null() && (option["each"].is_null() || !only.is_string()) {
+                        diags.push(diag(
+                            &format!("{at}.options.{n}.only"),
+                            "name some of the numbers this answer offers",
+                        ));
+                    }
                     for (field, want) in [("value", kind), ("when", "boolean")] {
                         let path = format!("{at}.options.{n}.{field}");
                         if option[field].is_object()
@@ -1285,15 +1293,15 @@ fn walk_steps(
                         .into_iter()
                         .flatten()
                     {
-                        if let Some(name) = out.get("name").and_then(Value::as_str) {
-                            env.insert(
-                                name.to_string(),
-                                out.get("type")
-                                    .and_then(Value::as_str)
-                                    .unwrap_or("number")
-                                    .to_string(),
-                            );
-                            assigned.insert(name.to_string());
+                        let Some(name) = out.get("name").and_then(Value::as_str) else {
+                            continue;
+                        };
+                        let kind = out["type"].as_str().unwrap_or("number");
+                        // Two calls to one procedure are told apart by the call's own name.
+                        let own = step["as"].as_str().map(|call| format!("{call}.{name}"));
+                        for name in own.into_iter().chain([name.to_string()]) {
+                            env.insert(name.clone(), kind.to_string());
+                            assigned.insert(name);
                         }
                     }
                     if let Some(name) = step.get("as").and_then(Value::as_str) {

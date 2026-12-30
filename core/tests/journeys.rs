@@ -1161,6 +1161,51 @@ fn answering(answered: &str) -> Value {
 }
 
 #[test]
+fn a_defence_can_strike_back_with_a_roll_that_reads_the_foe() {
+    let mut doc = answering("never");
+    let swing = doc["procedures"]
+        .as_array_mut()
+        .unwrap()
+        .last_mut()
+        .unwrap();
+    assert_eq!(swing["id"], "swing");
+    swing["steps"][0]["against"] = json!({"ref": "aim.resource.grit"});
+    swing["steps"][1]["value"] =
+        json!({"calc": "gte", "of": [{"read": "die", "reading": "margin"}, {"lit": 0}]});
+    let harm = json!({"resource": "grit", "amount": 2, "twice": "critical"});
+    doc["journeys"]["fight"]["defences"] = json!([{"id": "riposte", "label": "Riposte",
+        "check": {"uses": "swing"}, "avoids": true, "harm": harm}]);
+    doc["journeys"]["fight"]["foes"][0]["moves"] = json!([{"id": "bite", "label": "Bites",
+        "harm": {"resource": "grit", "amount": 1}}]);
+    doc["journeys"]["fight"]["attacks"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("answered");
+    assert_eq!(diagnose(&doc), []);
+    let mut desk = Desk::new(doc.clone()).with("beast", eel());
+    let foe = |desk: &Desk| desk.panel("ada")["journey"]["foes"][0]["health"]["current"].clone();
+    assert_eq!(foe(&desk), 6);
+    for (die, answer, left, held) in [
+        (5, "riposte", 6, 5),
+        (6, "none", 6, 4),
+        (6, "riposte", 2, 4),
+    ] {
+        desk.rolls = vec![die];
+        desk.play("ada", "foe-turn", None, &[answer]).unwrap();
+        assert_eq!(
+            (foe(&desk), desk.value("ada", "grit")),
+            (json!(left), held),
+            "{die} {answer}"
+        );
+        desk.end_turn().unwrap();
+    }
+    doc["journeys"]["fight"]["defences"][0]["harm"]["twice"] = json!("superb");
+    assert!(json!(diagnose(&doc))
+        .to_string()
+        .contains("result that doubles this"));
+}
+
+#[test]
 fn a_foes_turn_can_roll_a_check_that_reads_whoever_it_strikes() {
     let mut doc = fighting();
     doc["procedures"].as_array_mut().unwrap().push(json!({
@@ -1325,6 +1370,28 @@ fn one_rule_serves_every_name_on_the_sheet() {
     }
     let body = desk.play("ada", "try", None, &["skill.Climb"]).unwrap();
     assert_eq!(body["outputs"], json!({"worth": 8, "best": 5}));
+
+    // Some of the names, and a number play itself keeps for each name.
+    let mut some = doc.clone();
+    some["resources"].as_array_mut().unwrap().push(json!(
+        {"id": "marked", "label": "Marked", "min": 0, "max": 1, "initial": 0, "owner": "personal", "each": true}));
+    let steps = &mut some["procedures"]
+        .as_array_mut()
+        .unwrap()
+        .last_mut()
+        .unwrap()["steps"];
+    steps[0]["options"][0]["only"] = json!("Lore or Swim");
+    steps[1] =
+        json!({"op": "adjust", "resource": "marked", "by": {"ref": "which"}, "amount": {"lit": 1}});
+    let mut desk = Desk::new(some);
+    desk.state.insert(
+        "values".into(),
+        json!({"[\"ada\", \"skill.Climb\"]": 8, "[\"ada\", \"skill.Lore (Sea)\"]": 2}),
+    );
+    assert!(desk.play("ada", "try", None, &["skill.Climb"]).is_err());
+    desk.play("ada", "try", None, &["skill.Lore (Sea)"])
+        .unwrap();
+    assert_eq!(desk.value("ada", "marked.Lore (Sea)"), 1);
 
     let at = doc["resources"].as_array().unwrap().len() - 1;
     doc["resources"][at]["each"] = json!(false);
