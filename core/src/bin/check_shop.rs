@@ -265,7 +265,17 @@ fn trade(
     ensure(status_of(db, &v1)? == "approved", || {
         "The approval did not reach the database.".into()
     })?;
-    step("restarted the shop, and the reviewer approved version 1");
+    let listed = db
+        .query_opt(
+            "select price_cents from public.shop_listings where id::text = $1",
+            &[&v1],
+        )
+        .map_err(said)?
+        .map(|row| row.get::<_, i32>(0));
+    ensure(listed == Some(450), || {
+        format!("The listing shows {listed:?} as the planned price, not 450 cents.")
+    })?;
+    step("restarted the shop, and the reviewer approved version 1 with its planned price");
     fetch(&host, buyer, keys, &v1, &first)?;
     install(&host, buyer, &item, &v1, 1)?;
     step("the buyer downloaded version 1 from the bucket unchanged, and installed it");
@@ -610,10 +620,14 @@ fn sell(shop: &Shop, seller: &Account, item: &str, package: &[u8]) -> Outcome<St
             "item_id": item,
             "title": "Shop check",
             "summary": "Made by the shop check on a copy of the store.",
+            "price_cents": 450,
             "declarations": {"owns_rights": true, "ai_use": "none", "credits_sources": true, "accepts_terms": true},
             "package": {"bytes": package.len(), "sha256": sha256_hex(package)},
         }),
     )?;
+    ensure(started["price_cents"] == 450, || {
+        "The shop did not keep the planned price.".into()
+    })?;
     let id = started["id"].as_str().unwrap_or("").to_string();
     let upload = started["upload_url"].as_str().unwrap_or("");
     let reply = finish(

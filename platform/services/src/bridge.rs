@@ -282,6 +282,7 @@ fn dispatch(op: &str, input: &Value, package: Option<&[u8]>) -> Result<Value, Va
                         "item_id": plan.item_id,
                         "title": plan.title,
                         "summary": plan.summary,
+                        "price_cents": plan.price_cents,
                         "bytes": plan.bytes,
                         "hash": plan.hash,
                         "declarations": plan.declarations,
@@ -798,6 +799,10 @@ fn submission_from(value: &Value) -> Result<Submission, Value> {
         item_id: str_field(value, "item_id"),
         title: str_field(value, "title"),
         summary: str_field(value, "summary"),
+        price_cents: value
+            .get("price_cents")
+            .and_then(Value::as_i64)
+            .unwrap_or(0),
         credits: serde_json::from_value(credits).unwrap_or(crate::shop::checks::Credits {
             designer: String::new(),
             author: String::new(),

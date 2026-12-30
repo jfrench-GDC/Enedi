@@ -8573,6 +8573,45 @@ with tempfile.TemporaryDirectory() as directory:
     }
 
     #[test]
+    fn a_planned_price_can_be_typed_and_a_wrong_one_stops_the_submission() {
+        let mut rt = studio();
+        demo::submit(&mut rt.state);
+        rt.invalidate();
+        rt.frame(0.0);
+        click(&mut rt, "submit-price");
+        rt.paste("4.505");
+        rt.frame(0.0);
+        let draft = rt.state.platform.store.submit.as_mut().unwrap();
+        assert_eq!(draft.price.text, "4.505");
+        (
+            draft.owns_rights,
+            draft.credits_sources,
+            draft.accepts_terms,
+        ) = (true, true, true);
+        rt.state.send_submission();
+        let draft = rt.state.platform.store.submit.as_ref().unwrap();
+        assert!(draft.error.contains("planned price"), "{}", draft.error);
+        assert!(!draft.sending, "nothing was sent");
+    }
+
+    #[test]
+    fn a_listing_with_a_planned_price_still_says_it_is_free() {
+        assert_eq!(
+            community::free_line(0),
+            "Free while the store is in early access."
+        );
+        let line = community::free_line(450);
+        assert!(line.starts_with("Free while"), "{line}");
+        assert!(line.contains("$4.50 (USD) later"), "{line}");
+        let mut rt = studio();
+        demo::community(&mut rt.state);
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(rt.find("community-price").is_some());
+        assert!(rt.find("community-add").is_some(), "it can still be added");
+    }
+
+    #[test]
     fn the_exchange_lists_and_adds_without_charging() {
         let mut rt = studio();
         rt.state.hold.scenarios.clear();
@@ -8909,6 +8948,43 @@ with tempfile.TemporaryDirectory() as directory:
                 )
                 .expect("png");
             }
+        }
+    }
+
+    /// The planned price where it is typed, shown and reviewed.
+    /// `cargo test shoot_shop_price -- --ignored`.
+    #[test]
+    #[ignore]
+    fn shoot_shop_price() {
+        use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer};
+        let gpu = Gpu::headless();
+        std::fs::create_dir_all("/tmp/shop-price").ok();
+        let mut renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
+        let target = Offscreen::new(&gpu.device, 2880, 1800);
+        for (name, scene) in [
+            ("submit", demo::submit as fn(&mut Studio)),
+            ("community", demo::community),
+            ("review", demo::review),
+        ] {
+            let env = Env {
+                system_dark: true,
+                scale: 2.0,
+            };
+            let mut rt = Runtime::new(Studio::sample(), view, (1440.0, 900.0), env);
+            scene(&mut rt.state);
+            if let Some(draft) = rt.state.platform.store.submit.as_mut() {
+                draft.price = rune::TextEdit::new("4.50");
+            }
+            rt.invalidate();
+            rt.frame(1.0 / 60.0);
+            renderer.render_runtime_to_offscreen(&gpu.device, &gpu.queue, &target, &mut rt);
+            rune::render::write_png(
+                std::path::Path::new(&format!("/tmp/shop-price/{name}.png")),
+                2880,
+                1800,
+                &target.read(&gpu.device),
+            )
+            .expect("png");
         }
     }
 

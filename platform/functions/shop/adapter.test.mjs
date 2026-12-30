@@ -194,6 +194,23 @@ test('banned and unverified sellers are rejected by the WASM decision path', asy
   );
 });
 
+test('a planned price is kept, and one out of range is refused', async () => {
+  const start = (price) => rustCall('shop.decide_start', {
+    caller: { id: 'seller', ...profile },
+    body: {
+      kind: 'scenario',
+      item_id: 'fog-chapel',
+      title: 'Fog',
+      price_cents: price,
+      package: { bytes: 12, sha256: 'ab'.repeat(32) },
+      declarations: { owns_rights: true, ai_use: 'none', credits_sources: true, accepts_terms: true },
+    },
+  });
+  assert.equal((await start(450)).price_cents, 450);
+  assert.equal((await start(undefined)).price_cents, 0);
+  await assert.rejects(() => start(-1), (err) => err.status === 422 && /planned price/.test(err.message));
+});
+
 test('assemble_checks uses a test AI reviewer and does not need a live gateway', async () => {
   const zip = zipSync({
     'enedi.json': strToU8(JSON.stringify({ kind: 'scenario', item_id: 'fog-chapel', main: 'scenario.yaml' })),

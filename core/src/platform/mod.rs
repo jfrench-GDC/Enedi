@@ -1089,6 +1089,40 @@ mod tests {
     }
 
     #[test]
+    fn a_planned_price_is_kept_from_the_submission_to_the_listing() {
+        let (bytes, hash) = scenario_zip();
+        let start = |price: Value| {
+            call(json!({
+                "op": "shop", "route": "/submit/start", "method": "POST", "now": NOW,
+                "headers": headers("seller-1"), "providers": providers(),
+                "body": {
+                    "kind": "scenario", "item_id": "fog-chapel", "title": "Fog chapel",
+                    "price_cents": price,
+                    "package": {"bytes": bytes.len(), "sha256": hash},
+                    "declarations": declared()
+                }
+            }))
+        };
+        for wrong in [json!(-1), json!(100_000), json!(4.5), json!("4.50")] {
+            let refused = start(wrong.clone());
+            assert_eq!(refused["status"], 422, "{wrong}");
+            assert_eq!(refused["state"]["submissions"], json!({}));
+        }
+        let free = start(Value::Null);
+        assert_eq!(free["result"]["price_cents"], 0);
+
+        let started = start(json!(450));
+        assert_eq!(started["result"]["price_cents"], 450);
+        let id = started["result"]["id"].as_str().unwrap();
+        let mut row = started["state"]["submissions"][id].clone();
+        row["status"] = json!("approved");
+        let mut state = PlatformState::default();
+        state.submissions.insert(id.to_string(), row);
+        let seen = shop::player_view(&state);
+        assert_eq!(seen["listings"][0]["price_cents"], 450);
+    }
+
+    #[test]
     fn a_seller_cannot_take_over_another_sellers_submission() {
         let (bytes, hash) = scenario_zip();
         let started = call(json!({

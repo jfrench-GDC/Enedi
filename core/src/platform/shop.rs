@@ -4,9 +4,9 @@
 use serde_json::{json, Map, Value};
 
 use super::checks::{
-    ai_flags, ai_question, clean_credits, clean_declarations, compile_flag, duplicate_flags,
-    find_duplicates, fingerprint, parse_ai_reply, read_package, risk_of, seller_flags, Package,
-    Rejected, AI_PROMPT, MAX_PACKAGE_BYTES,
+    ai_flags, ai_question, clean_credits, clean_declarations, clean_price, compile_flag,
+    duplicate_flags, find_duplicates, fingerprint, parse_ai_reply, read_package, risk_of,
+    seller_flags, Package, Rejected, AI_PROMPT, MAX_PACKAGE_BYTES,
 };
 use crate::packages::{dependencies, listing_key, Dependency};
 
@@ -147,6 +147,8 @@ pub fn start(
     let declarations = clean_declarations(body.get("declarations").unwrap_or(&json!({})))
         .map_err(|err| HttpError::new(422, err.0))?;
     let credits = clean_credits(body.get("credits").unwrap_or(&json!({})));
+    let price = clean_price(body.get("price_cents").unwrap_or(&Value::Null))
+        .map_err(|err| HttpError::new(422, err.0))?;
     let owner = who.get("id").and_then(Value::as_str).unwrap_or("");
     let version = state
         .submissions
@@ -188,6 +190,7 @@ pub fn start(
                         json!({
                             "id": requested,
                             "version": existing.get("version"),
+                            "price_cents": existing.get("price_cents"),
                             "upload_url": sign_object_url_for(secret, key, now + 1800, "PUT"),
                         }),
                     ));
@@ -215,6 +218,7 @@ pub fn start(
             "summary": body.get("summary").and_then(Value::as_str).unwrap_or("").chars().take(4000).collect::<String>(),
             "credits": credits,
             "declarations": declarations,
+            "price_cents": price,
             "version": version,
             "status": "draft",
             "risk": "",
@@ -231,6 +235,7 @@ pub fn start(
         json!({
             "id": id,
             "version": version,
+            "price_cents": price,
             "upload_url": sign_object_url_for(secret, &key, now + 1800, "PUT"),
         }),
     ))
@@ -849,6 +854,7 @@ pub fn player_view(state: &PlatformState) -> Value {
                 "title": row.get("title"),
                 "summary": row.get("summary"),
                 "credits": row.get("credits"),
+                "price_cents": row.get("price_cents"),
                 "version": row.get("version"),
                 "listing_key": key_of(row),
                 "owner_name": row.get("owner_name"),

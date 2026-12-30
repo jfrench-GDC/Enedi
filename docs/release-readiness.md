@@ -133,7 +133,9 @@ Studio requires an Enedi account. The sign-in screen offers email and password (
 
 ## Community store
 
-"List in Shop" is now **Submit to the Shop** (the crest on Your Stuff cards). A submission packages the scenario YAML with its art/audio/portrait folders (borrowed library art is copied in), or a rule set's JSON with its pictures. The seller adds title, description, credits and declarations: rights, AI use (none / assisted / generated, with details), and sources. Nothing appears in the Shop until an admin approves it in **Admin › Store review**. Approved work shows under **Community** on Shop › Scenarios and Shop › Rule Sets (free for now); players can add it to their library, get updates, and report it.
+"List in Shop" is now **Submit to the Shop** (the crest on Your Stuff cards). A submission packages the scenario YAML with its art/audio/portrait folders (borrowed library art is copied in), or a rule set's JSON with its pictures. The seller adds title, description, an optional planned price in US dollars, credits and declarations: rights, AI use (none / assisted / generated, with details), and sources. Nothing appears in the Shop until an admin approves it in **Admin › Store review**. Approved work shows under **Community** on Shop › Scenarios and Shop › Rule Sets (free for now: a planned price is shown as one for later, and nothing is charged or paid out); players can add it to their library, get updates, and report it.
+
+**Releasing planned prices:** apply `platform/accounts_store.sql` first, because it adds `price_cents`, and deploy the `shop` function after it. The new function cannot store a submission without that column. Until both are live, Studio refuses a submission that has a price and says why, so a price is never lost.
 
 | Piece | Where |
 |---|---|

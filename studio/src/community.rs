@@ -5,7 +5,7 @@ use rune_kit::{Button, ButtonVariant, Field, Kit, SegmentedControl, Switch, Text
 
 use crate::model::Studio;
 use crate::shell;
-use crate::store::{AI_USES, Installed, Listing, REASONS, SubmitDraft};
+use crate::store::{AI_USES, Installed, Listing, REASONS, SubmitDraft, price_label};
 
 /// Covers for approved community work of one kind (`scenario` or `ruleset`).
 pub fn shelf(s: &Studio, k: &Kit, kind: &str) -> El {
@@ -142,7 +142,7 @@ pub fn panel(s: &Studio, k: &Kit, kind: &str) -> Option<El> {
                         .w_full()
                         .key("community-add"),
                 )
-                .child(shell::prose(k, "Free while the store is in early access."));
+                .child(shell::prose(k, &free_line(listing.price_cents)).key("community-price"));
         }
     }
     if let Some(mine) = installed {
@@ -158,6 +158,15 @@ pub fn panel(s: &Studio, k: &Kit, kind: &str) -> Option<El> {
             .key("community-report"),
     );
     Some(column)
+}
+
+/// Nothing is charged, so a planned price is always shown as one for later.
+pub fn free_line(price_cents: i64) -> String {
+    let free = "Free while the store is in early access.";
+    match price_label(price_cents) {
+        Some(price) => format!("{free} The seller plans to ask {price} (USD) later."),
+        None => free.into(),
+    }
 }
 
 /// Which version a saved campaign plays, and the versions to go back to.
@@ -399,6 +408,7 @@ fn unreachable_draft() -> SubmitDraft {
         item_id: String::new(),
         title: TextEdit::new(""),
         summary: TextEdit::new(""),
+        price: TextEdit::new(""),
         designer: TextEdit::new(""),
         author: TextEdit::new(""),
         publisher: TextEdit::new(""),
@@ -484,6 +494,22 @@ pub fn submit_sheet(s: &Studio, k: &Kit, window: (f32, f32)) -> Option<El> {
             "submit-summary",
             |s| submit_edit(s, |d| &mut d.summary),
         ))
+        .child(draft_input(
+            k,
+            "Planned price in US dollars",
+            "Leave empty for free",
+            &draft.price,
+            "submit-price",
+            |s| submit_edit(s, |d| &mut d.price),
+        ))
+        .child(
+            shell::prose(
+                k,
+                "Players see this price on the listing. Nobody is charged and nothing is paid out: \
+everything stays free while the store is in early access.",
+            )
+            .key("submit-price-note"),
+        )
         .child(shell::kicker(k, "Credits"))
         .child(draft_input(
             k,

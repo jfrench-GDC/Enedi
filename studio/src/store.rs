@@ -53,6 +53,7 @@ pub struct Listing {
     pub item_id: String,
     pub title: String,
     pub summary: String,
+    pub price_cents: i64,
     pub credits: Credits,
     pub version: i64,
     pub owner_name: String,
@@ -73,6 +74,7 @@ pub struct Submission {
     pub item_id: String,
     pub title: String,
     pub summary: String,
+    pub price_cents: i64,
     pub credits: Credits,
     pub declarations: Value,
     pub version: i64,
@@ -232,6 +234,8 @@ pub struct SubmitDraft {
     pub item_id: String,
     pub title: TextEdit,
     pub summary: TextEdit,
+    /// What the seller plans to ask, in US dollars. Empty means free.
+    pub price: TextEdit,
     pub designer: TextEdit,
     pub author: TextEdit,
     pub publisher: TextEdit,
@@ -287,6 +291,32 @@ impl SubmitDraft {
             "accepts_terms": true,
         }))
     }
+}
+
+/// A typed price such as `4.50` or `$4` in US cents. Empty is free.
+pub fn price_cents(typed: &str) -> Result<i64, String> {
+    let wrong = || "Enter the planned price as dollars, such as 4.50, up to 999.99.".to_string();
+    let typed = typed.trim();
+    if typed.is_empty() {
+        return Ok(0);
+    }
+    let typed = typed.strip_prefix('$').unwrap_or(typed).trim();
+    let (dollars, cents) = typed.split_once('.').unwrap_or((typed, "00"));
+    let digits = |part: &str| part.chars().all(|c| c.is_ascii_digit());
+    if dollars.is_empty() || dollars.len() > 3 || !digits(dollars) || !digits(cents) {
+        return Err(wrong());
+    }
+    let cents: i64 = match cents.len() {
+        1 => cents.parse::<i64>().map_err(|_| wrong())? * 10,
+        2 => cents.parse().map_err(|_| wrong())?,
+        _ => return Err(wrong()),
+    };
+    Ok(dollars.parse::<i64>().map_err(|_| wrong())? * 100 + cents)
+}
+
+/// A price in US cents as people read it, or nothing when it is free.
+pub fn price_label(cents: i64) -> Option<String> {
+    (cents > 0).then(|| format!("${}.{:02}", cents / 100, cents % 100))
 }
 
 pub struct ReportDraft {
@@ -621,10 +651,21 @@ fn fetch_covers(session: &Session, ids: Vec<String>) {
     }
 }
 
+/// A shop released before planned prices ignores one. Say so before anything
+/// uploads, so that a price is never lost without a word.
+fn keeps_price(sent: &Value, started: &Value) -> Result<(), String> {
+    let asked = sent["price_cents"].as_i64().unwrap_or(0);
+    if asked == 0 || started["price_cents"].as_i64() == Some(asked) {
+        return Ok(());
+    }
+    Err("The Shop can't keep a planned price yet. Clear the price to submit without one.".into())
+}
+
 fn submit(session: &Session, draft: Value, package: Package) -> Result<String, String> {
     let mut body = draft;
     body["package"] = json!({ "bytes": package.bytes.len(), "sha256": package.sha256 });
     let started = shop_post(session, "/submit/start", &body, false)?;
+    keeps_price(&body, &started)?;
     let id = started
         .get("id")
         .and_then(Value::as_str)
@@ -884,11 +925,12 @@ impl Studio {
         } else {
             credit.clone()
         };
-        let previous = self
-            .platform
-            .store
-            .latest_mine(kind, item_id)
-            .map(|row| row.declarations.clone());
+        let latest = self.platform.store.latest_mine(kind, item_id);
+        let price = latest
+            .filter(|row| row.price_cents > 0)
+            .map(|row| format!("{}.{:02}", row.price_cents / 100, row.price_cents % 100))
+            .unwrap_or_default();
+        let previous = latest.map(|row| row.declarations.clone());
         let declared = |key: &str| {
             previous
                 .as_ref()
@@ -906,6 +948,7 @@ impl Studio {
             item_id: item_id.into(),
             title: TextEdit::new(title),
             summary: TextEdit::new(summary),
+            price: TextEdit::new(&price),
             designer: TextEdit::new(&credits.designer),
             author: TextEdit::new(&credits.author),
             publisher: TextEdit::new(&credits.publisher),
@@ -947,8 +990,11 @@ impl Studio {
         if draft.sending {
             return;
         }
-        let declarations = match draft.declarations() {
-            Ok(value) => value,
+        let checked = draft
+            .declarations()
+            .and_then(|value| Ok((value, price_cents(&draft.price.text)?)));
+        let (declarations, price) = match checked {
+            Ok(checked) => checked,
             Err(err) => {
                 if let Some(draft) = self.platform.store.submit.as_mut() {
                     draft.error = err;
@@ -1006,6 +1052,7 @@ impl Studio {
             "item_id": item_id,
             "title": draft.title.text.trim(),
             "summary": draft.summary.text.trim(),
+            "price_cents": price,
             "credits": draft.credits(),
             "declarations": declarations,
         });
@@ -1619,6 +1666,7 @@ mod tests {
             item_id: "fog".into(),
             title: TextEdit::new("Fog"),
             summary: TextEdit::new(""),
+            price: TextEdit::new(""),
             designer: TextEdit::new(""),
             author: TextEdit::new("Mira"),
             publisher: TextEdit::new(""),
@@ -1824,6 +1872,36 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&installs);
         let _ = std::fs::remove_file(dir.join("store-probe.yaml"));
+    }
+
+    #[test]
+    fn a_planned_price_reads_as_dollars_and_cents() {
+        for (typed, cents) in [
+            ("", 0),
+            ("0", 0),
+            ("4", 400),
+            ("$4.5", 450),
+            (" 4.05 ", 405),
+            ("999.99", 99_999),
+        ] {
+            assert_eq!(price_cents(typed), Ok(cents), "{typed}");
+        }
+        for typed in [
+            "-1", "4.505", "4,50", "1000", "4.", ".50", "$", "free", "+4",
+        ] {
+            assert!(price_cents(typed).is_err(), "{typed}");
+        }
+        assert_eq!(price_label(405).as_deref(), Some("$4.05"));
+        assert_eq!(price_label(0), None);
+    }
+
+    #[test]
+    fn a_shop_that_drops_the_price_is_refused_before_the_upload() {
+        let sent = json!({ "price_cents": 450 });
+        assert!(keeps_price(&sent, &json!({ "id": "a", "price_cents": 450 })).is_ok());
+        let err = keeps_price(&sent, &json!({ "id": "a" })).unwrap_err();
+        assert!(err.contains("planned price"), "{err}");
+        assert!(keeps_price(&json!({ "price_cents": 0 }), &json!({ "id": "a" })).is_ok());
     }
 
     #[test]
