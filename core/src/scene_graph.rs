@@ -846,7 +846,7 @@ impl SceneGraph {
                             && !secrets
                                 .iter()
                                 .any(|span| phrase_in_sentence(sentence, span))
-                            && !invents_a_name(sentence, &told)
+                            && unheard(sentence, &told).is_empty()
                     };
                     if !stays {
                         continue;
@@ -955,8 +955,24 @@ fn unquoted<'a>(line: &'a str, name: &str) -> &'a str {
 /// waits", but not "Maren's cottage".
 fn is_shown(narrated: &str, name: &str) -> bool {
     let last = name.split_whitespace().last().unwrap_or(name);
-    // "Halven is not here" shows nobody.
-    let away = ["not here", "isn't here", "nowhere", "elsewhere"];
+    // "Halven is not here" shows nobody, and neither does "you do not see Halven".
+    let away = [
+        "not here",
+        "n't here",
+        "nowhere",
+        "elsewhere",
+        "not see",
+        "n't see",
+        "cannot see",
+        "cannot tell",
+        "can't tell",
+        "not know where",
+        "n't know where",
+        "no sign of",
+        // What a player knows of someone is told, not shown.
+        "you know",
+    ];
+    let narrated = &narrated.replace('’', "'");
     if away.iter().any(|words| narrated.contains(words)) {
         return false;
     }
@@ -1007,30 +1023,28 @@ fn spans(line: &str) -> Vec<String> {
         .collect()
 }
 
-/// Whether a sentence names someone or something that `told` does not. The first
-/// word of a sentence has a capital for no reason of its own, so it is not read.
-fn invents_a_name(sentence: &str, told: &str) -> bool {
+/// The names in a sentence that `told` does not hold. The first word of a
+/// sentence has a capital for no reason of its own, so it is not read.
+pub(crate) fn unheard(sentence: &str, told: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
     let mut opening = true;
     // "the Drift—just one mark" is five words, not four.
     let sentence = sentence.replace('—', " — ");
     for word in sentence.split_whitespace() {
         let quoted = word.starts_with(['"', '“', '‘', '\'', '(']);
         let bare = word.trim_matches(|c: char| !c.is_alphanumeric());
-        let base = bare
-            .split(['\'', '’'])
-            .next()
-            .unwrap_or(bare)
-            .to_lowercase();
+        let bare = bare.split(['\'', '’']).next().unwrap_or(bare);
+        let base = bare.to_lowercase();
         let name = bare.chars().next().is_some_and(char::is_uppercase)
             && base.chars().count() > 2
             && !opening
             && !quoted;
-        if name && !told.contains(&base) {
-            return true;
+        if name && !told.contains(&base) && !out.iter().any(|had| had == bare) {
+            out.push(bare.to_string());
         }
         opening = word.ends_with(['.', '!', '?', ':', '…', '—', '"', '”']);
     }
-    false
+    out
 }
 
 #[cfg(test)]
@@ -1116,10 +1130,7 @@ mod tests {
             said("\"Three nights now,\" she repeats.", "Three nights now."),
             ""
         );
-        assert!(!invents_a_name(
-            "You feel the Drift—just one mark.",
-            "drift 1 of 6"
-        ));
+        assert!(unheard("You feel the Drift—just one mark.", "drift 1 of 6").is_empty());
         assert_eq!(
             sentences("Mr. Knott nods. \"Go... now!\" He sits."),
             ["Mr. Knott nods.", " \"Go...", " now!\"", " He sits."]
@@ -1142,6 +1153,13 @@ mod tests {
             said("Wren is not here, and you cannot see her."),
             "Wren is not here, and you cannot see her."
         );
+        for told in [
+            "You do not see Wren, and you cannot tell from here how Wren is now.",
+            "You don’t know where Wren went.",
+            "The only thing you know is that the party rescued Wren.",
+        ] {
+            assert_eq!(graph.grounded(told, None, "maren wren", ""), told);
+        }
     }
 
     #[test]
