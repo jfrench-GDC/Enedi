@@ -85,6 +85,7 @@ pub mod source;
 pub mod stats;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod store;
+pub mod story_beat;
 mod symbol_dice;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod table_ai;

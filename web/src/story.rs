@@ -1,30 +1,11 @@
 //! Story log and narrative beat. Typewriter playback lives in the desk.
 
+use enedi_core::story_beat::is_told;
 use serde_json::Value;
 
 use crate::html::esc;
 
 const PAGE_KINDS: &[&str] = &["read", "clock"];
-const NARRATIVE_KINDS: &[&str] = &[
-    "omen",
-    "glance",
-    "look",
-    "examine",
-    "read",
-    "talk",
-    "depart",
-    "remain",
-    "move",
-    "take",
-    "cure",
-    "quorum_move",
-    "kernel_action",
-    "advance_turn",
-    "objective",
-    "victory",
-    "rejection",
-];
-
 pub fn visible_entry(entry: &Value) -> bool {
     let role = entry.get("role").and_then(|v| v.as_str()).unwrap_or("");
     if role == "player" || role == "gm" || role == "npc" {
@@ -38,39 +19,6 @@ pub fn visible_entry(entry: &Value) -> bool {
         && !text.starts_with("Kept the example")
         && !text.starts_with("A new game begins")
         && !text.starts_with("Launched ")
-}
-
-fn is_narrative(entry: &Value) -> bool {
-    let role = entry.get("role").and_then(|v| v.as_str()).unwrap_or("");
-    if role == "gm" || role == "npc" {
-        return true;
-    }
-    if role != "system" {
-        return false;
-    }
-    let kind = entry
-        .pointer("/meta/kind")
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-    kind != "roll_round" && NARRATIVE_KINDS.contains(&kind)
-}
-
-fn location_cut(entries: &[Value]) -> usize {
-    let mut cut = 0;
-    for (i, entry) in entries.iter().enumerate() {
-        let kind = entry
-            .pointer("/meta/kind")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        if kind != "move" {
-            continue;
-        }
-        if entry.pointer("/meta/ok").and_then(|v| v.as_bool()) == Some(false) {
-            continue;
-        }
-        cut = i;
-    }
-    cut
 }
 
 /// The words for a game that has ended, or nothing while it goes on.
@@ -101,39 +49,7 @@ pub fn ending_html(state: &Value) -> String {
 }
 
 fn narrative_beat(state: &Value, entries: &[Value]) -> Vec<Value> {
-    let here = entries[location_cut(entries)..].to_vec();
-    if !ending(state).is_empty() {
-        return here
-            .into_iter()
-            .filter(|entry| {
-                let role = entry.get("role").and_then(|v| v.as_str()).unwrap_or("");
-                role == "player" || role == "gm" || role == "npc" || is_narrative(entry)
-            })
-            .collect();
-    }
-    let mut from = 0;
-    for (i, entry) in here.iter().enumerate().rev() {
-        if entry.get("role").and_then(|v| v.as_str()) == Some("player") {
-            from = i;
-            break;
-        }
-    }
-    let slice = &here[from..];
-    let you = slice
-        .first()
-        .filter(|entry| entry.get("role").and_then(|v| v.as_str()) == Some("player"));
-    let replies: Vec<Value> = slice
-        .iter()
-        .filter(|entry| is_narrative(entry))
-        .cloned()
-        .collect();
-    if let Some(you) = you {
-        let mut out = vec![you.clone()];
-        out.extend(replies.into_iter().rev().take(2).rev());
-        out
-    } else {
-        replies.into_iter().rev().take(2).rev().collect()
-    }
+    enedi_core::story_beat::beat(!ending(state).is_empty(), entries)
 }
 
 fn prose(text: &str) -> String {
@@ -304,7 +220,7 @@ pub fn scene_html(state: &Value, mode: &str) -> String {
     );
     let started = all.iter().any(|entry| {
         let role = entry.get("role").and_then(|v| v.as_str()).unwrap_or("");
-        role == "player" || role == "gm" || is_narrative(entry)
+        role == "player" || is_told(entry)
     });
     if log || !started {
         let intro = paragraphs(state.get("intro").and_then(|v| v.as_str()).unwrap_or(""))

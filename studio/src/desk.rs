@@ -16,6 +16,7 @@ use crate::icons;
 use crate::model::{Book, DeskFace, ScreenBlock, Studio};
 use crate::pickers;
 use crate::shell;
+use enedi_core::story_beat::is_told;
 
 thread_local! {
     /// The instant this paint started. One frame is one moment on the desk.
@@ -8530,48 +8531,7 @@ fn visible_rows(state: &Value, gm: bool) -> Vec<Value> {
 }
 
 fn narrative_beat(state: &Value, entries: &[Value]) -> Vec<Value> {
-    let here = &entries[location_cut(entries)..];
-    if case_closed(state) {
-        return here
-            .iter()
-            .filter(|row| {
-                let role = string(row, "role");
-                role == "player" || role == "gm" || role == "npc" || is_narrative(row)
-            })
-            .cloned()
-            .collect();
-    }
-    let mut from = 0;
-    for (index, row) in here.iter().enumerate().rev() {
-        if string(row, "role") == "player" {
-            from = index;
-            break;
-        }
-    }
-    let slice = &here[from..];
-    let you = slice
-        .first()
-        .filter(|row| string(row, "role") == "player")
-        .cloned();
-    let you_line = you
-        .as_ref()
-        .map(|row| string(row, "text"))
-        .unwrap_or_default();
-    let replies: Vec<Value> = slice
-        .iter()
-        .filter(|row| is_narrative(row) && check_belongs_to_line(row, &you_line))
-        .cloned()
-        .collect();
-    let mut out = Vec::new();
-    if let Some(you) = you {
-        out.push(you);
-        let start = replies.len().saturating_sub(2);
-        out.extend(replies.into_iter().skip(start));
-    } else {
-        let start = replies.len().saturating_sub(2);
-        out.extend(replies.into_iter().skip(start));
-    }
-    out
+    enedi_core::story_beat::beat(case_closed(state), entries)
 }
 
 /// Whether the last omen has its own line in the story. An omen is one blow, and
@@ -8587,83 +8547,6 @@ fn omen_in_story(state: &Value, entries: &[Value]) -> bool {
             .iter()
             .all(|key| row["meta"][*key] == last[*key])
     })
-}
-
-fn check_belongs_to_line(row: &Value, you: &str) -> bool {
-    let action = row
-        .get("meta")
-        .and_then(|meta| meta.get("gate"))
-        .map(|gate| string(gate, "action"))
-        .unwrap_or_default();
-    if action.is_empty() {
-        return true;
-    }
-    let you = you.trim();
-    if you.is_empty() {
-        return true;
-    }
-    you.eq_ignore_ascii_case(action.trim())
-}
-
-fn location_cut(entries: &[Value]) -> usize {
-    let mut cut = 0;
-    for (index, row) in entries.iter().enumerate() {
-        let meta = row.get("meta");
-        let kind = meta
-            .and_then(|meta| meta.get("kind"))
-            .and_then(Value::as_str)
-            .unwrap_or("");
-        if kind != "move" {
-            continue;
-        }
-        if meta
-            .and_then(|meta| meta.get("ok"))
-            .and_then(Value::as_bool)
-            == Some(false)
-        {
-            continue;
-        }
-        cut = index;
-    }
-    cut
-}
-
-fn is_narrative(row: &Value) -> bool {
-    let role = string(row, "role");
-    if role == "gm" || role == "npc" {
-        return true;
-    }
-    if role != "system" {
-        return false;
-    }
-    let kind = row
-        .get("meta")
-        .and_then(|meta| meta.get("kind"))
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    if kind == "roll_round" {
-        return false;
-    }
-    matches!(
-        kind,
-        "omen"
-            | "glance"
-            | "look"
-            | "examine"
-            | "read"
-            | "talk"
-            | "depart"
-            | "remain"
-            | "move"
-            | "take"
-            | "cure"
-            | "quorum_move"
-            | "objective"
-            | "victory"
-            | "rejection"
-            | "study"
-            | "recall"
-    )
 }
 
 fn case_closed(state: &Value) -> bool {
@@ -9063,7 +8946,7 @@ fn transcript(s: &Studio, k: &Kit) -> El {
     };
     let started = all.iter().any(|row| {
         let role = string(row, "role");
-        role == "player" || role == "gm" || is_narrative(row)
+        role == "player" || is_told(row)
     });
     let mut lines = col().w_full().max_w(608.0).gap(18.0);
     let mut shown = false;
@@ -9208,6 +9091,10 @@ fn story_turn(
                 action
             } else if chrome == DieChrome::Omen {
                 "Red Die".into()
+            } else if kind == "strike" {
+                "Bare fist".into()
+            } else if kind == "enemy_attack" && !string(&meta, "attacker_name").is_empty() {
+                string(&meta, "attacker_name")
             } else if outcome.is_empty() {
                 "Check".into()
             } else {
@@ -12525,6 +12412,38 @@ mod reveal_tests {
         assert!(
             rt.find("desk-typing").is_some(),
             "then the next entry writes"
+        );
+    }
+
+    #[test]
+    fn a_fight_played_with_buttons_reaches_the_narrative() {
+        let mut rt = desk();
+        let said = |kind: &str, text: &str, d20: Value| {
+            json!({"role": "system", "text": text,
+                   "meta": {"kind": kind, "d20": d20, "attacker_name": "Red Townsman"}})
+        };
+        let state = rt.state.table_state.as_mut().unwrap();
+        state["transcript"].as_array_mut().unwrap().extend([
+            said(
+                "enemy_attack",
+                "Red Townsman strikes: d20 14 vs AC 10 → hit, 2 damage.",
+                json!(14),
+            ),
+            said("roll_round", "Rolled iron → Brawn 1.", Value::Null),
+            said("strike", "Bare fist: d20 6 vs AC 8 → miss.", json!(6)),
+            said("death", "Your mind gives out. You die.", Value::Null),
+        ]);
+        rt.state.desk_typed_primed = false;
+        rt.invalidate();
+        rt.frame(0.0);
+        // Three lines were there. The blow, the punch and the death follow; the pool does not.
+        assert!(
+            rt.find("desk-turn-5").is_some(),
+            "every blow and the death are told"
+        );
+        assert!(
+            rt.find("desk-turn-6").is_none(),
+            "the pool roll stays in the log"
         );
     }
 
