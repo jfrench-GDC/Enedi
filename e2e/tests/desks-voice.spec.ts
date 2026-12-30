@@ -8,7 +8,8 @@ async function desk(page: Page, microphone: "hums" | "waits" | "blocked", reply:
   await page.addInitScript((kind) => {
     const live: MediaStreamTrack[] = [];
     Object.assign(window, { live });
-    navigator.mediaDevices.getUserMedia = async () => {
+    // WebKit may drop navigator.mediaDevices and make a new one, without anything set on it.
+    MediaDevices.prototype.getUserMedia = async () => {
       if (kind === "blocked") throw new DOMException("no", "NotAllowedError");
       if (kind === "waits") await new Promise(() => {});
       const context = new AudioContext();
@@ -30,6 +31,7 @@ async function desk(page: Page, microphone: "hums" | "waits" | "blocked", reply:
   });
   await page.goto("/index.html");
   await expect(page.locator("#mic")).toBeEnabled();
+  await page.requestGC();
   return heard;
 }
 
