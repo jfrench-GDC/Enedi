@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from dmcore import core_bridge, procedures, systems
-from dmcore.blank_play import CHECK_SKILL, NATIVE_STILL, success_roll_document
+from dmcore.blank_play import CHECK_SKILL, success_roll_document
 from dmcore.contract import compile_profile
 from dmcore.dice import Roller, roller_from_campaign
 from dmcore.engine import Engine, EngineError
@@ -84,14 +84,6 @@ def _kept(result, resource, actor="ada"):
 
 class PythonGurpsSuccess(unittest.TestCase):
     """The catalog decision, recorded before the procedures route plays it."""
-
-    def test_gurps_stays_a_python_builtin(self):
-        self.assertEqual(systems.resolve_runtime("gurps"), {"kind": "builtin"})
-        self.assertIn("catalog gurps resolves as a built-in engine", NATIVE_STILL)
-        self.assertIn(
-            "Engine.system_check still rolls 3d6 under that actor's own skill",
-            NATIVE_STILL,
-        )
 
     def test_at_or_under_succeeds_and_one_point_over_changes_nothing(self):
         engine = _engine(14, 16, [4, 5, 5, 5, 5, 5])

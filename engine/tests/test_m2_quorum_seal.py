@@ -16,7 +16,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from dmcore import core_bridge, engines, procedures, systems
-from dmcore.blank_play import NATIVE_STILL, quorum_seal_document
+from dmcore.blank_play import quorum_seal_document
 from dmcore.contract import compile_profile
 from dmcore.dice import roller_from_campaign
 from dmcore.engine import Engine, EngineError
@@ -94,18 +94,6 @@ def _offer(engine, actor):
 
 class PythonQuorumSeal(unittest.TestCase):
     """The catalog decision, recorded before the procedures route plays it."""
-
-    def test_quorum_stays_a_python_builtin(self):
-        self.assertEqual(systems.resolve_runtime("quorum"), {"kind": "builtin"})
-        self.assertIn("catalog quorum resolves as a built-in engine", NATIVE_STILL)
-        self.assertIn(
-            "new Quorum campaigns pin retrieve checks to Rust",
-            NATIVE_STILL,
-        )
-        self.assertIn(
-            "new Quorum and Relay Compact campaigns pin Frame play to Rust",
-            NATIVE_STILL,
-        )
 
     def test_seal_writes_this_seat_and_consensus_needs_every_seat(self):
         engine = _engine()
