@@ -62,49 +62,52 @@ fn main(s: &Studio, k: &Kit) -> El {
 }
 
 fn scenario_cards(s: &Studio, k: &Kit) -> Vec<El> {
-    let mut cards = vec![offer(
-        k,
-        "Vestry Lamp",
-        "shelf-vestry-lamp",
-        s.shop_pick.as_deref() == Some("vestry-lamp"),
-        |studio| studio.pick_shop("vestry-lamp"),
-    )];
+    let mut cards = Vec::new();
+    for lamp in s.shop_offers() {
+        cards.push(offer(
+            k,
+            &s.listed_scenario(&lamp).title,
+            "shelf-vestry-lamp",
+            s.shop_pick.as_deref() == Some("vestry-lamp"),
+            |studio| studio.pick_shop("vestry-lamp"),
+        ));
+    }
     for scene in s.scenarios.iter().filter(|scene| s.in_shop_scenario(scene)) {
         let pick = format!("scenario:{}", scene.id);
         let selected = s.shop_pick.as_deref() == Some(pick.as_str());
-        let art = crate::pictures::open_scenario_art(&scene.art);
+        let shown = s.listed_scenario(scene);
+        let art = shown.art(shell::COVER_CARD_W, || {
+            crate::pictures::open_scenario_art(&scene.art)
+        });
         let open = pick.clone();
         cards.push(
-            shell::cover_with_art(
-                k,
-                &scene.title,
-                &s.ruleset_label(&scene.ruleset),
-                selected,
-                art.as_ref(),
-            )
-            .on_press(move |studio: &mut Studio| studio.pick_shop(&open))
-            .key(format!("shop-scenario-{}", scene.id)),
+            shell::cover_with_art(k, &shown.title, &shown.system, selected, art.as_ref())
+                .on_press(move |studio: &mut Studio| studio.pick_shop(&open))
+                .key(format!("shop-scenario-{}", scene.id)),
         );
     }
     cards
 }
 
 fn rule_cards(s: &Studio, k: &Kit) -> Vec<El> {
-    let mut cards = vec![offer(
-        k,
-        "Card struggle",
-        "shelf-card-struggle",
-        s.shop_pick.as_deref() == Some("card-struggle")
-            || s.shop_pick.as_deref() == Some("ruleset:card-struggle"),
-        |studio| studio.pick_shop("ruleset:card-struggle"),
-    )];
+    let mut cards = Vec::new();
+    if let Some(struggle) = s.shop_card_struggle() {
+        cards.push(offer(
+            k,
+            &struggle.title,
+            "shelf-card-struggle",
+            s.shop_pick.as_deref() == Some("card-struggle")
+                || s.shop_pick.as_deref() == Some("ruleset:card-struggle"),
+            |studio| studio.pick_shop("ruleset:card-struggle"),
+        ));
+    }
     for book in s.books.iter().filter(|book| s.in_shop_ruleset(book)) {
         let pick = format!("ruleset:{}", book.id);
         let selected = s.shop_pick.as_deref() == Some(pick.as_str());
         let open = pick.clone();
         cards.push(offer(
             k,
-            &book.name,
+            &s.listed_ruleset(book).title,
             &format!("shop-ruleset-{}", book.id),
             selected,
             move |studio| studio.pick_shop(&open),
@@ -473,13 +476,16 @@ fn inspector(s: &Studio, k: &Kit) -> El {
             let owned = s.scenarios.iter().any(|scene| scene.id == "vestry-lamp");
             let cart_id = "vestry-lamp".to_string();
             let in_cart = s.shop_cart_has(&cart_id);
+            let Some(shown) = crate::model::shop_offer_scenario(pick)
+                .map(|scene| s.listed_scenario(&scene))
+                .filter(|shown| owned || !shown.hidden)
+            else {
+                return column.child(shell::prose(k, "That scenario is not in the Shop."));
+            };
             column = column
-                .child(shell::stack_title(k, "Vestry Lamp"))
+                .child(shell::stack_title(k, &shown.title))
                 .child(shell::kicker(k, "Ember-Lite"))
-                .child(shell::prose(
-                    k,
-                    "A sealed letter lies in the vestry, known to one person.",
-                ))
+                .child(shell::prose(k, &shown.description))
                 .child(shell::prose(k, "Preview only — no file to run."))
                 .child(shell::shop_credit_pills(k, &crate::model::Credits::enedi()))
                 .child(shell::shop_library_line(k, owned))
@@ -488,7 +494,7 @@ fn inspector(s: &Studio, k: &Kit) -> El {
                     owned,
                     in_cart,
                     "vestry-lamp",
-                    "Vestry Lamp",
+                    &shown.title,
                     &cart_id,
                     |studio| studio.buy_shop_scenario("vestry-lamp"),
                 ));
@@ -500,18 +506,19 @@ fn inspector(s: &Studio, k: &Kit) -> El {
                     let cart_id = other.to_string();
                     let in_cart = s.shop_cart_has(&cart_id);
                     let buy_id = scene_id.to_string();
+                    let shown = s.listed_scenario(scene);
                     column = column
-                        .child(shell::stack_title(k, &scene.title))
+                        .child(shell::stack_title(k, &shown.title))
                         .child(shell::kicker(k, &s.ruleset_label(&scene.ruleset)))
-                        .child(shell::prose(k, &scene.description))
-                        .child(shell::shop_credit_pills(k, &scene.credit))
+                        .child(shell::prose(k, &shown.description))
+                        .child(shell::shop_credit_pills(k, &shown.credit))
                         .child(shell::shop_library_line(k, owned))
                         .child(shell::shop_purchase_actions(
                             k,
                             owned,
                             in_cart,
                             scene_id,
-                            &scene.title,
+                            &shown.title,
                             &cart_id,
                             move |studio| studio.buy_shop_scenario(&buy_id),
                         ));
@@ -541,28 +548,28 @@ fn inspector(s: &Studio, k: &Kit) -> El {
                 };
                 let in_cart = s.shop_cart_has(&cart_id) || s.shop_cart_has(other);
                 if let Some(book) = s.books.iter().find(|book| book.id == book_id) {
-                    let family = s.family_name(&book.family);
+                    let shown = s.listed_ruleset(book);
                     let buy_id = book_id.to_string();
                     let open_id = book.id.clone();
                     column = column
-                        .child(shell::stack_title(k, &book.name))
-                        .child(shell::kicker(k, &family))
+                        .child(shell::stack_title(k, &shown.title))
+                        .child(shell::kicker(k, &shown.system))
                         .child(shell::prose(
                             k,
-                            if book.says.trim().is_empty() {
+                            if shown.description.trim().is_empty() {
                                 "Built-in ruleset."
                             } else {
-                                book.says.trim()
+                                shown.description.trim()
                             },
                         ))
-                        .child(shell::shop_credit_pills(k, &book.credit))
+                        .child(shell::shop_credit_pills(k, &shown.credit))
                         .child(shell::shop_library_line(k, owned))
                         .child(shell::shop_purchase_actions(
                             k,
                             owned,
                             in_cart,
                             book_id,
-                            &book.name,
+                            &shown.title,
                             &cart_id,
                             move |studio| studio.buy_shop_ruleset(&buy_id),
                         ));

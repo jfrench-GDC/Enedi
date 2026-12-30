@@ -28,7 +28,12 @@ test("a player stops the GM's reply and asks again", async ({ page }) => {
   // The model holds every reply until the test lets it speak.
   const held: ServerResponse[] = [];
   const model = createServer((request, response) => {
-    request.resume().on("end", () => held.push(response));
+    let asked = "";
+    request.on("data", (chunk) => (asked += chunk)).on("end", () => {
+      held.push(response);
+      // The table first asks which press a line means. Here it means none.
+      if (asked.includes("You match a player's typed words")) say('{"choice": 0, "to": 0}');
+    });
   });
   await new Promise<void>((done) => model.listen(0, "127.0.0.1", done));
   const say = (words: string) => {

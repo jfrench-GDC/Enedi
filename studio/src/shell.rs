@@ -294,14 +294,14 @@ fn system_nav(s: &Studio, k: &Kit) -> El {
             .filter(|row| row.kind == kind)
             .count()
     };
-    let scenario_count = (crate::model::shop_offer_scenarios().len()
+    let scenario_count = (s.shop_offers().len()
         + s.scenarios
             .iter()
             .filter(|scene| s.in_shop_scenario(scene) && !s.scenario_archived(&scene.file))
             .count()
         + community_count("scenario"))
     .to_string();
-    let rules_count = (1
+    let rules_count = (usize::from(!s.catalog_hidden("ruleset", "card-struggle"))
         + s.books
             .iter()
             .filter(|book| s.in_shop_ruleset(book) && !s.book_archived(&book.id))

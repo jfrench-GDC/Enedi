@@ -224,6 +224,8 @@ pub struct Feed {
     pub featured: Vec<Featured>,
     pub accounts: Vec<SocialAccount>,
     pub social: Vec<SocialPost>,
+    /// What admins changed about the built-in items in the Shop.
+    pub catalog: Vec<crate::listings::CatalogRow>,
     /// Unix seconds when this feed was read.
     pub fetched_at: u64,
 }
@@ -962,8 +964,19 @@ fn fetch(session: Option<Session>) -> Result<Fetched, String> {
                     .map_err(Fail::text)?
             }
         },
+        // A store without this table, or one bad answer, must not cost the News feed
+        // or bring hidden items back: keep what was last known.
+        catalog: rows(&token, "shop_catalog?select=*&limit=500").unwrap_or_else(|_| {
+            load_cached_feed()
+                .map(|feed| feed.catalog)
+                .unwrap_or_default()
+        }),
         fetched_at: now_secs(),
     };
+    crate::listings::fetch_pictures(
+        &token,
+        feed.catalog.iter().filter_map(|row| row.picture_id.clone()),
+    );
     Ok(Fetched {
         feed,
         admin,
@@ -1374,7 +1387,7 @@ fn download_images(urls: Vec<String>) {
     }
 }
 
-fn is_picture(bytes: &[u8]) -> bool {
+pub(crate) fn is_picture(bytes: &[u8]) -> bool {
     bytes.starts_with(&[0xFF, 0xD8, 0xFF])
         || bytes.starts_with(b"\x89PNG")
         || bytes.starts_with(b"GIF8")

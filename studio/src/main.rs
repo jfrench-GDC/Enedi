@@ -38,6 +38,7 @@ mod invite_qr;
 mod keyring;
 mod kit_controls;
 mod library;
+mod listings;
 mod login;
 mod model;
 mod money;
@@ -134,7 +135,7 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         model::Surface::Account => account::page(s, &k, &mut layer),
         model::Surface::Desk => desk::panes(s, &k, &mut layer),
         model::Surface::Users => users::page(s, &k),
-        model::Surface::Review => review::page(s, &k),
+        model::Surface::Review => review::page(s, &k, &mut layer),
     };
     if let Some(roll) = desk::roll_modal(s, &k, cx.window_size()) {
         layer.push(roll);
@@ -702,6 +703,7 @@ mod tests {
                     ..SocialPost::default()
                 },
             ],
+            catalog: Vec::new(),
             fetched_at: platform::now(),
         }
     }
@@ -1055,6 +1057,309 @@ mod tests {
             created_at: "2026-12-10T10:00:00+00:00".into(),
             ..store::Submission::default()
         }
+    }
+
+    #[test]
+    fn store_review_lists_what_was_already_in_the_shop() {
+        let mut rt = studio();
+        rt.state.take_auth_for_test(Some(admin_session()), false);
+        rt.state.seed_store(
+            Vec::new(),
+            Vec::new(),
+            vec![submission("c", "approved", "low")],
+            Vec::new(),
+        );
+        for scene in &mut rt.state.scenarios {
+            scene.built_in = scene.id == "ember-hollow";
+        }
+        let custom = rt
+            .state
+            .scenarios
+            .iter()
+            .find(|scene| !scene.built_in && !scene.file.is_empty())
+            .map(|scene| scene.id.clone())
+            .expect("a custom scenario");
+        rt.invalidate();
+        rt.frame(0.0);
+        click(&mut rt, "nav-review");
+        settle(&mut rt);
+        assert!(
+            rt.find("review-catalog").is_none(),
+            "built-in work never waits for review"
+        );
+
+        click(&mut rt, "review-tab-in-the-shop");
+        settle(&mut rt);
+        let sold = rt.find("review-c").expect("the seller's approved item");
+        let built_in = rt.find("review-catalog").expect("the built-in items");
+        assert!(sold.1 < built_in.1, "sellers' work comes first");
+
+        let items = rt.state.shop_catalog();
+        for item in &items {
+            let key = format!("review-catalog-{}-{}", item.kind, item.id);
+            assert!(
+                rt.find(&key).is_some(),
+                "{key} is in the Shop but not listed"
+            );
+        }
+        assert!(
+            rt.find(&format!("review-catalog-scenario-{custom}"))
+                .is_none(),
+            "your own work reaches the Shop only through review"
+        );
+        let shelved = rt
+            .state
+            .scenarios
+            .iter()
+            .filter(|scene| rt.state.in_shop_scenario(scene))
+            .count()
+            + rt.state
+                .books
+                .iter()
+                .filter(|book| rt.state.in_shop_ruleset(book))
+                .count();
+        assert!(shelved > 0, "the app ships with a catalog");
+        assert_eq!(
+            items.len(),
+            shelved + 2,
+            "with Vestry Lamp and Card struggle"
+        );
+
+        let scene = "ember-hollow";
+        click(&mut rt, &format!("review-catalog-scenario-{scene}"));
+        settle(&mut rt);
+        assert!(rt.find("review-catalog-detail").is_some());
+        assert!(
+            rt.find("review-approve").is_none() && rt.find("review-remove").is_none(),
+            "there is nothing to decide on a built-in item"
+        );
+        click(&mut rt, "review-c");
+        settle(&mut rt);
+        assert!(rt.find("review-catalog-detail").is_none());
+        assert!(rt.find("review-remove").is_some());
+
+        click(&mut rt, &format!("review-catalog-scenario-{scene}"));
+        settle(&mut rt);
+        click(&mut rt, "review-catalog-open");
+        settle(&mut rt);
+        assert_eq!(rt.state.surface, model::Surface::Library);
+        assert_eq!(rt.state.scenario.as_deref(), Some(scene));
+    }
+
+    /// Draw what a test changed directly in the state.
+    fn repaint(rt: &mut Runtime<Studio>) {
+        rt.invalidate();
+        settle(rt);
+    }
+
+    /// The Shop as an admin left it: The Haunting with `row`'s changes.
+    fn shop_with(row: listings::CatalogRow) -> Runtime<Studio> {
+        let mut rt = studio();
+        for scene in &mut rt.state.scenarios {
+            scene.built_in = scene.id == "the-haunting";
+        }
+        rt.state.take_auth_for_test(Some(admin_session()), false);
+        rt.state.platform.feed = Some(platform::Feed {
+            catalog: vec![listings::CatalogRow {
+                kind: "scenario".into(),
+                item_id: "the-haunting".into(),
+                ..row
+            }],
+            ..platform::Feed::default()
+        });
+        rt.state
+            .seed_store(Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        rt.invalidate();
+        rt.frame(0.0);
+        rt
+    }
+
+    #[test]
+    fn a_hidden_scenario_leaves_the_shop_and_still_plays() {
+        let mut rt = shop_with(listings::CatalogRow {
+            hidden: true,
+            ..Default::default()
+        });
+        rt.state.show_library();
+        repaint(&mut rt);
+        assert!(rt.find("scenario-the-haunting").is_none(), "off the shelf");
+        assert!(rt.find("scenario-vestry-lamp").is_some(), "the rest stays");
+        assert!(
+            rt.find("shop-open-play").is_none(),
+            "its Shop panel closes too"
+        );
+        rt.state.show_shop(model::ShopSection::Scenarios);
+        repaint(&mut rt);
+        assert!(rt.find("shop-scenario-the-haunting").is_none());
+        assert!(
+            !news::featurable(&rt.state)
+                .iter()
+                .any(|(id, _)| id == "the-haunting")
+        );
+
+        rt.state.show_play();
+        repaint(&mut rt);
+        assert!(
+            rt.find("play-card-the-haunting").is_some(),
+            "Play never asks what the Shop shows"
+        );
+        rt.state.pick_table_scenario("the-haunting");
+        repaint(&mut rt);
+        assert_eq!(rt.state.table.scenario.as_deref(), Some("the-haunting"));
+
+        rt.state.show_review();
+        rt.state.set_review_tab(store::ReviewTab::Approved);
+        repaint(&mut rt);
+        click(&mut rt, "review-catalog-scenario-the-haunting");
+        repaint(&mut rt);
+        assert!(rt.find("review-catalog-hide").is_some(), "it can come back");
+        assert!(rt.find("review-catalog-open").is_none());
+
+        rt.state.platform.feed.as_mut().unwrap().catalog.clear();
+        rt.state.show_library();
+        repaint(&mut rt);
+        assert!(
+            rt.find("scenario-the-haunting").is_some(),
+            "back on the shelf"
+        );
+    }
+
+    #[test]
+    fn a_hidden_rule_set_leaves_the_shop_and_keeps_its_pages() {
+        let mut rt = shop_with(listings::CatalogRow::default());
+        let book = rt
+            .state
+            .books
+            .iter()
+            .find(|book| rt.state.in_shop_ruleset(book))
+            .map(|book| book.id.clone())
+            .expect("a shipped rule set");
+        rt.state.platform.feed.as_mut().unwrap().catalog = vec![
+            listings::CatalogRow {
+                kind: "ruleset".into(),
+                item_id: book.clone(),
+                hidden: true,
+                ..Default::default()
+            },
+            listings::CatalogRow {
+                kind: "ruleset".into(),
+                item_id: "card-struggle".into(),
+                hidden: true,
+                ..Default::default()
+            },
+        ];
+        rt.state.show_rules();
+        repaint(&mut rt);
+        assert!(rt.find(&format!("book-{book}")).is_none());
+        assert!(rt.find("book-card-struggle").is_none());
+        rt.state.show_my_rules();
+        repaint(&mut rt);
+        assert!(rt.find(&format!("book-{book}")).is_some());
+        rt.state.open_rules_book(&book);
+        repaint(&mut rt);
+        assert_eq!(rt.state.book.as_deref(), Some(book.as_str()));
+    }
+
+    #[test]
+    fn an_edited_listing_changes_the_shop_and_not_the_game() {
+        let mut rt = shop_with(listings::CatalogRow {
+            title: Some("The Last Ember".into()),
+            summary: Some("New words for the shelf.".into()),
+            price_minor: Some(450),
+            price_currency: Some("GBP".into()),
+            ..Default::default()
+        });
+        let scene = rt
+            .state
+            .scenarios
+            .iter()
+            .find(|scene| scene.id == "the-haunting")
+            .cloned()
+            .expect("The Haunting");
+        let listed = rt.state.listed_scenario(&scene);
+        assert_eq!(listed.title, "The Last Ember");
+        assert_eq!(listed.description, "New words for the shelf.");
+        assert_eq!(
+            listed.credit, scene.credit,
+            "untouched parts follow the game"
+        );
+        assert_ne!(scene.title, "The Last Ember");
+
+        rt.state.show_library();
+        rt.state.pick_shop_scenario("the-haunting");
+        repaint(&mut rt);
+        assert!(rt.find("shop-price").is_some(), "the Shop shows its price");
+
+        rt.state.show_review();
+        rt.state.pick_review_catalog("scenario:the-haunting");
+        repaint(&mut rt);
+        click(&mut rt, "review-edit");
+        repaint(&mut rt);
+        let draft = rt
+            .state
+            .platform
+            .store
+            .editing
+            .as_ref()
+            .expect("the editor");
+        assert_eq!(draft.title.text, "The Last Ember");
+        assert_eq!(draft.price.text, "4.50");
+        assert_eq!(draft.currency.code, "GBP");
+        assert!(rt.find("listing-price").is_some());
+        rt.state.restore_own_listing();
+        let own = rt.state.own_catalog_item("scenario", "the-haunting");
+        let draft = rt.state.platform.store.editing.as_ref().unwrap();
+        let (_, body) = draft.request(own.as_ref(), None);
+        assert!(body["new_title"].is_null() && body["new_summary"].is_null());
+        assert!(body["new_price_minor"].is_null(), "free, like the game");
+
+        rt.state.take_listing_picture(&shelf_files::Incoming {
+            name: "notes.txt".into(),
+            bytes: b"not a picture".to_vec(),
+        });
+        let draft = rt.state.platform.store.editing.as_ref().unwrap();
+        assert!(!draft.error.is_empty());
+        assert_eq!(draft.picture, listings::Picture::Own);
+        rt.state.take_listing_picture(&shelf_files::Incoming {
+            name: "cover.png".into(),
+            bytes: b"\x89PNG and the rest".to_vec(),
+        });
+        repaint(&mut rt);
+        assert!(rt.find("listing-picture-own").is_some());
+        click(&mut rt, "review-tab-to-review");
+        assert!(rt.state.platform.store.editing.is_none());
+    }
+
+    #[test]
+    fn an_admin_can_edit_a_sellers_listing() {
+        let mut rt = shop_with(listings::CatalogRow::default());
+        rt.state.seed_store(
+            Vec::new(),
+            Vec::new(),
+            vec![
+                submission("c", "approved", "low"),
+                submission("p", "pending", "low"),
+            ],
+            Vec::new(),
+        );
+        rt.state.show_review();
+        rt.state.pick_review("p");
+        repaint(&mut rt);
+        assert!(rt.find("review-edit").is_none(), "not in the Shop yet");
+        rt.state.pick_review("c");
+        repaint(&mut rt);
+        click(&mut rt, "review-edit");
+        repaint(&mut rt);
+        let draft = rt
+            .state
+            .platform
+            .store
+            .editing
+            .as_ref()
+            .expect("the editor");
+        assert_eq!(draft.target, listings::Target::Seller("c".into()));
+        assert_eq!(draft.title.text, "Fog Chapel c");
+        assert!(rt.find("listing-restore").is_none());
     }
 
     #[test]
@@ -8689,7 +8994,15 @@ with tempfile.TemporaryDirectory() as directory:
             rt.frame(0.0);
             assert!(rt.find("community-add").is_some(), "it can still be added");
             assert!(rt.find("community-price").is_some());
-            community::free_line(&rt.state, &rt.state.platform.store.listings[0])
+            {
+                let listing = &rt.state.platform.store.listings[0];
+                community::free_line(
+                    &rt.state,
+                    "The seller",
+                    listing.price_minor,
+                    &listing.price_currency,
+                )
+            }
         };
         rt.state.account.currency = "GBP".into();
         assert!(

@@ -162,6 +162,167 @@ drop policy if exists admins_resolve on public.shop_reports;
 create policy admins_resolve on public.shop_reports for update to authenticated
   using (public.is_platform_admin()) with check (public.is_platform_admin());
 
+-- Listings an admin edits -----------------------------------------------------
+
+-- Pictures an admin chose for a listing. Shown to everyone, like the listing.
+create table if not exists public.shop_pictures (
+  id         uuid primary key default gen_random_uuid(),
+  data       text not null check (length(data) between 1 and 1400000),
+  created_by text not null default '',
+  created_at timestamptz not null default now()
+);
+
+-- How the Shop shows the scenarios and rule sets that come with the app. An item
+-- with no row is shown the way the app describes it, and so is each null column.
+-- The app applies this to the Shop only: a hidden item still opens and plays.
+create table if not exists public.shop_catalog (
+  kind           text not null check (kind in ('scenario', 'ruleset')),
+  item_id        text not null check (length(item_id) between 1 and 200),
+  hidden         boolean not null default false,
+  title          text check (length(title) between 1 and 200),
+  summary        text check (length(summary) <= 4000),
+  credits        jsonb check (jsonb_typeof(credits) = 'object' and length(credits::text) <= 4000),
+  price_minor    integer check (price_minor between 0 and 1000000000),
+  price_currency text check (price_currency ~ '^[A-Z]{3}$'),
+  picture_id     uuid references public.shop_pictures (id),
+  updated_at     timestamptz not null default now(),
+  primary key (kind, item_id)
+);
+
+-- Who changed which listing, and what it said before and after. Admin-only.
+create table if not exists public.shop_edits (
+  id            bigint generated always as identity primary key,
+  kind          text not null,
+  item_id       text not null,
+  submission_id uuid references public.shop_submissions (id) on delete set null,
+  actor_id      text not null,
+  before        jsonb not null default '{}',
+  after         jsonb not null default '{}',
+  at            timestamptz not null default now()
+);
+
+alter table public.shop_pictures enable row level security;
+alter table public.shop_catalog  enable row level security;
+alter table public.shop_edits    enable row level security;
+revoke all on public.shop_pictures, public.shop_catalog, public.shop_edits from anonymous, authenticated, shopsvc, socialsync;
+grant select (id, data) on public.shop_pictures to anonymous, authenticated;
+grant select on public.shop_catalog to anonymous, authenticated;
+grant select on public.shop_edits to authenticated;
+drop policy if exists everyone_reads on public.shop_pictures;
+create policy everyone_reads on public.shop_pictures for select to anonymous, authenticated using (true);
+drop policy if exists everyone_reads on public.shop_catalog;
+create policy everyone_reads on public.shop_catalog for select to anonymous, authenticated using (true);
+drop policy if exists admins_read on public.shop_edits;
+create policy admins_read on public.shop_edits for select to authenticated using (public.is_platform_admin());
+
+-- Nobody holds a write grant on the three tables above. These functions are the
+-- only way in, and each one checks the account itself.
+create or replace function public.admin_add_picture(data text) returns uuid
+language plpgsql security definer set search_path = ''
+as $$
+declare made uuid;
+begin
+  if not public.is_platform_admin() then
+    raise exception 'admins only' using errcode = '42501';
+  end if;
+  insert into public.shop_pictures (data, created_by) values (admin_add_picture.data, auth.user_id())
+  returning id into made;
+  return made;
+end $$;
+
+create or replace function public.admin_hide_catalog(item_kind text, item text, hide boolean) returns void
+language plpgsql security definer set search_path = ''
+as $$
+declare was boolean;
+begin
+  if not public.is_platform_admin() then
+    raise exception 'admins only' using errcode = '42501';
+  end if;
+  select c.hidden into was from public.shop_catalog c where c.kind = item_kind and c.item_id = item for update;
+  insert into public.shop_catalog as c (kind, item_id, hidden) values (item_kind, item, hide)
+  on conflict (kind, item_id) do update set hidden = excluded.hidden, updated_at = now();
+  insert into public.shop_edits (kind, item_id, actor_id, before, after)
+  values (item_kind, item, auth.user_id(),
+          jsonb_build_object('hidden', coalesce(was, false)), jsonb_build_object('hidden', hide));
+end $$;
+
+-- A null puts that part back to what the app itself says.
+create or replace function public.admin_edit_catalog(
+  item_kind text, item text, new_title text, new_summary text, new_credits jsonb,
+  new_price_minor integer, new_price_currency text, new_picture uuid) returns void
+language plpgsql security definer set search_path = ''
+as $$
+declare was jsonb; now_is jsonb;
+begin
+  if not public.is_platform_admin() then
+    raise exception 'admins only' using errcode = '42501';
+  end if;
+  select to_jsonb(c) into was from public.shop_catalog c where c.kind = item_kind and c.item_id = item for update;
+  insert into public.shop_catalog as c
+    (kind, item_id, title, summary, credits, price_minor, price_currency, picture_id)
+  values (item_kind, item, new_title, new_summary, new_credits, new_price_minor, new_price_currency, new_picture)
+  on conflict (kind, item_id) do update set
+    title = excluded.title, summary = excluded.summary, credits = excluded.credits,
+    price_minor = excluded.price_minor, price_currency = excluded.price_currency,
+    picture_id = excluded.picture_id, updated_at = now()
+  returning to_jsonb(c) into now_is;
+  insert into public.shop_edits (kind, item_id, actor_id, before, after)
+  values (item_kind, item, auth.user_id(), coalesce(was, '{}'), now_is);
+end $$;
+
+-- What a seller's approved listing says. The package they sent stays as it is.
+create or replace function public.admin_edit_listing(
+  submission uuid, new_title text, new_summary text, new_credits jsonb,
+  new_price_minor integer, new_price_currency text, new_picture uuid) returns void
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  was public.shop_submissions;
+  parts constant text[] := array['title', 'summary', 'credits', 'price_minor', 'price_currency', 'picture_id'];
+  before jsonb; after jsonb; changed text;
+begin
+  if not public.is_platform_admin() then
+    raise exception 'admins only' using errcode = '42501';
+  end if;
+  select * into was from public.shop_submissions s where s.id = submission and s.status = 'approved' for update;
+  if not found then
+    raise exception 'That listing is not in the Shop.' using errcode = 'P0002';
+  end if;
+  if jsonb_typeof(new_credits) is distinct from 'object' or length(new_credits::text) > 4000 then
+    raise exception 'Those credits cannot be stored.' using errcode = '22023';
+  end if;
+  update public.shop_submissions s set
+    title = new_title, summary = new_summary, credits = new_credits,
+    price_minor = new_price_minor, price_currency = new_price_currency, picture_id = new_picture
+  where s.id = submission;
+  select jsonb_object_agg(b.key, b.value), jsonb_object_agg(b.key, a.value)
+    into before, after
+  from jsonb_each(to_jsonb(was)) b
+  join jsonb_each((select to_jsonb(s) from public.shop_submissions s where s.id = submission)) a on a.key = b.key
+  where b.key = any(parts) and a.value is distinct from b.value;
+  if after is null then
+    return;
+  end if;
+  select string_agg(part, ', ' order by place) into changed
+  from unnest(array['title', 'summary', 'credits', 'price', 'picture']) with ordinality as parts_of(part, place)
+  where exists (select 1 from jsonb_object_keys(after) k where split_part(k, '_', 1) = part);
+  insert into public.shop_edits (kind, item_id, submission_id, actor_id, before, after)
+  values (was.kind, was.item_id, submission, auth.user_id(), before, after);
+  insert into public.shop_events (submission_id, actor_id, action, note)
+  values (submission, auth.user_id(), 'edited', changed);
+end $$;
+
+revoke all on function public.admin_add_picture(text),
+  public.admin_hide_catalog(text, text, boolean),
+  public.admin_edit_catalog(text, text, text, text, jsonb, integer, text, uuid),
+  public.admin_edit_listing(uuid, text, text, jsonb, integer, text, uuid) from public, anonymous;
+grant execute on function public.admin_add_picture(text),
+  public.admin_hide_catalog(text, text, boolean),
+  public.admin_edit_catalog(text, text, text, text, jsonb, integer, text, uuid),
+  public.admin_edit_listing(uuid, text, text, jsonb, integer, text, uuid) to authenticated;
+
+alter table public.shop_submissions add column if not exists picture_id uuid references public.shop_pictures (id);
+
 -- What everyone sees in Shop > Community: the newest approved version of each item.
 -- listing_key names one seller's item across versions without exposing their id.
 drop view if exists public.shop_listings;
@@ -170,7 +331,7 @@ select distinct on (s.owner_id, s.kind, s.item_id)
   s.id, s.kind, s.item_id, s.title, s.summary, s.credits, s.version,
   s.owner_name, s.package_bytes, s.package_sha256, (s.cover_key <> '') as has_cover, s.approved_at,
   md5(s.owner_id || '/' || s.kind || '/' || s.item_id) as listing_key,
-  s.price_minor, s.price_currency
+  s.price_minor, s.price_currency, s.picture_id
 from public.shop_submissions s
 where s.status = 'approved'
 order by s.owner_id, s.kind, s.item_id, s.version desc;

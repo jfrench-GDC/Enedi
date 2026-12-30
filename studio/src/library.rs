@@ -24,38 +24,39 @@ fn page(s: &Studio, k: &Kit) -> El {
 fn cards(s: &Studio, k: &Kit) -> El {
     let mut covers = Vec::new();
     if !s.archived_view {
-        for offer in crate::model::shop_offer_scenarios() {
+        for offer in s.shop_offers() {
             let owned = s.scenarios.iter().any(|scene| scene.id == offer.id);
             let id = offer.id.clone();
             let on = s.shop_pick.as_deref() == Some(offer.id.as_str())
                 || (owned
                     && s.platform.store.pick.is_none()
                     && s.scenario.as_deref() == Some(offer.id.as_str()));
+            let shown = s.listed_scenario(&offer);
+            let art = shown.art(shell::COVER_CARD_W, || None);
             covers.push(
-                shell::cover_with_art(k, &offer.title, &s.ruleset_label(&offer.ruleset), on, None)
+                shell::cover_with_art(k, &shown.title, &shown.system, on, art.as_ref())
                     .on_press(move |s: &mut Studio| s.pick_shop_scenario(&id))
                     .key(format!("scenario-{}", offer.id)),
             );
         }
     }
     for scene in s.scenarios.iter().filter(|scene| {
-        s.in_shop_scenario(scene) && s.scenario_archived(&scene.file) == s.archived_view
+        // The archive is how someone gets a scenario back, so nothing is hidden there.
+        (s.in_shop_scenario(scene) || (s.archived_view && s.catalog_scenario(scene)))
+            && s.scenario_archived(&scene.file) == s.archived_view
     }) {
         let id = scene.id.clone();
         let on = s.shop_pick.is_none()
             && s.platform.store.pick.is_none()
             && s.scenario.as_deref() == Some(scene.id.as_str());
-        let art = crate::pictures::open_scenario_art(&scene.art);
+        let shown = s.listed_scenario(scene);
+        let art = shown.art(shell::COVER_CARD_W, || {
+            crate::pictures::open_scenario_art(&scene.art)
+        });
         covers.push(
-            shell::cover_with_art(
-                k,
-                &scene.title,
-                &s.ruleset_label(&scene.ruleset),
-                on,
-                art.as_ref(),
-            )
-            .on_press(move |s: &mut Studio| s.pick_shop_scenario(&id))
-            .key(format!("scenario-{}", scene.id)),
+            shell::cover_with_art(k, &shown.title, &shown.system, on, art.as_ref())
+                .on_press(move |s: &mut Studio| s.pick_shop_scenario(&id))
+                .key(format!("scenario-{}", scene.id)),
         );
     }
     let mut page = col()
@@ -114,6 +115,7 @@ fn panel(s: &Studio, k: &Kit) -> El {
             ));
     };
     let owned = offer.is_none();
+    let shown = s.listed_scenario(scene);
     let cart_id = format!("scenario:{}", scene.id);
     let in_cart = s.shop_cart_has(&cart_id) || s.shop_cart_has(&scene.id);
     let buy_id = scene.id.clone();
@@ -124,26 +126,27 @@ fn panel(s: &Studio, k: &Kit) -> El {
         .min_h(0.0)
         .padding(16.0)
         .gap(12.0)
-        .child(shell::stack_title(k, &scene.title))
+        .child(shell::stack_title(k, &shown.title))
         .child(shell::kicker(k, &s.ruleset_label(&scene.ruleset)))
         .child(
             shell::scrolling(
                 col()
                     .w_full()
                     .gap(12.0)
-                    .child(shell::prose(k, &scene.description)),
+                    .child(shell::prose(k, &shown.description)),
             )
             .grow(1.0)
             .min_h(0.0),
         )
-        .child(shell::shop_credit_pills(k, &scene.credit))
+        .child(shell::shop_credit_pills(k, &shown.credit))
+        .children(crate::community::catalog_price(s, k, &shown))
         .child(shell::shop_library_line(k, owned))
         .child(shell::shop_purchase_actions(
             k,
             owned,
             in_cart,
             &scene.id,
-            &scene.title,
+            &shown.title,
             &cart_id,
             move |s| s.buy_shop_scenario(&buy_id),
         ));
