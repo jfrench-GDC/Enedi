@@ -108,6 +108,12 @@ We're building a library and marketplace where creators can publish rulesets, ad
 | GM and playtesting | [GM](engine/dmcore/gm.py) · [Automated players](engine/dmcore/synthetic_play.py) · [Playtest reports](engine/dmcore/playtest_stats.py) |
 | Content | [Rulesets](engine/rulesets/) · [Scenarios](engine/scenarios/) · [Slipway starter](site/slipway-starter.yaml) |
 
+## Install or update on a Mac
+
+Download `Enedi-macOS.dmg` from the [newest release](https://github.com/jfrench-GDC/Enedi/releases/latest), quit Enedi, and drag the new app into Applications. The app isn't signed with an Apple developer account, so macOS may ask you to choose Open Anyway in System Settings, Privacy & Security.
+
+To publish a release, open [the Release workflow](https://github.com/jfrench-GDC/Enedi/actions/workflows/release.yml) and press Run workflow. It publishes the newest Mac app that passed the Studio checks on `main`.
+
 <details>
 <summary>Development setup for authorised builds</summary>
 
