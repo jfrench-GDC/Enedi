@@ -1,0 +1,3344 @@
+{
+ "premades": [
+  {
+   "rules": "amber",
+   "name": "Lady Ysmay",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "ranks": {
+     "Psyche": 40,
+     "Strength": -10,
+     "Endurance": 10,
+     "Warfare": 5
+    },
+    "powers": [
+     "Pattern Imprint"
+    ],
+    "stuff": 0,
+    "points_spent": 100,
+    "hp": 11,
+    "max_hp": 11
+   },
+   "drops": []
+  },
+  {
+   "rules": "amber",
+   "name": "Duke Garrick of the Courts",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "ranks": {
+     "Psyche": 5,
+     "Strength": 15,
+     "Endurance": 0,
+     "Warfare": 10
+    },
+    "powers": [
+     "Logrus Mastery",
+     "Shape Shifting"
+    ],
+    "stuff": -10,
+    "points_spent": 110,
+    "hp": 10,
+    "max_hp": 10
+   },
+   "drops": []
+  },
+  {
+   "rules": "amber",
+   "name": "Merrin the Trumpwright",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "ranks": {
+     "Psyche": 30,
+     "Strength": -10,
+     "Endurance": 5,
+     "Warfare": -25
+    },
+    "powers": [
+     "Trump Artistry",
+     "Pattern Imprint"
+    ],
+    "stuff": 6,
+    "points_spent": 94,
+    "hp": 10,
+    "max_hp": 10
+   },
+   "drops": []
+  },
+  {
+   "rules": "brp",
+   "name": "Kael Varro",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "skills": {
+     "Accounting": 5,
+     "Anthropology": 1,
+     "Appraise": 5,
+     "Archaeology": 1,
+     "Art/Craft (Photography)": 5,
+     "Art/Craft (Acting)": 5,
+     "Art/Craft (Literature)": 5,
+     "Charm": 15,
+     "Climb": 40,
+     "Credit Rating": 15,
+     "Cthulhu Mythos": 0,
+     "Disguise": 5,
+     "Dodge": 50,
+     "Drive Auto": 20,
+     "Electrical Repair": 10,
+     "Fast Talk": 5,
+     "Fighting (Brawl)": 55,
+     "Firearms (Handgun)": 20,
+     "Firearms (Rifle/Shotgun)": 25,
+     "First Aid": 50,
+     "History": 5,
+     "Intimidate": 40,
+     "Jump": 20,
+     "Language (Latin)": 1,
+     "Language (Own)": 50,
+     "Law": 5,
+     "Library Use": 20,
+     "Listen": 45,
+     "Locksmith": 1,
+     "Mechanical Repair": 10,
+     "Medicine": 1,
+     "Natural World": 10,
+     "Navigate": 10,
+     "Occult": 5,
+     "Operate Heavy Machinery": 1,
+     "Persuade": 10,
+     "Pilot (Aircraft)": 1,
+     "Psychoanalysis": 1,
+     "Psychology": 10,
+     "Ride": 35,
+     "Science (Biology)": 1,
+     "Science (Chemistry)": 1,
+     "Science (Pharmacy)": 1,
+     "Sleight of Hand": 10,
+     "Spot Hidden": 55,
+     "Stealth": 40,
+     "Survival": 40,
+     "Swim": 20,
+     "Throw": 20,
+     "Track": 10,
+     "Fighting (Sword)": 70,
+     "Firearms (Bow)": 50
+    },
+    "weapons": [
+     {
+      "name": "Unarmed",
+      "skill": "Fighting (Brawl)",
+      "damage": "1D3+DB",
+      "range": "—",
+      "attacks": "1",
+      "ammo": "—",
+      "malf": "—"
+     },
+     {
+      "name": "Broadsword",
+      "skill": "Fighting (Sword)",
+      "damage": "1D8+DB",
+      "range": "Touch",
+      "attacks": "1",
+      "ammo": "—",
+      "malf": "—"
+     },
+     {
+      "name": "Short bow",
+      "skill": "Firearms (Bow)",
+      "damage": "1D6",
+      "range": "60 yards",
+      "attacks": "1",
+      "ammo": "20 arrows",
+      "malf": "97"
+     }
+    ],
+    "hp": 13,
+    "max_hp": 13,
+    "magic_points": 10,
+    "max_magic_points": 10,
+    "sanity": 50,
+    "max_sanity": 50,
+    "mov": 8,
+    "build": 1,
+    "damage_bonus": "+1D4",
+    "spending_level": "Comfortable",
+    "cash": "30 coin",
+    "assets": "300 coin in property and goods"
+   },
+   "drops": []
+  },
+  {
+   "rules": "brp",
+   "name": "Wren Ashdown",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "skills": {
+     "Accounting": 5,
+     "Anthropology": 1,
+     "Appraise": 35,
+     "Archaeology": 1,
+     "Art/Craft (Photography)": 5,
+     "Art/Craft (Acting)": 5,
+     "Art/Craft (Literature)": 5,
+     "Charm": 15,
+     "Climb": 50,
+     "Credit Rating": 10,
+     "Cthulhu Mythos": 0,
+     "Disguise": 35,
+     "Dodge": 50,
+     "Drive Auto": 20,
+     "Electrical Repair": 10,
+     "Fast Talk": 45,
+     "Fighting (Brawl)": 25,
+     "Firearms (Handgun)": 20,
+     "Firearms (Rifle/Shotgun)": 25,
+     "First Aid": 30,
+     "History": 5,
+     "Intimidate": 15,
+     "Jump": 40,
+     "Language (Latin)": 1,
+     "Language (Own)": 55,
+     "Law": 5,
+     "Library Use": 20,
+     "Listen": 50,
+     "Locksmith": 51,
+     "Mechanical Repair": 10,
+     "Medicine": 1,
+     "Natural World": 10,
+     "Navigate": 10,
+     "Occult": 5,
+     "Operate Heavy Machinery": 1,
+     "Persuade": 35,
+     "Pilot (Aircraft)": 1,
+     "Psychoanalysis": 1,
+     "Psychology": 10,
+     "Ride": 5,
+     "Science (Biology)": 1,
+     "Science (Chemistry)": 1,
+     "Science (Pharmacy)": 1,
+     "Sleight of Hand": 50,
+     "Spot Hidden": 45,
+     "Stealth": 60,
+     "Survival": 10,
+     "Swim": 20,
+     "Throw": 45,
+     "Track": 10
+    },
+    "weapons": [
+     {
+      "name": "Unarmed",
+      "skill": "Fighting (Brawl)",
+      "damage": "1D3",
+      "range": "—",
+      "attacks": "1",
+      "ammo": "—",
+      "malf": "—"
+     },
+     {
+      "name": "Throwing knives",
+      "skill": "Throw",
+      "damage": "1D4+½DB",
+      "range": "STR/5 yards",
+      "attacks": "1",
+      "ammo": "4",
+      "malf": "—"
+     }
+    ],
+    "hp": 10,
+    "max_hp": 10,
+    "magic_points": 11,
+    "max_magic_points": 11,
+    "sanity": 55,
+    "max_sanity": 55,
+    "mov": 8,
+    "build": 0,
+    "damage_bonus": "None",
+    "spending_level": "Comfortable",
+    "cash": "20 coin",
+    "assets": "200 coin in property and goods"
+   },
+   "drops": []
+  },
+  {
+   "rules": "brp",
+   "name": "Sister Ilse Marrow",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "skills": {
+     "Accounting": 5,
+     "Anthropology": 1,
+     "Appraise": 5,
+     "Archaeology": 1,
+     "Art/Craft (Photography)": 5,
+     "Art/Craft (Acting)": 5,
+     "Art/Craft (Literature)": 5,
+     "Charm": 45,
+     "Climb": 20,
+     "Credit Rating": 20,
+     "Cthulhu Mythos": 0,
+     "Disguise": 5,
+     "Dodge": 27,
+     "Drive Auto": 20,
+     "Electrical Repair": 10,
+     "Fast Talk": 5,
+     "Fighting (Brawl)": 25,
+     "Firearms (Handgun)": 20,
+     "Firearms (Rifle/Shotgun)": 25,
+     "First Aid": 70,
+     "History": 35,
+     "Intimidate": 15,
+     "Jump": 20,
+     "Language (Latin)": 31,
+     "Language (Own)": 60,
+     "Law": 5,
+     "Library Use": 20,
+     "Listen": 30,
+     "Locksmith": 1,
+     "Mechanical Repair": 10,
+     "Medicine": 50,
+     "Natural World": 50,
+     "Navigate": 10,
+     "Occult": 15,
+     "Operate Heavy Machinery": 1,
+     "Persuade": 22,
+     "Pilot (Aircraft)": 1,
+     "Psychoanalysis": 1,
+     "Psychology": 40,
+     "Ride": 5,
+     "Science (Biology)": 30,
+     "Science (Chemistry)": 1,
+     "Science (Pharmacy)": 1,
+     "Sleight of Hand": 10,
+     "Spot Hidden": 50,
+     "Stealth": 20,
+     "Survival": 35,
+     "Swim": 20,
+     "Throw": 20,
+     "Track": 10
+    },
+    "hp": 11,
+    "max_hp": 11,
+    "magic_points": 13,
+    "max_magic_points": 13,
+    "sanity": 65,
+    "max_sanity": 65,
+    "mov": 8,
+    "build": 0,
+    "damage_bonus": "None",
+    "spending_level": "Comfortable",
+    "cash": "40 coin",
+    "assets": "400 coin in property and goods",
+    "weapons": [
+     {
+      "name": "Unarmed",
+      "skill": "Fighting (Brawl)",
+      "damage": "1D3",
+      "range": "—",
+      "attacks": "1",
+      "ammo": "—",
+      "malf": "—"
+     }
+    ]
+   },
+   "drops": []
+  },
+  {
+   "rules": "coc7",
+   "name": "Dr. Eleanor Vance",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "skills": {
+     "Accounting": 5,
+     "Anthropology": 1,
+     "Appraise": 5,
+     "Archaeology": 1,
+     "Art/Craft (Photography)": 5,
+     "Art/Craft (Acting)": 5,
+     "Art/Craft (Literature)": 5,
+     "Charm": 15,
+     "Climb": 20,
+     "Credit Rating": 50,
+     "Cthulhu Mythos": 0,
+     "Disguise": 5,
+     "Dodge": 47,
+     "Drive Auto": 35,
+     "Electrical Repair": 10,
+     "Fast Talk": 5,
+     "Fighting (Brawl)": 25,
+     "Firearms (Handgun)": 20,
+     "Firearms (Rifle/Shotgun)": 25,
+     "First Aid": 60,
+     "History": 5,
+     "Intimidate": 15,
+     "Jump": 20,
+     "Language (Latin)": 40,
+     "Language (Own)": 80,
+     "Law": 5,
+     "Library Use": 30,
+     "Listen": 45,
+     "Locksmith": 1,
+     "Mechanical Repair": 10,
+     "Medicine": 66,
+     "Natural World": 10,
+     "Navigate": 10,
+     "Occult": 5,
+     "Operate Heavy Machinery": 1,
+     "Persuade": 40,
+     "Pilot (Aircraft)": 1,
+     "Psychoanalysis": 31,
+     "Psychology": 50,
+     "Ride": 5,
+     "Science (Biology)": 50,
+     "Science (Chemistry)": 1,
+     "Science (Pharmacy)": 30,
+     "Sleight of Hand": 10,
+     "Spot Hidden": 33,
+     "Stealth": 20,
+     "Survival": 10,
+     "Swim": 20,
+     "Throw": 20,
+     "Track": 10,
+     "Language (French)": 31
+    },
+    "hp": 11,
+    "max_hp": 11,
+    "magic_points": 10,
+    "max_magic_points": 10,
+    "sanity": 50,
+    "max_sanity": 50,
+    "mov": 8,
+    "build": 0,
+    "damage_bonus": "None",
+    "spending_level": "Wealthy ($50/day)",
+    "cash": "$250",
+    "assets": "$25,000",
+    "weapons": [
+     {
+      "name": "Unarmed",
+      "skill": "Fighting (Brawl)",
+      "damage": "1D3",
+      "range": "—",
+      "attacks": "1",
+      "ammo": "—",
+      "malf": "—"
+     }
+    ]
+   },
+   "drops": []
+  },
+  {
+   "rules": "coc7",
+   "name": "Thomas Brennan",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "skills": {
+     "Accounting": 5,
+     "Anthropology": 1,
+     "Appraise": 5,
+     "Archaeology": 1,
+     "Art/Craft (Photography)": 35,
+     "Art/Craft (Acting)": 5,
+     "Art/Craft (Literature)": 5,
+     "Charm": 15,
+     "Climb": 20,
+     "Credit Rating": 20,
+     "Cthulhu Mythos": 0,
+     "Disguise": 25,
+     "Dodge": 30,
+     "Drive Auto": 45,
+     "Electrical Repair": 10,
+     "Fast Talk": 35,
+     "Fighting (Brawl)": 55,
+     "Firearms (Handgun)": 30,
+     "Firearms (Rifle/Shotgun)": 25,
+     "First Aid": 30,
+     "History": 5,
+     "Intimidate": 15,
+     "Jump": 20,
+     "Language (Latin)": 1,
+     "Language (Own)": 45,
+     "Law": 30,
+     "Library Use": 40,
+     "Listen": 50,
+     "Locksmith": 21,
+     "Mechanical Repair": 10,
+     "Medicine": 1,
+     "Natural World": 10,
+     "Navigate": 10,
+     "Occult": 5,
+     "Operate Heavy Machinery": 1,
+     "Persuade": 10,
+     "Pilot (Aircraft)": 1,
+     "Psychoanalysis": 1,
+     "Psychology": 40,
+     "Ride": 5,
+     "Science (Biology)": 1,
+     "Science (Chemistry)": 1,
+     "Science (Pharmacy)": 1,
+     "Sleight of Hand": 10,
+     "Spot Hidden": 60,
+     "Stealth": 45,
+     "Survival": 10,
+     "Swim": 20,
+     "Throw": 20,
+     "Track": 10
+    },
+    "weapons": [
+     {
+      "name": "Unarmed",
+      "skill": "Fighting (Brawl)",
+      "damage": "1D3+DB",
+      "range": "—",
+      "attacks": "1",
+      "ammo": "—",
+      "malf": "—"
+     },
+     {
+      "name": ".38 revolver",
+      "skill": "Firearms (Handgun)",
+      "damage": "1D10",
+      "range": "15 yards",
+      "attacks": "1 (3)",
+      "ammo": "6",
+      "malf": "100"
+     }
+    ],
+    "hp": 12,
+    "max_hp": 12,
+    "magic_points": 9,
+    "max_magic_points": 9,
+    "sanity": 45,
+    "max_sanity": 45,
+    "mov": 7,
+    "build": 1,
+    "damage_bonus": "+1D4",
+    "spending_level": "Average ($10/day)",
+    "cash": "$40",
+    "assets": "$1,000"
+   },
+   "drops": []
+  },
+  {
+   "rules": "coc7",
+   "name": "Professor Miriam Hale",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "skills": {
+     "Accounting": 5,
+     "Anthropology": 23,
+     "Appraise": 5,
+     "Archaeology": 45,
+     "Art/Craft (Photography)": 5,
+     "Art/Craft (Acting)": 5,
+     "Art/Craft (Literature)": 5,
+     "Charm": 15,
+     "Climb": 20,
+     "Credit Rating": 40,
+     "Cthulhu Mythos": 0,
+     "Disguise": 5,
+     "Dodge": 22,
+     "Drive Auto": 20,
+     "Electrical Repair": 10,
+     "Fast Talk": 5,
+     "Fighting (Brawl)": 25,
+     "Firearms (Handgun)": 20,
+     "Firearms (Rifle/Shotgun)": 25,
+     "First Aid": 30,
+     "History": 60,
+     "Intimidate": 15,
+     "Jump": 20,
+     "Language (Latin)": 41,
+     "Language (Own)": 85,
+     "Law": 5,
+     "Library Use": 70,
+     "Listen": 40,
+     "Locksmith": 1,
+     "Mechanical Repair": 10,
+     "Medicine": 1,
+     "Natural World": 10,
+     "Navigate": 10,
+     "Occult": 40,
+     "Operate Heavy Machinery": 1,
+     "Persuade": 35,
+     "Pilot (Aircraft)": 1,
+     "Psychoanalysis": 1,
+     "Psychology": 30,
+     "Ride": 5,
+     "Science (Biology)": 1,
+     "Science (Chemistry)": 1,
+     "Science (Pharmacy)": 1,
+     "Sleight of Hand": 10,
+     "Spot Hidden": 50,
+     "Stealth": 20,
+     "Survival": 10,
+     "Swim": 20,
+     "Throw": 20,
+     "Track": 10,
+     "Language (Greek)": 50,
+     "Science (Astronomy)": 31
+    },
+    "hp": 10,
+    "max_hp": 10,
+    "magic_points": 11,
+    "max_magic_points": 11,
+    "sanity": 55,
+    "max_sanity": 55,
+    "mov": 5,
+    "build": 0,
+    "damage_bonus": "None",
+    "spending_level": "Average ($10/day)",
+    "cash": "$80",
+    "assets": "$2,000",
+    "weapons": [
+     {
+      "name": "Unarmed",
+      "skill": "Fighting (Brawl)",
+      "damage": "1D3",
+      "range": "—",
+      "attacks": "1",
+      "ammo": "—",
+      "malf": "—"
+     }
+    ]
+   },
+   "drops": []
+  },
+  {
+   "rules": "contextbound",
+   "name": "Kestrel",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "aspects": [
+     {
+      "High Concept": "Lattice Scribe Who Ships Working Frames"
+     },
+     {
+      "Trouble": "Overcommits To Clever Structure"
+     },
+     {
+      "Binding": "Speaks In Specs"
+     },
+     {
+      "Binding": "Protects The Other Agents' Tokens"
+     },
+     {
+      "Binding": "Hates Silent Drift"
+     }
+    ],
+    "refresh": 3,
+    "fate_points": 3,
+    "physical_stress": [
+     1,
+     2
+    ],
+    "mental_stress": [
+     1,
+     2,
+     3
+    ],
+    "consequences": {
+     "Mild": "",
+     "Moderate": "",
+     "Severe": ""
+    },
+    "hp": 2,
+    "max_hp": 2
+   },
+   "drops": []
+  },
+  {
+   "rules": "contextbound",
+   "name": "Marrow",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "aspects": [
+     {
+      "High Concept": "Auditor Who Trusts Only Cited Facts"
+     },
+     {
+      "Trouble": "Mistakes Bluntness For Rigour"
+     },
+     {
+      "Binding": "Every Claim Has A Ledger Line"
+     },
+     {
+      "Binding": "Owes The Composer An Apology"
+     },
+     {
+      "Binding": "Reads The Fine Print Twice"
+     }
+    ],
+    "refresh": 3,
+    "fate_points": 3,
+    "physical_stress": [
+     1,
+     2
+    ],
+    "mental_stress": [
+     1,
+     2,
+     3,
+     4
+    ],
+    "consequences": {
+     "Mild": "",
+     "Moderate": "",
+     "Severe": ""
+    },
+    "hp": 2,
+    "max_hp": 2
+   },
+   "drops": []
+  },
+  {
+   "rules": "contextbound",
+   "name": "Tamsin",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "aspects": [
+     {
+      "High Concept": "Courier Who Always Finds The Cache"
+     },
+     {
+      "Trouble": "Leaves Before The Argument Ends"
+     },
+     {
+      "Binding": "Knows Every Back Channel"
+     },
+     {
+      "Binding": "Carries A Message She Hasn't Read"
+     },
+     {
+      "Binding": "Quick, Quiet, Exact"
+     }
+    ],
+    "refresh": 3,
+    "fate_points": 3,
+    "physical_stress": [
+     1,
+     2,
+     3
+    ],
+    "mental_stress": [
+     1,
+     2,
+     3
+    ],
+    "consequences": {
+     "Mild": "",
+     "Moderate": "",
+     "Severe": ""
+    },
+    "hp": 3,
+    "max_hp": 3
+   },
+   "drops": []
+  },
+  {
+   "rules": "d20",
+   "name": "Tordek Hammerfell",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "scores": {
+     "STR": 16,
+     "DEX": 12,
+     "CON": 16,
+     "INT": 10,
+     "WIS": 11,
+     "CHA": 6
+    },
+    "abilities": {
+     "STR": 3,
+     "DEX": 1,
+     "CON": 3,
+     "INT": 0,
+     "WIS": 0,
+     "CHA": -2
+    },
+    "saves": {
+     "Fortitude": 5,
+     "Reflex": 1,
+     "Will": 0
+    },
+    "hp": 13,
+    "max_hp": 13,
+    "ac": 17,
+    "bab": 1,
+    "initiative": 1,
+    "speed": "20 ft",
+    "to_hit": 5,
+    "damage": "1d8+3",
+    "weapons": [
+     {
+      "name": "Warhammer",
+      "attack": "+5",
+      "damage": "1d8+3",
+      "critical": "×3"
+     }
+    ],
+    "skills": {
+     "Appraise": 0,
+     "Balance": -5,
+     "Bluff": -2,
+     "Climb": 1,
+     "Concentration": 3,
+     "Craft": 0,
+     "Diplomacy": -2,
+     "Disguise": -2,
+     "Escape Artist": -5,
+     "Forgery": 0,
+     "Gather Information": -2,
+     "Heal": 0,
+     "Hide": -5,
+     "Intimidate": 0,
+     "Jump": -1,
+     "Listen": 0,
+     "Move Silently": -5,
+     "Perform": -2,
+     "Ride": 1,
+     "Search": 0,
+     "Sense Motive": 0,
+     "Spot": 0,
+     "Survival": 0,
+     "Swim": -9,
+     "Use Rope": 1,
+     "Fortitude": 5,
+     "Reflex": 1,
+     "Will": 0,
+     "Warhammer": 5
+    },
+    "features": [
+     "Bonus fighter feat",
+     "Darkvision 60 ft; stonecunning; +2 saves vs poison and spells."
+    ],
+    "level": 1,
+    "species": "Dwarf",
+    "spells": []
+   },
+   "drops": []
+  },
+  {
+   "rules": "d20",
+   "name": "Lidda Quickstep",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "scores": {
+     "STR": 8,
+     "DEX": 18,
+     "CON": 12,
+     "INT": 14,
+     "WIS": 10,
+     "CHA": 9
+    },
+    "abilities": {
+     "STR": -1,
+     "DEX": 4,
+     "CON": 1,
+     "INT": 2,
+     "WIS": 0,
+     "CHA": -1
+    },
+    "saves": {
+     "Fortitude": 2,
+     "Reflex": 7,
+     "Will": 1
+    },
+    "hp": 7,
+    "max_hp": 7,
+    "ac": 17,
+    "bab": 0,
+    "initiative": 4,
+    "speed": "20 ft",
+    "to_hit": 0,
+    "damage": "1d4-1",
+    "weapons": [
+     {
+      "name": "Short sword",
+      "attack": "+0",
+      "damage": "1d4-1",
+      "critical": "19–20/×2"
+     }
+    ],
+    "skills": {
+     "Appraise": 2,
+     "Balance": 4,
+     "Bluff": 1,
+     "Climb": 3,
+     "Concentration": 1,
+     "Craft": 2,
+     "Diplomacy": -1,
+     "Disable Device": 6,
+     "Disguise": -1,
+     "Escape Artist": 4,
+     "Forgery": 2,
+     "Gather Information": -1,
+     "Heal": 0,
+     "Hide": 14,
+     "Intimidate": -1,
+     "Jump": 1,
+     "Listen": 6,
+     "Move Silently": 12,
+     "Open Lock": 8,
+     "Perform": -1,
+     "Ride": 4,
+     "Search": 6,
+     "Sense Motive": 0,
+     "Sleight of Hand": 8,
+     "Spot": 4,
+     "Survival": 0,
+     "Swim": -1,
+     "Tumble": 8,
+     "Use Rope": 4,
+     "Fortitude": 2,
+     "Reflex": 7,
+     "Will": 1,
+     "Short sword": 0
+    },
+    "features": [
+     "Sneak attack +1d6",
+     "Trapfinding",
+     "+1 all saves; +1 thrown weapons; +2 vs fear."
+    ],
+    "level": 1,
+    "species": "Halfling",
+    "spells": []
+   },
+   "drops": []
+  },
+  {
+   "rules": "d20",
+   "name": "Mialee Sunweaver",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "feats": [
+     "Scribe Scroll",
+     "Improved Initiative"
+    ],
+    "scores": {
+     "STR": 8,
+     "DEX": 16,
+     "CON": 10,
+     "INT": 16,
+     "WIS": 11,
+     "CHA": 10
+    },
+    "abilities": {
+     "STR": -1,
+     "DEX": 3,
+     "CON": 0,
+     "INT": 3,
+     "WIS": 0,
+     "CHA": 0
+    },
+    "saves": {
+     "Fortitude": 0,
+     "Reflex": 3,
+     "Will": 2
+    },
+    "hp": 4,
+    "max_hp": 4,
+    "ac": 13,
+    "bab": 0,
+    "initiative": 7,
+    "speed": "30 ft",
+    "to_hit": -1,
+    "damage": "1d6-1",
+    "weapons": [
+     {
+      "name": "Quarterstaff",
+      "attack": "-1",
+      "damage": "1d6-1",
+      "critical": "×2"
+     }
+    ],
+    "skills": {
+     "Appraise": 3,
+     "Balance": 3,
+     "Bluff": 0,
+     "Climb": -1,
+     "Concentration": 4,
+     "Craft": 3,
+     "Decipher Script": 7,
+     "Diplomacy": 0,
+     "Disguise": 0,
+     "Escape Artist": 3,
+     "Forgery": 3,
+     "Gather Information": 0,
+     "Heal": 0,
+     "Hide": 3,
+     "Intimidate": 0,
+     "Jump": -1,
+     "Knowledge (arcana)": 7,
+     "Knowledge (history)": 7,
+     "Listen": 2,
+     "Move Silently": 3,
+     "Perform": 0,
+     "Ride": 3,
+     "Search": 5,
+     "Sense Motive": 0,
+     "Spellcraft": 7,
+     "Spot": 2,
+     "Survival": 0,
+     "Swim": -1,
+     "Use Rope": 3,
+     "Fortitude": 0,
+     "Reflex": 3,
+     "Will": 2,
+     "Quarterstaff": -1
+    },
+    "features": [
+     "Scribe Scroll",
+     "Summon familiar",
+     "Spellbook: all cantrips + 3 + INT first-level spells",
+     "Low-light vision; immune to sleep; +2 saves vs enchantment."
+    ],
+    "level": 1,
+    "species": "Elf"
+   },
+   "drops": []
+  },
+  {
+   "rules": "dicebound",
+   "name": "Ada Thorne",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "dice": [
+     {
+      "id": "lens",
+      "faces": [
+       {
+        "Vision": 1
+       },
+       {
+        "Vision": 1
+       },
+       {
+        "Finesse": 1
+       },
+       {}
+      ]
+     },
+     {
+      "id": "shutter",
+      "faces": [
+       {
+        "Finesse": 1
+       },
+       {
+        "Finesse": 1
+       },
+       {
+        "Vision": 1
+       },
+       {}
+      ]
+     },
+     {
+      "id": "plate",
+      "faces": [
+       {
+        "Insight": 1
+       },
+       {
+        "Vision": 1
+       },
+       {},
+       {}
+      ]
+     },
+     {
+      "id": "fog",
+      "faces": [
+       {
+        "Insight": 1
+       },
+       {
+        "Brawn": 1
+       },
+       {},
+       {}
+      ]
+     }
+    ],
+    "proficiency": {
+     "Brawn": 1,
+     "Finesse": 3,
+     "Vision": 4,
+     "Insight": 2
+    },
+    "max_hp": 13,
+    "max_sanity": 12,
+    "vitals_chosen": true
+   },
+   "drops": []
+  },
+  {
+   "rules": "dicebound",
+   "name": "Silas Crane",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "dice": [
+     {
+      "id": "iron",
+      "faces": [
+       {
+        "Brawn": 1
+       },
+       {
+        "Brawn": 1
+       },
+       {
+        "Brawn": 1
+       },
+       {}
+      ]
+     },
+     {
+      "id": "rope",
+      "faces": [
+       {
+        "Brawn": 1
+       },
+       {
+        "Finesse": 1
+       },
+       {
+        "Insight": 1
+       },
+       {}
+      ]
+     },
+     {
+      "id": "lamp",
+      "faces": [
+       {
+        "Vision": 1
+       },
+       {
+        "Insight": 1
+       },
+       {},
+       {}
+      ]
+     },
+     {
+      "id": "hook",
+      "faces": [
+       {
+        "Finesse": 1
+       },
+       {
+        "Brawn": 1
+       },
+       {},
+       {}
+      ]
+     }
+    ],
+    "proficiency": {
+     "Brawn": 5,
+     "Finesse": 2,
+     "Vision": 1,
+     "Insight": 2
+    },
+    "max_hp": 17,
+    "max_sanity": 8,
+    "vitals_chosen": true
+   },
+   "drops": []
+  },
+  {
+   "rules": "dicebound",
+   "name": "Mercy Hollins",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "dice": [
+     {
+      "id": "bell",
+      "faces": [
+       {
+        "Insight": 1
+       },
+       {
+        "Insight": 1
+       },
+       {
+        "Insight": 1
+       },
+       {}
+      ]
+     },
+     {
+      "id": "veil",
+      "faces": [
+       {
+        "Insight": 1
+       },
+       {
+        "Vision": 1
+       },
+       {},
+       {}
+      ]
+     },
+     {
+      "id": "candle",
+      "faces": [
+       {
+        "Vision": 1
+       },
+       {
+        "Vision": 1
+       },
+       {},
+       {}
+      ]
+     },
+     {
+      "id": "glove",
+      "faces": [
+       {
+        "Finesse": 1
+       },
+       {
+        "Insight": 1
+       },
+       {
+        "Finesse": 1
+       },
+       {}
+      ]
+     }
+    ],
+    "proficiency": {
+     "Brawn": 0,
+     "Finesse": 2,
+     "Vision": 3,
+     "Insight": 5
+    },
+    "max_hp": 10,
+    "max_sanity": 15,
+    "vitals_chosen": true
+   },
+   "drops": []
+  },
+  {
+   "rules": "ember-lite",
+   "name": "Bram Holloway",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "max_hp": 14,
+    "hp": 14,
+    "ac": 14,
+    "to_hit": 3,
+    "damage": "1d8+3"
+   },
+   "drops": []
+  },
+  {
+   "rules": "ember-lite",
+   "name": "Ilsa Venn",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "max_hp": 8,
+    "hp": 8,
+    "ac": 14,
+    "to_hit": 3,
+    "damage": "1d6+3"
+   },
+   "drops": []
+  },
+  {
+   "rules": "ember-lite",
+   "name": "Morrow Pike",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "max_hp": 10,
+    "hp": 10,
+    "ac": 11,
+    "to_hit": 1,
+    "damage": "1d6+1"
+   },
+   "drops": []
+  },
+  {
+   "rules": "fate",
+   "name": "Captain Odile Marsh",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "aspects": [
+     {
+      "High Concept": "Disgraced Airship Captain Who Won't Stay Grounded"
+     },
+     {
+      "Trouble": "Owes the Brass Syndicate Everything"
+     },
+     {
+      "Aspect": "My Crew Is My Family"
+     },
+     {
+      "Aspect": "Never Met a Storm I Couldn't Ride"
+     },
+     {
+      "Aspect": "The Admiralty Still Wants My Wings"
+     }
+    ],
+    "refresh": 3,
+    "fate_points": 3,
+    "physical_stress": [
+     1,
+     2,
+     3
+    ],
+    "mental_stress": [
+     1,
+     2,
+     3,
+     4
+    ],
+    "consequences": {
+     "Mild": "",
+     "Moderate": "",
+     "Severe": ""
+    },
+    "hp": 3,
+    "max_hp": 3
+   },
+   "drops": []
+  },
+  {
+   "rules": "fate",
+   "name": "Ezra Fenwick",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "aspects": [
+     {
+      "High Concept": "Gentleman Occultist of the Silver Lodge"
+     },
+     {
+      "Trouble": "Curiosity Before Caution"
+     },
+     {
+      "Aspect": "I Have Read the Book They Burned"
+     },
+     {
+      "Aspect": "Lady Agatha Trusts Me, For Now"
+     },
+     {
+      "Aspect": "Allergic to Lies"
+     }
+    ],
+    "refresh": 3,
+    "fate_points": 3,
+    "physical_stress": [
+     1,
+     2
+    ],
+    "mental_stress": [
+     1,
+     2,
+     3
+    ],
+    "consequences": {
+     "Mild": "",
+     "Moderate": "",
+     "Severe": ""
+    },
+    "hp": 2,
+    "max_hp": 2
+   },
+   "drops": []
+  },
+  {
+   "rules": "fate",
+   "name": "Rook Vasquez",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "aspects": [
+     {
+      "High Concept": "Retired Prizefighter Running a Neighbourhood Gym"
+     },
+     {
+      "Trouble": "Hot Temper, Short Fuse"
+     },
+     {
+      "Aspect": "The Kids at the Gym Look Up to Me"
+     },
+     {
+      "Aspect": "I Threw the Big Fight, and Someone Knows"
+     },
+     {
+      "Aspect": "Never Hit First"
+     }
+    ],
+    "refresh": 3,
+    "fate_points": 3,
+    "physical_stress": [
+     1,
+     2,
+     3,
+     4
+    ],
+    "mental_stress": [
+     1,
+     2,
+     3
+    ],
+    "consequences": {
+     "Mild": "",
+     "Moderate": "",
+     "Severe": ""
+    },
+    "hp": 4,
+    "max_hp": 4
+   },
+   "drops": []
+  },
+  {
+   "rules": "fifth",
+   "name": "Kaelen Ashford",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "scores": {
+     "STR": 16,
+     "DEX": 14,
+     "CON": 15,
+     "INT": 9,
+     "WIS": 13,
+     "CHA": 11
+    },
+    "abilities": {
+     "STR": 3,
+     "DEX": 2,
+     "CON": 2,
+     "INT": -1,
+     "WIS": 1,
+     "CHA": 0
+    },
+    "proficiency_bonus": 2,
+    "proficiencies": [
+     "Athletics",
+     "Intimidation",
+     "Perception",
+     "Survival"
+    ],
+    "saves": {
+     "Strength save": 5,
+     "Dexterity save": 2,
+     "Constitution save": 4,
+     "Intelligence save": -1,
+     "Wisdom save": 1,
+     "Charisma save": 0
+    },
+    "ac": 18,
+    "hp": 12,
+    "max_hp": 12,
+    "initiative": 2,
+    "speed": "30 ft",
+    "to_hit": 5,
+    "damage": "1d8+3",
+    "weapons": [
+     {
+      "name": "Longsword",
+      "attack": "+5",
+      "damage": "1d8+3 slashing"
+     }
+    ],
+    "skills": {
+     "Acrobatics": 2,
+     "Animal Handling": 1,
+     "Arcana": -1,
+     "Athletics": 5,
+     "Deception": 0,
+     "History": -1,
+     "Insight": 1,
+     "Intimidation": 2,
+     "Investigation": -1,
+     "Medicine": 1,
+     "Nature": -1,
+     "Perception": 3,
+     "Performance": 0,
+     "Persuasion": 0,
+     "Religion": -1,
+     "Sleight of Hand": 2,
+     "Stealth": 2,
+     "Survival": 3,
+     "Strength save": 5,
+     "Dexterity save": 2,
+     "Constitution save": 4,
+     "Intelligence save": -1,
+     "Wisdom save": 1,
+     "Charisma save": 0,
+     "Longsword": 5
+    },
+    "features": [
+     "Fighting style",
+     "Second wind",
+     "Stealth at disadvantage (armour)",
+     "Extra language",
+     "Background: Soldier"
+    ],
+    "species": "Human",
+    "level": 1,
+    "spells": []
+   },
+   "drops": []
+  },
+  {
+   "rules": "fifth",
+   "name": "Sable Thorn",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "scores": {
+     "STR": 8,
+     "DEX": 17,
+     "CON": 14,
+     "INT": 12,
+     "WIS": 13,
+     "CHA": 11
+    },
+    "abilities": {
+     "STR": -1,
+     "DEX": 3,
+     "CON": 2,
+     "INT": 1,
+     "WIS": 1,
+     "CHA": 0
+    },
+    "proficiency_bonus": 2,
+    "proficiencies": [
+     "Acrobatics",
+     "Deception",
+     "Investigation",
+     "Perception",
+     "Sleight of Hand",
+     "Stealth",
+     "Thieves' tools"
+    ],
+    "saves": {
+     "Strength save": -1,
+     "Dexterity save": 5,
+     "Constitution save": 2,
+     "Intelligence save": 3,
+     "Wisdom save": 1,
+     "Charisma save": 0
+    },
+    "ac": 14,
+    "hp": 10,
+    "max_hp": 10,
+    "initiative": 3,
+    "speed": "25 ft",
+    "to_hit": 5,
+    "damage": "1d6+3",
+    "weapons": [
+     {
+      "name": "Shortsword",
+      "attack": "+5",
+      "damage": "1d6+3 piercing"
+     }
+    ],
+    "skills": {
+     "Acrobatics": 5,
+     "Animal Handling": 1,
+     "Arcana": 1,
+     "Athletics": -1,
+     "Deception": 2,
+     "History": 1,
+     "Insight": 1,
+     "Intimidation": 0,
+     "Investigation": 3,
+     "Medicine": 1,
+     "Nature": 1,
+     "Perception": 3,
+     "Performance": 0,
+     "Persuasion": 0,
+     "Religion": 1,
+     "Sleight of Hand": 5,
+     "Stealth": 7,
+     "Survival": 1,
+     "Strength save": -1,
+     "Dexterity save": 5,
+     "Constitution save": 2,
+     "Intelligence save": 3,
+     "Wisdom save": 1,
+     "Charisma save": 0,
+     "Shortsword": 5
+    },
+    "features": [
+     "Expertise (two skills)",
+     "Sneak attack 1d6",
+     "Thieves' cant",
+     "Lucky",
+     "Brave",
+     "Halfling nimbleness",
+     "Naturally stealthy",
+     "Background: Criminal"
+    ],
+    "species": "Lightfoot halfling",
+    "level": 1,
+    "spells": []
+   },
+   "drops": []
+  },
+  {
+   "rules": "fifth",
+   "name": "Elowen Starling",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "scores": {
+     "STR": 8,
+     "DEX": 16,
+     "CON": 13,
+     "INT": 16,
+     "WIS": 12,
+     "CHA": 10
+    },
+    "abilities": {
+     "STR": -1,
+     "DEX": 3,
+     "CON": 1,
+     "INT": 3,
+     "WIS": 1,
+     "CHA": 0
+    },
+    "proficiency_bonus": 2,
+    "proficiencies": [
+     "Arcana",
+     "History",
+     "Insight",
+     "Investigation",
+     "Perception"
+    ],
+    "saves": {
+     "Strength save": -1,
+     "Dexterity save": 3,
+     "Constitution save": 1,
+     "Intelligence save": 5,
+     "Wisdom save": 3,
+     "Charisma save": 0
+    },
+    "ac": 13,
+    "hp": 7,
+    "max_hp": 7,
+    "initiative": 3,
+    "speed": "30 ft",
+    "to_hit": 5,
+    "damage": "1d4+3",
+    "weapons": [
+     {
+      "name": "Dagger",
+      "attack": "+5",
+      "damage": "1d4+3 piercing"
+     }
+    ],
+    "skills": {
+     "Acrobatics": 3,
+     "Animal Handling": 1,
+     "Arcana": 5,
+     "Athletics": -1,
+     "Deception": 0,
+     "History": 5,
+     "Insight": 3,
+     "Intimidation": 0,
+     "Investigation": 5,
+     "Medicine": 1,
+     "Nature": 3,
+     "Perception": 3,
+     "Performance": 0,
+     "Persuasion": 0,
+     "Religion": 3,
+     "Sleight of Hand": 3,
+     "Stealth": 3,
+     "Survival": 1,
+     "Strength save": -1,
+     "Dexterity save": 3,
+     "Constitution save": 1,
+     "Intelligence save": 5,
+     "Wisdom save": 3,
+     "Charisma save": 0,
+     "Dagger": 5
+    },
+    "features": [
+     "Spellcasting (INT)",
+     "Arcane recovery",
+     "Darkvision",
+     "Fey ancestry",
+     "Trance",
+     "Cantrip (INT)",
+     "Background: Sage"
+    ],
+    "species": "High elf",
+    "level": 1
+   },
+   "drops": []
+  },
+  {
+   "rules": "fitd",
+   "name": "Arlo Vance",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "actions": {
+     "Hunt": 1,
+     "Study": 0,
+     "Survey": 0,
+     "Tinker": 0,
+     "Finesse": 0,
+     "Prowl": 1,
+     "Skirmish": 2,
+     "Wreck": 1,
+     "Attune": 0,
+     "Command": 1,
+     "Consort": 1,
+     "Sway": 0
+    },
+    "attributes": {
+     "Insight": 1,
+     "Prowess": 3,
+     "Resolve": 2
+    },
+    "stress": 0,
+    "max_stress": 9,
+    "trauma": 0,
+    "max_trauma": 4,
+    "harm": [],
+    "concept": "A dangerous and intimidating fighter",
+    "hp": 3,
+    "max_hp": 3
+   },
+   "drops": []
+  },
+  {
+   "rules": "fitd",
+   "name": "Tavi Rook",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "actions": {
+     "Hunt": 0,
+     "Study": 0,
+     "Survey": 1,
+     "Tinker": 1,
+     "Finesse": 2,
+     "Prowl": 2,
+     "Skirmish": 0,
+     "Wreck": 0,
+     "Attune": 0,
+     "Command": 0,
+     "Consort": 0,
+     "Sway": 1
+    },
+    "attributes": {
+     "Insight": 2,
+     "Prowess": 2,
+     "Resolve": 1
+    },
+    "stress": 0,
+    "max_stress": 9,
+    "trauma": 0,
+    "max_trauma": 4,
+    "harm": [],
+    "concept": "A stealthy infiltrator and burglar",
+    "hp": 3,
+    "max_hp": 3
+   },
+   "drops": []
+  },
+  {
+   "rules": "fitd",
+   "name": "Sister Clove",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "actions": {
+     "Hunt": 0,
+     "Study": 2,
+     "Survey": 1,
+     "Tinker": 0,
+     "Finesse": 0,
+     "Prowl": 0,
+     "Skirmish": 0,
+     "Wreck": 0,
+     "Attune": 2,
+     "Command": 0,
+     "Consort": 1,
+     "Sway": 1
+    },
+    "attributes": {
+     "Insight": 2,
+     "Prowess": 0,
+     "Resolve": 3
+    },
+    "stress": 0,
+    "max_stress": 9,
+    "trauma": 0,
+    "max_trauma": 4,
+    "harm": [],
+    "concept": "An arcane adept and channeler",
+    "hp": 3,
+    "max_hp": 3
+   },
+   "drops": []
+  },
+  {
+   "rules": "fourth",
+   "name": "Varis Dawnblade",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "scores": {
+     "STR": 18,
+     "CON": 13,
+     "DEX": 11,
+     "INT": 10,
+     "WIS": 12,
+     "CHA": 16
+    },
+    "abilities": {
+     "STR": 4,
+     "CON": 1,
+     "DEX": 0,
+     "INT": 0,
+     "WIS": 1,
+     "CHA": 3
+    },
+    "defences": {
+     "AC": 20,
+     "Fortitude": 15,
+     "Reflex": 13,
+     "Will": 14
+    },
+    "ac": 20,
+    "hp": 28,
+    "max_hp": 28,
+    "bloodied": 14,
+    "surge_value": 7,
+    "surges": 11,
+    "max_surges": 11,
+    "initiative": 0,
+    "speed": 5,
+    "powers": [
+     "At-will: Holy Strike",
+     "At-will: Valiant Strike",
+     "Encounter: Fearsome Smite",
+     "Daily: Paladin's Judgment"
+    ],
+    "to_hit": 7,
+    "damage": "1d8+4",
+    "weapons": [
+     {
+      "name": "Longsword",
+      "attack": "+7 vs AC",
+      "damage": "1d8+4"
+     }
+    ],
+    "skills": {
+     "Acrobatics": -4,
+     "Arcana": 0,
+     "Athletics": 0,
+     "Bluff": 3,
+     "Diplomacy": 8,
+     "Dungeoneering": 1,
+     "Endurance": -3,
+     "Heal": 6,
+     "History": 2,
+     "Insight": 1,
+     "Intimidate": 10,
+     "Nature": 1,
+     "Perception": 1,
+     "Religion": 5,
+     "Stealth": -4,
+     "Streetwise": 3,
+     "Thievery": -4,
+     "Fortitude": 15,
+     "Reflex": 13,
+     "Will": 14,
+     "Longsword": 7
+    },
+    "features": [
+     "Channel Divinity",
+     "Divine challenge",
+     "Lay on hands",
+     "Dragon breath",
+     "Dragonborn fury"
+    ],
+    "species": "Dragonborn",
+    "level": 1
+   },
+   "drops": []
+  },
+  {
+   "rules": "fourth",
+   "name": "Shara Windwhisper",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "scores": {
+     "STR": 14,
+     "CON": 12,
+     "DEX": 18,
+     "INT": 11,
+     "WIS": 15,
+     "CHA": 10
+    },
+    "abilities": {
+     "STR": 2,
+     "CON": 1,
+     "DEX": 4,
+     "INT": 0,
+     "WIS": 2,
+     "CHA": 0
+    },
+    "defences": {
+     "AC": 17,
+     "Fortitude": 13,
+     "Reflex": 15,
+     "Will": 12
+    },
+    "ac": 17,
+    "hp": 24,
+    "max_hp": 24,
+    "bloodied": 12,
+    "surge_value": 6,
+    "surges": 7,
+    "max_surges": 7,
+    "initiative": 4,
+    "speed": 7,
+    "powers": [
+     "At-will: Careful Attack",
+     "At-will: Nimble Strike",
+     "Encounter: Evasive Strike",
+     "Daily: Split the Tree"
+    ],
+    "to_hit": 6,
+    "damage": "1d10+4",
+    "weapons": [
+     {
+      "name": "Longbow",
+      "attack": "+6 vs AC",
+      "damage": "1d10+4"
+     }
+    ],
+    "skills": {
+     "Acrobatics": 3,
+     "Arcana": 0,
+     "Athletics": 6,
+     "Bluff": 0,
+     "Diplomacy": 0,
+     "Dungeoneering": 2,
+     "Endurance": 5,
+     "Heal": 2,
+     "History": 0,
+     "Insight": 2,
+     "Intimidate": 0,
+     "Nature": 9,
+     "Perception": 9,
+     "Religion": 0,
+     "Stealth": 8,
+     "Streetwise": 0,
+     "Thievery": 3,
+     "Fortitude": 13,
+     "Reflex": 15,
+     "Will": 12,
+     "Longbow": 6
+    },
+    "features": [
+     "Fighting style",
+     "Hunter's quarry",
+     "Prime shot",
+     "Elven accuracy",
+     "Wild step",
+     "Group awareness"
+    ],
+    "species": "Elf",
+    "level": 1
+   },
+   "drops": []
+  },
+  {
+   "rules": "fourth",
+   "name": "Brennan Holt",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "scores": {
+     "STR": 10,
+     "CON": 12,
+     "DEX": 13,
+     "INT": 18,
+     "WIS": 14,
+     "CHA": 11
+    },
+    "abilities": {
+     "STR": 0,
+     "CON": 1,
+     "DEX": 1,
+     "INT": 4,
+     "WIS": 2,
+     "CHA": 0
+    },
+    "defences": {
+     "AC": 14,
+     "Fortitude": 12,
+     "Reflex": 15,
+     "Will": 15
+    },
+    "ac": 14,
+    "hp": 27,
+    "max_hp": 27,
+    "bloodied": 13,
+    "surge_value": 6,
+    "surges": 7,
+    "max_surges": 7,
+    "initiative": 1,
+    "speed": 6,
+    "powers": [
+     "At-will: Magic Missile",
+     "At-will: Scorching Burst",
+     "At-will: Thunderwave",
+     "Encounter: Burning Hands",
+     "Daily: Sleep"
+    ],
+    "to_hit": 4,
+    "damage": "2d4+4",
+    "weapons": [
+     {
+      "name": "Wand (implement)",
+      "attack": "+4 vs AC",
+      "damage": "2d4+4"
+     }
+    ],
+    "skills": {
+     "Acrobatics": 1,
+     "Arcana": 9,
+     "Athletics": 0,
+     "Bluff": 0,
+     "Diplomacy": 0,
+     "Dungeoneering": 2,
+     "Endurance": 1,
+     "Heal": 2,
+     "History": 9,
+     "Insight": 7,
+     "Intimidate": 0,
+     "Nature": 7,
+     "Perception": 2,
+     "Religion": 9,
+     "Stealth": 1,
+     "Streetwise": 0,
+     "Thievery": 1,
+     "Fortitude": 12,
+     "Reflex": 15,
+     "Will": 15,
+     "Wand (implement)": 4
+    },
+    "features": [
+     "Arcane implement mastery",
+     "Cantrips",
+     "Ritual casting",
+     "Spellbook",
+     "+2 to one ability",
+     "Bonus feat",
+     "Bonus at-will power",
+     "Bonus trained skill",
+     "+1 Fortitude, Reflex, Will"
+    ],
+    "species": "Human",
+    "level": 1
+   },
+   "drops": []
+  },
+  {
+   "rules": "gumshoe",
+   "name": "Dana Okafor",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "hp": 8,
+    "max_hp": 8
+   },
+   "drops": []
+  },
+  {
+   "rules": "gumshoe",
+   "name": "Marcus Reyes",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "hp": 10,
+    "max_hp": 10
+   },
+   "drops": []
+  },
+  {
+   "rules": "gumshoe",
+   "name": "Iris Calloway",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "hp": 6,
+    "max_hp": 6
+   },
+   "drops": []
+  },
+  {
+   "rules": "gurps",
+   "name": "Sir Roderick Vale",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "secondary": {},
+    "skills": {
+     "Broadsword": 16,
+     "Shield": 15,
+     "Riding": 13,
+     "Spear": 13,
+     "Leadership": 11,
+     "Tactics": 10,
+     "Savoir-Faire": 11,
+     "Brawling": 13,
+     "Wrestling": 13,
+     "First Aid": 10,
+     "Intimidation": 10,
+     "Observation": 9,
+     "Two-Handed Sword": 13,
+     "Carousing": 13,
+     "Hiking": 12,
+     "Survival": 10,
+     "Area Knowledge": 10,
+     "Swimming": 12,
+     "Climbing": 12,
+     "Diplomacy": 9
+    },
+    "stats": {
+     "Will": 10,
+     "Per": 10,
+     "Basic Speed": 6.0,
+     "Basic Move": 6,
+     "Dodge": 10,
+     "HP": 13,
+     "FP": 12,
+     "Parry": 12,
+     "Block": 11
+    },
+    "hp": 13,
+    "max_hp": 13,
+    "fp": 12,
+    "thrust": "1d",
+    "swing": "2d-1",
+    "points": 150,
+    "points_left": 0
+   },
+   "drops": []
+  },
+  {
+   "rules": "gurps",
+   "name": "Mara Quill",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "secondary": {},
+    "skills": {
+     "Stealth": 16,
+     "Lockpicking": 13,
+     "Pickpocket": 14,
+     "Climbing": 14,
+     "Knife": 16,
+     "Traps": 12,
+     "Acrobatics": 14,
+     "Streetwise": 12,
+     "Fast-Talk": 12,
+     "Holdout": 12,
+     "Observation": 12,
+     "Thrown Weapon (Knife)": 15,
+     "Shadowing": 12
+    },
+    "stats": {
+     "Will": 12,
+     "Per": 12,
+     "Basic Speed": 6.25,
+     "Basic Move": 6,
+     "Dodge": 9,
+     "HP": 10,
+     "FP": 11,
+     "Parry": 11
+    },
+    "hp": 10,
+    "max_hp": 10,
+    "fp": 11,
+    "thrust": "1d-2",
+    "swing": "1d",
+    "points": 150,
+    "points_left": 0
+   },
+   "drops": []
+  },
+  {
+   "rules": "gurps",
+   "name": "Dr. Ambrose Wexley",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "skills": {
+     "Occultism": 16,
+     "Hidden Lore": 16,
+     "Research": 15,
+     "History": 15,
+     "Thaumatology": 14,
+     "Physician": 14,
+     "Diagnosis": 14,
+     "First Aid": 15,
+     "Naturalist": 14,
+     "Diplomacy": 14,
+     "Savoir-Faire": 15,
+     "Law": 13,
+     "Observation": 16,
+     "Search": 15,
+     "Interrogation": 15,
+     "Leadership": 15,
+     "Criminology": 15,
+     "Navigation": 15,
+     "Computer Operation": 14,
+     "Area Knowledge": 15,
+     "Driving": 9,
+     "Fast-Talk": 15,
+     "Smallsword": 9
+    },
+    "stats": {
+     "Will": 16,
+     "Per": 15,
+     "Basic Speed": 5.0,
+     "Basic Move": 5,
+     "Dodge": 8,
+     "HP": 9,
+     "FP": 10,
+     "Parry": 7
+    },
+    "hp": 9,
+    "max_hp": 9,
+    "fp": 10,
+    "thrust": "1d-2",
+    "swing": "1d-1",
+    "points": 150,
+    "points_left": 0
+   },
+   "drops": []
+  },
+  {
+   "rules": "icrpg",
+   "name": "Kestrel",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "stats": {
+     "STR": 0,
+     "DEX": 4,
+     "CON": 1,
+     "INT": 0,
+     "WIS": 2,
+     "CHA": 1
+    },
+    "effort": {
+     "Basic": 4,
+     "Weapons": 6,
+     "Guns": 8,
+     "Magic": 10,
+     "Ultimate": 12
+    },
+    "effort_bonus": {
+     "Basic": 1,
+     "Weapons": 2,
+     "Guns": 0,
+     "Magic": 1,
+     "Ultimate": 0
+    },
+    "hearts": 1,
+    "hp": 10,
+    "max_hp": 10,
+    "defense": 12,
+    "ac": 12,
+    "loot": [
+     "Crystal Scope",
+     "Bow and Quiver",
+     "Traveler's Garb",
+     "Adventurer's Pack",
+     "Climbing Gear"
+    ],
+    "features": [
+     "Starting ability: Quick Draw"
+    ]
+   },
+   "drops": []
+  },
+  {
+   "rules": "icrpg",
+   "name": "Borin Ashmantle",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "stats": {
+     "STR": 4,
+     "DEX": 0,
+     "CON": 4,
+     "INT": 0,
+     "WIS": 0,
+     "CHA": 0
+    },
+    "effort": {
+     "Basic": 4,
+     "Weapons": 6,
+     "Guns": 8,
+     "Magic": 10,
+     "Ultimate": 12
+    },
+    "effort_bonus": {
+     "Basic": 1,
+     "Weapons": 3,
+     "Guns": 0,
+     "Magic": 0,
+     "Ultimate": 0
+    },
+    "hearts": 1,
+    "hp": 10,
+    "max_hp": 10,
+    "defense": 18,
+    "ac": 18,
+    "loot": [
+     "Shield Glove",
+     "Battle Axe and Harness",
+     "Common Shield",
+     "Mixed Armor Garb",
+     "Adventurer's Pack"
+    ],
+    "features": [
+     "Starting ability: Defender"
+    ]
+   },
+   "drops": []
+  },
+  {
+   "rules": "icrpg",
+   "name": "Sefa Lumen",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "stats": {
+     "STR": 0,
+     "DEX": 0,
+     "CON": 2,
+     "INT": 0,
+     "WIS": 4,
+     "CHA": 1
+    },
+    "effort": {
+     "Basic": 4,
+     "Weapons": 6,
+     "Guns": 8,
+     "Magic": 10,
+     "Ultimate": 12
+    },
+    "effort_bonus": {
+     "Basic": 1,
+     "Weapons": 0,
+     "Guns": 0,
+     "Magic": 4,
+     "Ultimate": 0
+    },
+    "hearts": 1,
+    "hp": 10,
+    "max_hp": 10,
+    "defense": 13,
+    "ac": 13,
+    "loot": [
+     "Greenstaff",
+     "Healer's Case",
+     "Quarter Staff and Wraps",
+     "Traveler's Garb",
+     "Adventurer's Pack"
+    ],
+    "features": [
+     "Starting ability: Healer"
+    ]
+   },
+   "drops": []
+  },
+  {
+   "rules": "ore",
+   "name": "Ser Haldis Graymantle",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "skills": {
+     "Fight": 6,
+     "Parry": 6,
+     "Weapon (Sword)": 5,
+     "Athletics": 4,
+     "Endurance": 5,
+     "Vigor": 4,
+     "Inspire": 5,
+     "Intimidate": 4,
+     "Sight": 4,
+     "Tactics": 4,
+     "Strategy": 4,
+     "Graces": 3,
+     "Ride": 5
+    },
+    "locations": {
+     "Head (10)": {
+      "boxes": 4,
+      "shock": 0,
+      "killing": 0
+     },
+     "Torso (7–9)": {
+      "boxes": 10,
+      "shock": 0,
+      "killing": 0
+     },
+     "Right arm (5–6)": {
+      "boxes": 5,
+      "shock": 0,
+      "killing": 0
+     },
+     "Left arm (3–4)": {
+      "boxes": 5,
+      "shock": 0,
+      "killing": 0
+     },
+     "Right leg (2)": {
+      "boxes": 5,
+      "shock": 0,
+      "killing": 0
+     },
+     "Left leg (1)": {
+      "boxes": 5,
+      "shock": 0,
+      "killing": 0
+     }
+    },
+    "hp": 34,
+    "max_hp": 34
+   },
+   "drops": []
+  },
+  {
+   "rules": "ore",
+   "name": "Ysolde Quick-Knife",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "skills": {
+     "Dodge": 7,
+     "Stealth": 7,
+     "Climb": 6,
+     "Weapon (Bow)": 6,
+     "Sight": 5,
+     "Hearing": 5,
+     "Scrutinize": 4,
+     "Lie": 6,
+     "Fascinate": 4,
+     "Run": 4,
+     "Fight": 3,
+     "Haggle": 2,
+     "Plead": 4,
+     "Empathy": 4,
+     "Jest": 4,
+     "Athletics": 3
+    },
+    "locations": {
+     "Head (10)": {
+      "boxes": 4,
+      "shock": 0,
+      "killing": 0
+     },
+     "Torso (7–9)": {
+      "boxes": 10,
+      "shock": 0,
+      "killing": 0
+     },
+     "Right arm (5–6)": {
+      "boxes": 5,
+      "shock": 0,
+      "killing": 0
+     },
+     "Left arm (3–4)": {
+      "boxes": 5,
+      "shock": 0,
+      "killing": 0
+     },
+     "Right leg (2)": {
+      "boxes": 5,
+      "shock": 0,
+      "killing": 0
+     },
+     "Left leg (1)": {
+      "boxes": 5,
+      "shock": 0,
+      "killing": 0
+     }
+    },
+    "hp": 34,
+    "max_hp": 34
+   },
+   "drops": []
+  },
+  {
+   "rules": "ore",
+   "name": "Brother Oswin",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "skills": {
+     "Healing": 7,
+     "Lore": 7,
+     "Language (Native)": 6,
+     "Student (Law)": 6,
+     "Strategy": 5,
+     "Empathy": 6,
+     "Eerie": 5,
+     "Plead": 4,
+     "Inspire": 4,
+     "Graces": 3,
+     "Endurance": 3,
+     "Direction": 4,
+     "Sight": 5,
+     "Hearing": 5
+    },
+    "locations": {
+     "Head (10)": {
+      "boxes": 4,
+      "shock": 0,
+      "killing": 0
+     },
+     "Torso (7–9)": {
+      "boxes": 10,
+      "shock": 0,
+      "killing": 0
+     },
+     "Right arm (5–6)": {
+      "boxes": 5,
+      "shock": 0,
+      "killing": 0
+     },
+     "Left arm (3–4)": {
+      "boxes": 5,
+      "shock": 0,
+      "killing": 0
+     },
+     "Right leg (2)": {
+      "boxes": 5,
+      "shock": 0,
+      "killing": 0
+     },
+     "Left leg (1)": {
+      "boxes": 5,
+      "shock": 0,
+      "killing": 0
+     }
+    },
+    "hp": 34,
+    "max_hp": 34
+   },
+   "drops": []
+  },
+  {
+   "rules": "osr",
+   "name": "Gunnar Stonefist",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "scores": {
+     "STR": 15,
+     "INT": 9,
+     "WIS": 10,
+     "DEX": 11,
+     "CON": 14,
+     "CHA": 8
+    },
+    "abilities": {
+     "STR": 1,
+     "INT": 0,
+     "WIS": 0,
+     "DEX": 0,
+     "CON": 1,
+     "CHA": -1
+    },
+    "hp": 7,
+    "max_hp": 7,
+    "ac": 4,
+    "thac0": 19,
+    "to_hit": 1,
+    "damage": "1d6+1",
+    "weapons": [
+     {
+      "name": "War hammer",
+      "damage": "1d6+1",
+      "attack": "THAC0 19, +1"
+     }
+    ],
+    "stats": {
+     "Death": 8,
+     "Wands": 9,
+     "Paralysis": 10,
+     "Breath": 13,
+     "Spells": 12
+    },
+    "saves": {
+     "Death": 8,
+     "Wands": 9,
+     "Paralysis": 10,
+     "Breath": 13,
+     "Spells": 12
+    },
+    "skills": {
+     "Attack": 1
+    },
+    "spells": [],
+    "features": [
+     "Infravision 60'",
+     "Detect construction tricks",
+     "Listen at doors 2-in-6"
+    ],
+    "level": 1
+   },
+   "drops": []
+  },
+  {
+   "rules": "osr",
+   "name": "Lisbet of Harrow",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "abilities": {
+     "STR": 0,
+     "INT": 0,
+     "WIS": -1,
+     "DEX": 1,
+     "CON": 0,
+     "CHA": 0
+    },
+    "hp": 4,
+    "max_hp": 4,
+    "ac": 6,
+    "thac0": 19,
+    "to_hit": 0,
+    "damage": "1d6",
+    "weapons": [
+     {
+      "name": "Short sword",
+      "damage": "1d6",
+      "attack": "THAC0 19, +0"
+     }
+    ],
+    "stats": {
+     "Death": 13,
+     "Wands": 15,
+     "Paralysis": 13,
+     "Breath": 16,
+     "Spells": 16
+    },
+    "saves": {
+     "Death": 13,
+     "Wands": 15,
+     "Paralysis": 13,
+     "Breath": 16,
+     "Spells": 16
+    },
+    "thief_skills": {
+     "Climb Sheer Surfaces": 87,
+     "Find/Remove Traps": 10,
+     "Hide in Shadows": 10,
+     "Move Silently": 20,
+     "Open Locks": 15,
+     "Pick Pockets": 20,
+     "Hear Noise (in 6)": 2
+    },
+    "skills": {
+     "Attack": 0,
+     "Climb Sheer Surfaces": 87,
+     "Find/Remove Traps": 10,
+     "Hide in Shadows": 10,
+     "Move Silently": 20,
+     "Open Locks": 15,
+     "Pick Pockets": 20
+    },
+    "spells": [],
+    "features": [
+     "Thief skills",
+     "Backstab (+4, ×2 damage)",
+     "Leather armour only"
+    ],
+    "level": 1
+   },
+   "drops": []
+  },
+  {
+   "rules": "osr",
+   "name": "Aldric the Grey",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "abilities": {
+     "STR": -1,
+     "INT": 2,
+     "WIS": 0,
+     "DEX": 1,
+     "CON": 0,
+     "CHA": 0
+    },
+    "hp": 3,
+    "max_hp": 3,
+    "ac": 8,
+    "thac0": 19,
+    "to_hit": -1,
+    "damage": "1d4-1",
+    "weapons": [
+     {
+      "name": "Dagger",
+      "damage": "1d4-1",
+      "attack": "THAC0 19, -1"
+     }
+    ],
+    "stats": {
+     "Death": 13,
+     "Wands": 14,
+     "Paralysis": 13,
+     "Breath": 16,
+     "Spells": 15
+    },
+    "saves": {
+     "Death": 13,
+     "Wands": 14,
+     "Paralysis": 13,
+     "Breath": 16,
+     "Spells": 15
+    },
+    "skills": {
+     "Attack": -1
+    },
+    "features": [
+     "Spellbook: one 1st-level spell",
+     "No armour",
+     "Dagger only"
+    ],
+    "level": 1
+   },
+   "drops": []
+  },
+  {
+   "rules": "quorum",
+   "name": "Vesper",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "abilities": {
+     "STR": 0,
+     "DEX": 1,
+     "WIS": 2,
+     "INT": 2,
+     "CHA": 1
+    },
+    "attention": 3,
+    "refresh_attention": 3,
+    "hp": 1,
+    "max_hp": 1
+   },
+   "drops": []
+  },
+  {
+   "rules": "quorum",
+   "name": "Halden",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "abilities": {
+     "STR": 0,
+     "DEX": 0,
+     "WIS": 3,
+     "INT": 2,
+     "CHA": 1
+    },
+    "attention": 3,
+    "refresh_attention": 3,
+    "hp": 1,
+    "max_hp": 1
+   },
+   "drops": []
+  },
+  {
+   "rules": "quorum",
+   "name": "Moth",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "abilities": {
+     "STR": 0,
+     "DEX": 2,
+     "WIS": 2,
+     "INT": 2,
+     "CHA": 0
+    },
+    "attention": 3,
+    "refresh_attention": 3,
+    "hp": 1,
+    "max_hp": 1
+   },
+   "drops": []
+  },
+  {
+   "rules": "storyteller",
+   "name": "Detective Ruth Calder",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "freebies_left": 0,
+    "pools": {
+     "willpower": 6,
+     "humanity": 8
+    },
+    "willpower": 6,
+    "humanity": 8,
+    "hp": 7,
+    "max_hp": 7,
+    "health_marked": 0
+   },
+   "drops": []
+  },
+  {
+   "rules": "storyteller",
+   "name": "Jinx",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "freebies_left": 0,
+    "pools": {
+     "willpower": 7,
+     "humanity": 8
+    },
+    "willpower": 7,
+    "humanity": 8,
+    "hp": 7,
+    "max_hp": 7,
+    "health_marked": 0
+   },
+   "drops": []
+  },
+  {
+   "rules": "storyteller",
+   "name": "Agnes Pike",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "freebies_left": 0,
+    "pools": {
+     "willpower": 6,
+     "humanity": 8
+    },
+    "willpower": 6,
+    "humanity": 8,
+    "hp": 7,
+    "max_hp": 7,
+    "health_marked": 0
+   },
+   "drops": []
+  },
+  {
+   "rules": "tiny",
+   "name": "Pell Brightwater",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "weapon_group": "light melee",
+    "hp": 6,
+    "max_hp": 6,
+    "focus": false
+   },
+   "drops": []
+  },
+  {
+   "rules": "tiny",
+   "name": "Grumble",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "traits": [
+     "Goblin Agility",
+     "Sneaky",
+     "Nimble Fingers",
+     "Trapmaster"
+    ],
+    "weapon_group": "ranged",
+    "hp": 4,
+    "max_hp": 4,
+    "focus": false
+   },
+   "drops": []
+  },
+  {
+   "rules": "tiny",
+   "name": "Thora Ironvein",
+   "ok": true,
+   "issues": [],
+   "changes": {
+    "traits": [
+     "Dark Vision",
+     "Tough",
+     "Armor Master",
+     "Defender"
+    ],
+    "weapon_group": "heavy melee",
+    "hp": 10,
+    "max_hp": 10,
+    "focus": false
+   },
+   "drops": []
+  }
+ ],
+ "rolls": [
+  {
+   "rules": "osr",
+   "roll": "rolled",
+   "seed": 7,
+   "draft": {
+    "name": "Gunnar Stonefist",
+    "class": "Dwarf",
+    "alignment": "Lawful",
+    "rolled": {
+     "STR": 9,
+     "INT": 8,
+     "WIS": 9,
+     "DEX": 11,
+     "CON": 4,
+     "CHA": 9
+    },
+    "hp_roll": 6,
+    "weapon": "War hammer",
+    "armour": "Chain mail",
+    "shield": "Yes",
+    "languages": [
+     "Common",
+     "Lawful",
+     "Dwarvish",
+     "Gnomish",
+     "Goblin",
+     "Kobold"
+    ],
+    "background": "Exiled from the Iron Halls for a debt of honour he means to repay in gold.",
+    "gear": [
+     "Backpack",
+     "Iron rations (7 days)",
+     "Iron spikes (12)",
+     "Hammer",
+     "Torches (6)",
+     "Tinderbox",
+     "Waterskin",
+     "Gold pieces (40)"
+    ],
+    "scores": {
+     "STR": 9,
+     "INT": 8,
+     "WIS": 9,
+     "DEX": 11,
+     "CON": 4,
+     "CHA": 9
+    },
+    "abilities": {
+     "STR": 0,
+     "INT": -1,
+     "WIS": 0,
+     "DEX": 0,
+     "CON": -2,
+     "CHA": 0
+    },
+    "hp": 4,
+    "max_hp": 4,
+    "to_hit": 0,
+    "damage": "1d6",
+    "weapons": [
+     {
+      "name": "War hammer",
+      "damage": "1d6",
+      "attack": "THAC0 19, +0"
+     }
+    ],
+    "skills": {
+     "Attack": 0
+    }
+   },
+   "result": {
+    "ok": false,
+    "sheet": {
+     "name": "Gunnar Stonefist",
+     "class": "Dwarf",
+     "alignment": "Lawful",
+     "rolled": {
+      "STR": 9,
+      "INT": 8,
+      "WIS": 9,
+      "DEX": 11,
+      "CON": 4,
+      "CHA": 9
+     },
+     "hp_roll": 6,
+     "weapon": "War hammer",
+     "armour": "Chain mail",
+     "shield": "Yes",
+     "languages": [
+      "Common",
+      "Lawful",
+      "Dwarvish",
+      "Gnomish",
+      "Goblin",
+      "Kobold"
+     ],
+     "background": "Exiled from the Iron Halls for a debt of honour he means to repay in gold.",
+     "gear": [
+      "Backpack",
+      "Iron rations (7 days)",
+      "Iron spikes (12)",
+      "Hammer",
+      "Torches (6)",
+      "Tinderbox",
+      "Waterskin",
+      "Gold pieces (40)"
+     ],
+     "scores": {
+      "STR": 9,
+      "INT": 8,
+      "WIS": 9,
+      "DEX": 11,
+      "CON": 4,
+      "CHA": 9
+     },
+     "abilities": {
+      "STR": 0,
+      "INT": -1,
+      "WIS": 0,
+      "DEX": 0,
+      "CON": -2,
+      "CHA": 0
+     },
+     "hp": 4,
+     "max_hp": 4,
+     "to_hit": 0,
+     "damage": "1d6",
+     "weapons": [
+      {
+       "name": "War hammer",
+       "damage": "1d6",
+       "attack": "THAC0 19, +0"
+      }
+     ],
+     "skills": {
+      "Attack": 0
+     },
+     "ac": 4,
+     "thac0": 19,
+     "stats": {
+      "Death": 8,
+      "Wands": 9,
+      "Paralysis": 10,
+      "Breath": 13,
+      "Spells": 12
+     },
+     "saves": {
+      "Death": 8,
+      "Wands": 9,
+      "Paralysis": 10,
+      "Breath": 13,
+      "Spells": 12
+     },
+     "spells": [],
+     "features": [
+      "Infravision 60'",
+      "Detect construction tricks",
+      "Listen at doors 2-in-6"
+     ],
+     "level": 1
+    },
+    "issues": [
+     "A dwarf needs CON 9."
+    ],
+    "budgets": []
+   }
+  },
+  {
+   "rules": "coc7",
+   "roll": "characteristics",
+   "seed": 7,
+   "draft": {
+    "name": "Dr. Eleanor Vance",
+    "occupation": "Doctor of Medicine",
+    "age": 34,
+    "sex": "Woman",
+    "residence": "Arkham, Massachusetts",
+    "birthplace": "Boston, Massachusetts",
+    "method": "rolled",
+    "luck": 55,
+    "characteristics": {
+     "STR": 45,
+     "CON": 40,
+     "SIZ": 60,
+     "DEX": 45,
+     "APP": 40,
+     "INT": 55,
+     "POW": 35,
+     "EDU": 60
+    },
+    "occupation_skills": [
+     "First Aid",
+     "Language (Latin)",
+     "Medicine",
+     "Psychology",
+     "Science (Biology)",
+     "Science (Pharmacy)",
+     "Spot Hidden",
+     "Library Use"
+    ],
+    "skills": {
+     "Accounting": 5,
+     "Anthropology": 1,
+     "Appraise": 5,
+     "Archaeology": 1,
+     "Art/Craft (Photography)": 5,
+     "Art/Craft (Acting)": 5,
+     "Art/Craft (Literature)": 5,
+     "Charm": 15,
+     "Climb": 20,
+     "Credit Rating": 50,
+     "Cthulhu Mythos": 0,
+     "Disguise": 5,
+     "Dodge": 47,
+     "Drive Auto": 35,
+     "Electrical Repair": 10,
+     "Fast Talk": 5,
+     "Fighting (Brawl)": 25,
+     "Firearms (Handgun)": 20,
+     "Firearms (Rifle/Shotgun)": 25,
+     "First Aid": 60,
+     "History": 5,
+     "Intimidate": 15,
+     "Jump": 20,
+     "Language (Latin)": 40,
+     "Language (Own)": 60,
+     "Law": 5,
+     "Library Use": 30,
+     "Listen": 45,
+     "Locksmith": 1,
+     "Mechanical Repair": 10,
+     "Medicine": 66,
+     "Natural World": 10,
+     "Navigate": 10,
+     "Occult": 5,
+     "Operate Heavy Machinery": 1,
+     "Persuade": 40,
+     "Pilot (Aircraft)": 1,
+     "Psychoanalysis": 31,
+     "Psychology": 50,
+     "Ride": 5,
+     "Science (Biology)": 50,
+     "Science (Chemistry)": 1,
+     "Science (Pharmacy)": 30,
+     "Sleight of Hand": 10,
+     "Spot Hidden": 33,
+     "Stealth": 20,
+     "Survival": 10,
+     "Swim": 20,
+     "Throw": 20,
+     "Track": 10,
+     "Language (French)": 31
+    },
+    "gear": [
+     "Doctor's bag (scalpels, morphine, sutures)",
+     "Stethoscope",
+     "Fountain pen and casebook",
+     "1924 Packard sedan"
+    ],
+    "backstory": {
+     "description": "Tall, composed, ink on her cuffs; reading glasses pushed into greying hair.",
+     "ideology": "Every illness has a cause; she has not yet met one that didn't.",
+     "significant_people": "Her late mentor at St. Mary's, whose last notes she still cannot read.",
+     "meaningful_locations": "The St. Mary's Hospital morgue at night.",
+     "treasured_possessions": "Her father's silver pocket watch.",
+     "traits": "Calm under pressure; insufferably precise."
+    },
+    "hp": 10,
+    "max_hp": 10,
+    "magic_points": 7,
+    "max_magic_points": 7,
+    "sanity": 35,
+    "max_sanity": 35,
+    "mov": 7
+   },
+   "result": {
+    "ok": false,
+    "sheet": {
+     "name": "Dr. Eleanor Vance",
+     "occupation": "Doctor of Medicine",
+     "age": 34,
+     "sex": "Woman",
+     "residence": "Arkham, Massachusetts",
+     "birthplace": "Boston, Massachusetts",
+     "method": "rolled",
+     "luck": 55,
+     "characteristics": {
+      "STR": 45,
+      "CON": 40,
+      "SIZ": 60,
+      "DEX": 45,
+      "APP": 40,
+      "INT": 55,
+      "POW": 35,
+      "EDU": 60
+     },
+     "occupation_skills": [
+      "First Aid",
+      "Language (Latin)",
+      "Medicine",
+      "Psychology",
+      "Science (Biology)",
+      "Science (Pharmacy)",
+      "Spot Hidden",
+      "Library Use"
+     ],
+     "skills": {
+      "Accounting": 5,
+      "Anthropology": 1,
+      "Appraise": 5,
+      "Archaeology": 1,
+      "Art/Craft (Photography)": 5,
+      "Art/Craft (Acting)": 5,
+      "Art/Craft (Literature)": 5,
+      "Charm": 15,
+      "Climb": 20,
+      "Credit Rating": 50,
+      "Cthulhu Mythos": 0,
+      "Disguise": 5,
+      "Dodge": 47,
+      "Drive Auto": 35,
+      "Electrical Repair": 10,
+      "Fast Talk": 5,
+      "Fighting (Brawl)": 25,
+      "Firearms (Handgun)": 20,
+      "Firearms (Rifle/Shotgun)": 25,
+      "First Aid": 60,
+      "History": 5,
+      "Intimidate": 15,
+      "Jump": 20,
+      "Language (Latin)": 40,
+      "Language (Own)": 60,
+      "Law": 5,
+      "Library Use": 30,
+      "Listen": 45,
+      "Locksmith": 1,
+      "Mechanical Repair": 10,
+      "Medicine": 66,
+      "Natural World": 10,
+      "Navigate": 10,
+      "Occult": 5,
+      "Operate Heavy Machinery": 1,
+      "Persuade": 40,
+      "Pilot (Aircraft)": 1,
+      "Psychoanalysis": 31,
+      "Psychology": 50,
+      "Ride": 5,
+      "Science (Biology)": 50,
+      "Science (Chemistry)": 1,
+      "Science (Pharmacy)": 30,
+      "Sleight of Hand": 10,
+      "Spot Hidden": 33,
+      "Stealth": 20,
+      "Survival": 10,
+      "Swim": 20,
+      "Throw": 20,
+      "Track": 10,
+      "Language (French)": 31
+     },
+     "gear": [
+      "Doctor's bag (scalpels, morphine, sutures)",
+      "Stethoscope",
+      "Fountain pen and casebook",
+      "1924 Packard sedan"
+     ],
+     "backstory": {
+      "description": "Tall, composed, ink on her cuffs; reading glasses pushed into greying hair.",
+      "ideology": "Every illness has a cause; she has not yet met one that didn't.",
+      "significant_people": "Her late mentor at St. Mary's, whose last notes she still cannot read.",
+      "meaningful_locations": "The St. Mary's Hospital morgue at night.",
+      "treasured_possessions": "Her father's silver pocket watch.",
+      "traits": "Calm under pressure; insufferably precise."
+     },
+     "hp": 10,
+     "max_hp": 10,
+     "magic_points": 7,
+     "max_magic_points": 7,
+     "sanity": 35,
+     "max_sanity": 35,
+     "mov": 7,
+     "build": 0,
+     "damage_bonus": "None",
+     "spending_level": "Wealthy ($50/day)",
+     "cash": "$250",
+     "assets": "$25,000",
+     "weapons": [
+      {
+       "name": "Unarmed",
+       "skill": "Fighting (Brawl)",
+       "damage": "1D3",
+       "range": "—",
+       "attacks": "1",
+       "ammo": "—",
+       "malf": "—"
+      }
+     ]
+    },
+    "issues": [
+     "Personal interest points: 235 spent of 110."
+    ],
+    "budgets": [
+     {
+      "label": "Occupation points",
+      "used": 240,
+      "total": 240,
+      "section": "skills"
+     },
+     {
+      "label": "Personal interest points",
+      "used": 235,
+      "total": 110,
+      "section": "skills"
+     }
+    ]
+   }
+  }
+ ],
+ "strength_ninety": [
+  "Characteristic points: 510 spent of 460."
+ ]
+}
