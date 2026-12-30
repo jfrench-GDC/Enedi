@@ -30,6 +30,7 @@ pub mod executor;
 pub mod frame;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod game_files;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod gm_context;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod gm_desk;
@@ -85,6 +86,8 @@ pub mod scenario_file;
 pub mod scenario_play;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod scenario_seed;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod scene_graph;
 pub mod seat_view;
 pub mod session_host;
 pub mod sheet;
@@ -100,9 +103,12 @@ mod symbol_dice;
 pub mod table_ai;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod table_cli;
+mod table_facts;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod table_host;
 pub mod try_it;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod typed_line;
 pub mod voice;
 pub mod wav;
 pub mod wave3;

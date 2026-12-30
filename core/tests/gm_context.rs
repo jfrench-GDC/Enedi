@@ -1,7 +1,7 @@
 //! The AI GM reads the live table, speaks only what every seat may hear, and
 //! changes nothing the GM did not allow.
 
-use enedi_core::gm_context::{context, prompt, proposal};
+use enedi_core::gm_context::{context, grounded, prompt, prompt_to, proposal, Outcome};
 use enedi_core::scenario_play::{apply, begin, learn, start, Authority};
 use serde_json::{json, Value};
 
@@ -67,19 +67,29 @@ fn the_prompt_holds_the_live_table_and_only_what_every_seat_may_hear() {
         "ada",
         "I greet Mara.",
     );
-    let words = json!(sent.messages).to_string();
+    let look = prompt(&table, &[], "ada", "I look about.");
+    let spoken_to = json!(sent.messages).to_string();
+    let scene = json!(look.messages).to_string();
     for open in [
         "Wet boards.",
         "A crate",
         "Mara",
         "Curt.",
-        "The tide is late.",
-        "The bell rang twice.",
-        "Find a way in.",
         "Dry and patient.",
     ] {
-        assert!(words.contains(open), "missing {open}: {words}");
+        assert!(scene.contains(open), "missing {open}: {scene}");
+        assert!(spoken_to.contains(open), "missing {open}: {spoken_to}");
     }
+    // What the players know belongs to the scene, and what Mara knows to Mara.
+    for (known, there, elsewhere) in [
+        ("The bell rang twice.", &scene, &spoken_to),
+        ("Find a way in.", &scene, &spoken_to),
+        ("The tide is late.", &spoken_to, &scene),
+    ] {
+        assert!(there.contains(known), "missing {known}: {there}");
+        assert!(!elsewhere.contains(known), "{known}: {elsewhere}");
+    }
+    let words = format!("{scene}{spoken_to}");
     for hidden in [
         "The tide turns at nine",
         "runs the smugglers",
@@ -193,4 +203,72 @@ fn a_provider_that_failed_or_was_cancelled_says_nothing_and_changes_nothing() {
         assert_eq!(out.error.as_deref(), Some(error));
         assert!(out.narration.is_empty() && out.commands.is_empty());
     }
+}
+
+#[test]
+fn a_person_answers_from_their_own_knowledge_and_nobody_elses() {
+    let mut table = table();
+    table["scenario"]["npcs"].as_array_mut().unwrap().extend([
+        json!({"id": "tom", "name": "Tom", "location": "quay",
+               "knowledge": ["Mara keeps a red lantern under the stairs."]}),
+        json!({"id": "far", "name": "Isolde", "location": "vault",
+               "knowledge": ["The crown lies in the cistern."]}),
+    ]);
+    let line = "Mara, what do you hide?";
+    let to_mara = prompt(&table, &[], "ada", line);
+    let words = json!(to_mara.messages).to_string();
+    assert!(words.contains("Tom"), "Tom is in sight: {words}");
+    for other in ["red lantern", "crown", "Isolde"] {
+        assert!(!words.contains(other), "leaked {other}: {words}");
+    }
+    let said = |reply: &str, person: Option<&str>| {
+        grounded(&table, &[], line, reply, person, &to_mara, &[])
+    };
+    assert_eq!(
+        said(
+            "Mara: \"The tide is late. I keep a red lantern under the stairs. Ask Isolde.\"\nTom: \"She lies.\"\nAda: \"I see.\"\nGulls cry.",
+            Some("mara")
+        ),
+        "Mara: \"The tide is late.\"\nGulls cry."
+    );
+    // Someone in another place cannot be made to answer.
+    let far = prompt_to(&table, &[], "ada", "Isolde?", Some("far"), None);
+    assert!(!json!(far.messages).to_string().contains("crown"));
+}
+
+#[test]
+fn the_gm_is_told_what_the_table_did_with_a_line() {
+    let table = table();
+    let ask = |outcome: &Outcome| {
+        let sent = prompt_to(&table, &[], "ada", "I open the crate.", None, Some(outcome));
+        sent.messages.last().unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let idle = ask(&Outcome::default());
+    assert!(idle.starts_with("Ada: I open the crate."), "{idle}");
+    assert!(idle.contains("these words changed nothing"), "{idle}");
+    let played = ask(&Outcome {
+        played: vec!["Ada: Pry it open. Total 14.".into()],
+        read: vec!["The lid gives.".into()],
+        refused: Some("Take the rope. Your hands are full.".into()),
+    });
+    assert!(!played.contains("changed nothing"), "{played}");
+    for told in ["Total 14.", "The lid gives.", "Your hands are full."] {
+        assert!(played.contains(told), "missing {told}: {played}");
+    }
+}
+
+#[test]
+fn a_name_the_player_says_does_not_silence_the_gm() {
+    let table = table();
+    let line = "Is there a vault here?";
+    let asked = prompt(&table, &[], "ada", line);
+    let reply = "You see no vault from the quay.";
+    assert_eq!(grounded(&table, &[], line, reply, None, &asked, &[]), reply);
+    assert_eq!(
+        grounded(&table, &[], "I wait.", reply, None, &asked, &[]),
+        ""
+    );
 }

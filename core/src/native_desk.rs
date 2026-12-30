@@ -1570,7 +1570,7 @@ fn rolls_seen(campaign: &Value, seat: &str, role: &str) -> Option<Value> {
                 .as_str()
                 .and_then(|id| id.strip_prefix("enemy-"));
             shown["by"] = json!(by.or_else(|| unnamed.map(str::to_string)));
-            shown["says"] = json!(roll_words(roll));
+            shown["says"] = json!(crate::table_facts::roll_words(roll));
             for key in ["procedure", "visibility", "owner"] {
                 shown.as_object_mut().unwrap().remove(key);
             }
@@ -1578,48 +1578,6 @@ fn rolls_seen(campaign: &Value, seat: &str, role: &str) -> Option<Value> {
         })
         .collect();
     (!seen.is_empty()).then(|| json!({"number": kept["number"], "rolls": seen}))
-}
-
-/// What the dice came to, in a line: "Total 11 (8, +3) against 10", or the symbols they show.
-fn roll_words(roll: &Value) -> String {
-    if roll["total"].is_null() {
-        let mut found: Vec<(String, i64)> = Vec::new();
-        for (name, count) in roll["dice"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|die| die["shows"].as_object())
-            .flatten()
-        {
-            let count = count.as_i64().unwrap_or(0);
-            match found.iter_mut().find(|row| row.0 == *name) {
-                Some(row) => row.1 += count,
-                None => found.push((name.clone(), count)),
-            }
-        }
-        let shown: Vec<String> = found
-            .iter()
-            .map(|(name, n)| format!("{name} {n}"))
-            .collect();
-        return if shown.is_empty() {
-            "Nothing shows.".into()
-        } else {
-            shown.join(" · ")
-        };
-    }
-    let total = roll["total"].as_i64().unwrap_or(0);
-    let mut words = match (roll["counts"] == json!(true), total) {
-        (true, 1) => "1 success".to_string(),
-        (true, _) => format!("{total} successes"),
-        _ => format!("Total {total}"),
-    };
-    if let Some(bonus) = roll["bonus"].as_i64() {
-        words.push_str(&format!(" with {bonus:+}"));
-    }
-    if let Some(against) = roll["against"].as_i64() {
-        words.push_str(&format!(" · against {against}"));
-    }
-    words
 }
 
 pub(crate) fn authored_panel(campaign: &Value, projected: &Value, seat: &str, role: &str) -> Value {

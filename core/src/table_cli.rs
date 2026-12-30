@@ -14,6 +14,7 @@ use crate::native_host::NativeHost;
 use crate::scenario_check;
 use crate::scenario_seed::{campaign_from_scenario, scenario_is_catalog};
 use crate::table_ai::{self, TableAi, Turn};
+use crate::typed_line;
 
 /// Read the file with the Rust importer and say what it kept.
 pub fn import(scenario: &str) -> Result<String, String> {
@@ -259,7 +260,13 @@ fn stand_in(turns: Vec<(String, String)>) -> Result<String, String> {
                 .iter_mut()
                 .rev()
                 .find(|(line, _)| asked.contains(json!(line).to_string().trim_matches('"')));
-            let words = said.map(|(_, reply)| std::mem::take(reply));
+            // First the table asks which press a line means. The script has only
+            // the telling, so it is kept for the question after that.
+            let words = if asked.contains(typed_line::ASKING) {
+                Some(json!({"choice": 0, "to": 0}).to_string())
+            } else {
+                said.map(|(_, reply)| std::mem::take(reply))
+            };
             let body = json!({"choices": [{"message": {"content": words}}]}).to_string();
             let _ = write!(
                 stream,
