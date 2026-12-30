@@ -1,16 +1,19 @@
 //! What a table keeps of the commands it has settled: the receipt that answers a
-//! repeated command, and the campaign's command log.
+//! repeated command, the campaign's command log, and what its characters remember.
 //!
-//! Both grow with every action, and an action needs only its own entries. They are
+//! All of them grow with every action, and an action needs only its own entries. They are
 //! kept beside the table's state, and saved one row each.
 
 use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
 
+use crate::remembered::MEMORIES;
+
 const RECEIPTS: &str = "receipts";
 
-/// The rows of one kind, by command id. `log:<campaign>` is that campaign's log.
+/// The rows of one kind, by id. `log:<campaign>` is that campaign's log, and
+/// `memory:<campaign>` what its characters saw and heard.
 #[derive(Default, Clone, PartialEq)]
 pub struct Past(BTreeMap<String, Map<String, Value>>);
 
@@ -21,7 +24,15 @@ fn log_of(campaign: &str) -> String {
     format!("log:{campaign}")
 }
 
+fn memory_of(campaign: &str) -> String {
+    format!("memory:{campaign}")
+}
+
 fn rows_at<'a>(state: &'a mut Value, kind: &str) -> Option<&'a mut Map<String, Value>> {
+    if let Some(campaign) = kind.strip_prefix("memory:") {
+        let rows = state.get_mut("campaigns")?.get_mut(campaign)?;
+        return rows.get_mut(MEMORIES)?.as_object_mut();
+    }
     let slot = match kind.strip_prefix("log:") {
         None => state.get_mut(kind),
         Some(campaign) => state
@@ -35,7 +46,10 @@ fn rows_at<'a>(state: &'a mut Value, kind: &str) -> Option<&'a mut Map<String, V
 
 fn kinds(state: &Value) -> Vec<String> {
     let campaigns = state.get("campaigns").and_then(Value::as_object);
-    let logs = campaigns.into_iter().flatten().map(|(id, _)| log_of(id));
+    let logs = campaigns
+        .into_iter()
+        .flatten()
+        .flat_map(|(id, _)| [log_of(id), memory_of(id)]);
     std::iter::once(RECEIPTS.to_string()).chain(logs).collect()
 }
 
@@ -73,6 +87,14 @@ impl Past {
             rows.iter()
                 .map(|(id, row)| (kind.as_str(), id.as_str(), row))
         })
+    }
+
+    /// What the characters of one campaign remember, oldest first.
+    pub(crate) fn memories(&self, campaign: &str) -> Vec<&Value> {
+        let rows = self.0.get(&memory_of(campaign));
+        let mut rows: Vec<&Value> = rows.into_iter().flatten().map(|(_, row)| row).collect();
+        rows.sort_by_key(|row| number(row));
+        rows
     }
 
     pub fn insert(&mut self, (kind, id, row): Row) {

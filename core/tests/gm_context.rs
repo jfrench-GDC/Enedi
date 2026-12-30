@@ -392,3 +392,36 @@ fn a_person_keeps_a_hidden_thing_to_themselves_until_a_player_names_it() {
     assert_eq!(said("Mara, what have you there?"), "");
     assert_eq!(said("Mara, do you have the ledger?"), reply);
 }
+
+#[test]
+fn a_person_recalls_what_they_heard_and_not_what_was_said_elsewhere() {
+    let mut table = ember_hollow();
+    let mut memories = serde_json::Map::new();
+    let mut heard = |place: &str, who: &str, words: &str| {
+        let seq = memories.len() + 1;
+        let row = json!({"seq": seq, "place": place, "who": [who, "pc"], "words": words});
+        memories.insert(format!("m{seq}"), row);
+    };
+    heard(
+        "the-square",
+        "maren",
+        "Vessa: I promise to bring back the ember.",
+    );
+    for n in 0..9 {
+        heard("the-square", "maren", &format!("Vessa: Idle talk {n}."));
+    }
+    heard("the-bridge", "halven", "Vessa: I shall burn the bridge.");
+    table["memories"] = serde_json::Value::Object(memories);
+    let told = |line: &str| {
+        let sent = prompt_to(&table, &[], "pc", line, Some("maren"), None);
+        json!(sent.messages).to_string()
+    };
+    // What bears on the line comes back, however much was said since.
+    let words = told("Do you remember my promise?");
+    assert!(words.contains("at The Square, Vessa: I promise"), "{words}");
+    assert!(words.contains("Idle talk 8") && !words.contains("Idle talk 0"));
+    assert!(!words.contains("burn the bridge"), "{words}");
+    // The players' desks and the scene are told nothing of it.
+    let scene = prompt(&table, &[], "pc", "I look about.");
+    assert!(!json!(scene.messages).to_string().contains("I promise"));
+}

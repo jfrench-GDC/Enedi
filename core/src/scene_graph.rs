@@ -14,6 +14,7 @@ use serde_json::{json, Map, Value};
 
 use crate::graph_mirror;
 use crate::provider::phrase_in_sentence;
+use crate::remembered;
 use crate::scenario_play::{self, document};
 use crate::table_facts::{self, Looks, Standing};
 
@@ -27,6 +28,7 @@ pub struct SceneGraph {
     seats: Vec<String>,
     counts: Vec<Standing>,
     looks: Vec<Looks>,
+    memories: usize,
 }
 
 /// A campaign with the graph that is in step with it.
@@ -255,6 +257,11 @@ pub(crate) fn notes(value: &Value) -> Vec<String> {
 
 impl SceneGraph {
     pub fn of(campaign: &Value) -> Self {
+        Self::recalling(campaign, remembered::of(campaign))
+    }
+
+    /// The same, for a campaign whose `memories` are kept beside it.
+    pub(crate) fn recalling(campaign: &Value, memories: Vec<&Value>) -> Self {
         let doc = document(campaign);
         let here = text(campaign, "current_location").to_string();
         let seats = scenario_play::seats(campaign);
@@ -381,6 +388,14 @@ impl SceneGraph {
             let data = json!({"who": row.who, "now": row.now});
             node(&format!("count:{at}"), "count", &row.label, data);
         }
+        for row in &memories {
+            let id = format!("memory:{}", row["seq"]);
+            let data = json!({"place": row["place"], "words": row["words"]});
+            node(&id, "memory", "", data);
+            for who in rows(row, "who").filter_map(Value::as_str) {
+                edges.push(edge(who, &id, "remembers"));
+            }
+        }
         Self {
             graph: json!({
                 "current_location": here,
@@ -392,7 +407,21 @@ impl SceneGraph {
             seats,
             counts,
             looks,
+            memories: memories.len(),
         }
+    }
+
+    pub(crate) fn memories(&self) -> usize {
+        self.memories
+    }
+
+    /// What someone saw and heard: (place, words), oldest first.
+    pub(crate) fn remembers(&self, who: &str) -> Vec<(&str, &str)> {
+        rows(&self.graph, "edges")
+            .filter(|row| row["relation"] == "remembers" && row["src"] == who)
+            .map(|row| &self.graph["entities"][text(row, "dst")]["data"])
+            .map(|data| (self.name(text(data, "place")), text(data, "words")))
+            .collect()
     }
 
     /// Every count that all the players may read.

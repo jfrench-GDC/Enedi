@@ -528,7 +528,7 @@ fn play_line(
 
 /// The deeds a table remembers since it held `count` of them, the last being
 /// `last`. A full memory drops its oldest, so the count alone cannot tell.
-fn newer<'a>(campaign: &'a Value, count: usize, last: Option<&Value>) -> Vec<&'a Value> {
+pub(crate) fn newer<'a>(campaign: &'a Value, count: usize, last: Option<&Value>) -> Vec<&'a Value> {
     let rows: Vec<&Value> = table_facts::lately(campaign).collect();
     let from = match last {
         Some(last) => rows

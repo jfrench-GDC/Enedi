@@ -8,9 +8,13 @@
 //! back is a proposal: its words are checked against what is still hidden,
 //! and its actions become `scenario` commands that the host may refuse.
 
+use std::collections::BTreeSet;
+
 use serde_json::{json, Value};
 
-use crate::provider::{assemble_messages, gate_actions, ground_speech, phrase_in_sentence};
+use crate::provider::{
+    assemble_messages, gate_actions, ground_speech, phrase_in_sentence, HISTORY,
+};
 use crate::scenario_play;
 use crate::scene_graph::{notes, Familiar, SceneGraph, Seen};
 use crate::table_facts::{self, seat_name};
@@ -92,6 +96,17 @@ pub fn prompt_to<'a>(
 ) -> Prompt {
     let Seen { campaign, graph } = table.into();
     let person = person.filter(|person| graph.stands_here(person));
+    let past = history(
+        campaign,
+        transcript,
+        line,
+        person.map(|person| (&*graph, person)),
+    );
+    let mut state = told(campaign, &graph, person);
+    if let Some(person) = person {
+        let hidden = hidden(campaign, transcript, line, Some((&graph, person)));
+        state.push_str(&recalled(&graph, person, line, &past, &hidden));
+    }
     let speaker = if seat.is_empty() {
         line.to_string()
     } else {
@@ -109,13 +124,8 @@ pub fn prompt_to<'a>(
     Prompt {
         messages: assemble_messages(
             &system(campaign, &graph, person),
-            &told(campaign, &graph, person),
-            &history(
-                campaign,
-                transcript,
-                line,
-                person.map(|person| (&*graph, person)),
-            ),
+            &state,
+            &past,
             &asked,
             "narrate",
             "",
@@ -257,6 +267,63 @@ fn came_of_it(campaign: &Value, outcome: &Outcome) -> String {
         ));
     }
     out.join("\n")
+}
+
+/// How many things a person recalls for one reply. The local models are small.
+const RECALLED: usize = 6;
+
+/// What a person saw and heard before what `past` still holds: what bears on
+/// `line` first, and then the latest.
+fn recalled(
+    graph: &SceneGraph,
+    person: &str,
+    line: &str,
+    past: &[Value],
+    hidden: &[String],
+) -> String {
+    let words = |text: &str| -> BTreeSet<String> {
+        text.split(|c: char| !c.is_alphanumeric())
+            .filter(|word| word.chars().count() > 3)
+            .map(str::to_lowercase)
+            .collect()
+    };
+    let asked = words(line);
+    let recent = &past[past.len().saturating_sub(HISTORY)..];
+    let still_told = |heard: &str| {
+        let bare = heard.split_once(": ").map_or(heard, |(_, words)| words);
+        bare == line
+            || recent
+                .iter()
+                .any(|row| text(row, "content").contains(heard) || text(row, "content") == bare)
+    };
+    let mut rows: Vec<(usize, usize, String)> = graph
+        .remembers(person)
+        .into_iter()
+        .enumerate()
+        .filter(|(_, (_, heard))| !still_told(heard))
+        .map(|(at, (place, heard))| {
+            let bears = words(heard).intersection(&asked).count();
+            let heard = ground_speech(heard, hidden);
+            let at_place = match place {
+                "" => String::new(),
+                place => format!("at {place}, "),
+            };
+            (bears, at, format!("  - {at_place}{heard}"))
+        })
+        .filter(|(_, _, row)| !row.trim_end().ends_with(','))
+        .collect();
+    rows.sort_by_key(|(bears, at, _)| std::cmp::Reverse((*bears, *at)));
+    rows.truncate(RECALLED);
+    rows.sort_by_key(|(_, at, _)| *at);
+    if rows.is_empty() {
+        return String::new();
+    }
+    let rows: Vec<String> = rows.into_iter().map(|(_, _, row)| row).collect();
+    let name = graph.name(person);
+    format!(
+        "\nWhat {name} saw and heard earlier, oldest first:\n{}",
+        rows.join("\n")
+    )
 }
 
 /// What was said and done since the party came here. Whoever they spoke to

@@ -21,6 +21,7 @@ use crate::catalogue_play::live::{Answer, LiveTable, Opening};
 use crate::connections::{body_time, read_before, Place, HEAD_TIME, WRITE_TIMEOUT};
 use crate::content;
 use crate::past_commands::Past;
+use crate::remembered;
 use crate::scenario_edit;
 use crate::scenario_file::{self, Expect};
 use crate::scenario_seed::{campaign_from_parts, campaign_from_scenario, scenario_is_catalog};
@@ -151,7 +152,8 @@ impl NativeHost {
         }
         persist(path, campaign_id, &state)?;
         let past = Past::split(&mut state);
-        let graph = SceneGraph::of(&state["campaigns"][campaign_id]);
+        let graph =
+            SceneGraph::recalling(&state["campaigns"][campaign_id], past.memories(campaign_id));
         Ok(Self {
             path: path.to_string(),
             campaign_id: campaign_id.to_string(),
@@ -710,6 +712,7 @@ impl NativeHost {
             return Ok(());
         };
         let mut past = locked(&self.past);
+        remembered::keep(state, &mut next, &self.campaign_id);
         let shown = Past::split(&mut next);
         if let Some(news) = past.news(given, &shown) {
             Store::open(&self.path)?.save_session_step(&self.campaign_id, &next, &news)?;
@@ -721,21 +724,25 @@ impl NativeHost {
             persist(&self.path, &self.campaign_id, &whole)?;
             *past = replaced;
         }
-        self.stand(state, next);
+        self.stand(state, next, &past);
         Ok(())
     }
 
     /// Go on from `next`, which holds all of its settled commands.
     fn hold(&self, state: &mut Value, mut next: Value) {
-        *locked(&self.past) = Past::split(&mut next);
-        self.stand(state, next);
+        let mut past = locked(&self.past);
+        *past = Past::split(&mut next);
+        self.stand(state, next, &past);
     }
 
     /// Put `next` on the table, and bring the graph in step with its campaign.
-    fn stand(&self, state: &mut Value, next: Value) {
+    fn stand(&self, state: &mut Value, next: Value, past: &Past) {
         let campaign = &next["campaigns"][&self.campaign_id];
-        if state["campaigns"][&self.campaign_id] != *campaign {
-            *locked(&self.graph) = Arc::new(SceneGraph::of(campaign));
+        let memories = past.memories(&self.campaign_id);
+        let mut graph = locked(&self.graph);
+        if state["campaigns"][&self.campaign_id] != *campaign || graph.memories() != memories.len()
+        {
+            *graph = Arc::new(SceneGraph::recalling(campaign, memories));
         }
         *state = next;
     }

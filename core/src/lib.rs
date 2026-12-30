@@ -75,6 +75,7 @@ pub mod provider;
 #[cfg(feature = "python")]
 mod python_persist;
 pub mod rehearsal;
+pub(crate) mod remembered;
 pub mod replay;
 pub mod resolution;
 pub mod rule_words;
