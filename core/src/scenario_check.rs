@@ -21,6 +21,7 @@ pub fn issues(document: &Value) -> Vec<String> {
     aims(document, &mut out);
     journal(document, &mut out);
     out.extend(crate::journeys::misshapen(document));
+    unreachable(document, &mut out);
     if rows(document, "objectives").next().is_none() {
         out.push("warning: no objectives defined".into());
     }
@@ -36,6 +37,38 @@ pub fn summary(document: &Value) -> String {
         count("locations"),
         count("encounters")
     )
+}
+
+/// A place no exit leads to. A draft may hold one, and a rule may send the party there.
+pub(crate) fn unreachable(document: &Value, out: &mut Vec<String>) {
+    let start = text(document, "starting_location");
+    if start.is_empty() {
+        return;
+    }
+    let mut reached = BTreeSet::from([start]);
+    let mut pending = vec![start];
+    while let Some(current) = pending.pop() {
+        for place in rows(document, "locations").filter(|place| text(place, "id") == current) {
+            for exit in rows(place, "exits").filter_map(Value::as_str) {
+                if reached.insert(exit) {
+                    pending.push(exit);
+                }
+            }
+        }
+    }
+    let named = |place| match text(place, "name") {
+        "" => quoted(text(place, "id")),
+        name => quoted(name),
+    };
+    let from = rows(document, "locations")
+        .find(|place| text(place, "id") == start)
+        .map_or_else(|| quoted(start), named);
+    for place in rows(document, "locations").filter(|place| !reached.contains(text(place, "id"))) {
+        out.push(format!(
+            "warning: no exits lead from {from} to {}. Players can only get there if a rule moves them.",
+            named(place)
+        ));
+    }
 }
 
 fn encounters(document: &Value, out: &mut Vec<String>) {
@@ -179,6 +212,24 @@ mod tests {
         let mut document = harbour();
         document["locations"][0]["features"] = json!([]);
         document["play"] = json!({"topics": [{"gives": [{"do": "learn", "fact": "tide"}]}]});
+        assert_eq!(issues(&document), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_place_no_exit_leads_to_is_a_warning() {
+        let mut document = json!({
+            "starting_location": "quay",
+            "locations": [
+                {"id": "quay", "name": "Quay", "exits": ["inn"]},
+                {"id": "inn", "exits": ["quay"]},
+                {"id": "loft", "name": "Loft", "exits": ["inn"]}],
+            "objectives": [{"name": "Leave"}]
+        });
+        assert_eq!(
+            issues(&document),
+            ["warning: no exits lead from 'Quay' to 'Loft'. Players can only get there if a rule moves them."]
+        );
+        document["locations"][1]["exits"] = json!(["loft"]);
         assert_eq!(issues(&document), Vec::<String>::new());
     }
 

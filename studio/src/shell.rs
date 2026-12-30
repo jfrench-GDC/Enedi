@@ -1444,7 +1444,8 @@ pub fn small_caps(k: &Kit, size: f32) -> TextStyle {
 
 /// What the last action said. A refused save on a rules page shows here too.
 fn toolbar_note(s: &Studio, k: &Kit) -> Option<El> {
-    let summary = toolbar_status(&s.status);
+    let status = current_status(s);
+    let summary = toolbar_status(status);
     if summary.is_empty() {
         return None;
     }
@@ -1453,11 +1454,11 @@ fn toolbar_note(s: &Studio, k: &Kit) -> Option<El> {
     Some(
         text(summary)
             .font(k.ty.small)
-            .color(status_color(&s.status))
+            .color(status_color(status))
             .max_w(status_cap)
             .min_w(0.0)
             .truncate_fade()
-            .help(s.status.clone())
+            .help(status.to_owned())
             .key("toolbar-status"),
     )
 }
@@ -1835,6 +1836,13 @@ pub fn flash_pill(s: &Studio, k: &Kit, window_w: f32) -> Option<El> {
     )
 }
 
+/// What the last action said, unless an edit since then has made it untrue.
+pub fn current_status(s: &Studio) -> &str {
+    let saved = s.status.starts_with("Saved revision")
+        || s.status.starts_with("Scenario is already up to date");
+    if s.dirty && saved { "" } else { &s.status }
+}
+
 /// Short toolbar line for save/check notes. Full detail stays in `status` (inspector / hover).
 pub fn toolbar_status(status: &str) -> String {
     let status = status.trim();
@@ -1999,6 +2007,23 @@ mod tests {
         assert_eq!(cover_initials("Ember Hollow"), "EH");
         assert_eq!(cover_initials("The Haunting"), "TH");
         assert_eq!(cover_initials("   "), "·");
+    }
+
+    #[test]
+    fn an_edit_clears_the_last_saves_message() {
+        let mut s = super::Studio::sample();
+        for said in [
+            "Saved revision abcdef12.",
+            "Scenario is already up to date.",
+        ] {
+            s.status = said.into();
+            s.dirty = false;
+            assert_eq!(super::current_status(&s), said);
+            s.dirty = true;
+            assert_eq!(super::current_status(&s), "");
+        }
+        s.status = "Not written. The file changed.".into();
+        assert_eq!(super::current_status(&s), "Not written. The file changed.");
     }
 
     #[test]

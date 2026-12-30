@@ -667,6 +667,9 @@ pub fn import_warnings(queue: &Value, document: &Value) -> Vec<String> {
             stock.join(" and ")
         ));
     }
+    let mut alone = Vec::new();
+    crate::scenario_check::unreachable(document, &mut alone);
+    warnings.extend(alone.iter().map(|line| line.replacen("warning: n", "N", 1)));
     warnings
 }
 

@@ -451,8 +451,9 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
     }
     page = page.child(draft_actions(s, k));
     page = page.child(kit_stamps(s, k));
-    if !s.status.is_empty() {
-        page = page.child(shell::prose(k, &s.status));
+    let status = shell::current_status(s);
+    if !status.is_empty() {
+        page = page.child(shell::prose(k, status));
     }
     let page = col()
         .w_full()
