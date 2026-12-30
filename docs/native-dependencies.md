@@ -2,7 +2,7 @@
 
 What a campaign needs besides Rust, and what in this repository still uses Python.
 
-A campaign needs no Python to start, play, save or replay. That holds for procedure games made from a blank book, for all 23 shipped rulebooks, and for rulebooks edited or copied from them. `enedi_host` runs the table, and Studio and Stats call the same Rust code. A save that was made on the Python rules is refused with a plain message, and its file is left as it was.
+A campaign needs no Python to start, play, save or replay. That holds for procedure games made from a blank book, for all 23 shipped rulebooks, and for rulebooks edited or copied from them. `enedi_host` runs the table, and Studio and its Playtest page call the same Rust code. A save that was made on the Python rules is refused with a plain message, and its file is left as it was.
 
 ## Decisions that moved to Rust
 
@@ -15,7 +15,7 @@ Each row was played side by side with the Python rules until both gave the same 
 | Dicebound's pools, omens, light and marks | `core/src/catalogue_play` | Every place of Nightmare Dicebound, and a yard fight | `core/tests/recorded_play.rs`, `core/tests/recorded_tables.rs` |
 | A whole table: what each screen shows, characters, the GM's powers, typed turns, commands sent twice, restarts, an edited scenario, the save and the play log | `core/src/catalogue_play/live.rs`, `core/src/native_host.rs` | 65 tables of all 23 shipped rulebooks | `core/tests/recorded_tables.rs` |
 | Rulebooks edited or copied from a shipped one | `core/src/catalogue_play` | 52 tables | `core/tests/recorded_tables.rs` |
-| Games that Stats plays by itself, and their replay | `core/src/stats` | 21 games, each played twice and replayed | `core/tests/recorded_tables.rs` |
+| Games that the Playtest page plays by itself, and their replay | `core/src/stats` | 21 games, each played twice and replayed | `core/tests/recorded_tables.rs` |
 | Procedure games | `core/src/executor.rs`, `core/src/session_host.rs` | 461 tapes | `core/tests/executor_tapes.rs` |
 
 `engine/tests/record_play.py` and `engine/tests/record_table.py` made the recordings. Each keeps a game only when the comparison with the Python rules passed.

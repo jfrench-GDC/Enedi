@@ -9061,6 +9061,91 @@ with tempfile.TemporaryDirectory() as directory:
         }
     }
 
+    /// The scenario board's Playtest page: loaded, empty, failed, and one playthrough.
+    /// `cargo test shoot_playtest_page -- --ignored`.
+    #[test]
+    #[ignore]
+    fn shoot_playtest_page() {
+        use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer};
+        let runs: Vec<_> = (0..9)
+            .map(|n| {
+                serde_json::json!({
+                    "id": format!("run-{n}"),
+                    "outcome": (["won", "lost", "incomplete"][n % 3]),
+                    "play_source": if n % 2 == 0 { "scripted" } else { "human" },
+                    "deterministic": n % 2 == 0,
+                    "last_location_name": "The Harbour Inn", "revision_short": "3f2a91c",
+                    "action_count": 12 + n, "roll_count": n,
+                })
+            })
+            .collect();
+        let loaded = serde_json::json!({
+            "empty": false,
+            "kpi": {"runs": 9, "win_rate": 33.3, "loss_rate": 33.3, "incomplete_rate": 33.4,
+                    "median_events": 14, "p90_events": 20, "deterministic_pct": 55.6},
+            "outcomes": {"won": 3, "lost": 3, "incomplete": 3},
+            "routes": [{"name": "The Harbour Inn", "rate": 100.0}, {"name": "The Square", "rate": 66.7},
+                       {"name": "The Warehouse", "rate": 22.2}],
+            "discoveries": [{"name": "Loose plank", "rate": 44.4}],
+            "stuck": [{"kind": "locked door", "count": 5}, {"kind": "out of reach", "count": 2}],
+            "versions": [{"revision_short": "3f2a91c", "play_count": 6, "win_rate": 50.0, "is_live": true},
+                         {"revision_short": "91bc04e", "play_count": 3, "win_rate": 0.0}],
+            "playthroughs": runs,
+        });
+        let empty = serde_json::json!({"empty": true, "playthroughs": []});
+        let run = serde_json::json!({
+            "header": {"outcome": "won", "play_source": "scripted", "deterministic": true,
+                       "last_location_name": "The Harbour Inn", "revision_short": "3f2a91c",
+                       "replayable": true},
+            "path": [{"name": "The Square"}, {"name": "The Harbour Inn"}],
+            "timeline": [{"kind": "action", "type": "travel"}, {"kind": "event", "type": "arrived"}],
+            "rolls": [{"purpose": "Notice", "formula": "1d20+2", "total": 15, "outcome": "success"}],
+            "blocked": [{"kind": "locked door", "reason": "It needs a key."}],
+            "objectives": [{"name": "Find the ledger", "status": "done"}],
+        });
+        let gpu = Gpu::headless();
+        std::fs::create_dir_all("/tmp/playtest").ok();
+        for (width, height) in [(1440u32, 900u32), (1024, 1400)] {
+            let mut renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
+            let target = Offscreen::new(&gpu.device, width * 2, height * 2);
+            for shot in ["loaded", "focused", "empty", "failed", "run"] {
+                let env = Env {
+                    system_dark: true,
+                    scale: 2.0,
+                };
+                let size = (width as f32, height as f32);
+                let mut rt = Runtime::new(Studio::sample(), view, size, env);
+                rt.state.surface = crate::model::Surface::Board;
+                rt.state.section = crate::model::Section::Stats;
+                rt.state.selection = crate::model::Selection::StatsOverview;
+                match shot {
+                    "empty" => rt.state.stats_dashboard = Some(empty.clone()),
+                    "failed" => rt.state.stats_jobs.fail("The campaign file is locked."),
+                    "run" => {
+                        rt.state.selection = crate::model::Selection::Playthrough("run-0".into());
+                        rt.state.stats_dossier = Some(run.clone());
+                    }
+                    _ => {
+                        rt.state.stats_dashboard = Some(loaded.clone());
+                        if shot == "focused" {
+                            rt.state.stats_focus_campaign = Some("run-1".into());
+                        }
+                    }
+                }
+                rt.invalidate();
+                settle(&mut rt);
+                renderer.render_runtime_to_offscreen(&gpu.device, &gpu.queue, &target, &mut rt);
+                rune::render::write_png(
+                    std::path::Path::new(&format!("/tmp/playtest/{shot}-{width}.png")),
+                    width * 2,
+                    height * 2,
+                    &target.read(&gpu.device),
+                )
+                .expect("png");
+            }
+        }
+    }
+
     /// The builder with its sidebar shut and open. `cargo test shoot_character_builder -- --ignored`.
     /// `DM_DEMO_STATES` names another folder of `chargen-*.json` table states to draw.
     #[test]

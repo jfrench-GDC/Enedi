@@ -622,7 +622,7 @@ fn section_bar(s: &Studio, k: &Kit) -> El {
         (4, "Flow"),
         (7, "Rules"),
         (5, "Sheets"),
-        (6, "Stats"),
+        (6, "Playtest"),
     ] {
         let on = s.section.index() == index;
         bar = bar.child(
@@ -642,7 +642,7 @@ fn section_bar(s: &Studio, k: &Kit) -> El {
 
 fn inspector(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
     if !s.shows_board_inspector() {
-        // Stats owns the full main pane; RHSP is omitted via shows_board_inspector.
+        // Playtest owns the full main pane; RHSP is omitted via shows_board_inspector.
         return col().key("stats-no-inspector").w(0.0).h_full();
     }
     // The inspector owns its rail + scrolling page, like the desk RHSP.
