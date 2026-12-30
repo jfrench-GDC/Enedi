@@ -120,6 +120,13 @@ impl Desk {
     }
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+impl Desk {
+    pub(crate) fn host_process(&mut self) -> Option<&mut Child> {
+        self.host.as_mut().map(|(child, _)| child)
+    }
+}
+
 impl Drop for Desk {
     fn drop(&mut self) {
         if self.native {
@@ -847,6 +854,7 @@ fn native_job(job: &Job) -> DeskNote {
     let http_state =
         crate::native_table::desk_http(job.port, &job.token, job.gm, "GET", "/api/state", None);
     if http_state.is_ok() {
+        let mut message = None;
         if let Some((path, body)) = job.action.as_ref().filter(|_| job.editor == 0) {
             let parsed = serde_json::from_str(body).unwrap_or(Value::Null);
             match crate::native_table::desk_http(
@@ -879,13 +887,18 @@ fn native_job(job: &Job) -> DeskNote {
                         }
                     }
                     return DeskNote {
-                        state: Some(state.clone()),
-                        gm: job.gm.then_some(state),
+                        state: Some(state),
+                        gm: native_world(job),
                         error,
                         ..DeskNote::default()
                     };
                 }
-                Ok(_) => {}
+                Ok(reply) => {
+                    message = reply["message"]
+                        .as_str()
+                        .filter(|text| !text.is_empty())
+                        .map(str::to_owned);
+                }
                 Err(error) => {
                     return DeskNote {
                         error: Some(error),
@@ -912,8 +925,9 @@ fn native_job(job: &Job) -> DeskNote {
             None,
         ) {
             Ok(state) => DeskNote {
-                state: Some(state.clone()),
-                gm: job.gm.then_some(state),
+                state: Some(state),
+                gm: native_world(job),
+                message,
                 ..DeskNote::default()
             },
             Err(error) => DeskNote {
@@ -945,6 +959,14 @@ fn native_job(job: &Job) -> DeskNote {
             ..DeskNote::default()
         },
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn native_world(job: &Job) -> Option<Value> {
+    let read = || {
+        crate::native_table::desk_http(job.port, &job.token, job.gm, "GET", "/api/gm/world", None)
+    };
+    job.gm.then(read).and_then(Result::ok)
 }
 
 /// The GM face reads the whole world beside the table state.
@@ -1414,6 +1436,11 @@ mod live_tests {
     #[test]
     fn a_solo_player_makes_a_character_and_finishes_a_roll_after_a_restart() {
         crate::native_table::tests::a_solo_player_makes_a_character_and_finishes_a_roll_after_a_restart();
+    }
+
+    #[test]
+    fn a_person_runs_a_table_from_the_gm_desk() {
+        crate::native_table::tests::a_person_runs_a_table_from_the_gm_desk();
     }
 
     #[test]
