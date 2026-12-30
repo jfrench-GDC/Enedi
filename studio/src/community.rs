@@ -3,7 +3,7 @@
 use rune::{El, TextEdit, col, row, text};
 use rune_kit::{Button, ButtonVariant, Field, Kit, SegmentedControl, Switch, TextArea, TextInput};
 
-use crate::model::Studio;
+use crate::model::{CatalogItem, Studio};
 use crate::money;
 use crate::shell;
 use crate::store::{AI_USES, Installed, Listing, REASONS, SubmitDraft};
@@ -27,7 +27,7 @@ pub fn shelf(s: &Studio, k: &Kit, kind: &str) -> El {
             Some(_) => format!("{} · In library", listing.owner_name),
             None => listing.owner_name.clone(),
         };
-        let art = crate::store::cover(&listing.id, shell::COVER_CARD_W);
+        let art = crate::listings::listing_art(listing, shell::COVER_CARD_W);
         covers.push(
             shell::cover_with_art(k, &listing.title, &foot, on, art.as_ref())
                 .on_press(move |s: &mut Studio| s.pick_community(&id))
@@ -143,7 +143,18 @@ pub fn panel(s: &Studio, k: &Kit, kind: &str) -> Option<El> {
                         .w_full()
                         .key("community-add"),
                 )
-                .child(shell::prose(k, &free_line(s, listing)).key("community-price"));
+                .child(
+                    shell::prose(
+                        k,
+                        &free_line(
+                            s,
+                            "The seller",
+                            listing.price_minor,
+                            &listing.price_currency,
+                        ),
+                    )
+                    .key("community-price"),
+                );
         }
     }
     if let Some(mine) = installed {
@@ -162,12 +173,20 @@ pub fn panel(s: &Studio, k: &Kit, kind: &str) -> Option<El> {
 }
 
 /// Nothing is charged, so a planned price is always shown as one for later.
-pub fn free_line(s: &Studio, listing: &Listing) -> String {
+pub fn free_line(s: &Studio, who: &str, minor: i64, code: &str) -> String {
     let free = "Free while the store is in early access.";
-    match money::shown(s, listing.price_minor, &listing.price_currency) {
-        Some(price) => format!("{free} The seller plans to ask {price} later."),
+    match money::shown(s, minor, code) {
+        Some(price) => format!("{free} {who} plans to ask {price} later."),
         None => free.into(),
     }
+}
+
+/// The planned price of a built-in item, once an admin set one.
+pub fn catalog_price(s: &Studio, k: &Kit, item: &CatalogItem) -> Option<El> {
+    (item.price_minor > 0).then(|| {
+        let line = free_line(s, "Enedi", item.price_minor, &item.price_currency);
+        shell::prose(k, &line).key("shop-price")
+    })
 }
 
 /// Which version a saved campaign plays, and the versions to go back to.
@@ -345,7 +364,7 @@ pub(crate) fn note(k: &Kit, value: &str, key: &str) -> El {
         .key(key.to_string())
 }
 
-fn draft_input(
+pub(crate) fn draft_input(
     k: &Kit,
     label: &str,
     placeholder: &str,
@@ -370,7 +389,7 @@ fn draft_input(
         .build(k)
 }
 
-fn draft_area(
+pub(crate) fn draft_area(
     k: &Kit,
     label: &str,
     edit: &TextEdit,

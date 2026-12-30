@@ -61,6 +61,7 @@ pub(crate) use reading::typed_setting;
 pub use samples::*;
 pub use scenario::*;
 use scene_audio::*;
+pub use shop::CatalogItem;
 pub use surfaces::*;
 
 pub struct AbilityDraft {
