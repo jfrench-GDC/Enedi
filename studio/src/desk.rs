@@ -847,7 +847,10 @@ fn story(s: &Studio, k: &Kit) -> El {
             .child(opening)
             .child(composer(s, k).w_full().max_w(720.0));
     }
-    if state.is_some_and(|state| state.get("seated") == Some(&Value::Bool(false))) {
+    // The person running the table has no seat to choose.
+    if s.desk_face == DeskFace::Player
+        && state.is_some_and(|state| state.get("seated") == Some(&Value::Bool(false)))
+    {
         let state = state.unwrap();
         let mut seats = col().w_full().max_w(440.0).gap(8.0).key("desk-seat-picker");
         let solo_host = s.desk.as_ref().is_some_and(|desk| !desk.is_guest())
