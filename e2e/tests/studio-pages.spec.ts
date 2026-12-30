@@ -147,6 +147,9 @@ test("rows added on the board are saved in the browser and are there when it ope
   await open(page, table, "/edit");
   await press(page, "NPCs");
   await settledClick(added.nth(0));
+  // A new NPC opens on their sheet, and the cards are one press away.
+  await expect(page.getByRole("textbox", { name: "Mannerisms", exact: true })).toBeAttached();
+  await press(page, "All NPCs");
   await expect(button(page, /^Person New/)).toBeAttached();
   await press(page, "Flow");
   await settledClick(added.nth(0));
@@ -164,6 +167,7 @@ test("rows added on the board are saved in the browser and are there when it ope
   await expect(button(page, /The tide turns at nine\./)).toBeAttached();
   await expect(button(page, /^Aim New aim/)).toBeAttached();
   await press(page, "NPCs");
+  await press(page, "All NPCs");
   await expect(button(page, /^Person New/)).toBeAttached();
 });
 

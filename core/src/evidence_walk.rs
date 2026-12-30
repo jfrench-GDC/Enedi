@@ -1,7 +1,9 @@
-//! What a character can know, walked from a campaign's own places, people and facts.
+//! What a character can reach in a table's graph: the walk that says what the AI
+//! GM may let them name.
+
+use std::collections::{HashMap, HashSet};
 
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet};
 
 struct Being {
     id: String,

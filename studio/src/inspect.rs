@@ -9,6 +9,8 @@ use crate::icons;
 use crate::model::{Selection, Studio};
 use crate::shell;
 
+#[path = "character.rs"]
+pub mod character;
 #[path = "inspect_clocks.rs"]
 mod clocks;
 #[path = "inspect_fields.rs"]
@@ -81,7 +83,7 @@ fn tab_mark(tab: &str) -> &'static rune::Icon {
         "Doors" => &icons::MAP,
         "Check" => &icons::JOURNAL_EVIDENCE,
         "Outcomes" => &icons::FACE_RESOLVE,
-        "Story" => &icons::RAIL_JOURNAL,
+        "Story" | "Brief" => &icons::RAIL_JOURNAL,
         "Lines" => &icons::QUILL,
         "Text" => &icons::SCROLL,
         "Effects" => &icons::CHEST,
@@ -131,6 +133,10 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
             format!("{place} · {id}"),
             &["Basics", "Check", "Outcomes", "Audio"],
         ),
+        // The page holds the sheet, so the panel shows what comes of it.
+        Selection::Person(id) if s.open_character().is_some() => {
+            ("Person", id.clone(), &["Brief", "Lines", "Audio"])
+        }
         Selection::Person(id) => ("Person", id.clone(), &["Basics", "Story", "Lines", "Audio"]),
         Selection::Item(id) => (
             "Item",
@@ -171,14 +177,13 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         .map(|edit| edit.text.as_str())
         .and_then(|current| tabs.iter().copied().find(|tab| *tab == current))
         .unwrap_or(tabs[0]);
-    let mut page = col()
-        .w_full()
-        .gap(12.0)
-        .pt(6.0)
-        .px(16.0)
-        .pb(16.0)
-        .child(shell::stack_title(k, title));
-    if !id.is_empty() {
+    let mut page = col().w_full().gap(12.0).pt(6.0).px(16.0).pb(16.0).child(
+        match s.open_character().filter(|_| tab == "Brief") {
+            Some(person) => shell::stack_title(k, &format!("What {} has to go on", person.name)),
+            None => shell::stack_title(k, title),
+        },
+    );
+    if !id.is_empty() && tab != "Brief" {
         page = page.child(shell::kicker(k, &id));
     }
     if let Some(scene) = s
@@ -294,7 +299,19 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         (Selection::Person(_), "Basics") => body
             .child(line(k, s, "Name", "name"))
             .child(place_choice(k, s, layer, "Location", "place"))
-            .child(portrait_choice(k, s, layer)),
+            .child(portrait_choice(k, s, layer))
+            .child({
+                let id = id.clone();
+                Button::new("Open the character sheet")
+                    .variant(ButtonVariant::Outline)
+                    .on_press(move |s: &mut Studio| s.open_character_sheet(&id))
+                    .build(k)
+                    .key("open-character-sheet")
+            }),
+        (Selection::Person(_), "Brief") => match (s.open_scenario(), s.open_character()) {
+            (Some(scene), Some(person)) => body.child(character::panel(s, k, scene, person)),
+            _ => body,
+        },
         (Selection::Person(_), "Story") => body
             .child(area(k, s, "Personality", "personality"))
             .child(area(k, s, "What they want", "motivations"))
@@ -382,7 +399,21 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
                 "requires_fact",
                 fact_options(s, "Nothing in particular"),
             )),
-        (Selection::Sheet(_), "Basics") => body.child(line(k, s, "Name", "name")),
+        (Selection::Sheet(_), "Basics") => body
+            .child(line(k, s, "Name", "name"))
+            .child(shell::prose(
+                k,
+                "Whoever can see this character knows how they look, and the AI GM is told.",
+            ))
+            .child(area(k, s, "Appearance", "sheet.appearance"))
+            .child(area(k, s, "Clothing", "sheet.clothing"))
+            .child(line(k, s, "How they move", "sheet.movement"))
+            .child(line(
+                k,
+                s,
+                "What stands out",
+                "sheet.distinguishing_features",
+            )),
         (Selection::Sheet(_), _) => body.child(sheet_fields(s, k)),
         (Selection::Reaction(_), _) => body
             .child(line(k, s, "Name", "name"))
@@ -1123,6 +1154,10 @@ fn sheet_fields(s: &Studio, k: &Kit) -> El {
     };
     let mut column = col().w_full().gap(8.0);
     for field in &sheet.fields {
+        // How they look is on the first tab.
+        if enedi_core::scene_graph::LOOKS.contains(&field.key.as_str()) {
+            continue;
+        }
         let label = field.key.replace('_', " ");
         let draft = format!("sheet.{}", field.key);
         column = match parts(field) {

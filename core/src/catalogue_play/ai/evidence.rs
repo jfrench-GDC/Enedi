@@ -11,7 +11,7 @@ use super::shown;
 use crate::catalogue_play::speech::pattern;
 use crate::catalogue_play::table::Table;
 use crate::catalogue_play::value::*;
-use crate::{graph_mirror, provider};
+use crate::{evidence_walk, provider};
 
 /// How many moves and lines of a debate the model is reminded of.
 const LATEST: usize = 10;
@@ -112,7 +112,7 @@ fn thing(object: &Value) -> String {
 
 impl Table {
     pub(super) fn reach(&self, who: &str) -> BTreeSet<String> {
-        graph_mirror::evidence_of_campaign(&self.campaign, who)
+        evidence_walk::evidence_of_campaign(&self.campaign, who)
             .into_iter()
             .collect()
     }

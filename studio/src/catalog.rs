@@ -705,6 +705,24 @@ pub fn read_scenario(path: &std::path::Path) -> Option<Scenario> {
 }
 
 /// The desktop and the page read a scenario from the same text the same way.
+/// The open scenario as it would be saved now.
+pub(crate) fn drafted(scene: &Scenario) -> Result<serde_json::Value, String> {
+    let journal = scene.source_journal.as_deref();
+    let base = parse_scenario(
+        std::path::Path::new(&scene.file),
+        &scene.source_yaml,
+        journal,
+    )
+    .ok_or("Save this adventure once to see this.")?;
+    let as_value = |scene: &Scenario| serde_json::to_value(scene).map_err(|err| err.to_string());
+    crate::scenario_author::drafted(
+        &scene.source_yaml,
+        journal,
+        &as_value(&base)?,
+        &as_value(scene)?,
+    )
+}
+
 fn parse_scenario(path: &std::path::Path, text: &str, journal: Option<&str>) -> Option<Scenario> {
     let report_text = enedi_core::content::import_scenario_parts(text, journal);
     let report: serde_json::Value = serde_json::from_str(&report_text).ok()?;
@@ -996,6 +1014,7 @@ fn people_of(value: Option<&Value>) -> Vec<Person> {
                 portrait: field(map, "portrait"),
                 knowledge: lines_text(map.get(Value::String("knowledge".into()))),
                 relationships: lines_text(map.get(Value::String("relationships".into()))),
+                sheet: character_sheet(map),
                 reacts_to: id_list(map.get(Value::String("reacts_to".into()))).join(", "),
                 plea_dc: line_map
                     .and_then(|row| row.get(Value::String("plea_dc".into())))
@@ -1020,6 +1039,34 @@ fn people_of(value: Option<&Value>) -> Vec<Person> {
             })
         })
         .collect()
+}
+
+fn character_sheet(map: &serde_yaml::Mapping) -> crate::model::CharacterSheet {
+    use enedi_core::content::{SHEET_LINES, SHEET_ROWS, SHEET_TEXTS};
+    let texts = SHEET_TEXTS.iter().map(|key| (*key, field(map, key)));
+    let held = |key: &str| lines_text(map.get(Value::String(key.into())));
+    let lists = SHEET_LINES.iter().map(|key| (*key, held(key)));
+    let row = |map: &serde_yaml::Mapping| {
+        let cells = map
+            .iter()
+            .filter_map(|(key, value)| Some((key.as_str()?, scalar(value))));
+        cells.map(|(key, value)| (key.to_string(), value)).collect()
+    };
+    crate::model::CharacterSheet {
+        words: texts
+            .chain(lists)
+            .filter(|(_, words)| !words.is_empty())
+            .map(|(key, words)| (key.to_string(), words))
+            .collect(),
+        rows: SHEET_ROWS
+            .iter()
+            .map(|(key, _, _)| {
+                let list = rows(map.get(Value::String((*key).into())));
+                (key.to_string(), list.map(row).collect::<Vec<_>>())
+            })
+            .filter(|(_, rows)| !rows.is_empty())
+            .collect(),
+    }
 }
 
 fn items_of(value: Option<&Value>) -> Vec<Item> {

@@ -16,14 +16,14 @@ diff -u docs/mechanics-inventory.tsv /tmp/mechanics-inventory.tsv
 
 | Scope | Scanned | With candidates |
 |---|---:|---:|
-| Rust core | 154 | 123 |
-| Native Studio | 134 | 101 |
+| Rust core | 159 | 127 |
+| Native Studio | 136 | 103 |
 | Website program | 10 | 6 |
 | Site, design, platform and other files | 68 | 27 |
-| Data and configuration | 103 | 67 |
+| Data and configuration | 106 | 69 |
 | Tools and workflows | 36 | 9 |
-| Tests and fixtures | 230 | 185 |
-| Total | 735 | 518 |
+| Tests and fixtures | 230 | 186 |
+| Total | 745 | 527 |
 
 Columns count lines containing game vocabulary, possible dispatch, state lookups and policy terms. A line can belong to several columns. The final column samples the first six matching lines. The scan includes comments and embedded tests. A hit is a prompt for review. It cannot detect every numeric constant, indirect lookup, generated branch or implicit default. The findings below come from tracing selected high-risk consumers. The inventory does not certify every line reviewed.
 

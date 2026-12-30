@@ -13,6 +13,7 @@ pub mod campaign_backup;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod catalogue_play;
 mod catalogues;
+pub mod character_brief;
 pub mod checks;
 pub mod clocks;
 mod compiler;
@@ -24,6 +25,7 @@ pub mod creation_plan;
 pub mod desk_voice;
 pub mod disclosure;
 pub mod document;
+pub mod evidence_walk;
 pub mod executor;
 pub mod frame;
 #[cfg(not(target_arch = "wasm32"))]
@@ -35,8 +37,6 @@ pub mod gm_desk;
 mod gm_hand;
 #[cfg(not(target_arch = "wasm32"))]
 mod gm_words;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod graph_mirror;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod host_http;
 #[cfg(not(target_arch = "wasm32"))]
@@ -81,7 +81,6 @@ pub mod scenario_file;
 pub mod scenario_play;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod scenario_seed;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod scene_graph;
 pub mod seat_view;
 pub mod session_host;

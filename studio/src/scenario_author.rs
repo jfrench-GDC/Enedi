@@ -1242,6 +1242,69 @@ fn item(row: Value, before: &Value, after: &Value) -> Result<Value, String> {
     Ok(Value::Object(row))
 }
 
+fn character_sheet(
+    row: &mut Map<String, Value>,
+    before: &Value,
+    after: &Value,
+) -> Result<(), String> {
+    use enedi_core::content::{SHEET_LINES, SHEET_ROWS, SHEET_TEXTS};
+    for (keys, convert) in [(SHEET_TEXTS, Convert::Text), (SHEET_LINES, Convert::Lines)] {
+        for key in keys {
+            let words = &after["words"][*key];
+            if before["words"][*key] != *words {
+                set(row, key, words, convert)?;
+            }
+        }
+    }
+    for (key, _, _) in SHEET_ROWS {
+        if before["rows"][*key] == after["rows"][*key] {
+            continue;
+        }
+        let rows = after["rows"][*key].as_array().into_iter().flatten();
+        let rows: Vec<Value> = rows.filter_map(|row| sheet_row(key, row)).collect();
+        if rows.is_empty() {
+            row.remove(*key);
+        } else {
+            row.insert((*key).into(), json!(rows));
+        }
+    }
+    Ok(())
+}
+
+/// A row as the file holds it. One that the author has only added, and not said
+/// anything in, is left out.
+fn sheet_row(list: &str, row: &Value) -> Option<Value> {
+    let said = |value: &Value| value.as_str().is_some_and(|words| !words.trim().is_empty());
+    let cells: Map<String, Value> = row
+        .as_object()?
+        .iter()
+        .filter(|(_, value)| said(value))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    // A place says nothing by itself: how well they know it, or what they think of it, does.
+    let says: &[&str] = match list {
+        "known_places" if cells.contains_key("place") => &["how", "note"],
+        "known_places" => &["note"],
+        "hidden_things" => &["item", "name", "note"],
+        "knows" => &["person", "tie", "feels"],
+        _ => &["text", "needs"],
+    };
+    let said = says.iter().any(|key| cells.contains_key(*key));
+    said.then_some(Value::Object(cells))
+}
+
+/// The scenario as it would be saved now, read back by the engine's own reader.
+pub fn drafted(
+    source: &str,
+    journal: Option<&str>,
+    before: &Value,
+    after: &Value,
+) -> Result<Value, String> {
+    let current = read_document_text(source, journal)?;
+    let merged = scenario_edit::merge(&current, &board_changes(&current, before, after)?);
+    read_document_text(&merged.to_string(), journal)
+}
+
 fn person(row: Value, before: &Value, after: &Value) -> Result<Value, String> {
     let mut row = row.as_object().cloned().unwrap_or_default();
     if before.get("knife") != after.get("knife") {
@@ -1258,11 +1321,15 @@ fn person(row: Value, before: &Value, after: &Value) -> Result<Value, String> {
         &mut row,
         &without(
             before,
-            &["lines", "sounds", "plea_dc", "knife_dc", "clocks", "knife"],
+            &[
+                "lines", "sounds", "plea_dc", "knife_dc", "clocks", "knife", "sheet",
+            ],
         ),
         &without(
             after,
-            &["lines", "sounds", "plea_dc", "knife_dc", "clocks", "knife"],
+            &[
+                "lines", "sounds", "plea_dc", "knife_dc", "clocks", "knife", "sheet",
+            ],
         ),
         &[
             ("id", "id", Convert::Text),
@@ -1277,6 +1344,7 @@ fn person(row: Value, before: &Value, after: &Value) -> Result<Value, String> {
             ("reacts_to", "reacts_to", Convert::Csv),
         ],
     )?;
+    character_sheet(&mut row, &before["sheet"], &after["sheet"])?;
     if before.get("clocks") != after.get("clocks") && after.get("clocks").is_some() {
         let clocks = after.get("clocks").cloned().unwrap_or(json!([]));
         if clocks.as_array().is_some_and(Vec::is_empty) {

@@ -97,7 +97,7 @@ of the graph is being built in Rust, in work of its own.
 
 | Retired file | What checks it now |
 | --- | --- |
-| `test_graph.py`, `test_mnestic_parity.py`, `test_mnestic_incremental.py`, `test_ontology.py` | `core/src/graph_mirror.rs` and `core/tests/gm_context.rs` for what the AI GM may say. The live graph's own Rust tests take over: the sealed chart, reading a pack changes nothing, an unreached name is dropped, opening the barrel, the cast-off, what an NPC sees around them (two tests), the ceiling on what the skiffman may say, and keeping the evidence after the file is opened again. |
+| `test_graph.py`, `test_mnestic_parity.py`, `test_mnestic_incremental.py`, `test_ontology.py` | `core/src/evidence_walk.rs` and `core/tests/gm_context.rs` for what the AI GM may say. The live graph's own Rust tests take over: the sealed chart, reading a pack changes nothing, an unreached name is dropped, opening the barrel, the cast-off, what an NPC sees around them (two tests), the ceiling on what the skiffman may say, and keeping the evidence after the file is opened again. |
 | `test_graph_quorum_memory.py`, `test_pack_provenance.py` | `core/tests/recorded_tables.rs` plays Quorum through a scripted GM and a restart. Gone: the older Quorum's own warrant rows in the graph. |
 | `test_speech_grounding.py` | `ground_speech_drops_a_forbidden_name` in `core/src/provider.rs`, and `a_reply_cannot_name_what_is_still_hidden` in `core/tests/gm_context.rs` |
 

@@ -16,6 +16,7 @@ mod assets;
 mod board;
 mod book;
 mod cards;
+mod character;
 mod check;
 mod clips;
 mod dice;
@@ -52,6 +53,7 @@ use book::{
     KIT_EFFECT_EXTRA_KEYS, KIT_EFFECT_SCALAR_KEYS, format_id_list, format_tag_map,
     free_kit_table_id, patch_effect_field, patch_effect_list_field, valid_kit_entry_id,
 };
+pub use character::{cell_key, place_key, word_key};
 #[cfg(test)]
 use check::scenario_knowledge;
 use kernel::engine_number;
@@ -199,6 +201,10 @@ pub struct Studio {
     pub drafts: HashMap<String, TextEdit>,
     /// Which audio menu is open, by its select key.
     pub audio_menu: String,
+    /// How wide the page of a character sheet is. A narrow one stacks its fields.
+    pub sheet_width: f32,
+    /// Links that a character sheet offered and the author turned down.
+    pub declined_links: std::collections::HashSet<(String, String)>,
     /// The audio card whose mixer is open. Empty leaves every card on play and the wave.
     pub audio_edit: String,
     /// The loop currently playing, which scenario it belongs to, and its filename.
@@ -577,6 +583,8 @@ impl Studio {
             body_edit: TextEdit::new(""),
             drafts: HashMap::new(),
             audio_menu: String::new(),
+            sheet_width: 1000.0,
+            declined_links: Default::default(),
             audio_edit: String::new(),
             preview: None,
             filter_voice: None,
