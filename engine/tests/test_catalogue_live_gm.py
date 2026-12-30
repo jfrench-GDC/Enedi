@@ -9,13 +9,14 @@ from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
+import yaml
 
 from dmcore import serve
 from dmcore.provider import SCRIPTED_HOLDING, ScriptedProvider
 from dmcore.serve import build_app
 
 from . import test_catalogue_live_table as live
-from .test_catalogue_live_table import Seat, _host, _log, _saved, _scenario
+from .test_catalogue_live_table import SCENARIOS, Seat, _host, _log, _saved, _scenario
 from .test_catalogue_play_parity import _differences
 
 DECIDER, NARRATOR = "small-judge", "teller"
@@ -194,6 +195,114 @@ def test_nobody_chose_a_model_so_a_person_runs_the_table(tmp_path):
     with _host(_scenario("ember_hollow", tmp_path), tmp_path / "table.sqlite", host, gm=settings):
         status, state = host.ask("/api/state")
         assert status == 200 and state["gm_mode"] == "human"
+
+
+@pytest.mark.parametrize("provider", ["ollama", "routed"])
+@pytest.mark.parametrize("said, kind", [("I look around", "glance"), ("I wait", "")])
+def test_a_model_does_not_walk_a_player_who_only_looks(provider, said, kind, tmp_path):
+    with _table(tmp_path, provider, name="nightmare_dicebound") as (model, _host, player, _database):
+        before = player.ask("/api/state")[1]
+        walk = {"type": "move", "location": "the-causeway"}
+        model.replies = [{"narration": "You climb to the causeway.", "actions": [walk]},
+                         {"narration": "The lamp swings over wet boards.", "actions": []}]
+        status, state = player.ask("/api/turn", {"text": said})
+        assert status == 200, state
+        assert state["location"]["id"] == before["location"]["id"] == "the-dock"
+        # The walk would have cost a round, and the fog there a point of Sanity and an omen.
+        assert state["pc"]["sanity"] == before["pc"]["sanity"] and not state["last_omen"]
+        assert "The lamp swings" in _said(state) and "climb to the causeway" not in _said(state)
+        kinds = [(row.get("meta") or {}).get("kind") for row in state["transcript"]]
+        assert "move" not in kinds and (not kind or kind in kinds)
+
+        model.replies = [{"narration": "", "actions": [walk]}, {"narration": "Stone stairs.", "actions": []}]
+        status, state = player.ask("/api/turn", {"text": "I look around, then walk up to the causeway"})
+        assert status == 200 and state["location"]["id"] == "the-causeway", state
+
+
+def test_the_question_to_a_small_model_names_no_real_place(tmp_path):
+    with _table(tmp_path, "routed", name="nightmare_dicebound") as (model, _host, player, _database):
+        player.ask("/api/turn", {"text": "I wait"})
+        shapes = model.asked[0]["messages"][0]["content"].split("GAME STATE\n")[0]
+        assert '{"type":"glance"' in shapes
+        for real in ("the-causeway", "lantern", "barrel", "ashward", "jamersons-letter", "the-captain"):
+            assert real not in shapes
+
+
+ROLLED = ["ember_hollow", "nightmare_dicebound", "the_haunting", "lattice_handshake", "vampire_smoke",
+          "year_zero_smoke", "army-of-the-damned",
+          *(f"fixtures/{game}_minimal" for game in ("brp", "d20", "fate", "fifth", "fitd", "fourth", "gurps", "icrpg", "ore", "osr",
+                                                    "storyteller"))]
+
+
+@pytest.mark.parametrize("provider", ["ollama", "routed"])
+@pytest.mark.parametrize("name", ROLLED)
+def test_the_sample_check_is_one_the_game_rolls(name, provider, tmp_path):
+    with _table(tmp_path, provider, name=name) as (model, _host, player, _database):
+        player.ask("/api/turn", {"text": "I wait"})
+        told = model.asked[0]["messages"][0]["content"]
+        assert "[check]" not in told
+        shapes = [line.strip().rstrip(",") for line in told.splitlines() if '"check"' in line]
+        shape = json.loads(shapes[-1])
+        if name != "the_haunting" or provider == "routed":
+            names = shape["ability"].removeprefix("<one of: ").removesuffix(">").split(", ")
+            assert ("Spot Hidden" in names) == (name in ("the_haunting", "fixtures/brp_minimal"))
+            # A model that copies the brackets has asked for nothing.
+            before = _said(player.ask("/api/state")[1])
+            model.replies = [{"narration": "", "actions": [shape]}]
+            status, state = player.ask("/api/turn", {"text": "I try"})
+            assert status == 200 and "one of" not in _said(state) and not state["waiting"], before
+            shape["ability"] = names[0]
+        model.replies = [{"narration": "", "actions": [shape]}, *[{"narration": "So.", "actions": []}] * 4]
+        status, state = player.ask("/api/turn", {"text": "I try it"})
+        assert status == 200 and state["waiting"] == "Waiting for the roll", state["transcript"][-3:]
+        for _ in range(4):
+            status, state = player.ask("/api/act", {"type": "continue_roll"})
+            assert status == 200, state
+            if not state["waiting"]:
+                break
+        kinds = [(row.get("meta") or {}).get("kind") for row in state["transcript"]]
+        assert "rejection" not in kinds, state["transcript"][-3:]
+
+
+@pytest.mark.parametrize("name", ["ember_hollow", "nightmare_dicebound", "the_haunting", "army-of-the-damned",
+                                  "lattice_handshake", "vampire_smoke", "year_zero_smoke"])
+def test_what_an_author_tells_the_gm_stays_with_the_gm(name, tmp_path):
+    book = yaml.safe_load((SCENARIOS / f"{name}.yaml").read_text(encoding="utf-8"))
+    book.pop("journal_file", None)
+    for at, meeting in enumerate(book.get("encounters") or []):
+        meeting["note"] = f"PRIVATE meeting {at}"
+        meeting["reward"] = [f"PRIVATE reward {at}"]
+    for at, person in enumerate(book.get("npcs") or []):
+        person.update(motivations=f"PRIVATE wish {at}", personality=f"PRIVATE manner {at}")
+    for fact in book.get("facts") or []:
+        if fact.get("kind") == "gm_secret":
+            fact["text"] = "PRIVATE secret"
+    written = tmp_path / "book.yaml"
+    written.write_text(yaml.safe_dump(book, sort_keys=False), encoding="utf-8")
+    host, player = Seat("host-of-this-test"), Seat("guest-of-this-test")
+    with _model() as model:
+        settings = {"DM_PROVIDER": "ollama", "DM_OLLAMA_URL": model.url, "DM_NARRATOR_MODEL": NARRATOR,
+                    "DM_DECIDER_MODEL": DECIDER}
+        with _host(written, tmp_path / "table.sqlite", host, player, gm=settings):
+            _, seats = player.ask("/api/seats")
+            assert player.ask("/api/seats/claim", {"seat": seats["seats"][0]["id"]})[0] == 200
+            for place in [row["id"] for row in book["locations"]]:
+                status, body = host.ask("/api/gm/act", {"type": "teleport", "op": "teleport", "location": place})
+                assert status == 200, body
+                model.replies = [{"narration": "", "actions": []}]
+                player.ask("/api/turn", {"text": "I look around"})
+                state = player.ask("/api/state")[1]
+                assert state["location"]["id"] == place
+                assert "PRIVATE" not in json.dumps(state), (place, _private(state))
+
+
+def _private(value, path="") -> list:
+    """Where in a player's screen the private words are."""
+    if isinstance(value, dict):
+        return [found for key, row in value.items() for found in _private(row, f"{path}.{key}")]
+    if isinstance(value, list):
+        return [found for at, row in enumerate(value) for found in _private(row, f"{path}[{at}]")]
+    return [(path, value)] if "PRIVATE" in str(value) else []
 
 
 @pytest.mark.parametrize("name", ["ember_hollow", "nightmare_dicebound", "signal_accord", "the_haunting"])

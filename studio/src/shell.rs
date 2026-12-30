@@ -2014,7 +2014,7 @@ mod tests {
         assert_eq!(toolbar_status("Stopped playing."), "");
         assert_eq!(toolbar_status("join-table.png is deleted."), "");
         assert!(is_flash_status("join-table.png is deleted."));
-        let confirm = "Start a new campaign? Your existing campaign stays saved.";
+        let confirm = "Start a new campaign? The one you have is backed up first.";
         assert!(is_campaign_confirm(confirm));
         assert!(is_flash_status(confirm));
         assert_eq!(toolbar_status(confirm), "");

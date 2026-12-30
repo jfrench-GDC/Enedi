@@ -302,6 +302,111 @@ pub fn player_wants_to_move(text: &str) -> bool {
     )
 }
 
+/// Whether the words only look, read, study, talk or wait, and go nowhere. A line
+/// that says neither is left to the model to read.
+pub fn player_stays_put(text: &str) -> bool {
+    const STAYING: &[&str] = &[
+        "read",
+        "reads",
+        "reading",
+        "study",
+        "studies",
+        "studying",
+        "examine",
+        "examines",
+        "examining",
+        "inspect",
+        "inspects",
+        "inspecting",
+        "listen",
+        "listens",
+        "listening",
+        "wait",
+        "waits",
+        "waiting",
+        "stay",
+        "stays",
+        "staying",
+        "ask",
+        "asks",
+        "asking",
+        "tell",
+        "tells",
+        "say",
+        "says",
+        "speak",
+        "talk",
+        "greet",
+        "thank",
+    ];
+    const SETTING_OFF: &[&str] = &[
+        "run",
+        "runs",
+        "running",
+        "ran",
+        "rush",
+        "hurry",
+        "dash",
+        "sprint",
+        "race",
+        "flee",
+        "fleeing",
+        "escape",
+        "follow",
+        "follows",
+        "following",
+        "chase",
+        "exit",
+        "jump",
+        "leap",
+        "crawl",
+        "swim",
+        "row",
+        "sail",
+        "ride",
+        "drive",
+        "slip",
+        "squeeze",
+        "shoulder",
+        "force",
+        "break",
+        "smash",
+        "kick",
+        "push",
+        "wander",
+        "stroll",
+        "march",
+        "explore",
+        "exploring",
+        "visit",
+        "depart",
+        "aboard",
+        "onward",
+        "onwards",
+        "away",
+        "continue",
+        "carry on",
+        "set off",
+        "set out",
+        "cast off",
+        "out of here",
+        "get out",
+        "get to",
+        "take me",
+        "take us",
+        "lead me",
+        "lead us",
+        "bring me",
+        "bring us",
+        "lead the way",
+    ];
+    let still = player_wants_to_look(text)
+        || player_wants_to_glance(text)
+        || player_wants_to_search(text)
+        || has_intent(text, STAYING);
+    still && !player_wants_to_move(text) && !has_intent(text, SETTING_OFF)
+}
+
 pub fn text_names_item(text: &str, item_id: &str, item_name: &str) -> bool {
     let low = text.to_ascii_lowercase();
     if low.is_empty() {
@@ -696,6 +801,7 @@ pub fn intent_report(request: &str) -> String {
         "search": player_wants_to_search(text),
         "take": player_wants_to_take(text),
         "move": player_wants_to_move(text),
+        "stay": player_stays_put(text),
         "names_item": text_names_item(
             text,
             value.get("item_id").and_then(Value::as_str).unwrap_or(""),
@@ -1266,6 +1372,32 @@ mod tests {
         assert!(player_wants_to_move("go back"));
         assert!(player_wants_to_move("return today"));
         assert!(!player_wants_to_move("ago backward"));
+    }
+
+    #[test]
+    fn looking_reading_and_talking_go_nowhere() {
+        for still in [
+            "I look around",
+            "I look at the causeway.",
+            "I search the bin",
+            "I read the letter",
+            "I ask him about the kiosk",
+            "I wait",
+        ] {
+            assert!(player_stays_put(still), "{still}");
+        }
+        for going in [
+            "I look around, then walk to the causeway",
+            "I run for it and look for cover",
+            "I ask the captain to take me to the causeway",
+            "I follow him and listen",
+            // Neither is said, so the model's reading stands.
+            "The causeway, then.",
+            "Up, then.",
+            "",
+        ] {
+            assert!(!player_stays_put(going), "{going}");
+        }
     }
 
     fn cancel_test_lock() -> std::sync::MutexGuard<'static, ()> {

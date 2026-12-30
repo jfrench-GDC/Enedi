@@ -26,14 +26,24 @@ mod abi {
         }
     }
 
+    /// `package` is the uploaded package the request is about, read where Node
+    /// wrote it, so a package near the size limit is not copied into the JSON.
+    /// Null for a request with no package.
     #[no_mangle]
-    pub extern "C" fn enedi_call(ptr: *const u8, len: usize) -> usize {
+    pub extern "C" fn enedi_call(
+        ptr: *const u8,
+        len: usize,
+        package: *const u8,
+        package_len: usize,
+    ) -> usize {
         let input = if ptr.is_null() || len == 0 {
             "{}"
         } else {
             unsafe { std::str::from_utf8(std::slice::from_raw_parts(ptr, len)).unwrap_or("{}") }
         };
-        let output = crate::bridge::call_json(input);
+        let package = (!package.is_null())
+            .then(|| unsafe { std::slice::from_raw_parts(package, package_len) });
+        let output = crate::bridge::call_json(input, package);
         LAST.with(|slot| {
             let mut bytes = output.into_bytes();
             let n = bytes.len();

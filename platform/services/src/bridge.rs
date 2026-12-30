@@ -1,5 +1,7 @@
 //! JSON API for the Node adapters. Same decisions as the in-process crate.
 
+use std::borrow::Cow;
+
 use crate::accounts::{
     decided_admin, is_admin_user, may_manage_accounts, may_read_review_queue, may_read_submission,
     require_platform_admin, require_verified_account,
@@ -38,20 +40,25 @@ use enedi_core::platform::{b64_decode, b64_encode};
 use serde_json::{json, Value};
 
 pub fn call(request: &Value) -> Value {
+    call_with(request, None)
+}
+
+/// `package` is an uploaded package handed over beside the request.
+pub fn call_with(request: &Value, package: Option<&[u8]>) -> Value {
     let op = request.get("op").and_then(Value::as_str).unwrap_or("");
-    let input = request.get("input").cloned().unwrap_or(json!({}));
-    match dispatch(op, &input) {
+    let none = json!({});
+    match dispatch(op, request.get("input").unwrap_or(&none), package) {
         Ok(value) => json!({ "ok": true, "value": value }),
         Err(err) => err,
     }
 }
 
-pub fn call_json(text: &str) -> String {
+pub fn call_json(text: &str, package: Option<&[u8]>) -> String {
     let request: Value = serde_json::from_str(text).unwrap_or(json!({}));
-    call(&request).to_string()
+    call_with(&request, package).to_string()
 }
 
-fn dispatch(op: &str, input: &Value) -> Result<Value, Value> {
+fn dispatch(op: &str, input: &Value, package: Option<&[u8]>) -> Result<Value, Value> {
     match op {
         "ping" => Ok(json!({ "pong": true })),
         "accounts.is_admin_user" => Ok(json!(is_admin_user(
@@ -111,7 +118,7 @@ fn dispatch(op: &str, input: &Value) -> Result<Value, Value> {
         ))
         .unwrap_or(Value::Null)),
         "shop.read_package" => {
-            let bytes = b64(input, "bytes_b64")?;
+            let bytes = package_bytes(input, "bytes_b64", package)?;
             let kind = str_field(input, "kind");
             let item_id = str_field(input, "item_id");
             let pkg = read_package(&bytes, &kind, &item_id).map_err(|e| rejected(&e.0))?;
@@ -129,7 +136,7 @@ fn dispatch(op: &str, input: &Value) -> Result<Value, Value> {
             }))
         }
         "shop.fingerprint" => {
-            let bytes = b64(input, "bytes_b64")?;
+            let bytes = package_bytes(input, "bytes_b64", package)?;
             let kind = str_field(input, "kind");
             let item_id = str_field(input, "item_id");
             let pkg = read_package(&bytes, &kind, &item_id).map_err(|e| rejected(&e.0))?;
@@ -206,7 +213,7 @@ fn dispatch(op: &str, input: &Value) -> Result<Value, Value> {
             Ok(json!(risk_of(&flags)))
         }
         "shop.verify_package_bytes" => {
-            let bytes = b64(input, "bytes_b64")?;
+            let bytes = package_bytes(input, "bytes_b64", package)?;
             let expected_len = input.get("bytes").and_then(Value::as_u64).unwrap_or(0);
             let hash = str_field(input, "sha256");
             verify_package_bytes(&bytes, expected_len, &hash)
@@ -297,7 +304,7 @@ fn dispatch(op: &str, input: &Value) -> Result<Value, Value> {
         }
         "shop.assemble_checks" => {
             let row = submission_from(input.get("row").unwrap_or(&json!({})))?;
-            let bytes = b64(input, "package_b64")?;
+            let bytes = package_bytes(input, "package_b64", package)?;
             let catalog = duplicate_sources(input.get("catalog").unwrap_or(&json!([])))?;
             let peers = duplicate_sources(input.get("peers").unwrap_or(&json!([])))?;
             let same = same_package(input.get("same_package").unwrap_or(&json!([])));
@@ -493,13 +500,13 @@ fn dispatch(op: &str, input: &Value) -> Result<Value, Value> {
             .map_err(|e| http_err(e.status, &e.message))
         }
         "shop.package_needs" => {
-            let bytes = b64(input, "bytes_b64")?;
+            let bytes = package_bytes(input, "bytes_b64", package)?;
             let kind = str_field(input, "kind");
             let item_id = str_field(input, "item_id");
-            let package = read_package(&bytes, &kind, &item_id).map_err(|e| rejected(&e.0))?;
-            let needs = dependencies(&package.manifest).map_err(|e| rejected(&e))?;
+            let pkg = read_package(&bytes, &kind, &item_id).map_err(|e| rejected(&e.0))?;
+            let needs = dependencies(&pkg.manifest).map_err(|e| rejected(&e))?;
             Ok(json!({
-                "manifest": package.manifest,
+                "manifest": pkg.manifest,
                 "listing_keys": needs.iter().map(|need| &need.listing_key).collect::<Vec<_>>(),
             }))
         }
@@ -919,6 +926,18 @@ fn str_field(input: &Value, key: &str) -> String {
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string()
+}
+
+/// The package handed over beside the request, or else the one written in it.
+fn package_bytes<'a>(
+    input: &Value,
+    key: &str,
+    package: Option<&'a [u8]>,
+) -> Result<Cow<'a, [u8]>, Value> {
+    match package {
+        Some(bytes) => Ok(Cow::Borrowed(bytes)),
+        None => b64(input, key).map(Cow::Owned),
+    }
 }
 
 fn b64(input: &Value, key: &str) -> Result<Vec<u8>, Value> {

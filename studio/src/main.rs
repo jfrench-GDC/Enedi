@@ -6,6 +6,8 @@
 mod account;
 mod assets;
 mod audio;
+#[cfg(not(target_arch = "wasm32"))]
+mod backups;
 mod board;
 mod cards;
 mod catalog;
@@ -146,6 +148,10 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     if let Some(sheet) = community::report_sheet(s, &k, cx.window_size()) {
         layer.push(sheet);
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(sheet) = backups::panel(s, &k, cx.window_size()) {
+        layer.push(sheet);
+    }
     if let Some(panel) = find::overlay(s, &k, cx.window_size()) {
         layer.push(panel);
     }
@@ -218,6 +224,11 @@ fn on_key(s: &mut Studio, ev: &KeyEvent, tx: &mut Tx) -> bool {
         crate::table::cancel_start();
         s.starting_table = None;
         s.status = "The table start was cancelled.".into();
+        return true;
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if matches!(&ev.key, rune::Key::Escape) && s.backups.is_some() {
+        s.close_backups();
         return true;
     }
     if find::on_key(s, ev, tx) || find::on_slash(s, ev, tx) {

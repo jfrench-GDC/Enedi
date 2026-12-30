@@ -1,8 +1,13 @@
 name: Release
 
-# Puts the newest Mac app that passed every Studio check on main on the Releases page.
-# It builds nothing: it publishes the file the Studio workflow already tested and packaged.
+# Puts the newest Mac app that passed every check on main on the Releases page, by itself.
+# It builds nothing: it publishes the file the Studio workflow already packaged.
+# "Run workflow" does the same by hand, for a release that failed.
 on:
+  workflow_run:
+    workflows: [Studio, Rules core, Quality, Tests]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -14,7 +19,7 @@ concurrency:
 
 jobs:
   mac:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -25,27 +30,41 @@ jobs:
         id: build
         run: |
           set -euo pipefail
-          read -r run sha number < <(gh run list --workflow studio.yml --branch main --event push \
-            --status success --limit 1 --json databaseId,headSha,number \
-            --jq '.[] | "\(.databaseId) \(.headSha) \(.number)"') || {
-            echo "::error::No Studio run on main has passed yet."
-            exit 1
-          }
+          runs="repos/$GH_REPO/actions"
+          # Only pushes to main count, so nothing a pull request built can be released.
+          gh api "$runs/workflows/studio.yml/runs?branch=main&event=push&status=success&per_page=20" \
+            --jq '.workflow_runs[] | "\(.id) \(.head_sha) \(.run_number)"' > studio.txt
+          found=
+          while read -r run sha number; do
+            # A run that failed, was cancelled or is still going has another conclusion.
+            passed=$(gh api "$runs/runs?head_sha=$sha&branch=main&event=push&per_page=50" \
+              --jq '.workflow_runs | all(.conclusion == "success")
+                and (["Quality", "Rules core", "Studio"] - map(.name) == [])')
+            if [ "$passed" = true ]; then
+              found=$run
+              break
+            fi
+          done < studio.txt
+          if [ -z "$found" ]; then
+            echo "::notice::No build of main has passed every check yet."
+            exit 0
+          fi
+          released=$(gh release list --exclude-drafts --limit 100 --json tagName --jq '.[].tagName')
+          if grep -q -- "-build\.$number\$" <<< "$released"; then
+            echo "::notice::Build $number is already released."
+            exit 0
+          fi
           gh run download "$run" --name Enedi-macOS --dir dist
           dmg=$(ls dist/Enedi-*.dmg)
           version=$(basename "$dmg" .dmg)
-          tag="v${version#Enedi-}-build.$number"
-          if gh release view "$tag" > /dev/null 2>&1; then
-            echo "::error::$tag is already released. Wait for a newer Studio run on main to pass."
-            exit 1
-          fi
           mv "$dmg" dist/Enedi-macOS.dmg
           {
             echo "sha=$sha"
-            echo "tag=$tag"
+            echo "tag=v${version#Enedi-}-build.$number"
           } >> "$GITHUB_OUTPUT"
 
       - name: Publish
+        if: steps.build.outputs.tag != ''
         env:
           SHA: ${{ steps.build.outputs.sha }}
           TAG: ${{ steps.build.outputs.tag }}

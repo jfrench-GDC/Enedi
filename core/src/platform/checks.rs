@@ -162,15 +162,16 @@ pub fn read_package(bytes: &[u8], kind: &str, item_id: &str) -> Result<Package, 
         if name.ends_with('/') {
             continue;
         }
-        let mut data = Vec::new();
+        // `sizes` has bounded this, and growing step by step needs far more memory.
+        let mut data = Vec::with_capacity(file.size() as usize);
         file.read_to_end(&mut data)
             .map_err(|_| Rejected::new("The package is not a readable zip file."))?;
         entries.insert(name, data);
     }
-    let Some(manifest_bytes) = entries.get("enedi.json") else {
+    let Some(manifest_bytes) = entries.remove("enedi.json") else {
         return Err(Rejected::new("The package has no enedi.json manifest."));
     };
-    let manifest: Value = serde_json::from_slice(manifest_bytes)
+    let manifest: Value = serde_json::from_slice(&manifest_bytes)
         .map_err(|_| Rejected::new("enedi.json is not valid JSON."))?;
     if manifest.get("kind").and_then(Value::as_str) != Some(kind)
         || manifest.get("item_id").and_then(Value::as_str) != Some(item_id)
@@ -181,25 +182,18 @@ pub fn read_package(bytes: &[u8], kind: &str, item_id: &str) -> Result<Package, 
     }
     crate::packages::dependencies(&manifest).map_err(Rejected::new)?;
     let mut files = Vec::new();
-    for (path, data) in &entries {
-        if path == "enedi.json" {
-            continue;
-        }
+    for (path, data) in entries {
         if path.starts_with('/') || path.split('/').any(|p| p == ".." || p.is_empty()) {
             return Err(Rejected::new(format!("Unsafe path in package: {path}")));
         }
-        let e = ext(path);
+        let e = ext(&path);
         if !allowed(&e) {
             return Err(Rejected::new(format!(
                 "Files of type .{} are not allowed ({path}).",
                 if e.is_empty() { "(none)" } else { &e }
             )));
         }
-        files.push(PackageFile {
-            path: path.clone(),
-            data: data.clone(),
-            ext: e,
-        });
+        files.push(PackageFile { path, data, ext: e });
     }
     let main_name = manifest.get("main").and_then(Value::as_str).unwrap_or("");
     let main = files

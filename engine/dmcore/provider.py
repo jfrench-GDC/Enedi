@@ -228,6 +228,11 @@ def player_wants_to_move(text: str) -> bool:
     return _intent(text, "move", lambda t: bool(_MOVE_INTENT_RE.search(t or "")))
 
 
+def player_stays_put(text: str) -> bool:
+    """True when the words only look, read, talk or wait. Rust decides."""
+    return _intent(text, "stay", lambda t: False)
+
+
 def clean_gm_text(text: str) -> str:
     """Prose a player can read: no thinking, no action protocol, no *emphasis*."""
     core = _core()

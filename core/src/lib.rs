@@ -7,6 +7,8 @@ pub mod asset_file;
 pub mod assist;
 pub mod book_plan;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod campaign_backup;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod catalogue_play;
 mod catalogues;
 pub mod checks;
@@ -83,6 +85,7 @@ pub mod source;
 pub mod stats;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod store;
+pub mod story_beat;
 mod symbol_dice;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod table_ai;

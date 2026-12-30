@@ -677,7 +677,8 @@ fn enemy(foe: &Value, meeting: &Value, meeting_id: &str) -> Value {
         }
     }
     for (key, value) in [
-        ("journal", named(&[&foe["journal"], &meeting["note"]])),
+        // The meeting's own note is the author's word to the GM, and stays there.
+        ("journal", named(&[&foe["journal"]])),
         ("trigger", named(&[&foe["trigger"], &meeting["trigger"]])),
         ("template", named(&[&foe["template_id"], &foe["template"]])),
         ("art", named(&[&foe["art"]])),

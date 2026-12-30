@@ -225,6 +225,8 @@ pub struct Studio {
     scrub_exact: bool,
     pub table: TablePlan,
     pub confirm_new_for: Option<String>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub backups: Option<crate::backups::Open>,
     pub status: String,
     /// Last status text seen by `poll`, and the page that was open when it appeared.
     status_seen: String,
@@ -597,6 +599,8 @@ impl Studio {
                 scenario: open,
             },
             confirm_new_for: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            backups: None,
             status: String::new(),
             status_seen: String::new(),
             status_page: Surface::Home,

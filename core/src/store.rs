@@ -639,7 +639,7 @@ pub(crate) fn stamp() -> String {
 }
 
 /// UTC timestamp matching Python `time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())`.
-fn iso_utc(secs: u64) -> String {
+pub(crate) fn iso_utc(secs: u64) -> String {
     let days = (secs / 86_400) as i64;
     let tod = secs % 86_400;
     let (year, month, day) = civil_from_days(days);
