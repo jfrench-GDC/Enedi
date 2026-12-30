@@ -802,6 +802,9 @@ def _offer_view(engine, runner, actor, pending) -> dict:
     }
     if any(runner.unread.values()):
         view["unread"] = runner.unread
+    shared = [row for row in runner.doc.get("conditions") or [] if row.get("other_write") is True]
+    if shared:
+        view["condition_meta"] = shared
     zones = _seat_zones(engine, actor)
     if zones is not None:
         view["layout"] = zones

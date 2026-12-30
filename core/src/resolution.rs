@@ -98,6 +98,10 @@ impl PaidRoll {
     }
 }
 
+/// The balance every strike read before a step could name its own. Only a
+/// document with no binding version still reads it.
+pub(crate) const OLD_STRIKE_PENALTY: &str = "omen";
+
 /// Decode the same pinned step for projection and execution.
 pub(crate) fn strike_terms(step: &Value) -> Result<(&str, PaidRoll, i64, i64), String> {
     let attribute = step
