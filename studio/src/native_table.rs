@@ -1885,7 +1885,7 @@ pub mod tests {
     fn stats_replays_the_table(db: &Path, scenario: &Path) {
         enedi_core::game_files::set_home(|| enedi_core::game_files::Home {
             engine: crate::hold::engine_root(),
-            content: crate::hold::content_root(),
+            content: crate::hold::engine_root(),
         });
         let ask = |args: &[&str]| {
             let args: Vec<String> = args.iter().map(|word| word.to_string()).collect();
@@ -1896,8 +1896,7 @@ pub mod tests {
         let live = ask(&["--cmd", "replay", "--campaign", "minster-requiem"]);
         assert_eq!(live["reason"], "non_deterministic", "{live}");
 
-        // The older copy of this one keeps its rulebook beside it.
-        let batched = scenario.with_file_name("year_zero_smoke.yaml");
+        let batched = crate::hold::engine_root().join("scenarios/year_zero_smoke.yaml");
         let file = batched.to_str().unwrap();
         let batch = ask(&[
             "--cmd",
@@ -1916,14 +1915,13 @@ pub mod tests {
         let played = ask(&["--cmd", "replay", "--campaign", game]);
         assert_eq!(played["ok"], true, "{played}");
 
-        let beside = enedi_core::game_files::catalog_database(db.to_str().unwrap());
         let edit = "import sqlite3, sys
 db = sqlite3.connect(sys.argv[1])
 done = db.execute(\"DELETE FROM action_log WHERE campaign_id = ? AND seq < 6\", sys.argv[2:])
 db.commit()
 print(done.rowcount)";
         let done = std::process::Command::new(test_python())
-            .args(["-c", edit, &beside, game])
+            .args(["-c", edit, db.to_str().unwrap(), game])
             .output()
             .unwrap();
         assert!(done.status.success(), "{done:?}");
@@ -1947,8 +1945,8 @@ print(done.rowcount)";
             dependencies: needs.iter().map(|need| need.to_string()).collect(),
             ..Installed::default()
         };
-        // A procedure table takes its rules from an installed rule set. A
-        // catalogue table reads its scenario itself.
+        // Each table takes its rules from an installed rule set: one written for this
+        // test, and a shipped game's.
         let harbour =
             std::fs::read_to_string(crate::hold::scenarios_dir().join("nightmare_dicebound.yaml"))
                 .unwrap();
@@ -1986,6 +1984,8 @@ print(done.rowcount)";
                 .to_string(),
             )
             .unwrap();
+            let book = crate::hold::rulesets_dir().join("dicebound.json");
+            std::fs::copy(book, shelf.rulesets.join("dicebound.json")).unwrap();
             std::fs::write(
                 shelf.scenarios.join("harbour.yaml"),
                 retitle(&harbour, "harbour", version),
@@ -1996,7 +1996,14 @@ print(done.rowcount)";
             vec![
                 row("ruleset", "tide", "tide.json", version, &[]),
                 row("scenario", "dock", "dock.yaml", version, &["ruleset-tide"]),
-                row("scenario", "harbour", "harbour.yaml", version, &[]),
+                row(
+                    "scenario",
+                    "harbour",
+                    "harbour.yaml",
+                    version,
+                    &["ruleset-dicebound"],
+                ),
+                row("ruleset", "dicebound", "dicebound.json", version, &[]),
             ]
         };
         let db = root.join("table.sqlite");

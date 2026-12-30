@@ -1,8 +1,8 @@
-// Two browser pages and a GM page play a catalogue table, then reconnect
-// after the native host restarts. A strike must wound the foe.
+// Two browser pages and a GM page play a shipped adventure by its own rulebook, then
+// reconnect after the native host restarts. A blow must wound the foe.
 import * as playwright from "../../e2e/node_modules/playwright/index.mjs";
 import { spawn } from "node:child_process";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { press, pressFor, pressToSend } from "./desk_press.mjs";
@@ -19,25 +19,6 @@ if (!hostBin || !web || !scenario || !engine) {
 
 const root = mkdtempSync(join(tmpdir(), "enedi-catalog-reconnect-"));
 const db = join(root, "table.sqlite");
-const seed = join(root, "seed.json");
-writeFileSync(
-  seed,
-  JSON.stringify({
-    id: "minster-requiem",
-    scenario_id: "minster-requiem",
-    title: "The Bell's Red Requiem",
-    status: "active",
-    ruleset: "dicebound",
-    current_location: "the-dock",
-    seats: ["pc"],
-    turn_order: ["pc"],
-    document: { procedures: [] },
-    facts: [
-      { id: "dock-fog", text: "the fog hides a second skiff", kind: "gm_secret", known_by: [] },
-    ],
-  }),
-);
-
 function startHost(reset) {
   const args = [
     "--db",
@@ -46,8 +27,6 @@ function startHost(reset) {
     "minster-requiem",
     "--bind",
     `127.0.0.1:${port}`,
-    "--seed",
-    seed,
     "--scenario",
     scenario,
   ];
@@ -138,18 +117,29 @@ async function settled(page) {
   return state;
 }
 
-function townsman(state) {
-  return (state.enemies || []).find((row) => row && row.name === "Red Townsman");
+/** What the GM's desk knows of the foe: the players never see its hit points. */
+async function townsman(gm) {
+  const world = await pageWorld(gm);
+  return (world.body.enemies || []).find((row) => row && row.name === "Red Townsman");
 }
 
-function hp(foe) {
-  return foe?.hp ?? foe?.hit_points;
-}
-
-function heldLantern(state) {
+function heldBoard(state) {
   const pc = state.pc || {};
   const rows = [...(pc.hands || []), ...(pc.inventory || [])];
-  return rows.some((row) => row === "lantern" || row?.id === "lantern");
+  return rows.some((row) => row === "nail-board" || row?.id === "nail-board");
+}
+
+/** The first of these buttons that can be pressed, or null. All are greyed out while the page
+ * waits for its last press to be answered, so this waits for one. */
+async function lit(page, buttons) {
+  for (const late = Date.now() + 15000; Date.now() < late; await page.waitForTimeout(100)) {
+    for (const one of buttons) {
+      for (let index = 0; index < (await one.count()); index++) {
+        if (await one.nth(index).isEnabled()) return one.nth(index);
+      }
+    }
+  }
+  return null;
 }
 
 async function stopHost(child) {
@@ -161,7 +151,8 @@ async function stopHost(child) {
 const browser = await playwright[process.env.ENEDI_BROWSER || "chromium"].launch();
 let host = await startHost(true);
 try {
-  const view = { viewport: { width: 1280, height: 1200 } };
+  // Tall enough that no button is scrolled off the page.
+  const view = { viewport: { width: 1280, height: 2600 } };
   const playerCtx = await browser.newContext(view);
   const guestCtx = await browser.newContext(view);
   const gmCtx = await browser.newContext(view);
@@ -173,36 +164,43 @@ try {
   const written = button(player, "Charles Mayhew As written, with the scenario's sheet");
   await pressFor(button(player, "Play as Charles Mayhew"), written);
   await press(written);
-  await pressFor(button(player, "Play as Charles Mayhew"), button(player, "Take the example dice"));
-  await pressFor(button(player, "Take the example dice"), button(player, "Look around"));
-  const looked = await pressToSend(button(player, "Look around"), "/api/glance");
-  if (!looked.ok()) throw new Error(`look refused ${looked.status()}`);
-  const took = await pressToSend(button(player, "Dock Lantern"), "/api/take");
+  await pressFor(button(player, "Play as Charles Mayhew"), button(player, "Roll the round"));
+  const took = await pressToSend(button(player, "The Nail Board"), "/api/take");
   if (!took.ok()) throw new Error(`take refused ${took.status()}`);
   const taken = await pageState(player);
-  if (!heldLantern(taken.body)) {
-    throw new Error(`lantern was not taken: ${JSON.stringify(taken.body.pc)}`);
+  if (!heldBoard(taken.body)) {
+    throw new Error(`the board was not taken: ${JSON.stringify(taken.body.pc)}`);
+  }
+  for (const place of ["the-causeway", "the-town-square"]) {
+    const moved = await pressToSend(button(player, "Unexplored Go and see"), "/api/move");
+    if (!moved.ok()) throw new Error(`the way to ${place} refused ${moved.status()}`);
+    const at = (await pageState(player)).body.location?.id;
+    if (at !== place) throw new Error(`walked to ${at}, not ${place}`);
   }
 
-  let foe = null;
-  for (let round = 0; round < 8; round++) {
-    const reply = await pressToSend(button(player, /Roll|Next round/), "/api/round");
-    if (!reply.ok()) throw new Error(`round refused ${reply.status()}`);
-    const state = await settled(player);
-    foe = townsman(state.body);
-    if (foe) break;
+  await openDesk(gm, "/gm?k=host-token");
+  const before = (await townsman(gm))?.hp;
+  if (before == null) throw new Error("no Red Townsman stands in the square");
+  let woundedHp = before;
+  for (let press = 0; press < 40 && !(woundedHp < before); press++) {
+    const next = await lit(player, [
+      button(player, "Red Townsman · enemy"),
+      button(player, "Roll the round"),
+      button(player, "Let the enemy act"),
+      button(player, "Take it"),
+      button(player, "End turn"),
+    ]);
+    if (!next) {
+      const names = await player.getByRole("button").allInnerTexts();
+      throw new Error(`nothing to press in the fight: ${names.join(" | ")}`);
+    }
+    const reply = await pressToSend(next, "/api/act");
+    if (!reply.ok()) throw new Error(`the fight refused ${reply.status()}: ${await reply.text()}`);
+    await settled(player);
+    woundedHp = (await townsman(gm))?.hp ?? 0;
   }
-  if (!foe) throw new Error("Red Townsman did not appear after eight rounds");
-  const before = hp(foe);
-  if (before == null) throw new Error(`Red Townsman has no hit points: ${JSON.stringify(foe)}`);
-
-  const strikeReply = await pressToSend(button(player, /Strike Red Townsman/), "/api/strike");
-  if (!strikeReply.ok()) throw new Error(`strike refused ${strikeReply.status()}`);
-  const afterStrike = await settled(player);
-  const wounded = townsman(afterStrike.body);
-  const woundedHp = hp(wounded);
-  if (woundedHp == null || !(woundedHp < before)) {
-    throw new Error(`a strike must wound Red Townsman: before ${before}, after ${woundedHp}`);
+  if (!(woundedHp < before)) {
+    throw new Error(`no blow wounded Red Townsman: before ${before}, after ${woundedHp}`);
   }
 
   await openDesk(guest, "/join?k=guest-token");
@@ -227,7 +225,6 @@ try {
   if (guestSeats.some((row) => row && row.id === "pc" && row.open === true)) {
     throw new Error(`the occupied seat is still open: ${JSON.stringify(guestSeats)}`);
   }
-  await openDesk(gm, "/gm?k=host-token");
   const gmText = await gm.locator("body").innerText();
   if (gmText.includes("Sign in to play")) {
     throw new Error("the GM page still draws the account overlay");
@@ -280,11 +277,11 @@ try {
   if (playerAfter.body.seat !== "pc") {
     throw new Error(`player lost the seat after restart: ${playerAfter.body.seat}`);
   }
-  if (!heldLantern(playerAfter.body)) {
-    throw new Error("the lantern did not survive the restart");
+  if (!heldBoard(playerAfter.body)) {
+    throw new Error("the board did not survive the restart");
   }
-  const kept = townsman(playerAfter.body);
-  if (!kept || hp(kept) !== woundedHp) {
+  const kept = await townsman(gm);
+  if ((kept?.hp ?? 0) !== woundedHp) {
     throw new Error(`wounded foe after restart: ${JSON.stringify(kept)}`);
   }
   const playerText = await player.locator("body").innerText();
@@ -311,7 +308,7 @@ try {
   if (!keptFacts.includes(SECRET)) {
     throw new Error(`GM secret did not survive the restart: ${JSON.stringify(gmAfter.body.facts)}`);
   }
-  console.log("catalogue browser reconnect proof passed");
+  console.log("shipped adventure browser reconnect proof passed");
 } finally {
   await stopHost(host);
   await browser.close();

@@ -16,7 +16,7 @@ class Host:
 
     def __init__(self, tmp_path: Path, monkeypatch) -> None:
         monkeypatch.setenv("DM_PYTHON", "/no/python/here")
-        self.table = NativeTable(tmp_path, SCENARIO, ROOT, seed="23")
+        self.table = NativeTable(tmp_path, SCENARIO, SCENARIO.parents[1], seed="23")
         self.sign_in()
 
     def sign_in(self) -> None:
