@@ -307,26 +307,10 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
             .child(knife_routes(k, s, layer))
             .child(lines(s, k)),
         (Selection::Person(_), _) => body.child(line_sounds(k, s, layer)),
-        (Selection::Item(_), "Basics") => {
+        (Selection::Item(id), "Basics") => {
             let basics = body
                 .child(line(k, s, "Name", "name"))
-                .child(draft_select(
-                    k,
-                    s,
-                    layer,
-                    "Kind",
-                    "kind",
-                    vec![
-                        pair("weapon", "Weapon"),
-                        pair("tool", "Tool"),
-                        pair("document", "Document"),
-                        pair("clue", "Clue"),
-                        pair("collectable", "Collectable"),
-                        pair("armor", "Armor"),
-                        pair("consumable", "Consumable"),
-                        pair("generic", "Generic"),
-                    ],
-                ))
+                .child(draft_select(k, s, layer, "Kind", "kind", item_kinds(s, id)))
                 .child(place_choice(k, s, layer, "Location", "at"))
                 .child(feature_choice(k, s, layer))
                 .child(flag(k, s, "Tucked away until they look", "tucked"))
@@ -470,6 +454,15 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         .min_w(0.0)
         .child(tab_rail(k, &tabs, tab))
         .child(page.grow(1.0).min_w(0.0))
+}
+
+fn item_kinds(s: &Studio, id: &str) -> Vec<(String, String)> {
+    s.open_scenario()
+        .and_then(|scene| scene.items.iter().find(|item| item.id == id))
+        .into_iter()
+        .flat_map(|item| item.kinds())
+        .map(|(id, label)| pair(id, label))
+        .collect()
 }
 
 fn draft_actions(s: &Studio, k: &Kit) -> El {
