@@ -2370,6 +2370,7 @@ impl Runner {
             None => None,
         };
         let successes_n = successes.unwrap_or(final_total);
+        let scored = self.scored_margin(step, successes, &faces);
         self.store_roll(step, &faces, successes_n, margin.unwrap_or(0));
         let idx = self.stack.len() - 1;
         let cap_name = name.clone();
@@ -2385,7 +2386,7 @@ impl Runner {
             cap["mode"] = json!(mode);
             if mode == "successes" {
                 cap["readings"]["successes"] = json!(successes.unwrap_or(0));
-                cap["readings"]["margin"] = json!(successes.unwrap_or(0));
+                cap["readings"]["margin"] = json!(scored);
             } else {
                 cap["readings"]["successes"] = json!(final_total);
                 cap["readings"]["margin"] = json!(margin.unwrap_or(0));
@@ -2550,6 +2551,20 @@ impl Runner {
         .unwrap_or(0)
     }
 
+    /// The margin of a pool that counts successes. A botch reads one below a
+    /// miss, so a branch can tell them apart. An older book kept them the same.
+    fn scored_margin(&self, step: &Value, successes: Option<i64>, faces: &[i64]) -> i64 {
+        let scored = successes.unwrap_or(0);
+        if scored == 0
+            && truthy(step.get("botch"))
+            && faces.contains(&1)
+            && crate::input_sources::explicit(&self.doc)
+        {
+            return -1;
+        }
+        scored
+    }
+
     fn op_place(&mut self, step: &Value) -> Result<&'static str, String> {
         let card = step.get("card").map(json_str).unwrap_or_default();
         let zone = step.get("zone").map(json_str).unwrap_or_default();
@@ -2683,17 +2698,26 @@ impl Runner {
     }
 
     fn op_condition(&mut self, step: &Value) -> Result<&'static str, String> {
-        match step.get("target") {
-            None | Some(Value::Null) => {}
-            Some(target) if target.as_str() == Some("self") => {}
-            _ => return Err("Choose a self action".into()),
-        }
-        let actor = self.target_actor(step.get("target"))?;
         let cid = step
             .get("id")
             .or_else(|| step.get("as"))
             .map(json_str)
             .unwrap_or_default();
+        let current = self.top().map["actor"].as_str().unwrap_or("table");
+        let actor = match step.get("target") {
+            None | Some(Value::Null) => current.to_string(),
+            Some(target) if target == "self" => current.to_string(),
+            Some(target) if target == "other" => {
+                if self.aim.is_empty()
+                    || self.aim == current
+                    || !crate::offers::permits_other_condition(&self.doc["conditions"], &cid)
+                {
+                    return Err("This condition cannot be changed by another seat".into());
+                }
+                self.aim.clone()
+            }
+            _ => return Err("Choose a self action".into()),
+        };
         if truthy(step.get("remove")) {
             self.conditions.retain(|row| {
                 !(row.get("id").and_then(Value::as_str) == Some(cid.as_str())
@@ -3383,7 +3407,13 @@ impl Runner {
             return Ok("wait");
         };
         let natural = drawn.first().copied().unwrap_or(0);
-        let penalty = self.amount("omen", &actor)?;
+        // The step names the balance that lowers its roll. A book made before
+        // sources were chosen keeps the one balance this step always read.
+        let penalty = match step.get("penalty").and_then(Value::as_str) {
+            Some(resource) => self.amount(resource, &actor)?,
+            None if crate::input_sources::explicit(&self.doc) => 0,
+            None => self.amount(crate::resolution::OLD_STRIKE_PENALTY, &actor)?,
+        };
         let hit = rule.hits_after_penalty(natural, ac, penalty)?;
         let pool = self
             .pool
@@ -4062,6 +4092,7 @@ impl Runner {
             None => None,
         };
         let successes_n = successes.unwrap_or(final_total);
+        let scored = self.scored_margin(step, successes, &numbers);
         self.store_mixed(step, &faces, &numbers, successes_n, margin.unwrap_or(0));
         let cap_name = name.to_string();
         let idx = self.stack.len() - 1;
@@ -4077,7 +4108,7 @@ impl Runner {
             cap["mode"] = json!(mode);
             if mode == "successes" {
                 cap["readings"]["successes"] = json!(successes.unwrap_or(0));
-                cap["readings"]["margin"] = json!(successes.unwrap_or(0));
+                cap["readings"]["margin"] = json!(scored);
             } else {
                 cap["readings"]["successes"] = json!(final_total);
                 cap["readings"]["margin"] = json!(margin.unwrap_or(0));
