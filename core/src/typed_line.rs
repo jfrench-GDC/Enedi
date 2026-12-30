@@ -461,14 +461,14 @@ pub fn addressed(people: &[(String, String)], line: &str) -> Option<String> {
     }
 }
 
-/// Whom a line speaks to when it says "you" and no name: the person last spoken
-/// to here, or the only one there is.
+/// Whom a line speaks to when it says "you" and no name, or asks after someone:
+/// the person last spoken to here, or the only one there is.
 pub fn you(campaign: &Value, people: &[(String, String)], line: &str) -> Option<String> {
     let calls = line
         .to_lowercase()
         .split(|c: char| !c.is_alphanumeric())
         .any(|word| matches!(word, "you" | "your"));
-    if !calls {
+    if !calls && !asks_about_someone(line) {
         return None;
     }
     let last = last_spoken_to(campaign);
@@ -477,6 +477,29 @@ pub fn you(campaign: &Value, people: &[(String, String)], line: &str) -> Option<
         [(only, _)] => Some(only.clone()),
         _ => None,
     })
+}
+
+/// Whether a line asks after someone or something, as one asks a person: "Who
+/// is Wren?" or "Tell me about the bell." What is there to see, and the
+/// player's own character, are the narrator's to tell.
+fn asks_about_someone(line: &str) -> bool {
+    let line = line.to_lowercase().replace(['\'', '\u{2019}'], " ");
+    let words: Vec<&str> = line
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    let says = |two: &[&str]| words.windows(two.len()).any(|at| at == two);
+    let asks = says(&["tell", "me", "about"])
+        || says(&["tell", "me", "more", "about"])
+        || says(&["tell", "me", "who"])
+        || matches!(words[..], ["who", "is" | "s" | "was" | "are" | "were", ..]);
+    let of_the_scene = |word: &&str| {
+        matches!(
+            *word,
+            "i" | "my" | "myself" | "here" | "there" | "this" | "that" | "around"
+        ) || matches!(*word, "room" | "place" | "scene" | "surroundings" | "area")
+    };
+    asks && !words.iter().any(of_the_scene)
 }
 
 /// Whether a line asks to hear something once more, so that the same words are
@@ -637,6 +660,36 @@ mod tests {
         ] {
             assert_eq!(to(stays), None, "{stays}");
         }
+    }
+
+    #[test]
+    fn a_question_about_someone_is_put_to_a_person() {
+        for asked in [
+            "Tell me about Elise.",
+            "Who is Wren?",
+            "who's wren",
+            "Can you tell me more about the bell?",
+        ] {
+            assert!(asks_about_someone(asked), "{asked}");
+        }
+        for other in [
+            "What do I see?",
+            "Who is here?",
+            "Who am I?",
+            "Tell me about this room.",
+            "Tell me what I see.",
+            "I ring the bell.",
+            "How hurt am I?",
+        ] {
+            assert!(!asks_about_someone(other), "{other}");
+        }
+        let one = vec![("maren".to_string(), "Maren".to_string())];
+        let two = vec![one[0].clone(), ("tobb".to_string(), "Tobb".to_string())];
+        let table = json!({});
+        let to = |people: &[(String, String)]| you(&table, people, "Who is Wren?");
+        assert_eq!(to(&one).as_deref(), Some("maren"));
+        assert_eq!(to(&two), None);
+        assert_eq!(you(&table, &one, "What do I see?"), None);
     }
 
     #[test]
