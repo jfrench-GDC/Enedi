@@ -56,6 +56,7 @@ class TableRunner(procedures.Runner):
 
     def ensure_actor(self, actor: str) -> None:
         """Seed each personal balance once, preserving stored values on reload."""
+        self._read_dice(actor)
         pending = {
             rid: meta for rid, meta in self.resources.items()
             if meta.get("sheet") is not None
@@ -68,6 +69,17 @@ class TableRunner(procedures.Runner):
         super().ensure_actor(actor)
         for rid in self.unread.get(actor, ()):
             self.values.pop((actor, rid), None)
+
+    def _read_dice(self, actor: str) -> None:
+        """A book may keep each character's own dice on their sheet."""
+        kept = _sheet_dice(self.doc)
+        entity = self.engine.campaign.entities.get(actor)
+        if kept and entity is not None:
+            self.dice[actor] = [
+                {"id": str(die.get("id") or f"die-{n}"), "cap": kept["cap"],
+                 "faces": [dict(face or {}) for face in die.get("faces") or []]}
+                for n, die in enumerate(entity.data.get(kept["sheet"]) or [], 1)
+            ]
 
     def _read_sheet(self, actor: str, pending: dict) -> None:
         if pending:
@@ -157,6 +169,10 @@ def _keep_journey(engine, state, receipt) -> None:
         engine.campaign.current_location = here.pop()
 
 
+def _sheet_dice(document) -> dict | None:
+    return next((row for row in (document or {}).get("dice") or [] if row.get("sheet")), None)
+
+
 def _keep_sheets(engine, state, source) -> None:
     """Write each balance that lives on a sheet back to it.
 
@@ -164,6 +180,11 @@ def _keep_sheets(engine, state, source) -> None:
     a character who falls is down and a finished foe counts as beaten.
     """
     document = engine.procedure_doc if isinstance(engine.procedure_doc, dict) else {}
+    kept = _sheet_dice(document)
+    for actor, dice in (state.get("dice") or {}).items() if kept else ():
+        if actor in engine.campaign.entities:
+            engine.campaign.entities[actor].data[kept["sheet"]] = [
+                {"id": die["id"], "faces": deepcopy(die["faces"])} for die in dice]
     linked = {row["id"]: row for row in document.get("resources") or [] if row.get("read") == "linked"}
     if not linked:
         return
@@ -574,6 +595,11 @@ def _options(pending, actor):
     if pause.get("participant") and not outstanding:
         return {}
     return {f'answer-{pending["decision"]}-{i}': item for i, item in enumerate(pause.get("options") or [])}
+
+
+def _writes(pending, actor) -> bool:
+    pause = (pending.get("session") or {}).get("pause") or {}
+    return pending.get("actor") == actor and isinstance(pause.get("write"), int)
 
 
 def panel(engine, pc):
@@ -1152,7 +1178,7 @@ def _cancel_row(pending, actor):
     return {"id": "cancel", "label": "Cancel", "target": "self", "cost": {}, "targets": [], "blocked": ""}
 
 
-def perform(engine, actor, name, command_id=None, target=None):
+def perform(engine, actor, name, command_id=None, target=None, text=None):
     from .engine import EngineError
 
     executor = ensure_executor(engine)
@@ -1177,6 +1203,8 @@ def perform(engine, actor, name, command_id=None, target=None):
         return _resume(engine, pending, {"option": "cancel"}, command_id=command_id)
     if pending and _reaction_choice(pending, actor, name):
         return _resume(engine, pending, {"reaction": name}, command_id=command_id)
+    if pending and name == f'answer-{pending.get("decision")}-write' and _writes(pending, actor):
+        return _resume(engine, pending, {"text": text}, command_id=command_id)
     if pending:
         item = _options(pending, actor).get(name) if isinstance(name, str) else None
         if not item:

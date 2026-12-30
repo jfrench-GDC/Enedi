@@ -98,6 +98,9 @@ fn issues(doc: &Value) -> Vec<String> {
     let mut found = Vec::new();
     for die in dice(doc) {
         let id = die_id(die);
+        if die["sheet"].is_string() {
+            continue;
+        }
         let cap = die["cap"].as_i64().unwrap_or(0);
         if cap < 1 {
             found.push(format!("{} needs a positive cap.", die_name(doc, id)));
@@ -213,11 +216,15 @@ pub(super) fn page(s: &Studio, k: &Kit) -> El {
     for die in dice(&doc) {
         let id = die_id(die).to_string();
         let selected = draft(s, SELECTED) == id;
-        let caption = format!(
-            "{} · cap {}",
-            die_name(&doc, &id),
-            die["cap"].as_i64().unwrap_or(0)
-        );
+        let caption = if die["sheet"].is_string() {
+            format!("{} · each character's own", die_name(&doc, &id))
+        } else {
+            format!(
+                "{} · cap {}",
+                die_name(&doc, &id),
+                die["cap"].as_i64().unwrap_or(0)
+            )
+        };
         body = body.child(press(k, &caption, format!("die-select-{id}"), selected, {
             let id = id.clone();
             move |s| select(s, &id)
@@ -274,6 +281,10 @@ pub(super) fn inspector(s: &Studio, k: &Kit) -> El {
                 move |s, value| edit_die(s, &owned, |row| row["cap"] = json!(value))
             },
         ));
+    side = side.child(brought(s, k, die, id));
+    if die["sheet"].is_string() {
+        return shell::scrolling(side.child(remove_die(s, k, id)));
+    }
     for (index, face) in faces.iter().enumerate() {
         side = side.child(press(
             k,
@@ -393,6 +404,59 @@ pub(super) fn inspector(s: &Studio, k: &Kit) -> El {
             }));
         }
     }
+    shell::scrolling(side.child(remove_die(s, k, id)))
+}
+
+/// Whether this die is the book's, or the ones each character was made with.
+fn brought(s: &Studio, k: &Kit, die: &Value, id: &str) -> El {
+    let book = s.books.iter().find(|row| Some(&row.id) == s.book.as_ref());
+    let mut from: Vec<(String, String)> = book
+        .and_then(|row| row.creation["sections"].as_array())
+        .into_iter()
+        .flatten()
+        .filter(|part| part["kind"] == "dice")
+        .filter_map(|part| {
+            let key = part["key"].as_str()?;
+            let title = part["title"].as_str().unwrap_or(key);
+            Some((key.to_string(), format!("Each character's own · {title}")))
+        })
+        .collect();
+    let now = die["sheet"].as_str().unwrap_or("");
+    let body = col().w_full().min_w(0.0).gap(6.0);
+    if from.is_empty() && now.is_empty() {
+        return body.child(shell::prose(
+            k,
+            "To let players make their own dice, add that part where the book says how a character is made.",
+        ));
+    }
+    from.insert(0, (String::new(), "The faces set here".into()));
+    let owned = id.to_string();
+    body.child(pickers::choice_chips(
+        k,
+        "Whose faces",
+        &format!("die-sheet-{id}"),
+        &from,
+        &[now.to_string()],
+        move |s, key| {
+            edit_die(s, &owned, |row| {
+                let Some(row) = row.as_object_mut() else {
+                    return;
+                };
+                if key.is_empty() {
+                    row.remove("sheet");
+                    row.entry("faces").or_insert(json!([{}, {}]));
+                } else {
+                    row.remove("faces");
+                    row.insert("sheet".into(), json!(key));
+                }
+            })
+        },
+    ))
+}
+
+fn remove_die(s: &Studio, k: &Kit, id: &str) -> El {
+    let owned = id.to_string();
+    let mut side = col().w_full();
     if s.book_editable() {
         side = side.child(press(k, "Remove this die", "die-remove", false, {
             let owned = owned.clone();
@@ -415,5 +479,5 @@ pub(super) fn inspector(s: &Studio, k: &Kit) -> El {
             }
         }));
     }
-    shell::scrolling(side)
+    side
 }

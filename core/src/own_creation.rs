@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 use serde_json::{json, Value};
 
 use crate::creation_plan;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::gm_desk::random_face;
 
 /// What a new campaign keeps of its rulebook's character creation.
@@ -110,6 +111,7 @@ pub fn written(campaign: &Value, seat: &str) -> Value {
 }
 
 /// Work out a draft as it stands. Nothing is kept: the page holds the draft.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn check(campaign: &Value, body: &Value) -> Result<Value, String> {
     let plan = &campaign["making"]["plan"];
     if !plan.is_object() {
@@ -132,6 +134,7 @@ pub fn check(campaign: &Value, body: &Value) -> Result<Value, String> {
     )
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn throw(count: i64, sides: i64) -> i64 {
     (0..count)
         .map(|_| random_face(sides).expect("the table needs an OS random source"))

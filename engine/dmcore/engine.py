@@ -1208,7 +1208,7 @@ class Engine:
                 for target in self._kernel_targets(ent).values()]
 
     def kernel_action(self, actor: str, action_id: str | None, target: str | None = None, *,
-                      command_id: str | None = None) -> dict:
+                      command_id: str | None = None, text: str | None = None) -> dict:
         """Resolve a player action against pinned rules and the authoritative scene."""
         if (
             not getattr(self, "_in_seated_command", False)
@@ -1223,6 +1223,8 @@ class Engine:
             request = {"type": "kernel_action", "actor": actor, "action": action_id}
             if target is not None:
                 request["target"] = target
+            if text is not None:
+                request["text"] = text
             if command_id is not None:
                 request["command_id"] = command_id
             result = execute_action(request, self)
@@ -1239,7 +1241,7 @@ class Engine:
                         raise EngineError("Choose another actor")
                 elif target not in (None, "", actor):
                     raise EngineError("This action targets yourself")
-            return perform(self, actor, action_id, command_id=command_id, target=target)
+            return perform(self, actor, action_id, command_id=command_id, target=target, text=text)
         spec = self._kernel_spec
         if spec is None:
             raise EngineError("This campaign has no authored actions")

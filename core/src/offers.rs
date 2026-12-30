@@ -202,6 +202,17 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
                 .is_empty()
             {
                 let decision = text(pending.get("decision"));
+                if let Some(most) = pause.get("write") {
+                    let asked = text(pause.get("prompt"));
+                    let asked = if asked.is_empty() {
+                        "Write your answer"
+                    } else {
+                        &asked
+                    };
+                    let mut row = chip(&format!("answer-{decision}-write"), asked, json!({}), "");
+                    row["write"] = most.clone();
+                    actions.push(row);
+                }
                 for (index, item) in pause
                     .get("options")
                     .and_then(Value::as_array)
@@ -295,6 +306,14 @@ pub(crate) struct TargetUse {
 /// The person a topic is asked of.
 pub(crate) fn spoken_to(row: &Value) -> Option<&str> {
     row.pointer("/journey/with").and_then(Value::as_str)
+}
+
+/// A card an earlier answer names. The step that asked offers only cards that
+/// are there.
+fn picked(card: &Value) -> bool {
+    card["ref"]
+        .as_str()
+        .is_some_and(|name| !name.contains('.') && !name.is_empty())
 }
 
 /// Walk the same call graph for the offer, sheet request and submission.
@@ -900,15 +919,16 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .is_empty()
-                && options.is_some_and(|rows| {
-                    !rows.is_empty()
-                        && rows.iter().all(|option| {
-                            option
-                                .get("id")
-                                .and_then(Value::as_str)
-                                .is_some_and(|id| !id.is_empty())
-                        })
-                });
+                && (step["write"].is_i64()
+                    || options.is_some_and(|rows| {
+                        !rows.is_empty()
+                            && rows.iter().all(|option| {
+                                option
+                                    .get("id")
+                                    .and_then(Value::as_str)
+                                    .is_some_and(|id| !id.is_empty())
+                            })
+                    }));
             if local {
                 continue;
             }
@@ -924,17 +944,23 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
             if op == "place" && pile(view, &zone).is_none() {
                 return Err("Missing card zone".into());
             }
-            if text(step.get("card")).is_empty() {
+            let named = picked(&step["card"]) || !text(step.get("card")).is_empty();
+            if !named && step["new"] != true {
                 return Err("Unavailable card".into());
             }
         } else if op == "draw" || op == "move" {
+            // A picked card can be taken from wherever it lies.
+            let anywhere = op == "move" && picked(&step["card"]) && step["from"].is_null();
             for key in ["from", "to"] {
                 let zone = text(step.get(key));
+                if key == "from" && anywhere {
+                    continue;
+                }
                 if pile(view, &zone).is_none() {
                     return Err("Missing card zone".into());
                 }
             }
-            if op == "move" {
+            if op == "move" && !picked(&step["card"]) {
                 let zone = text(step.get("from"));
                 // Accept the same static card identifier as op_move. Dynamic
                 // expressions need a resolved projection before they can be offered.
@@ -959,6 +985,8 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
                     return Err("Unavailable card".into());
                 }
             }
+        } else if op == "face" && (step["new"] == true || !step["picked"].is_null()) {
+            // The question before this offers only faces that are there.
         } else if op == "face" {
             let resource = step
                 .get("resource")
@@ -1313,7 +1341,8 @@ fn eval(view: &Value, actor: &str, row: &Value, node: &Value) -> Result<Value, S
         {
             args.push(eval(view, actor, row, arg)?);
         }
-        return calc(text(map.get("calc")).as_str(), &args);
+        let rounding = map.get("round").and_then(Value::as_str).unwrap_or("floor");
+        return calc(text(map.get("calc")).as_str(), &args, rounding);
     }
     if map.contains_key("fact") {
         return Ok(json!(known_fact(view, text(map.get("fact")).as_str())));
@@ -1350,7 +1379,7 @@ fn resolve(view: &Value, actor: &str, row: &Value, reference: &str) -> Result<Va
     Err(format!("missing reference {reference}"))
 }
 
-fn calc(op: &str, args: &[Value]) -> Result<Value, String> {
+fn calc(op: &str, args: &[Value], rounding: &str) -> Result<Value, String> {
     let left = args.first().cloned().unwrap_or(Value::Null);
     let right = args.get(1).cloned().unwrap_or(Value::Null);
     let compared = match op {
@@ -1369,7 +1398,7 @@ fn calc(op: &str, args: &[Value]) -> Result<Value, String> {
     let value = match op {
         "add" => numbers.iter().sum(),
         "sub" => numbers.first().copied().unwrap_or(0) - numbers.iter().skip(1).sum::<i64>(),
-        _ => return Err("unsupported offer expression".into()),
+        _ => return crate::executor::calc(op, args, rounding),
     };
     Ok(json!(value))
 }

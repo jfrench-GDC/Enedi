@@ -1091,7 +1091,21 @@ fn render_player() {
         set_html("story", &story);
     }
     if by_id("hand").is_some() {
+        // A redraw for someone else's move keeps what this player is writing.
+        let writing: Vec<(String, String)> = query_all("#hand input[id^='write-']")
+            .iter()
+            .map(|el| (el.id(), bind::control_value(el)))
+            .collect();
+        let focused = bind::document().active_element().map(|el| el.id());
         set_html("hand", &format!("{story}{actions}{dice}"));
+        for (id, words) in writing {
+            bind::set_input(&id, &words);
+            if focused.as_deref() == Some(id.as_str()) {
+                if let Some(el) = by_id(&id).and_then(|el| el.dyn_into::<HtmlElement>().ok()) {
+                    let _ = el.focus();
+                }
+            }
+        }
     }
     if !resources.is_empty() && by_id("you").is_some() {
         let sheet = by_id("you").map(|el| el.inner_html()).unwrap_or_default();
@@ -1458,7 +1472,17 @@ fn bind_player_chips() {
                 if PLAYER.with(|desk| desk.borrow().busy || desk.borrow().blocked.is_some()) {
                     return;
                 }
-                if let Ok(body) = serde_json::from_str::<serde_json::Value>(&spec) {
+                if let Ok(mut body) = serde_json::from_str::<serde_json::Value>(&spec) {
+                    // An answer in the player's own words is in the box beside it.
+                    if body.get("text").is_some() {
+                        let id = body["action"].as_str().unwrap_or_default();
+                        let words = bind::input_value(&format!("write-{id}"));
+                        if words.trim().is_empty() {
+                            player_error("Write something first");
+                            return;
+                        }
+                        body["text"] = serde_json::Value::String(words.trim().into());
+                    }
                     if crate::desk_load::player_action_sets_busy() {
                         player_begin_mutation();
                     }

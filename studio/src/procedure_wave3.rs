@@ -8,7 +8,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "procedure_fields.rs"]
 mod fields;
-pub(crate) use fields::answer_with;
 #[cfg(test)]
 pub(crate) use fields::{fresh_step, keys as step_fields};
 
@@ -166,10 +165,14 @@ fn bind(step: &Value, known: &mut Bindings) {
         Some("read") => ("number", None),
         Some("set" | "choice") => match step["type"].as_str() {
             Some("boolean") => ("boolean", None),
+            Some("text") => ("text", None),
+            Some("card") => ("card", None),
+            Some("face") => ("face", None),
             Some("number") | None if !step["value"]["lit"].is_boolean() => ("number", None),
             None => ("boolean", None),
             _ => return,
         },
+        Some("place") if step["new"] == true => ("card", None),
         _ => return,
     };
     if let Some(id) = name_of(step).filter(|id| !id.is_empty()) {
@@ -1451,6 +1454,21 @@ pub(super) fn inspector(s: &Studio, k: &Kit, proc: &Value, at: usize, step: &Val
     let fields = editor.whole(&site, step, &editor.captures_before(at), false);
     // Keep the existing step editor. Wave 3 adds expression controls beside it.
     column().child(controls).child(fields)
+}
+
+/// What the steps before this one leave behind, for the pile controls.
+pub(super) fn earlier(s: &Studio, k: &Kit, proc: &Value, at: usize) -> Vec<Earlier> {
+    earlier_of(&Editor::new(s, k, proc, false).captures_before(at))
+}
+
+/// A result an earlier step left: its id, its name and its kind.
+pub(super) type Earlier = (String, String, &'static str);
+
+fn earlier_of(known: &Bindings) -> Vec<Earlier> {
+    known
+        .iter()
+        .map(|(id, row)| (id.clone(), row.label.clone(), row.kind))
+        .collect()
 }
 
 pub(super) fn add_controls(s: &Studio, k: &Kit, proc: &Value) -> El {

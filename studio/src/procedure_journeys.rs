@@ -2568,7 +2568,9 @@ fn press_offer(s: &mut Studio, seat: &str, label: &str, action: &str, target: Op
     let Some((mut desk, _)) = table(s, &doc) else {
         return;
     };
-    let told = match desk.press(seat, action, target) {
+    let written = format!("@engine.play.words.{action}");
+    let words = s.drafts.get(&written).map(|line| line.text.clone());
+    let told = match desk.answer(seat, action, target, words.unwrap_or_default().trim()) {
         Ok(told) => {
             let mut lines = vec![label.to_string()];
             for faces in &told.rolls {
@@ -2588,6 +2590,7 @@ fn press_offer(s: &mut Studio, seat: &str, label: &str, action: &str, target: Op
                 lines.push("Choose how to go on.".into());
             }
             keep_table(s, &doc.to_string(), &desk);
+            s.drafts.remove(&written);
             lines.join("\n")
         }
         Err(reason) => format!("{label}\nRefused: {reason}. Nothing changed."),
@@ -2705,15 +2708,30 @@ fn try_it(s: &Studio, k: &Kit, doc: &Value) -> El {
     body = body.child(screen(k, &panel));
     body = body.child(paper::section_title(k, &format!("{} can", seat.name)));
     for offer in rows_of(&panel["actions"]) {
-        body = body.child(offer_row(k, &seat.id, offer));
+        body = body.child(offer_row(s, k, &seat.id, offer));
     }
     body
 }
 
-fn offer_row(k: &Kit, seat: &str, offer: &Value) -> El {
+fn offer_row(s: &Studio, k: &Kit, seat: &str, offer: &Value) -> El {
     let id = offer["id"].as_str().unwrap_or("").to_string();
     let label = offer["label"].as_str().unwrap_or("").to_string();
     let blocked = offer["blocked"].as_str().unwrap_or("");
+    if offer["write"].is_i64() {
+        let (seat, action, said) = (seat.to_string(), id.clone(), label.clone());
+        let written = format!("@engine.play.words.{id}");
+        return col()
+            .w_full()
+            .gap(6.0)
+            .child(pickers::text_line(k, s, &written, &label, |_, _| {}))
+            .child(press(
+                k,
+                "Send",
+                format!("play-offer-{id}"),
+                false,
+                move |s| press_offer(s, &seat, &said, &action, None),
+            ));
+    }
     let mut line = row().w_full().gap(8.0).flex_wrap().items_center();
     let aimed = offer["target"] == "other";
     if !blocked.is_empty() || !aimed {

@@ -1,0 +1,1975 @@
+{
+  "creation": {
+    "version": 1,
+    "title": "Seat",
+    "summary": "Pick a role, write the stance you argue from.",
+    "starts": {
+      "is.composer": 0,
+      "is.critic": 0,
+      "is.scout": 0
+    },
+    "sections": [
+      {
+        "id": "identity",
+        "title": "Seat",
+        "kind": "fields",
+        "fields": [
+          {
+            "key": "name",
+            "label": "Name",
+            "type": "text",
+            "required": true,
+            "says": "Name your seat.",
+            "placeholder": "What the others call you"
+          },
+          {
+            "key": "role",
+            "label": "Role",
+            "type": "choice",
+            "required": true,
+            "says": "Choose a role.",
+            "options": [
+              {
+                "id": "composer",
+                "label": "Composer",
+                "help": "Proposes and revises the Frame; cheap Propose once a Pulse.",
+                "gives": [
+                  {
+                    "key": "is.composer",
+                    "set": 1
+                  }
+                ]
+              },
+              {
+                "id": "critic",
+                "label": "Critic",
+                "help": "Challenges claims that lack a citation; cheap Challenge once a Pulse.",
+                "gives": [
+                  {
+                    "key": "is.critic",
+                    "set": 1
+                  }
+                ]
+              },
+              {
+                "id": "scout",
+                "label": "Scout",
+                "help": "Retrieves facts from the cache (d6 vs opacity) and cites them.",
+                "gives": [
+                  {
+                    "key": "is.scout",
+                    "set": 1
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "key": "concept",
+            "label": "Persona",
+            "type": "text",
+            "placeholder": "Who argues from this seat"
+          },
+          {
+            "key": "description",
+            "label": "Description",
+            "type": "longtext"
+          }
+        ]
+      },
+      {
+        "id": "stance",
+        "title": "Stance tags",
+        "kind": "list",
+        "key": "stance",
+        "min": 2,
+        "max": 3,
+        "help": "How this seat argues. Two or three short phrases."
+      },
+      {
+        "id": "abilities",
+        "title": "Abilities",
+        "kind": "ratings",
+        "key": "abilities",
+        "items": [
+          {
+            "name": "STR",
+            "min": 0,
+            "max": 3,
+            "step": 1
+          },
+          {
+            "name": "DEX",
+            "min": 0,
+            "max": 3,
+            "step": 1
+          },
+          {
+            "name": "WIS",
+            "min": 0,
+            "max": 3,
+            "step": 1
+          },
+          {
+            "name": "INT",
+            "min": 0,
+            "max": 3,
+            "step": 1
+          },
+          {
+            "name": "CHA",
+            "min": 0,
+            "max": 3,
+            "step": 1
+          }
+        ],
+        "budget": {
+          "label": "Ability points",
+          "total": 6
+        }
+      },
+      {
+        "id": "derived",
+        "title": "Attention",
+        "kind": "derived",
+        "items": [
+          {
+            "key": "attention",
+            "label": "Attention",
+            "value": 3
+          },
+          {
+            "key": "refresh_attention",
+            "label": "Refresh",
+            "value": 3
+          },
+          {
+            "key": "composer",
+            "label": "Composer",
+            "value": {
+              "ref": "is.composer"
+            },
+            "hidden": true
+          },
+          {
+            "key": "critic",
+            "label": "Critic",
+            "value": {
+              "ref": "is.critic"
+            },
+            "hidden": true
+          },
+          {
+            "key": "scout",
+            "label": "Scout",
+            "value": {
+              "ref": "is.scout"
+            },
+            "hidden": true
+          },
+          {
+            "key": "hp",
+            "label": "Health",
+            "value": 1,
+            "hidden": true
+          },
+          {
+            "key": "max_hp",
+            "label": "Health",
+            "value": 1,
+            "hidden": true
+          }
+        ]
+      }
+    ]
+  },
+  "procedures": {
+    "version": 1,
+    "binding_version": 2,
+    "revision": "relay-compact-1",
+    "resources": [
+      {
+        "id": "attention",
+        "label": "Attention",
+        "min": 0,
+        "max": 9,
+        "initial": 3,
+        "owner": "personal",
+        "read": "linked",
+        "sheet": {
+          "entry": "attention"
+        }
+      },
+      {
+        "id": "actions",
+        "label": "Moves left this Pulse",
+        "min": 0,
+        "max": 1,
+        "initial": 1,
+        "owner": "personal"
+      },
+      {
+        "id": "composer",
+        "label": "Composer",
+        "min": 0,
+        "max": 1,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "composer"
+        }
+      },
+      {
+        "id": "critic",
+        "label": "Critic",
+        "min": 0,
+        "max": 1,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "critic"
+        }
+      },
+      {
+        "id": "scout",
+        "label": "Scout",
+        "min": 0,
+        "max": 1,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "scout"
+        }
+      },
+      {
+        "id": "joined",
+        "label": "Has taken a move",
+        "min": 0,
+        "max": 1,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true
+      },
+      {
+        "id": "sealed",
+        "label": "The Frame this seat sealed",
+        "min": 0,
+        "max": 281474976710655,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true
+      },
+      {
+        "id": "peeked",
+        "label": "Somebody peeked",
+        "min": 0,
+        "max": 1,
+        "initial": 0,
+        "owner": "shared",
+        "aside": true
+      },
+      {
+        "id": "ability",
+        "label": "Abilities",
+        "min": 0,
+        "max": 9,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "each": true,
+        "sheet": {
+          "entry": "abilities"
+        }
+      }
+    ],
+    "tracks": [
+      {
+        "id": "pulses",
+        "label": "Pulses gone",
+        "min": 0,
+        "max": 4,
+        "initial": 0,
+        "owner": "shared"
+      },
+      {
+        "id": "drift",
+        "label": "Drift",
+        "min": 0,
+        "max": 2,
+        "initial": 0,
+        "owner": "shared"
+      },
+      {
+        "id": "seals",
+        "label": "Seals on this Frame",
+        "min": 0,
+        "max": 9,
+        "initial": 0,
+        "owner": "shared"
+      },
+      {
+        "id": "locked",
+        "label": "Frame locked",
+        "min": 0,
+        "max": 1,
+        "initial": 0,
+        "owner": "shared"
+      }
+    ],
+    "values": [
+      {
+        "id": "opacity",
+        "label": "Opacity of the cache",
+        "type": "number",
+        "initial": 4
+      }
+    ],
+    "zones": [
+      {
+        "id": "frame",
+        "visibility": "public",
+        "initial": []
+      },
+      {
+        "id": "ledger",
+        "visibility": "public",
+        "initial": []
+      },
+      {
+        "id": "cache",
+        "visibility": "public",
+        "initial": []
+      },
+      {
+        "id": "challenged",
+        "visibility": "public",
+        "initial": []
+      },
+      {
+        "id": "answering",
+        "visibility": "public",
+        "initial": []
+      },
+      {
+        "id": "struck",
+        "visibility": "public",
+        "initial": []
+      }
+    ],
+    "cards": [],
+    "presents": {
+      "studio_piles": {
+        "frame": "The Frame",
+        "ledger": "The Ledger",
+        "cache": "Cache",
+        "challenged": "Just challenged",
+        "answering": "Struck unless answered this Pulse",
+        "struck": "Struck out"
+      }
+    },
+    "procedures": [
+      {
+        "id": "propose",
+        "label": "Propose a claim (3 Attention, 1 for the Scout)",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [],
+        "player_action": true,
+        "cost": [
+          {
+            "resource": "actions",
+            "amount": 1
+          }
+        ],
+        "available": {
+          "all": [
+            {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "resource.attention"
+                },
+                {
+                  "calc": "sub",
+                  "of": [
+                    {
+                      "lit": 3
+                    },
+                    {
+                      "calc": "mul",
+                      "of": [
+                        {
+                          "ref": "resource.scout"
+                        },
+                        {
+                          "lit": 2
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "calc": "lt",
+              "of": [
+                {
+                  "ref": "zone.frame",
+                  "reading": "count"
+                },
+                {
+                  "lit": 12
+                }
+              ]
+            }
+          ]
+        },
+        "group": "The Pulse",
+        "steps": [
+          {
+            "op": "adjust",
+            "resource": "attention",
+            "amount": {
+              "calc": "sub",
+              "of": [
+                {
+                  "lit": 0
+                },
+                {
+                  "calc": "sub",
+                  "of": [
+                    {
+                      "lit": 3
+                    },
+                    {
+                      "calc": "mul",
+                      "of": [
+                        {
+                          "ref": "resource.scout"
+                        },
+                        {
+                          "lit": 2
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "joined",
+            "set": {
+              "lit": 1
+            }
+          },
+          {
+            "op": "choice",
+            "as": "words",
+            "type": "text",
+            "prompt": "What do you claim?",
+            "write": 200
+          },
+          {
+            "op": "choice",
+            "as": "basis",
+            "type": "number",
+            "prompt": "What does it stand on?",
+            "options": [
+              {
+                "id": "cite-a-fact-on-the-ledger",
+                "label": "Cite a fact on the Ledger",
+                "value": 1,
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "zone.ledger",
+                      "reading": "count"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "call-it-an-honest-gap",
+                "label": "Call it an honest gap",
+                "value": 2
+              },
+              {
+                "id": "nothing-yet:-drift-goes-up",
+                "label": "Nothing yet: Drift goes up",
+                "value": 3
+              }
+            ]
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "basis"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "choice",
+                "as": "fact",
+                "type": "card",
+                "prompt": "Which fact?",
+                "options": [
+                  {
+                    "id": "any-ledger",
+                    "each": "zone.ledger"
+                  }
+                ]
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "basis"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "place",
+                "new": true,
+                "as": "claim",
+                "zone": "frame",
+                "label": {
+                  "ref": "words"
+                },
+                "text": {
+                  "ref": "words"
+                },
+                "cites": [
+                  {
+                    "ref": "fact"
+                  }
+                ],
+                "gap": false
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "basis"
+                },
+                {
+                  "lit": 2
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "place",
+                "new": true,
+                "as": "claim",
+                "zone": "frame",
+                "label": {
+                  "ref": "words"
+                },
+                "text": {
+                  "ref": "words"
+                },
+                "cites": [],
+                "gap": true
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "basis"
+                },
+                {
+                  "lit": 3
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "place",
+                "new": true,
+                "as": "claim",
+                "zone": "frame",
+                "label": {
+                  "ref": "words"
+                },
+                "text": {
+                  "ref": "words"
+                },
+                "cites": [],
+                "gap": false
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "adjust",
+            "track": "drift",
+            "set": {
+              "calc": "add",
+              "of": [
+                {
+                  "ref": "zone.frame",
+                  "reading": "ungrounded"
+                },
+                {
+                  "calc": "mul",
+                  "of": [
+                    {
+                      "ref": "resource.peeked"
+                    },
+                    {
+                      "lit": 2
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "op": "adjust",
+            "track": "seals",
+            "set": {
+              "ref": "resource.sealed",
+              "reading": "matching",
+              "at": {
+                "ref": "zone.frame",
+                "reading": "digest"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": "challenge",
+        "label": "Challenge a claim (1 Attention, free for the Critic)",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [],
+        "player_action": true,
+        "cost": [
+          {
+            "resource": "actions",
+            "amount": 1
+          }
+        ],
+        "available": {
+          "all": [
+            {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "resource.attention"
+                },
+                {
+                  "calc": "sub",
+                  "of": [
+                    {
+                      "lit": 1
+                    },
+                    {
+                      "calc": "mul",
+                      "of": [
+                        {
+                          "ref": "resource.critic"
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "zone.frame",
+                  "reading": "count"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            }
+          ]
+        },
+        "group": "The Pulse",
+        "steps": [
+          {
+            "op": "adjust",
+            "resource": "attention",
+            "amount": {
+              "calc": "sub",
+              "of": [
+                {
+                  "lit": 0
+                },
+                {
+                  "calc": "sub",
+                  "of": [
+                    {
+                      "lit": 1
+                    },
+                    {
+                      "calc": "mul",
+                      "of": [
+                        {
+                          "ref": "resource.critic"
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "joined",
+            "set": {
+              "lit": 1
+            }
+          },
+          {
+            "op": "choice",
+            "as": "claim",
+            "type": "card",
+            "prompt": "Which claim? It leaves the Frame until somebody answers.",
+            "options": [
+              {
+                "id": "any-frame",
+                "each": "zone.frame"
+              }
+            ]
+          },
+          {
+            "op": "move",
+            "card": {
+              "ref": "claim"
+            },
+            "from": "frame",
+            "to": "challenged"
+          },
+          {
+            "op": "adjust",
+            "track": "drift",
+            "set": {
+              "calc": "add",
+              "of": [
+                {
+                  "ref": "zone.frame",
+                  "reading": "ungrounded"
+                },
+                {
+                  "calc": "mul",
+                  "of": [
+                    {
+                      "ref": "resource.peeked"
+                    },
+                    {
+                      "lit": 2
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "op": "adjust",
+            "track": "seals",
+            "set": {
+              "ref": "resource.sealed",
+              "reading": "matching",
+              "at": {
+                "ref": "zone.frame",
+                "reading": "digest"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": "cite",
+        "label": "Cite a fact for a claim",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [],
+        "player_action": true,
+        "cost": [
+          {
+            "resource": "actions",
+            "amount": 1
+          }
+        ],
+        "available": {
+          "all": [
+            {
+              "calc": "gte",
+              "of": [
+                {
+                  "calc": "add",
+                  "of": [
+                    {
+                      "ref": "zone.frame",
+                      "reading": "count"
+                    },
+                    {
+                      "ref": "zone.challenged",
+                      "reading": "count"
+                    },
+                    {
+                      "ref": "zone.answering",
+                      "reading": "count"
+                    }
+                  ]
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "zone.ledger",
+                  "reading": "count"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            }
+          ]
+        },
+        "group": "The Pulse",
+        "steps": [
+          {
+            "op": "adjust",
+            "resource": "joined",
+            "set": {
+              "lit": 1
+            }
+          },
+          {
+            "op": "choice",
+            "as": "claim",
+            "type": "card",
+            "prompt": "Which claim?",
+            "options": [
+              {
+                "id": "any-frame",
+                "each": "zone.frame"
+              },
+              {
+                "id": "any-answering",
+                "each": "zone.answering"
+              },
+              {
+                "id": "any-challenged",
+                "each": "zone.challenged"
+              }
+            ]
+          },
+          {
+            "op": "choice",
+            "as": "fact",
+            "type": "card",
+            "prompt": "Which fact?",
+            "options": [
+              {
+                "id": "any-ledger",
+                "each": "zone.ledger"
+              }
+            ]
+          },
+          {
+            "op": "amend",
+            "card": {
+              "ref": "claim"
+            },
+            "cites": [
+              {
+                "ref": "fact"
+              }
+            ],
+            "keep_cites": true,
+            "gap": false
+          },
+          {
+            "op": "move",
+            "card": {
+              "ref": "claim"
+            },
+            "to": "frame"
+          },
+          {
+            "op": "adjust",
+            "track": "drift",
+            "set": {
+              "calc": "add",
+              "of": [
+                {
+                  "ref": "zone.frame",
+                  "reading": "ungrounded"
+                },
+                {
+                  "calc": "mul",
+                  "of": [
+                    {
+                      "ref": "resource.peeked"
+                    },
+                    {
+                      "lit": 2
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "op": "adjust",
+            "track": "seals",
+            "set": {
+              "ref": "resource.sealed",
+              "reading": "matching",
+              "at": {
+                "ref": "zone.frame",
+                "reading": "digest"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": "revise",
+        "label": "Revise a claim",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [],
+        "player_action": true,
+        "cost": [
+          {
+            "resource": "actions",
+            "amount": 1
+          }
+        ],
+        "available": {
+          "all": [
+            {
+              "calc": "gte",
+              "of": [
+                {
+                  "calc": "add",
+                  "of": [
+                    {
+                      "ref": "zone.frame",
+                      "reading": "count"
+                    },
+                    {
+                      "ref": "zone.challenged",
+                      "reading": "count"
+                    },
+                    {
+                      "ref": "zone.answering",
+                      "reading": "count"
+                    }
+                  ]
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            }
+          ]
+        },
+        "group": "The Pulse",
+        "steps": [
+          {
+            "op": "adjust",
+            "resource": "joined",
+            "set": {
+              "lit": 1
+            }
+          },
+          {
+            "op": "choice",
+            "as": "claim",
+            "type": "card",
+            "prompt": "Which claim?",
+            "options": [
+              {
+                "id": "any-frame",
+                "each": "zone.frame"
+              },
+              {
+                "id": "any-answering",
+                "each": "zone.answering"
+              },
+              {
+                "id": "any-challenged",
+                "each": "zone.challenged"
+              }
+            ]
+          },
+          {
+            "op": "choice",
+            "as": "how",
+            "type": "number",
+            "prompt": "How?",
+            "options": [
+              {
+                "id": "write-it-again",
+                "label": "Write it again",
+                "value": 1
+              },
+              {
+                "id": "strike-it-out",
+                "label": "Strike it out",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "how"
+                },
+                {
+                  "lit": 2
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "move",
+                "card": {
+                  "ref": "claim"
+                },
+                "to": "struck"
+              }
+            ],
+            "else": [
+              {
+                "op": "choice",
+                "as": "words",
+                "type": "text",
+                "prompt": "What does it say now?",
+                "write": 200
+              },
+              {
+                "op": "choice",
+                "as": "basis",
+                "type": "number",
+                "prompt": "What does it stand on?",
+                "options": [
+                  {
+                    "id": "cite-a-fact-on-the-ledger",
+                    "label": "Cite a fact on the Ledger",
+                    "value": 1,
+                    "when": {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "ref": "zone.ledger",
+                          "reading": "count"
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "call-it-an-honest-gap",
+                    "label": "Call it an honest gap",
+                    "value": 2
+                  }
+                ]
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "basis"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "choice",
+                    "as": "fact",
+                    "type": "card",
+                    "prompt": "Which fact?",
+                    "options": [
+                      {
+                        "id": "any-ledger",
+                        "each": "zone.ledger"
+                      }
+                    ]
+                  }
+                ],
+                "else": []
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "basis"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "amend",
+                    "card": {
+                      "ref": "claim"
+                    },
+                    "label": {
+                      "ref": "words"
+                    },
+                    "text": {
+                      "ref": "words"
+                    },
+                    "cites": [
+                      {
+                        "ref": "fact"
+                      }
+                    ],
+                    "gap": false
+                  }
+                ],
+                "else": []
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "basis"
+                    },
+                    {
+                      "lit": 2
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "amend",
+                    "card": {
+                      "ref": "claim"
+                    },
+                    "label": {
+                      "ref": "words"
+                    },
+                    "text": {
+                      "ref": "words"
+                    },
+                    "cites": [],
+                    "gap": true
+                  }
+                ],
+                "else": []
+              },
+              {
+                "op": "move",
+                "card": {
+                  "ref": "claim"
+                },
+                "to": "frame"
+              }
+            ]
+          },
+          {
+            "op": "adjust",
+            "track": "drift",
+            "set": {
+              "calc": "add",
+              "of": [
+                {
+                  "ref": "zone.frame",
+                  "reading": "ungrounded"
+                },
+                {
+                  "calc": "mul",
+                  "of": [
+                    {
+                      "ref": "resource.peeked"
+                    },
+                    {
+                      "lit": 2
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "op": "adjust",
+            "track": "seals",
+            "set": {
+              "ref": "resource.sealed",
+              "reading": "matching",
+              "at": {
+                "ref": "zone.frame",
+                "reading": "digest"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": "retrieve",
+        "label": "Retrieve a fact from the cache (2 Attention)",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "margin",
+            "type": "number"
+          }
+        ],
+        "player_action": true,
+        "cost": [
+          {
+            "resource": "actions",
+            "amount": 1
+          }
+        ],
+        "available": {
+          "all": [
+            {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "resource.attention"
+                },
+                {
+                  "lit": 2
+                }
+              ]
+            },
+            {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "zone.cache",
+                  "reading": "count"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            }
+          ]
+        },
+        "group": "The Pulse",
+        "steps": [
+          {
+            "op": "adjust",
+            "resource": "attention",
+            "amount": {
+              "calc": "sub",
+              "of": [
+                {
+                  "lit": 0
+                },
+                {
+                  "lit": 2
+                }
+              ]
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "joined",
+            "set": {
+              "lit": 1
+            }
+          },
+          {
+            "op": "roll",
+            "as": "search",
+            "count": {
+              "lit": 1
+            },
+            "sides": 6,
+            "mode": "sum",
+            "modifiers": []
+          },
+          {
+            "op": "set",
+            "name": "margin",
+            "type": "number",
+            "value": {
+              "calc": "sub",
+              "of": [
+                {
+                  "calc": "add",
+                  "of": [
+                    {
+                      "read": "search",
+                      "reading": "sum"
+                    },
+                    {
+                      "calc": "mul",
+                      "of": [
+                        {
+                          "ref": "resource.scout"
+                        },
+                        {
+                          "lit": 2
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "ref": "value.opacity"
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "margin"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "ref": "success"
+            },
+            "then": [
+              {
+                "op": "draw",
+                "from": "cache",
+                "to": "ledger",
+                "count": 1
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "adjust",
+            "track": "drift",
+            "set": {
+              "calc": "add",
+              "of": [
+                {
+                  "ref": "zone.frame",
+                  "reading": "ungrounded"
+                },
+                {
+                  "calc": "mul",
+                  "of": [
+                    {
+                      "ref": "resource.peeked"
+                    },
+                    {
+                      "lit": 2
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "op": "adjust",
+            "track": "seals",
+            "set": {
+              "ref": "resource.sealed",
+              "reading": "matching",
+              "at": {
+                "ref": "zone.frame",
+                "reading": "digest"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": "seal",
+        "label": "Seal the Frame as it stands",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [],
+        "player_action": true,
+        "cost": [
+          {
+            "resource": "actions",
+            "amount": 1
+          }
+        ],
+        "available": {
+          "all": [
+            {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "zone.frame",
+                  "reading": "count"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "zone.frame",
+                  "reading": "ungrounded"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            },
+            {
+              "not": {
+                "calc": "eq",
+                "of": [
+                  {
+                    "ref": "resource.sealed"
+                  },
+                  {
+                    "ref": "zone.frame",
+                    "reading": "digest"
+                  }
+                ]
+              }
+            },
+            {
+              "calc": "eq",
+              "of": [
+                {
+                  "calc": "add",
+                  "of": [
+                    {
+                      "ref": "zone.challenged",
+                      "reading": "count"
+                    },
+                    {
+                      "ref": "zone.answering",
+                      "reading": "count"
+                    }
+                  ]
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            }
+          ]
+        },
+        "group": "The Pulse",
+        "steps": [
+          {
+            "op": "adjust",
+            "resource": "joined",
+            "set": {
+              "lit": 1
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "sealed",
+            "set": {
+              "ref": "zone.frame",
+              "reading": "digest"
+            }
+          },
+          {
+            "op": "adjust",
+            "track": "seals",
+            "set": {
+              "ref": "resource.sealed",
+              "reading": "matching",
+              "at": {
+                "ref": "zone.frame",
+                "reading": "digest"
+              }
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "resource.sealed",
+                  "reading": "matching",
+                  "at": {
+                    "ref": "zone.frame",
+                    "reading": "digest"
+                  }
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "track": "locked",
+                "set": {
+                  "lit": 1
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "adjust",
+            "track": "drift",
+            "set": {
+              "calc": "add",
+              "of": [
+                {
+                  "ref": "zone.frame",
+                  "reading": "ungrounded"
+                },
+                {
+                  "calc": "mul",
+                  "of": [
+                    {
+                      "ref": "resource.peeked"
+                    },
+                    {
+                      "lit": 2
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "op": "adjust",
+            "track": "seals",
+            "set": {
+              "ref": "resource.sealed",
+              "reading": "matching",
+              "at": {
+                "ref": "zone.frame",
+                "reading": "digest"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": "peek",
+        "label": "Peek at the inbound signal: Drift goes up by 2",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [],
+        "player_action": true,
+        "cost": [
+          {
+            "resource": "actions",
+            "amount": 1
+          }
+        ],
+        "available": {
+          "all": [
+            {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "resource.peeked"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            },
+            {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "zone.cache",
+                  "reading": "count"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            }
+          ]
+        },
+        "group": "The Pulse",
+        "steps": [
+          {
+            "op": "adjust",
+            "resource": "joined",
+            "set": {
+              "lit": 1
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "peeked",
+            "set": {
+              "lit": 1
+            }
+          },
+          {
+            "op": "draw",
+            "from": "cache",
+            "to": "ledger",
+            "count": 2
+          },
+          {
+            "op": "adjust",
+            "track": "drift",
+            "set": {
+              "calc": "add",
+              "of": [
+                {
+                  "ref": "zone.frame",
+                  "reading": "ungrounded"
+                },
+                {
+                  "calc": "mul",
+                  "of": [
+                    {
+                      "ref": "resource.peeked"
+                    },
+                    {
+                      "lit": 2
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "op": "adjust",
+            "track": "seals",
+            "set": {
+              "ref": "resource.sealed",
+              "reading": "matching",
+              "at": {
+                "ref": "zone.frame",
+                "reading": "digest"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": "pass",
+        "label": "Pass",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [],
+        "player_action": true,
+        "cost": [
+          {
+            "resource": "actions",
+            "amount": 1
+          }
+        ],
+        "group": "The Pulse",
+        "steps": [
+          {
+            "op": "adjust",
+            "resource": "joined",
+            "set": {
+              "lit": 1
+            }
+          },
+          {
+            "op": "adjust",
+            "track": "drift",
+            "set": {
+              "calc": "add",
+              "of": [
+                {
+                  "ref": "zone.frame",
+                  "reading": "ungrounded"
+                },
+                {
+                  "calc": "mul",
+                  "of": [
+                    {
+                      "ref": "resource.peeked"
+                    },
+                    {
+                      "lit": 2
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "op": "adjust",
+            "track": "seals",
+            "set": {
+              "ref": "resource.sealed",
+              "reading": "matching",
+              "at": {
+                "ref": "zone.frame",
+                "reading": "digest"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": "test",
+        "label": "Test an ability",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "total",
+            "type": "number"
+          }
+        ],
+        "player_action": true,
+        "steps": [
+          {
+            "op": "choice",
+            "as": "bonus",
+            "type": "number",
+            "prompt": "Which ability?",
+            "options": [
+              {
+                "id": "any",
+                "each": "ability",
+                "at_least": 0
+              }
+            ]
+          },
+          {
+            "op": "choice",
+            "as": "dc",
+            "type": "number",
+            "prompt": "How hard is it?",
+            "options": [
+              {
+                "id": "easy-10",
+                "label": "Easy (10)",
+                "value": 10
+              },
+              {
+                "id": "medium-15",
+                "label": "Medium (15)",
+                "value": 15
+              },
+              {
+                "id": "hard-20",
+                "label": "Hard (20)",
+                "value": 20
+              }
+            ]
+          },
+          {
+            "op": "roll",
+            "as": "die",
+            "count": {
+              "lit": 1
+            },
+            "sides": 20,
+            "mode": "sum",
+            "modifiers": []
+          },
+          {
+            "op": "set",
+            "name": "total",
+            "type": "number",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "read": "die",
+                  "reading": "sum"
+                },
+                {
+                  "ref": "bonus"
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "total"
+                },
+                {
+                  "ref": "dc"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "journeys": {
+      "version": 1,
+      "beats": [
+        {
+          "id": "new-turn",
+          "label": "A new Pulse",
+          "turns": 1,
+          "gives": [
+            {
+              "do": "draw",
+              "from": "answering",
+              "to": "struck",
+              "count": 99
+            },
+            {
+              "do": "draw",
+              "from": "challenged",
+              "to": "answering",
+              "count": 99
+            },
+            {
+              "do": "change",
+              "resource": "actions",
+              "by": 1
+            },
+            {
+              "do": "clock",
+              "track": "pulses",
+              "by": 1
+            }
+          ]
+        }
+      ],
+      "alarms": [
+        {
+          "id": "locked",
+          "label": "The Frame locks",
+          "track": "locked",
+          "at": 1,
+          "gives": [
+            {
+              "do": "end",
+              "outcome": "won"
+            }
+          ],
+          "says": "Every seal is on the same Frame. It locks."
+        },
+        {
+          "id": "fractured",
+          "label": "The cell fractures",
+          "track": "drift",
+          "at": 2,
+          "gives": [
+            {
+              "do": "end",
+              "outcome": "lost"
+            }
+          ],
+          "says": "Drift fractures the cell."
+        },
+        {
+          "id": "silence",
+          "label": "The signal hits",
+          "track": "pulses",
+          "at": 4,
+          "gives": [
+            {
+              "do": "end",
+              "outcome": "lost"
+            }
+          ],
+          "says": "The inbound signal hits before the Frame locks."
+        }
+      ],
+      "cards": {
+        "face_down": [
+          "cache"
+        ]
+      }
+    }
+  }
+}

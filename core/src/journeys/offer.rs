@@ -212,8 +212,22 @@ pub(crate) fn cards_shown(view: &Value, zone: &str, cards: &Value) -> Option<Val
             .flatten()
             .map(|card| {
                 let id = crate::piles::card_id(card);
-                let label = super::label(&view["journey_doc"], "cards", &id);
-                json!({"id": id, "label": label})
+                let doc = &view["journey_doc"];
+                let label = super::label(doc, "cards", &id);
+                let mut shown = json!({"id": id, "label": label});
+                // What the card stands on, for a book whose cards cite others.
+                if let Some(row) = crate::piles::card_meta(doc, &id) {
+                    let cites: Vec<String> = (row["cites"].as_array().into_iter().flatten())
+                        .filter_map(Value::as_str)
+                        .map(|cite| super::label(doc, "cards", cite))
+                        .collect();
+                    if !cites.is_empty() {
+                        shown["cites"] = json!(cites);
+                    } else if row["gap"] == true {
+                        shown["gap"] = json!(true);
+                    }
+                }
+                shown
             })
             .collect(),
     )

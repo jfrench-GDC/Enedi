@@ -9,14 +9,19 @@ from itertools import combinations_with_replacement, product
 from pathlib import Path
 from unittest.mock import patch
 
-from dmcore import engines, systems
+from dmcore import engines, kernels, systems
 from dmcore.engine import attack_hits
+from dmcore.gate import Gate
 from dmcore.rules import resolve_check
 from tests._util import FakeRoller
 from tests.test_m2_journeys import Seated, Table
 
 BOOKS = Path(__file__).resolve().parents[1] / "rulesets" / "rebuilt"
 ODDS = {"Even: two dice": 2, "Advantage: three dice": 3, "Disadvantage: one die": 1}
+
+
+def _shipped(game):
+    return json.loads((BOOKS.parent / f"{game}.json").read_text(encoding="utf-8"))
 
 
 class Rebuilt(Seated):
@@ -773,9 +778,11 @@ if __name__ == "__main__":
 class Fate(Desk):
     """Four dice of minus, blank and plus, luck to spend after them, and hits that cost something."""
 
+    game = "fate"
+
     def sit(self, boxes=3, points=3, **more):
         held = {f"Box {n}": 1 for n in range(1, boxes + 1)}
-        self.seat("fate", skills={"Fight": 3, "Will": 2, "Athletics": 1}, physical_stress=held, mental_stress={"Box 1": 1, "Box 2": 1},
+        self.seat(self.game, skills={"Fight": 3, "Will": 2, "Athletics": 1}, physical_stress=held, mental_stress={"Box 1": 1, "Box 2": 1},
                   consequences={"Mild": 1, "Moderate": 1, "Severe": 1}, fate_points=points, refresh=3, max_hp=boxes, max_mind=2, **more)
 
     def test_every_roll_ends_as_it_did_before(self):
@@ -845,6 +852,407 @@ class Fate(Desk):
         self.assertEqual(self.sheet("physical_stress"), {"Box 1": 1, "Box 2": 1, "Box 3": 1})
         self.ends("recover", "The mild one (against +2)", "Will", "No, let it stand", dice=[2, 2, 2, 2])
         self.assertEqual(self.sheet("consequences")["Mild"], 1)
+
+
+class Contextbound(Fate):
+    """Fate's rolls under the Lattice's names, and a Frame to lock before the prompt lands."""
+
+    game = "contextbound"
+    LET = "No, let it stand"
+    WORDS = {"Spend a fate point": "Spend a Token", "Your body": "Your integrity", " consequence (": " Drift mark ("}
+
+    def ends(self, action, *answers, **how):
+        for word, here in self.WORDS.items():
+            answers = [answer.replace(word, here) for answer in answers]
+        return super().ends(action, *answers, **how)
+
+    def track(self, name):
+        return next(row["current"] for row in self.live.panel("ada")["tracks"] if row["id"] == name)
+
+    def outcome(self):
+        return self.live.engine.campaign.procedure_state.get("ended")
+
+    def test_one_persona_locks_the_frame_in_time(self):
+        self.sit()
+        with self.refused(self.live):
+            self.live.play("ada", "consent")
+        self.ends("propose", "None of these fits (+0)", self.LET, dice=[3, 3, 2, 2])
+        with self.refused(self.live):
+            self.live.play("ada", "propose")
+        for given in (1, 2):
+            self.live.end_turn()
+            self.ends("consent", "Will", self.LET, dice=[2, 2, 2, 2])
+            self.assertEqual((self.track("consents"), self.track("ticks"), self.outcome()), (given, given, None))
+            self.live.reload()
+            self.live.engine.roller = FakeRoller([])
+        self.live.end_turn()
+        # A test that fails can be forced through, for a Token and for Drift.
+        self.ends("consent", "Will", self.LET, "Spend a Token and force it: Drift goes up", dice=[1, 2, 2, 2])
+        self.assertEqual((self.track("drift"), self.sheet("fate_points"), self.outcome()), (1, 2, "won"))
+
+    def test_the_cell_is_lost_to_drift_or_to_the_prompt(self):
+        self.sit()
+        self.live.end_turn()
+        for drift in (1, 2, 3):
+            self.ends("read-early", "None of these fits (+0)", *([self.LET] if drift < 3 else []), dice=[2, 2, 2, 2])
+            self.assertEqual((self.track("drift"), self.outcome()), (drift, "lost" if drift == 3 else None))
+            if drift < 3:
+                self.live.end_turn()
+        self.sit()
+        for gone in range(1, 7):
+            self.assertIsNone(self.outcome())
+            self.live.end_turn()
+            self.assertEqual(self.track("ticks"), gone)
+        self.assertEqual(self.outcome(), "lost")
+
+    def test_drift_is_cleared_and_ticks_are_won_back(self):
+        self.sit()
+        self.live.end_turn()
+        self.ends("read-early", "None of these fits (+0)", self.LET, dice=[2, 2, 2, 2])
+        self.live.end_turn()
+        self.ends("audit", "None of these fits (+0)", self.LET, dice=[3, 3, 3, 2])
+        self.assertEqual((self.track("drift"), self.track("ticks")), (0, 2))
+        self.live.end_turn()
+        self.ends("read-early", "None of these fits (+0)", self.LET, dice=[3, 3, 3, 2])
+        self.assertEqual((self.track("drift"), self.track("ticks")), (0, 2))
+        self.live.end_turn()
+        self.ends("compel")
+        self.assertEqual(self.sheet("fate_points"), 2)
+        self.live.end_turn()
+        self.ends("fish", "None of these fits (+0)", "Spend a Token: +2", dice=[2, 2, 2, 2])
+        self.assertEqual(self.sheet("fate_points"), 0)
+        self.assertIn(2, [row["current"] for row in self.live.panel("ada")["resources"] if row["id"] == "free"])
+
+
+class Quorum(Desk):
+    """Claims in the players' own words, proved from the Ledger and sealed by everyone who plays."""
+
+    game = "quorum"
+    BEARING, GUARD = "The last bearing was 041", "The guard interval is 12 ms"
+
+    def sit(self, *seats, **more):
+        roles = seats or ("composer", "critic", "scout")
+        seat = lambda role: {"attention": 3, "abilities": {"WIS": 2}, **{name: int(name == role) for name in ("composer", "critic", "scout")}}
+        others = [{"id": role, "name": role.title(), **seat(role)} for role in roles[1:]]
+        self.seat(self.game, others=others, **seat(roles[0]), **more)
+
+    def book(self, game):
+        """The book with an adventure's cards in its piles."""
+        book = super().book(game)
+        piles = {"ledger": {"carrier": "The carrier holds at 19.2 kHz"}, "cache": {"bearing": self.BEARING, "guard": self.GUARD}}
+        for zone in book["procedures"]["zones"]:
+            zone["initial"] = list(piles.get(zone["id"], {}))
+        book["procedures"]["cards"] = [{"id": id, "label": label} for cards in piles.values() for id, label in cards.items()]
+        return book
+
+    def pile(self, name, actor="ada"):
+        row = next(row for row in self.live.panel(actor)["zones"] if row["id"] == name)
+        return [card["label"] for card in row["cards"]] if "cards" in row else row["count"]
+
+    def track(self, name):
+        return next(row["current"] for row in self.live.panel("ada")["tracks"] if row["id"] == name)
+
+    def outcome(self):
+        return self.live.engine.campaign.procedure_state.get("ended")
+
+    def test_every_retrieve_ends_as_it_did_before(self):
+        for role, face in product(("composer", "scout"), range(1, 7)):
+            with self.subTest(role, face=face):
+                self.sit(role)
+                before = engines.quorum.retrieve(face, 4, bonus=engines.quorum.retrieve_bonus(role))
+                outputs = self.ends("retrieve", dice=[face])
+                self.assertEqual((outputs["success"], outputs["margin"]), (before.success, before.margin))
+                self.assertEqual((self.sheet("attention"), self.pile("cache")), (2, 1 if before.success else 2))
+                self.assertEqual(self.BEARING in self.pile("ledger"), before.success)
+
+    def test_everyone_seals_the_same_frame(self):
+        self.sit()
+        self.ends("propose", "The carrier still holds", "Cite a fact on the Ledger", "The carrier holds at 19.2 kHz")
+        self.assertEqual((self.pile("frame"), self.sheet("attention")), (["The carrier still holds"], 3), "free for the Composer")
+        with self.refused(self.live, "Insufficient Moves left this Pulse"):
+            self.live.play("ada", "pass")
+        self.ends("propose", "The rest is static", "Nothing yet: Drift goes up", actor="critic")
+        self.assertEqual((self.track("drift"), self.sheet("attention", "critic")), (1, 2))
+        with self.refused(self.live):
+            self.live.play("scout", "seal")
+        self.ends("cite", "The rest is static", "The carrier holds at 19.2 kHz", actor="scout")
+        self.assertEqual(self.track("drift"), 0)
+        self.live.end_turn()
+        self.ends("seal")
+        self.ends("seal", actor="critic")
+        self.live.reload()
+        self.live.engine.roller = FakeRoller([])
+        self.assertEqual((self.track("seals"), self.outcome()), (2, None))
+        # A change to the Frame leaves the earlier seals on a Frame that is gone.
+        self.ends("revise", "The rest is static", "Strike it out", actor="scout")
+        self.assertEqual(self.track("seals"), 0)
+        self.live.end_turn()
+        for seat in ("ada", "critic", "scout"):
+            self.assertIsNone(self.outcome())
+            self.ends("seal", actor=seat)
+        self.assertEqual(self.outcome(), "won")
+
+    def test_a_challenge_is_answered_or_the_claim_is_struck(self):
+        self.sit()
+        self.ends("propose", "A", "Call it an honest gap")
+        self.ends("propose", "B", "Call it an honest gap", actor="scout")
+        self.ends("challenge", "A", actor="critic")
+        self.assertEqual((self.pile("frame"), self.pile("challenged"), self.sheet("attention", "critic")), (["B"], ["A"], 3), "free for the Critic")
+        self.live.end_turn()
+        self.ends("revise", "A", "Write it again", "A, as far as anybody knows", "Call it an honest gap")
+        self.assertEqual(self.pile("frame"), ["B", "A, as far as anybody knows"])
+        self.ends("challenge", "B", actor="critic")
+        self.live.end_turn()
+        self.assertEqual((self.pile("answering"), self.pile("struck")), (["B"], []))
+        self.live.end_turn()
+        self.assertEqual((self.pile("answering"), self.pile("struck")), ([], ["B"]))
+
+    def test_one_seat_can_play_alone_and_lose_to_drift_or_silence(self):
+        self.sit()
+        self.ends("propose", "The carrier still holds", "Call it an honest gap")
+        self.live.end_turn()
+        self.ends("seal")
+        self.assertEqual(self.outcome(), "won", "nobody else has taken a move")
+        self.sit("scout")
+        self.ends("peek")
+        self.assertEqual((self.track("drift"), self.pile("cache"), self.outcome()), (2, 0, None))
+        self.live.end_turn()
+        self.ends("propose", "It was never here", "Nothing yet: Drift goes up")
+        self.assertEqual((self.track("drift"), self.outcome()), (3, "lost"))
+        self.sit()
+        for gone in range(1, 7):
+            self.assertIsNone(self.outcome())
+            self.live.end_turn()
+        self.assertEqual(self.outcome(), "lost")
+
+    def test_words_are_asked_for_kept_and_measured(self):
+        self.sit()
+        self.live.play("ada", "propose")
+        asked = next(row for row in self.live.panel("ada")["actions"] if row.get("write"))
+        self.assertEqual((asked["label"], asked["write"]), ("What do you claim?", 200))
+        self.assertFalse([row for row in self.live.panel("critic")["actions"] if row.get("write")])
+        self.live.reload()
+        send = lambda words: self.live.engine.kernel_action("ada", asked["id"], text=words)
+        for words, reason in ((None, "Write something first"), ("  ", "Write something first"), ("x" * 201, "Write at most 200 characters")):
+            with self.subTest(words), self.refused(self.live, reason):
+                send(words)
+        send("  <b>Tide & time</b> ")
+        self.live.engine.kernel_action("ada", next(row["id"] for row in self.live.panel("ada")["actions"] if row["label"] == "Call it an honest gap"))
+        self.assertEqual(self.pile("frame"), ["<b>Tide & time</b>"])
+
+
+class RelayCompact(Quorum):
+    """The same moves with other prices, one seal to win, and nothing left open."""
+
+    game = "relay-compact"
+    test_every_retrieve_ends_as_it_did_before = test_everyone_seals_the_same_frame = None
+    test_a_challenge_is_answered_or_the_claim_is_struck = test_words_are_asked_for_kept_and_measured = None
+    test_one_seat_can_play_alone_and_lose_to_drift_or_silence = None
+
+    def test_prices_seals_and_limits_are_its_own(self):
+        self.sit("scout", "critic")
+        self.ends("propose", "The bearing holds", "Call it an honest gap")
+        self.assertEqual(self.sheet("attention"), 2, "3, and 2 less for the Scout")
+        with self.refused(self.live):
+            self.live.play("ada", "retrieve")
+        self.live.end_turn()
+        self.ends("retrieve", dice=[2])
+        self.assertEqual((self.sheet("attention"), self.pile("cache")), (0, 1))
+        self.ends("challenge", "The bearing holds", actor="critic")
+        self.live.end_turn()
+        self.ends("propose", "Nothing else is certain", "Call it an honest gap", actor="critic")
+        with self.refused(self.live):
+            self.live.play("ada", "seal")
+        self.ends("cite", "The bearing holds", self.BEARING)
+        self.live.end_turn()
+        self.ends("seal")
+        self.assertEqual((self.track("pulses"), self.outcome()), (3, "won"))
+
+    def test_two_points_of_drift_or_four_pulses_lose(self):
+        self.sit("scout")
+        self.ends("peek")
+        self.assertEqual(self.outcome(), "lost")
+        self.sit("scout")
+        for _ in range(4):
+            self.assertIsNone(self.outcome())
+            self.live.end_turn()
+        self.assertEqual(self.outcome(), "lost")
+
+
+LANTERN = _shipped("lantern-struggle")["kernels"]
+
+
+def _before(action, target, face=None):
+    """The card game's earlier answer, for a new table."""
+    seats = {"ada": kernels.initial_actor_state(LANTERN), "mark": kernels.initial_actor_state(LANTERN, opposition=True)}
+    held = lambda name: {seat: state[f"kernel_{name}"] for seat, state in seats.items()}
+    return kernels.resolve(LANTERN, action, "ada", target, held("resources"), lambda _sides: face, tracks=held("tracks"), hands=held("hand"))
+
+
+class LanternStruggle(Desk):
+    """A card whose symbols are set against the mark's, a survey with three ends, and a foe to strike."""
+
+    def track(self, name):
+        return next(row["current"] for row in self.live.panel("ada")["tracks"] if row["id"] == name)
+
+    def held(self, name):
+        return self.live.value("ada", name)
+
+    def outcome(self):
+        return self.live.engine.campaign.procedure_state.get("ended")
+
+    def test_the_card_settles_the_mark_and_is_spent(self):
+        self.seat("lantern-struggle")
+        before = _before("interpret", "mark")
+        outputs = self.ends("interpret")
+        self.assertEqual((outputs["success"], outputs["margin"]), (True, before["struggle"]["strength"] - before["struggle"]["opposition"]))
+        self.assertEqual((before["outcome"]["id"], self.outcome(), self.held("effort")), ("win", "won", before["balances"]["ada"]["effort"]))
+        self.seat("lantern-struggle")
+        before = _before("unravel", "mark")
+        self.assertFalse(self.ends("unravel")["success"])
+        self.assertEqual((before["outcome"]["id"], self.track("alarm")), ("loss", before["tracks"]["mark"]["alarm"]))
+        self.live.end_turn()
+        with self.refused(self.live):
+            self.live.play("ada", "interpret")
+
+    def test_every_survey_ends_as_it_did_before(self):
+        for face in range(1, 7):
+            with self.subTest(face=face):
+                self.seat("lantern-struggle")
+                before = _before("survey", "ada", face)["tracks"]["ada"]
+                self.ends("survey", dice=[face])
+                self.assertEqual((self.track("alarm"), self.held("resolve")), (before["alarm"], before["resolve"]))
+
+    def test_a_full_alarm_loses(self):
+        self.seat("lantern-struggle")
+        for alarm in (2, 4):
+            self.ends("survey", dice=[1])
+            self.assertEqual((self.track("alarm"), self.outcome()), (alarm, "lost" if alarm == 4 else None))
+            if alarm < 4:
+                self.live.end_turn()
+
+    def test_a_strike_costs_effort_and_refreshing_brings_it_back(self):
+        self.seat("lantern-struggle", enemies=[_enemy()])
+        for face, guard in ((9, 5), (10, 3)):
+            self.ends("attack-strike", dice=[face], target="thing")
+            self.assertEqual(self.foe(), guard)
+            self.ends("foe-turn", dice=[face])
+            self.assertEqual(self.held("guard"), guard)
+            self.live.end_turn()
+        with self.refused(self.live, "Insufficient Effort"):
+            self.live.play("ada", "attack-strike", target="thing")
+        self.ends("refresh")
+        self.assertEqual(self.held("effort"), 3)
+
+
+class AshLedger(Desk):
+    def test_the_bell_sounds_at_fifteen(self):
+        self.seat("ash-ledger")
+        for face in range(1, 21):
+            with self.subTest(face=face):
+                self.assertEqual(self.ends("check-1", dice=[face])["success"], face >= 15)
+
+
+class Dicebound(Desk):
+    """Forged dice rolled for a pool, points spent for good, and a price for every wound."""
+
+    DICE = [{"id": "iron", "faces": [{"Brawn": 1}, {"Brawn": 1}, {"Finesse": 1}, {}]},
+            {"id": "glass", "faces": [{"Finesse": 1}, {"Vision": 1}, {}, {}]},
+            {"id": "bone", "faces": [{"Vision": 1}, {"Insight": 1}, {}, {}]},
+            {"id": "ash", "faces": [{"Insight": 1}, {"Brawn": 1}, {}, {}]}]
+    HAS = {"Brawn": 3, "Finesse": 2, "Vision": 2, "Insight": 2}
+
+    def sit(self, **more):
+        self.seat("dicebound", **{"hp": 12, "sanity": 13, "dice": deepcopy(self.DICE), "proficiency": dict(self.HAS), **more})
+
+    def held(self, name):
+        return self.live.value("ada", name)
+
+    def pool(self):
+        return tuple(self.held(name) for name in ("brawn", "finesse", "vision", "insight"))
+
+    def next_round(self, *dice, answers=()):
+        self.live.end_turn()
+        self.ends("round", *answers, dice=dice)
+
+    def test_the_round_counts_the_faces_of_your_own_dice(self):
+        self.sit()
+        for faces, pool in (((1, 1, 1, 1), (1, 1, 1, 1)), ((3, 2, 2, 2), (1, 1, 1, 1)), ((4, 4, 4, 4), (0, 0, 0, 0)), ((1, 2, 1, 2), (2, 0, 2, 0))):
+            with self.subTest(faces=faces):
+                self.next_round(*faces)
+                self.assertEqual(self.pool(), pool)
+        with self.refused(self.live):
+            self.live.play("ada", "round")
+
+    def test_every_check_ends_as_it_did_before(self):
+        self.sit()
+        for natural, (words, dc), extra in product((4, 5, 7, 8, 16, 20), (("Fair (11)", 11), ("Simple (8)", 8)), (0, 1)):
+            with self.subTest(natural=natural, dc=dc, extra=extra):
+                self.next_round(1, 1, 1, 2)
+                before = Gate(base=dc, proficiency=3, excess=extra, partial=3).resolve(natural)
+                outputs = self.ends("attempt", "Brawn", f"{extra} more" if extra else "No more", words, dice=[natural])
+                self.assertEqual((outputs["success"], outputs["partial"]), (before.outcome in ("success", "crit"), before.outcome == "partial"), before)
+                self.assertEqual(self.held("brawn"), 1 - extra)
+
+    def test_a_fist_and_the_blow_that_answers(self):
+        self.sit(enemies=[_enemy(hp=1, ac=8, to_hit=2)])
+        with self.refused(self.live, "Insufficient Brawn to spend"):
+            self.live.play("ada", "attack-fist-brawn", target="thing")
+        self.ends("round", dice=(1, 1, 1, 2))
+        self.ends("attack-fist-brawn", dice=[7], target="thing")
+        self.assertEqual(self.foe(), 1)
+        # Dodging a 13 takes a 13, and Armour 12 would not have turned it.
+        self.ends("foe-turn", "Dodge, with Finesse", dice=(11, 20, 4))
+        self.assertEqual((self.sheet("hp"), self.held("finesse")), (8, 0))
+        self.next_round(16, 1, 1, 1, 2)
+        self.ends("foe-turn", "Dodge, with Finesse", dice=(9, 9))
+        self.assertEqual(self.sheet("hp"), 8, "an 11 is matched, and Armour 12 turns it")
+        self.assertEqual(self.held("finesse"), 0)
+        self.next_round(1, 1, 1, 2)
+        self.ends("attack-fist-brawn", dice=[8], target="thing")
+        self.assertEqual((self.foe(), self.held("face_points")), (None, 1))
+
+    def test_a_face_point_writes_a_blank_face_for_good(self):
+        self.sit(enemies=[_enemy(hp=1, ac=8)])
+        self.ends("round", dice=(1, 1, 1, 2))
+        self.ends("attack-fist-brawn", dice=[20], target="thing")
+        self.ends("improve", "Vision", "Iron, face 4: blank")
+        self.live.reload()
+        self.live.engine.roller = FakeRoller([])
+        self.assertEqual((self.sheet("dice")[0]["faces"][3], self.sheet("proficiency")["Vision"]), ({"Vision": 1}, 3))
+        self.next_round(4, 4, 4, 4)
+        self.assertEqual(self.pool(), (0, 0, 1, 0))
+        with self.refused(self.live, "Insufficient Face points"):
+            self.live.play("ada", "improve")
+
+    def test_a_wound_may_crack_a_face_and_it_can_be_mended(self):
+        self.sit(enemies=[_enemy(hp=9, ac=30)])
+        self.ends("round", dice=(4, 4, 4, 4))
+        self.ends("foe-turn", dice=(15, 2))
+        self.next_round(9, 1, 2, 3, 2, answers=("Brawn", "Iron, face 1: Brawn"))
+        self.assertEqual((self.pool(), self.sheet("proficiency")["Brawn"], self.sheet("dice")[0]["faces"][0]), ((1, 0, 1, 0), 2, {}))
+        with self.refused(self.live, "Insufficient Brawn to spend"):
+            self.live.play("ada", "mend-body")
+        self.ends("foe-turn", dice=[2])
+        self.next_round(2, 1, 1, 2)
+        self.ends("mend-body", "Brawn", "Iron, face 1: blank")
+        self.assertEqual((self.sheet("dice"), self.sheet("proficiency")), (self.DICE, self.HAS))
+
+    def test_lost_sanity_shakes_you_and_the_last_of_it_ends_you(self):
+        self.sit()
+        self.ends("round", dice=(4, 4, 4, 4))
+        self.live.engine.campaign.entities["ada"].data["sanity"] = 11
+        self.next_round(13, 1, 1, 1, 1)
+        self.assertEqual(self.held("shakes"), 1)
+        self.assertEqual(self.ends("attempt", "Insight", "No more", "Fair (11)", dice=[9])["total"], 10)
+        self.ends("steady", "Vision")
+        self.assertEqual(self.held("shakes"), 0)
+        self.live.engine.campaign.entities["ada"].data["sanity"] = 0
+        self.live.end_turn()
+        with self.refused(self.live):
+            self.live.play("ada", "attempt")
+        self.ends("round")
+        self.assertEqual(self.live.engine.campaign.procedure_state.get("ended"), "lost")
 
 
 class YearZero(Desk):

@@ -534,7 +534,7 @@ impl Words<'_> {
                 }
             }
             "choice" => {
-                said.extend(["options", "prompt", "participant", "participants"]);
+                said.extend(["options", "prompt", "participant", "participants", "write"]);
                 let who = if given("participants") {
                     text("participants")
                 } else if given("participant") {
@@ -544,6 +544,15 @@ impl Words<'_> {
                 };
                 let options: Vec<String> = rows(step, "options")
                     .map(|option| {
+                        if option["each"] == "dice" {
+                            return "a face of their dice".into();
+                        }
+                        if let Some(pile) = option["each"]
+                            .as_str()
+                            .and_then(|id| id.strip_prefix("zone."))
+                        {
+                            return format!("a card in {}", self.name("zone", &json!(pile)));
+                        }
                         if let Some(table) = option.get("each") {
                             return format!("any of {}", self.name("resource", table));
                         }
@@ -560,6 +569,12 @@ impl Words<'_> {
                 }
                 if !options.is_empty() {
                     line.push_str(&format!(" to choose {}", options.join(" or ")));
+                }
+                if given("write") {
+                    line.push_str(&format!(
+                        " to write up to {} characters",
+                        listed(&step["write"])
+                    ));
                 }
                 line
             }
@@ -660,12 +675,13 @@ impl Words<'_> {
                 )
             }
             "place" => {
-                said.extend(["card", "zone"]);
-                format!(
-                    "puts {} in {}",
-                    self.card(&step["card"]),
-                    self.name("zone", &step["zone"])
-                )
+                said.extend(["card", "zone", "new"]);
+                let card = if step["new"] == true {
+                    "a new card".into()
+                } else {
+                    self.card(&step["card"])
+                };
+                format!("puts {card} in {}", self.name("zone", &step["zone"]))
             }
             "amend" => {
                 said.push("card");
@@ -721,8 +737,18 @@ impl Words<'_> {
                     self.name("zone", &step["to"])
                 )
             }
-            "face" => "chooses a die face".into(),
-            "pool" => "fills the pool".into(),
+            "face" => {
+                said.extend(["new", "picked", "clear", "attribute"]);
+                match (&step["new"], &step["clear"]) {
+                    (Value::Bool(true), _) => "adds a new blank die".into(),
+                    (_, Value::Bool(true)) => "blanks the chosen die face".into(),
+                    _ => format!("adds {} to a die face", text("attribute")),
+                }
+            }
+            "pool" => {
+                said.push("gives");
+                "rolls their own dice and counts what they show".into()
+            }
             "react" => "spends a die on a reaction".into(),
             "strike" => "strikes".into(),
             "effect" => {

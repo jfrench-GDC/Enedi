@@ -436,6 +436,15 @@ pub fn authored_play(state: &Value, show_actions: bool) -> (String, String) {
                         ))
                     })
                     .collect::<String>()
+            } else if let Some(most) = action.get("write").and_then(Value::as_i64) {
+                let mut spec = spec;
+                spec["text"] = Value::String(String::new());
+                format!(
+                    "<label class=\"cg-field\"><span class=\"cg-label\">{}</span><input id=\"write-{}\" type=\"text\" maxlength=\"{most}\" autocomplete=\"off\"></label>{}",
+                    esc(label),
+                    esc(id),
+                    chip("Send", &spec, !blocked.is_empty()),
+                )
             } else {
                 chip(label, &spec, !blocked.is_empty())
             };
@@ -566,12 +575,27 @@ fn journey(authored: &Value) -> String {
     .concat()
 }
 
+/// A card's name, with what backs it where the book's cards cite others.
+fn card_line(card: &Value) -> String {
+    let cites: Vec<&str> = rows(card, "cites")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    if !cites.is_empty() {
+        format!("{} (backed by {})", named(card), cites.join(", "))
+    } else if card.get("gap") == Some(&Value::Bool(true)) {
+        format!("{} (nothing backs it yet)", named(card))
+    } else {
+        named(card).to_string()
+    }
+}
+
 /// Each pile this seat may see: its cards where they are open, else a count.
 fn piles(authored: &Value) -> String {
     let lines: Vec<String> = rows(authored, "zones")
         .iter()
         .map(|row| {
-            let cards: Vec<&str> = rows(row, "cards").iter().map(named).collect();
+            let cards: Vec<String> = rows(row, "cards").iter().map(card_line).collect();
             let count = row.get("count").and_then(Value::as_i64).unwrap_or(0);
             let held = match (cards.is_empty(), count) {
                 (false, _) => cards.join(", "),
@@ -739,6 +763,28 @@ mod tests {
         assert!(actions.contains("disabled"));
         assert_eq!(actions.matches("Waiting for the roll").count(), 1);
         assert!(actions.contains("continue_roll"));
+    }
+
+    #[test]
+    fn a_question_in_the_players_own_words_has_a_box() {
+        let (_seen, play) = authored_play(
+            &json!({"authored": {
+                "zones": [{"id": "wall", "label": "The wall", "count": 2, "cards": [
+                    {"id": "a", "label": "It turns", "cites": ["A torn map"]},
+                    {"id": "b", "label": "It <holds>", "gap": true}]}],
+                "actions": [{"id": "answer-9-write", "label": "What do you say?",
+                             "target": "self", "blocked": "", "write": 200}]
+            }}),
+            true,
+        );
+        assert!(play.contains("id=\"write-answer-9-write\""), "{play}");
+        assert!(play.contains("maxlength=\"200\""), "{play}");
+        assert!(play.contains("&quot;text&quot;:&quot;&quot;"), "{play}");
+        assert!(play.contains("It turns (backed by A torn map)"), "{play}");
+        assert!(
+            play.contains("It &lt;holds&gt; (nothing backs it yet)"),
+            "{play}"
+        );
     }
 
     #[test]

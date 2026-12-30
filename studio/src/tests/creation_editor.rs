@@ -73,6 +73,25 @@ fn plan(rt: &Runtime<Studio>) -> Value {
     rt.state.open_book_doc().unwrap().creation.clone()
 }
 
+/// Players put marks on blank dice of their own.
+#[test]
+fn a_blank_book_lets_players_make_their_own_dice() {
+    let mut rt = blank_book();
+    press_key(&mut rt, "making-start");
+    press_key(&mut rt, "making-add-dice");
+    write(&mut rt, "making-sections-1-attributes-0", "Sturdy");
+    press_key(&mut rt, "making-sections-1-attributes-1-remove");
+    add(&mut rt, "making-sections-1-attributes-new", "Wit");
+    press_key(&mut rt, "making-sections-1-dice/stepper/increment");
+    write(&mut rt, "making-sections-1-counts", "proficiency");
+    let form = plan(&rt);
+    assert_eq!(enedi_core::creation_plan::faults(&form), []);
+    let part = &form["sections"][1];
+    assert_eq!(part["attributes"], json!(["Sturdy", "Wit"]), "{part}");
+    assert_eq!(part["dice"], 3);
+    assert_eq!(part["counts"], "proficiency");
+}
+
 /// A home that gives health, two ratings with points to spend, and a depth
 /// worked out from one of them.
 fn write_form(rt: &mut Runtime<Studio>) {

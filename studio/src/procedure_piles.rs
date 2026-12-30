@@ -1,5 +1,6 @@
 //! Card rules for the seated procedure document. Kit retains presentation assets;
 //! the procedure document owns initial pile membership, symbols and warrant facts.
+use super::wave3::Earlier;
 use super::*;
 use crate::{paper, pickers};
 
@@ -760,6 +761,41 @@ fn captures(value: &Value, name: &str) -> bool {
     }
 }
 
+/// What a chooser calls something an earlier step left, apart from the book's own ids.
+const EARLIER: &str = "earlier:";
+/// A card made when the step runs, with no id of its own yet.
+const NEW: &str = "new:";
+
+/// The chosen id: one of the book's, or an earlier step's answer.
+fn chosen(value: &Value) -> String {
+    match value["ref"].as_str() {
+        Some(name) => format!("{EARLIER}{name}"),
+        None => card_id(value).to_string(),
+    }
+}
+
+/// What to save for a chosen id. Nothing chosen saves nothing.
+fn saved(id: &str) -> Value {
+    match id.strip_prefix(EARLIER) {
+        Some(name) => json!({"ref": name}),
+        None if id.is_empty() => Value::Null,
+        None => json!(id),
+    }
+}
+
+/// What earlier steps left of one kind, ready to add to a list of choices.
+fn left_earlier(earlier: &[Earlier], kind: &str) -> Vec<(String, String)> {
+    (earlier.iter())
+        .filter(|(_, _, of)| *of == kind)
+        .map(|(id, label, _)| {
+            (
+                format!("{EARLIER}{id}"),
+                format!("Earlier answer · {label}"),
+            )
+        })
+        .collect()
+}
+
 type StepEdit = std::rc::Rc<dyn Fn(&mut Studio, &str, Value)>;
 
 pub(super) fn step_controls(
@@ -767,6 +803,7 @@ pub(super) fn step_controls(
     k: &Kit,
     key: &str,
     step: &Value,
+    earlier: &[Earlier],
     edit: impl Fn(&mut Studio, &str, Value) + 'static,
 ) -> El {
     let op = step["op"].as_str().unwrap_or("");
@@ -790,6 +827,9 @@ pub(super) fn step_controls(
         let mut choices_list = zones.clone();
         if field == "reshuffle_from" {
             choices_list.insert(0, ("".into(), "Do not refill".into()));
+        }
+        if op == "move" && field == "from" {
+            choices_list.insert(0, ("".into(), "Wherever it is".into()));
         }
         panel = panel.child(choices(
             k,
@@ -830,31 +870,37 @@ pub(super) fn step_controls(
     }
     if matches!(op, "move" | "place" | "amend" | "search" | "reveal") {
         let set = edit.clone();
-        let mut cards = card_options(&doc);
+        let mut cards = left_earlier(earlier, "card");
+        cards.extend(card_options(&doc));
         if matches!(op, "search" | "reveal") {
             cards.insert(0, ("".into(), "Use the pile’s next card".into()));
         }
+        if op == "place" {
+            cards.insert(0, (NEW.into(), "A new card each time".into()));
+        }
+        let made = op == "place" && step["new"] == true;
+        let now = if made {
+            NEW.to_string()
+        } else {
+            chosen(&step["card"])
+        };
         panel = panel.child(choices(
             k,
             &format!("{key}-card"),
             "Card",
             &cards,
-            step["card"].as_str().unwrap_or(""),
+            &now,
             move |s, id| {
-                set(
-                    s,
-                    "card",
-                    if id.is_empty() {
-                        Value::Null
-                    } else {
-                        json!(id)
-                    },
-                );
+                let new = id == NEW;
+                if new != made {
+                    set(s, "new", if new { json!(true) } else { Value::Null });
+                }
+                set(s, "card", if new { Value::Null } else { saved(id) });
             },
         ));
     }
     if matches!(op, "place" | "amend") {
-        panel = panel.child(cite_controls(s, k, key, &doc, step, edit.clone()));
+        panel = panel.child(cite_controls(s, k, key, &doc, step, earlier, edit.clone()));
     }
     let sources: &[(&str, &str)] = match op {
         "set" if step["type"] != "boolean" => &[("value", "Read from a pile or card")],
@@ -894,8 +940,42 @@ pub(super) fn step_controls(
     panel
 }
 
-fn cite_controls(s: &Studio, k: &Kit, key: &str, doc: &Value, step: &Value, edit: StepEdit) -> El {
-    let chosen = citations(doc, step["card"].as_str().unwrap_or(""));
+/// Where a card's words come from: typed here, or written by a player earlier.
+fn words_from(
+    k: &Kit,
+    key: &str,
+    label: &str,
+    now: &Value,
+    earlier: &[Earlier],
+    set: impl Fn(&mut Studio, Value) + Clone + 'static,
+) -> Option<El> {
+    let mut written = left_earlier(earlier, "text");
+    if written.is_empty() && !now["ref"].is_string() {
+        return None;
+    }
+    written.insert(0, ("".into(), "Typed here".into()));
+    let now = if now["ref"].is_string() {
+        chosen(now)
+    } else {
+        String::new()
+    };
+    Some(choices(k, key, label, &written, &now, move |s, id| {
+        set(s, saved(id))
+    }))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn cite_controls(
+    s: &Studio,
+    k: &Kit,
+    key: &str,
+    doc: &Value,
+    step: &Value,
+    earlier: &[Earlier],
+    edit: StepEdit,
+) -> El {
+    let mut options = left_earlier(earlier, "card");
+    options.extend(citations(doc, step["card"].as_str().unwrap_or("")));
     let cites = step["cites"].clone();
     let replace = edit.clone();
     let gap = step["gap"].as_bool();
@@ -955,14 +1035,46 @@ fn cite_controls(s: &Studio, k: &Kit, key: &str, doc: &Value, step: &Value, edit
             k,
             "Cited cards or facts",
             &format!("{key}-cite"),
-            &chosen,
-            &string_list(&current),
+            &options,
+            &(current.as_array().into_iter().flatten())
+                .map(chosen)
+                .collect::<Vec<_>>(),
             move |s, id| {
-                let mut list = current.clone();
-                toggle(&mut list, id);
-                pick(s, "cites", list);
+                let mut list = current.as_array().cloned().unwrap_or_default();
+                match list.iter().position(|row| chosen(row) == id) {
+                    Some(at) => {
+                        list.remove(at);
+                    }
+                    None => list.push(saved(id)),
+                }
+                pick(s, "cites", json!(list));
             },
         ));
+        let keep = edit.clone();
+        let on = step["keep_cites"] == true;
+        panel = panel.child(pickers::switch(
+            k,
+            "Add to what it already cites",
+            &format!("{key}-keep-cites"),
+            on,
+            move |s| keep(s, "keep_cites", if on { Value::Null } else { json!(true) }),
+        ));
+    }
+    for (field, label) in [
+        ("label", "Card name comes from"),
+        ("text", "Warrant text comes from"),
+    ] {
+        let set = edit.clone();
+        let from = format!("{key}-{field}-from");
+        let pick = words_from(k, &from, label, &step[field], earlier, move |s, value| {
+            set(s, field, value)
+        });
+        if let Some(pick) = pick {
+            panel = panel.child(pick);
+        }
+    }
+    if step["text"]["ref"].is_string() {
+        return panel;
     }
     if open {
         panel.child(press(

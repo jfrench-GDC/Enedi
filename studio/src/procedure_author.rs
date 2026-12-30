@@ -3050,7 +3050,8 @@ pub(crate) fn step_controls(s: &Studio, k: &Kit, at: usize, step: &Value) -> El 
                         ));
                     }
                 }
-            } else {
+            } else if !matches!(step["type"].as_str(), Some("text" | "card" | "face")) {
+                // A player who writes or picks from their own things answers alone.
                 body = body.child(super::choice_seats(s, k, at, step));
             }
         }

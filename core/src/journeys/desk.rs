@@ -129,6 +129,19 @@ impl Desk {
             .collect()
     }
 
+    /// What each seat's dice are now. Nobody here has a sheet to bring them on.
+    fn dice(&self) -> Value {
+        let mut dice = self.state.get("dice").cloned().unwrap_or(json!({}));
+        if let Some(sample) = crate::symbol_dice::sample(&self.document) {
+            for seat in self.seats() {
+                if dice[seat].is_null() {
+                    dice[seat] = sample.clone();
+                }
+            }
+        }
+        dice
+    }
+
     fn known(&self, actor: &str) -> Value {
         json!(self.facts.get(actor).cloned().unwrap_or_default())
     }
@@ -177,11 +190,12 @@ impl Desk {
             "procedures": self.document["procedures"], "instruments": self.list("instruments"),
             "resources": self.by_id("resources"), "tracks": self.by_id("tracks"),
             "zones": kept("zones", json!({})), "zone_meta": self.list("zones"),
-            "cards": self.list("cards"), "presents": self.document["presents"],
+            "cards": crate::piles::seed_cards(&crate::piles::live_doc(&self.document, &kept("cards", Value::Null))),
+            "presents": self.document["presents"],
             "values": kept("values", json!({})), "conditions": kept("conditions", json!([])),
             "condition_meta": self.list("conditions"), "profile": {},
             "known_facts": self.known(actor), "scenario_facts": self.story_facts(),
-            "done_procs": kept("done_procs", json!([])),
+            "done_procs": kept("done_procs", json!([])), "dice": self.dice(),
             "journeys": self.document["journeys"], "journey": self.journey(),
         });
         if let Some(open) = &self.open {
@@ -200,6 +214,7 @@ impl Desk {
     fn session(&self, actor: &str) -> Value {
         let mut session = Value::Object(self.state.clone());
         session["document"] = self.document.clone();
+        session["dice"] = self.dice();
         session["journey"] = self.journey();
         session["seats"] = json!(self.seats());
         session["facts"] = self.known(actor);
@@ -309,6 +324,17 @@ impl Desk {
         action: &str,
         target: Option<&str>,
     ) -> Result<Told, String> {
+        self.answer(actor, action, target, "")
+    }
+
+    /// Press an offer that may ask for words, with what was written.
+    pub fn answer(
+        &mut self,
+        actor: &str,
+        action: &str,
+        target: Option<&str>,
+        words: &str,
+    ) -> Result<Told, String> {
         let facts = self.story_facts();
         if let Some(open) = self.open.clone() {
             let options = open["pause"]["options"].as_array().cloned();
@@ -316,17 +342,21 @@ impl Desk {
                 .rsplit('-')
                 .next()
                 .and_then(|at| at.parse::<usize>().ok());
-            let picked = index
-                .filter(|_| action.starts_with("answer-"))
-                .and_then(|at| Some(options?.get(at)?["id"].clone()))
-                .ok_or("Resolve the open choice before another action")?;
+            let choice = if action.ends_with("-write") && open["pause"]["write"].is_i64() {
+                json!({"text": words})
+            } else {
+                index
+                    .filter(|_| action.starts_with("answer-"))
+                    .and_then(|at| Some(json!({"option": options?.get(at)?["id"]})))
+                    .ok_or("Resolve the open choice before another action")?
+            };
             if self.asked["actor"] != actor {
                 return Err("Waiting for the acting player".into());
             }
             let mut session = open;
             session["document"] = self.document.clone();
             let mut command = json!({"schema": 1, "type": "answer",
-                "choice": {"option": picked}, "facts": facts});
+                "choice": choice, "facts": facts});
             if self.asked["target"].is_string() {
                 command["view"] = self.view(actor);
             }

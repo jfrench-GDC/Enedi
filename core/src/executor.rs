@@ -124,6 +124,9 @@ struct Runner {
     settling: bool,
 }
 
+/// The most cards a table keeps, with the ones made in play.
+const CARDS: usize = 512;
+
 pub fn start(
     session: &str,
     procedure: &str,
@@ -1713,7 +1716,7 @@ impl Runner {
         let actor_name = frame.map["actor"].as_str().unwrap_or("table").to_string();
         if let Some(steps) = proc.get("steps").and_then(Value::as_array) {
             for step in steps {
-                if step.get("op").and_then(Value::as_str) == Some("face") {
+                if step["op"] == "face" && step["die"].is_string() {
                     if let Err(reason) = self.face_room(&actor_name, step) {
                         frame.map.insert("status".into(), json!("refused"));
                         frame.map.insert("reason".into(), json!(reason));
@@ -2101,7 +2104,7 @@ impl Runner {
             "place" => self.op_place(&step),
             "amend" => self.op_amend(&step),
             "face" => self.op_face(&step),
-            "pool" => self.op_pool(),
+            "pool" => self.op_pool(&step),
             "react" => self.op_react(&step),
             "strike" => self.op_strike(&step),
             "reveal" => self.op_reveal(&step),
@@ -2569,7 +2572,11 @@ impl Runner {
     }
 
     fn op_place(&mut self, step: &Value) -> Result<&'static str, String> {
-        let card = step.get("card").map(json_str).unwrap_or_default();
+        let card = if step["new"] == true {
+            self.new_card(step)?
+        } else {
+            self.named_card(step)?
+        };
         let zone = step.get("zone").map(json_str).unwrap_or_default();
         if card.is_empty() || zone.is_empty() {
             return Err("place needs a card and a zone".into());
@@ -2594,28 +2601,77 @@ impl Runner {
                 .ok_or_else(|| "a zone holds cards".to_string())?
                 .push(json!(card));
         }
-        let mut row = json!({"id": card});
-        for field in ["label", "text", "cites", "gap", "icons"] {
-            if let Some(value) = step.get(field) {
-                row[field] = value.clone();
-            }
-        }
-        crate::piles::upsert_card(&mut self.cards, row);
+        self.write_card(step, card)?;
         Ok("next")
     }
 
-    fn op_amend(&mut self, step: &Value) -> Result<&'static str, String> {
-        let card = step.get("card").map(json_str).unwrap_or_default();
-        if card.is_empty() {
-            return Err("amend needs a card".into());
+    /// The card a step names, or the one an earlier answer picked.
+    fn named_card(&mut self, step: &Value) -> Result<String, String> {
+        let card = self.eval_maybe(step.get("card"))?;
+        Ok(card_id(&card))
+    }
+
+    /// A card nobody wrote in the book, called after how many there are.
+    fn new_card(&mut self, step: &Value) -> Result<String, String> {
+        if self.cards.len() >= CARDS {
+            return Err("There is no room for another card".into());
         }
+        let used: std::collections::BTreeSet<String> = self.cards.iter().map(card_id).collect();
+        let card = (1..=CARDS + 1)
+            .map(|n| format!("made-{n}"))
+            .find(|id| !used.contains(id))
+            .unwrap_or_default();
+        if let Some(name) = step.get("as").and_then(Value::as_str) {
+            self.bind(
+                name,
+                json!(card),
+                "card",
+                "procedure",
+                "temporary",
+                "public",
+            );
+        }
+        Ok(card)
+    }
+
+    /// What a step writes on a card: words and cards it is given, or picked.
+    fn write_card(&mut self, step: &Value, card: String) -> Result<(), String> {
         let mut row = json!({"id": card});
-        for field in ["label", "text", "cites", "gap", "icons"] {
+        for field in ["label", "text"] {
+            if step.get(field).is_some() {
+                row[field] = json!(json_str(&self.eval(&step[field])?));
+            }
+        }
+        if let Some(cites) = step.get("cites") {
+            let mut cited = vec![];
+            if step["keep_cites"] == true {
+                let held = self.cards.iter().find(|held| card_id(held) == card);
+                let held = held.and_then(|held| held["cites"].as_array());
+                cited.extend(held.into_iter().flatten().cloned());
+            }
+            for cite in cites.as_array().into_iter().flatten() {
+                let cite = json!(json_str(&self.eval(cite)?));
+                if cite != "" && !cited.contains(&cite) {
+                    cited.push(cite);
+                }
+            }
+            row["cites"] = json!(cited);
+        }
+        for field in ["gap", "icons"] {
             if let Some(value) = step.get(field) {
                 row[field] = value.clone();
             }
         }
         crate::piles::upsert_card(&mut self.cards, row);
+        Ok(())
+    }
+
+    fn op_amend(&mut self, step: &Value) -> Result<&'static str, String> {
+        let card = self.named_card(step)?;
+        if card.is_empty() {
+            return Err("amend needs a card".into());
+        }
+        self.write_card(step, card)?;
         Ok("next")
     }
 
@@ -2773,11 +2829,23 @@ impl Runner {
         Ok(step)
     }
 
-    /// An answer for every number the asked character has in a table.
+    /// An answer for every number the asked character has in a table, or for
+    /// every card in a pile.
     fn one_for_each(&mut self, table: &str, row: &Value) -> Vec<Value> {
         let actor = self.top().map["actor"].as_str().unwrap_or("table");
         let actor = actor.to_string();
         self.ensure_actor(&actor);
+        if table == "dice" {
+            return crate::symbol_dice::faces_to_pick(self.dice.get(&actor), &row["shows"]);
+        }
+        if let Some(zone) = table.strip_prefix("zone.") {
+            let key = crate::piles::stored_key(&self.doc, &self.zones, zone, &actor);
+            let live = self.live_doc();
+            let pile = self.zones.get(&key).and_then(Value::as_array);
+            return (pile.into_iter().flatten().map(card_id))
+                .map(|id| json!({"id": id, "label": crate::journeys::label(&live, "cards", &id)}))
+                .collect();
+        }
         let least = as_i64(row.get("at_least")).unwrap_or(1);
         let start = crate::sheet::entry_id(table, "");
         let only = row["only"].as_str().unwrap_or("any");
@@ -2821,7 +2889,9 @@ impl Runner {
             return Ok("next");
         }
         let raw = self.mem_get(&key, "value").cloned().unwrap_or(Value::Null);
-        let value = if step.get("external").is_some() {
+        let value = if let Some(most) = step.get("write").and_then(i64_of) {
+            json!(written(&raw, most)?)
+        } else if step.get("external").is_some() {
             match external_value(step, &raw) {
                 Some(value) => value,
                 None => {
@@ -3310,7 +3380,8 @@ impl Runner {
         let Some(rows) = self.doc.get("dice").and_then(Value::as_array) else {
             return;
         };
-        if rows.is_empty() {
+        // Dice kept on the sheet come with the table's own copy of it.
+        if rows.is_empty() || rows.iter().any(|row| row["sheet"].is_string()) {
             return;
         }
         self.dice.insert(actor.into(), json!(rows));
@@ -3388,7 +3459,7 @@ impl Runner {
         crate::symbol_dice::saved_raise(self.dice.get(actor), id, index, attribute)
     }
 
-    fn op_pool(&mut self) -> Result<&'static str, String> {
+    fn op_pool(&mut self, step: &Value) -> Result<&'static str, String> {
         let actor = self.top().map["actor"]
             .as_str()
             .unwrap_or("table")
@@ -3414,7 +3485,16 @@ impl Runner {
             let face = die["faces"].get(index).ok_or("roll face count")?;
             crate::symbol_dice::gather(&mut gathered, crate::symbol_dice::saved_pips(face))?;
         }
-        self.pool.insert(actor, json!(gathered));
+        // Each number the author names takes what the dice show of its symbol.
+        for (symbol, resource) in step["gives"].as_object().into_iter().flatten() {
+            let resource = resource.as_str().unwrap_or_default();
+            let shown = gathered.get(symbol).copied().unwrap_or(0);
+            let change = shown - self.amount(resource, &actor)?;
+            self.adjust_top(resource, &actor, change, "staged", false, None)?;
+        }
+        if step["gives"].is_null() {
+            self.pool.insert(actor, json!(gathered));
+        }
         Ok("next")
     }
 
@@ -3538,6 +3618,24 @@ impl Runner {
             .unwrap_or("table")
             .to_string();
         self.ensure_actor(&actor);
+        if step["new"] == true {
+            let sides = step["sides"].as_i64().unwrap_or(4).clamp(2, 100);
+            let cap = crate::symbol_dice::kept_on_sheet(&self.doc).map_or(1, |(_, cap)| cap);
+            let name = step["label"].as_str().unwrap_or("New die");
+            let blank = vec![json!({}); sides as usize];
+            let dice = self.dice.entry(actor).or_insert_with(|| json!([]));
+            if let Some(dice) = dice.as_array_mut() {
+                dice.push(json!({"id": name, "cap": cap, "faces": blank}));
+            }
+            return Ok("next");
+        }
+        if !step["picked"].is_null() {
+            let spot = json_str(&self.eval(&step["picked"])?);
+            let name = (step["clear"] != true).then(|| step["attribute"].as_str().unwrap_or(""));
+            let dice = self.dice.get_mut(&actor).ok_or("no such die")?;
+            crate::symbol_dice::change_picked(dice, &spot, name)?;
+            return Ok("next");
+        }
         let change = self.face_room(&actor, step)?;
         let dice = self.dice.get_mut(&actor).ok_or("no such die")?;
         dice[change.die]["faces"][change.index] = json!(change.pips);
@@ -5669,6 +5767,9 @@ impl Runner {
                 .filter(|value| value.as_str().is_some_and(|text| !text.is_empty()))
                 .unwrap_or_else(|| json!("Choose at the same time."));
         }
+        if let Some(most) = step.get("write") {
+            pause["write"] = most.clone();
+        }
         if step.get("external").map(|v| v.is_object()).unwrap_or(false) {
             pause["external"] = step["external"].clone();
             pause["type"] = step.get("type").cloned().unwrap_or(Value::Null);
@@ -6769,6 +6870,18 @@ fn choice_value(step: &Value, raw: &Value) -> Value {
         }
     }
     raw
+}
+
+/// The words a player typed, trimmed and no longer than the author allows.
+fn written(raw: &Value, most: i64) -> Result<String, String> {
+    let words = raw["text"].as_str().or(raw.as_str()).unwrap_or("").trim();
+    if words.is_empty() {
+        return Err("Write something first".into());
+    }
+    if words.chars().count() as i64 > most {
+        return Err(format!("Write at most {most} characters"));
+    }
+    Ok(words.into())
 }
 
 fn external_value(step: &Value, raw: &Value) -> Option<Value> {

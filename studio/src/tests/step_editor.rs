@@ -164,6 +164,131 @@ fn a_blank_book_asks_for_any_name_on_a_list_and_changes_that_one() {
     assert_eq!(saved[3]["by"], json!({"ref": "picked"}));
 }
 
+/// A player writes a claim, picks the card that backs it, and both go on a new card.
+#[test]
+fn a_blank_book_asks_for_words_and_puts_them_on_a_new_card() {
+    let mut rt = house();
+    let mut book = doc(&rt);
+    book["zones"] = json!([{"id": "desk", "visibility": "public", "initial": ["map"]},
+                           {"id": "wall", "visibility": "public", "initial": []}]);
+    book["cards"] = json!([{"id": "map", "label": "A torn map"}]);
+    rt.state.set_mechanic("procedures", book);
+    choose(&mut rt, &format!("{AT}/add-step"), "choice");
+    press_key(&mut rt, "engine-step-2");
+    let ask = format!("{AT}/steps/2");
+    choose(&mut rt, &format!("{ask}/gives"), "text");
+    press_key(&mut rt, &format!("{ask}/write/stepper/decrement"));
+    write(&mut rt, &format!("{ask}/as"), "words");
+    choose(&mut rt, &format!("{AT}/add-step"), "choice");
+    press_key(&mut rt, "engine-step-3");
+    let ask = format!("{AT}/steps/3");
+    choose(&mut rt, &format!("{ask}/gives"), "card");
+    write(&mut rt, &format!("{ask}/as"), "proof");
+    choose(&mut rt, &format!("{AT}/add-step"), "place");
+    press_key(&mut rt, "engine-step-4");
+    let pile = "pile-step-check-1-4";
+    press_key(&mut rt, &format!("{pile}-card-new:"));
+    press_key(&mut rt, &format!("{pile}-zone-wall"));
+    press_key(&mut rt, &format!("{pile}-label-from-earlier:words"));
+    press_key(&mut rt, &format!("{pile}-replace-cites"));
+    press_key(&mut rt, &format!("{pile}-cite-earlier:proof"));
+    write(&mut rt, &format!("{AT}/steps/4/as"), "claim");
+    choose(&mut rt, &format!("{AT}/add-step"), "move");
+    press_key(&mut rt, "engine-step-5");
+    let pile = "pile-step-check-1-5";
+    press_key(&mut rt, &format!("{pile}-card-earlier:claim"));
+    press_key(&mut rt, &format!("{pile}-from-"));
+    press_key(&mut rt, &format!("{pile}-to-desk"));
+    picture(&mut rt, "words", &["engine-step-3", "engine-step-4"]);
+    let saved = publishes(&rt)["procedures"][0]["steps"].clone();
+    assert_eq!(saved[2]["type"], "text", "{saved}");
+    assert_eq!(saved[2]["write"], 199);
+    assert!(saved[2]["options"].is_null());
+    assert_eq!(
+        saved[3]["options"],
+        json!([{"id": "any", "each": "zone.desk"}])
+    );
+    assert_eq!(
+        saved[4],
+        json!({"op": "place", "new": true, "as": "claim", "zone": "wall",
+               "label": {"ref": "words"}, "cites": [{"ref": "proof"}]})
+    );
+    assert_eq!(
+        saved[5],
+        json!({"op": "move", "card": {"ref": "claim"}, "to": "desk"})
+    );
+}
+
+/// Players make their own dice, roll them, and rub out a face they choose.
+#[test]
+fn a_blank_book_rolls_and_changes_dice_the_players_made() {
+    let mut rt = house();
+    let mut book = doc(&rt);
+    let mut rows = book["resources"].as_array().cloned().unwrap_or_default();
+    rows.push(json!({"id": "force", "label": "Force", "owner": "personal",
+                     "min": 0, "max": 99, "initial": 0}));
+    book["resources"] = json!(rows);
+    book["dice"] = json!([{"id": "own", "cap": 1, "faces": [{}, {}]}]);
+    rt.state.set_mechanic("procedures", book);
+    let id = rt.state.book.clone().unwrap();
+    let row = rt.state.books.iter_mut().find(|row| row.id == id).unwrap();
+    row.creation = json!({"version": 1, "title": "Character", "sections": [
+        {"id": "who", "title": "Who", "kind": "fields",
+         "fields": [{"key": "name", "label": "Name", "type": "text"}]},
+        {"id": "dice", "title": "Bones", "kind": "dice", "key": "dice", "dice": 2, "faces": 4,
+         "face_max": 1, "budget": 3, "attributes": ["Sturdy", "Wit"]}]});
+    choose(&mut rt, &format!("{AT}/add-step"), "pool");
+    press_key(&mut rt, "engine-step-2");
+    choose(&mut rt, &format!("{AT}/steps/2/gives-Sturdy"), "force");
+    choose(&mut rt, &format!("{AT}/add-step"), "choice");
+    press_key(&mut rt, "engine-step-3");
+    let ask = format!("{AT}/steps/3");
+    choose(&mut rt, &format!("{ask}/gives"), "face");
+    press_key(&mut rt, &format!("{ask}/options/0/shows-Wit"));
+    write(&mut rt, &format!("{ask}/as"), "spot");
+    choose(&mut rt, &format!("{AT}/add-step"), "face");
+    press_key(&mut rt, "engine-step-4");
+    let change = format!("{AT}/steps/4");
+    choose(&mut rt, &format!("{change}/picked"), "spot");
+    press_key(&mut rt, &format!("{change}/clear"));
+    choose(&mut rt, &format!("{AT}/add-step"), "face");
+    press_key(&mut rt, "engine-step-5");
+    press_key(&mut rt, &format!("{AT}/steps/5/new"));
+    press_key(&mut rt, &format!("{AT}/steps/5/sides/stepper/increment"));
+    picture(
+        &mut rt,
+        "dice",
+        &["engine-step-2", "engine-step-3", "engine-step-5"],
+    );
+    // The die page takes its faces from the character form.
+    rt.state.show_engine_values();
+    rt.state.inspector.set_open(true);
+    rt.invalidate();
+    settle(&mut rt);
+    press_key(&mut rt, "values-tab-dice");
+    press_key(&mut rt, "die-select-own");
+    press_key(&mut rt, "die-sheet-own-dice");
+    assert_eq!(
+        doc(&rt)["dice"],
+        json!([{"id": "own", "cap": 1, "sheet": "dice"}])
+    );
+    picture(&mut rt, "die", &[]);
+    let saved = publishes(&rt)["procedures"][0]["steps"].clone();
+    assert_eq!(
+        saved[2],
+        json!({"op": "pool", "gives": {"Sturdy": "force"}}),
+        "{saved}"
+    );
+    assert_eq!(
+        saved[3]["options"],
+        json!([{"id": "any", "each": "dice", "shows": ["Wit"]}])
+    );
+    assert_eq!(saved[4]["picked"], json!({"ref": "spot"}));
+    assert_eq!(saved[4]["clear"], true);
+    assert_eq!(saved[5]["new"], true);
+    assert_eq!(saved[5]["sides"], 5);
+}
+
 /// Each step the rules run opens with a control for each of its fields.
 #[test]
 fn every_step_draws_every_field_it_lists() {
@@ -190,13 +315,32 @@ fn every_step_draws_every_field_it_lists() {
             .set_draft(&format!("{AT}/steps/{index}/more"), "open");
         rt.invalidate();
         rt.frame(1.0 / 60.0);
-        let missing: Vec<&str> = crate::procedure_ui::step_fields(op)
+        let step = doc(&rt)["procedures"][0]["steps"][index].clone();
+        let missing: Vec<&str> = crate::procedure_ui::step_fields(&step)
             .into_iter()
             // A resource change names a track only in an older book.
             .filter(|key| *op != "adjust" || *key != "track")
             .filter(|key| rt.find(&format!("{AT}/steps/{index}/{key}")).is_none())
             .collect();
         assert!(missing.is_empty(), "{op} draws no {missing:?}");
+    }
+}
+
+/// Pictures of these steps when ENEDI_SHOT_DIR names a folder to keep them in.
+fn picture(rt: &mut Runtime<Studio>, name: &str, steps: &[&str]) {
+    let Ok(out) = std::env::var("ENEDI_SHOT_DIR") else {
+        return;
+    };
+    let shown = if steps.is_empty() { &[""][..] } else { steps };
+    for step in shown {
+        if !step.is_empty() {
+            press_key(rt, step);
+        }
+        rt.set_viewport((1200.0, 1600.0), 1.0);
+        paint_studio(rt, 1200, 1600, &format!("{out}/{name}{step}.png"));
+        rt.set_viewport((1200.0, 760.0), 1.0);
+        rt.invalidate();
+        settle(rt);
     }
 }
 

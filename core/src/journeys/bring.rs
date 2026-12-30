@@ -35,7 +35,9 @@ fn join(into: &mut Value, more: &Value) {
     }
 }
 
-const RULES: &[&str] = &["resources", "tracks", "conditions"];
+const RULES: &[&str] = &["resources", "tracks", "conditions", "values", "cards"];
+/// What lies in the book's piles as this adventure opens, by pile.
+const PILES: &str = "piles";
 
 /// What is wrong with the form of an adventure's own rules. What they name in
 /// the rulebook is checked where both are at hand.
@@ -49,7 +51,10 @@ pub fn misshapen(scenario: &Value) -> Vec<String> {
     };
     let mut out: Vec<String> = rows
         .keys()
-        .filter(|key| *key != "fight" && ![LISTS, RULES].concat().contains(&key.as_str()))
+        .filter(|key| {
+            !["fight", PILES].contains(&key.as_str())
+                && ![LISTS, RULES].concat().contains(&key.as_str())
+        })
         .map(|key| format!("the adventure's own rules have no list named \"{key}\""))
         .collect();
     for key in play["fight"]
@@ -63,7 +68,23 @@ pub fn misshapen(scenario: &Value) -> Vec<String> {
             ));
         }
     }
-    if let Err(problem) = bring(&json!({}), scenario) {
+    // Only the rulebook can say which piles there are.
+    let mut alone = scenario.clone();
+    let piles = alone["play"]
+        .as_object_mut()
+        .and_then(|rows| rows.remove(PILES));
+    for (pile, cards) in piles.iter().flat_map(Value::as_object).flatten() {
+        let named = |card: &Value| !crate::piles::card_id(card).is_empty();
+        if !cards
+            .as_array()
+            .is_some_and(|cards| cards.iter().all(named))
+        {
+            out.push(format!(
+                "the adventure's own pile \"{pile}\" must be a list of cards"
+            ));
+        }
+    }
+    if let Err(problem) = bring(&json!({}), &alone) {
         out.push(format!(
             "the adventure's own rules cannot be read: {problem}"
         ));
@@ -82,6 +103,18 @@ pub fn bring(doc: &Value, scenario: &Value) -> Result<Value, String> {
         if play[*list].is_array() {
             join(&mut out[*list], &play[*list]);
         }
+    }
+    for (pile, cards) in play[PILES].as_object().into_iter().flatten() {
+        let held = out["zones"].as_array_mut().into_iter().flatten();
+        let zone = (held.into_iter().find(|row| row["id"] == pile.as_str()))
+            .ok_or_else(|| format!("the rulebook has no pile \"{pile}\""))?;
+        let ids = cards.as_array().into_iter().flatten();
+        zone["initial"] = ids
+            .clone()
+            .map(|card| json!(crate::piles::card_id(card)))
+            .collect();
+        let written: Vec<&Value> = ids.filter(|card| card.is_object()).collect();
+        join(&mut out["cards"], &json!(written));
     }
     let facts: Vec<Value> = rows(scenario, "facts")
         .map(|row| json!({"id": row["id"], "label": row["text"]}))

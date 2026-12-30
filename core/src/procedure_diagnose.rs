@@ -7,6 +7,8 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 const ONE_OF_EACH: &str = "only numbers the sheet has one of for each name can be read by name";
+/// The most a player can be asked to write in one answer.
+const WORDS: i64 = 500;
 const TYPES: &[&str] = &[
     "number",
     "boolean",
@@ -16,6 +18,8 @@ const TYPES: &[&str] = &[
     "card",
     "token",
     "condition",
+    "text",
+    "face",
 ];
 pub(crate) const SCOPES: &[&str] = &[
     "procedure",
@@ -490,7 +494,7 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
             diags.push(diag(&path, "a die needs an id, a cap, and faces"));
             continue;
         };
-        unknown(map, &path, &["id", "cap", "faces"], &mut diags);
+        unknown(map, &path, &["id", "cap", "faces", "sheet"], &mut diags);
         let did = ident(row.get("id"), &format!("{path}.id"), &mut diags);
         if !dice_ids.insert(did) {
             diags.push(diag(&path, "duplicate die"));
@@ -501,6 +505,9 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
             diags.push(diag(&format!("{path}.cap"), "a die needs a positive cap"));
         } else {
             cap_n = cap.and_then(Value::as_i64).unwrap_or(0);
+        }
+        if row["sheet"].as_str().is_some_and(|list| !list.is_empty()) {
+            continue;
         }
         let Some(faces) = row.get("faces").and_then(Value::as_array) else {
             diags.push(diag(
@@ -1196,6 +1203,23 @@ fn walk_steps(
                             ));
                         }
                     }
+                } else if let Some(most) = step.get("write") {
+                    if !most
+                        .as_i64()
+                        .is_some_and(|most| (1..=WORDS).contains(&most))
+                    {
+                        diags.push(diag(
+                            &format!("{at}.write"),
+                            &format!("let a player write between 1 and {WORDS} characters"),
+                        ));
+                    }
+                    let asks_one = step["options"].is_null() && step["participants"].is_null();
+                    if step["type"] != "text" || !asks_one || !step["participant"].is_null() {
+                        diags.push(diag(
+                            &format!("{at}.write"),
+                            "a written answer is the acting player's own words, with no others to pick",
+                        ));
+                    }
                 } else if step
                     .get("options")
                     .and_then(Value::as_array)
@@ -1209,7 +1233,25 @@ fn walk_steps(
                     .unwrap_or("boolean");
                 let options = step["options"].as_array();
                 for (n, option) in options.into_iter().flatten().enumerate() {
-                    if let Some(table) = option.get("each") {
+                    let table = option.get("each");
+                    let pile = table
+                        .and_then(Value::as_str)
+                        .filter(|id| id.starts_with("zone."));
+                    if table.is_some_and(|table| table == "dice") {
+                        if kind != "face" {
+                            diags.push(diag(
+                                &format!("{at}.type"),
+                                "an answer for each face of a character's dice gives a face",
+                            ));
+                        }
+                    } else if let Some(pile) = pile {
+                        if !env.contains_key(pile) || kind != "card" {
+                            diags.push(diag(
+                                &format!("{at}.options.{n}.each"),
+                                "an answer for each card in a pile names a pile and gives a card",
+                            ));
+                        }
+                    } else if let Some(table) = table {
                         let known = table.as_str().and_then(|id| resources.get(id));
                         if known.is_none_or(|row| row["each"] != true) || kind != "number" {
                             diags.push(diag(
@@ -1414,7 +1456,22 @@ fn walk_steps(
                     tracks,
                 );
             }
+            "pool" => {
+                for (symbol, id) in step["gives"].as_object().into_iter().flatten() {
+                    if !id.as_str().is_some_and(|id| resources.contains_key(id)) {
+                        diags.push(diag(
+                            &format!("{at}.gives.{symbol}"),
+                            "choose the number that takes what the dice show",
+                        ));
+                    }
+                }
+            }
             "face" => {
+                if !step["picked"].is_null()
+                    && value_type(&step["picked"], env, &format!("{at}.picked"), diags) != "face"
+                {
+                    diags.push(diag(&format!("{at}.picked"), "choose an earlier die face"));
+                }
                 let named = step["resource"].as_str().filter(|id| !id.is_empty());
                 if let Some(id) = named.filter(|id| !resources.contains_key(*id)) {
                     diags.push(diag(
@@ -1506,6 +1563,38 @@ fn walk_steps(
                     };
                     env.insert(name.to_string(), kind.into());
                     assigned.insert(name.to_string());
+                }
+            }
+            "place" | "amend" | "move" => {
+                if step["new"] == true && op == "place" {
+                    if !step["card"].is_null() {
+                        diags.push(diag(&format!("{at}.card"), "a new card has no other name"));
+                    }
+                    if let Some(name) = step.get("as").and_then(Value::as_str) {
+                        env.insert(name.to_string(), "card".into());
+                        assigned.insert(name.to_string());
+                    }
+                }
+                let cites = step["cites"].as_array().into_iter().flatten();
+                let cites = cites
+                    .enumerate()
+                    .map(|(n, cite)| (format!("cites.{n}"), cite, "card"));
+                let own = [("card", "card"), ("label", "text"), ("text", "text")];
+                let own = own.map(|(field, want)| (field.to_string(), &step[field], want));
+                for (field, node, want) in own.into_iter().chain(cites) {
+                    // An older book writes the card itself here, or a fixed value.
+                    if !node["ref"].is_string() {
+                        continue;
+                    }
+                    let path = format!("{at}.{field}");
+                    if value_type(node, env, &path, diags) != want {
+                        let kind = if want == "card" {
+                            "card"
+                        } else {
+                            "written answer"
+                        };
+                        diags.push(diag(&path, &format!("choose an earlier {kind}")));
+                    }
                 }
             }
             "wait" => {
@@ -1919,6 +2008,7 @@ pub fn step_keys(op: &str) -> Vec<&'static str> {
             "prompt",
             "external",
             "name_as",
+            "write",
         ],
         "wait" => &["kind", "procedure", "optional", "prompt"],
         "call" => &["procedure", "inputs", "max_depth"],
@@ -1929,10 +2019,37 @@ pub fn step_keys(op: &str) -> Vec<&'static str> {
         "draw" => &["from", "to", "count", "reshuffle_from"],
         "shuffle" => &["zone", "into"],
         "move" => &["card", "from", "to"],
-        "place" => &["card", "zone", "label", "text", "cites", "gap", "icons"],
-        "amend" => &["card", "label", "text", "cites", "gap", "icons"],
-        "face" => &["die", "index", "attribute", "resource"],
-        "pool" => &[],
+        "place" => &[
+            "card",
+            "new",
+            "zone",
+            "label",
+            "text",
+            "cites",
+            "keep_cites",
+            "gap",
+            "icons",
+        ],
+        "amend" => &[
+            "card",
+            "label",
+            "text",
+            "cites",
+            "keep_cites",
+            "gap",
+            "icons",
+        ],
+        "face" => &[
+            "die",
+            "index",
+            "attribute",
+            "resource",
+            "picked",
+            "clear",
+            "new",
+            "sides",
+        ],
+        "pool" => &["gives"],
         "react" => &["die", "blow", "attribute", "cost", "defence"],
         "strike" => &[
             "attribute",

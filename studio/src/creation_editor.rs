@@ -18,6 +18,7 @@ const KINDS: &[(&str, &str)] = &[
     ("picks", "Pick several from a list"),
     ("list", "A list the player writes"),
     ("table", "A table, such as weapons"),
+    ("dice", "Dice the players make themselves"),
     ("derived", "Numbers worked out"),
     ("points", "A pot of points"),
     ("rules", "Things that must be true"),
@@ -1281,7 +1282,7 @@ impl Page<'_, '_> {
                 .child(self.words(&format!("{path}/title"), "Title", part))
                 .child(self.words(&format!("{path}/help"), "What the player reads", part));
         }
-        if matches!(kind, "ratings" | "picks" | "list" | "table") {
+        if matches!(kind, "ratings" | "picks" | "list" | "table" | "dice") {
             body = body.child(self.kept(&format!("{path}/key"), part));
         }
         match kind {
@@ -1465,6 +1466,60 @@ impl Page<'_, '_> {
                     .child(self.table(path, part))
                     .child(self.formula(&format!("{path}/min"), "At least", &part["min"]))
                     .child(self.formula(&format!("{path}/max"), "At most", &part["max"]));
+            }
+            "dice" => {
+                for (field, label, unset, range) in [
+                    ("dice", "How many dice", 1, 1..=20),
+                    ("faces", "Faces on each", 6, 2..=100),
+                    ("face_max", "Most points on one face", 1, 1..=99),
+                    ("budget", "Points to put on faces", 1, 1..=999),
+                ] {
+                    let at = format!("{path}/{field}");
+                    body = body.child(pickers::number(
+                        self.k,
+                        self.s,
+                        &key(&at),
+                        label,
+                        part[field].as_i64().unwrap_or(unset),
+                        range,
+                        move |s, n| write(s, &at, Some(json!(n))),
+                    ));
+                }
+                body = body.child(paper::label(self.k, "What a face can show"));
+                let marks = list(part, "attributes");
+                for (at, mark) in marks.iter().enumerate() {
+                    let path = format!("{path}/attributes/{at}");
+                    let name = mark.as_str().unwrap_or_default();
+                    body = body
+                        .child(typed_as(
+                            self.s,
+                            self.k,
+                            &path,
+                            &path,
+                            "Mark",
+                            name,
+                            |text| Some(json!(text.trim())),
+                        ))
+                        .child(remove(self.k, &path, name));
+                }
+                let to = format!("{path}/attributes/{}", marks.len());
+                body = body
+                    .child(pickers::add_row(
+                        self.k,
+                        self.s,
+                        &format!("{}-new", key(&format!("{path}/attributes"))),
+                        "Name a mark, such as Strong",
+                        move |s, name| rewrite(s, &to, Some(json!(name))),
+                    ))
+                    .child(self.words(
+                        &format!("{path}/counts"),
+                        "Also keep how many faces show each mark, under this name",
+                        part,
+                    ))
+                    .child(paper::support(
+                        self.k,
+                        "To roll these dice in play, open Dice in the engine values and let characters bring their own.",
+                    ));
             }
             "points" => {
                 body = body
@@ -1941,6 +1996,17 @@ pub fn screen(s: &Studio, k: &Kit, layer: &mut Vec<El>, book: &Book) -> El {
                 start["columns"] = json!([{"key": "name", "label": "Name"}]);
                 start["min"] = json!({"lit": 0});
                 start["max"] = json!({"lit": 20});
+                start
+            }
+            "dice" => {
+                let mut start = start;
+                start["key"] = json!(format!("{kind}-{count}"));
+                start["dice"] = json!(2);
+                start["faces"] = json!(6);
+                start["face_max"] = json!(1);
+                start["budget"] = json!(6);
+                start["attributes"] = json!(["Strong", "Quick"]);
+                start["title"] = json!("Their own dice");
                 start
             }
             "points" => {

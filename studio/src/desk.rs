@@ -2822,7 +2822,7 @@ fn placed_component(
             }
         }
         "authored_actions" if campaign_ending(state).is_none() => {
-            authored_actions(k, state, authored_panel(state)?, preview)
+            authored_actions(s, k, state, authored_panel(state)?, preview)
         }
         "dice_pool"
             if state.pointer("/system/id").and_then(Value::as_str) == Some("dicebound")
@@ -3550,7 +3550,122 @@ fn roll_wait(k: &Kit, state: &Value) -> Option<El> {
     Some(strip)
 }
 
-fn authored_actions(k: &Kit, state: &Value, authored: &Value, preview: bool) -> El {
+/// Each pile this seat may see, by name: its cards where they lie open, else a count.
+fn authored_pile(zone: &Value) -> String {
+    let cards: Vec<String> = array(zone, "cards")
+        .iter()
+        .map(|card| {
+            let name = authored_label(card, "label");
+            let cites = array_strings(card.get("cites"));
+            match (cites.is_empty(), truth(card, "gap")) {
+                (false, _) => format!("{name} (backed by {})", cites.join(", ")),
+                (true, true) => format!("{name} (nothing backs it yet)"),
+                _ => name,
+            }
+        })
+        .collect();
+    let held = match (cards.is_empty(), int_of(zone, "count")) {
+        (false, _) => cards.join(", "),
+        (true, 0) => "empty".into(),
+        (true, 1) => "1 card".into(),
+        (true, count) => format!("{count} cards"),
+    };
+    format!("{}: {held}", authored_label(zone, "label"))
+}
+
+/// Where this character stands, what they carry, what is upon them and who is
+/// against them.
+fn authored_journey(k: &Kit, authored: &Value) -> Option<El> {
+    let journey = authored.get("journey").filter(|row| row.is_object())?;
+    let name = |row: &Value| {
+        let name = string(row, "name");
+        if name.is_empty() {
+            authored_label(row, "label")
+        } else {
+            name
+        }
+    };
+    let place: Vec<String> = (["place", "climate"].iter())
+        .filter_map(|key| journey.get(*key).filter(|row| row.is_object()))
+        .map(name)
+        .collect();
+    let items: Vec<String> = (array(journey, "items").iter())
+        .map(|row| {
+            let mut line = name(row);
+            if truth(row, "worn") {
+                line.push_str(" (equipped)");
+            }
+            if let Some(left) = row.get("charges").and_then(Value::as_i64) {
+                line.push_str(&format!(" · {left} left"));
+            }
+            line
+        })
+        .collect();
+    let mut upon = array_strings(journey.get("statuses"));
+    for row in array(journey, "tokens") {
+        upon.push(format!("{} {}", name(&row), int_of(&row, "count")));
+    }
+    let foes: Vec<String> = (array(journey, "foes").iter())
+        .map(|row| {
+            let health = &row["health"];
+            if truth(row, "down") {
+                format!("{} · down", name(row))
+            } else if health.is_object() {
+                format!("{} · {} {}", name(row), name(health), health["current"])
+            } else {
+                name(row)
+            }
+        })
+        .collect();
+    let mut column = col().w_full().gap(4.0).key("authored-journey");
+    for (title, lines) in [
+        ("Where you are", place),
+        ("Carrying", items),
+        ("On you", upon),
+        ("Foes here", foes),
+    ] {
+        if !lines.is_empty() {
+            column = column.child(shell::kicker(k, title));
+        }
+        for line in lines {
+            column = column.child(shell::prose(k, &line));
+        }
+    }
+    Some(column)
+}
+
+/// The box a player writes an answer in. What they type stays theirs until sent.
+fn authored_words(s: &Studio, k: &Kit, action: &Value, key: &str) -> El {
+    let blank = rune::TextEdit::new("");
+    let line = s.drafts.get(key).unwrap_or(&blank);
+    let most = int_of(action, "write");
+    let left = most - line.text.trim().chars().count() as i64;
+    let help = if left < 0 {
+        format!("{} letters too long", -left)
+    } else {
+        format!("{left} letters left")
+    };
+    let edit = key.to_string();
+    let line = Field::new()
+        .label("Your words")
+        .control(
+            TextInput::new(line)
+                .label("Your words")
+                .width(None)
+                .on_edit(move |s: &mut Studio| s.draft_mut(&edit))
+                .on_change(|_: &mut Studio, _| {})
+                .build(k)
+                .key(format!("{key}-box")),
+        )
+        .build(k);
+    col()
+        .w_full()
+        .gap(4.0)
+        .child(line)
+        .child(shell::prose(k, &help))
+}
+
+fn authored_actions(s: &Studio, k: &Kit, state: &Value, authored: &Value, preview: bool) -> El {
     let mut column = col().w_full().gap(8.0).key("authored-actions");
     let pending = preview || crate::table::busy() || truth(state, "turn_pending");
     if let Some(waiting) = authored["waiting"]
@@ -3559,15 +3674,15 @@ fn authored_actions(k: &Kit, state: &Value, authored: &Value, preview: bool) -> 
     {
         column = column.child(shell::prose(k, waiting));
     }
-    for zone in array(authored, "zones") {
-        column = column.child(shell::prose(
-            k,
-            &format!(
-                "{} · {} cards",
-                zone["id"].as_str().unwrap_or("Zone"),
-                zone["count"]
-            ),
-        ));
+    if let Some(journey) = authored_journey(k, authored) {
+        column = column.child(journey);
+    }
+    let zones = array(authored, "zones");
+    if !zones.is_empty() {
+        column = column.child(shell::kicker(k, "Cards"));
+    }
+    for zone in zones {
+        column = column.child(shell::prose(k, &authored_pile(&zone)));
     }
     let resources = array(authored, "resources");
     let actions = array(authored, "actions");
@@ -3631,7 +3746,9 @@ fn authored_actions(k: &Kit, state: &Value, authored: &Value, preview: bool) -> 
             continue;
         }
         let label = authored_label(action, "label");
-        let targeted = action.get("target").and_then(Value::as_str) == Some("actor");
+        // An action on someone else names each person it may be aimed at.
+        let aimed = action.get("target").and_then(Value::as_str);
+        let targeted = matches!(aimed, Some("actor" | "other"));
         let targets = if targeted {
             array(action, "targets")
         } else {
@@ -3669,11 +3786,22 @@ fn authored_actions(k: &Kit, state: &Value, authored: &Value, preview: bool) -> 
         if !reason.is_empty() {
             card = card.child(shell::prose(k, &reason));
         }
-        match action.get("target").and_then(Value::as_str) {
+        if action.get("write").is_some() {
+            let key = format!("@authored-words:{id}");
+            card = card.child(authored_words(s, k, action, &key));
+            let empty = s
+                .drafts
+                .get(&key)
+                .is_none_or(|line| line.text.trim().is_empty());
+            let button = authored_button(k, "Send".into(), &id, None, disabled || empty, preview);
+            column = column.child(card.child(button));
+            continue;
+        }
+        match aimed {
             Some("self") => {
                 card = card.child(authored_button(k, label, &id, None, disabled, preview))
             }
-            Some("actor") => {
+            Some("actor" | "other") => {
                 for target in targets {
                     let target_id = string(&target, "id");
                     if !target_id.is_empty() {
@@ -3725,7 +3853,13 @@ fn authored_button(
                 })
             {
                 s.status.clear();
-                s.desk_act("/api/act", body.clone());
+                let mut body = body.clone();
+                let action = body["action"].as_str().unwrap_or_default();
+                // An answer in the player's own words goes with the press, once.
+                if let Some(line) = s.drafts.remove(&format!("@authored-words:{action}")) {
+                    body["text"] = serde_json::json!(line.text.trim());
+                }
+                s.desk_act("/api/act", body);
             }
         });
     }
@@ -8728,6 +8862,57 @@ fn authored_desk_uses_kernel_ids_and_optional_target() {
     ] {
         assert!(rt.find(key).is_none(), "unexpected {key}");
     }
+}
+
+#[test]
+fn a_player_writes_an_answer_reads_the_piles_and_aims_at_someone() {
+    let state = serde_json::json!({
+        "seated": true,
+        "system": {"rail": {"play": "Play"}, "layout": {"player": {"play": ["authored_actions"]}}},
+        "pc": {"id": "ada", "name": "Ada"},
+        "authored": {
+            "journey": {"place": {"id": "quay", "name": "The quay"}, "statuses": ["Soaked"],
+                        "items": [{"id": "1", "label": "Boat hook", "worn": true}],
+                        "foes": [{"id": "eel", "name": "Eel", "down": true, "health": null}]},
+            "zones": [{"id": "wall", "label": "The wall", "count": 1,
+                       "cards": [{"id": "made-1", "label": "It turns", "cites": ["A torn map"]}]}],
+            "actions": [
+                {"id": "answer-9-write", "label": "What do you say?", "target": "self",
+                 "targets": [], "blocked": "", "cost": {}, "write": 12},
+                {"id": "shove", "label": "Shove", "target": "other", "cost": {}, "blocked": "",
+                 "targets": [{"id": "bo", "name": "Bo"}]}
+            ]
+        }
+    });
+    assert_eq!(
+        authored_pile(&state["authored"]["zones"][0]),
+        "The wall: It turns (backed by A torn map)"
+    );
+    let mut studio = Studio::sample();
+    studio.surface = crate::model::Surface::Desk;
+    studio.desk_face = DeskFace::Player;
+    studio.table_state = Some(state);
+    let mut rt = rune::Runtime::new(studio, crate::view, (1200.0, 760.0), rune::Env::default());
+    rt.frame(0.0);
+    let words = "@authored-words:answer-9-write";
+    for key in [
+        "authored-journey",
+        "authored-send-shove-bo",
+        &format!("{words}-box"),
+    ] {
+        assert!(rt.find(key).is_some(), "missing {key}");
+    }
+    let (x, y) = rt.find(&format!("{words}-box")).unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    for ch in "It holds".chars() {
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Text(ch.to_string()),
+            mods: rune::Mods::default(),
+        });
+    }
+    rt.frame(0.1);
+    assert_eq!(rt.state.drafts[words].text, "It holds");
 }
 
 #[test]

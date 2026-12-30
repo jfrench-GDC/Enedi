@@ -24,6 +24,8 @@ enum Of {
     Tokens,
     /// A pile, or an earlier list of characters.
     Lists,
+    /// A die face the player chose earlier.
+    Faces,
 }
 
 #[derive(Clone, Copy)]
@@ -123,15 +125,16 @@ const TARGETS: &[(&str, &str)] = &[
     ("everyone", "Everyone listed"),
     ("random", "One at random"),
 ];
-const TYPES: &[(&str, &str)] = &[
-    ("number", "Number"),
+/// What a question's answer can be.
+const ANSWERS: &[(&str, &str)] = &[
     ("boolean", "Yes or no"),
-    ("text", "Words"),
-    ("entity", "One character or thing"),
-    ("collection", "A list"),
-    ("card", "Card"),
-    ("token", "Token"),
+    ("number", "A number"),
+    ("card", "A card in a pile"),
+    ("face", "A face of their own dice"),
+    ("text", "The player's own words"),
 ];
+/// The longest answer a player may write.
+const MOST_WORDS: i64 = 500;
 const WINDOWS: &[(&str, &str)] = &[
     ("before", "Before this step"),
     ("after", "After this step"),
@@ -214,6 +217,7 @@ pub(super) fn entries(op: &str) -> &'static [Entry] {
         ],
         "place" | "amend" => &[
             entry!("label", "Card name", Words),
+            entry!("as", "Name for later steps", Name),
             entry!("icons", "Symbols on the card", Special),
         ],
         "exchange" => &[
@@ -253,7 +257,16 @@ pub(super) fn entries(op: &str) -> &'static [Entry] {
             entry!("of", "From", Refer(Of::Lists)),
             entry!("as", "Name of the choice", Name),
         ],
+        "pool" => &[entry!("gives", "What the dice add to", Special)],
         "face" => &[
+            entry!("new", "Add a blank die instead", Flag(false)),
+            entry!("sides", "Sides on the new die", Whole(2, 100, 4)),
+            entry!(
+                "picked",
+                "Which face",
+                PickOr(Of::Faces, "The die and number named here"),
+            ),
+            entry!("clear", "Rub it blank instead", Flag(false)),
             entry!("die", "Die", Pick(Of::Dice)),
             entry!("index", "Face number, from zero", Whole(0, 999, 0)),
             entry!("attribute", "Mark to add", Mark),
@@ -288,11 +301,35 @@ pub(super) fn entries(op: &str) -> &'static [Entry] {
     }
 }
 
+/// Whether a field means anything on this step as it stands.
+fn matters(step: &Value, key: &str) -> bool {
+    match (through(step, "op"), key) {
+        ("face", _) => {
+            let (new, picked) = (step["new"] == true, !step["picked"].is_null());
+            match key {
+                "new" => true,
+                "sides" => new,
+                "picked" => !new,
+                "clear" => picked && !new,
+                "attribute" => !new && !(picked && step["clear"] == true),
+                _ => !new && !picked,
+            }
+        }
+        ("place", "as") => step["new"] == true,
+        ("amend", "as") => false,
+        // The words come from an earlier answer.
+        ("place" | "amend", "label") => !step["label"]["ref"].is_string(),
+        _ => true,
+    }
+}
+
 /// The fields of one step this file draws, for the test that looks for them.
 #[cfg(test)]
-pub(crate) fn keys(op: &str) -> Vec<&'static str> {
+pub(crate) fn keys(step: &Value) -> Vec<&'static str> {
+    let op = through(step, "op");
     entries(op)
         .iter()
+        .filter(|row| matters(step, row.key))
         .chain(common(op))
         .map(|row| row.key)
         .collect()
@@ -309,10 +346,7 @@ pub(crate) fn fresh_step(op: &str, doc: &Value) -> Value {
 /// a loop does not reach.
 fn nested_entries(op: &str) -> &'static [Entry] {
     match op {
-        "choice" => &[
-            entry!("prompt", "Question", Words),
-            entry!("type", "Kind of answer", One(TYPES)),
-        ],
+        "choice" => &[entry!("prompt", "Question", Words)],
         "wait" => &[
             entry!("kind", "When", One(WINDOWS)),
             entry!("procedure", "Procedure", Pick(Of::Procedures)),
@@ -499,9 +533,61 @@ fn marks(doc: &serde_json::Map<String, Value>) -> Vec<(String, String)> {
     found.into_iter().map(|id| (id.clone(), id)).collect()
 }
 
+fn string_list(rows: &Value) -> Vec<String> {
+    (rows.as_array().into_iter().flatten())
+        .filter_map(|row| row.as_str().map(str::to_owned))
+        .collect()
+}
+
+/// The marks a player may put on dice while making a character.
+pub(crate) fn sheet_marks(creation: &Value) -> Vec<String> {
+    (creation["sections"].as_array().into_iter().flatten())
+        .filter(|part| part["kind"] == "dice")
+        .flat_map(|part| string_list(&part["attributes"]))
+        .collect()
+}
+
 /// Change what a question's answers give, and give each a value that fits.
-pub(crate) fn answer_with(step: &mut serde_json::Map<String, Value>, kind: &str) {
+/// `pile` is where a picked card comes from.
+fn answer_with(step: &mut serde_json::Map<String, Value>, kind: &str, pile: &str) {
+    let was = step.get("type").and_then(Value::as_str);
+    let was = was.unwrap_or("boolean").to_owned();
+    let was = was.as_str();
+    let listed = |kind: &str| matches!(kind, "card" | "face" | "text");
+    if was != kind && (listed(was) || listed(kind)) {
+        let options = match kind {
+            "card" => json!([{"id": "any", "each": format!("zone.{pile}")}]),
+            "face" => json!([{"id": "any", "each": "dice"}]),
+            _ => json!([{"id": "accept", "label": "Accept", "value": true},
+                        {"id": "refuse", "label": "Refuse", "value": false}]),
+        };
+        step.remove("write");
+        step.insert("options".into(), options);
+    }
+    // A question nobody has worded yet follows what it now asks for.
+    let ask = |kind: &str| match kind {
+        "text" => "What do you say?",
+        "card" => "Which card?",
+        "face" => "Which face?",
+        "number" => "How many?",
+        _ => "Accept or refuse?",
+    };
+    if step.get("prompt").and_then(Value::as_str) == Some(ask(was)) {
+        step.insert("prompt".into(), json!(ask(kind)));
+    }
     step.insert("type".into(), json!(kind));
+    if listed(kind) {
+        // These are the acting player's own to give.
+        for key in ["participant", "participants", "external"] {
+            step.remove(key);
+        }
+        if kind == "text" {
+            step.remove("options");
+            step.remove("name_as");
+            step.entry("write").or_insert(json!(200));
+        }
+        return;
+    }
     let number = kind == "number";
     let options = step.get_mut("options").and_then(Value::as_array_mut);
     for (i, option) in options.into_iter().flatten().enumerate() {
@@ -550,13 +636,14 @@ impl Editor<'_> {
                 self.k,
                 &site.key("pile"),
                 step,
+                &earlier_of(known),
                 move |s, field, value| place.put(s, field, value),
             ));
         }
         let track = step.get("track").is_some();
         for row in entries(&op) {
             // A resource change keeps its own controls. Only an older step names a track.
-            if op == "adjust" && !track {
+            if (op == "adjust" && !track) || !matters(step, row.key) {
                 continue;
             }
             panel = panel.child(self.entry(site, step, row, known));
@@ -786,6 +873,7 @@ impl Editor<'_> {
                 .map(|(id, row)| (id.clone(), row.label.clone()))
                 .collect(),
             Of::Tokens => earlier("token"),
+            Of::Faces => earlier("face"),
             Of::Lists => named("zones")
                 .into_iter()
                 .map(|(id, label)| (format!("zone.{id}"), format!("Pile · {label}")))
@@ -844,7 +932,7 @@ impl Editor<'_> {
             Pick(of) => self.pick(&at, label, of, now.as_str().unwrap_or(""), known, None, put),
             PickOr(of, none) => {
                 // A loop stores what it walks as a reference.
-                let refer = of == Of::Lists;
+                let refer = matches!(of, Of::Lists | Of::Faces);
                 let current = if refer { &now["ref"] } else { now };
                 self.pick(
                     &at,
@@ -906,7 +994,8 @@ impl Editor<'_> {
             Mark => {
                 let current = now.as_str().unwrap_or("").to_owned();
                 let choose = put.clone();
-                let marks = marks(&self.doc);
+                let marks = self.own_marks();
+                let none = marks.is_empty();
                 let mut panel = column();
                 if !marks.is_empty() {
                     panel = panel.child(chooser(
@@ -921,11 +1010,7 @@ impl Editor<'_> {
                 }
                 panel.child(self.words(
                     &site.key(&format!("{key}-name")),
-                    if marks_empty(&self.doc) {
-                        label
-                    } else {
-                        "Or name a new mark"
-                    },
+                    if none { label } else { "Or name a new mark" },
                     &current,
                     move |s, words| put(s, json!(short(&words))),
                 ))
@@ -986,6 +1071,7 @@ impl Editor<'_> {
                 Of::Facts => "Add a fact on the Tracks tab, then choose it here.",
                 Of::Results => "Add a roll earlier in this path.",
                 Of::Tokens => "Draw a token earlier in this path.",
+                Of::Faces => "Ask for a face of their own dice earlier in this path.",
             },
         ))
     }
@@ -1144,6 +1230,7 @@ impl Editor<'_> {
                 )
             }
             ("choice", "options") => self.answers(site, step, known),
+            ("pool", "gives") => self.gives(site, now),
             ("call", "inputs") => self.passed(site, step, known),
             ("repeat", "steps") => {
                 let mut inside = known.clone();
@@ -1518,24 +1605,57 @@ impl Editor<'_> {
             .unwrap_or_default();
         if step["participants"].is_null() {
             let place = site.clone();
+            let pile = self.definitions("zones").next().map(pid);
+            let pile = pile.unwrap_or_default();
             panel = panel.child(chooser(
                 self.s,
                 self.k,
                 &site.key("gives"),
                 "Each answer gives",
-                &choices(&[("boolean", "Yes or no"), ("number", "A number")]),
+                &choices(ANSWERS),
                 &kind,
                 move |s, next| {
                     place.edit(s, |step| {
                         if let Some(step) = step.as_object_mut() {
-                            answer_with(step, next);
+                            answer_with(step, next, &pile);
                         }
                     })
                 },
             ));
         }
+        if kind == "text" {
+            let place = site.clone();
+            return panel.child(pickers::number(
+                self.k,
+                self.s,
+                &site.key("write"),
+                "Longest answer, in letters",
+                step["write"].as_i64().unwrap_or(200),
+                1..=MOST_WORDS,
+                move |s, n| place.put(s, "write", json!(n)),
+            ));
+        }
         for (i, option) in options.iter().enumerate() {
             let at = list.child(i);
+            let place = at.clone();
+            if kind == "card" && !option["each"].is_null() {
+                let now = option["each"].as_str().unwrap_or("");
+                let now = now.strip_prefix("zone.").unwrap_or(now);
+                panel = panel.child(self.pick(
+                    &at.key("each"),
+                    "Any card in",
+                    Of::Zones,
+                    now,
+                    known,
+                    None,
+                    move |s, id| {
+                        let id = id.as_str().unwrap_or("").to_owned();
+                        place.put(s, "each", json!(format!("zone.{id}")))
+                    },
+                ));
+            } else if kind == "face" && !option["each"].is_null() {
+                panel = panel.child(self.shows(&at, option));
+            }
             let place = at.clone();
             if kind == "number" {
                 panel = panel.child(self.from_table(&at, option));
@@ -1614,22 +1734,121 @@ impl Editor<'_> {
             .map(|n| format!("answer-{n}"))
             .find(|id| !used.contains(id.as_str()))
             .unwrap_or_default();
+        // One list of a character's own dice covers them all.
+        if kind == "face" {
+            return panel.key(site.key("options"));
+        }
         let place = site.clone();
-        panel.child(press(
-            self.k,
-            "Add an answer",
-            site.key("options"),
-            false,
-            move |s| {
-                let mut new = json!({"id": id, "label": "Another answer"});
-                match kind.as_str() {
-                    "boolean" => new["value"] = json!(false),
-                    "number" => new["value"] = json!(0),
-                    _ => {}
-                }
-                place.push(s, "options", new)
-            },
-        ))
+        let words = if kind == "card" {
+            "Add another pile"
+        } else {
+            "Add an answer"
+        };
+        let pile = options.first().map(|row| row["each"].clone());
+        panel.child(press(self.k, words, site.key("options"), false, move |s| {
+            let mut new = json!({"id": id, "label": "Another answer"});
+            match kind.as_str() {
+                "card" => new = json!({"id": id, "each": pile}),
+                "boolean" => new["value"] = json!(false),
+                "number" => new["value"] = json!(0),
+                _ => {}
+            }
+            place.push(s, "options", new)
+        }))
+    }
+
+    /// Which faces of their own dice a player may choose.
+    fn shows(&self, at: &Site, option: &Value) -> El {
+        let marks = self.own_marks();
+        let now = string_list(&option["shows"]);
+        let (place, held) = (at.clone(), now.clone());
+        column()
+            .child(pickers::choice_chips(
+                self.k,
+                "Only faces showing",
+                &at.key("shows"),
+                &marks,
+                &now,
+                move |s, id| {
+                    let mut next = held.clone();
+                    match next.iter().position(|row| row == id) {
+                        Some(index) => {
+                            next.remove(index);
+                        }
+                        None => next.push(id.to_owned()),
+                    }
+                    let none = next.is_empty();
+                    place.put(s, "shows", if none { Value::Null } else { json!(next) })
+                },
+            ))
+            .child(shell::prose(
+                self.k,
+                "With no mark chosen, the player sees every face that has room for one more.",
+            ))
+    }
+
+    /// The marks on the book's dice, and on the dice players make for themselves.
+    fn own_marks(&self) -> Vec<(String, String)> {
+        let mut found = marks(&self.doc);
+        let book = self.s.book.as_deref();
+        let book = self
+            .s
+            .books
+            .iter()
+            .find(|row| Some(row.id.as_str()) == book);
+        for name in book
+            .map(|row| sheet_marks(&row.creation))
+            .unwrap_or_default()
+        {
+            if !found.iter().any(|(id, _)| *id == name) {
+                found.push((name.clone(), name));
+            }
+        }
+        found
+    }
+
+    /// Where each mark the dice show is counted.
+    fn gives(&self, site: &Site, now: &Value) -> El {
+        let mut panel = column()
+            .key(site.key("gives"))
+            .child(shell::kicker(self.k, "What the dice add to"));
+        let marks = self.own_marks();
+        if marks.is_empty() {
+            return panel.child(shell::prose(
+                self.k,
+                "Give the characters dice with marks on them, then say what each mark sets.",
+            ));
+        }
+        for (mark, name) in marks {
+            let (place, current) = (site.clone(), now.clone());
+            let id = mark.clone();
+            panel = panel.child(self.pick(
+                &site.key(&format!("gives-{mark}")),
+                &format!("{name} sets"),
+                Of::Personal,
+                now[&mark].as_str().unwrap_or(""),
+                &Bindings::new(),
+                Some("Nothing, only the pool"),
+                move |s, to| {
+                    let mut row = current.as_object().cloned().unwrap_or_default();
+                    row.remove(&id);
+                    if !to.is_null() {
+                        row.insert(id.clone(), to);
+                    }
+                    let none = row.is_empty();
+                    place.put(
+                        s,
+                        "gives",
+                        if none {
+                            Value::Null
+                        } else {
+                            Value::Object(row)
+                        },
+                    )
+                },
+            ));
+        }
+        panel
     }
 
     fn drop_answer(&self, at: &Site, list: &Site, i: usize) -> El {
@@ -1781,10 +2000,6 @@ impl Editor<'_> {
     }
 }
 
-fn marks_empty(doc: &serde_json::Map<String, Value>) -> bool {
-    marks(doc).is_empty()
-}
-
 fn plain(label: String, kind: &'static str) -> Binding {
     Binding {
         label,
@@ -1867,15 +2082,15 @@ mod tests {
             "set" => &["as", "label", "name", "value", "type"],
             "adjust" => &["resource", "by", "amount", "set", "target"],
             "advance" => &["track", "amount"],
-            "choice" => &["type", "participants", "prompt", "external"],
+            "choice" => &["type", "write", "participants", "prompt", "external"],
             "wait" => &["kind", "procedure", "optional"],
             "call" => &["procedure"],
             "branch" => &["when", "then", "else"],
             "draw" => &["from", "to", "count", "reshuffle_from"],
             "shuffle" => &["zone", "into"],
             "move" => &["card", "from", "to"],
-            "place" => &["card", "zone", "text", "cites", "gap"],
-            "amend" => &["card", "text", "cites", "gap"],
+            "place" => &["card", "new", "zone", "text", "cites", "keep_cites", "gap"],
+            "amend" => &["card", "text", "cites", "keep_cites", "gap"],
             "reveal" | "search" => &["card", "zone"],
             _ => &[],
         }

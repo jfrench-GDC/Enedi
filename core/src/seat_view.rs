@@ -38,12 +38,40 @@ fn document_of(campaign: &Value) -> Value {
     crate::journeys::expand(&document).unwrap_or(document)
 }
 
+/// Each character's own dice, when the book keeps them on the sheet.
+fn read_dice(session: &mut Value, campaign: &Value) {
+    for sheet in rows(&campaign["scenario"], "party") {
+        let held = crate::symbol_dice::from_sheet(&session["document"], sheet);
+        if let (Some(id), Some(dice)) = (sheet["id"].as_str().or(sheet["name"].as_str()), held) {
+            if !session["dice"].is_object() {
+                session["dice"] = json!({});
+            }
+            session["dice"][id] = dice;
+        }
+    }
+}
+
+fn write_dice(campaign: &mut Value) {
+    let session = session_of(campaign);
+    if crate::symbol_dice::kept_on_sheet(&session["document"]).is_none() {
+        return;
+    }
+    let (document, dice) = (session["document"].clone(), session["dice"].clone());
+    let party = campaign["scenario"]["party"].as_array_mut();
+    for sheet in party.into_iter().flatten() {
+        let id = sheet["id"].as_str().or(sheet["name"].as_str());
+        let held = id.map_or(Value::Null, |id| dice[id].clone());
+        crate::symbol_dice::onto_sheet(&document, &held, sheet);
+    }
+}
+
 /// The number one character's sheet gives each resource bound to it.
 ///
 /// A balance the table already holds stays, unless the author reads the sheet at
 /// each action or keeps the number there. A number the sheet should give and does not is kept as the reason,
 /// and only an action that reads it is refused.
 pub fn read_sheets(session: &mut Value, campaign: &Value) -> Result<(), String> {
+    read_dice(session, campaign);
     let document = &session["document"];
     let bound: Map<String, Value> = by_id(document, "resources")
         .into_iter()
@@ -91,6 +119,7 @@ pub fn read_sheets(session: &mut Value, campaign: &Value) -> Result<(), String> 
 
 /// Put the balances the author keeps on the sheet back on it, once an action ends.
 pub fn write_sheets(campaign: &mut Value) -> Result<(), String> {
+    write_dice(campaign);
     let session = session_of(campaign);
     let resources = by_id(&session["document"], "resources");
     if !resources.values().any(|row| row["read"] == "linked") {
@@ -280,7 +309,8 @@ pub fn view(campaign: &Value, seat: &str, kind: &str, pending: &Value) -> Result
         "seats": seats, "scene_actors": people,
         "procedures": procedures, "instruments": list("instruments"),
         "resources": resources, "tracks": by_id(&document, "tracks"),
-        "zones": piles, "zone_meta": list("zones"), "cards": list("cards"),
+        "zones": piles, "zone_meta": list("zones"),
+        "cards": crate::piles::seed_cards(&crate::piles::live_doc(&document, &kept["cards"])),
         "presents": document["presents"], "dice": held("dice", json!({})),
         "pool": held("pool", json!({})), "blows": held("blows", json!({})),
         "wounds": held("wounds", json!({})), "values": held("values", json!({})),

@@ -2408,6 +2408,10 @@ fn pressed_answer(campaign: &Value, command: &Value) -> Option<Value> {
         if pending_record(campaign)?["decision"] != decision {
             return None;
         }
+        if index == "write" {
+            answer["choice"] = json!({"text": command["text"], "actor": command["actor"]});
+            return Some(answer);
+        }
         let option = pause["options"].get(index.parse::<usize>().ok()?)?;
         answer["choice"] = json!({"option": option["id"], "actor": command["actor"]});
     }
@@ -2730,8 +2734,47 @@ fn hide_piles(value: &mut Value, campaign: &Value, seat: &str) {
     hide_pile_maps(value, &doc, seat);
     let visible = visible_card_ids(value);
     let hidden = hidden_card_ids(campaign, &doc, seat);
-    let catalog = catalog_card_ids(&doc);
+    // A card made in play is on no list in the book, only in the save.
+    let written = catalog_card_ids(&doc);
+    let made = (campaign.pointer("/session/cards"))
+        .or_else(|| campaign.pointer("/procedure_state/cards"))
+        .map(|cards| catalog_card_ids(&json!({"cards": cards})))
+        .unwrap_or_default();
+    let secret: Vec<String> = (hidden.iter())
+        .filter(|id| !visible.contains(id))
+        .cloned()
+        .collect();
+    let asked_here = campaign.pointer("/pending/actor").and_then(Value::as_str) == Some(seat);
+    hide_card_words(value, &secret, &written, asked_here);
+    let catalog: Vec<String> = written.into_iter().chain(made).collect();
     hide_hidden_traffic(value, campaign, &doc, &visible, &hidden, &catalog, seat);
+}
+
+/// Take out the words of cards this seat cannot see: a card someone made in
+/// play, and the cards offered to another player.
+fn hide_card_words(value: &mut Value, secret: &[String], written: &[String], asked_here: bool) {
+    match value {
+        Value::Object(map) => {
+            for (key, child) in map.iter_mut() {
+                match (key.as_str(), child) {
+                    ("cards", Value::Array(rows)) => rows.retain(|row| {
+                        let id = crate::piles::card_id(row);
+                        !row.is_object() || !secret.contains(&id) || written.contains(&id)
+                    }),
+                    ("options", Value::Array(rows)) if !asked_here => {
+                        rows.retain(|row| !secret.contains(&crate::piles::card_id(row)))
+                    }
+                    (_, child) => hide_card_words(child, secret, written, asked_here),
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                hide_card_words(item, secret, written, asked_here);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn visible_card_ids(value: &Value) -> Vec<String> {
@@ -5309,6 +5352,26 @@ mod tests {
         assert!(zones.get("bo/hand").is_none(), "{label} {zones}");
         assert!(zones.get("ada/spent").is_none(), "{label} {zones}");
         assert!(zones.get("bo/spent").is_none(), "{label} {zones}");
+    }
+
+    #[test]
+    fn a_card_a_player_wrote_and_kept_is_not_shown_to_the_others() {
+        let mut campaign = lantern_campaign();
+        campaign["session"]["zones"]["ada/hand"] = json!(["lantern_notes", "made-1"]);
+        campaign["session"]["cards"] = json!([
+            {"id": "lantern_notes", "label": "Lantern Notes"},
+            {"id": "made-1", "label": "I know who did it"}
+        ]);
+        campaign["pending"] = json!({"actor": "ada", "pause": {"options": [
+            {"id": "made-1", "label": "I know who did it"}, {"id": "stop", "label": "Stop"}]}});
+        campaign["events"] = json!([{"id": "moved", "card": "made-1"}]);
+        let bo = project_campaign(&campaign, "bo", "player").to_string();
+        assert!(!bo.contains("I know who did it"), "{bo}");
+        assert!(!bo.contains("made-1"), "{bo}");
+        assert!(bo.contains("Stop"), "{bo}");
+        let ada = project_campaign(&campaign, "ada", "player");
+        assert_eq!(ada["session"]["cards"], campaign["session"]["cards"]);
+        assert_eq!(ada["pending"], campaign["pending"]);
     }
 
     #[test]

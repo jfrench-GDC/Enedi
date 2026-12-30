@@ -1,0 +1,4275 @@
+{
+  "creation": {
+    "version": 1,
+    "title": "Bound character",
+    "summary": "Forge 4 d4 with 10 face points (at most 1 on a face), then split 25 points between Health and Sanity.",
+    "starts": {},
+    "sections": [
+      {
+        "id": "identity",
+        "title": "Character",
+        "kind": "fields",
+        "fields": [
+          {
+            "key": "name",
+            "label": "Name",
+            "type": "text",
+            "required": true,
+            "says": "Name your character.",
+            "placeholder": "Your character's name"
+          },
+          {
+            "key": "concept",
+            "label": "Concept",
+            "type": "text",
+            "placeholder": "Who they are in a line"
+          },
+          {
+            "key": "background",
+            "label": "Background",
+            "type": "longtext",
+            "placeholder": "Where they come from and why they are here"
+          },
+          {
+            "key": "look",
+            "label": "Look",
+            "type": "longtext",
+            "placeholder": "What people notice first"
+          }
+        ]
+      },
+      {
+        "id": "dice",
+        "title": "Bound dice",
+        "kind": "dice",
+        "key": "dice",
+        "attributes": [
+          "Brawn",
+          "Finesse",
+          "Vision",
+          "Insight"
+        ],
+        "dice": 4,
+        "faces": 4,
+        "face_max": 1,
+        "budget": 10,
+        "counts": "proficiency"
+      },
+      {
+        "id": "vitals",
+        "title": "Health & Sanity",
+        "kind": "fields",
+        "fields": [
+          {
+            "key": "hp",
+            "label": "Health",
+            "type": "number",
+            "min": 1,
+            "max": 24
+          },
+          {
+            "key": "sanity",
+            "label": "Sanity",
+            "type": "number",
+            "min": 1,
+            "max": 24
+          }
+        ]
+      },
+      {
+        "id": "split",
+        "title": "Health and Sanity",
+        "kind": "points",
+        "beside": "vitals",
+        "used": {
+          "calc": "add",
+          "of": [
+            {
+              "ref": "hp"
+            },
+            {
+              "ref": "sanity"
+            }
+          ]
+        },
+        "total": 25
+      },
+      {
+        "id": "derived",
+        "title": "Proficiency",
+        "kind": "derived",
+        "items": [
+          {
+            "key": "proficiency.Brawn",
+            "label": "Brawn"
+          },
+          {
+            "key": "proficiency.Finesse",
+            "label": "Finesse"
+          },
+          {
+            "key": "proficiency.Vision",
+            "label": "Vision"
+          },
+          {
+            "key": "proficiency.Insight",
+            "label": "Insight"
+          },
+          {
+            "key": "max_hp",
+            "label": "Most Health",
+            "value": {
+              "ref": "hp"
+            },
+            "hidden": true
+          },
+          {
+            "key": "max_sanity",
+            "label": "Most Sanity",
+            "value": {
+              "ref": "sanity"
+            },
+            "hidden": true
+          },
+          {
+            "key": "vitals_chosen",
+            "label": "Health and Sanity are set",
+            "value": {
+              "lit": true
+            },
+            "hidden": true
+          }
+        ]
+      },
+      {
+        "id": "traits",
+        "title": "Traits",
+        "kind": "list",
+        "key": "traits",
+        "min": 0,
+        "max": 4
+      }
+    ]
+  },
+  "procedures": {
+    "version": 1,
+    "binding_version": 2,
+    "revision": "dicebound-1",
+    "resources": [
+      {
+        "id": "hp",
+        "label": "Health",
+        "min": 0,
+        "max": 999,
+        "initial": 12,
+        "owner": "personal",
+        "read": "linked",
+        "sheet": {
+          "entry": "hp"
+        }
+      },
+      {
+        "id": "sanity",
+        "label": "Sanity",
+        "min": 0,
+        "max": 999,
+        "initial": 13,
+        "owner": "personal",
+        "read": "linked",
+        "sheet": {
+          "entry": "sanity"
+        }
+      },
+      {
+        "id": "brawn",
+        "label": "Brawn to spend",
+        "min": 0,
+        "max": 99,
+        "initial": 0,
+        "owner": "personal"
+      },
+      {
+        "id": "finesse",
+        "label": "Finesse to spend",
+        "min": 0,
+        "max": 99,
+        "initial": 0,
+        "owner": "personal"
+      },
+      {
+        "id": "vision",
+        "label": "Vision to spend",
+        "min": 0,
+        "max": 99,
+        "initial": 0,
+        "owner": "personal"
+      },
+      {
+        "id": "insight",
+        "label": "Insight to spend",
+        "min": 0,
+        "max": 99,
+        "initial": 0,
+        "owner": "personal"
+      },
+      {
+        "id": "brawn-faces",
+        "label": "Faces that show Brawn",
+        "min": 0,
+        "max": 99,
+        "initial": 0,
+        "owner": "personal",
+        "read": "linked",
+        "sheet": {
+          "entry": "proficiency.Brawn"
+        }
+      },
+      {
+        "id": "finesse-faces",
+        "label": "Faces that show Finesse",
+        "min": 0,
+        "max": 99,
+        "initial": 0,
+        "owner": "personal",
+        "read": "linked",
+        "sheet": {
+          "entry": "proficiency.Finesse"
+        }
+      },
+      {
+        "id": "vision-faces",
+        "label": "Faces that show Vision",
+        "min": 0,
+        "max": 99,
+        "initial": 0,
+        "owner": "personal",
+        "read": "linked",
+        "sheet": {
+          "entry": "proficiency.Vision"
+        }
+      },
+      {
+        "id": "insight-faces",
+        "label": "Faces that show Insight",
+        "min": 0,
+        "max": 99,
+        "initial": 0,
+        "owner": "personal",
+        "read": "linked",
+        "sheet": {
+          "entry": "proficiency.Insight"
+        }
+      },
+      {
+        "id": "face_points",
+        "label": "Face points",
+        "min": 0,
+        "max": 99,
+        "initial": 0,
+        "owner": "personal"
+      },
+      {
+        "id": "shakes",
+        "label": "Shakes, off every roll",
+        "min": 0,
+        "max": 20,
+        "initial": 0,
+        "owner": "personal"
+      },
+      {
+        "id": "hands",
+        "label": "Hands that answer",
+        "min": 0,
+        "max": 2,
+        "initial": 2,
+        "owner": "personal"
+      },
+      {
+        "id": "marked",
+        "label": "Dark marks",
+        "min": 0,
+        "max": 4,
+        "initial": 0,
+        "owner": "personal"
+      },
+      {
+        "id": "doubled",
+        "label": "Seeing double: roll twice, keep the worse",
+        "min": 0,
+        "max": 1,
+        "initial": 0,
+        "owner": "personal"
+      },
+      {
+        "id": "rounds",
+        "label": "Rounds you may roll this turn",
+        "min": 0,
+        "max": 1,
+        "initial": 1,
+        "owner": "personal"
+      },
+      {
+        "id": "reactions",
+        "label": "Defences left this turn",
+        "min": 0,
+        "max": 1,
+        "initial": 1,
+        "owner": "personal"
+      },
+      {
+        "id": "armour",
+        "label": "Armour",
+        "min": 0,
+        "max": 40,
+        "initial": 10,
+        "owner": "personal"
+      },
+      {
+        "id": "gloom",
+        "label": "Darkness, against Vision",
+        "min": 0,
+        "max": 3,
+        "initial": 0,
+        "owner": "shared"
+      },
+      {
+        "id": "hp-seen",
+        "label": "Health when you last rolled the round",
+        "min": 0,
+        "max": 999,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true
+      },
+      {
+        "id": "sanity-seen",
+        "label": "Sanity when you last rolled the round",
+        "min": 0,
+        "max": 999,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true
+      },
+      {
+        "id": "body-cracks",
+        "label": "Faces of Brawn or Finesse about to crack",
+        "min": 0,
+        "max": 9,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true
+      },
+      {
+        "id": "mind-cracks",
+        "label": "Faces of Vision or Insight about to crack",
+        "min": 0,
+        "max": 9,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true
+      },
+      {
+        "id": "brawn-lost",
+        "label": "Cracked faces of Brawn",
+        "min": 0,
+        "max": 9,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true
+      },
+      {
+        "id": "finesse-lost",
+        "label": "Cracked faces of Finesse",
+        "min": 0,
+        "max": 9,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true
+      },
+      {
+        "id": "vision-lost",
+        "label": "Cracked faces of Vision",
+        "min": 0,
+        "max": 9,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true
+      },
+      {
+        "id": "insight-lost",
+        "label": "Cracked faces of Insight",
+        "min": 0,
+        "max": 9,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true
+      },
+      {
+        "id": "to-hit",
+        "label": "To hit",
+        "min": -20,
+        "max": 40,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true
+      },
+      {
+        "id": "blow",
+        "label": "An enemy's last blow",
+        "min": 0,
+        "max": 60,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true
+      }
+    ],
+    "procedures": [
+      {
+        "id": "round",
+        "label": "Roll the round",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [],
+        "player_action": true,
+        "cost": [
+          {
+            "resource": "rounds",
+            "amount": 1
+          }
+        ],
+        "available": {
+          "calc": "gte",
+          "of": [
+            {
+              "ref": "resource.hp"
+            },
+            {
+              "lit": 1
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "branch",
+            "when": {
+              "calc": "lte",
+              "of": [
+                {
+                  "ref": "resource.sanity"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "hp",
+                "set": {
+                  "lit": 0
+                }
+              }
+            ],
+            "else": [
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "lt",
+                  "of": [
+                    {
+                      "ref": "resource.hp"
+                    },
+                    {
+                      "ref": "resource.hp-seen"
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "roll",
+                    "as": "red-wound",
+                    "count": {
+                      "lit": 1
+                    },
+                    "sides": 20,
+                    "mode": "sum",
+                    "modifiers": []
+                  },
+                  {
+                    "op": "set",
+                    "name": "wound",
+                    "type": "number",
+                    "value": {
+                      "read": "red-wound",
+                      "reading": "sum"
+                    }
+                  },
+                  {
+                    "op": "branch",
+                    "when": {
+                      "all": [
+                        {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "wound"
+                            },
+                            {
+                              "lit": 11
+                            }
+                          ]
+                        },
+                        {
+                          "calc": "lte",
+                          "of": [
+                            {
+                              "ref": "wound"
+                            },
+                            {
+                              "lit": 15
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "adjust",
+                        "resource": "shakes",
+                        "amount": {
+                          "lit": 1
+                        }
+                      }
+                    ],
+                    "else": []
+                  },
+                  {
+                    "op": "branch",
+                    "when": {
+                      "all": [
+                        {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "wound"
+                            },
+                            {
+                              "lit": 6
+                            }
+                          ]
+                        },
+                        {
+                          "calc": "lte",
+                          "of": [
+                            {
+                              "ref": "wound"
+                            },
+                            {
+                              "lit": 6
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "adjust",
+                        "resource": "shakes",
+                        "amount": {
+                          "lit": 1
+                        }
+                      }
+                    ],
+                    "else": []
+                  },
+                  {
+                    "op": "branch",
+                    "when": {
+                      "all": [
+                        {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "wound"
+                            },
+                            {
+                              "lit": 7
+                            }
+                          ]
+                        },
+                        {
+                          "calc": "lte",
+                          "of": [
+                            {
+                              "ref": "wound"
+                            },
+                            {
+                              "lit": 10
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "adjust",
+                        "resource": "body-cracks",
+                        "amount": {
+                          "lit": 1
+                        }
+                      }
+                    ],
+                    "else": []
+                  },
+                  {
+                    "op": "branch",
+                    "when": {
+                      "all": [
+                        {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "wound"
+                            },
+                            {
+                              "lit": 5
+                            }
+                          ]
+                        },
+                        {
+                          "calc": "lte",
+                          "of": [
+                            {
+                              "ref": "wound"
+                            },
+                            {
+                              "lit": 5
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "adjust",
+                        "resource": "body-cracks",
+                        "amount": {
+                          "lit": 1
+                        }
+                      }
+                    ],
+                    "else": []
+                  },
+                  {
+                    "op": "branch",
+                    "when": {
+                      "all": [
+                        {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "wound"
+                            },
+                            {
+                              "lit": 4
+                            }
+                          ]
+                        },
+                        {
+                          "calc": "lte",
+                          "of": [
+                            {
+                              "ref": "wound"
+                            },
+                            {
+                              "lit": 4
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "adjust",
+                        "resource": "marked",
+                        "amount": {
+                          "lit": 1
+                        }
+                      }
+                    ],
+                    "else": []
+                  },
+                  {
+                    "op": "branch",
+                    "when": {
+                      "all": [
+                        {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "wound"
+                            },
+                            {
+                              "lit": 1
+                            }
+                          ]
+                        },
+                        {
+                          "calc": "lte",
+                          "of": [
+                            {
+                              "ref": "wound"
+                            },
+                            {
+                              "lit": 3
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "adjust",
+                        "resource": "hands",
+                        "amount": {
+                          "lit": -1
+                        }
+                      }
+                    ],
+                    "else": []
+                  }
+                ],
+                "else": []
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "lt",
+                  "of": [
+                    {
+                      "ref": "resource.sanity"
+                    },
+                    {
+                      "ref": "resource.sanity-seen"
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "roll",
+                    "as": "red-dread",
+                    "count": {
+                      "lit": 1
+                    },
+                    "sides": 20,
+                    "mode": "sum",
+                    "modifiers": []
+                  },
+                  {
+                    "op": "set",
+                    "name": "dread",
+                    "type": "number",
+                    "value": {
+                      "read": "red-dread",
+                      "reading": "sum"
+                    }
+                  },
+                  {
+                    "op": "branch",
+                    "when": {
+                      "all": [
+                        {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "dread"
+                            },
+                            {
+                              "lit": 12
+                            }
+                          ]
+                        },
+                        {
+                          "calc": "lte",
+                          "of": [
+                            {
+                              "ref": "dread"
+                            },
+                            {
+                              "lit": 15
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "adjust",
+                        "resource": "shakes",
+                        "amount": {
+                          "lit": 1
+                        }
+                      }
+                    ],
+                    "else": []
+                  },
+                  {
+                    "op": "branch",
+                    "when": {
+                      "all": [
+                        {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "dread"
+                            },
+                            {
+                              "lit": 8
+                            }
+                          ]
+                        },
+                        {
+                          "calc": "lte",
+                          "of": [
+                            {
+                              "ref": "dread"
+                            },
+                            {
+                              "lit": 9
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "adjust",
+                        "resource": "shakes",
+                        "amount": {
+                          "lit": 1
+                        }
+                      }
+                    ],
+                    "else": []
+                  },
+                  {
+                    "op": "branch",
+                    "when": {
+                      "all": [
+                        {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "dread"
+                            },
+                            {
+                              "lit": 11
+                            }
+                          ]
+                        },
+                        {
+                          "calc": "lte",
+                          "of": [
+                            {
+                              "ref": "dread"
+                            },
+                            {
+                              "lit": 11
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "adjust",
+                        "resource": "mind-cracks",
+                        "amount": {
+                          "lit": 1
+                        }
+                      }
+                    ],
+                    "else": []
+                  },
+                  {
+                    "op": "branch",
+                    "when": {
+                      "all": [
+                        {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "dread"
+                            },
+                            {
+                              "lit": 4
+                            }
+                          ]
+                        },
+                        {
+                          "calc": "lte",
+                          "of": [
+                            {
+                              "ref": "dread"
+                            },
+                            {
+                              "lit": 7
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "adjust",
+                        "resource": "mind-cracks",
+                        "amount": {
+                          "lit": 1
+                        }
+                      }
+                    ],
+                    "else": []
+                  },
+                  {
+                    "op": "branch",
+                    "when": {
+                      "all": [
+                        {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "dread"
+                            },
+                            {
+                              "lit": 10
+                            }
+                          ]
+                        },
+                        {
+                          "calc": "lte",
+                          "of": [
+                            {
+                              "ref": "dread"
+                            },
+                            {
+                              "lit": 10
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "adjust",
+                        "resource": "doubled",
+                        "set": {
+                          "lit": 1
+                        }
+                      }
+                    ],
+                    "else": []
+                  },
+                  {
+                    "op": "branch",
+                    "when": {
+                      "all": [
+                        {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "dread"
+                            },
+                            {
+                              "lit": 1
+                            }
+                          ]
+                        },
+                        {
+                          "calc": "lte",
+                          "of": [
+                            {
+                              "ref": "dread"
+                            },
+                            {
+                              "lit": 3
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "advance",
+                        "track": "fog",
+                        "amount": 1
+                      }
+                    ],
+                    "else": []
+                  }
+                ],
+                "else": []
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "all": [
+                    {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "ref": "resource.body-cracks"
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    },
+                    {
+                      "any": [
+                        {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "resource.brawn-faces"
+                            },
+                            {
+                              "lit": 1
+                            }
+                          ]
+                        },
+                        {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "resource.finesse-faces"
+                            },
+                            {
+                              "lit": 1
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "choice",
+                    "as": "body-symbol",
+                    "type": "number",
+                    "prompt": "A face cracks. What does it show?",
+                    "options": [
+                      {
+                        "id": "brawn",
+                        "label": "Brawn",
+                        "value": 1,
+                        "when": {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "resource.brawn-faces"
+                            },
+                            {
+                              "lit": 1
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "id": "finesse",
+                        "label": "Finesse",
+                        "value": 2,
+                        "when": {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "resource.finesse-faces"
+                            },
+                            {
+                              "lit": 1
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "op": "branch",
+                    "when": {
+                      "calc": "eq",
+                      "of": [
+                        {
+                          "ref": "body-symbol"
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "choice",
+                        "as": "body-face-brawn",
+                        "type": "face",
+                        "prompt": "Which face cracks?",
+                        "options": [
+                          {
+                            "id": "face",
+                            "each": "dice",
+                            "shows": [
+                              "Brawn"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "op": "face",
+                        "picked": {
+                          "ref": "body-face-brawn"
+                        },
+                        "clear": true
+                      },
+                      {
+                        "op": "adjust",
+                        "resource": "brawn-faces",
+                        "amount": {
+                          "lit": -1
+                        }
+                      },
+                      {
+                        "op": "adjust",
+                        "resource": "brawn-lost",
+                        "amount": {
+                          "lit": 1
+                        }
+                      }
+                    ],
+                    "else": []
+                  },
+                  {
+                    "op": "branch",
+                    "when": {
+                      "calc": "eq",
+                      "of": [
+                        {
+                          "ref": "body-symbol"
+                        },
+                        {
+                          "lit": 2
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "choice",
+                        "as": "body-face-finesse",
+                        "type": "face",
+                        "prompt": "Which face cracks?",
+                        "options": [
+                          {
+                            "id": "face",
+                            "each": "dice",
+                            "shows": [
+                              "Finesse"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "op": "face",
+                        "picked": {
+                          "ref": "body-face-finesse"
+                        },
+                        "clear": true
+                      },
+                      {
+                        "op": "adjust",
+                        "resource": "finesse-faces",
+                        "amount": {
+                          "lit": -1
+                        }
+                      },
+                      {
+                        "op": "adjust",
+                        "resource": "finesse-lost",
+                        "amount": {
+                          "lit": 1
+                        }
+                      }
+                    ],
+                    "else": []
+                  }
+                ],
+                "else": []
+              },
+              {
+                "op": "adjust",
+                "resource": "body-cracks",
+                "set": {
+                  "lit": 0
+                }
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "all": [
+                    {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "ref": "resource.mind-cracks"
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    },
+                    {
+                      "any": [
+                        {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "resource.vision-faces"
+                            },
+                            {
+                              "lit": 1
+                            }
+                          ]
+                        },
+                        {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "resource.insight-faces"
+                            },
+                            {
+                              "lit": 1
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "choice",
+                    "as": "mind-symbol",
+                    "type": "number",
+                    "prompt": "A face cracks. What does it show?",
+                    "options": [
+                      {
+                        "id": "vision",
+                        "label": "Vision",
+                        "value": 3,
+                        "when": {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "resource.vision-faces"
+                            },
+                            {
+                              "lit": 1
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "id": "insight",
+                        "label": "Insight",
+                        "value": 4,
+                        "when": {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "resource.insight-faces"
+                            },
+                            {
+                              "lit": 1
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "op": "branch",
+                    "when": {
+                      "calc": "eq",
+                      "of": [
+                        {
+                          "ref": "mind-symbol"
+                        },
+                        {
+                          "lit": 3
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "choice",
+                        "as": "mind-face-vision",
+                        "type": "face",
+                        "prompt": "Which face cracks?",
+                        "options": [
+                          {
+                            "id": "face",
+                            "each": "dice",
+                            "shows": [
+                              "Vision"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "op": "face",
+                        "picked": {
+                          "ref": "mind-face-vision"
+                        },
+                        "clear": true
+                      },
+                      {
+                        "op": "adjust",
+                        "resource": "vision-faces",
+                        "amount": {
+                          "lit": -1
+                        }
+                      },
+                      {
+                        "op": "adjust",
+                        "resource": "vision-lost",
+                        "amount": {
+                          "lit": 1
+                        }
+                      }
+                    ],
+                    "else": []
+                  },
+                  {
+                    "op": "branch",
+                    "when": {
+                      "calc": "eq",
+                      "of": [
+                        {
+                          "ref": "mind-symbol"
+                        },
+                        {
+                          "lit": 4
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "choice",
+                        "as": "mind-face-insight",
+                        "type": "face",
+                        "prompt": "Which face cracks?",
+                        "options": [
+                          {
+                            "id": "face",
+                            "each": "dice",
+                            "shows": [
+                              "Insight"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "op": "face",
+                        "picked": {
+                          "ref": "mind-face-insight"
+                        },
+                        "clear": true
+                      },
+                      {
+                        "op": "adjust",
+                        "resource": "insight-faces",
+                        "amount": {
+                          "lit": -1
+                        }
+                      },
+                      {
+                        "op": "adjust",
+                        "resource": "insight-lost",
+                        "amount": {
+                          "lit": 1
+                        }
+                      }
+                    ],
+                    "else": []
+                  }
+                ],
+                "else": []
+              },
+              {
+                "op": "adjust",
+                "resource": "mind-cracks",
+                "set": {
+                  "lit": 0
+                }
+              },
+              {
+                "op": "pool",
+                "gives": {
+                  "Brawn": "brawn",
+                  "Finesse": "finesse",
+                  "Vision": "vision",
+                  "Insight": "insight"
+                }
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.marked"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "roll",
+                    "as": "mark",
+                    "count": {
+                      "lit": 1
+                    },
+                    "sides": 4,
+                    "mode": "sum",
+                    "modifiers": []
+                  },
+                  {
+                    "op": "branch",
+                    "when": {
+                      "calc": "lte",
+                      "of": [
+                        {
+                          "read": "mark",
+                          "reading": "sum"
+                        },
+                        {
+                          "ref": "resource.marked"
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "adjust",
+                        "resource": "hp",
+                        "amount": {
+                          "lit": -1
+                        }
+                      }
+                    ],
+                    "else": []
+                  }
+                ],
+                "else": []
+              }
+            ]
+          },
+          {
+            "op": "adjust",
+            "resource": "hp-seen",
+            "set": {
+              "ref": "resource.hp"
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "sanity-seen",
+            "set": {
+              "ref": "resource.sanity"
+            }
+          }
+        ]
+      },
+      {
+        "id": "attempt",
+        "label": "Attempt something",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "partial",
+            "type": "boolean"
+          },
+          {
+            "name": "critical",
+            "type": "boolean"
+          },
+          {
+            "name": "total",
+            "type": "number"
+          }
+        ],
+        "player_action": true,
+        "available": {
+          "all": [
+            {
+              "all": [
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.hp"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                },
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.sanity"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "any": [
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.brawn"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                },
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.finesse"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                },
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.vision"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                },
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.insight"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "choice",
+            "as": "paid",
+            "type": "number",
+            "prompt": "What do you spend?",
+            "options": [
+              {
+                "id": "brawn",
+                "label": "Brawn",
+                "value": 1,
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.brawn"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "finesse",
+                "label": "Finesse",
+                "value": 2,
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.finesse"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "vision",
+                "label": "Vision",
+                "value": 3,
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.vision"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "insight",
+                "label": "Insight",
+                "value": 4,
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.insight"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "paid"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "brawn",
+                "amount": {
+                  "lit": -1
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "paid"
+                },
+                {
+                  "lit": 2
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "finesse",
+                "amount": {
+                  "lit": -1
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "paid"
+                },
+                {
+                  "lit": 3
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "vision",
+                "amount": {
+                  "lit": -1
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "paid"
+                },
+                {
+                  "lit": 4
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "insight",
+                "amount": {
+                  "lit": -1
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "rating",
+            "type": "number",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "paid"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "rating",
+                "type": "number",
+                "value": {
+                  "ref": "resource.brawn-faces"
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "paid"
+                },
+                {
+                  "lit": 2
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "rating",
+                "type": "number",
+                "value": {
+                  "ref": "resource.finesse-faces"
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "paid"
+                },
+                {
+                  "lit": 3
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "rating",
+                "type": "number",
+                "value": {
+                  "ref": "resource.vision-faces"
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "paid"
+                },
+                {
+                  "lit": 4
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "rating",
+                "type": "number",
+                "value": {
+                  "ref": "resource.insight-faces"
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "extra",
+            "type": "number",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "set",
+            "name": "spare",
+            "type": "number",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "paid"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "spare",
+                "type": "number",
+                "value": {
+                  "ref": "resource.brawn"
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "paid"
+                },
+                {
+                  "lit": 2
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "spare",
+                "type": "number",
+                "value": {
+                  "ref": "resource.finesse"
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "paid"
+                },
+                {
+                  "lit": 3
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "spare",
+                "type": "number",
+                "value": {
+                  "ref": "resource.vision"
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "paid"
+                },
+                {
+                  "lit": 4
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "spare",
+                "type": "number",
+                "value": {
+                  "ref": "resource.insight"
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "choice",
+            "as": "extra",
+            "type": "number",
+            "prompt": "How much more do you put in?",
+            "options": [
+              {
+                "id": "no-more",
+                "label": "No more",
+                "value": 0
+              },
+              {
+                "id": "1-more",
+                "label": "1 more",
+                "value": 1,
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "spare"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "2-more",
+                "label": "2 more",
+                "value": 2,
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "spare"
+                    },
+                    {
+                      "lit": 2
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "3-more",
+                "label": "3 more",
+                "value": 3,
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "spare"
+                    },
+                    {
+                      "lit": 3
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "paid"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "brawn",
+                "amount": {
+                  "calc": "sub",
+                  "of": [
+                    {
+                      "lit": 0
+                    },
+                    {
+                      "ref": "extra"
+                    }
+                  ]
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "paid"
+                },
+                {
+                  "lit": 2
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "finesse",
+                "amount": {
+                  "calc": "sub",
+                  "of": [
+                    {
+                      "lit": 0
+                    },
+                    {
+                      "ref": "extra"
+                    }
+                  ]
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "paid"
+                },
+                {
+                  "lit": 3
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "vision",
+                "amount": {
+                  "calc": "sub",
+                  "of": [
+                    {
+                      "lit": 0
+                    },
+                    {
+                      "ref": "extra"
+                    }
+                  ]
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "paid"
+                },
+                {
+                  "lit": 4
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "insight",
+                "amount": {
+                  "calc": "sub",
+                  "of": [
+                    {
+                      "lit": 0
+                    },
+                    {
+                      "ref": "extra"
+                    }
+                  ]
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "choice",
+            "as": "target",
+            "type": "number",
+            "prompt": "How hard is it?",
+            "options": [
+              {
+                "id": "simple-8",
+                "label": "Simple (8)",
+                "value": 8
+              },
+              {
+                "id": "fair-11",
+                "label": "Fair (11)",
+                "value": 11
+              },
+              {
+                "id": "hard-14",
+                "label": "Hard (14)",
+                "value": 14
+              },
+              {
+                "id": "desperate-17",
+                "label": "Desperate (17)",
+                "value": 17
+              }
+            ]
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "paid"
+                },
+                {
+                  "lit": 3
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "target",
+                "type": "number",
+                "value": {
+                  "calc": "add",
+                  "of": [
+                    {
+                      "ref": "target"
+                    },
+                    {
+                      "ref": "resource.gloom"
+                    }
+                  ]
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "roll",
+            "as": "die",
+            "count": {
+              "calc": "add",
+              "of": [
+                {
+                  "lit": 1
+                },
+                {
+                  "ref": "resource.doubled"
+                }
+              ]
+            },
+            "sides": 20,
+            "mode": "sum",
+            "modifiers": []
+          },
+          {
+            "op": "set",
+            "name": "natural",
+            "type": "number",
+            "value": {
+              "read": "die",
+              "reading": "lowest"
+            }
+          },
+          {
+            "op": "set",
+            "name": "total",
+            "type": "number",
+            "value": {
+              "calc": "sub",
+              "of": [
+                {
+                  "calc": "add",
+                  "of": [
+                    {
+                      "ref": "natural"
+                    },
+                    {
+                      "ref": "rating"
+                    },
+                    {
+                      "ref": "extra"
+                    }
+                  ]
+                },
+                {
+                  "ref": "resource.shakes"
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "critical",
+            "type": "boolean",
+            "value": {
+              "any": [
+                {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "natural"
+                    },
+                    {
+                      "lit": 20
+                    }
+                  ]
+                },
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "total"
+                    },
+                    {
+                      "lit": 20
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "any": [
+                {
+                  "ref": "critical"
+                },
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "total"
+                    },
+                    {
+                      "ref": "target"
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "partial",
+            "type": "boolean",
+            "value": {
+              "all": [
+                {
+                  "not": {
+                    "ref": "success"
+                  }
+                },
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "calc": "add",
+                      "of": [
+                        {
+                          "ref": "total"
+                        },
+                        {
+                          "lit": 3
+                        }
+                      ]
+                    },
+                    {
+                      "ref": "target"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "improve",
+        "label": "Write a symbol on a face",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [],
+        "player_action": true,
+        "cost": [
+          {
+            "resource": "face_points",
+            "amount": 1
+          }
+        ],
+        "available": {
+          "all": [
+            {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "resource.hp"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "resource.sanity"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "choice",
+            "as": "symbol",
+            "type": "number",
+            "prompt": "Which symbol?",
+            "options": [
+              {
+                "id": "brawn",
+                "label": "Brawn",
+                "value": 1
+              },
+              {
+                "id": "finesse",
+                "label": "Finesse",
+                "value": 2
+              },
+              {
+                "id": "vision",
+                "label": "Vision",
+                "value": 3
+              },
+              {
+                "id": "insight",
+                "label": "Insight",
+                "value": 4
+              }
+            ]
+          },
+          {
+            "op": "choice",
+            "as": "spot",
+            "type": "face",
+            "prompt": "Which face?",
+            "options": [
+              {
+                "id": "face",
+                "each": "dice"
+              }
+            ]
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "symbol"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "face",
+                "picked": {
+                  "ref": "spot"
+                },
+                "attribute": "Brawn"
+              },
+              {
+                "op": "adjust",
+                "resource": "brawn-faces",
+                "amount": {
+                  "lit": 1
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "symbol"
+                },
+                {
+                  "lit": 2
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "face",
+                "picked": {
+                  "ref": "spot"
+                },
+                "attribute": "Finesse"
+              },
+              {
+                "op": "adjust",
+                "resource": "finesse-faces",
+                "amount": {
+                  "lit": 1
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "symbol"
+                },
+                {
+                  "lit": 3
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "face",
+                "picked": {
+                  "ref": "spot"
+                },
+                "attribute": "Vision"
+              },
+              {
+                "op": "adjust",
+                "resource": "vision-faces",
+                "amount": {
+                  "lit": 1
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "symbol"
+                },
+                {
+                  "lit": 4
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "face",
+                "picked": {
+                  "ref": "spot"
+                },
+                "attribute": "Insight"
+              },
+              {
+                "op": "adjust",
+                "resource": "insight-faces",
+                "amount": {
+                  "lit": 1
+                }
+              }
+            ],
+            "else": []
+          }
+        ]
+      },
+      {
+        "id": "steady",
+        "label": "Still the shakes",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [],
+        "player_action": true,
+        "available": {
+          "all": [
+            {
+              "all": [
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.hp"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                },
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.sanity"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "resource.shakes"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            {
+              "any": [
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.brawn"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                },
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.finesse"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                },
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.vision"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                },
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.insight"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "choice",
+            "as": "paid",
+            "type": "number",
+            "prompt": "What do you spend?",
+            "options": [
+              {
+                "id": "brawn",
+                "label": "Brawn",
+                "value": 1,
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.brawn"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "finesse",
+                "label": "Finesse",
+                "value": 2,
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.finesse"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "vision",
+                "label": "Vision",
+                "value": 3,
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.vision"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "insight",
+                "label": "Insight",
+                "value": 4,
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.insight"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "paid"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "brawn",
+                "amount": {
+                  "lit": -1
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "paid"
+                },
+                {
+                  "lit": 2
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "finesse",
+                "amount": {
+                  "lit": -1
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "paid"
+                },
+                {
+                  "lit": 3
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "vision",
+                "amount": {
+                  "lit": -1
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "paid"
+                },
+                {
+                  "lit": 4
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "insight",
+                "amount": {
+                  "lit": -1
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "adjust",
+            "resource": "shakes",
+            "amount": {
+              "lit": -1
+            }
+          }
+        ]
+      },
+      {
+        "id": "see-straight",
+        "label": "See straight again",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [],
+        "player_action": true,
+        "cost": [
+          {
+            "resource": "vision",
+            "amount": 1
+          }
+        ],
+        "available": {
+          "all": [
+            {
+              "all": [
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.hp"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                },
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.sanity"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "resource.doubled"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "adjust",
+            "resource": "doubled",
+            "set": {
+              "lit": 0
+            }
+          }
+        ]
+      },
+      {
+        "id": "lift-mark",
+        "label": "Lift a dark mark",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [],
+        "player_action": true,
+        "cost": [
+          {
+            "resource": "insight",
+            "amount": 1
+          }
+        ],
+        "available": {
+          "all": [
+            {
+              "all": [
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.hp"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                },
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.sanity"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "resource.marked"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "adjust",
+            "resource": "marked",
+            "amount": {
+              "lit": -1
+            }
+          }
+        ]
+      },
+      {
+        "id": "set-arm",
+        "label": "Set a hurt arm",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [],
+        "player_action": true,
+        "cost": [
+          {
+            "resource": "brawn",
+            "amount": 2
+          }
+        ],
+        "available": {
+          "all": [
+            {
+              "all": [
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.hp"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                },
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.sanity"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "calc": "lt",
+              "of": [
+                {
+                  "ref": "resource.hands"
+                },
+                {
+                  "lit": 2
+                }
+              ]
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "adjust",
+            "resource": "hands",
+            "amount": {
+              "lit": 1
+            }
+          }
+        ]
+      },
+      {
+        "id": "mend-body",
+        "label": "Mend a cracked face of Brawn or Finesse",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [],
+        "player_action": true,
+        "cost": [
+          {
+            "resource": "brawn",
+            "amount": 2
+          }
+        ],
+        "available": {
+          "all": [
+            {
+              "all": [
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.hp"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                },
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.sanity"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "any": [
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.brawn-lost"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                },
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.finesse-lost"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "choice",
+            "as": "symbol",
+            "type": "number",
+            "prompt": "Which symbol comes back?",
+            "options": [
+              {
+                "id": "brawn",
+                "label": "Brawn",
+                "value": 1,
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.brawn-lost"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "finesse",
+                "label": "Finesse",
+                "value": 2,
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.finesse-lost"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "op": "choice",
+            "as": "spot",
+            "type": "face",
+            "prompt": "Which face?",
+            "options": [
+              {
+                "id": "face",
+                "each": "dice"
+              }
+            ]
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "symbol"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "face",
+                "picked": {
+                  "ref": "spot"
+                },
+                "attribute": "Brawn"
+              },
+              {
+                "op": "adjust",
+                "resource": "brawn-faces",
+                "amount": {
+                  "lit": 1
+                }
+              },
+              {
+                "op": "adjust",
+                "resource": "brawn-lost",
+                "amount": {
+                  "lit": -1
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "symbol"
+                },
+                {
+                  "lit": 2
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "face",
+                "picked": {
+                  "ref": "spot"
+                },
+                "attribute": "Finesse"
+              },
+              {
+                "op": "adjust",
+                "resource": "finesse-faces",
+                "amount": {
+                  "lit": 1
+                }
+              },
+              {
+                "op": "adjust",
+                "resource": "finesse-lost",
+                "amount": {
+                  "lit": -1
+                }
+              }
+            ],
+            "else": []
+          }
+        ]
+      },
+      {
+        "id": "mend-mind",
+        "label": "Mend a cracked face of Vision or Insight",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [],
+        "player_action": true,
+        "cost": [
+          {
+            "resource": "insight",
+            "amount": 2
+          }
+        ],
+        "available": {
+          "all": [
+            {
+              "all": [
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.hp"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                },
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.sanity"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "any": [
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.vision-lost"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                },
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.insight-lost"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "choice",
+            "as": "symbol",
+            "type": "number",
+            "prompt": "Which symbol comes back?",
+            "options": [
+              {
+                "id": "vision",
+                "label": "Vision",
+                "value": 3,
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.vision-lost"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "insight",
+                "label": "Insight",
+                "value": 4,
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.insight-lost"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "op": "choice",
+            "as": "spot",
+            "type": "face",
+            "prompt": "Which face?",
+            "options": [
+              {
+                "id": "face",
+                "each": "dice"
+              }
+            ]
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "symbol"
+                },
+                {
+                  "lit": 3
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "face",
+                "picked": {
+                  "ref": "spot"
+                },
+                "attribute": "Vision"
+              },
+              {
+                "op": "adjust",
+                "resource": "vision-faces",
+                "amount": {
+                  "lit": 1
+                }
+              },
+              {
+                "op": "adjust",
+                "resource": "vision-lost",
+                "amount": {
+                  "lit": -1
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "symbol"
+                },
+                {
+                  "lit": 4
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "face",
+                "picked": {
+                  "ref": "spot"
+                },
+                "attribute": "Insight"
+              },
+              {
+                "op": "adjust",
+                "resource": "insight-faces",
+                "amount": {
+                  "lit": 1
+                }
+              },
+              {
+                "op": "adjust",
+                "resource": "insight-lost",
+                "amount": {
+                  "lit": -1
+                }
+              }
+            ],
+            "else": []
+          }
+        ]
+      },
+      {
+        "id": "fist-brawn",
+        "label": "Bare fist, with Brawn",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          }
+        ],
+        "player_action": false,
+        "steps": [
+          {
+            "op": "roll",
+            "as": "die",
+            "count": {
+              "lit": 1
+            },
+            "sides": 20,
+            "mode": "sum",
+            "modifiers": []
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "all": [
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "read": "die",
+                      "reading": "sum"
+                    },
+                    {
+                      "lit": 2
+                    }
+                  ]
+                },
+                {
+                  "any": [
+                    {
+                      "calc": "eq",
+                      "of": [
+                        {
+                          "read": "die",
+                          "reading": "sum"
+                        },
+                        {
+                          "lit": 20
+                        }
+                      ]
+                    },
+                    {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "read": "die",
+                          "reading": "sum"
+                        },
+                        {
+                          "ref": "aim.resource.armour"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "fist-finesse",
+        "label": "Bare fist, with Finesse",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          }
+        ],
+        "player_action": false,
+        "steps": [
+          {
+            "op": "roll",
+            "as": "die",
+            "count": {
+              "lit": 1
+            },
+            "sides": 20,
+            "mode": "sum",
+            "modifiers": []
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "all": [
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "read": "die",
+                      "reading": "sum"
+                    },
+                    {
+                      "lit": 2
+                    }
+                  ]
+                },
+                {
+                  "any": [
+                    {
+                      "calc": "eq",
+                      "of": [
+                        {
+                          "read": "die",
+                          "reading": "sum"
+                        },
+                        {
+                          "lit": 20
+                        }
+                      ]
+                    },
+                    {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "read": "die",
+                          "reading": "sum"
+                        },
+                        {
+                          "ref": "aim.resource.armour"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "foe-blow",
+        "label": "An enemy's attack roll",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "total",
+            "type": "number"
+          }
+        ],
+        "player_action": false,
+        "steps": [
+          {
+            "op": "roll",
+            "as": "die",
+            "count": {
+              "lit": 1
+            },
+            "sides": 20,
+            "mode": "sum",
+            "modifiers": []
+          },
+          {
+            "op": "set",
+            "name": "total",
+            "type": "number",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "read": "die",
+                  "reading": "sum"
+                },
+                {
+                  "ref": "resource.to-hit"
+                }
+              ]
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "blow",
+            "set": {
+              "ref": "total"
+            }
+          },
+          {
+            "op": "set",
+            "name": "critical",
+            "type": "boolean",
+            "value": {
+              "calc": "eq",
+              "of": [
+                {
+                  "read": "die",
+                  "reading": "sum"
+                },
+                {
+                  "lit": 20
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "all": [
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "read": "die",
+                      "reading": "sum"
+                    },
+                    {
+                      "lit": 2
+                    }
+                  ]
+                },
+                {
+                  "any": [
+                    {
+                      "ref": "critical"
+                    },
+                    {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "ref": "total"
+                        },
+                        {
+                          "ref": "aim.resource.armour"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "block",
+        "label": "Block roll",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "total",
+            "type": "number"
+          }
+        ],
+        "player_action": false,
+        "steps": [
+          {
+            "op": "roll",
+            "as": "die",
+            "count": {
+              "calc": "add",
+              "of": [
+                {
+                  "lit": 1
+                },
+                {
+                  "ref": "resource.doubled"
+                }
+              ]
+            },
+            "sides": 20,
+            "mode": "sum",
+            "modifiers": []
+          },
+          {
+            "op": "set",
+            "name": "natural",
+            "type": "number",
+            "value": {
+              "read": "die",
+              "reading": "lowest"
+            }
+          },
+          {
+            "op": "set",
+            "name": "total",
+            "type": "number",
+            "value": {
+              "calc": "sub",
+              "of": [
+                {
+                  "calc": "add",
+                  "of": [
+                    {
+                      "ref": "natural"
+                    },
+                    {
+                      "ref": "resource.brawn-faces"
+                    }
+                  ]
+                },
+                {
+                  "ref": "resource.shakes"
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "all": [
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "total"
+                    },
+                    {
+                      "ref": "aim.resource.blow"
+                    }
+                  ]
+                },
+                {
+                  "calc": "lt",
+                  "of": [
+                    {
+                      "ref": "aim.resource.blow"
+                    },
+                    {
+                      "calc": "add",
+                      "of": [
+                        {
+                          "ref": "resource.armour"
+                        },
+                        {
+                          "lit": 2
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "dodge",
+        "label": "Dodge roll",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "total",
+            "type": "number"
+          }
+        ],
+        "player_action": false,
+        "steps": [
+          {
+            "op": "roll",
+            "as": "die",
+            "count": {
+              "calc": "add",
+              "of": [
+                {
+                  "lit": 1
+                },
+                {
+                  "ref": "resource.doubled"
+                }
+              ]
+            },
+            "sides": 20,
+            "mode": "sum",
+            "modifiers": []
+          },
+          {
+            "op": "set",
+            "name": "natural",
+            "type": "number",
+            "value": {
+              "read": "die",
+              "reading": "lowest"
+            }
+          },
+          {
+            "op": "set",
+            "name": "total",
+            "type": "number",
+            "value": {
+              "calc": "sub",
+              "of": [
+                {
+                  "calc": "add",
+                  "of": [
+                    {
+                      "ref": "natural"
+                    },
+                    {
+                      "ref": "resource.finesse-faces"
+                    }
+                  ]
+                },
+                {
+                  "ref": "resource.shakes"
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "all": [
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "total"
+                    },
+                    {
+                      "ref": "aim.resource.blow"
+                    }
+                  ]
+                },
+                {
+                  "calc": "lt",
+                  "of": [
+                    {
+                      "ref": "aim.resource.blow"
+                    },
+                    {
+                      "calc": "add",
+                      "of": [
+                        {
+                          "ref": "resource.armour"
+                        },
+                        {
+                          "lit": 2
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "cover",
+        "label": "Cover roll",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "total",
+            "type": "number"
+          }
+        ],
+        "player_action": false,
+        "steps": [
+          {
+            "op": "roll",
+            "as": "die",
+            "count": {
+              "calc": "add",
+              "of": [
+                {
+                  "lit": 1
+                },
+                {
+                  "ref": "resource.doubled"
+                }
+              ]
+            },
+            "sides": 20,
+            "mode": "sum",
+            "modifiers": []
+          },
+          {
+            "op": "set",
+            "name": "natural",
+            "type": "number",
+            "value": {
+              "read": "die",
+              "reading": "lowest"
+            }
+          },
+          {
+            "op": "set",
+            "name": "total",
+            "type": "number",
+            "value": {
+              "calc": "sub",
+              "of": [
+                {
+                  "calc": "add",
+                  "of": [
+                    {
+                      "ref": "natural"
+                    },
+                    {
+                      "ref": "resource.vision-faces"
+                    }
+                  ]
+                },
+                {
+                  "ref": "resource.shakes"
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "all": [
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "total"
+                    },
+                    {
+                      "ref": "aim.resource.blow"
+                    }
+                  ]
+                },
+                {
+                  "calc": "lt",
+                  "of": [
+                    {
+                      "ref": "aim.resource.blow"
+                    },
+                    {
+                      "calc": "add",
+                      "of": [
+                        {
+                          "ref": "resource.armour"
+                        },
+                        {
+                          "lit": 2
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "journeys": {
+      "version": 1,
+      "beats": [
+        {
+          "id": "new-turn",
+          "label": "A new turn",
+          "turns": 1,
+          "gives": [
+            {
+              "do": "change",
+              "resource": "rounds",
+              "by": 1
+            },
+            {
+              "do": "change",
+              "resource": "reactions",
+              "by": 1
+            }
+          ]
+        }
+      ],
+      "fight": {
+        "attacks": [
+          {
+            "id": "fist-brawn",
+            "label": "Bare fist, with Brawn",
+            "needs": [
+              {
+                "is": "resource",
+                "resource": "hp",
+                "at_least": 1
+              },
+              {
+                "is": "resource",
+                "resource": "hands",
+                "at_least": 1
+              }
+            ],
+            "cost": [
+              {
+                "resource": "brawn",
+                "amount": 1
+              }
+            ],
+            "check": {
+              "uses": "fist-brawn"
+            },
+            "harm": {
+              "resource": "hp",
+              "amount": 1
+            }
+          },
+          {
+            "id": "fist-finesse",
+            "label": "Bare fist, with Finesse",
+            "needs": [
+              {
+                "is": "resource",
+                "resource": "hp",
+                "at_least": 1
+              },
+              {
+                "is": "resource",
+                "resource": "hands",
+                "at_least": 1
+              }
+            ],
+            "cost": [
+              {
+                "resource": "finesse",
+                "amount": 1
+              }
+            ],
+            "check": {
+              "uses": "fist-finesse"
+            },
+            "harm": {
+              "resource": "hp",
+              "amount": 1
+            }
+          }
+        ],
+        "foes": [
+          {
+            "id": "enemy",
+            "label": "Any enemy",
+            "others": true,
+            "health": "hp",
+            "starts": {
+              "hp": 6,
+              "armour": 8,
+              "to-hit": 0
+            },
+            "reads": {
+              "hp": "hp",
+              "armour": "ac",
+              "to-hit": "to_hit"
+            },
+            "moves": [
+              {
+                "id": "strike",
+                "label": "Strikes",
+                "check": {
+                  "uses": "foe-blow"
+                },
+                "harm": {
+                  "resource": "hp",
+                  "amount": 0,
+                  "own": true
+                }
+              }
+            ],
+            "falls": [
+              {
+                "do": "change",
+                "resource": "face_points",
+                "by": 1
+              }
+            ]
+          }
+        ],
+        "turn_label": "Let the enemy act",
+        "defeat": {
+          "resource": "hp",
+          "says": "Nobody is left standing."
+        },
+        "defences": [
+          {
+            "id": "block",
+            "label": "Block, with Brawn",
+            "needs": [
+              {
+                "is": "resource",
+                "resource": "hp",
+                "at_least": 1
+              },
+              {
+                "is": "resource",
+                "resource": "hands",
+                "at_least": 2
+              }
+            ],
+            "cost": [
+              {
+                "resource": "reactions",
+                "amount": 1
+              },
+              {
+                "resource": "brawn",
+                "amount": 1
+              }
+            ],
+            "check": {
+              "uses": "block"
+            },
+            "avoids": true
+          },
+          {
+            "id": "dodge",
+            "label": "Dodge, with Finesse",
+            "needs": [
+              {
+                "is": "resource",
+                "resource": "hp",
+                "at_least": 1
+              },
+              {
+                "is": "resource",
+                "resource": "hands",
+                "at_least": 0
+              }
+            ],
+            "cost": [
+              {
+                "resource": "reactions",
+                "amount": 1
+              },
+              {
+                "resource": "finesse",
+                "amount": 1
+              }
+            ],
+            "check": {
+              "uses": "dodge"
+            },
+            "avoids": true
+          },
+          {
+            "id": "cover",
+            "label": "Take cover, with Vision",
+            "needs": [
+              {
+                "is": "resource",
+                "resource": "hp",
+                "at_least": 1
+              },
+              {
+                "is": "resource",
+                "resource": "hands",
+                "at_least": 0
+              }
+            ],
+            "cost": [
+              {
+                "resource": "reactions",
+                "amount": 1
+              },
+              {
+                "resource": "vision",
+                "amount": 1
+              }
+            ],
+            "check": {
+              "uses": "cover"
+            },
+            "avoids": true
+          }
+        ]
+      }
+    },
+    "dice": [
+      {
+        "id": "own",
+        "cap": 1,
+        "sheet": "dice"
+      }
+    ],
+    "tracks": [
+      {
+        "id": "fog",
+        "label": "Something in the fog",
+        "min": 0,
+        "max": 9,
+        "initial": 0,
+        "owner": "shared"
+      }
+    ]
+  }
+}

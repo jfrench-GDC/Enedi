@@ -734,6 +734,7 @@ pub fn inspector(s: &Studio, k: &Kit) -> El {
                             k,
                             &format!("pile-step-{}-{at}", pid(proc)),
                             &step.1,
+                            &wave3::earlier(s, k, proc, at),
                             move |s, field, value| {
                                 edit_selected(s, |row| {
                                     if value.is_null() {
@@ -3448,6 +3449,16 @@ pub(crate) fn step_sentence(step: &Value) -> String {
                 .and_then(Value::as_str)
                 .unwrap_or("a track")
         ),
+        "place" if step["new"] == true => "Make a new card".into(),
+        "place" => "Place a card".into(),
+        "amend" => "Change a card".into(),
+        "pool" => "Roll the character’s own dice".into(),
+        "face" if step["new"] == true => "Add a blank die".into(),
+        "face" if step["clear"] == true => "Rub the chosen face blank".into(),
+        "face" => format!(
+            "Add {} to a die face",
+            step["attribute"].as_str().unwrap_or("a mark")
+        ),
         "draw" => "Draw cards".into(),
         "shuffle" => "Shuffle a zone".into(),
         "move" => "Move a card".into(),
@@ -4328,36 +4339,10 @@ fn step_controls(s: &Studio, k: &Kit, at: usize, step: &Value) -> El {
             ));
         }
         "choice" => {
-            if step.get("participants").is_none() {
-                let kind = step
-                    .get("type")
-                    .and_then(Value::as_str)
-                    .unwrap_or("boolean");
-                panel = panel
-                    .child(press(
-                        k,
-                        "Yes or no",
-                        "engine-choice-boolean",
-                        kind == "boolean",
-                        |studio| {
-                            edit_selected(studio, |object| {
-                                wave3::answer_with(object, "boolean");
-                            });
-                        },
-                    ))
-                    .child(press(
-                        k,
-                        "A number",
-                        "engine-choice-number",
-                        kind == "number",
-                        |studio| {
-                            edit_selected(studio, |object| {
-                                wave3::answer_with(object, "number");
-                            });
-                        },
-                    ));
+            // A player who writes or picks from their own things answers alone.
+            if !matches!(step["type"].as_str(), Some("text" | "card" | "face")) {
+                panel = panel.child(choice_seats(s, k, at, step));
             }
-            panel = panel.child(choice_seats(s, k, at, step));
         }
         "commit" => {
             panel = panel.child(shell::prose(k, "Commit stores the changes made so far."));

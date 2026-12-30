@@ -14,8 +14,8 @@ use crate::executor;
 
 pub const VERSION: i64 = 1;
 
-const KINDS: [&str; 8] = [
-    "fields", "ratings", "picks", "list", "table", "derived", "points", "rules",
+const KINDS: [&str; 9] = [
+    "fields", "ratings", "picks", "list", "table", "derived", "points", "rules", "dice",
 ];
 /// Numbers kept under this name are only for working out the others.
 const WORK: &str = "work";
@@ -709,6 +709,69 @@ impl Draft {
         put(&mut self.sheet, key, json!(always));
     }
 
+    /// Dice the player makes: which symbol each face shows, out of a budget of
+    /// points. How many faces show a symbol is kept beside them.
+    fn dice(&mut self, section: &Value) {
+        let (key, title) = (word(section, "key"), word(section, "title"));
+        let want = |name: &str, unset: i64| section[name].as_i64().unwrap_or(unset);
+        let (count, sides) = (want("dice", 1), want("faces", 6));
+        let (most, budget) = (want("face_max", 1), want("budget", 0));
+        let symbols: Vec<&str> = (rows(section, "attributes").iter())
+            .filter_map(Value::as_str)
+            .collect();
+        let held = self.sheet[key].as_array().cloned().unwrap_or_default();
+        if held.len() as i64 != count {
+            self.issue(format!("{title}: make {count} dice ({} made).", held.len()));
+        }
+        let mut shown: Map<String, Value> = (symbols.iter())
+            .map(|name| ((*name).to_string(), json!(0)))
+            .collect();
+        let (mut spent, mut kept) = (0, Vec::new());
+        for (n, die) in held.iter().enumerate() {
+            let name = match word(die, "id") {
+                "" => format!("die-{}", n + 1),
+                id => id.to_string(),
+            };
+            let faces = rows(die, "faces");
+            if faces.len() as i64 != sides {
+                self.issue(format!("{title}: {name} needs {sides} faces."));
+            }
+            let mut row = json!(die.as_object().cloned().unwrap_or_default());
+            row["id"] = json!(name);
+            row["faces"] = json!([]);
+            for (at, face) in faces.iter().enumerate() {
+                let face = crate::symbol_dice::saved_pips(face);
+                let points: i64 = face.values().sum();
+                spent += points;
+                if points > most || face.values().any(|points| *points < 0) {
+                    self.issue(format!(
+                        "{title}: {name}, face {}, takes at most {most}.",
+                        at + 1
+                    ));
+                }
+                for (symbol, points) in &face {
+                    match shown.get_mut(symbol) {
+                        Some(faces) if *points > 0 => {
+                            *faces = json!(faces.as_i64().unwrap_or(0) + 1);
+                        }
+                        Some(_) => {}
+                        None => self.issue(format!("{title}: {symbol} is not a symbol here.")),
+                    }
+                }
+                if let Some(faces) = row["faces"].as_array_mut() {
+                    faces.push(json!(face));
+                }
+            }
+            kept.push(row);
+        }
+        self.sheet[key] = json!(kept);
+        if !word(section, "counts").is_empty() {
+            put(&mut self.sheet, word(section, "counts"), json!(shown));
+        }
+        let budget = json!({"label": "Face points", "total": budget});
+        self.spend(&budget, title, spent, &section["id"]);
+    }
+
     fn forget_each(&mut self) {
         if let Some(sheet) = self.sheet.as_object_mut() {
             sheet.remove("each");
@@ -922,6 +985,7 @@ fn read(plan: &Value, sheet: &Value) -> Value {
                 }
             }
             "table" => draft.table(section),
+            "dice" => draft.dice(section),
             "points" => {
                 let used = number(&section["used"], &draft.sheet, 0);
                 let shown = match word(section, "beside") {
@@ -1249,7 +1313,34 @@ pub fn faults(plan: &Value) -> Vec<Fault> {
                 formulas.push((format!("{path}.always.{n}"), row));
             }
         }
-        if matches!(kind, "ratings" | "picks" | "list" | "table") {
+        if kind == "dice" {
+            let whole = |key: &str| section[key].as_i64().unwrap_or(0);
+            if !(1..=20).contains(&whole("dice")) || !(2..=100).contains(&whole("faces")) {
+                fault(
+                    &format!("{path}.dice"),
+                    "ask for 1 to 20 dice of 2 to 100 faces",
+                );
+            }
+            if whole("face_max") < 1 || whole("budget") < 1 {
+                fault(&format!("{path}.budget"), "say how many points to spend");
+            }
+            let symbols = rows(section, "attributes");
+            if symbols.is_empty()
+                || symbols
+                    .iter()
+                    .any(|name| name.as_str().is_none_or(str::is_empty))
+            {
+                fault(
+                    &format!("{path}.attributes"),
+                    "name what a face of these dice can show",
+                );
+            }
+            let counts = word(section, "counts");
+            if !counts.is_empty() {
+                known.extend([counts.to_string(), format!("{counts}.*")]);
+            }
+        }
+        if matches!(kind, "ratings" | "picks" | "list" | "table" | "dice") {
             let key = word(section, "key");
             if key.is_empty() {
                 fault(&format!("{path}.key"), "say where the sheet keeps this");
