@@ -10,7 +10,7 @@ from ._util import copy_scenario
 
 
 def test_studio_board_check_save_and_stale_refusal(tmp_path):
-    source = Path(__file__).resolve().parents[1] / "scenarios" / "nightmare_dicebound.yaml"
+    source = Path(__file__).resolve().parent / "python_games" / "scenarios" / "nightmare_dicebound.yaml"
     path = Path(copy_scenario(source, tmp_path, "dock.yaml"))
     path.write_text(path.read_text().replace("built_in: true\n", "", 1))
     journal = tmp_path / "minster_journal.yaml"
@@ -46,7 +46,7 @@ def test_studio_board_check_save_and_stale_refusal(tmp_path):
 
 
 def test_catalog_check_tolerates_a_built_in_mismatch_and_save_refuses(tmp_path):
-    source = Path(__file__).resolve().parents[1] / "scenarios" / "ember_hollow.yaml"
+    source = Path(__file__).resolve().parent / "python_games" / "scenarios" / "ember_hollow.yaml"
     path = Path(copy_scenario(source, tmp_path, "ember.yaml"))
     before = {"title": "Ember Hollow", "starting": "the-square", "ruleset": "ember-lite", "built_in": True,
               "aims": [], "sheets": [], "places": [], "people": [], "items": [], "facts": [], "threats": []}
@@ -60,7 +60,7 @@ def test_catalog_check_tolerates_a_built_in_mismatch_and_save_refuses(tmp_path):
 
 
 def test_shared_save_rejects_stale_revision_and_changed_source(tmp_path):
-    source = Path(__file__).resolve().parents[1] / "scenarios" / "nightmare_dicebound.yaml"
+    source = Path(__file__).resolve().parent / "python_games" / "scenarios" / "nightmare_dicebound.yaml"
     path = Path(copy_scenario(source, tmp_path, "dock.yaml"))
     original = path.read_text()
     revision = document_revision(str(path), read_document(str(path)))

@@ -1220,11 +1220,9 @@ class Engine:
         ):
             from .session import execute_action
 
-            request = {"type": "kernel_action", "actor": actor, "action": action_id}
+            request = {"type": "kernel_action", "actor": actor, "action": action_id, **({} if text is None else {"text": text})}
             if target is not None:
                 request["target"] = target
-            if text is not None:
-                request["text"] = text
             if command_id is not None:
                 request["command_id"] = command_id
             result = execute_action(request, self)

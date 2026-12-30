@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from dmcore import core_bridge, engines, procedures, systems
-from dmcore.blank_play import CHECK_ACTION, NATIVE_STILL, fitd_action_document, fitd_zero_document
+from dmcore.blank_play import CHECK_ACTION, fitd_zero_document
 from dmcore.contract import compile_profile
 from dmcore.dice import Roller, roller_from_campaign
 from dmcore.engine import Engine, EngineError
@@ -88,20 +88,6 @@ def _faces(engine):
 
 class PythonFitdZero(unittest.TestCase):
     """The catalog decision, recorded before the procedures route plays it."""
-
-    def test_fitd_stays_a_python_builtin(self):
-        self.assertEqual(systems.resolve_runtime("fitd"), {"kind": "builtin"})
-        self.assertIn("catalog fitd resolves as a built-in engine", NATIVE_STILL)
-        self.assertIn(
-            "Engine.system_check still rolls a FitD action from the catalog",
-            NATIVE_STILL,
-        )
-        self.assertIn("zero-dice keep-lowest stays on the FitD catalog", NATIVE_STILL)
-        self.assertEqual(fitd_action_document()["revision"], "m2-fitd-action")
-        self.assertEqual(fitd_zero_document()["revision"], "m2-fitd-zero")
-        self.assertNotEqual(
-            fitd_zero_document()["revision"], fitd_action_document()["revision"],
-        )
 
     def test_catalog_zero_dice_keeps_the_lowest_without_a_critical(self):
         engine = _engine([5, 2, 5, 6, 6, 6, 3, 1])

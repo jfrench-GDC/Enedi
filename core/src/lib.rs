@@ -7,6 +7,8 @@ pub mod asset_file;
 pub mod assist;
 pub mod book_plan;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod campaign_backup;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod catalog_worker;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod catalogue_play;

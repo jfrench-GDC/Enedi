@@ -15,7 +15,7 @@ from dmcore.state import StateStore, pin_declarative_runtime
 from tests._util import FakeRoller
 
 ROOT = Path(__file__).resolve().parents[1]
-FIXTURE = ROOT / "scenarios" / "fixtures" / "lantern_struggle.yaml"
+FIXTURE = ROOT / "tests" / "python_games" / "scenarios" / "fixtures" / "lantern_struggle.yaml"
 
 
 def _value(engine, key):

@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SCENARIO = ROOT / "scenarios" / "nightmare_dicebound.yaml"
+SCENARIO = ROOT / "tests" / "python_games" / "scenarios" / "nightmare_dicebound.yaml"
 
 
 def _worker(tmp_path: Path, reset: bool = True) -> subprocess.Popen:

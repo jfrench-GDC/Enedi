@@ -240,7 +240,7 @@ class TestStateRevision(RemoteAuthHTTP):
 class TestSoloKeepsSingleToken(unittest.TestCase):
     def test_solo_without_guest_token_still_hosts(self) -> None:
         import os
-        dock = os.path.join(os.path.dirname(__file__), "..", "scenarios", "nightmare_dicebound.yaml")
+        dock = os.path.join(os.path.dirname(__file__), "python_games", "scenarios", "nightmare_dicebound.yaml")
         app = build_app(
             dock, db=":memory:", campaign_id="solo-remote",
             provider=ScriptedProvider(["Fog."]), seed=1, token="solo-tok",

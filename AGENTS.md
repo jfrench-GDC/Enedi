@@ -58,7 +58,7 @@ Shared patterns and the token generator live in `design/system/`. Read that cata
 
 ## Verification you already have
 
-The agent gate is `python tools/agent_ci.py` from the repository root. `--all` is the default. Run that before you call a result green. A narrower pytest path does not count as green. An open pytest from the repository root is not the Studio suite: that suite runs with working directory `engine/`. A skipped Studio `cargo test`, and pytest against an already-installed `enedi-core` wheel, are not this gate. The script runs the commands below, with the working directories and flags in `.github/workflows/studio.yml` and `.github/workflows/core.yml`.
+The agent gate is `python tools/agent_ci.py` from the repository root. `--all` is the default. Run that before you call a result green. A narrower pytest path does not count as green. An open pytest from the repository root is not the Studio suite: that suite runs with working directory `engine/`. A skipped Studio `cargo test`, and pytest against an already-installed `enedi-core` wheel, are not this gate. The script runs the commands below, with the working directories and flags in `.github/workflows/tests.yml`, `.github/workflows/studio.yml` and `.github/workflows/core.yml`. With `pytest-xdist` installed it runs one test worker for each processor. Without it the same tests run one after another.
 
 - Rust core: `cargo test --locked --manifest-path core/Cargo.toml`
 - Golden tapes: `python engine/tools/record_procedure_tapes.py --check` and `--executor rust`
@@ -94,7 +94,7 @@ Commit messages that are empty, a single word, or only `Fix tests` / `Update cod
 
 Pre-push reads the local and remote commit ids Git writes to the hook. It checks that commit, including a branch that is not the one checked out. It does not run `cargo clippy` (it can exceed two minutes) and does not run procedure tapes unless `core/src/executor.rs` or `engine/tests/golden/` changed. A required check that does not start, times out, or is skipped fails the process. The network vulnerability audit is advisory in the hook. The `dependency-audit` workflow runs `cargo audit` on the Rust lockfiles. Clippy, the full tape pair, and the engine suite stay on `python tools/agent_ci.py`.
 
-The Quality workflow's `enedi-check` job runs this checker on Linux. A pull request is `origin/<base>` to the pull request head, not the merge commit. A direct push is the previous tip to the pushed commit. A push to the default branch keeps that previous tip as `origin/<default>` so acceptance is not compared with the commit under test. Hooks can still be bypassed, so that job is the check a local `--no-verify` cannot skip. Never claim a required check passed when it was skipped. Say that it was not run, and why.
+The Quality workflow's `enedi-check` job runs this checker on Linux. It reads the acceptance record of every commit, and the `standards` job runs the evidence tests once. A pull request is `origin/<base>` to the pull request head, not the merge commit. A direct push is the previous tip to the pushed commit. A push to the default branch keeps that previous tip as `origin/<default>` so acceptance is not compared with the commit under test. Hooks can still be bypassed, so that job is the check a local `--no-verify` cannot skip. Never claim a required check passed when it was skipped. Say that it was not run, and why.
 
 For a UI change, capture the relevant screen, look at it, fix what you see, and capture it again. Playwright covers the browser. Rune covers native Studio.
 

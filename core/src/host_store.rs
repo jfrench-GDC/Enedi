@@ -1107,11 +1107,7 @@ fn past_commands(conn: &Connection, campaign_id: &str) -> Result<Past, String> {
     Ok(past)
 }
 
-fn write_past_command(
-    conn: &Connection,
-    campaign_id: &str,
-    (kind, id, body): (&str, &str, &Value),
-) -> Result<(), String> {
+pub(crate) fn ensure_past_commands(conn: &Connection) -> Result<(), String> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS session_command (
              campaign_id TEXT NOT NULL,
@@ -1121,7 +1117,15 @@ fn write_past_command(
              PRIMARY KEY (campaign_id, kind, id)
          )",
     )
-    .map_err(|err| err.to_string())?;
+    .map_err(|err| err.to_string())
+}
+
+fn write_past_command(
+    conn: &Connection,
+    campaign_id: &str,
+    (kind, id, body): (&str, &str, &Value),
+) -> Result<(), String> {
+    ensure_past_commands(conn)?;
     conn.execute(
         "INSERT INTO session_command (campaign_id, kind, id, body) VALUES (?1, ?2, ?3, ?4)
          ON CONFLICT(campaign_id, kind, id) DO UPDATE SET body=excluded.body",

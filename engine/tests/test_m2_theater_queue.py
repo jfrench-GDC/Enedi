@@ -15,7 +15,7 @@ from tests.test_m2_frame_routes import (
 )
 from pathlib import Path
 
-DOCK = Path(__file__).resolve().parents[1] / "scenarios" / "nightmare_dicebound.yaml"
+DOCK = Path(__file__).resolve().parent / "python_games" / "scenarios" / "nightmare_dicebound.yaml"
 
 STEP = """(() => {
   const theater = document.getElementById('theater');

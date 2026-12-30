@@ -11,7 +11,7 @@ from dmcore.author import apply_scenario_ops, check_document, read_document
 from ._util import copy_scenario
 
 
-DOCK = os.path.join(os.path.dirname(__file__), "..", "scenarios", "nightmare_dicebound.yaml")
+DOCK = os.path.join(os.path.dirname(__file__), "python_games", "scenarios", "nightmare_dicebound.yaml")
 
 
 def _read_text(path: str) -> str:

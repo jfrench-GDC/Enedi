@@ -11,7 +11,7 @@ from tests._util import FakeRoller
 
 FITD = engines.fitd
 FIXTURE = os.path.join(
-    os.path.dirname(__file__), "..", "scenarios", "fixtures", "fitd_minimal.yaml",
+    os.path.dirname(__file__), "python_games", "scenarios", "fixtures", "fitd_minimal.yaml",
 )
 
 

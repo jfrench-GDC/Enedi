@@ -11,7 +11,7 @@ from dmcore.engine import Engine
 from dmcore.scenario import Scenario
 from tests._util import FakeRoller
 
-FIX = Path(__file__).resolve().parents[1] / "scenarios" / "fixtures" / "osr_minimal.yaml"
+FIX = Path(__file__).resolve().parent / "python_games" / "scenarios" / "fixtures" / "osr_minimal.yaml"
 
 
 class TestOsrPure(unittest.TestCase):

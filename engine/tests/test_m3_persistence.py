@@ -454,7 +454,7 @@ class M3LiveTableLog(unittest.TestCase):
         from dmcore.playtest_stats import replay_playthrough
         from dmcore.serve import App, build_app
 
-        scenario = Path(__file__).resolve().parents[1] / "scenarios" / "ember_hollow.yaml"
+        scenario = Path(__file__).resolve().parent / "python_games" / "scenarios" / "ember_hollow.yaml"
         with tempfile.TemporaryDirectory() as folder:
             app = build_app(
                 str(scenario), db=os.path.join(folder, "t.sqlite"), campaign_id="long",

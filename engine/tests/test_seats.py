@@ -393,7 +393,7 @@ class TestRoleScopedTable(SeatHTTPCase):
 
 class TestSoloStillWorks(unittest.TestCase):
     def test_solo_auto_claims(self) -> None:
-        dock = os.path.join(HERE, "..", "scenarios", "nightmare_dicebound.yaml")
+        dock = os.path.join(HERE, "python_games", "scenarios", "nightmare_dicebound.yaml")
         app = build_app(
             dock, db=":memory:", campaign_id="solo-seat",
             provider=ScriptedProvider(["Fog."]), seed=1, token="solo-tok",

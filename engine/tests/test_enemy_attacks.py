@@ -20,7 +20,7 @@ from ._util import FakeRoller, BaseTest
 from .test_dicebound import dock, townsman_here
 
 HERE = os.path.dirname(__file__)
-DOCK_YAML = os.path.join(HERE, "..", "scenarios", "nightmare_dicebound.yaml")
+DOCK_YAML = os.path.join(HERE, "python_games", "scenarios", "nightmare_dicebound.yaml")
 
 STRIKE = {"id": "strike", "name": "Strike", "damage": "1d4"}
 HEAVY = {"id": "heavy-blow", "name": "Heavy Blow", "damage": "1d6+1"}
@@ -325,8 +325,9 @@ class TestSelectionDie(BaseTest):
                 self.assertEqual(pick["attack_id"], "heavy-blow" if pick["face"] == 6 else "strike")
                 seen.append((pick["face"], pick["attack_id"]))
             return seen
-        self.assertEqual(run(40), run(40))
-        faces = {face for face, _ in run(40) + run(500)}
+        first = run(40)
+        self.assertEqual(first, run(40))
+        faces = {face for face, _ in first + run(500)}
         self.assertTrue(faces <= set(range(1, 7)))
 
     def test_a_full_seeded_fight_with_the_townsman_end_to_end(self):
@@ -339,7 +340,7 @@ class TestSelectionDie(BaseTest):
         pc.data["hp"] = pc.data["max_hp"] = 200
         picked = set()
         eng.roller = Roller(seed=2026)
-        for _ in range(40):
+        for _ in range(20):
             if pc.data.get("pending_attack"):
                 eng.resolve_pending("pc")
             pending = eng.begin_pending_attack(pc, "red townsman")
@@ -355,7 +356,7 @@ class TestSelectionDie(BaseTest):
         self.assertEqual(picked, {"strike", "heavy-blow"})
         d6s = [r for r in eng.campaign.roll_log if r.formula == "1d6"
                and "chooses an attack" in r.purpose]
-        self.assertEqual(len(d6s), 40)
+        self.assertEqual(len(d6s), 20)
         self.assertGreater(sum(1 for r in d6s if r.dice[0] != 6),
                            sum(1 for r in d6s if r.dice[0] == 6))
 

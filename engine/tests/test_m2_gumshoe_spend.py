@@ -11,9 +11,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dmcore import core_bridge, engines, procedures, systems
+from dmcore import core_bridge, procedures, systems
 from dmcore.blank_play import (
-    CLUE_ABILITY, CLUE_EXTRA_FACT, NATIVE_STILL, gumshoe_spend_document,
+    CLUE_ABILITY, CLUE_EXTRA_FACT, gumshoe_spend_document,
 )
 from dmcore.contract import compile_profile
 from dmcore.dice import roller_from_campaign
@@ -53,13 +53,6 @@ def _kept(result, resource, actor="ada"):
 
 
 class PythonGumshoeSpend(unittest.TestCase):
-    def test_gumshoe_stays_a_python_builtin(self):
-        self.assertEqual(systems.resolve_runtime("gumshoe"), {"kind": "builtin"})
-        self.assertIn("Gumshoe clue-pool spends stay on the catalog", NATIVE_STILL)
-        extra = engines.gumshoe.clue(2, spend=1)
-        self.assertTrue(extra.success)
-        self.assertTrue(extra.detail["extra"])
-
     def test_the_procedure_spends_the_pool_and_grants_the_extra_fact(self):
         doc = gumshoe_spend_document()
         self.assertEqual(procedures.diagnose(doc), [])

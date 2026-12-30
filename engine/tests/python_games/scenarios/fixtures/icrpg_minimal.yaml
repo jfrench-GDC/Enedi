@@ -1,0 +1,33 @@
+id: icrpg-minimal
+title: ICRPG Minimal
+ruleset: icrpg
+description: A single room with a published target. Roll to open the lock.
+starting_location: the-room
+setup: The chamber door is barred. Target 12.
+
+locations:
+  - id: the-room
+    name: The Chamber
+    description: A stone room. The GM shows the target on the table.
+
+objectives:
+  - name: Open the lock
+
+party:
+  - id: pc
+    name: Scout
+    hp: 10
+    max_hp: 10
+    stats:
+      STR: 2
+      DEX: 3
+      CON: 1
+      INT: 0
+      WIS: 1
+      CHA: 0
+    effort:
+      Basic: 4
+      Weapons: 6
+      Guns: 8
+      Magic: 10
+      Ultimate: 12

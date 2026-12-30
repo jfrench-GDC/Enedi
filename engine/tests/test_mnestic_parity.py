@@ -11,7 +11,7 @@ from dmcore.provider import ScriptedProvider
 from dmcore.serve import build_app
 
 HERE = os.path.dirname(__file__)
-DOCK = os.path.join(HERE, "..", "scenarios", "nightmare_dicebound.yaml")
+DOCK = os.path.join(HERE, "python_games", "scenarios", "nightmare_dicebound.yaml")
 TOKEN = "mnestic-test"
 
 

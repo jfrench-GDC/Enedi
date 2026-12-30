@@ -92,7 +92,7 @@ class TestSheetEditorCoverage(unittest.TestCase):
 
     def test_fitd_and_tiny_fixtures_carry_their_sheet_keys(self) -> None:
         from dmcore.scenario import load_scenario
-        here = os.path.join(os.path.dirname(__file__), "..", "scenarios", "fixtures")
+        here = os.path.join(os.path.dirname(__file__), "python_games", "scenarios", "fixtures")
         for name, keys in (
             ("fitd_minimal.yaml", ("actions",)),
             ("tiny_minimal.yaml", ("traits", "heritage")),

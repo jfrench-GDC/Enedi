@@ -19,7 +19,7 @@ from dmcore.graph import (
 from dmcore.provider import ScriptedProvider
 from ._util import FakeRoller, make_campaign, signature, BaseTest
 
-DOCK = "scenarios/nightmare_dicebound.yaml"
+DOCK = "tests/python_games/scenarios/nightmare_dicebound.yaml"
 
 
 class TestEvidenceWalk(BaseTest):

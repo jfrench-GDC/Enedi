@@ -8,7 +8,7 @@ from dmcore.author import check_document, read_document, save_document
 from ._util import copy_scenario
 
 
-DOCK = os.path.join(os.path.dirname(__file__), "..", "scenarios", "nightmare_dicebound.yaml")
+DOCK = os.path.join(os.path.dirname(__file__), "python_games", "scenarios", "nightmare_dicebound.yaml")
 
 
 class TestAuthor(unittest.TestCase):

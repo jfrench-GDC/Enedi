@@ -78,10 +78,6 @@ class PythonFateInvoke(unittest.TestCase):
         _request_ctx.seat = None
         _request_ctx.gm = False
 
-    def test_fate_and_contextbound_stay_python_builtins(self):
-        self.assertEqual(systems.resolve_runtime("fate"), {"kind": "builtin"})
-        self.assertEqual(systems.resolve_runtime("contextbound"), {"kind": "builtin"})
-
     def test_a_tie_adds_the_skill_and_plus_two_and_one_point_under_does_not(self):
         scene = _pair()
         engine = Engine(scene.build_campaign("c", pinned_runtime={"kind": "legacy"}))

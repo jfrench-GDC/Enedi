@@ -31,6 +31,8 @@ pub struct NativeSeat {
     pub campaign_id: String,
     pub join_url: String,
     pub table_token: String,
+    /// Nobody else can join, so this computer plays any seat at the table.
+    pub solo: bool,
 }
 
 fn seats() -> &'static Mutex<BTreeMap<(u16, String), NativeSeat>> {
@@ -359,6 +361,9 @@ fn start_from(
         ))
         .env("ENEDI_HOST_TOKEN", &host_token)
         .env("ENEDI_GUEST_TOKEN", &guest_token)
+        // The host ends when this pipe closes, however Studio went away.
+        .env("ENEDI_HOST_OWNED", "1")
+        .stdin(Stdio::piped())
         .env("DM_ENGINE_DIR", crate::hold::engine_root())
         .env("DM_CONTENT", crate::hold::content_root())
         .stdout(Stdio::piped())
@@ -442,6 +447,7 @@ fn start_from(
             campaign_id: campaign_id.clone(),
             join_url,
             table_token: host_token.clone(),
+            solo: !launch.lan,
         },
     );
     Ok(Desk::native(
@@ -500,6 +506,7 @@ pub fn join(invite: &str) -> Result<Desk, String> {
             campaign_id: campaign_id.clone(),
             join_url: invite.to_string(),
             table_token: token.to_string(),
+            solo: false,
         },
     );
     Ok(Desk::guest_native(campaign_id, port, connection_token))
@@ -628,6 +635,7 @@ fn remember_guest(
             campaign_id: campaign_id.clone(),
             join_url: String::new(),
             table_token: table_token.to_string(),
+            solo: false,
         },
     );
     Ok(Desk::guest_native(campaign_id, port, connection_token))
@@ -789,7 +797,95 @@ fn remember_cookies(port: u16, token: &str, reply: &str) {
         .insert((port, token.to_string()), jar);
 }
 
+/// Requests only the host may make. The player's screen still sends some, such as New game.
+fn host_request(path: &str) -> bool {
+    [
+        "/api/gm/",
+        "/api/studio/",
+        "/api/scenario",
+        "/api/library",
+        "/api/platform",
+        "/api/reset",
+        "/api/launch",
+        "/api/invite/",
+        "/api/audio",
+        "/api/portraits",
+    ]
+    .iter()
+    .any(|start| path.starts_with(start))
+}
+
+/// The table this computer runs, when `token` is its host token.
+fn hosted_table(port: u16, token: &str) -> Option<NativeSeat> {
+    seat_for(port, true).filter(|seat| seat.table_token == token)
+}
+
+fn invite_token(link: &str) -> Option<&str> {
+    let (_, token) = link.split_once("?k=")?;
+    Some(token.split('&').next().unwrap_or(token)).filter(|token| !token.is_empty())
+}
+
+/// Read or change a table this Studio is at.
+///
+/// The host's token always gets the GM's view, which holds what a player must
+/// not see. So the player's screen of a table this computer runs joins it as a
+/// player does, beside the GM's own connection.
 pub fn desk_http(
+    port: u16,
+    token: &str,
+    gm: bool,
+    method: &str,
+    path: &str,
+    body: Option<&Value>,
+) -> Result<Value, String> {
+    let hosted = hosted_table(port, token).filter(|_| !gm && !host_request(path));
+    let Some(table) = hosted else {
+        return exchange(port, token, gm, method, path, body);
+    };
+    // A new invite replaces the link the table started with.
+    let link = exchange(port, token, true, "GET", "/api/seats", None)
+        .ok()
+        .and_then(|seats| seats["join_url"].as_str().map(str::to_owned));
+    let player = link
+        .as_deref()
+        .and_then(invite_token)
+        .or_else(|| invite_token(&table.join_url))
+        .ok_or_else(|| "The table has no player link.".to_string())?;
+    if path == "/api/seats/claim" {
+        let body = body.cloned().unwrap_or(Value::Null);
+        let seat = body["seat"].as_str().unwrap_or("");
+        return take_seat(port, token, player, seat, body["resume"] == json!(true));
+    }
+    let reply = exchange(port, player, false, method, path, body)?;
+    if table.solo && path == "/api/state" && reply["seated"] == json!(false) {
+        if let Some([only]) = reply["seats"].as_array().map(Vec::as_slice) {
+            let seat = only["id"].as_str().unwrap_or("");
+            // The seat picker says why when the seat cannot be taken.
+            return take_seat(port, token, player, seat, true).or(Ok(reply));
+        }
+    }
+    Ok(reply)
+}
+
+/// Sit down as a player. `resume` frees the seat first when an earlier visit still holds it.
+fn take_seat(
+    port: u16,
+    host: &str,
+    player: &str,
+    seat: &str,
+    resume: bool,
+) -> Result<Value, String> {
+    let body = json!({"seat": seat});
+    let claim = || exchange(port, player, false, "POST", "/api/seats/claim", Some(&body));
+    let claimed = claim();
+    if claimed.is_ok() || !resume {
+        return claimed;
+    }
+    exchange(port, host, true, "POST", "/api/seats/release", Some(&body))?;
+    claim()
+}
+
+fn exchange(
     port: u16,
     token: &str,
     gm: bool,
@@ -900,6 +996,11 @@ fn prepare_campaign(
     let mut campaign = campaign_from_scenario(scenario, campaign_id)?;
     if let Some(pin) = pin {
         campaign["package"] = json!(pin);
+    }
+    if fresh {
+        let title = campaign["title"].as_str().unwrap_or(campaign_id);
+        let folder = crate::backups::folder_for(database);
+        enedi_core::campaign_backup::keep_before_new(database, campaign_id, title, &folder)?;
     }
     let seed = seed_path(database, campaign_id);
     if let Some(parent) = seed.parent() {
@@ -1097,7 +1198,7 @@ pub mod tests {
     use super::*;
     use crate::table::Launch;
 
-    fn host_bin() -> PathBuf {
+    pub(crate) fn host_bin() -> PathBuf {
         let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let debug = manifest.join("../core/target/debug/enedi_host");
         if !debug.is_file() {
@@ -1117,7 +1218,7 @@ pub mod tests {
         debug
     }
 
-    fn launch() -> Launch {
+    pub(crate) fn launch() -> Launch {
         Launch {
             provider: "scripted".into(),
             model: String::new(),
@@ -1193,6 +1294,293 @@ pub mod tests {
             "{page}"
         );
         drop(desk);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Open the player's screen as Play does, and wait for its first look at the table.
+    /// Studio keeps one inbox for its desk, so only one test at a time reads it.
+    fn only_desk() -> std::sync::MutexGuard<'static, ()> {
+        static DESK: Mutex<()> = Mutex::new(());
+        DESK.lock().unwrap_or_else(|err| err.into_inner())
+    }
+
+    fn sit_down(desk: Desk) -> crate::model::Studio {
+        let mut studio = crate::model::Studio::sample();
+        studio.table.company = Some(crate::model::Company::Solo);
+        studio.desk = Some(desk);
+        studio.seat_desk(crate::model::DeskFace::Player, "The table");
+        read_desk(&mut studio, |studio| studio.table_state.is_some());
+        studio
+    }
+
+    fn read_desk(studio: &mut crate::model::Studio, ready: impl Fn(&crate::model::Studio) -> bool) {
+        let started = Instant::now();
+        while !ready(studio) {
+            assert!(
+                started.elapsed() < Duration::from_secs(30),
+                "{}: {:?}",
+                studio.status,
+                studio.table_state
+            );
+            studio.take_desk_note();
+            if studio.table_state.is_none() {
+                studio.refresh_desk();
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    pub fn a_solo_player_makes_a_character_and_finishes_a_roll_after_a_restart() {
+        let _desk = only_desk();
+        unsafe { std::env::set_var("ENEDI_HOST", host_bin()) };
+        unsafe { std::env::set_var("ENEDI_CATALOG_SEED", "23") };
+        unsafe { std::env::set_var("DM_PYTHON", worker_python()) };
+        let root = temp_root("studio-solo-player");
+        std::fs::create_dir_all(&root).unwrap();
+        let db = root.join("table.sqlite");
+        let scenario = crate::hold::scenarios_dir().join("nightmare_dicebound.yaml");
+        let (url, _asked) = model_server(
+            "The dice leave your hand.\n```json\n{\"actions\": [{\"type\": \"roll_round\", \"actor\": \"pc\"}]}\n```",
+        );
+        let open = |fresh: bool| {
+            start(
+                scenario.to_str().unwrap(),
+                "minster-requiem",
+                &Launch {
+                    provider: "openai".into(),
+                    model: "house-model".into(),
+                    api_url: url.clone(),
+                    manual: false,
+                    ..launch()
+                },
+                fresh,
+                db.to_str().unwrap(),
+            )
+            .expect("the table starts")
+        };
+        let mut studio = sit_down(open(true));
+        let state = studio.table_state.clone().unwrap();
+        assert_eq!(state["seat"], "pc", "{state}");
+        assert!(state.get("party_sheets").is_none(), "{state}");
+        assert!(crate::desk::creating(&studio), "{state}");
+
+        studio.desk_act("/api/character/choose", json!({"mode": "written"}));
+        read_desk(&mut studio, |studio| {
+            studio.table_state.as_ref().unwrap()["character_choice"].is_null()
+        });
+        studio.bind_dice(true);
+        read_desk(&mut studio, |studio| !crate::desk::creating(studio));
+
+        // The GM's screen of the same table still gets the GM's view.
+        let (port, host) = {
+            let desk = studio.desk.as_ref().unwrap();
+            (desk.port, desk.token().to_string())
+        };
+        let gm = desk_http(port, &host, true, "GET", "/api/state", None).unwrap();
+        assert!(gm["party_sheets"].is_array(), "{gm}");
+        assert_eq!(gm["access"], "gm");
+
+        // One press on the roll button throws the dice and starts the round.
+        let round = |studio: &crate::model::Studio| {
+            let state = studio.table_state.as_ref().unwrap();
+            assert!(state["roll_continue"] != true, "{state}");
+            state["pc"]["round"].as_i64().unwrap_or(0)
+        };
+        assert_eq!(round(&studio), 0);
+        studio.begin_dice_roll();
+        assert!(studio.dice_until.is_some());
+        read_desk(&mut studio, |studio| {
+            studio.table_state.as_ref().unwrap()["pc"]["round"] == 1
+        });
+        assert_eq!(round(&studio), 1);
+        let shown = studio.table_state.as_ref().unwrap()["last_shown"].clone();
+        assert_eq!(shown.as_array().map(Vec::len), Some(4), "{shown}");
+
+        // A roll that waited before the press is thrown by the roll button too.
+        desk_http(port, &host, false, "POST", "/api/round", Some(&json!({}))).expect("a round");
+        studio.table_state = None;
+        read_desk(&mut studio, |studio| studio.table_state.is_some());
+        assert_eq!(studio.table_state.as_ref().unwrap()["roll_continue"], true);
+        studio.begin_dice_roll();
+        read_desk(&mut studio, |studio| {
+            studio.table_state.as_ref().unwrap()["roll_continue"] != true
+        });
+        assert_eq!(round(&studio), 2);
+
+        // So does any other button that rolls. Looking harder costs Vision.
+        let vision = |studio: &crate::model::Studio| {
+            studio.table_state.as_ref().unwrap()["pc"]["pool"]["Vision"]
+                .as_i64()
+                .unwrap_or(0)
+        };
+        for next in 3..20 {
+            if vision(&studio) > 0 {
+                break;
+            }
+            studio.begin_dice_roll();
+            read_desk(&mut studio, |studio| round(studio) == next);
+        }
+        let before = studio.table_state.as_ref().unwrap()["last_gate"].clone();
+        studio.desk_act("/api/look", json!({}));
+        read_desk(&mut studio, |studio| {
+            studio.table_state.as_ref().unwrap()["last_gate"] != before
+        });
+        round(&studio);
+        assert!(crate::desk::pending_theater_roll(&studio).is_some());
+
+        // Typed words can lead to a roll. That one waits for the player.
+        studio.desk_line = rune::TextEdit::new("I throw my dice.");
+        studio.say_line();
+        read_desk(&mut studio, |studio| {
+            let state = studio.table_state.as_ref().unwrap();
+            state["roll_continue"] == true && state["turn_pending"] != true
+        });
+
+        // The first visit still holds the seat when the table comes back.
+        studio.desk = None;
+        let mut studio = sit_down(open(false));
+        let state = studio.table_state.clone().unwrap();
+        assert_eq!(state["seat"], "pc", "{state}");
+        assert_eq!(state["roll_continue"], true, "{state}");
+        assert!(!crate::desk::creating(&studio), "{state}");
+        let mut rt = rune::Runtime::new(studio, crate::view, (1440.0, 900.0), rune::Env::default());
+        let mut press = |key: &str| {
+            for _ in 0..90 {
+                rt.frame(1.0 / 60.0);
+            }
+            let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(1.0 / 60.0);
+        };
+        // The result of the last roll is read before the next one is thrown.
+        press("theater-continue");
+        press("roll-continue");
+        let mut studio = rt.state;
+        read_desk(&mut studio, |studio| {
+            studio.table_state.as_ref().unwrap()["roll_continue"] != true
+        });
+
+        // New game is the host's to ask for, from the player's screen too.
+        studio.desk_act("/api/reset", json!({}));
+        read_desk(&mut studio, crate::desk::creating);
+        studio.desk = None;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    pub fn a_person_runs_a_table_from_the_gm_desk() {
+        let _desk = only_desk();
+        unsafe { std::env::set_var("ENEDI_HOST", host_bin()) };
+        unsafe { std::env::set_var("DM_PYTHON", worker_python()) };
+        let root = temp_root("studio-person-gm");
+        std::fs::create_dir_all(&root).unwrap();
+        let shipped = crate::hold::scenarios_dir();
+        let (dock, dock_db) = write_dock(&root);
+        for (scenario, id, db) in [
+            (
+                shipped.join("ember_hollow.yaml"),
+                "ember-hollow",
+                root.join("ember.sqlite"),
+            ),
+            (dock, "dock", dock_db),
+        ] {
+            let desk = start(
+                scenario.to_str().unwrap(),
+                id,
+                &launch(),
+                true,
+                db.to_str().unwrap(),
+            )
+            .expect("the table starts");
+            let mut studio = crate::model::Studio::sample();
+            studio.table.company = Some(crate::model::Company::Group);
+            studio.table.guide = crate::model::Guide::Human;
+            studio.desk = Some(desk);
+            studio.gm_world = None;
+            studio.seat_desk(crate::model::DeskFace::Gm, "The table");
+            read_desk(&mut studio, |studio| studio.gm_world.is_some());
+            let world = studio.gm_world.clone().unwrap();
+            assert!(world["desk"].is_object(), "{id}: {world}");
+            if id == "ember-hollow" {
+                for list in ["locations", "npcs", "enemies", "items", "encounters"] {
+                    assert!(
+                        world[list].as_array().is_some_and(|rows| !rows.is_empty()),
+                        "{list}: {world}"
+                    );
+                }
+            }
+
+            let mut rt =
+                rune::Runtime::new(studio, crate::view, (1440.0, 900.0), rune::Env::default());
+            for _ in 0..60 {
+                rt.frame(1.0 / 60.0);
+            }
+            assert!(rt.find("desk-seat-picker").is_none(), "{id}");
+            assert!(rt.find("desk-say").is_some(), "{id}");
+            let mut studio = rt.state;
+            studio.desk_line = rune::TextEdit::new("The lamp gutters.");
+            studio.say_line();
+            read_desk(&mut studio, |studio| {
+                studio.table_state.as_ref().unwrap()["transcript"]
+                    .to_string()
+                    .contains("The lamp gutters.")
+            });
+
+            let (port, token) = {
+                let desk = studio.desk.as_ref().unwrap();
+                (desk.port, desk.token().to_string())
+            };
+            let player = desk_http(port, &token, false, "GET", "/api/state", None).unwrap();
+            let seat = player["party"][0]["id"].clone();
+            let claim = json!({"seat": seat});
+            desk_http(
+                port,
+                &token,
+                false,
+                "POST",
+                "/api/seats/claim",
+                Some(&claim),
+            )
+            .unwrap();
+            let heard = desk_http(port, &token, false, "GET", "/api/state", None).unwrap();
+            assert!(
+                heard["transcript"]
+                    .to_string()
+                    .contains("The lamp gutters."),
+                "{id}: {heard}"
+            );
+
+            // Studio is gone, so its table ends by itself.
+            let mut desk = studio.desk.take().unwrap();
+            let host = desk.host_process().unwrap();
+            drop(host.stdin.take());
+            let asked = Instant::now();
+            while host.try_wait().unwrap().is_none() {
+                assert!(asked.elapsed() < Duration::from_secs(10), "{id}");
+                thread::sleep(Duration::from_millis(20));
+            }
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    pub fn a_solo_player_opens_a_written_game() {
+        let _desk = only_desk();
+        let root = temp_root("studio-solo-written");
+        let (scenario, db) = write_dock(&root);
+        unsafe { std::env::set_var("ENEDI_HOST", host_bin()) };
+        let desk = start(
+            scenario.to_str().unwrap(),
+            "dock",
+            &launch(),
+            true,
+            db.to_str().unwrap(),
+        )
+        .expect("the table starts");
+        let studio = sit_down(desk);
+        let state = studio.table_state.as_ref().unwrap();
+        assert!(state.get("party_sheets").is_none(), "{state}");
+        assert_eq!(state["access"], "guest", "{state}");
+        drop(studio);
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1300,7 +1688,7 @@ pub mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    fn held_lantern(state: &Value) -> bool {
+    pub(crate) fn held_lantern(state: &Value) -> bool {
         let hands = state["pc"]["hands"].as_array().cloned().unwrap_or_default();
         let inventory = state["pc"]["inventory"]
             .as_array()
@@ -2046,7 +2434,7 @@ print(done.rowcount)";
         reply
     }
 
-    fn write_dock(root: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
+    pub(crate) fn write_dock(root: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
         std::fs::create_dir_all(root).unwrap();
         let scenario = root.join("dock.yaml");
         std::fs::write(
@@ -2057,7 +2445,7 @@ print(done.rowcount)";
         (scenario, root.join("table.sqlite"))
     }
 
-    fn temp_root(prefix: &str) -> std::path::PathBuf {
+    pub(crate) fn temp_root(prefix: &str) -> std::path::PathBuf {
         std::env::temp_dir().join(format!(
             "{prefix}-{}-{}",
             std::process::id(),

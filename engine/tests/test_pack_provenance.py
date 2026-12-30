@@ -12,7 +12,7 @@ from dmcore.state import StateStore, new_id, now, open_graph_mirror
 from tests._util import FakeRoller
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-FIXTURE = os.path.join(HERE, "..", "scenarios", "fixtures", "quorum_minimal.yaml")
+FIXTURE = os.path.join(HERE, "python_games", "scenarios", "fixtures", "quorum_minimal.yaml")
 
 
 def _prov_snapshot(pack: dict) -> dict:

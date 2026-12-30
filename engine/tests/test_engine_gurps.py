@@ -9,7 +9,7 @@ from dmcore.engine import Engine
 from dmcore.scenario import Scenario, load_scenario
 from tests._util import FakeRoller
 
-FIXTURE = Path(__file__).resolve().parents[1] / "scenarios" / "fixtures" / "gurps_minimal.yaml"
+FIXTURE = Path(__file__).resolve().parent / "python_games" / "scenarios" / "fixtures" / "gurps_minimal.yaml"
 
 
 class TestGurpsPure(unittest.TestCase):

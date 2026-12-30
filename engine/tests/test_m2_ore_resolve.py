@@ -15,7 +15,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from dmcore import core_bridge, engines, procedures, systems
-from dmcore.blank_play import NATIVE_STILL, ore_resolve_document
+from dmcore.blank_play import ore_resolve_document
 from dmcore.contract import compile_profile
 from dmcore.dice import Roller, roller_from_campaign
 from dmcore.engine import Engine, EngineError
@@ -89,14 +89,6 @@ def _faces(engine):
 
 class PythonOreResolve(unittest.TestCase):
     """The catalog decision, recorded before the procedures route plays it."""
-
-    def test_ore_stays_a_python_builtin(self):
-        self.assertEqual(systems.resolve_runtime("ore"), {"kind": "builtin"})
-        self.assertIn("catalog ore resolves as a built-in engine", NATIVE_STILL)
-        self.assertIn(
-            "Engine.system_check still grades matching sets from the catalog",
-            NATIVE_STILL,
-        )
 
     def test_a_set_at_difficulty_succeeds_and_a_short_set_misses(self):
         engine = _engine(MISS + HIT + [8, 8])

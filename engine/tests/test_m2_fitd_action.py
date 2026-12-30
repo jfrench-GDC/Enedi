@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from dmcore import core_bridge, engines, procedures, systems
-from dmcore.blank_play import CHECK_ACTION, NATIVE_STILL, fitd_action_document
+from dmcore.blank_play import CHECK_ACTION, fitd_action_document
 from dmcore.contract import compile_profile
 from dmcore.dice import Roller, roller_from_campaign
 from dmcore.engine import Engine, EngineError
@@ -87,15 +87,6 @@ def _faces(engine):
 
 class PythonFitdAction(unittest.TestCase):
     """The catalog decision, recorded before the procedures route plays it."""
-
-    def test_fitd_stays_a_python_builtin(self):
-        self.assertEqual(systems.resolve_runtime("fitd"), {"kind": "builtin"})
-        self.assertIn("catalog fitd resolves as a built-in engine", NATIVE_STILL)
-        self.assertIn(
-            "Engine.system_check still rolls a FitD action from the catalog",
-            NATIVE_STILL,
-        )
-        self.assertIn("zero-dice keep-lowest stays on the FitD catalog", NATIVE_STILL)
 
     def test_a_six_succeeds_and_a_partial_still_succeeds_without_changing_stress(self):
         engine = _engine([6, 2, 4, 1, 3, 2, 5, 6])

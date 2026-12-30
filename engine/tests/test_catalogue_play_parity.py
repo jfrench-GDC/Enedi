@@ -28,7 +28,7 @@ from dmcore.state import _campaign_from_snapshot
 from dmcore.systems import PROFILES, profile_for
 from dmcore.wave3_play import catalog_procedure_pin
 
-SCENARIOS = Path(__file__).resolve().parents[1] / "scenarios"
+SCENARIOS = Path(__file__).resolve().parent / "python_games" / "scenarios"
 SCENES = ["ember_hollow", "army-of-the-damned", "the_haunting", "year_zero_smoke",
           "vampire_smoke", "lattice_handshake", "signal_accord", "furnished",
           "fixtures/relay_compact", "nightmare_dicebound"]

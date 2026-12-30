@@ -81,7 +81,7 @@ class TestRulings(unittest.TestCase):
         from tests.test_dicebound import townsman_here
         self.own_shelf()
         save_profile({"id": "dicebound", "rules": {"fist_damage": 4}})
-        _, eng, _ = make_campaign("scenarios/nightmare_dicebound.yaml")
+        _, eng, _ = make_campaign("tests/python_games/scenarios/nightmare_dicebound.yaml")
         townsman_here(eng)
         eng._scene(eng._resolve("pc"), create=True)["threat"] = True
         eng._resolve("pc").data["pool"] = {"Brawn": 2}

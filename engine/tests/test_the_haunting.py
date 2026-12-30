@@ -32,7 +32,7 @@ from dmcore.serve import build_app, make_server
 from dmcore.session import Session, execute_action
 from ._util import FakeRoller, make_campaign, signature, BaseTest
 
-HAUNTING = "scenarios/the_haunting.yaml"
+HAUNTING = "tests/python_games/scenarios/the_haunting.yaml"
 
 
 class TestTheHauntingLoadsWithTheEditor(BaseTest):

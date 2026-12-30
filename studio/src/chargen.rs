@@ -22,6 +22,9 @@ use crate::shell;
 
 const CAST_W: f32 = 290.0;
 const LIVE_W: f32 = 320.0;
+/// The narrowest form that still sits beside the summary. Below it the summary goes on top.
+const FORM_W: f32 = 440.0;
+const FORM_PR: f32 = 22.0;
 /// A rating list longer than this hides untouched entries in a sheet preview.
 const LONG_LIST: usize = 20;
 
@@ -2374,6 +2377,32 @@ fn dice_view(k: &Kit, section: &Value, sheet: &Value) -> Option<El> {
 // --------------------------------------------------------------------------- //
 
 fn builder(s: &Studio, k: &Kit, layer: &mut Vec<El>, state: &Value) -> El {
+    // Nothing is measured before the first layout.
+    let width = Some(s.chargen_width).filter(|w| *w > 0.0);
+    let stacked = choice_of(state)
+        .get("stacked")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+        || width.is_some_and(|w| w < FORM_W + LIVE_W);
+    let form_width = width.map(|w| if stacked { w } else { w - LIVE_W });
+    builder_pages(s, k, layer, state, stacked, form_width).on_layout_tx(
+        |s: &mut Studio, [_, _, w, _]: [f32; 4], tx| {
+            if (s.chargen_width - w).abs() < 0.5 {
+                tx.live_only();
+            }
+            s.chargen_width = w;
+        },
+    )
+}
+
+fn builder_pages(
+    s: &Studio,
+    k: &Kit,
+    layer: &mut Vec<El>,
+    state: &Value,
+    stacked: bool,
+    form_width: Option<f32>,
+) -> El {
     // A rulebook's own form can change with the choices, so the last check brings it.
     let latest = checked(s, state).map(|(result, _)| &result["form"]);
     let schema = latest
@@ -2409,7 +2438,7 @@ fn builder(s: &Studio, k: &Kit, layer: &mut Vec<El>, state: &Value) -> El {
         .gap(20.0)
         .padding(18.0)
         .pl(shell::PAGE_INSET)
-        .pr(22.0);
+        .pr(FORM_PR);
     for section in rows(schema, "sections") {
         if !applies(section.get("when"), &s.chargen.draft) && !applies(section.get("when"), &sheet)
         {
@@ -2417,7 +2446,10 @@ fn builder(s: &Studio, k: &Kit, layer: &mut Vec<El>, state: &Value) -> El {
         }
         let body = match str_of(section, "kind").as_str() {
             "fields" => Some(fields_edit(s, k, layer, section, &sheet)),
-            "ratings" => Some(ratings_edit(s, k, layer, section, &sheet)),
+            "ratings" => {
+                let inner = form_width.map(|w| w - shell::PAGE_INSET - FORM_PR);
+                Some(ratings_edit(s, k, layer, section, &sheet, inner))
+            }
             "picks" => Some(picks_edit(s, k, schema, section, &sheet)),
             "list" => Some(list_edit(s, k, section)),
             "table" => Some(table_edit(s, k, section)),
@@ -2465,11 +2497,7 @@ fn builder(s: &Studio, k: &Kit, layer: &mut Vec<El>, state: &Value) -> El {
         }
         form = form.child(block.child(body));
     }
-    if choice_of(state)
-        .get("stacked")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-    {
+    if stacked {
         return col()
             .key("chargen-build")
             .w_full()
@@ -2673,7 +2701,7 @@ fn fields_edit(s: &Studio, k: &Kit, layer: &mut Vec<El>, section: &Value, sheet:
                 let (lens, path) = (id.clone(), key.clone());
                 TextArea::new(&edit)
                     .label(&label)
-                    .width(Some(520.0))
+                    .width(None)
                     .on_edit(move |s: &mut Studio| text_edit(s, &lens, &initial))
                     .on_change(move |s: &mut Studio, _| {
                         let value = s
@@ -2713,11 +2741,19 @@ fn fields_edit(s: &Studio, k: &Kit, layer: &mut Vec<El>, section: &Value, sheet:
                     .build(k)
             }
         };
-        let mut block = col()
-            .gap(4.0)
-            .min_w(0.0)
-            .child(label_el(k, &label))
-            .child(control.key(format!("chargen-field-{key}")));
+        let mut block =
+            col()
+                .gap(4.0)
+                .min_w(0.0)
+                .child(label_el(k, &label))
+                .child(if kind == "choice" {
+                    crate::pickers::keyed(format!("chargen-field-{key}"), control)
+                } else {
+                    control.key(format!("chargen-field-{key}"))
+                });
+        if kind == "longtext" {
+            block = block.w(520.0).shrink();
+        }
         if kind == "choice" {
             let have = shown(&current);
             if let Some(help) = rows(field, "options")
@@ -2796,7 +2832,14 @@ fn choice_edit(
         .build(k, layer)
 }
 
-fn ratings_edit(s: &Studio, k: &Kit, layer: &mut Vec<El>, section: &Value, sheet: &Value) -> El {
+fn ratings_edit(
+    s: &Studio,
+    k: &Kit,
+    layer: &mut Vec<El>,
+    section: &Value,
+    sheet: &Value,
+    width: Option<f32>,
+) -> El {
     let key = str_of(section, "key");
     let locked = section
         .get("locked")
@@ -2944,7 +2987,7 @@ fn ratings_edit(s: &Studio, k: &Kit, layer: &mut Vec<El>, section: &Value, sheet
                     ..k.ty.small
                 })
                 .color(shell::color("#C4B7A4"))
-                .nowrap(),
+                .truncate(),
         );
         if let Some(ladder) = section.get("ladder").and_then(Value::as_object) {
             if let Some(word) = ladder.get(&value.to_string()).and_then(Value::as_str) {
@@ -2965,7 +3008,25 @@ fn ratings_edit(s: &Studio, k: &Kit, layer: &mut Vec<El>, section: &Value, sheet
         }
         cells.push((name, cell));
     }
-    let columns = if dots { 3 } else { 2 };
+    // As many columns as leave the longest name clear of its control.
+    let control_w = if !dots {
+        104.0
+    } else {
+        let most = items.iter().filter_map(|i| number(i.get("max"))).max();
+        most.unwrap_or(5).clamp(1, 10) as f32 * 17.0
+    };
+    let word_w = |words: Vec<usize>| words.into_iter().max().unwrap_or(0) as f32 * 7.0;
+    let ladder_w = section
+        .get("ladder")
+        .and_then(Value::as_object)
+        .map(|l| word_w(l.values().map(|v| shown(v).chars().count()).collect()) + 6.0)
+        .unwrap_or(0.0);
+    let name_w = word_w(cells.iter().map(|(n, _)| n.chars().count()).collect());
+    let cell_w = name_w + ladder_w + 8.0 + control_w;
+    let most = if dots { 3 } else { 2 };
+    let columns = width.map_or(most, |w| {
+        (((w + 18.0) / (cell_w + 18.0)) as usize).clamp(1, most)
+    });
     let layout = |cells: Vec<El>| {
         let mut out = col().w_full().gap(4.0);
         let mut iter = cells.into_iter().peekable();
@@ -3220,7 +3281,7 @@ fn list_edit(s: &Studio, k: &Kit, section: &Value) -> El {
             } else {
                 String::new()
             })
-            .width(Some(520.0))
+            .width(None)
             .on_edit(move |s: &mut Studio| text_edit(s, &lens, &initial))
             .on_change(move |s: &mut Studio, _| {
                 let value = s
@@ -3252,7 +3313,9 @@ fn list_edit(s: &Studio, k: &Kit, section: &Value) -> El {
                 set(s, &path, Some(Value::Array(list)));
             })
             .build(k)
-            .key(format!("chargen-list-{key}-{i}"));
+            .key(format!("chargen-list-{key}-{i}"))
+            .max_w(520.0)
+            .shrink();
         let mut line = row().w_full().gap(10.0).center_y();
         if let Some(label) = label {
             line = line.child(label_el(k, &label).w(110.0));

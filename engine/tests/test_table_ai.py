@@ -10,7 +10,7 @@ import pytest
 from dmcore.provider import OllamaProvider, RoutedProvider, ScriptedProvider
 from dmcore.serve import build_app, catalog_dispatch, table_ai_env, worker_provider
 
-SCENARIO = Path(__file__).resolve().parents[1] / "scenarios" / "nightmare_dicebound.yaml"
+SCENARIO = Path(__file__).resolve().parent / "python_games" / "scenarios" / "nightmare_dicebound.yaml"
 SETTINGS = ("DM_PROVIDER", "DM_MODEL", "DM_NARRATOR_MODEL", "DM_DECIDER_MODEL",
             "DM_OLLAMA_URL", "DM_OPENAI_MODEL", "DM_OPENAI_URL", "DM_OPENAI_KEY")
 

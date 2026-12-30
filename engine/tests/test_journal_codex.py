@@ -10,7 +10,7 @@ from dmcore.provider import ScriptedProvider
 from ._util import make_campaign
 
 HERE = os.path.dirname(__file__)
-DOCK = os.path.join(HERE, "..", "scenarios", "nightmare_dicebound.yaml")
+DOCK = os.path.join(HERE, "python_games", "scenarios", "nightmare_dicebound.yaml")
 
 
 class TestJournalCodex(unittest.TestCase):
@@ -139,7 +139,7 @@ class TestEnemiesCodexEveryRuleset(unittest.TestCase):
     def test_foes_in_a_fight_reach_the_enemies_tab(self) -> None:
         import glob
         checked = 0
-        for path in sorted(glob.glob(os.path.join(HERE, "..", "scenarios", "*.yaml"))):
+        for path in sorted(glob.glob(os.path.join(HERE, "python_games", "scenarios", "*.yaml"))):
             if path.endswith("_journal.yaml"):
                 continue
             app = build_app(

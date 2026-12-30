@@ -1,0 +1,43 @@
+id: gurps-minimal
+title: GURPS Minimal
+ruleset: gurps
+
+description: >
+  A one-room fixture that exercises a 3d6 success roll against a skill.
+
+starting_location: range
+
+setup: >
+  The firing range is quiet. Put three rounds into the bullseye.
+
+locations:
+  - id: range
+    name: Firing Range
+    description: A short indoor range with a paper target at the far wall.
+
+objectives:
+  - name: Hit the target
+    description: Succeed on a Guns roll.
+
+party:
+  - id: pc
+    name: Agent
+    hp: 10
+    max_hp: 10
+    attributes:
+      ST: 10
+      DX: 12
+      IQ: 11
+      HT: 10
+    skills:
+      Guns: 14
+      Stealth: 12
+    stats:
+      Will: 11
+      Per: 11
+      FP: 10
+      Basic Speed: 5.5
+      Basic Move: 5
+      Dodge: 8
+      Parry: 9
+      DR: 0

@@ -24,7 +24,7 @@ from dmcore.engine import (Engine, EngineError, ActorDownError, ItemNotFoundErro
 from dmcore.scenario import load_scenario, member_dice, dice_attributes
 from ._util import make_campaign, FakeRoller, signature, BaseTest
 
-DOCK = str(Path(__file__).resolve().parents[1] / "scenarios" / "nightmare_dicebound.yaml")
+DOCK = str(Path(__file__).resolve().parent / "python_games" / "scenarios" / "nightmare_dicebound.yaml")
 
 
 def dock(armed=False):

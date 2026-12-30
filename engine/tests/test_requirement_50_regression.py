@@ -271,7 +271,7 @@ class ShippedRulesets(unittest.TestCase):
                     table.proof()
 
 
-DOCK = Path(__file__).resolve().parents[1] / "scenarios" / "nightmare_dicebound.yaml"
+DOCK = Path(__file__).resolve().parent / "python_games" / "scenarios" / "nightmare_dicebound.yaml"
 
 
 def mark(scene, name="barrel"):

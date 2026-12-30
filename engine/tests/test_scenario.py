@@ -11,8 +11,8 @@ from dmcore.scenario import Scenario, load_scenario
 from dmcore.state import Edge
 
 
-SCEN = os.path.join(os.path.dirname(__file__), "..", "scenarios", "ember_hollow.yaml")
-REQUIEM = os.path.join(os.path.dirname(__file__), "..", "scenarios", "nightmare_dicebound.yaml")
+SCEN = os.path.join(os.path.dirname(__file__), "python_games", "scenarios", "ember_hollow.yaml")
+REQUIEM = os.path.join(os.path.dirname(__file__), "python_games", "scenarios", "nightmare_dicebound.yaml")
 
 
 class TestShippedScenario(unittest.TestCase):

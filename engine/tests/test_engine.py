@@ -120,7 +120,7 @@ class TestChecks(BaseTest):
         self.assertIn("objective", types)
 
 
-DOCK = "scenarios/nightmare_dicebound.yaml"
+DOCK = "tests/python_games/scenarios/nightmare_dicebound.yaml"
 
 
 class TestPlaceResolution(BaseTest):

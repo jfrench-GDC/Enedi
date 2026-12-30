@@ -117,7 +117,7 @@ class TestStruggleSchema(OverlayCase):
             self.assertNotIn("card_struggle", profile.get("kernels") or {})
 
         scenario = load_scenario(
-            str(Path(__file__).resolve().parents[1] / "scenarios" / "signal_accord.yaml")
+            str(Path(__file__).resolve().parent / "python_games" / "scenarios" / "signal_accord.yaml")
         )
         self.assertEqual(scenario.ruleset, "quorum")
         issues = [i for i in scenario.validate() if not str(i).startswith("warning:")]

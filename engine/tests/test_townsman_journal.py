@@ -31,7 +31,7 @@ def _unlocked(eng):
 
 class TestTheTownsmansOwnEntry(BaseTest):
     def setUp(self):
-        self.sc = load_scenario("scenarios/nightmare_dicebound.yaml")
+        self.sc = load_scenario("tests/python_games/scenarios/nightmare_dicebound.yaml")
         self.book = _book(self.sc)
 
     def test_the_new_entry_is_authored_for_the_townsmans_first_appearance(self):

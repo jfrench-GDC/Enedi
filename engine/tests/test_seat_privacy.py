@@ -26,7 +26,7 @@ from ._util import hold_presence_stream
 
 HERE = os.path.dirname(__file__)
 TOKEN = "seat-privacy-token"
-SCENARIO = os.path.join(HERE, "..", "scenarios", "signal_accord.yaml")
+SCENARIO = os.path.join(HERE, "python_games", "scenarios", "signal_accord.yaml")
 
 MULTI_YAML = """
 id: seat-privacy

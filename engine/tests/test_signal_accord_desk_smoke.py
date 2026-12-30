@@ -21,7 +21,7 @@ from dmcore.serve import build_app, make_server
 from ._util import hold_presence_stream
 
 HERE = os.path.dirname(__file__)
-SCENARIO = os.path.join(HERE, "..", "scenarios", "signal_accord.yaml")
+SCENARIO = os.path.join(HERE, "python_games", "scenarios", "signal_accord.yaml")
 TOKEN = "signal-accord-smoke"
 SEATS = ("composer", "critic", "scout")
 

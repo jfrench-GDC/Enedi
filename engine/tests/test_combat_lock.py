@@ -18,8 +18,8 @@ from ._util import FakeRoller, BaseTest, make_campaign
 from .test_dicebound import dock, townsman_here
 
 HERE = os.path.dirname(__file__)
-DOCK_YAML = os.path.join(HERE, "..", "scenarios", "nightmare_dicebound.yaml")
-EMBER = os.path.join(HERE, "..", "scenarios", "ember_hollow.yaml")
+DOCK_YAML = os.path.join(HERE, "python_games", "scenarios", "nightmare_dicebound.yaml")
+EMBER = os.path.join(HERE, "python_games", "scenarios", "ember_hollow.yaml")
 
 
 class TestCharlesPool(BaseTest):

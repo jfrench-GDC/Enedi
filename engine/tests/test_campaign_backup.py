@@ -20,7 +20,7 @@ from tests._util import FakeRoller
 from tests.test_pack_provenance import _prov_snapshot
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-FIXTURE = os.path.join(HERE, "..", "scenarios", "fixtures", "quorum_minimal.yaml")
+FIXTURE = os.path.join(HERE, "python_games", "scenarios", "fixtures", "quorum_minimal.yaml")
 
 
 def _entity_fingerprint(camp) -> dict:

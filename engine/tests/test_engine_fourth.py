@@ -11,7 +11,7 @@ from dmcore.systems import profile_for
 from tests._util import FakeRoller
 
 FIX = os.path.join(
-    os.path.dirname(__file__), "..", "scenarios", "fixtures", "fourth_minimal.yaml",
+    os.path.dirname(__file__), "python_games", "scenarios", "fixtures", "fourth_minimal.yaml",
 )
 
 

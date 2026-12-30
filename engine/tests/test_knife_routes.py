@@ -429,7 +429,7 @@ class TestKnifeMention(BaseTest):
 
     def test_scenario_validation_warns_when_the_mention_is_unreachable(self):
         from dmcore.scenario import load_scenario
-        sc = load_scenario("scenarios/nightmare_dicebound.yaml")
+        sc = load_scenario("tests/python_games/scenarios/nightmare_dicebound.yaml")
         self.assertEqual([i for i in sc.validate() if "knife" in i], [])
         npc = sc.npcs["the-captain"]
         npc.data["lines"]["ask"] = "He says nothing of use."

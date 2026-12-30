@@ -225,6 +225,8 @@ pub struct Studio {
     scrub_exact: bool,
     pub table: TablePlan,
     pub confirm_new_for: Option<String>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub backups: Option<crate::backups::Open>,
     pub status: String,
     /// Last status text seen by `poll`, and the page that was open when it appeared.
     status_seen: String,
@@ -325,6 +327,8 @@ pub struct Studio {
     pub forge_seeded: bool,
     /// "Who are you" at the start of a run: premade, as written, or built.
     pub chargen: crate::chargen::Chargen,
+    /// How wide the character builder was last laid out.
+    pub chargen_width: f32,
     /// Fingerprint of the dice last drawn, and when the *pool* tumble should finish.
     pub dice_mark: String,
     pub dice_until: Option<web_time::Instant>,
@@ -595,6 +599,8 @@ impl Studio {
                 scenario: open,
             },
             confirm_new_for: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            backups: None,
             status: String::new(),
             status_seen: String::new(),
             status_page: Surface::Home,
@@ -664,6 +670,7 @@ impl Studio {
             forge_face: 0,
             forge_seeded: false,
             chargen: crate::chargen::Chargen::default(),
+            chargen_width: 0.0,
             dice_mark: String::new(),
             dice_until: None,
             theater_dice_until: None,

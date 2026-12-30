@@ -24,7 +24,7 @@ from dmcore.systems import resolve_runtime
 from tests._util import FakeRoller
 
 ROOT = Path(__file__).resolve().parents[1]
-FIXTURE = ROOT / "scenarios" / "fixtures" / "lantern_struggle.yaml"
+FIXTURE = ROOT / "tests" / "python_games" / "scenarios" / "fixtures" / "lantern_struggle.yaml"
 
 
 def scene_document(*, hand="hand", spent="spent", track="resolve", icon="scroll"):

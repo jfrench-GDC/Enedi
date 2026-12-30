@@ -29,9 +29,6 @@ from tests.test_dicebound import dock
 class PythonChangeFace(unittest.TestCase):
     """The catalog decision, recorded before the procedures route plays it."""
 
-    def test_dicebound_stays_a_python_builtin(self):
-        self.assertEqual(systems.resolve_runtime("dicebound"), {"kind": "builtin"})
-
     def test_a_blank_face_takes_one_pip_and_a_full_face_spends_nothing(self):
         _, engine, _ = dock()
         pc = engine._resolve("pc")

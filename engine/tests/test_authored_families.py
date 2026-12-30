@@ -21,7 +21,7 @@ from dmcore.engines import family_for
 from dmcore.scenario import Scenario
 from tests._util import FakeRoller
 
-FIXTURES = Path(__file__).resolve().parents[1] / "scenarios" / "fixtures"
+FIXTURES = Path(__file__).resolve().parent / "python_games" / "scenarios" / "fixtures"
 
 # family → (fixture, the check to roll, extra system_check arguments)
 CHECKS = {

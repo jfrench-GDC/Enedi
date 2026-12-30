@@ -7,7 +7,7 @@ from dmcore import serve
 from dmcore.provider import ScriptedProvider
 from dmcore.serve import build_app
 
-SCENARIOS = Path(__file__).parents[1] / "scenarios"
+SCENARIOS = Path(__file__).parent / "python_games" / "scenarios"
 WAIT = "Waiting for the roll"
 
 

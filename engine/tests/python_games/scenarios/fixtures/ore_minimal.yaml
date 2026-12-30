@@ -1,0 +1,35 @@
+# Minimal One-Roll Engine scenario for engine completeness (D-022).
+id: ore-minimal
+title: Yard Set
+ruleset: ore
+
+description: >
+  A quiet yard. One soldier. One set of matching dice is enough.
+
+starting_location: yard
+
+locations:
+  - id: yard
+    name: Yard
+    description: Packed earth and a fence. Nowhere to hide a miss.
+
+objectives:
+  - name: Land a set
+    description: Roll a matching set and prove the engine.
+
+party:
+  - id: pc
+    name: Soldier
+    hp: 10
+    max_hp: 10
+    stats:
+      Body: 2
+      Coordination: 2
+      Sense: 2
+      Knowledge: 1
+      Command: 1
+      Charm: 1
+    skills:
+      # Full pool (Body 2 + Fight 3) already summed for system_check.
+      Fight: 5
+      Dodge: 3

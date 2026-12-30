@@ -21,8 +21,8 @@ from dmcore.state import Campaign, Edge, Entity, StateStore, new_id, now
 from tests._util import FakeRoller, make_campaign, BaseTest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-DOCK = os.path.join(HERE, "..", "scenarios", "nightmare_dicebound.yaml")
-QUORUM = os.path.join(HERE, "..", "scenarios", "fixtures", "quorum_minimal.yaml")
+DOCK = os.path.join(HERE, "python_games", "scenarios", "nightmare_dicebound.yaml")
+QUORUM = os.path.join(HERE, "python_games", "scenarios", "fixtures", "quorum_minimal.yaml")
 
 
 class TestSpeechGroundingCeilings(BaseTest):

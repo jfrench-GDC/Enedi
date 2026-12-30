@@ -17,7 +17,7 @@ from dmcore.serve import build_app, make_server
 
 from ._util import FakeRoller, copy_scenario, hold_presence_stream, make_campaign
 
-DOCK = os.path.join(os.path.dirname(__file__), "..", "scenarios", "nightmare_dicebound.yaml")
+DOCK = os.path.join(os.path.dirname(__file__), "python_games", "scenarios", "nightmare_dicebound.yaml")
 TOKEN = "design-mode-token"
 
 

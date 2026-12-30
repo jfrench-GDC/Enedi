@@ -1,5 +1,9 @@
 name: Prepare acceptance evidence
 description: Install the current Rust wheel and the test runners used by the register.
+inputs:
+  cache:
+    description: Names the job's own cache of compiled crates.
+    default: linux-tests
 runs:
   using: composite
   steps:
@@ -12,6 +16,16 @@ runs:
         channel=$(python -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
         rustup toolchain install "$channel" --profile minimal --component clippy,rustfmt
         cargo --version
+    # Only the crates from outside this repository are kept, and only main saves them.
+    - uses: Swatinem/rust-cache@v2
+      with:
+        shared-key: ${{ inputs.cache }}
+        workspaces: |
+          core
+          studio
+          web
+        save-if: ${{ github.ref == 'refs/heads/main' }}
+        cache-on-failure: true
     - name: Install what Studio needs to compile
       if: runner.os == 'Linux'
       shell: bash
@@ -41,8 +55,4 @@ runs:
       run: |
         npm ci
         npx playwright install --with-deps chromium firefox webkit
-    - name: Install the Wasm target used by the desk browser test
-      shell: bash
-      run: |
-        rustup target add wasm32-unknown-unknown
-        cargo install wasm-bindgen-cli --version 0.2.130 --locked
+    - uses: ./.github/actions/wasm-bindgen

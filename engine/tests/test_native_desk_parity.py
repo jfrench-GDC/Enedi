@@ -17,7 +17,7 @@ import pytest
 
 from dmcore.serve import build_app, make_server, native_host_bin
 
-from ._util import hold_presence_stream
+from ._util import hold_presence_stream, save_on_the_python_rules
 
 ROOT = Path(__file__).resolve().parents[1]
 HOST_TOKEN = "host-parity"
@@ -108,7 +108,7 @@ def content(tmp_path):
     shelf = tmp_path / "content"
     (shelf / "scenarios").mkdir(parents=True)
     for name in ("nightmare_dicebound.yaml", "ember_hollow.yaml", "minster_journal.yaml"):
-        shutil.copy(ROOT / "scenarios" / name, shelf / "scenarios" / name)
+        shutil.copy(ROOT / "tests" / "python_games" / "scenarios" / name, shelf / "scenarios" / name)
     (shelf / "scenarios" / "dock.yaml").write_text(DOCK, encoding="utf-8")
     return shelf
 
@@ -412,12 +412,11 @@ def test_requirement_26_an_attached_rules_table_plays_saves_and_restarts_without
         assert not called.exists(), called.read_text(encoding="utf-8")
 
         # The same trap catches the one kind of table that still needs Python:
-        # a built-in game whose book this content folder has edited.
-        (content / "rulesets").mkdir()
-        (content / "rulesets" / "dicebound.json").write_text("{}", encoding="utf-8")
+        # a built-in game's save that was started on the Python rules.
+        save_on_the_python_rules(tmp_path / "ember.sqlite", shelf / "nightmare_dicebound.yaml", table.args[4])
         host = subprocess.run(
             [*table.args[:2], str(tmp_path / "ember.sqlite"), *table.args[3:],
-             "--scenario", str(shelf / "nightmare_dicebound.yaml"), "--reset"],
+             "--scenario", str(shelf / "nightmare_dicebound.yaml")],
             cwd=ROOT, env=table.env, capture_output=True, text=True, timeout=60)
         assert host.returncode != 0
         assert "--catalog-worker" in called.read_text(encoding="utf-8")

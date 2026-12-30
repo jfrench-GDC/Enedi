@@ -15,7 +15,7 @@ from dmcore.session import Session, execute_action
 from dmcore.state import StateStore
 from ._util import BaseTest, FakeRoller, make_campaign
 
-DOCK = "scenarios/nightmare_dicebound.yaml"
+DOCK = "tests/python_games/scenarios/nightmare_dicebound.yaml"
 
 
 def _take_lantern(eng):

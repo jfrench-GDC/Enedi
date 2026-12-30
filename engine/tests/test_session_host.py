@@ -246,7 +246,7 @@ party:
         token = "table-token"
         secret = "the-bell-is-under-the-dock"
         app = build_app(
-            os.path.join(os.path.dirname(__file__), "..", "scenarios", "nightmare_dicebound.yaml"),
+            os.path.join(os.path.dirname(__file__), "python_games", "scenarios", "nightmare_dicebound.yaml"),
             db=database,
             campaign_id="live-table",
             provider=ScriptedProvider(["The fog stays where it is."]),
@@ -342,7 +342,7 @@ party:
         self.addCleanup(folder.cleanup)
         database = os.path.join(folder.name, "cli.sqlite")
         scenario = load_scenario(
-            os.path.join(os.path.dirname(__file__), "..", "scenarios", "ember_hollow.yaml")
+            os.path.join(os.path.dirname(__file__), "python_games", "scenarios", "ember_hollow.yaml")
         )
         store = StateStore(database)
         self.addCleanup(store.close)
@@ -379,7 +379,7 @@ party:
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         scenario = load_scenario(
-            os.path.join(os.path.dirname(__file__), "..", "scenarios", "ember_hollow.yaml")
+            os.path.join(os.path.dirname(__file__), "python_games", "scenarios", "ember_hollow.yaml")
         )
         store = StateStore(os.path.join(folder.name, "mock-gm.sqlite"))
         self.addCleanup(store.close)
@@ -401,7 +401,7 @@ party:
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         app = build_app(
-            os.path.join(os.path.dirname(__file__), "..", "scenarios", "nightmare_dicebound.yaml"),
+            os.path.join(os.path.dirname(__file__), "python_games", "scenarios", "nightmare_dicebound.yaml"),
             db=os.path.join(folder.name, "gm.sqlite"),
             campaign_id="gm-table",
             provider=ScriptedProvider(["The fog stays where it is."]),
@@ -455,7 +455,7 @@ party:
         self.addCleanup(folder.cleanup)
         database = os.path.join(folder.name, "live-restart.sqlite")
         scenario = os.path.join(
-            os.path.dirname(__file__), "..", "scenarios", "nightmare_dicebound.yaml"
+            os.path.dirname(__file__), "python_games", "scenarios", "nightmare_dicebound.yaml"
         )
         app = build_app(
             scenario,

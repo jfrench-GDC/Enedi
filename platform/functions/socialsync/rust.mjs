@@ -47,11 +47,16 @@ export async function loadRust() {
   return exportsPromise;
 }
 
+function place(exp, bytes) {
+  const ptr = exp.enedi_alloc(bytes.length);
+  new Uint8Array(exp.memory.buffer, ptr, bytes.length).set(bytes);
+  return ptr;
+}
+
 function invoke(exp, op, input) {
   const req = new TextEncoder().encode(JSON.stringify({ op, input: input ?? {} }));
-  const ptr = exp.enedi_alloc(req.length);
-  new Uint8Array(exp.memory.buffer, ptr, req.length).set(req);
-  const outLen = exp.enedi_call(ptr, req.length);
+  const ptr = place(exp, req);
+  const outLen = exp.enedi_call(ptr, req.length, 0, 0);
   const outPtr = exp.enedi_result_ptr();
   const text = new TextDecoder().decode(new Uint8Array(exp.memory.buffer, outPtr, outLen));
   exp.enedi_dealloc(ptr, req.length);
