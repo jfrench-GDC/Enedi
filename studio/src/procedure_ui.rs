@@ -4341,7 +4341,7 @@ fn step_controls(s: &Studio, k: &Kit, at: usize, step: &Value) -> El {
                         kind == "boolean",
                         |studio| {
                             edit_selected(studio, |object| {
-                                object.insert("type".into(), json!("boolean"));
+                                wave3::answer_with(object, "boolean");
                             });
                         },
                     ))
@@ -4352,7 +4352,7 @@ fn step_controls(s: &Studio, k: &Kit, at: usize, step: &Value) -> El {
                         kind == "number",
                         |studio| {
                             edit_selected(studio, |object| {
-                                object.insert("type".into(), json!("number"));
+                                wave3::answer_with(object, "number");
                             });
                         },
                     ));

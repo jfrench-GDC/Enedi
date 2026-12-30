@@ -189,6 +189,7 @@ pub(super) fn entries(op: &str) -> &'static [Entry] {
             entry!("as", "Name of the answer", Name),
             entry!("participant", "Who is asked", Special),
             entry!("options", "Answers", Special),
+            entry!("name_as", "Also keep what the answer is called as", Name),
         ],
         "wait" => &[entry!("prompt", "Words the player sees", Words)],
         "call" => &[
@@ -495,6 +496,27 @@ fn marks(doc: &serde_json::Map<String, Value>) -> Vec<(String, String)> {
     }
     found.remove("");
     found.into_iter().map(|id| (id.clone(), id)).collect()
+}
+
+/// Change what a question's answers give, and give each a value that fits.
+pub(crate) fn answer_with(step: &mut serde_json::Map<String, Value>, kind: &str) {
+    step.insert("type".into(), json!(kind));
+    let number = kind == "number";
+    let options = step.get_mut("options").and_then(Value::as_array_mut);
+    for (i, option) in options.into_iter().flatten().enumerate() {
+        if number && !option["each"].is_null() {
+            continue;
+        }
+        if number != (option["value"].is_number() || option["value"].is_object()) {
+            option["value"] = if number { json!(i) } else { json!(i == 0) };
+        }
+        if let (false, Some(row)) = (number, option.as_object_mut()) {
+            row.remove("each");
+            row.remove("at_least");
+            row.entry("label")
+                .or_insert_with(|| json!("Another answer"));
+        }
+    }
 }
 
 /// A short id from what the author typed.
@@ -959,7 +981,7 @@ impl Editor<'_> {
     }
 
     /// One line of words, showing what is saved until the author types over it.
-    fn words(
+    pub(super) fn words(
         &self,
         key: &str,
         label: &str,
@@ -1484,9 +1506,37 @@ impl Editor<'_> {
             .as_array()
             .map(Vec::as_slice)
             .unwrap_or_default();
+        if step["participants"].is_null() {
+            let place = site.clone();
+            panel = panel.child(chooser(
+                self.s,
+                self.k,
+                &site.key("gives"),
+                "Each answer gives",
+                &choices(&[("boolean", "Yes or no"), ("number", "A number")]),
+                &kind,
+                move |s, next| {
+                    place.edit(s, |step| {
+                        if let Some(step) = step.as_object_mut() {
+                            answer_with(step, next);
+                        }
+                    })
+                },
+            ));
+        }
         for (i, option) in options.iter().enumerate() {
             let at = list.child(i);
             let place = at.clone();
+            if kind == "number" {
+                panel = panel.child(self.from_table(&at, option));
+            }
+            if !option["each"].is_null() {
+                panel = panel.child(self.offered(&at, step, option, known));
+                if options.len() > 1 {
+                    panel = panel.child(self.drop_answer(&at, &list, i));
+                }
+                continue;
+            }
             panel = panel.child(self.words(
                 &at.key("label"),
                 &format!("Answer {}", i + 1),
@@ -1541,29 +1591,9 @@ impl Editor<'_> {
                     move |s, n| place.put(s, "value", json!(n)),
                 ));
             }
-            if step["participants"].is_null() {
-                let (now, place) = (&option["when"], at.clone());
-                let (words, rule) = if now.is_null() {
-                    ("Offer this answer only when…", literal("boolean", 1))
-                } else {
-                    let label = "Offered only when";
-                    panel =
-                        panel.child(self.expression(&at, "when", label, now, known, "boolean", 0));
-                    ("Always offer this answer", Value::Null)
-                };
-                panel = panel.child(press(self.k, words, at.key("offered"), false, move |s| {
-                    place.put(s, "when", rule.clone())
-                }));
-            }
+            panel = panel.child(self.offered(&at, step, option, known));
             if options.len() > 1 {
-                let rows = list.clone();
-                panel = panel.child(press(
-                    self.k,
-                    &format!("Remove answer {}", i + 1),
-                    at.key("remove"),
-                    false,
-                    move |s| rows.drop_row(s, i),
-                ));
+                panel = panel.child(self.drop_answer(&at, &list, i));
             }
         }
         let used: BTreeSet<&str> = options
@@ -1590,6 +1620,76 @@ impl Editor<'_> {
                 place.push(s, "options", new)
             },
         ))
+    }
+
+    fn drop_answer(&self, at: &Site, list: &Site, i: usize) -> El {
+        let rows = list.clone();
+        let words = format!("Remove answer {}", i + 1);
+        press(self.k, &words, at.key("remove"), false, move |s| {
+            rows.drop_row(s, i)
+        })
+    }
+
+    /// When an answer is offered. Players who answer together all see the same ones.
+    fn offered(&self, at: &Site, step: &Value, option: &Value, known: &Bindings) -> El {
+        let mut panel = column();
+        if !step["participants"].is_null() {
+            return panel;
+        }
+        let (now, place) = (&option["when"], at.clone());
+        let (words, rule) = if now.is_null() {
+            ("Offer this answer only when…", literal("boolean", 1))
+        } else {
+            let label = "Offered only when";
+            panel = panel.child(self.expression(at, "when", label, now, known, "boolean", 0));
+            ("Always offer this answer", Value::Null)
+        };
+        panel.child(press(self.k, words, at.key("offered"), false, move |s| {
+            place.put(s, "when", rule.clone())
+        }))
+    }
+
+    /// One answer for every name the sheet has a number for, such as each skill.
+    fn from_table(&self, at: &Site, option: &Value) -> El {
+        let tables: Vec<(String, String)> = (self.definitions("resources"))
+            .filter(|row| row["each"] == true)
+            .map(|row| (pid(row), format!("Any of {}", label_of(row))))
+            .collect();
+        if tables.is_empty() && option["each"].is_null() {
+            return column();
+        }
+        let mut rows = choices(&[("", "One answer")]);
+        rows.extend(tables);
+        let (place, id) = (at.clone(), option["id"].clone());
+        let mut panel = column().child(chooser(
+            self.s,
+            self.k,
+            &at.key("each"),
+            "Offers",
+            &rows,
+            option["each"].as_str().unwrap_or(""),
+            move |s, table| {
+                let next = if table.is_empty() {
+                    json!({"id": id, "label": "Another answer", "value": 0})
+                } else {
+                    json!({"id": id, "each": table})
+                };
+                place.edit(s, |row| *row = next);
+            },
+        ));
+        if !option["each"].is_null() {
+            let place = at.clone();
+            panel = panel.child(pickers::number(
+                self.k,
+                self.s,
+                &at.key("at-least"),
+                "Leave out numbers below",
+                option["at_least"].as_i64().unwrap_or(1),
+                -9999..=9999,
+                move |s, n| place.put(s, "at_least", json!(n)),
+            ));
+        }
+        panel
     }
 
     /// The values a call hands over: one for each input the other procedure asks for.
@@ -1736,7 +1836,7 @@ mod tests {
             "read" => &["as", "label", "roll", "reading", "at"],
             "compare" => &["as", "label", "left", "right", "lower_wins"],
             "set" => &["as", "label", "name", "value", "type"],
-            "adjust" => &["resource", "amount", "set", "target"],
+            "adjust" => &["resource", "by", "amount", "set", "target"],
             "advance" => &["track", "amount"],
             "choice" => &["type", "participants", "prompt", "external"],
             "wait" => &["kind", "procedure", "optional"],

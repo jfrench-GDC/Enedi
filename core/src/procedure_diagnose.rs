@@ -6,6 +6,7 @@
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
+const ONE_OF_EACH: &str = "only numbers the sheet has one of for each name can be read by name";
 const TYPES: &[&str] = &[
     "number",
     "boolean",
@@ -263,6 +264,7 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
                 "missing",
                 "read",
                 "aside",
+                "each",
             ],
             &mut diags,
         );
@@ -283,6 +285,15 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
         }
         if row.get("aside").is_some_and(|value| !value.is_boolean()) {
             diags.push(diag(&format!("{path}.aside"), "expected true or false"));
+        }
+        if row.get("each").is_some_and(|value| !value.is_boolean()) {
+            diags.push(diag(&format!("{path}.each"), "expected true or false"));
+        }
+        if row["each"] == true && !row["sheet"]["entry"].is_string() {
+            diags.push(diag(
+                &format!("{path}.sheet"),
+                "choose the part of the sheet that holds these numbers",
+            ));
         }
         if let Some(visibility) = row.get("visibility") {
             if !matches!(visibility.as_str(), Some("public" | "owner" | "gm")) {
@@ -1184,6 +1195,15 @@ fn walk_steps(
                     .unwrap_or("boolean");
                 let options = step["options"].as_array();
                 for (n, option) in options.into_iter().flatten().enumerate() {
+                    if let Some(table) = option.get("each") {
+                        let known = table.as_str().and_then(|id| resources.get(id));
+                        if known.is_none_or(|row| row["each"] != true) || kind != "number" {
+                            diags.push(diag(
+                                &format!("{at}.options.{n}.each"),
+                                "choose numbers the sheet has one of for each name",
+                            ));
+                        }
+                    }
                     for (field, want) in [("value", kind), ("when", "boolean")] {
                         let path = format!("{at}.options.{n}.{field}");
                         if option[field].is_object()
@@ -1198,6 +1218,10 @@ fn walk_steps(
                 }
                 if let Some(name) = step.get("as").and_then(Value::as_str) {
                     env.insert(name.to_string(), kind.to_string());
+                    assigned.insert(name.to_string());
+                }
+                if let Some(name) = step.get("name_as").and_then(Value::as_str) {
+                    env.insert(name.to_string(), "entity".into());
                     assigned.insert(name.to_string());
                 }
                 if step.get("participants").is_some_and(|seats| {
@@ -1424,6 +1448,13 @@ fn walk_steps(
                         ));
                     }
                 }
+                if let Some(by) = step.get("by") {
+                    let table = step["resource"].as_str().and_then(|id| resources.get(id));
+                    if table.is_none_or(|row| row["each"] != true) {
+                        diags.push(diag(&format!("{at}.by"), ONE_OF_EACH));
+                    }
+                    value_type(by, env, &format!("{at}.by"), diags);
+                }
                 if let Some(amount) = step.get("amount") {
                     if !(op == "advance" && is_int(amount)) {
                         value_type(amount, env, &format!("{at}.amount"), diags);
@@ -1562,6 +1593,12 @@ fn value_type(
             diags.push(diag(path, &format!("missing reference {name}")));
             return "number".into();
         };
+        if let Some(by) = map.get("by") {
+            if !name.contains("resource.") {
+                diags.push(diag(&format!("{path}.by"), ONE_OF_EACH));
+            }
+            value_type(by, env, &format!("{path}.by"), diags);
+        }
         if let Some(reading) = map.get("reading") {
             if reading.as_str() == Some("matching") {
                 if !name.starts_with("resource.") {
@@ -1851,7 +1888,7 @@ pub fn step_keys(op: &str) -> Vec<&'static str> {
         "read" => &["roll", "reading", "at"],
         "compare" => &["left", "right", "lower_wins"],
         "set" => &["name", "value", "type"],
-        "adjust" => &["resource", "track", "amount", "set", "target"],
+        "adjust" => &["resource", "by", "track", "amount", "set", "target"],
         "condition" => &["id", "target", "duration", "remove"],
         "choice" => &[
             "options",
@@ -1860,6 +1897,7 @@ pub fn step_keys(op: &str) -> Vec<&'static str> {
             "participants",
             "prompt",
             "external",
+            "name_as",
         ],
         "wait" => &["kind", "procedure", "optional", "prompt"],
         "call" => &["procedure", "inputs", "max_depth"],

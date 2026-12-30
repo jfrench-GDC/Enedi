@@ -151,6 +151,9 @@ pub struct Balance {
     /// Kept off the play panel, because only the rules use it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub aside: Option<bool>,
+    /// One number for every name in a table on the sheet, such as each skill.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub each: Option<bool>,
 }
 record!(Die {id:String,owner:String,faces:Vec<Face>});
 record!(Face {

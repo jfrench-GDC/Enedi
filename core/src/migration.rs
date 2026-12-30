@@ -208,6 +208,7 @@ fn balance(
             "missing",
             "read",
             "aside",
+            "each",
         ]
     } else {
         &[
@@ -320,6 +321,16 @@ fn balance(
         Some(Value::Bool(aside)) => Some(*aside),
         Some(_) => return Err(format!("{path}/aside: expected true or false")),
     };
+    let each = match row.get("each") {
+        None => None,
+        Some(Value::Bool(each)) => Some(*each),
+        Some(_) => return Err(format!("{path}/each: expected true or false")),
+    };
+    if each == Some(true) && sheet.as_ref().is_none_or(|from| from.source != "entry") {
+        return Err(format!(
+            "{path}/sheet: choose the part of the sheet that holds these numbers"
+        ));
+    }
     let owner = if shared { "table" } else { "actor" };
     let key = format!("{owner}.{kind}.{id}");
     if bag.insert(key.clone(), other_write == Some(true)).is_some() {
@@ -333,6 +344,7 @@ fn balance(
         missing,
         read,
         aside,
+        each,
         owner: owner.into(),
         id: id.into(),
         min,

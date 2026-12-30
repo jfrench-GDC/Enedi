@@ -148,6 +148,8 @@ _FIELDS = {
     "who": ("enum", "choice"),
     "of": ("collection", "reference"),
     "indices": ("list", "list"),
+    "by": ("entity", "reference"),
+    "name_as": ("text", "text"),
 }
 
 _ABOUT = {

@@ -2682,7 +2682,12 @@ impl Runner {
             self.check_events();
             return Ok("next");
         }
-        let resource = step.get("resource").and_then(Value::as_str).unwrap_or("");
+        let table = step.get("resource").and_then(Value::as_str).unwrap_or("");
+        let named = match step.get("by") {
+            Some(by) => crate::sheet::entry_id(table, &json_str(&self.eval(by)?)),
+            None => table.to_string(),
+        };
+        let resource = named.as_str();
         if step.get("set").is_some() {
             let raw = &step["set"];
             let value = if raw.is_object() {
@@ -2741,13 +2746,18 @@ impl Runner {
     /// The step with only the answers whose rule holds for whoever is asked.
     fn open_answers(&mut self, step: &Value) -> Result<Value, String> {
         let rows = step["options"].as_array();
-        if !rows.is_some_and(|rows| rows.iter().any(|row| !row["when"].is_null())) {
+        let changes = |row: &Value| !row["when"].is_null() || !row["each"].is_null();
+        if !rows.is_some_and(|rows| rows.iter().any(changes)) {
             return Ok(step.clone());
         }
         let mut open = vec![];
         for row in rows.into_iter().flatten() {
-            if row["when"].is_null() || self.truth_top(&row["when"])? {
-                open.push(row.clone());
+            if !row["when"].is_null() && !self.truth_top(&row["when"])? {
+                continue;
+            }
+            match row["each"].as_str() {
+                Some(table) => open.extend(self.one_for_each(table, row)),
+                None => open.push(row.clone()),
             }
         }
         if open.is_empty() {
@@ -2756,6 +2766,27 @@ impl Runner {
         let mut step = step.clone();
         step["options"] = open.into();
         Ok(step)
+    }
+
+    /// An answer for every number the asked character has in a table.
+    fn one_for_each(&mut self, table: &str, row: &Value) -> Vec<Value> {
+        let actor = self.top().map["actor"].as_str().unwrap_or("table");
+        let actor = actor.to_string();
+        self.ensure_actor(&actor);
+        let least = as_i64(row.get("at_least")).unwrap_or(1);
+        let start = crate::sheet::entry_id(table, "");
+        let mut rows: Vec<Value> = (self.values.iter())
+            .filter(|(key, value)| key.contains(&start) && as_i64(Some(value)) >= Some(least))
+            .filter_map(|(key, value)| {
+                let parts: Vec<Value> = serde_json::from_str(key).ok()?;
+                let name = parts.get(1)?.as_str()?.strip_prefix(&start)?;
+                (parts[0] == actor.as_str()).then(|| {
+                    json!({"id": crate::sheet::entry_id(table, name), "label": name, "value": value})
+                })
+            })
+            .collect();
+        rows.sort_by_key(|row| json_str(&row["label"]));
+        rows
     }
 
     fn op_choice(&mut self, step: &Value) -> Result<&'static str, String> {
@@ -2794,15 +2825,28 @@ impl Runner {
             }
         } else {
             let picked = raw.get("option").unwrap_or(&raw);
-            let shut = |rows: &Value| {
+            let found = |rows: &Value| {
                 let mut rows = rows.as_array().into_iter().flatten();
-                !rows.any(|row| row["id"] == *picked)
+                rows.find(|row| row["id"] == *picked).cloned()
             };
-            if !shut(&step["options"]) && shut(&self.open_answers(step)?["options"]) {
+            let open = self.open_answers(step)?;
+            let given = found(&open["options"]);
+            let rows = step["options"].as_array().into_iter().flatten();
+            let every = rows.into_iter().any(|row| !row["each"].is_null());
+            if given.is_none() && (every || found(&step["options"]).is_some()) {
                 return Err("Unknown option".into());
             }
+            if let Some(name) = step["name_as"].as_str() {
+                let said = given
+                    .as_ref()
+                    .map_or(Value::Null, |row| match &row["label"] {
+                        Value::Null => row["id"].clone(),
+                        label => label.clone(),
+                    });
+                self.bind(name, said, "entity", "procedure", "temporary", "public");
+            }
             // An answer can stand for a number the character has, or a sum.
-            match choice_value(step, &raw) {
+            match choice_value(&open, &raw) {
                 given @ Value::Object(_) => self.eval_maybe(Some(&given))?,
                 given => given,
             }
@@ -4704,6 +4748,12 @@ impl Runner {
         {
             return Ok(object["lit"].clone());
         }
+        if let (Some(refer), Some(by)) =
+            (object.get("ref").and_then(Value::as_str), object.get("by"))
+        {
+            let named = crate::sheet::entry_id(refer, &json_str(&self.eval(by)?));
+            return self.resolve(&named);
+        }
         if let Some(refer) = object.get("ref").and_then(Value::as_str) {
             if let Some(reading) = object.get("reading").and_then(Value::as_str) {
                 let actor = self
@@ -5039,8 +5089,7 @@ impl Runner {
         }
         let own = self.stack.first().and_then(|frame| frame.map.get("actor"));
         let shown = self
-            .resources
-            .get(resource)
+            .balance(resource)
             .and_then(|meta| meta.get("visibility"));
         if own.and_then(Value::as_str) == Some(actor) && shown.and_then(Value::as_str) != Some("gm")
         {
@@ -5082,6 +5131,7 @@ impl Runner {
                 .and_then(Value::as_str)
                 .unwrap_or("personal")
                 == "personal"
+                && meta["each"] != true
             {
                 if self
                     .unread
@@ -5117,10 +5167,14 @@ impl Runner {
         self.track(track, actor).1
     }
 
+    /// What the rules say of a balance, or of the table one number belongs to.
+    fn balance(&self, id: &str) -> Option<&Value> {
+        crate::sheet::balance_of(|id| self.resources.get(id), id)
+    }
+
     fn slot(&self, resource: &str, actor: &str) -> String {
         let owner = self
-            .resources
-            .get(resource)
+            .balance(resource)
             .and_then(|m| m.get("owner"))
             .and_then(Value::as_str)
             .unwrap_or("personal");
@@ -5205,7 +5259,7 @@ impl Runner {
 
     /// A lasting effect reaches a personal balance only on the seat it belongs to.
     fn another_seats_balance(&self, effect: &Value, resource: &str, actor: &str) -> bool {
-        let meta = self.resources.get(resource).unwrap_or(&Value::Null);
+        let meta = self.balance(resource).unwrap_or(&Value::Null);
         let personal = meta["owner"].as_str().unwrap_or("personal") == "personal";
         let owner = effect["owner"].as_str().unwrap_or("");
         personal && meta["other_write"] != json!(true) && !owner.is_empty() && owner != actor
@@ -5223,7 +5277,7 @@ impl Runner {
         frame_id: &str,
         frame_actor: &str,
     ) -> Result<(), String> {
-        if !self.resources.contains_key(resource) {
+        if self.balance(resource).is_none() {
             return Err(format!("missing reference {resource}"));
         }
         self.ensure_actor(actor);
@@ -5256,7 +5310,7 @@ impl Runner {
         }
         let key = self.slot(resource, actor);
         let before = as_i64(self.values.get(&key)).unwrap_or(0);
-        let meta = self.resources.get(resource).cloned().unwrap_or(Value::Null);
+        let meta = self.balance(resource).cloned().unwrap_or(Value::Null);
         let raw = before.checked_add(delta).ok_or("Balance overflow")?;
         let after = clamp(
             raw,
@@ -5284,8 +5338,7 @@ impl Runner {
 
     fn slot_parts(&self, resource: &str, actor: &str) -> (String, String) {
         let owner = self
-            .resources
-            .get(resource)
+            .balance(resource)
             .and_then(|m| m.get("owner"))
             .and_then(Value::as_str)
             .unwrap_or("personal");

@@ -3052,7 +3052,8 @@ fn ratings_edit(s: &Studio, k: &Kit, layer: &mut Vec<El>, section: &Value, sheet
                                 return;
                             }
                             s.chargen.texts.remove(&add);
-                            set(s, &format!("{table}.{name}"), Some(json!(0)));
+                            // The form starts it where the rules say.
+                            set(s, &format!("{table}.{name}"), Some(Value::Null));
                         })
                         .build(k)
                         .key(format!("chargen-open-add-{key}")),

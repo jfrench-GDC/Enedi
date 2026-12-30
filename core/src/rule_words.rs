@@ -492,11 +492,16 @@ impl Words<'_> {
                 format!("sets {} to {whether}{}", text("name"), amount("value"))
             }
             "adjust" | "advance" => {
-                said.extend(["resource", "track", "amount", "set", "target"]);
+                said.extend(["resource", "by", "track", "amount", "set", "target"]);
                 let name = if given("track") {
                     self.name("track", &step["track"])
                 } else {
                     self.name("resource", &step["resource"])
+                };
+                let name = if given("by") {
+                    format!("{name} for {}", text("by"))
+                } else {
+                    name
                 };
                 let whose = if given("target") {
                     format!("{}'s ", text("target"))
@@ -539,6 +544,9 @@ impl Words<'_> {
                 };
                 let options: Vec<String> = rows(step, "options")
                     .map(|option| {
+                        if let Some(table) = option.get("each") {
+                            return format!("any of {}", self.name("resource", table));
+                        }
                         if empty(&option["label"]) {
                             listed(&option["id"]) + &rest(self, option, &["id"])
                         } else {
@@ -961,6 +969,9 @@ impl Words<'_> {
         }
         if let Some(name) = map.get("ref").and_then(Value::as_str) {
             let named = self.reference(name);
+            if let Some(by) = map.get("by") {
+                return format!("{named} for {}", self.value(by));
+            }
             return if map.contains_key("reading") {
                 format!("the {}", self.read_words(&named, value))
             } else {

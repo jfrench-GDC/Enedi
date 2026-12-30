@@ -386,6 +386,13 @@ fn bound_to_sheet(row: &Value, field: &str, track: bool) -> bool {
     }
 }
 
+/// The parts of the sheet with a number for each of several names.
+fn creation_tables(s: &Studio) -> Vec<(String, String)> {
+    s.open_book_doc()
+        .map(|book| enedi_core::creation_plan::tables(&book.creation))
+        .unwrap_or_default()
+}
+
 /// The numbers this book's own character creation works out.
 fn creation_numbers(s: &Studio) -> Vec<(String, String)> {
     s.open_book_doc()
@@ -396,7 +403,9 @@ fn creation_numbers(s: &Studio) -> Vec<(String, String)> {
 fn sheet_missing(s: &Studio, binding: &Value) -> Option<String> {
     let book = s.open_book_doc()?;
     if let Some(path) = binding.get("entry").and_then(Value::as_str) {
-        let found = creation_numbers(s).iter().any(|(id, _)| id == path);
+        let mut numbers = creation_numbers(s);
+        numbers.extend(creation_tables(s));
+        let found = numbers.iter().any(|(id, _)| id == path);
         if !found {
             return Some(format!(
                 "Making a character no longer gives {}. Choose a number that exists, or keep the starting value.",
@@ -848,6 +857,9 @@ fn patch_sheet(s: &mut Studio, id: &str, binding: Option<Value>) {
             s.status = "A sheet binding belongs to each character. Choose Each character to bind the sheet, or keep The table and leave the starting value.".into();
             return;
         }
+        if let Some(map) = item.as_object_mut() {
+            map.remove("each");
+        }
         match binding {
             Some(sheet) => item["sheet"] = sheet,
             None => {
@@ -1279,6 +1291,19 @@ fn definition_form(s: &Studio, k: &Kit, kind: &str, id: &str) -> El {
                             json!({"field": source})
                         };
                         patch_sheet(studio, &bind_id, Some(sheet));
+                    },
+                ));
+            }
+            for (path, label) in creation_tables(s) {
+                let bind_id = id.to_string();
+                form = form.child(press(
+                    k,
+                    &format!("One for each name · {label}"),
+                    format!("{prefix}-bind-each-{}", path.replace('.', "-")),
+                    v["each"] == true && v["sheet"]["entry"] == path,
+                    move |studio| {
+                        patch_sheet(studio, &bind_id, Some(json!({"entry": path})));
+                        patch_value(studio, "resources", &bind_id, "each", json!(true));
                     },
                 ));
             }

@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "procedure_fields.rs"]
 mod fields;
+pub(crate) use fields::answer_with;
 #[cfg(test)]
 pub(crate) use fields::{fresh_step, keys as step_fields};
 
@@ -127,6 +128,17 @@ fn name_of(step: &Value) -> Option<&str> {
 }
 
 fn bind(step: &Value, known: &mut Bindings) {
+    if let Some(name) = step["name_as"].as_str().filter(|name| !name.is_empty()) {
+        let label = pretty(name);
+        known.insert(
+            name.into(),
+            Binding {
+                label,
+                kind: "entity",
+                capture: None,
+            },
+        );
+    }
     if step["op"] == "branch" {
         let mut left = known.clone();
         let mut right = known.clone();
@@ -678,15 +690,34 @@ impl<'a> Editor<'a> {
                 ));
             }
             "ref" => {
+                let now = through(node, "ref");
+                let tables: Vec<String> = (self.definitions("resources"))
+                    .filter(|row| row["each"] == true)
+                    .map(|row| format!("resource.{}", pid(row)))
+                    .collect();
+                let named = tables.iter().any(|id| id == now);
+                let keep = store.clone();
                 panel = panel.child(chooser(
                     self.s,
                     self.k,
                     &site.key("reference"),
                     "Value",
                     &refs,
-                    through(node, "ref"),
-                    move |s, id| store(s, json!({"ref":id})),
+                    now,
+                    move |s, id| {
+                        let mut next = json!({"ref": id});
+                        if tables.iter().any(|table| table == id) {
+                            next["by"] = json!({"lit": ""});
+                        }
+                        keep(s, next);
+                    },
                 ));
+                if named || !node["by"].is_null() {
+                    let refer = now.to_owned();
+                    panel = panel.child(self.which_name(site, &node["by"], known, move |s, by| {
+                        store(s, json!({"ref": refer, "by": by}));
+                    }));
+                }
             }
             "read" => panel = panel.child(self.reading(site, node, known, "read", false)),
             "fact" | "after" => {
@@ -938,6 +969,51 @@ impl Editor<'_> {
         ))
     }
 
+    /// Which of the numbers kept by name: one fixed name, or the one an earlier
+    /// answer named.
+    fn which_name(
+        &self,
+        site: &Site,
+        now: &Value,
+        known: &Bindings,
+        put: impl Fn(&mut Studio, Value) + Clone + 'static,
+    ) -> El {
+        let mut rows = choices(&[("", "One name")]);
+        rows.extend(
+            known
+                .iter()
+                .filter(|(_, row)| row.kind == "entity")
+                .map(|(id, row)| (id.clone(), format!("Earlier answer · {}", row.label))),
+        );
+        let current = through(now, "ref");
+        let pick = put.clone();
+        let panel = column().child(chooser(
+            self.s,
+            self.k,
+            &site.key("by"),
+            "Which one",
+            &rows,
+            current,
+            move |s, id| {
+                let by = if id.is_empty() {
+                    json!({"lit": ""})
+                } else {
+                    json!({"ref": id})
+                };
+                pick(s, by);
+            },
+        ));
+        if !current.is_empty() {
+            return panel;
+        }
+        let name = now["lit"].as_str().unwrap_or("");
+        panel.child(
+            self.words(&site.key("by-name"), "Name", name, move |s, name| {
+                put(s, json!({"lit": name}));
+            }),
+        )
+    }
+
     fn adjust(&self, site: &Site, step: &Value, known: &Bindings) -> El {
         let current = through(step, "resource");
         let resource = self
@@ -959,8 +1035,21 @@ impl Editor<'_> {
             "Resource",
             &resources,
             current,
-            move |s, id| place.field(s, "resource", json!(id)),
+            move |s, id| {
+                place.edit(s, |step| {
+                    step["resource"] = json!(id);
+                    if let Some(step) = step.as_object_mut() {
+                        step.remove("by");
+                    }
+                })
+            },
         ));
+        if resource.is_some_and(|row| row["each"] == true) || !step["by"].is_null() {
+            let place = site.clone();
+            panel = panel.child(self.which_name(site, &step["by"], known, move |s, by| {
+                place.field(s, "by", by);
+            }));
+        }
         if resources.is_empty() {
             panel = panel.child(shell::prose(
                 self.k,

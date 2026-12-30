@@ -19,7 +19,7 @@ impl Table for Runner {
     fn amount(&self, resource: &str, actor: &str) -> i64 {
         self.values
             .get(&self.slot(resource, actor))
-            .or_else(|| self.resources.get(resource)?.get("initial"))
+            .or_else(|| self.balance(resource)?.get("initial"))
             .and_then(i64_of)
             .unwrap_or(0)
     }

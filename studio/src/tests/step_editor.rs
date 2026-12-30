@@ -127,6 +127,41 @@ fn a_blank_book_repeats_steps_and_edits_them_in_place() {
     assert_eq!(choice["options"].as_array().map(Vec::len), Some(3));
 }
 
+/// One question covers a whole list from the sheet, and a later step changes the
+/// number of the one that was picked.
+#[test]
+fn a_blank_book_asks_for_any_name_on_a_list_and_changes_that_one() {
+    let mut rt = house();
+    let mut book = doc(&rt);
+    let mut rows = book["resources"].as_array().cloned().unwrap_or_default();
+    rows.push(json!({
+        "id": "knack", "label": "Knacks", "owner": "personal", "each": true,
+        "min": 0, "max": 99, "initial": 0, "sheet": {"entry": "knacks"},
+    }));
+    book["resources"] = json!(rows);
+    rt.state.set_mechanic("procedures", book);
+    choose(&mut rt, &format!("{AT}/add-step"), "choice");
+    press_key(&mut rt, "engine-step-2");
+    let ask = format!("{AT}/steps/2");
+    choose(&mut rt, &format!("{ask}/gives"), "number");
+    while steps(&rt)[2]["options"].as_array().map(Vec::len) > Some(1) {
+        press_key(&mut rt, &format!("{ask}/options/1/remove"));
+    }
+    choose(&mut rt, &format!("{ask}/options/0/each"), "knack");
+    press_key(&mut rt, &format!("{ask}/more"));
+    write(&mut rt, &format!("{ask}/name_as"), "picked");
+    choose(&mut rt, &format!("{AT}/add-step"), "adjust");
+    press_key(&mut rt, "engine-step-3");
+    let change = format!("{AT}/steps/3");
+    choose(&mut rt, &format!("{change}/resource"), "knack");
+    choose(&mut rt, &format!("{change}/by"), "picked");
+    let saved = publishes(&rt)["procedures"][0]["steps"].clone();
+    assert_eq!(saved[2]["options"][0]["each"], "knack", "{saved}");
+    assert_eq!(saved[2]["name_as"], "picked");
+    assert_eq!(saved[3]["resource"], "knack");
+    assert_eq!(saved[3]["by"], json!({"ref": "picked"}));
+}
+
 /// Each step the rules run opens with a control for each of its fields.
 #[test]
 fn every_step_draws_every_field_it_lists() {

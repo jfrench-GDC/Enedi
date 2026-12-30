@@ -1,5 +1,5 @@
 //! Seat offers for a procedure table. The host supplies the campaign snapshot.
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 const END_TURN: &str = "end-turn";
 const TURN_BLOCKED: &str = "Resolve the open choice before the turn ends";
@@ -91,17 +91,42 @@ fn resource_rows(view: &Value) -> Vec<Value> {
                 // The rules read a number kept aside. The sheet is where players see it.
                 .filter(|(_, meta)| meta["aside"] != true)
                 .filter(|(rid, _)| unread(&view["unread"], rid, &actor).is_none())
-                .map(|(rid, meta)| {
-                    json!({
-                        "id": rid,
-                        "label": meta.get("label").and_then(Value::as_str).unwrap_or(rid),
-                        "maximum": meta.get("max").and_then(i64_of).unwrap_or(0),
-                        "current": amount(view, rid, &actor),
-                    })
+                .flat_map(|(rid, meta)| {
+                    let row = |id: &str, label: &str| {
+                        json!({
+                            "id": id, "label": label,
+                            "maximum": meta.get("max").and_then(i64_of).unwrap_or(0),
+                            "current": amount(view, id, &actor),
+                        })
+                    };
+                    if meta["each"] == true {
+                        let start = crate::sheet::entry_id(rid, "");
+                        let mut names = numbers_named(view, &start, &actor);
+                        names.sort();
+                        let named = names.iter();
+                        return named
+                            .map(|name| row(&format!("{start}{name}"), name))
+                            .collect();
+                    }
+                    let label = meta.get("label").and_then(Value::as_str);
+                    vec![row(rid, label.unwrap_or(rid))]
                 })
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// The names this character has a number for in one table.
+fn numbers_named(view: &Value, start: &str, actor: &str) -> Vec<String> {
+    let values = view["values"].as_object().into_iter().flat_map(Map::keys);
+    values
+        .filter(|key| key.contains(start))
+        .filter_map(|key| {
+            let parts: Vec<Value> = serde_json::from_str(key).ok()?;
+            let name = parts.get(1)?.as_str()?.strip_prefix(start)?;
+            (parts[0] == actor).then(|| name.to_string())
+        })
+        .collect()
 }
 
 fn track_rows(view: &Value) -> Vec<Value> {
@@ -1241,6 +1266,10 @@ fn eval(view: &Value, actor: &str, row: &Value, node: &Value) -> Result<Value, S
     {
         return Ok(map["lit"].clone());
     }
+    if let (Some(reference), Some(by)) = (map.get("ref").and_then(Value::as_str), map.get("by")) {
+        let named = crate::sheet::entry_id(reference, &text(Some(&eval(view, actor, row, by)?)));
+        return resolve(view, actor, row, &named);
+    }
     if let Some(reference) = map.get("ref").and_then(Value::as_str) {
         if let Some(reading) = map.get("reading").and_then(Value::as_str) {
             let at = match map.get("at") {
@@ -1413,7 +1442,7 @@ fn matching_count(view: &Value, resource: &str, want: i64) -> i64 {
 pub(crate) fn amount(view: &Value, resource: &str, actor: &str) -> i64 {
     let owner = view
         .get("resources")
-        .and_then(|rows| rows.get(resource))
+        .and_then(|rows| crate::sheet::balance_of(|id| rows.get(id), resource))
         .and_then(|meta| meta.get("owner"))
         .and_then(Value::as_str)
         .unwrap_or("personal");

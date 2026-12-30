@@ -213,6 +213,56 @@ fn a_blank_book_works_out_one_number_for_each_name() {
     assert_eq!(read["sheet"]["skills"], json!({"First": 1, "Spot": 4}));
 }
 
+/// Skills the player names, a pot of points they are paid from, and a table
+/// with a row everyone has.
+#[test]
+fn a_blank_book_keeps_a_running_total_a_pot_of_points_and_a_table() {
+    let mut rt = blank_book();
+    press_key(&mut rt, "making-start");
+    press_key(&mut rt, "making-add-ratings");
+    press_key(&mut rt, "making-sections-1-key-open");
+    write(&mut rt, "making-sections-1-key", "skills");
+    press_key(&mut rt, "making-sections-1-max");
+    write(&mut rt, "making-sections-1-max-lit", "90");
+    add(&mut rt, "making-sections-1-new", "Science");
+    press_key(&mut rt, "making-sections-1-items-0-named");
+    add(&mut rt, "making-sections-1-tallies-new", "Spent");
+    let at = |rt: &Runtime<Studio>, id: &str| {
+        let rows = crate::creation_editor::readable(&plan(rt));
+        rows.iter().position(|row| row == id).unwrap()
+    };
+    let tally = "making-sections-1-tallies-0-add";
+    press_key(&mut rt, tally);
+    let value = at(&rt, "each.value");
+    choose(&mut rt, &format!("{tally}-ref"), value);
+
+    press_key(&mut rt, "making-add-points");
+    write(&mut rt, "making-sections-2-total-lit", "30");
+    choose(&mut rt, "making-sections-2-used-how", 1);
+    let spent = at(&rt, "work.spent");
+    choose(&mut rt, "making-sections-2-used-ref", spent);
+    choose(&mut rt, "making-sections-2-beside", 2);
+
+    press_key(&mut rt, "making-add-table");
+    add(&mut rt, "making-sections-3-column", "Harm");
+    press_key(&mut rt, "making-sections-3-always");
+    let row = "making-sections-3-always-0-card";
+    write(&mut rt, &format!("{row}-0-use-lit"), "Fist");
+    write(&mut rt, &format!("{row}-1-use-lit"), "1d3");
+
+    let plan = plan(&rt);
+    assert_eq!(enedi_core::creation_plan::faults(&plan), [], "{plan}");
+    let draft = json!({"name": "Ada", "skills": {"Science (Stars)": 30}});
+    let read = enedi_core::creation_plan::check(&plan, &draft);
+    assert_eq!(read["issues"], json!([]), "{plan}");
+    assert_eq!(read["budgets"][0]["section"], plan["sections"][1]["id"]);
+    let table = plan["sections"][3]["key"].as_str().unwrap();
+    assert_eq!(
+        read["sheet"][table],
+        json!([{"name": "Fist", "harm": "1d3"}])
+    );
+}
+
 #[test]
 fn an_unfinished_form_says_what_to_repair() {
     let mut rt = blank_book();
@@ -292,6 +342,17 @@ fn a_balance_reads_a_number_the_form_gives() {
     let doc = rt.state.mechanic("procedures").unwrap();
     assert_eq!(doc["resources"][0]["sheet"], json!({"entry": "nerve.Calm"}));
     assert!(rt.find(&format!("{at}-sheet-missing")).is_none());
+    press_key(&mut rt, &format!("{at}-bind-each-nerve"));
+    let doc = rt.state.mechanic("procedures").unwrap();
+    let row = &doc["resources"][0];
+    assert_eq!(
+        (&row["sheet"], &row["each"]),
+        (&json!({"entry": "nerve"}), &json!(true))
+    );
+    assert!(rt.find(&format!("{at}-sheet-missing")).is_none());
+    press_key(&mut rt, &format!("{at}-bind-entry-nerve-Calm"));
+    let doc = rt.state.mechanic("procedures").unwrap();
+    assert_eq!(doc["resources"][0]["each"], Value::Null);
 
     let held = rt.state.books.iter_mut().find(|row| row.id == book);
     held.unwrap().creation["sections"][1]["items"] = json!([]);

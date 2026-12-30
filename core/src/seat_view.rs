@@ -67,6 +67,11 @@ pub fn read_sheets(session: &mut Value, campaign: &Value) -> Result<(), String> 
             })
             .map(|(name, row)| (name.clone(), row.clone()))
             .collect();
+        // A name taken off the sheet takes its number with it.
+        for (name, _) in pending.iter().filter(|(_, row)| row["each"] == true) {
+            let table = format!("{}.", key(name).trim_end_matches("\"]"));
+            values.retain(|held, _| !held.starts_with(&table));
+        }
         let found = crate::sheet::read(&Value::Object(pending), sheet)?;
         for (name, value) in found["values"].as_object().into_iter().flatten() {
             values.insert(key(name), value.clone());
@@ -103,7 +108,11 @@ pub fn write_sheets(campaign: &mut Value) -> Result<(), String> {
         let held: Map<String, Value> = resources
             .as_object()
             .into_iter()
-            .flat_map(|rows| rows.keys())
+            .flatten()
+            .flat_map(|(name, row)| match row["each"] == true {
+                true => crate::sheet::entries(row, name, sheet),
+                false => vec![name.clone()],
+            })
             .filter_map(|name| {
                 let value = values.get(py_key(&[json!(id), json!(name)]))?;
                 Some((name.clone(), value.clone()))

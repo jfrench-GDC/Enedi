@@ -77,9 +77,9 @@ _STEP_KEYS = {
     "read": _STEP_COMMON | {"roll", "reading", "at"},
     "compare": _STEP_COMMON | {"left", "right", "lower_wins"},
     "set": _STEP_COMMON | {"name", "value", "type"},
-    "adjust": _STEP_COMMON | {"resource", "track", "amount", "set", "target"},
+    "adjust": _STEP_COMMON | {"resource", "by", "track", "amount", "set", "target"},
     "condition": _STEP_COMMON | {"id", "target", "duration", "remove"},
-    "choice": _STEP_COMMON | {"options", "type", "participant", "participants", "prompt", "external"},
+    "choice": _STEP_COMMON | {"options", "type", "participant", "participants", "prompt", "external", "name_as"},
     "wait": _STEP_COMMON | {"kind", "procedure", "optional", "prompt"},
     "call": _STEP_COMMON | {"procedure", "inputs", "max_depth"},
     "repeat": _STEP_COMMON | {"max", "steps", "stop_when", "over"},
@@ -392,7 +392,7 @@ def diagnose(document: dict) -> list:
             continue
         _unknown(row, path, {
             "id", "label", "min", "max", "initial", "owner", "sheet", "other_write",
-            "type", "visibility", "missing", "read", "aside",
+            "type", "visibility", "missing", "read", "aside", "each",
         }, diags)
         rid = _id(row.get("id"), path + ".id", diags)
         if rid in resources:
@@ -879,6 +879,9 @@ def _walk_steps(steps, env, assigned, calls, path, diags, resources, procedures=
             if step.get("as"):
                 env[str(step["as"])] = kind
                 assigned.add(str(step["as"]))
+            if step.get("name_as"):
+                env[str(step["name_as"])] = "entity"
+                assigned.add(str(step["name_as"]))
             seats = step.get("participants")
             if seats is not None and (
                 not isinstance(seats, list) or len(seats) < 2

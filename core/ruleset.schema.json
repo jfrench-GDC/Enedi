@@ -471,6 +471,14 @@
             "null"
           ],
           "x-enedi-role": "executable"
+        },
+        "each": {
+          "description": "One number for every name in a table on the sheet, such as each skill.",
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "x-enedi-role": "executable"
         }
       },
       "additionalProperties": false,

@@ -31,6 +31,32 @@ fn number(value: &Value) -> Option<i64> {
         .or_else(|| value.as_str()?.trim().parse().ok())
 }
 
+/// What one of a table's numbers goes by: `skill.Climb`.
+pub(crate) fn entry_id(resource: &str, name: &str) -> String {
+    format!("{resource}.{name}")
+}
+
+/// The ids of every number this table has on one sheet.
+pub(crate) fn entries(resource: &Value, id: &str, sheet: &Value) -> Vec<String> {
+    let field = crate::migration::sheet_binding(&resource["sheet"], id).map(|from| from.field);
+    let held = field.map_or(&Value::Null, |field| {
+        crate::creation_plan::at(sheet, &field)
+    });
+    let names = held.as_object().into_iter().flat_map(Map::keys);
+    names.map(|name| entry_id(id, name)).collect()
+}
+
+/// The balance an id belongs to. One number of a table goes by the table's rules.
+pub(crate) fn balance_of<'a>(
+    resources: impl Fn(&str) -> Option<&'a Value>,
+    id: &str,
+) -> Option<&'a Value> {
+    resources(id).or_else(|| {
+        let (table, _) = id.split_once('.')?;
+        resources(table).filter(|row| row["each"] == true)
+    })
+}
+
 /// Every number the sheet gives, and why each of the others cannot be read.
 ///
 /// One bad number stops only the actions that read it, so it is not an error here.
@@ -109,6 +135,17 @@ pub fn read(resources: &Value, sheet: &Value) -> Result<Value, String> {
             }
             Ok(projected)
         };
+        if resource["each"] == true {
+            let held = crate::creation_plan::at(sheet, field).as_object();
+            for (name, value) in held.into_iter().flatten() {
+                let low = resource["min"].as_i64().unwrap_or(0);
+                let high = resource["max"].as_i64().unwrap_or(i64::MAX);
+                if let Some(n) = number(value) {
+                    out.insert(entry_id(id, name), Value::from(n.clamp(low, high)));
+                }
+            }
+            continue;
+        }
         match read() {
             Ok(Some(n)) => {
                 out.insert(id.clone(), Value::from(n));
@@ -177,7 +214,32 @@ pub fn write(resources: &Value, sheet: &Value, values: &Value) -> Result<Value, 
     let linked = Value::Object(linked);
     let found = read(&linked, sheet)?;
     let mut out = Map::new();
-    for (id, resource) in linked.as_object().into_iter().flatten() {
+    let tables = linked.as_object().into_iter().flatten();
+    for (id, resource) in tables.filter(|(_, row)| row["each"] == true) {
+        let binding = crate::migration::sheet_binding(&resource["sheet"], id)?;
+        let mut held = crate::creation_plan::at(sheet, &binding.field).clone();
+        let mut changed = false;
+        for (name, before) in held.as_object_mut().into_iter().flatten() {
+            let after = values.get(entry_id(id, name)).and_then(Value::as_i64);
+            if let Some(after) = after.filter(|after| number(before) != Some(*after)) {
+                *before = after.into();
+                changed = true;
+            }
+        }
+        if changed {
+            match nested(sheet, &binding) {
+                Some((top, rest)) => {
+                    let rows = out.entry(top).or_insert_with(|| sheet[top].clone());
+                    put(rows, rest, held);
+                }
+                None => {
+                    out.insert(binding.field, held);
+                }
+            }
+        }
+    }
+    let single = linked.as_object().into_iter().flatten();
+    for (id, resource) in single.filter(|(_, row)| row["each"] != true) {
         let Some(value) = values.get(id).and_then(Value::as_i64) else {
             continue;
         };
@@ -268,6 +330,19 @@ mod tests {
             json!({"ac": 13, "abilities": {"STR": 1, "DEX": 1}})
         );
         assert_eq!(seed(&path, &json!({"ac": 12})).unwrap(), json!({"ac": 12}));
+
+        // A table gives one number for every name on it, and takes them back.
+        let table =
+            json!({"skill":{"sheet":{"entry":"skills"},"read":"linked","each":true,"max":90}});
+        let hero = json!({"skills": {"Climb": 20, "Lore (Sea)": 95, "Motto": "Onward"}});
+        assert_eq!(
+            read(&table, &hero).unwrap()["values"],
+            json!({"skill.Climb": 20, "skill.Lore (Sea)": 90})
+        );
+        assert_eq!(
+            write(&table, &hero, &json!({"skill.Climb": 23, "skill.Gone": 4})).unwrap(),
+            json!({"skills": {"Climb": 23, "Lore (Sea)": 95, "Motto": "Onward"}})
+        );
 
         let derived = json!({"m":{"sheet":{"modifier":"STR"},"read":"linked","max":9}});
         assert!(write(&derived, &json!({}), &json!({"m":4})).is_err());

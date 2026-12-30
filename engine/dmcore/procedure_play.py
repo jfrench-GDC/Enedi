@@ -160,7 +160,8 @@ def _keep_sheets(engine, state, source) -> None:
     held: dict = {}
     for key, value in (state.get("values") or {}).items():
         actor, *_middle, name = json.loads(key) if isinstance(key, str) else key
-        if name in linked and actor in engine.campaign.entities:
+        table = str(name).partition(".")[0]
+        if (name in linked or (linked.get(table) or {}).get("each")) and actor in engine.campaign.entities:
             held.setdefault(actor, {})[name] = value
     for actor, values in held.items():
         row = engine.campaign.entities[actor]

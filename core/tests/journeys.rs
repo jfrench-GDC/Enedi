@@ -1286,6 +1286,53 @@ fn answers_give_numbers_and_rules_see_a_fight() {
     );
 }
 
+/// One rule asks for any skill on the sheet, reads its number and wears it down.
+#[test]
+fn one_rule_serves_every_name_on_the_sheet() {
+    let mut doc = fighting();
+    doc["resources"].as_array_mut().unwrap().push(json!(
+        {"id": "skill", "label": "Skills", "min": 0, "max": 99, "initial": 0, "owner": "personal",
+         "sheet": {"entry": "skills"}, "read": "seed", "each": true}));
+    let by = |name: &str| json!({"ref": "resource.skill", "by": {"lit": name}});
+    let list = doc["procedures"].as_array_mut().unwrap();
+    list.push(json!({"id": "try", "label": "Try", "player_action": true,
+        "available": {"calc": "gte", "of": [by("Climb"), {"lit": 5}]},
+        "outputs": [{"name": "worth", "type": "number"}, {"name": "best", "type": "number"}], "steps": [
+            {"op": "choice", "as": "worth", "name_as": "which", "type": "number", "prompt": "Which?",
+             "options": [{"id": "any", "each": "skill"}, {"id": "luck", "label": "Luck", "value": 1}]},
+            {"op": "adjust", "resource": "skill", "by": {"ref": "which"}, "amount": {"lit": -3}},
+            {"op": "set", "name": "best", "type": "number", "value": by("Climb")}]}));
+    let mut desk = Desk::new(doc.clone());
+    desk.state.insert(
+        "values".into(),
+        json!({"[\"ada\", \"skill.Climb\"]": 8, "[\"ada\", \"skill.Lore (Sea)\"]": 2,
+               "[\"ada\", \"skill.Ride\"]": 0, "[\"bo\", \"skill.Swim\"]": 9}),
+    );
+    let shown = desk.panel("ada")["resources"].to_string();
+    assert!(shown.contains("Lore (Sea)") && !shown.contains("Swim"));
+    assert_ne!(desk.blocked("bo", "try"), "");
+    let body = desk
+        .play("ada", "try", None, &["skill.Lore (Sea)"])
+        .unwrap();
+    assert_eq!(body["outputs"], json!({"worth": 2, "best": 8}));
+    assert_eq!(
+        desk.value("ada", "skill.Lore (Sea)"),
+        0,
+        "never below least"
+    );
+    for shut in ["skill.Ride", "skill.Swim", "skill.Lore (Sea)"] {
+        assert!(desk.play("ada", "try", None, &[shut]).is_err(), "{shut}");
+    }
+    let body = desk.play("ada", "try", None, &["skill.Climb"]).unwrap();
+    assert_eq!(body["outputs"], json!({"worth": 8, "best": 5}));
+
+    let at = doc["resources"].as_array().unwrap().len() - 1;
+    doc["resources"][at]["each"] = json!(false);
+    let found = enedi_core::procedure_diagnose::diagnose(&doc);
+    assert!(found.iter().any(|row| row.path.ends_with("options.0.each")));
+    assert!(found.iter().any(|row| row.path.ends_with("steps.1.by")));
+}
+
 #[test]
 fn a_struck_foe_answers_and_the_last_to_fall_ends_the_game() {
     let mut desk = Desk::new(answering("hit")).with("beast", eel());
