@@ -320,6 +320,7 @@ pub(crate) fn remember_press(
         let words = format!("{label}{gap}{}", roll_words(roll));
         let words = words.strip_prefix(&again).unwrap_or(&words).to_string();
         let short = fell_short(roll);
+        let beat = !short && !roll["against"].is_null();
         // What a foe's blow does is rolled after it, with nothing to beat, and the
         // table saves that die as the player's.
         let follows = last != actor && !last.is_empty() && roll["against"].is_null();
@@ -328,7 +329,7 @@ pub(crate) fn remember_press(
         last = if fell_short(roll) { actor } else { owner };
         match owner {
             owner if !owner.is_empty() && owner != actor => theirs.push(json!({
-                "who": named(before, owner), "roll": words, "short": short})),
+                "who": named(before, owner), "roll": words, "short": short, "beat": beat})),
             _ => own.push(json!({"roll": words, "short": short})),
         }
         rolls.push(words);
@@ -452,11 +453,18 @@ pub(crate) fn happened(entry: &Value) -> String {
     let changed = |name: &str| {
         rows(entry, "changes").any(|row| row.as_str().is_some_and(|row| row.starts_with(name)))
     };
+    let at_foe = entry["at_foe"] == true;
     for roll in rows(entry, "own_rolls") {
         out.push(format!("{}.", text(roll, "roll")));
         if roll["short"] == true {
             out.push(FAILED.into());
         }
+    }
+    // A model may take a hit for a miss. Someone talked round was not hit.
+    let hurt = |row: &str| row.starts_with(target) && !row.contains("stands down");
+    let rolled = rows(entry, "rolls").next().is_some();
+    if at_foe && rolled && rows(entry, "changes").filter_map(Value::as_str).any(hurt) {
+        out.push(format!("{who} HIT {target}."));
     }
     let foes: Vec<&str> = rows(entry, "foes").filter_map(Value::as_str).collect();
     out.extend(foes.iter().map(|row| format!("{row}.")));
@@ -465,19 +473,21 @@ pub(crate) fn happened(entry: &Value) -> String {
         out.push(format!("{foe} rolls: {}.", text(roll, "roll")));
         if roll["short"] == true {
             out.push(format!("That is too low, so {foe} FAILED."));
+        } else if roll["beat"] == true && changed(who) {
+            out.push(format!("{foe} HIT {who}."));
         }
     }
     out.extend(rows(entry, "changes").filter_map(|row| Some(format!("{}.", row.as_str()?))));
     out.retain(|words| !words.is_empty());
+    if at_foe && foes.is_empty() {
+        out.push(format!("{target} did NOT strike back at {who}."));
+    }
     if !who.is_empty() && !changed(who) {
         let mut names: Vec<&str> = foes
             .iter()
             .filter_map(|row| Some(row.split_once(": ")?.0))
             .collect();
         names.dedup();
-        if names.is_empty() && entry["at_foe"] == true {
-            out.push(format!("{target} did NOT strike back at {who}."));
-        }
         out.extend(names.iter().map(|foe| format!("{foe} did NOT hit {who}.")));
     }
     // A model takes a total that missed for a hit unless it is told so.
@@ -533,7 +543,7 @@ mod tests {
     #[test]
     fn a_foe_that_misses_is_told_apart_from_the_blow_it_answers() {
         let told = happened(&json!({
-            "who": "Vessa", "did": "Attack", "target": "Ashward",
+            "who": "Vessa", "did": "Attack", "target": "Ashward", "at_foe": true,
             "rolls": ["Total 15 · against 13", "Total 5 · against 12"],
             "own_rolls": [{"roll": "Total 15 · against 13", "short": false}],
             "their_rolls": [{"who": "Ashward", "roll": "Total 5 · against 12", "short": true}],
@@ -541,7 +551,7 @@ mod tests {
             "changes": ["Ashward: Health 8, was Health 14"]}));
         assert_eq!(
             told,
-            "Vessa: Attack, at Ashward. Total 15 · against 13. Ashward: Strikes back. \
+            "Vessa: Attack, at Ashward. Total 15 · against 13. Vessa HIT Ashward. Ashward: Strikes back. \
              Ashward rolls: Total 5 · against 12. That is too low, so Ashward FAILED. \
              Ashward: Health 8, was Health 14. Ashward did NOT hit Vessa."
         );

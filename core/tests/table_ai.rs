@@ -659,7 +659,12 @@ fn someone_spoken_to_as_you_answers() {
     );
     // A repeat is read out after all when the second try says nothing.
     model.say.send(reply.into()).unwrap();
-    model.say.send("Ada: \"Tell me again.\"".into()).unwrap();
+    model.say.send("Ada: \"Tell me.\"".into()).unwrap();
+    let (status, state) = typed(&mut ada, "What are you waiting for, Mara?");
+    assert_eq!(status, 200, "{state}");
+    assert_eq!(spoken(&state).last().unwrap(), &line("gm", reply));
+    // Someone who asks to hear it again gets it at once.
+    model.say.send(reply.into()).unwrap();
     let (status, state) = typed(&mut ada, "Can you tell me that again?");
     assert_eq!(status, 200, "{state}");
     assert_eq!(spoken(&state).last().unwrap(), &line("gm", reply));

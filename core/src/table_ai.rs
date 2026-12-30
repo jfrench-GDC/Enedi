@@ -279,6 +279,9 @@ pub fn turn(
         .filter_map(|row| row["text"].as_str())
         .take(6)
         .collect();
+    // Someone who asks to hear it again is not told that it was said.
+    let recalls = typed_line::asks_to_hear_again(line);
+    let read: &[String] = if recalls { &[] } else { &outcome.read };
     // What the first try would have said again. It is read out after all when the
     // second try has nothing better: a repeat may be the right answer.
     let mut repeat = String::new();
@@ -333,20 +336,12 @@ pub fn turn(
         let words = if model.kind == SCRIPTED {
             words
         } else {
-            gm_context::grounded(
-                &now,
-                &spoken,
-                line,
-                raw,
-                person.as_deref(),
-                &prompt,
-                &outcome.read,
-            )
+            gm_context::grounded(&now, &spoken, line, raw, person.as_deref(), &prompt, read)
         };
         // A small model can send an earlier reply again, word for word.
         // What was played has to be told even so, unless the author's words did.
-        let same = told.contains(&words.as_str());
-        let speech = says_again(&words, &told);
+        let same = !recalls && told.contains(&words.as_str());
+        let speech = !recalls && says_again(&words, &told);
         let free = !moved && outcome.read.is_empty();
         let parrots = !again && model.kind != SCRIPTED && ((same && !played) || (speech && free));
         let old = words.is_empty() || same || speech;
