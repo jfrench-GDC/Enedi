@@ -1,7 +1,7 @@
 """Live play of blank books that author travel, growth, talk, world, kit, fights and cards.
 
-Each table is saved, pinned, played, refused, reloaded and replayed. Python
-gameplay is switched off throughout. No book here is a catalogue book, and no
+Each table is saved, pinned, played, refused, reloaded and replayed at the
+Rust table. No book here is a catalogue book, and no
 test reads a mechanic out of a name.
 """
 
@@ -10,19 +10,9 @@ import tempfile
 import unittest
 from contextlib import contextmanager
 from copy import deepcopy
-from pathlib import Path
-from unittest.mock import patch
 
-from dmcore import core_bridge, procedures, systems
-from dmcore.contract import compile_profile
-from dmcore.engine import Engine, EngineError
-from dmcore.procedure_play import panel
-from dmcore.scenario import Scenario
-from dmcore.playtest_stats import replay_playthrough
-from dmcore.session import execute_action
-from dmcore.state import StateStore
-
-from tests._util import FakeRoller
+from tests import rust_table
+from tests.rust_table import Refused
 
 
 def _document(journeys, **sections):
@@ -60,12 +50,11 @@ WORLD = {
 }
 
 
-class Table:
+class Table(rust_table.Table):
     """One seated campaign from a saved book."""
 
     def __init__(self, ruleset, *, rolls=None, scene=None, seed=7):
-        self.store = StateStore(enable_mirror=False)
-        self.scene = {
+        super().__init__(rust_table.shelf(), {
             "id": ruleset + "-scene", "title": "Table", "ruleset": ruleset,
             "starting_location": "quay",
             "locations": [{"id": "quay", "name": "The quay", "exits": ["tower"]},
@@ -74,96 +63,38 @@ class Table:
             "npcs": [{"id": "keeper", "name": "Someone", "location": "quay"}],
             "facts": [{"id": "gate-word", "text": "The word is ash."}],
             **(scene or {}),
-        }
-        built = Scenario.from_dict(self.scene).build_campaign(ruleset + "-table", seed=seed)
-        built.seed = seed
-        built.deterministic = True
-        built.play_source = "human"
-        built.scenario_revision = self.store.upsert_scenario_version(
-            self.scene["id"], self.scene, source="play")
-        self.store.create_campaign(built)
-        # Without forced faces the campaign's own seeded roller plays.
-        roller = None if rolls is None else FakeRoller(list(rolls))
-        self.engine = Engine(built, store=self.store, roller=roller)
-        self.count = 0
-
-    def reload(self):
-        self.engine = Engine(self.store.load_campaign(self.engine.campaign.id), store=self.store)
-        return self
-
-    def panel(self, actor):
-        return panel(self.engine, self.engine.campaign.entities[actor])
-
-    def offer(self, actor, action):
-        return next((row for row in self.panel(actor)["actions"] if row["id"] == action), None)
-
-    def value(self, actor, resource):
-        return next(row["current"] for row in self.panel(actor)["resources"] if row["id"] == resource)
-
-    def clock(self, track="tide"):
-        return next(row["current"] for row in self.panel("ada")["tracks"] if row["id"] == track)
-
-    def play(self, actor, action, *answers, target=None, command_id=None):
-        self.count += 1
-        spec = {"type": "kernel_action", "actor": actor, "action": action,
-                "command_id": command_id or f"c{self.count}"}
-        if target:
-            spec["target"] = target
-        result = execute_action(spec, self.engine)
-        for answer in answers:
-            # The choice is offered by its label. A pause is saved before it is answered.
-            # A question that asks for words is offered with the most it takes.
-            row = next(row for row in self.panel(actor)["actions"] if row["label"] == answer or row.get("write"))
-            self.count += 1
-            said = {"text": answer} if row.get("write") else {}
-            result = execute_action({"type": "kernel_action", "actor": actor, "action": row["id"],
-                                     "command_id": f"c{self.count}", **said}, self.engine)
-        return result
-
-    def end_turn(self):
-        return self.play("ada", "end-turn")
+        }, rolls=rolls, seed=seed)
 
 
 class Seated(unittest.TestCase):
-    """A published book at a live table, with Python gameplay switched off."""
+    """A published book at a live table."""
 
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        for context in (
-            patch.object(systems, "OVERLAY_DIR", Path(folder.name)),
-            patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")),
-            core_bridge.python_gameplay_disabled(),
-        ):
-            context.__enter__()
-            self.addCleanup(context.__exit__, None, None, None)
+        self.addCleanup(rust_table.use_shelf(folder.name))
 
     def publish(self, document, *, world=None, kit=None, name="book", **profile):
-        systems.save_profile({
-            "id": name, "name": name, "family": "blank", "procedures": document,
-            "procedures_intent": "replace", "world": world or {}, "kit": kit or {}, **profile,
+        saved = rust_table.save_book(rust_table.shelf(), {
+            "id": name, "name": name, "family": "blank", "sheet": "written", "procedures": document,
+            "world": world or {}, "kit": kit or {}, **profile,
         })
-        # A second save of what the first returned changes nothing.
-        saved = systems.profile_for(name, book=True)
-        systems.save_profile(saved)
-        again = systems.profile_for(name, book=True)
+        # A second save of what the first kept changes nothing.
+        again = rust_table.save_book(rust_table.shelf(), saved)
         self.assertEqual(again["procedures"], saved["procedures"])
-        compiled = compile_profile(again)
-        self.assertTrue(compiled["ok"], compiled.get("diagnostics"))
         return name
 
     @contextmanager
     def refused(self, table, reason=None):
-        before = table.engine.campaign.state_signature()
-        with self.assertRaises(EngineError) as caught:
+        before = table.game
+        with self.assertRaises(Refused) as caught:
             yield
-        self.assertEqual(table.engine.campaign.state_signature(), before)
+        self.assertEqual(table.game, before)
         if reason:
             self.assertEqual(str(caught.exception), reason)
 
     def replayed(self, table):
-        report = replay_playthrough(table.store, table.engine.campaign.id)
-        self.assertTrue(report["ok"], report)
+        self.assertEqual(table.replay(), table.campaign)
 
 
 class Journeys(Seated):
@@ -187,12 +118,12 @@ class Journeys(Seated):
         self.assertEqual(moved["outcome"]["id"], "resolved")
         self.assertEqual((table.value("ada", "coin"), table.value("bo", "coin")), (1, 3))
         self.assertEqual(table.clock(), 2)
-        self.assertEqual(table.engine.campaign.entities["ada"].data["location"], "tower")
+        self.assertEqual(table.panel("ada")["journey"]["place"]["id"], "tower")
         self.assertIsNone(table.offer("ada", "talk-ask"), "nobody to ask here")
         # A retried command is the same command.
-        before = table.engine.campaign.state_signature()
+        before = deepcopy(table.campaign)
         table.play("ada", "travel-quay-tower", command_id="walk")
-        self.assertEqual(table.engine.campaign.state_signature(), before)
+        self.assertEqual(table.campaign, before)
         table.end_turn()
         self.assertEqual((table.value("ada", "grit"), table.value("bo", "grit")), (5, 6))
         shown = table.panel("ada")
@@ -286,7 +217,7 @@ class Journeys(Seated):
         table = Table(self.publish(document, kit=kit), scene=scene)
         table.play("ada", "equip-hook")
         for _ in range(4):
-            if not table.panel("ada")["journey"].get("foes"):
+            if all(foe["down"] for foe in table.panel("ada")["journey"].get("foes") or []):
                 break
             table.play("ada", "attack-gaff", target="beast")
             for actor in ("ada", "bo"):
@@ -330,10 +261,9 @@ class Journeys(Seated):
         self.assertEqual([row.get("label") for row in table.panel("ada")["zones"] if row["id"] in ("hand", "row")],
                          ["Hand", "The stalls"])
         # Trying the book out opens on the hand the live seat holds.
-        document = table.engine.campaign.runtime["document"]
-        people = [{"id": row.id, "name": row.name, "kind": row.kind, "location": "quay"}
-                  for row in table.engine.campaign.entities.values() if row.kind != "location"]
-        tried = core_bridge.journeys("try", document, {"people": people, "seed": "7"})
+        people = [{"id": key, "name": name, "kind": kind, "location": "quay"}
+                  for key, name, kind in (("ada", "Ada", "pc"), ("bo", "Bo", "pc"), ("keeper", "Someone", "npc"))]
+        tried = rust_table.call("try", table.campaign["document"], {"people": people, "seed": "7"})
         for actor in ("ada", "bo"):
             for key in ("zones", "actions", "resources", "tracks", "journey"):
                 self.assertEqual(tried[actor][key], table.panel(actor)[key], key)
@@ -348,20 +278,12 @@ class Journeys(Seated):
         self.assertEqual(table.value("bo", "store"), 6)
         self.replayed(table)
 
-    def test_a_blank_book_saves_no_numbers_its_author_did_not_write(self):
-        self.publish(_document({}), name="bare")
-        bare = systems.profile_for("bare")
-        self.assertEqual((bare["attributes"], bare["rules"], bare["sanity"]), ([], {}, False))
-        self.publish(_document({}), name="named", rules={"abilities": ["Nerve"], "calm": 4})
-        self.assertEqual(systems.profile_for("named")["attributes"], ["Nerve"])
-        self.assertEqual(systems.profile_for("named")["rules"]["calm"], 4)
-
     def test_a_broken_journey_names_its_control(self):
         document = self.travelling()
         document["journeys"]["topics"][0]["gives"][0]["fact"] = "gone"
-        with self.assertRaises(procedures.ProcedureError) as caught:
-            systems._studio_document(document, {"world": WORLD})
-        found = caught.exception.diagnostics[0]
+        with self.assertRaises(Refused) as caught:
+            self.publish(document, world=WORLD)
+        found = caught.exception.said[0]
         self.assertTrue(found["path"].startswith("journeys.topics.0"), found)
         self.assertTrue(found["repair"])
 
@@ -388,13 +310,15 @@ class WhoItHappensTo(Seated):
 
     def test_nobody_waits_on_a_foe_that_only_the_dead_face(self):
         document, kit, scene = self.fighting()
-        table = Table(self.publish(document, kit=kit), scene=scene)
-        people = table.engine.campaign.entities
-        people["bo"].data["location"] = "tower"
+        document["resources"].append({"id": "health", "label": "Health", "min": 0, "max": 20, "initial": 0,
+                                      "owner": "personal", "sheet": {"entry": "hp"}, "read": "linked"})
+        document["journeys"]["travel"] = {"start": "quay"}
+        world = {"places": {"quay": {"name": "The quay", "connections": ["tower"]}, "tower": {"name": "The tower"}}}
+        table = Table(self.publish(document, kit=kit, world=world), scene=scene)
+        table.play("bo", "travel-quay-tower")
         with self.refused(table, "A foe has not acted yet"):
             table.play("bo", "end-turn")
-        people["ada"].data["hp"] = 0
-        self.assertFalse(people["ada"].alive())
+        table.sheet("ada")["hp"] = 0
         self.assertEqual(table.offer("bo", "end-turn")["blocked"], "")
         table.play("bo", "end-turn")
 
@@ -421,7 +345,7 @@ class WhoItHappensTo(Seated):
         table = Table(self.publish(document))
         table.end_turn()
         self.assertEqual((self.held(table, "ada"), self.held(table, "bo")), (1, 1))
-        self.assertFalse([key for key in table.engine.campaign.procedure_state["zones"]
+        self.assertFalse([key for key in table.session["zones"]
                           if key.startswith("table/")])
         self.replayed(table)
 
@@ -478,8 +402,8 @@ class WhoItHappensTo(Seated):
     def found(self, document):
         try:
             self.publish(document)
-        except procedures.ProcedureError as error:
-            return [row["path"] for row in error.diagnostics]
+        except Refused as error:
+            return [row["path"] for row in error.said]
         return []
 
     def test_clocks_that_fill_each_other_forever_are_refused_before_play(self):

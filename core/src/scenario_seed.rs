@@ -11,6 +11,7 @@ use crate::content;
 use crate::input_sources;
 use crate::kernel_document;
 use crate::scenario_play;
+use crate::seat_view::stamp_player_actions;
 use crate::store::Store;
 
 /// Open a scenario for play. The document is the one [`content`] imported, so a
@@ -56,13 +57,18 @@ pub fn campaign_from_parts(
         "document": document,
         "secret": beside.get("secret").cloned(),
     });
-    let making = source
+    let book = source
         .get("ruleset")
         .and_then(Value::as_str)
         .and_then(|ruleset| ruleset_book(path, ruleset))
-        .map_or(Value::Null, |book| crate::own_creation::seed(&book));
+        .unwrap_or(Value::Null);
+    let making = crate::own_creation::seed(&book);
     if !making.is_null() {
         campaign["making"] = making;
+    }
+    // Which controls the book puts on each screen, as Studio saved it.
+    if let Some(layout) = arranged(&book["layout"]) {
+        campaign["layout"] = layout;
     }
     if let Some(scenario) = scenario {
         campaign["scenario_revision"] = json!(Store::content_revision(&scenario)?);
@@ -75,10 +81,14 @@ pub fn campaign_from_parts(
 
 pub fn scenario_is_catalog(path: &Path) -> Result<bool, String> {
     let campaign = campaign_from_scenario(path, "table")?;
-    Ok(!campaign
-        .pointer("/document/procedures")
-        .and_then(Value::as_array)
-        .is_some_and(|rows| !rows.is_empty()))
+    Ok(!playable(&campaign["document"]))
+}
+
+/// Whether a rule document has anything to play: a rule of its own, or a
+/// journey, such as a fight, that the table turns into one.
+fn playable(document: &Value) -> bool {
+    let rows = document["procedures"].as_array();
+    rows.is_some_and(|rows| !rows.is_empty() || !document["journeys"].is_null())
 }
 
 /// The scenario's facts as the live table keeps them.
@@ -159,11 +169,7 @@ fn ruleset_procedures(scenario: &Path, source: &Value, ruleset: &str) -> Option<
             kernel_document::deal(&mut document, &book, source);
             return Some(document);
         };
-        if procedures
-            .get("procedures")
-            .and_then(Value::as_array)
-            .is_some_and(|rows| !rows.is_empty())
-        {
+        if playable(procedures) {
             return Some(procedures.clone());
         }
         return procedures
@@ -223,25 +229,39 @@ fn ruleset_candidates(scenario: &Path, ruleset: &str) -> Vec<PathBuf> {
     paths
 }
 
-fn stamp_player_actions(document: &mut Value) {
-    let Some(rows) = document.get_mut("procedures").and_then(Value::as_array_mut) else {
-        return;
-    };
-    for row in rows {
-        if row.get("player_action").is_none() {
-            row["player_action"] = json!(true);
-        }
-        if row.get("label").is_none() {
-            if let Some(id) = row.get("id").cloned() {
-                row["label"] = id;
-            }
-        }
-    }
+/// The screens somebody arranged. Studio saves a new book's screens empty, with
+/// nothing placed and nothing shelved, and those say nothing about any panel.
+fn arranged(layout: &Value) -> Option<Value> {
+    let faces: Map<String, Value> = layout
+        .as_object()?
+        .iter()
+        .filter(|(_, zones)| {
+            zones.as_object().is_some_and(|zones| {
+                zones
+                    .values()
+                    .any(|zone| zone.as_array().is_some_and(|zone| !zone.is_empty()))
+            })
+        })
+        .map(|(face, zones)| (face.clone(), zones.clone()))
+        .collect();
+    (!faces.is_empty()).then_some(Value::Object(faces))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn screens_nobody_arranged_hide_nothing() {
+        let empty = json!({"player": {"play": [], "off": []}, "gm": {"scene": []}});
+        assert_eq!(arranged(&empty), None);
+        assert_eq!(arranged(&Value::Null), None);
+        let shelved = json!({"player": {"play": [], "off": ["actions"]}, "gm": {"scene": []}});
+        assert_eq!(
+            arranged(&shelved),
+            Some(json!({"player": {"play": [], "off": ["actions"]}}))
+        );
+    }
 
     #[test]
     fn a_catalog_scenario_has_no_procedure_list() {
@@ -250,6 +270,14 @@ mod tests {
         assert!(scenario_is_catalog(&path).unwrap());
         let campaign = campaign_from_scenario(&path, "minster-requiem").unwrap();
         assert_eq!(campaign["seats"], json!(["pc"]));
+    }
+
+    #[test]
+    fn a_rulebook_that_holds_only_a_journey_is_played() {
+        let fight = json!({"procedures": [], "journeys": {"version": 1}});
+        assert!(playable(&fight));
+        assert!(!playable(&json!({"procedures": []})));
+        assert!(playable(&json!({"procedures": [{"id": "look"}]})));
     }
 
     #[test]

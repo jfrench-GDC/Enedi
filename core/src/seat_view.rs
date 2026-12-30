@@ -18,11 +18,27 @@ fn by_id(node: &Value, key: &str) -> Map<String, Value> {
         .collect()
 }
 
-fn session_of(campaign: &Value) -> &Value {
-    match &campaign["session"] {
-        session @ Value::Object(_) => session,
-        _ => campaign,
+/// Names each procedure, and says which ones a player may press.
+pub(crate) fn stamp_player_actions(document: &mut Value) {
+    let Some(rows) = document.get_mut("procedures").and_then(Value::as_array_mut) else {
+        return;
+    };
+    // A rulebook that marks any action leaves the rest as helpers.
+    let marked = rows.iter().any(|row| row.get("player_action").is_some());
+    for row in rows {
+        if !marked && row.get("player_action").is_none() {
+            row["player_action"] = json!(true);
+        }
+        if row.get("label").is_none() {
+            if let Some(id) = row.get("id").cloned() {
+                row["label"] = id;
+            }
+        }
     }
+}
+
+fn session_of(campaign: &Value) -> &Value {
+    crate::session_host::begun(campaign).unwrap_or(campaign)
 }
 
 /// The document the table plays, with its travel, talk and kit pages as actions.
@@ -182,13 +198,11 @@ fn people(campaign: &Value) -> Vec<Value> {
     let mut out: Vec<Value> = scenario_play::seats(campaign)
         .iter()
         .map(|id| {
-            let name = rows(party, "party")
-                .find(|row| row["id"] == id.as_str())
-                .and_then(|row| row["name"].as_str())
-                .unwrap_or(id);
-            let place = stood(campaign, id);
-            let mut row = person(id, name, "pc", &place, false);
             let sheet = rows(party, "party").find(|row| row["id"] == id.as_str());
+            let name = sheet.and_then(|row| row["name"].as_str()).unwrap_or(id);
+            let hidden = sheet.is_some_and(|row| row["hidden"] == true);
+            let place = stood(campaign, id);
+            let mut row = person(id, name, "pc", &place, hidden);
             for (key, value) in sheet
                 .map(crate::journeys::card)
                 .as_ref()
@@ -222,6 +236,19 @@ fn people(campaign: &Value) -> Vec<Value> {
     out
 }
 
+/// Whether a character is still up, by the one number that decides it. `None`
+/// when the rules have no such number or their sheet does not say.
+fn up(view: &Value, seat: &str) -> Option<bool> {
+    let resources = view["resources"].as_object()?;
+    let (id, row) = resources
+        .iter()
+        .find(|(_, row)| crate::sheet::is_health(row))?;
+    let out_at = row["out_at"].as_i64().unwrap_or(0);
+    view["unread"][seat][id]
+        .is_null()
+        .then(|| crate::offers::amount(view, id, seat) > out_at)
+}
+
 /// The saved journey, with who is here. The rules open it and move it on.
 fn journey(campaign: &Value, session: &Value, people: &[Value]) -> Value {
     let mut journey = match &session["journey"] {
@@ -234,9 +261,19 @@ fn journey(campaign: &Value, session: &Value, people: &[Value]) -> Value {
             seed => json!(seed.to_string()),
         };
     }
+    // Nobody waits on a foe that only the fallen face.
+    let state = json!({"resources": by_id(&session["document"], "resources"),
+        "values": session["values"], "unread": session["unread"]});
+    let standing = |row: &Value| {
+        let mut row = row.clone();
+        if row["kind"] == "pc" && up(&state, row["id"].as_str().unwrap_or("")) == Some(false) {
+            row["alive"] = json!(false);
+        }
+        row
+    };
     journey["cast"] = people
         .iter()
-        .filter_map(|row| Some((row["id"].as_str()?.to_string(), row.clone())))
+        .filter_map(|row| Some((row["id"].as_str()?.to_string(), standing(row))))
         .collect::<Map<_, _>>()
         .into();
     if let Some(found) = campaign["progress"]["held"].as_object() {
@@ -279,18 +316,18 @@ pub fn view(campaign: &Value, seat: &str, kind: &str, pending: &Value) -> Result
         Value::Null => empty,
         value => value.clone(),
     };
-    let mut procedures = list("procedures");
-    for row in procedures.as_array_mut().into_iter().flatten() {
-        if row["player_action"].is_null() {
-            row["player_action"] = json!(true);
-        }
-        if row["label"].is_null() {
-            row["label"] = row["id"].clone();
-        }
-    }
-    // Before a character's first action their piles hold what the rules deal them.
-    let mut piles = kept["zones"].as_object().cloned().unwrap_or_default();
+    let mut stamped = json!({ "procedures": list("procedures") });
+    stamp_player_actions(&mut stamped);
+    let procedures = stamped["procedures"].take();
+    // Before a character's first action they hold what the rules deal them.
+    let dealt = |key: &str| kept[key].as_object().cloned();
+    let mut piles = dealt("zones").unwrap_or_else(|| crate::staged::shared_piles(&document));
     crate::piles::seed_personal(&document, &mut piles, seat);
+    let [mut dice, mut pool, mut blows] =
+        ["dice", "pool", "blows"].map(|key| dealt(key).unwrap_or_default());
+    crate::staged::dice(&document, &mut dice, seat);
+    crate::staged::pool(&document, &mut pool, seat);
+    crate::staged::blows(&document, &mut blows, seat);
     let people = people(campaign);
     // A blow may be aimed at an enemy, so those stand beside the party here.
     let seats: Vec<&Value> = people.iter().filter(|row| row["kind"] != "npc").collect();
@@ -311,8 +348,7 @@ pub fn view(campaign: &Value, seat: &str, kind: &str, pending: &Value) -> Result
         "resources": resources, "tracks": by_id(&document, "tracks"),
         "zones": piles, "zone_meta": list("zones"),
         "cards": crate::piles::seed_cards(&crate::piles::live_doc(&document, &kept["cards"])),
-        "presents": document["presents"], "dice": held("dice", json!({})),
-        "pool": held("pool", json!({})), "blows": held("blows", json!({})),
+        "presents": document["presents"], "dice": dice, "pool": pool, "blows": blows,
         "wounds": held("wounds", json!({})), "values": held("values", json!({})),
         "unread": held("unread", json!({})), "conditions": held("conditions", json!([])),
         "condition_meta": list("conditions"), "profile": profile,
@@ -320,19 +356,26 @@ pub fn view(campaign: &Value, seat: &str, kind: &str, pending: &Value) -> Result
         "scenario_facts": scenario_play::fact_ids(campaign),
         "done_procs": held("done_procs", json!([])),
     });
+    if campaign["layout"]["player"].is_object() {
+        view["layout"] = campaign["layout"]["player"].clone();
+    }
     if !document["journeys"].is_null() {
         view["journeys"] = document["journeys"].clone();
         view["journey"] = kept["journey"].clone();
     }
-    // The one number that decides whether a character is still up.
-    let health = rows(&document, "resources").find(|row| crate::sheet::is_health(row));
-    let out_at = health.map_or(0, |row| row["out_at"].as_i64().unwrap_or(0));
-    if let Some(id) = health.and_then(|row| row["id"].as_str()) {
-        if present && view["unread"][seat][id].is_null() {
-            let up = crate::offers::amount(&view, id, seat) > out_at;
-            view["alive"] = json!(up);
-            view["down"] = json!(!up);
+    for part in ["seats", "scene_actors"] {
+        for at in 0..view[part].as_array().map_or(0, Vec::len) {
+            let row = &view[part][at];
+            let fallen =
+                row["kind"] == "pc" && up(&view, row["id"].as_str().unwrap_or("")) == Some(false);
+            if fallen {
+                view[part][at]["alive"] = json!(false);
+            }
         }
+    }
+    if let Some(up) = present.then(|| up(&view, seat)).flatten() {
+        view["alive"] = json!(up);
+        view["down"] = json!(!up);
     }
     Ok(view)
 }
@@ -356,5 +399,94 @@ pub fn keep_journey(campaign: &mut Value) {
     let known = rows(scenario_play::document(campaign), "locations").any(|row| row["id"] == place);
     if known && places.all(|other| other == place) {
         scenario_play::stand(campaign, &place);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn campaign(document: Value, party: Value) -> Value {
+        let seats: Vec<Value> = rows(&json!({ "party": party }), "party")
+            .map(|row| row["id"].clone())
+            .collect();
+        json!({"id": "t", "seed": 7, "current_location": "hall", "seats": seats,
+            "document": document, "scenario": {"party": party}})
+    }
+
+    fn seen(campaign: &Value, seat: &str) -> Value {
+        view(campaign, seat, "pc", &Value::Null).unwrap()
+    }
+
+    #[test]
+    fn a_new_table_shows_what_the_rulebook_deals() {
+        let document = json!({"version": 1, "procedures": [],
+            "zones": [{"id": "river", "initial": ["rumour"]}],
+            "dice": [{"id": "iron", "faces": [{}]}], "pool": {"Brawn": 1},
+            "blows": [{"id": "incoming", "face": 9, "to_hit": 2, "ac": 10, "defence": 0}]});
+        let party = json!([{"id": "ada", "name": "Ada"}, {"id": "bo", "name": "Bo"}]);
+        let view = seen(&campaign(document.clone(), party.clone()), "ada");
+        assert_eq!(view["zones"]["river"], json!(["rumour"]));
+        assert_eq!(view["dice"]["ada"], document["dice"]);
+        assert_eq!(view["pool"]["ada"], json!({"Brawn": 1}));
+        assert_eq!(view["blows"]["ada"]["incoming"]["would_hit"], json!(true));
+
+        // What was spent since is not dealt again.
+        let mut later = campaign(document, party);
+        later["session"] = json!({"zones": {"river": []}, "pool": {"ada": {}}});
+        let view = seen(&later, "ada");
+        assert_eq!(view["zones"]["river"], json!([]));
+        assert_eq!(view["pool"]["ada"], json!({}));
+    }
+
+    #[test]
+    fn a_hidden_companion_is_marked_hidden() {
+        let party = json!([{"id": "ada"}, {"id": "bo", "hidden": true}]);
+        let view = seen(
+            &campaign(json!({"version": 1, "procedures": []}), party),
+            "ada",
+        );
+        let hidden: Vec<&Value> = rows(&view, "seats").map(|row| &row["hidden"]).collect();
+        assert_eq!(hidden, [&json!(false), &json!(true)]);
+    }
+
+    #[test]
+    fn a_fallen_hero_does_not_hold_up_the_fight() {
+        let document = json!({"version": 1, "procedures": [], "journeys": {"version": 1},
+            "resources": [{"id": "hp", "owner": "personal", "min": 0, "max": 9, "initial": 9,
+                "sheet": {"hp": true}}]});
+        let party = json!([{"id": "ada", "hp": 0}, {"id": "bo", "hp": 4}]);
+        let campaign = campaign(document, party);
+        let started = session(&campaign, &json!({"document": campaign["document"]})).unwrap();
+        assert_eq!(started["journey"]["cast"]["ada"]["alive"], json!(false));
+        assert_eq!(started["journey"]["cast"]["bo"]["alive"], json!(true));
+    }
+
+    #[test]
+    fn a_fallen_hero_cannot_be_aimed_at() {
+        let document = json!({"version": 1, "procedures": [], "resources": [
+            {"id": "hp", "owner": "personal", "min": 0, "max": 9, "initial": 9,
+                "sheet": {"hp": true}}]});
+        let party = json!([{"id": "ada", "hp": 4}, {"id": "bo", "hp": 0}]);
+        let view = seen(&campaign(document, party), "ada");
+        for part in ["seats", "scene_actors"] {
+            let up: Vec<&Value> = rows(&view, part).map(|row| &row["alive"]).collect();
+            assert_eq!(up, [&json!(true), &json!(false)], "{part}");
+        }
+    }
+
+    #[test]
+    fn a_helper_beside_marked_actions_is_not_offered_to_players() {
+        let shown = |rules: Value| {
+            let document = json!({"version": 1, "procedures": rules});
+            let view = seen(&campaign(document, json!([{"id": "ada"}])), "ada");
+            rows(&view, "procedures")
+                .map(|row| row["player_action"] == true)
+                .collect::<Vec<_>>()
+        };
+        let marked = json!([{"id": "open", "player_action": true}, {"id": "mend"}]);
+        assert_eq!(shown(marked), [true, false]);
+        // A rulebook that marks nothing offers everything it holds.
+        assert_eq!(shown(json!([{"id": "open"}, {"id": "mend"}])), [true, true]);
     }
 }

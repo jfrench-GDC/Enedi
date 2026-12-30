@@ -18,11 +18,60 @@ pub fn seed(book: &Value) -> Value {
     let written = plan["sections"]
         .as_array()
         .is_some_and(|rows| !rows.is_empty());
-    if !written {
+    let plan = match written {
+        true => plan.clone(),
+        false => plain_plan(&book["character"]),
+    };
+    if plan.is_null() {
         return Value::Null;
     }
     json!({"plan": plan, "cast": book.get("characters").cloned().unwrap_or(json!([])),
            "name": book["name"]})
+}
+
+/// The form for a book that sets out only its sheet: the numbers a character
+/// has, how many points they may spend on them and how much they may carry.
+fn plain_plan(sheet: &Value) -> Value {
+    let whole = |value: &Value, unset: i64| value.as_i64().unwrap_or(unset);
+    let items: Vec<Value> = sheet["fields"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|row| row["type"].is_null() || row["type"] == "number")
+        .filter(|row| !word(row, "id").is_empty())
+        .map(|row| {
+            let low = whole(&row["min"], 0);
+            json!({"name": word(row, "id"), "min": low, "max": whole(&row["max"], low),
+                "start": whole(&row["initial"], low)})
+        })
+        .collect();
+    if items.is_empty() && !sheet["budget"].is_i64() && !sheet["loadout"].is_i64() {
+        return Value::Null;
+    }
+    let mut sections = vec![
+        json!({"id": "identity", "title": "Who they are", "kind": "fields",
+        "fields": [{"key": "name", "label": "Name", "type": "text", "required": true}]}),
+    ];
+    if !items.is_empty() {
+        let mut numbers = json!({"id": "numbers", "title": "Numbers", "kind": "ratings",
+            "key": "fields", "items": items});
+        if let Some(total) = sheet["budget"].as_i64() {
+            // Spending less than all of it is allowed.
+            numbers["budget"] = json!({"label": "Creation budget", "total": total, "spare": true});
+        }
+        sections.push(numbers);
+    }
+    for (key, title, least, most) in [
+        ("traits", "Traits", 1, 6),
+        ("drives", "Drives", 0, 3),
+        ("gear", "Gear", 0, whole(&sheet["loadout"], 12)),
+    ] {
+        sections.push(
+            json!({"id": key, "title": title, "kind": "list", "key": key,
+            "min": least, "max": most}),
+        );
+    }
+    json!({"version": creation_plan::VERSION, "title": "Character", "sections": sections})
 }
 
 fn word<'a>(row: &'a Value, key: &str) -> &'a str {
@@ -173,7 +222,7 @@ pub fn choose(campaign: &mut Value, seat: &str, command: &Value) -> Result<(), S
         sheet["name"] = row["name"].clone();
     }
     // What the scenario gives whoever sits here stays with the seat.
-    for key in ["inventory", "portrait", "location"] {
+    for key in ["inventory", "portrait", "location", "hp"] {
         if sheet[key].is_null() && !row[key].is_null() {
             sheet[key] = row[key].clone();
         }
@@ -215,7 +264,7 @@ fn forget_numbers(campaign: &mut Value, seat: &str) {
         .filter(|row| !row["sheet"].is_null())
         .map(|row| crate::offers::py_key(&[json!(seat), row["id"].clone()]))
         .collect();
-    let held = if campaign["session"].is_object() {
+    let held = if crate::session_host::begun(campaign).is_some() {
         "/session/values"
     } else {
         "/values"
@@ -283,6 +332,27 @@ mod tests {
         )
         .unwrap();
         assert_eq!(table["scenario"]["party"][1]["name"], "Mara");
+    }
+
+    #[test]
+    fn a_book_with_only_a_sheet_holds_a_character_to_its_limits() {
+        let mut table = campaign();
+        table["making"] = seed(&json!({"name": "Field", "character": {
+            "budget": 5, "loadout": 2, "fields": [
+                {"id": "nerve", "type": "number", "min": 0, "max": 6, "initial": 1},
+                {"id": "reach", "type": "number", "min": 0, "max": 6}]}}));
+        let build = |nerve: i64, gear: &[&str]| {
+            json!({"mode": "build", "sheet": {"name": "Isa", "traits": ["Steady"],
+                "fields": {"nerve": nerve, "reach": 2}, "gear": gear}})
+        };
+        let over = choose(&mut table, "ada", &build(4, &[]));
+        assert_eq!(over, Err("Creation budget: 6 spent of 5.".into()));
+        assert!(choose(&mut table, "ada", &build(9, &[])).is_err());
+        assert!(choose(&mut table, "ada", &build(3, &["a", "b", "c"])).is_err());
+        choose(&mut table, "ada", &build(3, &["a", "b"])).unwrap();
+        let fields = &table["scenario"]["party"][0]["fields"];
+        assert_eq!(fields, &json!({"nerve": 3, "reach": 2}));
+        assert!(seed(&json!({"character": {"fields": []}})).is_null());
     }
 
     #[test]

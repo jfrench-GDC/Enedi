@@ -21,6 +21,9 @@ struct Rng {
     fair: bool,
 }
 
+/// Dice set out for whichever roll comes next, in the order they are thrown.
+const ANY_ROLL: &str = "*";
+
 /// The dice a live table starts with.
 pub(crate) fn fair_dice(seed: i64) -> Value {
     json!({"state": seed, "fair": true})
@@ -88,6 +91,68 @@ fn a_live_table_rolls_different_faces_each_round() {
     }
     assert!(seen.len() > 200, "{} of 256 rounds came up", seen.len());
     assert!(shown.iter().all(|n| (900..=1100).contains(n)), "{shown:?}");
+}
+
+#[cfg(test)]
+#[test]
+fn a_session_that_was_never_played_starts_with_what_the_rulebook_deals() {
+    let document = json!({"version": 1, "revision": "1",
+        "resources": [{"id": "span", "owner": "shared", "min": 0, "max": 9, "initial": 2}],
+        "zones": [{"id": "river", "initial": ["rumour"]}],
+        "cards": [{"id": "rumour"}],
+        "procedures": [{"id": "look", "actor": "self", "inputs": [], "outputs": [],
+            "steps": [{"op": "commit"}]}]});
+    let look = |session: Value| -> Value {
+        let said = start(&session.to_string(), "look", "{}", "ada", "[]", false).unwrap();
+        serde_json::from_str(&said).unwrap()
+    };
+    let first = look(json!({"document": document}));
+    assert_eq!(first["zones"]["river"], json!(["rumour"]));
+    assert_eq!(first["values"][r#"["shared", "span"]"#], json!(2));
+    let later = look(json!({"document": document, "zones": {"river": []}}));
+    assert_eq!(later["zones"]["river"], json!([]));
+}
+
+#[cfg(test)]
+#[test]
+fn an_extra_die_is_kept_on_the_tape_that_the_table_shows() {
+    let session = json!({"force": {"pool": [6, 2, 5]},
+        "document": {"version": 1, "revision": "1", "procedures": [{"id": "throw",
+            "actor": "self", "inputs": [], "outputs": [], "steps": [
+                {"op": "roll", "as": "pool", "count": {"lit": 3}, "sides": 6, "again": 6},
+                {"op": "commit"}]}]}});
+    let said = start(&session.to_string(), "throw", "{}", "ada", "[]", false).unwrap();
+    let said: Value = serde_json::from_str(&said).unwrap();
+    let names: Vec<&str> = said["session"]["tape"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|row| row["name"].as_str())
+        .collect();
+    assert_eq!(names[..2], ["pool", "pool.explode"]);
+}
+
+#[cfg(test)]
+#[test]
+fn an_older_book_reads_a_number_from_the_resource_that_shares_its_name() {
+    let document = json!({"version": 1, "revision": "1",
+        "resources": [{"id": "force", "owner": "personal", "min": 0, "max": 9, "initial": 4},
+            {"id": "store", "owner": "shared", "min": 0, "max": 99, "initial": 0}],
+        "procedures": [{"id": "push", "label": "Push", "actor": "self", "player_action": true,
+            "inputs": [{"name": "force", "type": "number"}], "outputs": [],
+            "steps": [{"op": "adjust", "resource": "store", "amount": {"ref": "input.force"}}]}]});
+    let campaign = json!({"id": "t", "seed": 7, "seats": ["ada"], "current_location": "hall",
+        "document": document, "scenario": {"party": [{"id": "ada", "hp": 9}]}});
+    let view = crate::seat_view::view(&campaign, "ada", "pc", &Value::Null).unwrap();
+    // A number the player's screen sends is not taken.
+    let command = json!({"type": "play", "schema": 1, "id": "one", "procedure": "push",
+        "actor": "ada", "inputs": {"actor": "ada", "force": 9}, "view": view});
+    let said = play_body(&json!({"document": document}).to_string(), &command).unwrap();
+    assert_eq!(
+        said["session"]["values"][r#"["shared", "store"]"#],
+        json!(4),
+        "{said}"
+    );
 }
 
 trait OrOne {
@@ -272,8 +337,11 @@ pub fn replay_logged(session: &str, log: &str) -> Result<String, String> {
                 "note": "digest diverged",
             }));
         }
+        // A table that refused a command kept why, and the rules changed nothing.
+        let refused = prior["status"] == "refused" && prior["reason"].is_string();
         let replayed = match apply_command(&current, &request.to_string()) {
-            Ok(body) => serde_json::from_str(&body).map_err(|e| e.to_string())?,
+            Ok(body) => serde_json::from_str::<Value>(&body).map_err(|e| e.to_string())?,
+            Err(_) if refused => continue,
             Err(_) => {
                 divergences.push(json!({
                     "id": id,
@@ -282,6 +350,9 @@ pub fn replay_logged(session: &str, log: &str) -> Result<String, String> {
                 continue;
             }
         };
+        if refused && replayed["status"] == "refused" {
+            continue;
+        }
         for (field, note) in [
             ("command", "command diverged"),
             ("status", "status diverged"),
@@ -542,6 +613,19 @@ fn remember_command(mut finished: Value, session: &Value, command: &Value) -> Va
     finished
 }
 
+/// The session with a refused command in its log. The rules changed nothing, but
+/// the same request sent again gets this answer, whatever has happened since.
+pub(crate) fn remember_refusal(session: &Value, command: &Value, reason: &str) -> Value {
+    let refused = with_receipt(json!({"status": "refused"}), command);
+    let mut kept = session.clone();
+    let mut log = remember_command(refused, session, command)["command_log"].take();
+    if let Some(row) = command_identity(command).and_then(|id| log.get_mut(&id)) {
+        row["reason"] = json!(reason);
+        kept["command_log"] = log;
+    }
+    kept
+}
+
 /// Lookup keys, then fields the host rebuilds when it submits a seated command.
 ///
 /// The digest is the player's request: the command kind and the payload they
@@ -719,6 +803,42 @@ fn supplied_number(command: &Value, name: &str) -> bool {
         .is_some_and(profile_integer)
 }
 
+/// In a rulebook older than chosen sources, a number is read from the resource
+/// or the value that shares its name, never from what the player's screen sent.
+fn bind_shared_names(
+    session: &str,
+    command: &Value,
+    procedure: &str,
+    inputs: &mut Value,
+) -> Result<(), String> {
+    let session: Value = serde_json::from_str(session).map_err(|err| err.to_string())?;
+    let view = &command["view"];
+    let actor = [&inputs["actor"], &command["actor"]]
+        .into_iter()
+        .find_map(|name| name.as_str().filter(|name| !name.is_empty()));
+    let (Some(actor), true, false) = (
+        actor.map(str::to_string),
+        view.is_object() && inputs.is_object(),
+        crate::input_sources::explicit(&session["document"]),
+    ) else {
+        return Ok(());
+    };
+    let row = procedure_definition(&session, command, procedure);
+    let slots = row.as_ref().and_then(|row| row["inputs"].as_array());
+    for slot in slots.into_iter().flatten() {
+        let name = slot["name"].as_str().unwrap_or("");
+        if slot["type"] != "number" || !slot["source"].is_null() {
+            continue;
+        }
+        if !view["resources"][name].is_null() {
+            inputs[name] = json!(crate::offers::amount(view, name, &actor));
+        } else if profile_integer(&view["profile"][name]) {
+            inputs[name] = view["profile"][name].clone();
+        }
+    }
+    Ok(())
+}
+
 fn play_body(session: &str, command: &Value) -> Result<Value, String> {
     let procedure = command
         .get("procedure")
@@ -732,7 +852,8 @@ fn play_body(session: &str, command: &Value) -> Result<Value, String> {
             return Err(reason);
         }
     }
-    let inputs = command.get("inputs").cloned().unwrap_or_else(|| json!({}));
+    let mut inputs = command.get("inputs").cloned().unwrap_or_else(|| json!({}));
+    bind_shared_names(session, command, procedure, &mut inputs)?;
     let actor = command
         .get("actor")
         .and_then(Value::as_str)
@@ -1430,20 +1551,17 @@ impl Runner {
             .get("external_roller")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        runner.values = data
-            .get("values")
-            .and_then(Value::as_object)
-            .cloned()
-            .unwrap_or_default();
+        // A campaign that nobody has played yet starts from what the rulebook gives.
+        if let Some(values) = data.get("values").and_then(Value::as_object) {
+            runner.values = values.clone();
+        }
         runner.facts = match data.get("facts").and_then(Value::as_array) {
             Some(rows) => fact_ids(rows.iter().cloned()),
             None => fact_ids(arr(&runner.doc, "facts").into_iter().cloned()),
         };
-        runner.zones = data
-            .get("zones")
-            .and_then(Value::as_object)
-            .cloned()
-            .unwrap_or_default();
+        if let Some(zones) = data.get("zones").and_then(Value::as_object) {
+            runner.zones = zones.clone();
+        }
         if let Some(cards) = data.get("cards").and_then(Value::as_array) {
             runner.cards = cards.clone();
         }
@@ -1625,15 +1743,7 @@ impl Runner {
                 );
             }
         }
-        let mut zones = Obj::new();
-        for zone in arr(&doc, "zones") {
-            if let Some(id) = zone.get("id").and_then(Value::as_str) {
-                if crate::piles::personal(zone) {
-                    continue;
-                }
-                zones.insert(id.into(), zone.get("initial").cloned().unwrap_or(json!([])));
-            }
-        }
+        let zones = crate::staged::shared_piles(&doc);
         let cards = crate::piles::seed_cards(&doc)
             .as_array()
             .cloned()
@@ -2467,10 +2577,12 @@ impl Runner {
             let mut index = 0;
             while index < faces.len() && guard < 80 {
                 if faces[index] >= threshold {
-                    let extra = self
-                        .force_pop(&format!("{name}.explode"))
-                        .unwrap_or_else(|| self.rng.face(sides));
-                    faces.push(extra);
+                    let again = format!("{name}.explode");
+                    match self.force_pop(&again) {
+                        Some(face) => faces.push(face),
+                        // A thrown die is kept on the tape, so the table shows it.
+                        None => faces.extend(self.faces_for(&again, 1, sides)),
+                    }
                 }
                 index += 1;
                 guard += 1;
@@ -3594,71 +3706,7 @@ impl Runner {
     }
 
     fn seed_dice(&mut self, actor: &str) {
-        if self.dice.contains_key(actor) {
-            return;
-        }
-        let Some(rows) = self.doc.get("dice").and_then(Value::as_array) else {
-            return;
-        };
-        // Dice kept on the sheet come with the table's own copy of it.
-        if rows.is_empty() || rows.iter().any(|row| row["sheet"].is_string()) {
-            return;
-        }
-        self.dice.insert(actor.into(), json!(rows));
-    }
-
-    fn seed_pool(&mut self, actor: &str) {
-        if self.pool.contains_key(actor) {
-            return;
-        }
-        let staged = self
-            .doc
-            .get("pools")
-            .or_else(|| self.doc.get("pool"))
-            .and_then(Value::as_object);
-        let Some(staged) = staged else {
-            return;
-        };
-        if staged.is_empty() {
-            return;
-        }
-        self.pool
-            .insert(actor.into(), Value::Object(staged.clone()));
-    }
-
-    fn seed_blows(&mut self, actor: &str) {
-        if self.blows.contains_key(actor) {
-            return;
-        }
-        let Some(rows) = self.doc.get("blows").and_then(Value::as_array) else {
-            return;
-        };
-        if rows.is_empty() {
-            return;
-        }
-        let mut seeded = Obj::new();
-        for row in rows {
-            let Some(id) = row.get("id").and_then(Value::as_str) else {
-                continue;
-            };
-            let face = as_i64(row.get("face")).unwrap_or(0);
-            let ac = as_i64(row.get("ac")).unwrap_or(0);
-            let to_hit = as_i64(row.get("to_hit")).unwrap_or(0);
-            let defence = as_i64(row.get("defence")).unwrap_or(0);
-            seeded.insert(
-                id.into(),
-                json!({
-                    "face": face,
-                    "ac": ac,
-                    "to_hit": to_hit,
-                    "defence": defence,
-                    "would_hit": face + to_hit >= ac + defence,
-                }),
-            );
-        }
-        if !seeded.is_empty() {
-            self.blows.insert(actor.into(), Value::Object(seeded));
-        }
+        crate::staged::dice(&self.doc, &mut self.dice, actor);
     }
 
     fn face_room(
@@ -4585,12 +4633,7 @@ impl Runner {
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
-        let forced = self
-            .force
-            .get(name)
-            .and_then(Value::as_array)
-            .is_some_and(|faces| !faces.is_empty());
-        if !self.external_roller || forced {
+        if !self.external_roller || self.named_dice(name).is_some() {
             return Ok(Some(self.instrument_faces(name, count, &supply)?));
         }
         let key = self.key_of(self.stack.len() - 1);
@@ -4649,16 +4692,17 @@ impl Runner {
         supply: &[Value],
     ) -> Result<Vec<Value>, String> {
         let count = count.max(0) as usize;
-        let forced = self
-            .force
-            .get(name)
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        let taken = if !forced.is_empty() {
-            let mut nums: Vec<Value> = forced.iter().take(count).cloned().collect();
-            let rest = forced.into_iter().skip(count).collect::<Vec<_>>();
-            self.force.insert(name.into(), Value::Array(rest));
+        let taken = if let Some(key) = self.named_dice(name) {
+            let mut nums = self.take_named(&key, count);
+            if key == ANY_ROLL {
+                // These are throws of the die, not the faces it shows.
+                let total = supply_total(supply)?;
+                nums = nums
+                    .iter()
+                    .filter_map(i64_of)
+                    .map(|ticket| face_at(supply, ticket.min(total)))
+                    .collect::<Result<_, _>>()?;
+            }
             while nums.len() < count {
                 nums.push(self.roll_supply_face(supply)?);
             }
@@ -4690,12 +4734,7 @@ impl Runner {
         sides: i64,
     ) -> Result<Option<Vec<i64>>, String> {
         self.width = sides;
-        let forced = self
-            .force
-            .get(name)
-            .and_then(Value::as_array)
-            .is_some_and(|faces| !faces.is_empty());
-        if !self.external_roller || forced {
+        if !self.external_roller || self.named_dice(name).is_some() {
             return Ok(Some(self.faces_for(name, count, sides)));
         }
         let key = self.key_of(self.stack.len() - 1);
@@ -4749,16 +4788,15 @@ impl Runner {
 
     fn faces_for(&mut self, name: &str, count: i64, sides: i64) -> Vec<i64> {
         let count = count.max(0) as usize;
-        let forced = self
-            .force
-            .get(name)
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        let taken = if !forced.is_empty() {
-            let mut nums: Vec<i64> = forced.iter().take(count).filter_map(i64_of).collect();
-            let rest = forced.into_iter().skip(count).collect::<Vec<_>>();
-            self.force.insert(name.into(), Value::Array(rest));
+        let taken = if let Some(key) = self.named_dice(name) {
+            let mut nums: Vec<i64> = self
+                .take_named(&key, count)
+                .iter()
+                .filter_map(i64_of)
+                .collect();
+            if key == ANY_ROLL {
+                nums.iter_mut().for_each(|face| *face = (*face).min(sides));
+            }
             while nums.len() < count {
                 nums.push(self.rng.face(sides));
             }
@@ -4774,12 +4812,27 @@ impl Runner {
         taken
     }
 
+    /// Where a named roll's dice are set out, if a rehearsal or a test set any.
+    fn named_dice(&self, name: &str) -> Option<String> {
+        let set = |key: &str| {
+            let faces = self.force.get(key).and_then(Value::as_array);
+            faces.is_some_and(|faces| !faces.is_empty())
+        };
+        [name, ANY_ROLL]
+            .into_iter()
+            .find(|key| set(key))
+            .map(String::from)
+    }
+
+    fn take_named(&mut self, key: &str, count: usize) -> Vec<Value> {
+        let Some(faces) = self.force.get_mut(key).and_then(Value::as_array_mut) else {
+            return Vec::new();
+        };
+        faces.drain(..count.min(faces.len())).collect()
+    }
+
     fn force_pop(&mut self, name: &str) -> Option<i64> {
-        let list = self.force.get_mut(name)?.as_array_mut()?;
-        if list.is_empty() {
-            return None;
-        }
-        as_i64(Some(&list.remove(0)))
+        as_i64(self.take_named(name, 1).first())
     }
 
     fn family_roll(&mut self, step: &Value, faces: &[i64]) -> Result<&'static str, String> {
@@ -5459,8 +5512,8 @@ impl Runner {
 
     fn ensure_actor(&mut self, actor: &str) {
         self.seed_dice(actor);
-        self.seed_pool(actor);
-        self.seed_blows(actor);
+        crate::staged::pool(&self.doc, &mut self.pool, actor);
+        crate::staged::blows(&self.doc, &mut self.blows, actor);
         crate::piles::seed_personal(&self.doc, &mut self.zones, actor);
         let resources = self.resources.clone();
         for (rid, meta) in resources {

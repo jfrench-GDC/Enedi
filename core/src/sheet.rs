@@ -121,7 +121,8 @@ pub fn read(resources: &Value, sheet: &Value) -> Result<Value, String> {
                 "investigative" => field_at("investigative")?,
                 "stat" => field_at("stats")?,
                 "attribute" => field_at("ranks")?,
-                "modifier" => match field_at("modifiers")? {
+                // A scenario lists a character's modifiers as their abilities.
+                "modifier" => match field_at("modifiers")?.or(field_at("abilities")?) {
                     Some(v) if !v.is_null() => Some(v),
                     _ => field_at("proficiency")?,
                 },
@@ -328,6 +329,17 @@ pub fn seed(resources: &Value, sheet: &Value) -> Result<Value, String> {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn a_modifier_is_read_from_the_abilities_a_scenario_lists() {
+        let bound = json!({"m": {"sheet": {"modifier": "Wisdom"}, "min": -5, "max": 9}});
+        let read = |sheet: Value| read(&bound, &sheet).unwrap()["values"]["m"].clone();
+        assert_eq!(read(json!({"abilities": {"Wisdom": 4}})), json!(4));
+        assert_eq!(read(json!({"modifiers": {"Wisdom": 3}})), json!(3));
+        let both = json!({"modifiers": {"Wisdom": 3}, "abilities": {"Wisdom": 4}});
+        assert_eq!(read(both), json!(3));
+        assert_eq!(read(json!({"abilities": {"Wit": 1}})), Value::Null);
+    }
+
     #[test]
     fn a_linked_number_is_written_back_where_it_was_read() {
         let rules = json!({

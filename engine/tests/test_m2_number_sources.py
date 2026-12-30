@@ -4,9 +4,7 @@ import copy
 import json
 import unittest
 
-from dmcore import core_bridge, procedures, systems
-from dmcore.engine import EngineError
-from dmcore.procedures import ProcedureError
+from tests.host import EngineError, call, diagnose, systems
 
 from tests.test_m2_journeys import Seated, Table
 
@@ -54,7 +52,7 @@ class NumberSources(Seated):
                 kept = systems.profile_for(name, book=True)["procedures"]["procedures"][0]
                 self.assertEqual(kept["inputs"][0]["source"], {"ref": source})
                 table = Table(name)
-                pinned = table.engine.procedure_doc["procedures"][0]
+                pinned = table.campaign["document"]["procedures"][0]
                 self.assertEqual(pinned["inputs"], [])
                 self.assertEqual(pinned["steps"][0]["amount"], {"ref": source})
                 table.play("ada", "push", command_id="once")
@@ -101,11 +99,11 @@ class NumberSources(Seated):
         for source in (None, "resource.gone", "value.force", "value.open", "track.force"):
             with self.subTest(source=source):
                 document = book(source)
-                found = procedures.diagnose(document)
+                found = diagnose(document)
                 self.assertEqual([row["path"] for row in found], ["procedures.push.inputs.force.source"])
-                with self.assertRaisesRegex(ProcedureError, "inputs/0/source"):
-                    core_bridge.lower_inputs(document)
-                with self.assertRaises(ProcedureError):
+                with self.assertRaisesRegex(EngineError, "inputs/0/source"):
+                    call("lower", document)
+                with self.assertRaises(EngineError):
                     systems.save_profile({"id": "open", "name": "open", "family": "blank",
                                           "procedures": document, "procedures_intent": "replace"})
 
@@ -133,7 +131,7 @@ class NumberSources(Seated):
         document["procedures"][1]["steps"] = [
             {"op": "call", "procedure": "push", "inputs": {"force": {"lit": 9}}}]
         self.assertIn("the called action reads force from its own source",
-                      [row["message"] for row in procedures.diagnose(document)])
+                      [row["message"] for row in diagnose(document)])
         del document["procedures"][1]["steps"][0]["inputs"]
         table = Table(self.publish(document))
         table.play("ada", "rest")
@@ -149,7 +147,7 @@ class NumberSources(Seated):
         table = Table(self.publish(document), scene=scene)
         table.play("ada", "push")
         self.assertEqual(table.value("ada", "store"), 3)
-        table.engine.campaign.entities["ada"].data["fields"]["depth"] = 5
+        table.sheet("ada")["fields"]["depth"] = 5
         table.play("ada", "push")
         self.assertEqual(table.value("ada", "store"), 8)
         blocked = table.offer("bo", "push")["blocked"]
@@ -169,9 +167,9 @@ class NumberSources(Seated):
         # An unfinished action elsewhere in the draft does not stop this one.
         document["procedures"].append(_action(
             "later", _add({"ref": "input.force"}), inputs=[{"name": "force", "type": "number"}]))
-        tried = procedures.dispatch({"command": "sample", "document": document, "procedure": "push"})
+        tried = call("dispatch", {"command": "sample", "document": document, "procedure": "push"})
         self.assertEqual(tried["result"]["changes"], ["Store · 0 → 2"])
-        later = procedures.dispatch({"command": "sample", "document": document, "procedure": "later"})
+        later = call("dispatch", {"command": "sample", "document": document, "procedure": "later"})
         self.assertIsNone(later["result"])
         self.assertEqual(later["diagnostics"][0]["path"], "procedures.later.inputs.force.source")
 
@@ -179,15 +177,15 @@ class NumberSources(Seated):
         document = book()
         del document["binding_version"]
         before = copy.deepcopy(document)
-        self.assertEqual(core_bridge.lower_inputs(document), before)
+        self.assertEqual(call("lower", document), before)
         table = Table(self.publish(document))
-        self.assertEqual(table.engine.procedure_doc["procedures"][0]["inputs"],
+        self.assertEqual(table.campaign["document"]["procedures"][0]["inputs"],
                          before["procedures"][0]["inputs"])
         table.play("ada", "push")
         self.assertEqual(table.reload().value("ada", "store"), 4)
         document["procedures"][0]["inputs"][0]["source"] = {"ref": "resource.focus"}
         self.assertIn("a chosen source needs binding version 2",
-                      [row["message"] for row in procedures.diagnose(document)])
+                      [row["message"] for row in diagnose(document)])
 
 
 if __name__ == "__main__":

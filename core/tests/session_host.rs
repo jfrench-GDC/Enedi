@@ -434,7 +434,8 @@ fn the_http_host_reads_the_body_hides_secrets_and_refuses_a_player_shutdown() {
         .unwrap();
     assert_eq!(still["code"], "VISIBLE");
     assert_eq!(still["view"]["document"], procedure_campaign()["document"]);
-    assert!(still["view"].get("session").is_none());
+    // The refusal is kept, and none of the forged rules are.
+    assert!(!still.to_string().contains("pwned"), "{still}");
     let gm = post(
         addr,
         r#"{"op":"authenticate","connection_id":"gm","token":"host-token"}"#,

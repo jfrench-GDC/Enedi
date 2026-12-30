@@ -1531,18 +1531,12 @@ fn track_value(view: &Value, track: &str) -> i64 {
 
 pub(crate) fn track_of(view: &Value, track: &str, actor: &str) -> i64 {
     let meta = &view["tracks"][track];
-    let keys = track_slot(meta, track, actor);
-    let key = py_key(&keys);
+    let key = py_key(&track_slot(meta, track, actor));
     view.get("values")
         .and_then(|values| values.get(&key))
         .and_then(i64_of)
-        .unwrap_or_else(|| {
-            if keys.len() == 3 {
-                meta.get("initial").and_then(i64_of).unwrap_or(0)
-            } else {
-                0
-            }
-        })
+        .or_else(|| meta.get("initial").and_then(i64_of))
+        .unwrap_or(0)
 }
 
 pub(crate) fn track_slot(meta: &Value, track: &str, actor: &str) -> Vec<Value> {

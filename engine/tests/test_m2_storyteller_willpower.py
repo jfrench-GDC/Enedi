@@ -8,27 +8,18 @@ before the spend. Exploding tens, initiative, and health penalties stay on the
 catalog. Storyteller stays a Python builtin.
 """
 
-import copy
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dmcore import core_bridge, engines, procedures, systems
-from dmcore.blank_play import storyteller_willpower_document
-from dmcore.contract import compile_profile
-from dmcore.dice import roller_from_campaign
-from dmcore.engine import Engine, EngineError
-from dmcore.playtest_stats import replay_playthrough
-from dmcore.procedure_play import panel
-from dmcore.procedures import Runner, run
-from dmcore.scenario import Scenario
-from dmcore.session import execute_action
-from dmcore.state import StateStore
+from tests.blank_books import storyteller_willpower_document
+from tests.host import (
+    call, compile_profile, diagnose, Engine, EngineError, execute_action, FakeRoller, panel,
+    replay_playthrough, run, Runner, Scenario, StateStore, systems,
+)
 
-from tests._util import FakeRoller
 
-DIFFICULTY = 6
 ADA_DEX = 3
 BO_DEX = 2
 ADA_ATHLETICS = 2
@@ -54,31 +45,6 @@ def _party():
     ]
 
 
-def _engine(faces=None):
-    scene = Scenario.from_dict({
-        "id": "t", "ruleset": "storyteller", "starting_location": "room",
-        "locations": [{"id": "room", "name": "Room"}],
-        "objectives": [{"name": "Try"}],
-        "party": _party(),
-    })
-    engine = Engine(scene.build_campaign("c"))
-    engine.roller = FakeRoller(faces or [])
-    return engine
-
-
-def _sheet(engine, actor):
-    entity = engine._resolve(actor)
-    data = entity.data
-    return {
-        "hp": entity.hp,
-        "attributes": copy.deepcopy(data.get("attributes")),
-        "skills": copy.deepcopy(data.get("skills")),
-        "conditions": list(data.get("conditions") or []),
-        "health_marked": data.get("health_marked"),
-        "willpower": data.get("willpower"),
-    }
-
-
 def _kept(result, resource, actor="ada"):
     import json
     return result["values"][json.dumps([actor, resource])]
@@ -94,64 +60,12 @@ def _offer(engine, actor):
     return next(row for row in rows if row["id"] == "willpower")
 
 
-class PythonStorytellerWillpower(unittest.TestCase):
-    """The catalog decision, recorded before the procedures route plays it."""
-
-    def test_catalog_willpower_adds_an_automatic_success_and_leaves_sheets(self):
-        engine = _engine([2, 3, 4, 5, 2, 6, 7, 2, 3, 4])
-        ada = _sheet(engine, "ada")
-        bo = _sheet(engine, "bo")
-        events = len(engine.campaign.event_log)
-
-        bare = engines.storyteller.willpower_success(0, spent=1)
-        self.assertTrue(bare.success)
-        self.assertEqual(bare.total, 1)
-        self.assertEqual(bare.modifier, 1)
-        self.assertEqual(bare.detail["willpower_spent"], 1)
-        self.assertEqual(bare.detail["prior"], 0)
-
-        boosted = engines.storyteller.willpower_success(2, spent=1)
-        self.assertTrue(boosted.success)
-        self.assertEqual(boosted.total, 3)
-        self.assertEqual(boosted.detail["prior"], 2)
-
-        applied = engines.storyteller.apply_willpower(
-            engines.storyteller.roll([6, 7, 2], difficulty=DIFFICULTY), spent=1,
-        )
-        self.assertTrue(applied.success)
-        self.assertEqual(applied.total, 3)
-        self.assertEqual(applied.detail["willpower_spent"], 1)
-        self.assertEqual(applied.detail["prior_successes"], 2)
-
-        check = engine.system_check("ada", "Dexterity+Athletics", dc=DIFFICULTY)
-        self.assertFalse(check.success)
-        self.assertEqual(_sheet(engine, "ada"), ada)
-        self.assertEqual(_sheet(engine, "bo"), bo)
-        hit = engine.system_check("ada", "Dexterity+Athletics", dc=DIFFICULTY)
-        self.assertTrue(hit.success)
-        self.assertEqual(hit.total, 2)
-        self.assertEqual(_sheet(engine, "ada"), ada)
-        self.assertEqual(_sheet(engine, "bo"), bo)
-        self.assertEqual(len(engine.campaign.event_log), events)
-        self.assertEqual(
-            engine._resolve("ada").data["skills"]["Athletics"], ADA_ATHLETICS,
-        )
-        self.assertEqual(
-            engine._resolve("bo").data["skills"]["Athletics"], BO_ATHLETICS,
-        )
-        soak = engines.storyteller.soak([6, 7, 2], difficulty=DIFFICULTY)
-        self.assertTrue(soak.success)
-        self.assertEqual(soak.total, 2)
-        exploded = engines.storyteller.roll([10, 8, 9], difficulty=8, again=10)
-        self.assertEqual(exploded.total, 3)
-        self.assertEqual(engines.storyteller.health_penalty(2), -1)
-        self.assertEqual(
-            engines.storyteller.initiative(7, ADA_DEX, 2), 7 + ADA_DEX + 2,
-        )
+class WrittenStorytellerWillpower(unittest.TestCase):
+    """The book itself, before a table plays it."""
 
     def test_the_procedure_spends_willpower_and_raises_successes(self):
         doc = storyteller_willpower_document(willpower=1, successes=0)
-        self.assertEqual(procedures.diagnose(doc), [])
+        self.assertEqual(diagnose(doc), [])
         spend = next(row for row in doc["procedures"] if row["id"] == "willpower")
         self.assertEqual(spend["cost"], [{"resource": "willpower", "amount": 1}])
         self.assertEqual(spend["available"], {
@@ -207,7 +121,6 @@ class PythonStorytellerWillpower(unittest.TestCase):
         self.assertEqual(runner.values[("ada", "successes")], 1)
 
 
-@unittest.skipUnless(core_bridge.rust_available(), "the Rust core is not built")
 class RustStorytellerWillpower(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -243,13 +156,13 @@ class RustStorytellerWillpower(unittest.TestCase):
 
     def test_the_compiler_spends_willpower_and_raises_successes(self):
         doc = storyteller_willpower_document(willpower=1, successes=0)
-        self.assertEqual(procedures.diagnose(doc), [])
+        self.assertEqual(diagnose(doc), [])
         profile = {
             "id": "storyteller-willpower", "name": "Storyteller willpower",
             "family": "blank", "sheet": "written", "runtime_status": "procedures",
             "built_in": False, "procedures": doc,
         }
-        imported = core_bridge.import_checks(profile)
+        imported = call("import_checks", profile)
         steps = next(
             row["steps"] for row in imported["draft"]["rules"]["procedures"]
             if row["id"] == "willpower"
@@ -282,148 +195,47 @@ class RustStorytellerWillpower(unittest.TestCase):
 
     def test_a_new_campaign_spends_one_seat_and_refuses_empty_willpower(self):
         engine = self._open("storyteller-willpower-rust", willpower=1)
-        with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
-            with core_bridge.python_gameplay_disabled():
-                offer = _offer(engine, "ada")
-                self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.RUST)
-                self.assertEqual(offer["target"], "self")
-                self.assertEqual(offer["cost"], {"willpower": 1})
-                self.assertFalse(offer["blocked"])
-                self.assertEqual(_current(engine, "ada", "willpower"), 1)
-                self.assertEqual(_current(engine, "bo", "willpower"), 1)
-                self.assertEqual(_current(engine, "ada", "successes"), 0)
-                self.assertEqual(_current(engine, "bo", "successes"), 0)
-                self.assertEqual(_current(engine, "ada", "hp"), 10)
-                self.assertEqual(_current(engine, "bo", "hp"), 10)
-                self.assertEqual(engine._resolve("ada").hp, 10)
-                self.assertEqual(engine._resolve("bo").hp, 9)
+        offer = _offer(engine, "ada")
+        self.assertEqual(offer["target"], "self")
+        self.assertEqual(offer["cost"], {"willpower": 1})
+        self.assertFalse(offer["blocked"])
+        self.assertEqual(_current(engine, "ada", "willpower"), 1)
+        self.assertEqual(_current(engine, "bo", "willpower"), 1)
+        self.assertEqual(_current(engine, "ada", "successes"), 0)
+        self.assertEqual(_current(engine, "bo", "successes"), 0)
+        self.assertEqual(_current(engine, "ada", "hp"), 10)
+        self.assertEqual(_current(engine, "bo", "hp"), 10)
+        self.assertEqual(engine._resolve("ada").hp, 10)
+        self.assertEqual(engine._resolve("bo").hp, 9)
 
-                before = engine.campaign.state_signature()
-                with self.assertRaises(EngineError) as aimed:
-                    execute_action(
-                        {"type": "kernel_action", "actor": "bo", "action": "willpower",
-                         "target": "ada", "command_id": "will-ada"},
-                        engine,
-                    )
-                self.assertIn("yourself", str(aimed.exception).lower())
-                self.assertEqual(engine.campaign.state_signature(), before)
-                self.assertEqual(engine.roller.history, [])
-                self.assertEqual(_current(engine, "ada", "willpower"), 1)
-                self.assertEqual(_current(engine, "bo", "willpower"), 1)
+        before = engine.campaign.state_signature()
+        with self.assertRaises(EngineError) as aimed:
+            execute_action(
+                {"type": "kernel_action", "actor": "bo", "action": "willpower",
+                 "target": "ada", "command_id": "will-ada"},
+                engine,
+            )
+        self.assertIn("yourself", str(aimed.exception).lower())
+        self.assertEqual(engine.campaign.state_signature(), before)
+        self.assertEqual(engine.roller.history, [])
+        self.assertEqual(_current(engine, "ada", "willpower"), 1)
+        self.assertEqual(_current(engine, "bo", "willpower"), 1)
 
-                spent = execute_action(
-                    {"type": "kernel_action", "actor": "ada", "action": "willpower",
-                     "command_id": "will-ada-ok"},
-                    engine,
-                )
-                self.assertEqual(spent["outcome"]["id"], "resolved")
-                self.assertIsNone(spent.get("roll"))
-                self.assertEqual(engine.roller.history, [])
-                self.assertEqual(_current(engine, "ada", "willpower"), 0)
-                self.assertEqual(_current(engine, "ada", "successes"), 1)
-                self.assertEqual(_current(engine, "ada", "hp"), 10)
-                self.assertEqual(_current(engine, "bo", "willpower"), 1)
-                self.assertEqual(_current(engine, "bo", "successes"), 0)
-                self.assertEqual(_current(engine, "bo", "hp"), 10)
-                self.assertEqual(engine._resolve("ada").hp, 10)
-                self.assertEqual(engine._resolve("bo").hp, 9)
-                self.assertEqual(
-                    engine._resolve("ada").data["attributes"]["Dexterity"], ADA_DEX,
-                )
-                self.assertEqual(
-                    engine._resolve("bo").data["attributes"]["Dexterity"], BO_DEX,
-                )
-                self.assertEqual(_offer(engine, "ada")["blocked"], "Requirement not met")
-                self.assertFalse(_offer(engine, "bo")["blocked"])
-
-                with self.assertRaises(EngineError) as empty:
-                    execute_action(
-                        {"type": "kernel_action", "actor": "ada", "action": "willpower",
-                         "command_id": "will-ada-again"},
-                        engine,
-                    )
-                self.assertIn("Requirement not met", str(empty.exception))
-                self.assertEqual(_current(engine, "ada", "willpower"), 0)
-                self.assertEqual(_current(engine, "ada", "successes"), 1)
-                self.assertEqual(_current(engine, "bo", "willpower"), 1)
-                self.assertEqual(_current(engine, "bo", "successes"), 0)
-
-                other = execute_action(
-                    {"type": "kernel_action", "actor": "bo", "action": "willpower",
-                     "command_id": "will-bo"},
-                    engine,
-                )
-                self.assertEqual(other["outcome"]["id"], "resolved")
-                self.assertEqual(_current(engine, "bo", "willpower"), 0)
-                self.assertEqual(_current(engine, "bo", "successes"), 1)
-                self.assertEqual(_current(engine, "ada", "willpower"), 0)
-                self.assertEqual(_current(engine, "ada", "successes"), 1)
-
-                replayed = replay_playthrough(self.store, engine.campaign.id)
-                self.assertTrue(replayed["ok"], replayed.get("divergences"))
-
-        restored = Engine(
-            self.store.load_campaign(engine.campaign.id),
-            store=self.store,
-            roller=roller_from_campaign(self.store.load_campaign(engine.campaign.id)),
-        )
-        self.assertEqual(restored.campaign.procedure_state.get("executor"), core_bridge.RUST)
-        self.assertEqual(_current(restored, "ada", "willpower"), 0)
-        self.assertEqual(_current(restored, "bo", "willpower"), 0)
-        self.assertEqual(_current(restored, "ada", "successes"), 1)
-        self.assertEqual(_current(restored, "bo", "successes"), 1)
-        self.assertEqual(_current(restored, "ada", "hp"), 10)
-        self.assertEqual(_current(restored, "bo", "hp"), 10)
-        self.assertEqual(systems.resolve_runtime("storyteller"), {"kind": "builtin"})
-
-    def test_an_empty_willpower_campaign_refuses_before_the_spend(self):
-        engine = self._open("storyteller-willpower-empty", willpower=0)
-        with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
-            with core_bridge.python_gameplay_disabled():
-                self.assertEqual(_offer(engine, "ada")["blocked"], "Requirement not met")
-                self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.RUST)
-                before = engine.campaign.state_signature()
-                with self.assertRaises(EngineError) as empty:
-                    execute_action(
-                        {"type": "kernel_action", "actor": "ada", "action": "willpower",
-                         "command_id": "will-empty"},
-                        engine,
-                    )
-                self.assertIn("Requirement not met", str(empty.exception))
-                self.assertEqual(engine.campaign.state_signature(), before)
-                self.assertEqual(engine.roller.history, [])
-                self.assertEqual(_current(engine, "ada", "willpower"), 0)
-                self.assertEqual(_current(engine, "ada", "successes"), 0)
-                self.assertEqual(_current(engine, "bo", "willpower"), 0)
-                self.assertEqual(_current(engine, "bo", "successes"), 0)
-
-    def test_a_played_unpinned_save_stays_on_python(self):
-        engine = self._open("storyteller-willpower-python", willpower=1)
-        engine.campaign.procedure_state = {"done_procs": ["older"]}
-        engine.roller = FakeRoller([])
-        self.assertFalse(_offer(engine, "ada")["blocked"])
-        self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.PYTHON)
         spent = execute_action(
-            {"type": "kernel_action", "actor": "ada", "action": "willpower"},
+            {"type": "kernel_action", "actor": "ada", "action": "willpower",
+             "command_id": "will-ada-ok"},
             engine,
         )
         self.assertEqual(spent["outcome"]["id"], "resolved")
-        self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.PYTHON)
+        self.assertIsNone(spent.get("roll"))
+        self.assertEqual(engine.roller.history, [])
         self.assertEqual(_current(engine, "ada", "willpower"), 0)
         self.assertEqual(_current(engine, "ada", "successes"), 1)
+        self.assertEqual(_current(engine, "ada", "hp"), 10)
         self.assertEqual(_current(engine, "bo", "willpower"), 1)
         self.assertEqual(_current(engine, "bo", "successes"), 0)
-        self.assertEqual(_offer(engine, "ada")["blocked"], "Requirement not met")
-        self.assertFalse(_offer(engine, "bo")["blocked"])
-        other = execute_action(
-            {"type": "kernel_action", "actor": "bo", "action": "willpower"},
-            engine,
-        )
-        self.assertEqual(other["outcome"]["id"], "resolved")
-        self.assertEqual(_current(engine, "bo", "willpower"), 0)
-        self.assertEqual(_current(engine, "bo", "successes"), 1)
-        self.assertEqual(_current(engine, "ada", "willpower"), 0)
-        self.assertEqual(_current(engine, "ada", "successes"), 1)
+        self.assertEqual(_current(engine, "bo", "hp"), 10)
+        self.assertEqual(engine._resolve("ada").hp, 10)
         self.assertEqual(engine._resolve("bo").hp, 9)
         self.assertEqual(
             engine._resolve("ada").data["attributes"]["Dexterity"], ADA_DEX,
@@ -431,4 +243,60 @@ class RustStorytellerWillpower(unittest.TestCase):
         self.assertEqual(
             engine._resolve("bo").data["attributes"]["Dexterity"], BO_DEX,
         )
-        self.assertEqual(systems.resolve_runtime("storyteller"), {"kind": "builtin"})
+        self.assertEqual(_offer(engine, "ada")["blocked"], "Requirement not met")
+        self.assertFalse(_offer(engine, "bo")["blocked"])
+
+        with self.assertRaises(EngineError) as empty:
+            execute_action(
+                {"type": "kernel_action", "actor": "ada", "action": "willpower",
+                 "command_id": "will-ada-again"},
+                engine,
+            )
+        self.assertIn("Requirement not met", str(empty.exception))
+        self.assertEqual(_current(engine, "ada", "willpower"), 0)
+        self.assertEqual(_current(engine, "ada", "successes"), 1)
+        self.assertEqual(_current(engine, "bo", "willpower"), 1)
+        self.assertEqual(_current(engine, "bo", "successes"), 0)
+
+        other = execute_action(
+            {"type": "kernel_action", "actor": "bo", "action": "willpower",
+             "command_id": "will-bo"},
+            engine,
+        )
+        self.assertEqual(other["outcome"]["id"], "resolved")
+        self.assertEqual(_current(engine, "bo", "willpower"), 0)
+        self.assertEqual(_current(engine, "bo", "successes"), 1)
+        self.assertEqual(_current(engine, "ada", "willpower"), 0)
+        self.assertEqual(_current(engine, "ada", "successes"), 1)
+
+        replayed = replay_playthrough(self.store, engine.campaign.id)
+        self.assertTrue(replayed["ok"], replayed.get("divergences"))
+
+        restored = Engine(
+            self.store.load_campaign(engine.campaign.id),
+            store=self.store,
+        )
+        self.assertEqual(_current(restored, "ada", "willpower"), 0)
+        self.assertEqual(_current(restored, "bo", "willpower"), 0)
+        self.assertEqual(_current(restored, "ada", "successes"), 1)
+        self.assertEqual(_current(restored, "bo", "successes"), 1)
+        self.assertEqual(_current(restored, "ada", "hp"), 10)
+        self.assertEqual(_current(restored, "bo", "hp"), 10)
+
+    def test_an_empty_willpower_campaign_refuses_before_the_spend(self):
+        engine = self._open("storyteller-willpower-empty", willpower=0)
+        self.assertEqual(_offer(engine, "ada")["blocked"], "Requirement not met")
+        before = engine.campaign.state_signature()
+        with self.assertRaises(EngineError) as empty:
+            execute_action(
+                {"type": "kernel_action", "actor": "ada", "action": "willpower",
+                 "command_id": "will-empty"},
+                engine,
+            )
+        self.assertIn("Requirement not met", str(empty.exception))
+        self.assertEqual(engine.campaign.state_signature(), before)
+        self.assertEqual(engine.roller.history, [])
+        self.assertEqual(_current(engine, "ada", "willpower"), 0)
+        self.assertEqual(_current(engine, "ada", "successes"), 0)
+        self.assertEqual(_current(engine, "bo", "willpower"), 0)
+        self.assertEqual(_current(engine, "bo", "successes"), 0)

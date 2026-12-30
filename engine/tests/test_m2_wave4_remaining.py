@@ -2,13 +2,12 @@
 
 import unittest
 
-from dmcore import procedures
-from dmcore.blank_play import (
-    amber_auction_document, amber_stuff_document, fitd_clock_document,
-    fitd_harm_document, fitd_push_die_document, fitd_trauma_document,
-    gumshoe_spend_two_document, gumshoe_test_document, hunger_document,
+from tests.blank_books import (
+    amber_auction_document, amber_stuff_document, fitd_clock_document, fitd_harm_document,
+    fitd_push_die_document, fitd_trauma_document, gumshoe_spend_two_document,
+    gumshoe_test_document, hunger_document,
 )
-from dmcore.procedures import run
+from tests.host import diagnose, run
 
 
 def _kept(result, resource, actor="ada"):
@@ -19,7 +18,7 @@ def _kept(result, resource, actor="ada"):
 class SeatedRemainingWave4(unittest.TestCase):
     def test_push_pays_stress_and_rolls_the_extra_die(self):
         doc = fitd_push_die_document(rating=2, stress=1)
-        self.assertEqual(procedures.diagnose(doc), [])
+        self.assertEqual(diagnose(doc), [])
         made = run(doc, "push", {}, force={"die": [3, 6, 2]}, actor="ada")
         self.assertEqual(made["outputs"]["face"], 6)
         self.assertEqual(made["outputs"]["stress"], 3)

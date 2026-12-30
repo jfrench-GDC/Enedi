@@ -163,13 +163,15 @@ class Table:
         return json.loads(row[0])["campaigns"]["t"]
 
     def settled(self):
+        """The commands that changed the game. A refusal is kept too, as an answer to its own id."""
         db = sqlite3.connect(self.folder / "t.sqlite")
         try:
             rows = db.execute("SELECT id, body FROM session_command WHERE kind='receipts' "
                               "ORDER BY rowid").fetchall()
         finally:
             db.close()
-        return [(ident, json.loads(body)) for ident, body in rows]
+        kept = [(ident, json.loads(body)) for ident, body in rows]
+        return [(ident, body) for ident, body in kept if body.get("kind") != "refusal"]
 
 
 def _answers(state):
