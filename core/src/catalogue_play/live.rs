@@ -18,7 +18,7 @@ use super::value::*;
 use crate::game_files;
 use crate::host_store::{HostAction, SeatedIdentity};
 use crate::scenario_seed::{campaign_from_scenario, scenario_is_catalog};
-use crate::store::Store;
+use crate::store::{newer_than_this, Store};
 use crate::{content, gm_desk, media, scenario_check};
 
 /// Every shipped ruleset these tables play, made by `studio/build_catalog.py`.
@@ -710,6 +710,10 @@ fn begun(campaign: &Value) -> bool {
 /// Refuse a save that only the Python rules could go on with, before the table
 /// writes anything. Whatever else is wrong with the table is said as it opens.
 pub fn refuse_old(scenario: &Path, database: &str, table: &str) -> Result<(), String> {
+    let beside = game_files::catalog_database(database);
+    if [database, beside.as_str()].into_iter().any(newer_than_this) {
+        return Err(UNKNOWN_SAVE.into());
+    }
     if !scenario_is_catalog(scenario).unwrap_or(true) {
         // Another game's save waits in the file while this one is on the table. A save
         // whose scenario is only the table's name does not say which game it is.

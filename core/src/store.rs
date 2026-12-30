@@ -66,6 +66,17 @@ pub(crate) fn supported_schema(conn: &Connection, path: &str) -> Result<i32, Str
     Ok(ver)
 }
 
+/// Whether a later Enedi wrote this file, in a form that this one cannot read.
+pub(crate) fn newer_than_this(path: &str) -> bool {
+    if !std::path::Path::new(path).is_file() {
+        return false;
+    }
+    let read = |conn: Connection| conn.query_row("PRAGMA user_version", [], |row| row.get(0));
+    open_still(path)
+        .and_then(read)
+        .is_ok_and(|form: i32| form > SCHEMA_VERSION)
+}
+
 /// Open a file that nothing changes, without its locks and its log.
 fn open_still(path: &str) -> rusqlite::Result<Connection> {
     let path = path.replace('%', "%25").replace('?', "%3f");
