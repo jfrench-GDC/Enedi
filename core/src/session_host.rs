@@ -959,17 +959,6 @@ fn apply_attached(
     body
 }
 
-/// Say what the table took a typed line for, so that nobody is moved, or made to
-/// strike, by words alone and left to wonder why.
-fn tell_typed(next: &mut HostState, connection_id: &str, words: String) {
-    if !words.is_empty() {
-        next.transcript.push(json!({
-            "connection_id": connection_id, "role": "system", "text": words,
-            "meta": {"kind": "typed"},
-        }));
-    }
-}
-
 /// Put what the rules made of the table back in the campaign.
 pub(crate) fn keep_session(
     saved: &mut Value,
@@ -999,6 +988,17 @@ pub(crate) fn keep_session(
     seat_view::keep_journey(saved);
     scenario_play::settle_rule(saved);
     Ok(())
+}
+
+/// Say what the table took a typed line for, so that nobody is moved, or made to
+/// strike, by words alone and left to wonder why.
+fn tell_typed(next: &mut HostState, connection_id: &str, words: String) {
+    if !words.is_empty() {
+        next.transcript.push(json!({
+            "connection_id": connection_id, "role": "system", "text": words,
+            "meta": {"kind": "typed"},
+        }));
+    }
 }
 
 /// The dice of the last command that threw any, for the desk to show.
