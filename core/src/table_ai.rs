@@ -345,7 +345,8 @@ pub fn turn(
         };
         // A small model can send an earlier reply again, word for word.
         let parrots = !again && model.kind != SCRIPTED && !played && told.contains(&words.as_str());
-        let words = if again && words.is_empty() {
+        let old = words.is_empty() || told.contains(&words.as_str());
+        let words = if again && old && !repeat.is_empty() {
             std::mem::take(&mut repeat)
         } else {
             words
@@ -450,9 +451,15 @@ fn play_line(
             .or_else(|| typed_line::you(now, &people, said.line));
         let done: Vec<&Choice> = tried.iter().map(|(_, done)| done).collect();
         let mut picked = reading.choice;
+        // The words name another thing than the pick strikes with.
+        let named =
+            picked.and_then(|at| typed_line::with_the_thing_named(&now, said.line, at, &choices));
+        picked = named.or(picked);
         if let Some(choice) = picked.map(|at| &choices[at]) {
             let known = choice.blocked == typed_line::DONE;
-            let mut meant = !known && typed_line::plainly(said.line, choice, &done);
+            // Taking a thing in hand strikes nobody, so it needs no second look.
+            let in_hand = named.is_some() && !choice.command["target"].is_string();
+            let mut meant = !known && (in_hand || typed_line::plainly(said.line, choice, &done));
             // A second look, so that no press comes of a misread line. A later
             // step that goes somewhere has to be in the words themselves.
             // A second guess, after one was turned down, is more often wrong. It
@@ -481,7 +488,10 @@ fn play_line(
         };
         let refused = |why: &str| Some(format!("{}. {why}.", choice.label));
         if !choice.blocked.is_empty() {
-            outcome.refused = refused(&choice.blocked);
+            // After a step that was played, only what the words name was tried.
+            if done.is_empty() || typed_line::plainly(said.line, &choice, &done) {
+                outcome.refused = refused(&choice.blocked);
+            }
             break;
         }
         let done = Choice {

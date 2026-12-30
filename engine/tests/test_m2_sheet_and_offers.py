@@ -2,14 +2,12 @@
 
 Every table here is an original published book with two seats and Python gameplay off.
 """
-from __future__ import annotations
 
 import json
 
 import pytest
 
-from dmcore.engine import EngineError
-from dmcore.session import execute_action
+from tests.host import EngineError, call, execute_action, seat
 from tests._m2_projects import (
     action, adjust, book, calc, published, ref, refused_publication, resource, roll, seed_for, total,
 )
@@ -195,7 +193,10 @@ def test_an_unavailable_target_draws_and_spends_nothing(target):
 
 
 def test_a_dead_or_departed_target_stops_being_offered():
-    with published(crew_book("fallen")) as table:
+    fallen = crew_book("fallen")
+    fallen["procedures"]["resources"].append(resource("health", 9, sheet={"entry": "hp"}))
+    with published(fallen) as table:
+        assert "haul" in table.offers()
         table.engine.campaign.entities["bo"].data["hp"] = 0
         assert "haul" not in table.offers()
         table.refuse("haul", target="bo")

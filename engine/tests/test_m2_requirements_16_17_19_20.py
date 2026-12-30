@@ -9,11 +9,10 @@ clause does not name stayed where it was.
 import json
 from copy import deepcopy
 
-from dmcore import creation, systems
-from dmcore.contract import compile_profile
 
 from tests._m2_clauses import Clauses, change as _change
-from tests.test_m2_journeys import WORLD, Table, _document
+from tests.rust_table import Refused
+from tests.test_m2_journeys import Table, _document
 
 
 def _roll(against, *plus, sides=6):
@@ -96,22 +95,31 @@ class Requirement16(Clauses):
         self.assertFalse(self.won(table, "bo", "reward-tie"), "another character did not train")
 
     def test_requirement_16_character_creation_budgets(self):
-        ada = {"name": "Ada", "traits": ["Steady"], "nerve": 3, "reach": 2}
-        profile = {"id": "field", "family": "blank", "character": self.SHEET}
-        self.assertTrue(creation.check("field", ada, profile=profile)["ok"])
-        sheeted = self.sheeted()
-        self.publish(_document(sheeted["journeys"], resources=sheeted["resources"]), name="field", character=self.SHEET)
-        over = creation.check("field", {**ada, "reach": 3}, profile=profile)
-        self.assertEqual((over["ok"], over["issues"]), (False, ["Creation budget: 6 spent of 5."]))
-        table = Table("field", scene={"party": [{"id": "ada", "name": "Ada", "hp": 10},
+        def ada(reach):
+            return {"name": "Ada", "traits": ["Steady"], "fields": {"nerve": 3, "reach": reach}}
+
+        def table(name, budget):
+            sheeted = self.sheeted()
+            self.publish(_document(sheeted["journeys"], resources=sheeted["resources"]), name=name,
+                         character={**self.SHEET, "budget": budget})
+            return Table(name, scene={"party": [{"id": "ada", "name": "Ada", "hp": 10},
                                                 {"id": "bo", "name": "Bo", "hp": 10}]})
-        with self.refused(table):
-            table.engine.choose_character("ada", "build", sheet={**ada, "reach": 3})
-        table.engine.choose_character("ada", "build", sheet=ada)
-        self.assertEqual((table.value("ada", "nerve"), table.value("bo", "nerve")), (3, 0))
-        self.reloaded(table)
-        looser = {**profile, "character": {**self.SHEET, "budget": 6}}
-        self.assertTrue(creation.check("field", {**ada, "reach": 3}, profile=looser)["ok"])
+
+        def choose(at, reach):
+            at.ask("ada", "/api/character/choose", {"mode": "build", "sheet": ada(reach)})
+
+        field = table("field", 5)
+        checked = field.ask("ada", "/api/character/check", {"sheet": ada(3)})
+        over = checked["character_choice"]["draft"]["result"]
+        self.assertEqual((over["ok"], over["issues"]), (False, ["Creation budget: 6 spent of 5."]))
+        with self.refused(field, "Creation budget: 6 spent of 5."):
+            choose(field, 3)
+        choose(field, 2)
+        self.assertEqual((field.value("ada", "nerve"), field.value("bo", "nerve")), (3, 0))
+        self.reloaded(field)
+        looser = table("looser", 6)
+        choose(looser, 3)
+        self.assertEqual(looser.value("ada", "reach"), 3)
 
     def test_requirement_16_progression_thresholds(self):
         def book(at):
@@ -189,15 +197,29 @@ class Requirement16(Clauses):
         self.reloaded(table)
 
     def test_requirement_16_character_validation(self):
-        good = {"name": "Ada", "traits": ["Steady"], "nerve": 2}
-        self.publish(_document({"rewards": []}), character=self.SHEET, characters=[good])
-        kept = systems.profile_for("book", book=True)
-        self.assertEqual(kept["characters"][0]["nerve"], 2)
-        for change, message in (({"nerve": 9}, "nerve is outside 0–6"), ({"traits": []}, "at least one trait"),
-                                ({"gear": ["a", "b", "c"]}, "3 carried of 2")):
-            with self.assertRaisesRegex(ValueError, message):
-                systems.save_profile({**kept, "characters": [{**good, **change}]})
-            self.assertEqual(systems.profile_for("book", book=True), kept)
+        good = {"id": "ready", "name": "Ada", "traits": ["Steady"], "fields": {"nerve": 2}}
+
+        def table(name, **change):
+            self.publish(_document({"rewards": []}), name=name, character=self.SHEET,
+                         characters=[{**good, **change}])
+            return Table(name)
+
+        for at, (change, message) in enumerate((
+            ({"fields": {"nerve": 9}}, "nerve must be 0–6 at creation"),
+            ({"traits": []}, "traits"), ({"gear": ["a", "b", "c"]}, "gear"),
+        )):
+            with self.subTest(change=change):
+                wrong = table(f"wrong-{at}", **change)
+                before = wrong.sheet("ada")
+                for asked in ({"mode": "premade", "id": "ready"},
+                              {"mode": "build", "sheet": {**good, **change}}):
+                    with self.assertRaises(Refused) as caught:
+                        wrong.ask("ada", "/api/character/choose", asked)
+                    self.assertIn(message, str(caught.exception).lower())
+                self.assertEqual(wrong.sheet("ada"), before)
+        right = table("right")
+        right.ask("ada", "/api/character/choose", {"mode": "premade", "id": "ready"})
+        self.assertEqual(right.sheet("ada")["fields"]["nerve"], 2)
 
 
 class Requirement17(Clauses):

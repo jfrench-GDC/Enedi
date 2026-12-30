@@ -11,21 +11,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dmcore import core_bridge, procedures, systems
-from dmcore.blank_play import (
-    CLUE_ABILITY, CLUE_EXTRA_FACT, gumshoe_spend_document,
+from tests.blank_books import CLUE_ABILITY, CLUE_EXTRA_FACT, gumshoe_spend_document
+from tests.host import (
+    Engine, EngineError, FakeRoller, Scenario, StateStore, compile_profile, diagnose,
+    execute_action, panel, replay_playthrough, run, systems,
 )
-from dmcore.contract import compile_profile
-from dmcore.dice import roller_from_campaign
-from dmcore.engine import Engine, EngineError
-from dmcore.playtest_stats import replay_playthrough
-from dmcore.procedure_play import panel
-from dmcore.procedures import run
-from dmcore.scenario import Scenario
-from dmcore.session import execute_action
-from dmcore.state import StateStore
 
-from tests._util import FakeRoller
 
 ADA_RATING = 0
 BO_RATING = 2
@@ -52,10 +43,10 @@ def _kept(result, resource, actor="ada"):
     return result["values"][json.dumps([actor, resource])]
 
 
-class PythonGumshoeSpend(unittest.TestCase):
+class WrittenGumshoeSpend(unittest.TestCase):
     def test_the_procedure_spends_the_pool_and_grants_the_extra_fact(self):
         doc = gumshoe_spend_document()
-        self.assertEqual(procedures.diagnose(doc), [])
+        self.assertEqual(diagnose(doc), [])
         spend = next(row for row in doc["procedures"] if row["id"] == "spend")
         self.assertEqual(spend["cost"], [{"resource": "rating", "amount": 1}])
         host = compile_profile({
@@ -86,10 +77,9 @@ def _offer(engine, actor):
 
 
 def _knows(engine, actor):
-    return engine._knows_fact(engine.campaign.entities[actor], CLUE_EXTRA_FACT)
+    return engine.knows(actor, CLUE_EXTRA_FACT)
 
 
-@unittest.skipUnless(core_bridge.rust_available(), "the Rust core is not built")
 class RustGumshoeSpend(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -128,57 +118,40 @@ class RustGumshoeSpend(unittest.TestCase):
 
     def test_a_new_campaign_spends_one_seat_and_refuses_the_empty_pool(self):
         engine = self._open("gumshoe-spend-rust")
-        with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
-            with core_bridge.python_gameplay_disabled():
-                self.assertFalse(_offer(engine, "bo")["blocked"])
-                self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.RUST)
-                self.assertEqual(_current(engine, "ada", "rating"), ADA_RATING)
-                self.assertEqual(_current(engine, "bo", "rating"), BO_RATING)
-                self.assertEqual(_offer(engine, "ada")["blocked"], "Requirement not met")
-                before = engine.campaign.state_signature()
-                with self.assertRaises(EngineError):
-                    execute_action(
-                        {"type": "kernel_action", "actor": "ada", "action": "spend",
-                         "command_id": "spend-empty"},
-                        engine,
-                    )
-                self.assertEqual(engine.campaign.state_signature(), before)
-                self.assertFalse(_knows(engine, "ada"))
+        self.assertFalse(_offer(engine, "bo")["blocked"])
+        self.assertEqual(_current(engine, "ada", "rating"), ADA_RATING)
+        self.assertEqual(_current(engine, "bo", "rating"), BO_RATING)
+        self.assertEqual(_offer(engine, "ada")["blocked"], "Requirement not met")
+        before = engine.campaign.state_signature()
+        with self.assertRaises(EngineError):
+            execute_action(
+                {"type": "kernel_action", "actor": "ada", "action": "spend",
+                 "command_id": "spend-empty"},
+                engine,
+            )
+        self.assertEqual(engine.campaign.state_signature(), before)
+        self.assertFalse(_knows(engine, "ada"))
 
-                found = execute_action(
-                    {"type": "kernel_action", "actor": "bo", "action": "spend",
-                     "command_id": "spend-extra"},
-                    engine,
-                )
-                self.assertEqual(found["outcome"]["id"], "resolved")
-                self.assertTrue(_knows(engine, "bo"))
-                self.assertFalse(_knows(engine, "ada"))
-                self.assertEqual(_current(engine, "bo", "rating"), BO_RATING - 1)
-                self.assertEqual(_current(engine, "ada", "rating"), ADA_RATING)
-                self.assertEqual(
-                    engine._resolve("bo").data["investigative"][CLUE_ABILITY], BO_RATING,
-                )
+        found = execute_action(
+            {"type": "kernel_action", "actor": "bo", "action": "spend",
+             "command_id": "spend-extra"},
+            engine,
+        )
+        self.assertEqual(found["outcome"]["id"], "resolved")
+        self.assertTrue(_knows(engine, "bo"))
+        self.assertFalse(_knows(engine, "ada"))
+        self.assertEqual(_current(engine, "bo", "rating"), BO_RATING - 1)
+        self.assertEqual(_current(engine, "ada", "rating"), ADA_RATING)
+        self.assertEqual(
+            engine._resolve("bo").data["investigative"][CLUE_ABILITY], BO_RATING,
+        )
 
-                replayed = replay_playthrough(self.store, engine.campaign.id)
-                self.assertTrue(replayed["ok"], replayed.get("divergences"))
+        replayed = replay_playthrough(self.store, engine.campaign.id)
+        self.assertTrue(replayed["ok"], replayed.get("divergences"))
 
         restored = Engine(
             self.store.load_campaign(engine.campaign.id),
             store=self.store,
-            roller=roller_from_campaign(self.store.load_campaign(engine.campaign.id)),
         )
         self.assertTrue(_knows(restored, "bo"))
         self.assertEqual(_current(restored, "bo", "rating"), BO_RATING - 1)
-        self.assertEqual(systems.resolve_runtime("gumshoe"), {"kind": "builtin"})
-
-    def test_a_played_unpinned_save_stays_on_python(self):
-        engine = self._open("gumshoe-spend-python")
-        engine.campaign.procedure_state = {"done_procs": ["older"]}
-        found = execute_action(
-            {"type": "kernel_action", "actor": "bo", "action": "spend"},
-            engine,
-        )
-        self.assertEqual(found["outcome"]["id"], "resolved")
-        self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.PYTHON)
-        self.assertTrue(_knows(engine, "bo"))
-        self.assertEqual(_current(engine, "bo", "rating"), BO_RATING - 1)

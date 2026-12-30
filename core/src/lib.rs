@@ -93,6 +93,7 @@ pub mod seat_view;
 pub mod session_host;
 pub mod sheet;
 pub mod source;
+mod staged;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod stats;
 #[cfg(not(target_arch = "wasm32"))]

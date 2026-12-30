@@ -1,6 +1,5 @@
 """An original book, published and installed, then played by two seats.
 
-Python gameplay is off for the whole table, so every decision here is Rust's.
 ``proof`` reopens the campaign from disk, repeats every accepted command, and
 replays the log. It is the reload, retry and replay half of each case.
 """
@@ -14,16 +13,9 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-from dmcore import core_bridge, systems
-from dmcore.contract import compile_profile
-from dmcore.dice import Roller
-from dmcore.engine import Engine, EngineError
-from dmcore.playtest_stats import replay_playthrough
-from dmcore.procedure_play import panel
-from dmcore.procedures import construct, document
-from dmcore.scenario import Scenario
-from dmcore.session import execute_action
-from dmcore.state import StateStore
+from tests import host
+from tests.host import EngineError, FakeRoller, OwnDice, Roller, Scenario, StateStore, compile_profile, panel, systems
+from tests.steps import construct, document
 
 SEATS = ("ada", "bo")
 
@@ -78,29 +70,21 @@ def resource(name, initial, maximum=9, owner="personal", **extra):
 class Table:
     """One installed campaign. Commands are remembered so ``proof`` can repeat them."""
 
-    def __init__(self, root, book, scene, seed):
-        self.root, self.book, self.key = Path(root), book, book["id"] + "-table"
-        self.path = str(self.root / f"{self.key}.sqlite")
+    def __init__(self, book, scene, seed):
+        self.book, self.key = book, book["id"] + "-table"
         self.sent: list[tuple[dict, dict]] = []
-        self.store = StateStore(self.path, enable_mirror=False)
-        campaign = Scenario.from_dict(scene).build_campaign(self.key, seed=seed)
-        campaign.seed, campaign.deterministic, campaign.play_source = seed, True, "human"
-        campaign.scenario_revision = self.store.upsert_scenario_version(scene["id"], scene, source="play")
+        self.store = StateStore()
+        # A tuple names the opening faces, and ``None`` leaves the dice to the table.
+        named = not isinstance(seed, int)
+        campaign = Scenario.from_dict(scene).build_campaign(self.key, seed=1 if named else seed)
         self.store.create_campaign(campaign)
-        self.engine = Engine(campaign, store=self.store, roller=Roller(seed=seed))
-        self.drawn: list[list[int]] = []
-        self._watch()
+        self.dice = Roller(seed=seed) if not named else FakeRoller(seed) if seed else OwnDice()
+        self.engine = host.Engine(campaign, store=self.store, roller=self.dice)
 
-    def _watch(self):
-        """Note every die the seated roller draws, across reloads."""
-        live = self.engine.roller.roll
-
-        def draw(formula):
-            result = live(formula)
-            self.drawn.append(list(result.dice))
-            return result
-
-        self.engine.roller.roll = draw
+    @property
+    def drawn(self):
+        """Every throw at this table, across reloads."""
+        return self.dice.thrown
 
     # --- what a seat sees
 
@@ -133,7 +117,7 @@ class Table:
     def play(self, name, seat="ada", **extra):
         spec = {"type": "kernel_action", "actor": seat, "action": name,
                 "command_id": f"c{len(self.sent)}-{name}", **extra}
-        result = execute_action(deepcopy(spec), self.engine)
+        result = host.execute_action(deepcopy(spec), self.engine)
         self.sent.append((spec, result))
         return result
 
@@ -147,22 +131,18 @@ class Table:
 
     def refuse(self, name, seat="ada", **extra):
         """A refusal draws nothing and changes nothing. Returns the reason."""
-        saved = self.store.load_campaign(self.key)
-        rolls = len(self.drawn)
+        saved, rolls = _play_state(self.engine.campaign), len(self.drawn)
         spec = {"type": "kernel_action", "actor": seat, "action": name,
                 "command_id": f"no{len(self.sent)}-{name}", **extra}
         with TestCase().assertRaises(EngineError) as caught:
-            execute_action(spec, self.engine)
-        after = self.store.load_campaign(self.key)
-        assert _play_state(after) == _play_state(saved), "a refusal changed the table"
+            host.execute_action(spec, self.engine)
+        self.engine.table.forget()
+        assert _play_state(self.engine.campaign) == saved, "a refusal changed the table"
         assert len(self.drawn) == rolls, "a refusal drew a die"
         return str(caught.exception)
 
     def reload(self):
-        self.store.close()
-        self.store = StateStore(self.path, enable_mirror=False)
-        self.engine = Engine(self.store.load_campaign(self.key), store=self.store)
-        self._watch()
+        self.engine = host.Engine(self.store.load_campaign(self.key), store=self.store)
         return self
 
     def proof(self):
@@ -172,12 +152,11 @@ class Table:
         self.reload()
         assert {seat: self.view(seat) for seat in self.seats()} == before, "a reload changed a view"
         for spec, _ in self.sent:
-            again = execute_action(deepcopy(spec), self.engine)
+            again = host.execute_action(deepcopy(spec), self.engine)
             assert again.get("duplicate") is True, again
         assert _play_state(self.engine.campaign) == played, "a repeated command changed the table"
         assert len(self.drawn) == drawn, "a repeated command drew a die"
-        assert self.state().get("executor") == core_bridge.RUST
-        replayed = replay_playthrough(self.store, self.key)
+        replayed = host.replay_playthrough(self.store, self.key)
         assert replayed["ok"], replayed
 
     def seats(self):
@@ -185,8 +164,8 @@ class Table:
 
 
 def _play_state(campaign):
-    state = dict(campaign.procedure_state or {})
-    for key in ("commands", "log", "refusals"):
+    state = deepcopy(campaign.procedure_state or {})
+    for key in ("command_log", "force", "seed_state"):
         state.pop(key, None)
     return state
 
@@ -202,7 +181,7 @@ def published(authored, *, seed=1, party=None, scene=None):
     """Publish ``authored``, install it, and open a two-seat table."""
     with TemporaryDirectory() as directory, patch.object(
         systems, "OVERLAY_DIR", Path(directory)
-    ), core_bridge.python_gameplay_disabled():
+    ):
         saved = systems.save_profile(deepcopy(authored))
         compiled = compile_profile(systems.profile_for(authored["id"]))
         assert compiled["ok"], compiled["diagnostics"]
@@ -212,7 +191,7 @@ def published(authored, *, seed=1, party=None, scene=None):
             "party": party or [{"id": seat, "name": seat.capitalize(), "hp": 10} for seat in SEATS],
             **(scene or {}),
         }
-        table = Table(directory, authored, place, seed)
+        table = Table(authored, place, seed)
         table.saved = saved
         try:
             yield table
@@ -233,9 +212,6 @@ def refused_publication(authored):
 
 
 def seed_for(*faces, sides=6):
-    """The first campaign seed whose opening dice show ``faces``."""
-    def opening(seed):
-        roller = Roller(seed=seed)
-        return tuple(roller.roll(f"1d{sides}").total for _ in faces)
-
-    return next(seed for seed in range(1, 20000) if opening(seed) == faces)
+    """The dice that a table opens with."""
+    assert all(1 <= face <= sides for face in faces)
+    return faces

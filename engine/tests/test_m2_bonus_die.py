@@ -11,20 +11,13 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dmcore import core_bridge, procedures, systems
-from dmcore.blank_play import bonus_die_document
-from dmcore.coc import choose_tens, percentile
-from dmcore.contract import compile_profile
-from dmcore.dice import Roller, roller_from_campaign
-from dmcore.engine import Engine, EngineError
-from dmcore.playtest_stats import replay_playthrough
-from dmcore.procedure_play import panel
-from dmcore.procedures import construct, document, run
-from dmcore.scenario import Scenario
-from dmcore.session import execute_action
-from dmcore.state import StateStore
+from tests.blank_books import bonus_die_document
+from tests.host import (
+    Engine, EngineError, Roller, Scenario, StateStore, compile_profile, diagnose, execute_action,
+    panel, replay_playthrough, run, systems,
+)
+from tests.steps import construct, document
 
-from tests._util import FakeRoller
 
 # The seated rating. Seed 7's first bonus is 37, so this misses. The other
 # seat's sheet is 15 or 95, which would decide the same rolls differently.
@@ -33,66 +26,12 @@ ADA_SHEET = 15
 BO_SHEET = 95
 
 
-def _investigators():
-    scene = Scenario.from_dict({
-        "id": "t", "ruleset": "coc7", "starting_location": "room",
-        "locations": [{"id": "room", "name": "Room"}],
-        "objectives": [{"name": "Look"}],
-        "party": [
-            {"id": "ada", "name": "Ada", "skills": {"Spot Hidden": ADA_SHEET}},
-            {"id": "bo", "name": "Bo", "skills": {"Spot Hidden": BO_SHEET}},
-        ],
-    })
-    return Engine(scene.build_campaign("c"))
-
-
-def _digit(face: int) -> int:
-    face = int(face)
-    return 0 if face >= 10 else face
-
-
-class PythonBonusDie(unittest.TestCase):
-    """The catalog decision, recorded before the procedures route plays it."""
-
-    def test_a_bonus_die_keeps_the_lower_tens_digit_including_the_zero_face(self):
-        engine = _investigators()
-        engine.roller = FakeRoller([10, 4, 6])
-        outcome = engine.coc_check("ada", "Spot Hidden", bonus=1)
-        self.assertEqual(outcome.tens, (0, 4))
-        self.assertEqual(outcome.units, 6)
-        self.assertEqual(outcome.roll, percentile(choose_tens([0, 4], bonus=1), 6))
-        self.assertEqual(outcome.roll, 6)
-        self.assertTrue(outcome.success)
-        self.assertEqual(engine.campaign.entities["ada"].data["skills"]["Spot Hidden"], ADA_SHEET)
-        self.assertEqual(engine.campaign.entities["bo"].data["skills"]["Spot Hidden"], BO_SHEET)
-
-    def test_a_miss_does_not_succeed_and_the_other_sheet_is_not_read(self):
-        engine = _investigators()
-        engine.roller = FakeRoller([5, 8, 10])
-        missed = engine.coc_check("ada", "Spot Hidden", bonus=1)
-        self.assertEqual(missed.roll, 50)
-        self.assertFalse(missed.success)
-        self.assertEqual(engine.campaign.entities["ada"].data["skills"]["Spot Hidden"], ADA_SHEET)
-        self.assertEqual(engine.campaign.entities["bo"].data["skills"]["Spot Hidden"], BO_SHEET)
-        engine.roller = FakeRoller([5, 8, 10])
-        made = engine.coc_check("bo", "Spot Hidden", bonus=1)
-        self.assertEqual(made.roll, 50)
-        self.assertTrue(made.success)
-        self.assertEqual(engine.campaign.entities["ada"].data["skills"]["Spot Hidden"], ADA_SHEET)
-        self.assertEqual(engine.campaign.entities["bo"].data["skills"]["Spot Hidden"], BO_SHEET)
-
-    def test_a_penalty_keeps_the_higher_tens_digit(self):
-        engine = _investigators()
-        engine.roller = FakeRoller([2, 8, 1])
-        outcome = engine.coc_check("ada", "Spot Hidden", penalty=1)
-        self.assertEqual(outcome.roll, percentile(choose_tens([2, 8], penalty=1), 1))
-        self.assertEqual(outcome.roll, 81)
-        self.assertFalse(outcome.success)
-        self.assertEqual(engine.campaign.entities["bo"].data["skills"]["Spot Hidden"], BO_SHEET)
+class WrittenBonusDie(unittest.TestCase):
+    """The book itself, before a table plays it."""
 
     def test_the_procedure_reuses_roll_keep_and_a_branch_only_grants(self):
         doc = bonus_die_document(spot=SPOT)
-        self.assertEqual(procedures.diagnose(doc), [])
+        self.assertEqual(diagnose(doc), [])
         bonus = next(row for row in doc["procedures"] if row["id"] == "bonus_die")
         penalty = next(row for row in doc["procedures"] if row["id"] == "penalty_die")
         self.assertEqual(bonus["steps"][0]["keep"], "lowest")
@@ -164,7 +103,6 @@ def _skill(engine, actor):
     return engine.campaign.entities[actor].data["skills"]["Spot Hidden"]
 
 
-@unittest.skipUnless(core_bridge.rust_available(), "the Rust core is not built")
 class RustBonusDie(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -201,125 +139,89 @@ class RustBonusDie(unittest.TestCase):
 
     def test_a_new_campaign_keeps_the_helpful_tens_digit_and_leaves_the_other_seat(self):
         engine = self._open("bonus-rust")
-        with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
-            with core_bridge.python_gameplay_disabled():
-                offer = _offer(engine, "ada", "bonus_die")
-                self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.RUST)
-                self.assertEqual(offer["target"], "self")
-                self.assertFalse(offer["blocked"])
-                self.assertEqual(_current(engine, "ada", "spot"), SPOT)
-                self.assertEqual(_current(engine, "bo", "spot"), SPOT)
-                self.assertEqual(_current(engine, "ada", "found"), 0)
-                self.assertEqual(_current(engine, "bo", "found"), 0)
-                self.assertEqual(_skill(engine, "ada"), ADA_SHEET)
-                self.assertEqual(_skill(engine, "bo"), BO_SHEET)
+        offer = _offer(engine, "ada", "bonus_die")
+        self.assertEqual(offer["target"], "self")
+        self.assertFalse(offer["blocked"])
+        self.assertEqual(_current(engine, "ada", "spot"), SPOT)
+        self.assertEqual(_current(engine, "bo", "spot"), SPOT)
+        self.assertEqual(_current(engine, "ada", "found"), 0)
+        self.assertEqual(_current(engine, "bo", "found"), 0)
+        self.assertEqual(_skill(engine, "ada"), ADA_SHEET)
+        self.assertEqual(_skill(engine, "bo"), BO_SHEET)
 
-                before = engine.campaign.state_signature()
-                with self.assertRaises(EngineError) as aimed:
-                    execute_action(
-                        {"type": "kernel_action", "actor": "bo", "action": "bonus_die",
-                         "target": "ada", "command_id": "bonus-ada"},
-                        engine,
-                    )
-                self.assertIn("yourself", str(aimed.exception).lower())
-                self.assertEqual(engine.campaign.state_signature(), before)
-                self.assertEqual(engine.roller.history, [])
+        before = engine.campaign.state_signature()
+        with self.assertRaises(EngineError) as aimed:
+            execute_action(
+                {"type": "kernel_action", "actor": "bo", "action": "bonus_die",
+                 "target": "ada", "command_id": "bonus-ada"},
+                engine,
+            )
+        self.assertIn("yourself", str(aimed.exception).lower())
+        self.assertEqual(engine.campaign.state_signature(), before)
+        self.assertEqual(engine.roller.history, [])
 
-                # Seed 7: 6, 3, 7 keeps 3. 37 is over 25 and under Bo's sheet of 95.
-                missed = execute_action(
-                    {"type": "kernel_action", "actor": "ada", "action": "bonus_die",
-                     "command_id": "bonus-miss"},
-                    engine,
-                )
-                self.assertFalse(missed["hit"])
-                self.assertEqual([roll.dice[0] for roll in engine.roller.history], [6, 3, 7])
-                self.assertEqual(_current(engine, "ada", "shown"), 37)
-                self.assertEqual(_current(engine, "ada", "found"), 0)
-                self.assertEqual(_current(engine, "ada", "spot"), SPOT)
-                self.assertEqual(_current(engine, "bo", "shown"), 0)
-                self.assertEqual(_current(engine, "bo", "found"), 0)
-                self.assertEqual(_skill(engine, "ada"), ADA_SHEET)
-                self.assertEqual(_skill(engine, "bo"), BO_SHEET)
+        # Seed 7: 6, 3, 7 keeps 3. 37 is over 25 and under Bo's sheet of 95.
+        missed = execute_action(
+            {"type": "kernel_action", "actor": "ada", "action": "bonus_die",
+             "command_id": "bonus-miss"},
+            engine,
+        )
+        self.assertFalse(missed["hit"])
+        self.assertEqual([roll.dice[0] for roll in engine.roller.history], [6, 3, 7])
+        self.assertEqual(_current(engine, "ada", "shown"), 37)
+        self.assertEqual(_current(engine, "ada", "found"), 0)
+        self.assertEqual(_current(engine, "ada", "spot"), SPOT)
+        self.assertEqual(_current(engine, "bo", "shown"), 0)
+        self.assertEqual(_current(engine, "bo", "found"), 0)
+        self.assertEqual(_skill(engine, "ada"), ADA_SHEET)
+        self.assertEqual(_skill(engine, "bo"), BO_SHEET)
 
-                # 1 and 2, units 9. The higher tens digit is 29, still a miss.
-                # The lower digit would have been 19 and would have granted.
-                hurt = execute_action(
-                    {"type": "kernel_action", "actor": "bo", "action": "penalty_die",
-                     "command_id": "penalty-miss"},
-                    engine,
-                )
-                self.assertFalse(hurt["hit"])
-                self.assertEqual(_current(engine, "bo", "shown"), 29)
-                self.assertEqual(_current(engine, "bo", "found"), 0)
-                self.assertEqual(_current(engine, "bo", "spot"), SPOT)
-                self.assertEqual(_current(engine, "ada", "shown"), 37)
-                self.assertEqual(_current(engine, "ada", "found"), 0)
-                self.assertEqual(_skill(engine, "bo"), BO_SHEET)
+        # 1 and 2, units 9. The higher tens digit is 29, still a miss.
+        # The lower digit would have been 19 and would have granted.
+        hurt = execute_action(
+            {"type": "kernel_action", "actor": "bo", "action": "penalty_die",
+             "command_id": "penalty-miss"},
+            engine,
+        )
+        self.assertFalse(hurt["hit"])
+        self.assertEqual(_current(engine, "bo", "shown"), 29)
+        self.assertEqual(_current(engine, "bo", "found"), 0)
+        self.assertEqual(_current(engine, "bo", "spot"), SPOT)
+        self.assertEqual(_current(engine, "ada", "shown"), 37)
+        self.assertEqual(_current(engine, "ada", "found"), 0)
+        self.assertEqual(_skill(engine, "bo"), BO_SHEET)
 
-                # 2 and 6, units 10. The zero face makes 20, which Ada's sheet of
-                # 15 would refuse and this seat's rating of 25 grants.
-                helped = execute_action(
-                    {"type": "kernel_action", "actor": "ada", "action": "bonus_die",
-                     "command_id": "bonus-hit"},
-                    engine,
-                )
-                self.assertTrue(helped["hit"])
-                self.assertEqual(
-                    [roll.dice[0] for roll in engine.roller.history[6:]],
-                    [2, 6, 10],
-                )
-                self.assertEqual(_current(engine, "ada", "shown"), 20)
-                self.assertEqual(_current(engine, "ada", "found"), 1)
-                self.assertEqual(_current(engine, "ada", "spot"), SPOT)
-                self.assertEqual(_current(engine, "bo", "shown"), 29)
-                self.assertEqual(_current(engine, "bo", "found"), 0)
-                self.assertEqual(_current(engine, "bo", "spot"), SPOT)
-                self.assertEqual(_skill(engine, "ada"), ADA_SHEET)
-                self.assertEqual(_skill(engine, "bo"), BO_SHEET)
+        # 2 and 6, units 10. The zero face makes 20, which Ada's sheet of
+        # 15 would refuse and this seat's rating of 25 grants.
+        helped = execute_action(
+            {"type": "kernel_action", "actor": "ada", "action": "bonus_die",
+             "command_id": "bonus-hit"},
+            engine,
+        )
+        self.assertTrue(helped["hit"])
+        self.assertEqual(
+            [roll.dice[0] for roll in engine.roller.history[6:]],
+            [2, 6, 10],
+        )
+        self.assertEqual(_current(engine, "ada", "shown"), 20)
+        self.assertEqual(_current(engine, "ada", "found"), 1)
+        self.assertEqual(_current(engine, "ada", "spot"), SPOT)
+        self.assertEqual(_current(engine, "bo", "shown"), 29)
+        self.assertEqual(_current(engine, "bo", "found"), 0)
+        self.assertEqual(_current(engine, "bo", "spot"), SPOT)
+        self.assertEqual(_skill(engine, "ada"), ADA_SHEET)
+        self.assertEqual(_skill(engine, "bo"), BO_SHEET)
 
-                replayed = replay_playthrough(self.store, engine.campaign.id)
-                self.assertTrue(replayed["ok"], replayed.get("divergences"))
+        replayed = replay_playthrough(self.store, engine.campaign.id)
+        self.assertTrue(replayed["ok"], replayed.get("divergences"))
 
         restored = Engine(
             self.store.load_campaign(engine.campaign.id),
             store=self.store,
-            roller=roller_from_campaign(self.store.load_campaign(engine.campaign.id)),
         )
-        self.assertEqual(restored.campaign.procedure_state.get("executor"), core_bridge.RUST)
         self.assertEqual(_current(restored, "ada", "shown"), 20)
         self.assertEqual(_current(restored, "ada", "found"), 1)
         self.assertEqual(_current(restored, "bo", "shown"), 29)
         self.assertEqual(_current(restored, "bo", "found"), 0)
         self.assertEqual(_skill(restored, "ada"), ADA_SHEET)
         self.assertEqual(_skill(restored, "bo"), BO_SHEET)
-        self.assertEqual(systems.resolve_runtime("coc7"), {"kind": "builtin"})
-        self.assertEqual(systems.resolve_runtime("brp"), {"kind": "builtin"})
-
-    def test_a_played_unpinned_save_stays_on_python(self):
-        engine = self._open("bonus-python")
-        engine.campaign.procedure_state = {"done_procs": ["older"]}
-        engine.roller = FakeRoller([9, 8, 5, 10, 4, 6])
-        self.assertFalse(_offer(engine, "ada", "bonus_die")["blocked"])
-        self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.PYTHON)
-        missed = execute_action(
-            {"type": "kernel_action", "actor": "ada", "action": "bonus_die"},
-            engine,
-        )
-        self.assertFalse(missed["hit"])
-        self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.PYTHON)
-        self.assertEqual(_current(engine, "ada", "shown"), 85)
-        self.assertEqual(_current(engine, "ada", "found"), 0)
-        self.assertEqual(_current(engine, "bo", "shown"), 0)
-        self.assertEqual(_current(engine, "bo", "found"), 0)
-        helped = execute_action(
-            {"type": "kernel_action", "actor": "ada", "action": "bonus_die"},
-            engine,
-        )
-        self.assertTrue(helped["hit"])
-        self.assertEqual(_current(engine, "ada", "shown"), 6)
-        self.assertEqual(_current(engine, "ada", "found"), 1)
-        self.assertEqual(_current(engine, "bo", "found"), 0)
-        self.assertEqual(_skill(engine, "ada"), ADA_SHEET)
-        self.assertEqual(_skill(engine, "bo"), BO_SHEET)
-        self.assertEqual(systems.resolve_runtime("coc7"), {"kind": "builtin"})
-        self.assertEqual(systems.resolve_runtime("brp"), {"kind": "builtin"})

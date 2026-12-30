@@ -6,7 +6,7 @@ names a case uses onto one book's words, so a case cannot lean on a spelling.
 
 from __future__ import annotations
 
-from dmcore.procedures import construct
+from tests.steps import construct
 from tests._m2_projects import action, adjust, book, branch, calc, lit, ref, resource, roll, total
 
 SECRET = "a-hidden-thing"

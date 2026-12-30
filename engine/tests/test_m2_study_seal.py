@@ -21,110 +21,16 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dmcore import core_bridge, procedures, systems
-from dmcore.blank_play import study_seal_document
-from dmcore.contract import compile_profile
-from dmcore.dice import Roller, roller_from_campaign
-from dmcore.engine import Engine, EngineError, UnaffordableError
-from dmcore.playtest_stats import replay_playthrough
-from dmcore.procedure_play import panel
-from dmcore.scenario import Scenario
-from dmcore.session import execute_action
-from dmcore.state import StateStore
+from tests.blank_books import study_seal_document
+from tests.host import (
+    call, compile_profile, diagnose, Engine, EngineError, execute_action, FakeRoller, panel,
+    replay_playthrough, Roller, Scenario, StateStore, systems,
+)
 
-from tests._util import FakeRoller
-from tests.test_dicebound import dock
 
 # Engine.study_mark on the dock, with no omen and no fog shift.
 DOCK_PROFICIENCY = 2
 DOCK_DC = 12
-MISS = 1
-PARTIAL = 9
-TIE = 10
-
-
-def _study(face, *, vision=1, insight=1, brawn=1):
-    _, engine, _ = dock()
-    pc = engine._resolve("pc")
-    pc.data["pool"] = {"Vision": vision, "Insight": insight, "Brawn": brawn}
-    engine.roller = FakeRoller(faces=[face])
-    return engine, engine.study_mark("pc", "barrel")
-
-
-class PythonStudySeal(unittest.TestCase):
-    """The catalog decision, recorded before the procedures route plays it."""
-
-    def test_no_vision_is_refused_before_the_roll(self):
-        _, engine, _ = dock()
-        pc = engine._resolve("pc")
-        pc.data["pool"] = {"Insight": 1, "Brawn": 1}
-        pc.data["face_points"] = 0
-        engine.roller = FakeRoller(faces=[20])
-        before = {
-            "pool": dict(pc.data["pool"]),
-            "marks": list((engine._scene(pc) or {}).get("marks_seen") or []),
-            "face_points": 0,
-        }
-        with self.assertRaises(UnaffordableError):
-            engine.study_mark("pc", "barrel")
-        self.assertEqual(pc.data.get("pool"), before["pool"])
-        self.assertEqual(list((engine._scene(pc) or {}).get("marks_seen") or []), before["marks"])
-        self.assertEqual(int(pc.data.get("face_points") or 0), 0)
-        self.assertEqual(engine.roller.history, [])
-        self.assertNotIn("dock-barrel", {entry["id"] for entry in engine.journal_for("pc")})
-
-    def test_a_miss_spends_vision_and_leaves_the_seal_unread(self):
-        engine, missed = _study(MISS)
-        gate = missed["gate"]
-        self.assertEqual(gate["proficiency"], DOCK_PROFICIENCY)
-        self.assertEqual(gate["effective_dc"], DOCK_DC)
-        self.assertEqual(gate["env_mod"], 0)
-        self.assertEqual(gate["omen"], 0)
-        self.assertEqual(gate["total"], MISS + DOCK_PROFICIENCY)
-        self.assertEqual(missed["result"], "fail")
-        self.assertFalse(missed["revealed"])
-        self.assertIn("lid stays", missed["note"].lower())
-        self.assertNotIn("sigil", missed["note"].lower())
-        pc = engine._resolve("pc")
-        self.assertEqual(pc.data.get("pool"), {"Insight": 1, "Brawn": 1})
-        self.assertNotIn("barrel", engine._scene(pc).get("marks_seen") or [])
-        self.assertIsNone(engine._scene(pc).get("examined"))
-        self.assertEqual(int(pc.data.get("face_points") or 0), 0)
-        self.assertNotIn("dock-barrel", {entry["id"] for entry in engine.journal_for("pc")})
-
-    def test_a_one_point_partial_spends_vision_and_does_not_mark_the_seal(self):
-        engine, missed = _study(PARTIAL)
-        gate = missed["gate"]
-        self.assertEqual(gate["total"], PARTIAL + DOCK_PROFICIENCY)
-        self.assertEqual(gate["outcome"], "partial")
-        self.assertFalse(missed["revealed"])
-        pc = engine._resolve("pc")
-        self.assertEqual(pc.data.get("pool"), {"Insight": 1, "Brawn": 1})
-        self.assertNotIn("barrel", engine._scene(pc).get("marks_seen") or [])
-        self.assertEqual(int(pc.data.get("face_points") or 0), 0)
-        self.assertIsNone(engine._scene(pc).get("examined"))
-
-    def test_a_tie_marks_the_sigil_and_leaves_the_barrel_sealed(self):
-        engine, seen = _study(TIE, vision=2)
-        gate = seen["gate"]
-        self.assertEqual(gate["total"], DOCK_DC)
-        self.assertEqual(gate["outcome"], "success")
-        self.assertTrue(seen["revealed"])
-        self.assertIn("sigil", seen["note"].lower())
-        self.assertIn("lid stays sealed", seen["note"].lower())
-        self.assertNotIn("seen before", seen["note"].lower())
-        pc = engine._resolve("pc")
-        self.assertEqual(pc.data.get("pool"), {"Vision": 1, "Insight": 1, "Brawn": 1})
-        self.assertEqual(engine._scene(pc).get("marks_seen"), ["barrel"])
-        self.assertIsNone(engine._scene(pc).get("examined"))
-        self.assertEqual(pc.data.get("face_points"), 1)
-        self.assertNotIn("dock-barrel", {entry["id"] for entry in engine.journal_for("pc")})
-        again = engine.study_mark("pc", "barrel")
-        self.assertTrue(again.get("already"))
-        self.assertEqual(pc.data.get("pool"), {"Vision": 1, "Insight": 1, "Brawn": 1})
-        self.assertEqual(pc.data.get("face_points"), 1)
-
-
 def _current(engine, actor, resource):
     rows = panel(engine, engine.campaign.entities[actor])["resources"]
     return next(row["current"] for row in rows if row["id"] == resource)
@@ -135,7 +41,6 @@ def _offer(engine, actor):
     return next(row for row in rows if row["id"] == "study_seal")
 
 
-@unittest.skipUnless(core_bridge.rust_available(), "the Rust core is not built")
 class RustStudySeal(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -173,13 +78,13 @@ class RustStudySeal(unittest.TestCase):
 
     def test_the_compiler_accepts_the_sum_the_spend_and_the_branch(self):
         doc = study_seal_document(vision=1, proficiency=DOCK_PROFICIENCY, target=DOCK_DC)
-        self.assertEqual(procedures.diagnose(doc), [])
+        self.assertEqual(diagnose(doc), [])
         profile = {
             "id": "seal-study", "name": "Study the seal", "family": "blank",
             "sheet": "written", "runtime_status": "procedures", "built_in": False,
             "procedures": doc,
         }
-        imported = core_bridge.import_checks(profile)
+        imported = call("import_checks", profile)
         action = next(
             row for row in imported["draft"]["rules"]["actions"] if row["id"] == "study_seal"
         )
@@ -198,92 +103,87 @@ class RustStudySeal(unittest.TestCase):
 
     def test_a_new_campaign_pins_rust_and_python_does_not_judge_the_study(self):
         engine = self._open(vision=2, campaign="study-rust")
-        with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
-            with core_bridge.python_gameplay_disabled():
-                offer = _offer(engine, "ada")
-                self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.RUST)
-                self.assertEqual(offer["target"], "self")
-                self.assertEqual(offer["cost"], {"vision": 1})
-                self.assertFalse(offer["blocked"])
-                self.assertEqual(_current(engine, "bo", "vision"), 2)
-                self.assertEqual(_current(engine, "bo", "sigil"), 0)
+        offer = _offer(engine, "ada")
+        self.assertEqual(offer["target"], "self")
+        self.assertEqual(offer["cost"], {"vision": 1})
+        self.assertFalse(offer["blocked"])
+        self.assertEqual(_current(engine, "bo", "vision"), 2)
+        self.assertEqual(_current(engine, "bo", "sigil"), 0)
 
-                # Seed 7's first two d20s are 11 then 5. Replay starts that stream
-                # over, so the live study has to draw from it too.
-                engine.roller = Roller(seed=7)
-                seen = execute_action(
-                    {"type": "kernel_action", "actor": "ada", "action": "study_seal",
-                     "command_id": "study-tie"},
-                    engine,
-                )
-                self.assertTrue(seen["hit"])
-                self.assertEqual(seen["roll"], 11)
-                self.assertEqual(_current(engine, "ada", "vision"), 1)
-                self.assertEqual(_current(engine, "ada", "sigil"), 1)
-                self.assertEqual(_current(engine, "ada", "face_points"), 1)
-                self.assertEqual(_current(engine, "ada", "insight"), 1)
-                self.assertEqual(_current(engine, "bo", "sigil"), 0)
-                self.assertEqual(_current(engine, "bo", "vision"), 2)
-                self.assertEqual(_offer(engine, "ada")["blocked"], "Requirement not met")
-                self.assertFalse(_offer(engine, "bo")["blocked"])
+        # Seed 7's first two d20s are 11 then 5. Replay starts that stream
+        # over, so the live study has to draw from it too.
+        engine.roller = Roller(seed=7)
+        seen = execute_action(
+            {"type": "kernel_action", "actor": "ada", "action": "study_seal",
+             "command_id": "study-tie"},
+            engine,
+        )
+        self.assertTrue(seen["hit"])
+        self.assertEqual(seen["roll"], 11)
+        self.assertEqual(_current(engine, "ada", "vision"), 1)
+        self.assertEqual(_current(engine, "ada", "sigil"), 1)
+        self.assertEqual(_current(engine, "ada", "face_points"), 1)
+        self.assertEqual(_current(engine, "ada", "insight"), 1)
+        self.assertEqual(_current(engine, "bo", "sigil"), 0)
+        self.assertEqual(_current(engine, "bo", "vision"), 2)
+        self.assertEqual(_offer(engine, "ada")["blocked"], "Requirement not met")
+        self.assertFalse(_offer(engine, "bo")["blocked"])
 
-                with self.assertRaises(EngineError) as refused:
-                    execute_action(
-                        {"type": "kernel_action", "actor": "ada", "action": "study_seal",
-                         "command_id": "study-again"},
-                        engine,
-                    )
-                self.assertIn("Requirement not met", str(refused.exception))
-                self.assertEqual(_current(engine, "ada", "vision"), 1)
-                self.assertEqual(_current(engine, "ada", "sigil"), 1)
-                self.assertEqual(_current(engine, "ada", "face_points"), 1)
+        with self.assertRaises(EngineError) as refused:
+            execute_action(
+                {"type": "kernel_action", "actor": "ada", "action": "study_seal",
+                 "command_id": "study-again"},
+                engine,
+            )
+        self.assertIn("Requirement not met", str(refused.exception))
+        self.assertEqual(_current(engine, "ada", "vision"), 1)
+        self.assertEqual(_current(engine, "ada", "sigil"), 1)
+        self.assertEqual(_current(engine, "ada", "face_points"), 1)
 
-                again = execute_action(
-                    {"type": "kernel_action", "actor": "ada", "action": "study_seal",
-                     "command_id": "study-tie"},
-                    engine,
-                )
-                self.assertTrue(again.get("duplicate"))
-                self.assertEqual(_current(engine, "ada", "vision"), 1)
+        again = execute_action(
+            {"type": "kernel_action", "actor": "ada", "action": "study_seal",
+             "command_id": "study-tie"},
+            engine,
+        )
+        self.assertTrue(again.get("duplicate"))
+        self.assertEqual(_current(engine, "ada", "vision"), 1)
 
-                rolled = list(engine.roller.history)
-                with self.assertRaises(EngineError) as aimed:
-                    execute_action(
-                        {"type": "kernel_action", "actor": "bo", "action": "study_seal",
-                         "target": "ada", "command_id": "study-ada"},
-                        engine,
-                    )
-                self.assertIn("yourself", str(aimed.exception).lower())
-                self.assertEqual(_current(engine, "ada", "vision"), 1)
-                self.assertEqual(_current(engine, "ada", "sigil"), 1)
-                self.assertEqual(_current(engine, "bo", "vision"), 2)
-                self.assertEqual(_current(engine, "bo", "sigil"), 0)
-                self.assertEqual(engine.roller.history, rolled)
+        rolled = list(engine.roller.history)
+        with self.assertRaises(EngineError) as aimed:
+            execute_action(
+                {"type": "kernel_action", "actor": "bo", "action": "study_seal",
+                 "target": "ada", "command_id": "study-ada"},
+                engine,
+            )
+        self.assertIn("yourself", str(aimed.exception).lower())
+        self.assertEqual(_current(engine, "ada", "vision"), 1)
+        self.assertEqual(_current(engine, "ada", "sigil"), 1)
+        self.assertEqual(_current(engine, "bo", "vision"), 2)
+        self.assertEqual(_current(engine, "bo", "sigil"), 0)
+        self.assertEqual(engine.roller.history, rolled)
 
-                missed = execute_action(
-                    {"type": "kernel_action", "actor": "bo", "action": "study_seal",
-                     "command_id": "study-miss"},
-                    engine,
-                )
-                self.assertFalse(missed["hit"])
-                self.assertEqual(missed["roll"], 5)
-                self.assertEqual(_current(engine, "bo", "vision"), 1)
-                self.assertEqual(_current(engine, "bo", "sigil"), 0)
-                self.assertEqual(_current(engine, "bo", "face_points"), 0)
-                self.assertEqual(_current(engine, "bo", "insight"), 1)
-                self.assertEqual(_current(engine, "ada", "sigil"), 1)
-                self.assertEqual(_current(engine, "ada", "vision"), 1)
-                self.assertFalse(_offer(engine, "bo")["blocked"])
+        missed = execute_action(
+            {"type": "kernel_action", "actor": "bo", "action": "study_seal",
+             "command_id": "study-miss"},
+            engine,
+        )
+        self.assertFalse(missed["hit"])
+        self.assertEqual(missed["roll"], 5)
+        self.assertEqual(_current(engine, "bo", "vision"), 1)
+        self.assertEqual(_current(engine, "bo", "sigil"), 0)
+        self.assertEqual(_current(engine, "bo", "face_points"), 0)
+        self.assertEqual(_current(engine, "bo", "insight"), 1)
+        self.assertEqual(_current(engine, "ada", "sigil"), 1)
+        self.assertEqual(_current(engine, "ada", "vision"), 1)
+        self.assertFalse(_offer(engine, "bo")["blocked"])
 
-                replayed = replay_playthrough(self.store, engine.campaign.id)
-                self.assertTrue(replayed["ok"], replayed.get("divergences"))
+        replayed = replay_playthrough(self.store, engine.campaign.id)
+        self.assertTrue(replayed["ok"], replayed.get("divergences"))
 
         restored = Engine(
             self.store.load_campaign(engine.campaign.id),
             store=self.store,
-            roller=roller_from_campaign(self.store.load_campaign(engine.campaign.id)),
         )
-        self.assertEqual(restored.campaign.procedure_state.get("executor"), core_bridge.RUST)
         self.assertEqual(_current(restored, "ada", "sigil"), 1)
         self.assertEqual(_current(restored, "ada", "vision"), 1)
         self.assertEqual(_current(restored, "bo", "sigil"), 0)
@@ -292,38 +192,18 @@ class RustStudySeal(unittest.TestCase):
 
     def test_no_vision_is_refused_by_rust_and_leaves_the_seat_unchanged(self):
         engine = self._open(vision=0, campaign="study-empty")
-        with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
-            with core_bridge.python_gameplay_disabled():
-                self.assertEqual(_offer(engine, "ada")["blocked"], "Insufficient Vision")
-                before = engine.campaign.state_signature()
-                with self.assertRaises(EngineError) as refused:
-                    execute_action(
-                        {"type": "kernel_action", "actor": "ada", "action": "study_seal",
-                         "command_id": "study-empty"},
-                        engine,
-                    )
-                self.assertIn("Insufficient Vision", str(refused.exception))
-                self.assertEqual(engine.campaign.state_signature(), before)
-                self.assertEqual(engine.roller.history, [])
-                self.assertEqual(_current(engine, "ada", "sigil"), 0)
-                self.assertEqual(_current(engine, "ada", "face_points"), 0)
-                replayed = replay_playthrough(self.store, engine.campaign.id)
-                self.assertTrue(replayed["ok"], replayed.get("divergences"))
-
-    def test_a_played_unpinned_save_stays_on_python(self):
-        engine = self._open(vision=1, campaign="study-python")
-        engine.campaign.procedure_state = {"done_procs": ["older"]}
-        engine.roller = FakeRoller(faces=[TIE])
-        offer = _offer(engine, "ada")
-        self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.PYTHON)
-        self.assertFalse(offer["blocked"])
-        seen = execute_action(
-            {"type": "kernel_action", "actor": "ada", "action": "study_seal"},
-            engine,
-        )
-        self.assertTrue(seen["hit"])
-        self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.PYTHON)
-        self.assertEqual(_current(engine, "ada", "vision"), 0)
-        self.assertEqual(_current(engine, "ada", "sigil"), 1)
-        self.assertEqual(_current(engine, "bo", "sigil"), 0)
-        self.assertEqual(systems.resolve_runtime("dicebound"), {"kind": "builtin"})
+        self.assertEqual(_offer(engine, "ada")["blocked"], "Insufficient Vision")
+        before = engine.campaign.state_signature()
+        with self.assertRaises(EngineError) as refused:
+            execute_action(
+                {"type": "kernel_action", "actor": "ada", "action": "study_seal",
+                 "command_id": "study-empty"},
+                engine,
+            )
+        self.assertIn("Insufficient Vision", str(refused.exception))
+        self.assertEqual(engine.campaign.state_signature(), before)
+        self.assertEqual(engine.roller.history, [])
+        self.assertEqual(_current(engine, "ada", "sigil"), 0)
+        self.assertEqual(_current(engine, "ada", "face_points"), 0)
+        replayed = replay_playthrough(self.store, engine.campaign.id)
+        self.assertTrue(replayed["ok"], replayed.get("divergences"))

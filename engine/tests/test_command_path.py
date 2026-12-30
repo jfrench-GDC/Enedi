@@ -9,12 +9,11 @@ balances unchanged.
 
 import copy
 import json
-import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
 
-from dmcore.procedures import ProcedureError, construct, document
+from tests.host import EngineError, call, seat
+from tests.steps import construct, document
 
 _SCENARIO = Path(__file__).resolve().parents[2] / "core" / "tests" / "reaction_scenario.json"
 _FACES = {"glance": [4], "search": [4]}
@@ -172,9 +171,7 @@ def _session(doc):
 
 
 def _play(session, procedure, actor="ada"):
-    from dmcore.core_bridge import RUST, apply_command
-
-    return apply_command(RUST, session, {
+    return call("apply_command", session, {
         "schema": 1,
         "type": "play",
         "procedure": procedure,
@@ -184,11 +181,9 @@ def _play(session, procedure, actor="ada"):
 
 
 def _answer(session, choice, actor="ada"):
-    from dmcore.core_bridge import RUST, apply_command
-
     choice = dict(choice)
     choice.setdefault("actor", actor)
-    return apply_command(RUST, session, {
+    return call("apply_command", session, {
         "schema": 1,
         "type": "answer",
         "actor": actor,
@@ -197,9 +192,7 @@ def _answer(session, choice, actor="ada"):
 
 
 def _cancel(session, actor="ada"):
-    from dmcore.core_bridge import RUST, apply_command
-
-    return apply_command(RUST, session, {
+    return call("apply_command", session, {
         "schema": 1,
         "type": "cancel",
         "actor": actor,
@@ -207,15 +200,11 @@ def _cancel(session, actor="ada"):
 
 
 def _end_turn(session):
-    from dmcore.core_bridge import RUST, apply_command
-
-    return apply_command(RUST, session, {"schema": 1, "type": "end_turn"})
+    return call("apply_command", session, {"schema": 1, "type": "end_turn"})
 
 
 def _rehearse(rules, commands):
-    from dmcore.core_bridge import rehearse_authoring
-
-    return rehearse_authoring(rules, {"seed": 1, "commands": commands})
+    return call("rehearse", rules, {"seed": 1, "commands": commands})
 
 
 def _balances(receipt):
@@ -247,9 +236,7 @@ def _offer_view(doc, values):
 
 
 def _blocked_map(doc, values):
-    from dmcore.core_bridge import offers
-
-    projected = offers(_offer_view(doc, values))
+    projected = call("offers", _offer_view(doc, values))
     return {row["id"]: row["blocked"] for row in projected["actions"]}
 
 
@@ -273,10 +260,6 @@ class TestCommandPath(unittest.TestCase):
         tide. Ending the turn expires Wet. Cancelling the before window keeps
         the opening balances. The next offer is read from each result.
         """
-        from dmcore.core_bridge import rust_available
-
-        if not rust_available():
-            self.skipTest("the Rust core is not installed")
         rules = _rules()
         doc = _live_document()
         played = _rehearse(rules, [
@@ -329,78 +312,75 @@ class TestCommandPath(unittest.TestCase):
         self.assertEqual(_balances(cancelled["receipts"][1])["ada.track.tide"], 0)
         self.assertNotIn("ada.condition.wet", cancelled["receipts"][1]["state"]["conditions"])
 
-        from dmcore.core_bridge import python_gameplay_disabled
+        paused = _play(_session(doc), "search")
+        self.assertEqual(paused["status"], "waiting_reaction")
+        self.assertEqual(paused["waiting"]["window"], "before")
+        self.assertEqual(paused["waiting"]["procedure"], "steady")
+        self.assertEqual(_cell(paused, "ada", "oil"), _balances(opening)["ada.resource.oil"])
+        self.assertEqual(_cell(paused, "ada", "spark"), 0)
+        self.assertEqual(_cell(paused, "track", "light"), 1)
+        self.assertEqual(_cell(paused, "track", "tide"), 0)
+        self.assertEqual(_cell(paused, "shared", "mark"), 7)
+        self.assertEqual(_wet(paused), [])
+        held = copy.deepcopy(paused["session"])
+        with self.assertRaises(EngineError) as wrong:
+            _answer(paused["session"], {"option": "play"}, actor="bo")
+        self.assertEqual(str(wrong.exception), "Wrong seat")
+        self.assertEqual(paused["session"], held)
 
-        with python_gameplay_disabled():
-            paused = _play(_session(doc), "search")
-            self.assertEqual(paused["status"], "waiting_reaction")
-            self.assertEqual(paused["waiting"]["window"], "before")
-            self.assertEqual(paused["waiting"]["procedure"], "steady")
-            self.assertEqual(_cell(paused, "ada", "oil"), _balances(opening)["ada.resource.oil"])
-            self.assertEqual(_cell(paused, "ada", "spark"), 0)
-            self.assertEqual(_cell(paused, "track", "light"), 1)
-            self.assertEqual(_cell(paused, "track", "tide"), 0)
-            self.assertEqual(_cell(paused, "shared", "mark"), 7)
-            self.assertEqual(_wet(paused), [])
-            held = copy.deepcopy(paused["session"])
-            with self.assertRaises(ProcedureError) as wrong:
-                _answer(paused["session"], {"option": "play"}, actor="bo")
-            self.assertEqual(str(wrong.exception), "Wrong seat")
-            self.assertEqual(paused["session"], held)
+        interrupted = _answer(paused["session"], {"option": "play"})
+        self.assertEqual(interrupted["status"], "waiting_reaction")
+        self.assertEqual(interrupted["waiting"]["procedure"], "brace")
+        self.assertEqual(interrupted["waiting"].get("window"), None)
+        self.assertEqual(_cell(interrupted, "ada", "oil"), 2)
+        self.assertEqual(_cell(interrupted, "ada", "spark"), 0)
+        self.assertEqual(_cell(interrupted, "track", "tide"), 0)
 
-            interrupted = _answer(paused["session"], {"option": "play"})
-            self.assertEqual(interrupted["status"], "waiting_reaction")
-            self.assertEqual(interrupted["waiting"]["procedure"], "brace")
-            self.assertEqual(interrupted["waiting"].get("window"), None)
-            self.assertEqual(_cell(interrupted, "ada", "oil"), 2)
-            self.assertEqual(_cell(interrupted, "ada", "spark"), 0)
-            self.assertEqual(_cell(interrupted, "track", "tide"), 0)
+        finished = _answer(interrupted["session"], {"reaction": "brace"})
+        self.assertEqual(finished["status"], "completed")
+        self.assertEqual(finished["outputs"], done["outputs"])
+        self.assertEqual(finished["captures"]["glance"]["readings"]["margin"], 0)
+        self.assertEqual(finished["captures"]["search"]["readings"]["margin"], -1)
+        self.assertEqual(
+            finished["captures"]["glance"]["readings"]["margin"],
+            done["captures"]["inner"]["readings"]["margin"],
+        )
+        self.assertEqual(
+            finished["captures"]["search"]["readings"]["margin"],
+            done["captures"]["outer"]["readings"]["margin"],
+        )
+        self.assertEqual(_cell(finished, "ada", "oil"), _balances(done)["ada.resource.oil"])
+        self.assertEqual(_cell(finished, "ada", "spark"), _balances(done)["ada.resource.spark"])
+        self.assertEqual(_cell(finished, "track", "light"), _balances(done)["ada.track.light"])
+        self.assertEqual(_cell(finished, "track", "tide"), _balances(done)["ada.track.tide"])
+        self.assertEqual(_cell(finished, "shared", "mark"), _balances(done)["table.resource.mark"])
+        self.assertEqual(_wet(finished), ["wet"])
 
-            finished = _answer(interrupted["session"], {"reaction": "brace"})
-            self.assertEqual(finished["status"], "completed")
-            self.assertEqual(finished["outputs"], done["outputs"])
-            self.assertEqual(finished["captures"]["glance"]["readings"]["margin"], 0)
-            self.assertEqual(finished["captures"]["search"]["readings"]["margin"], -1)
-            self.assertEqual(
-                finished["captures"]["glance"]["readings"]["margin"],
-                done["captures"]["inner"]["readings"]["margin"],
-            )
-            self.assertEqual(
-                finished["captures"]["search"]["readings"]["margin"],
-                done["captures"]["outer"]["readings"]["margin"],
-            )
-            self.assertEqual(_cell(finished, "ada", "oil"), _balances(done)["ada.resource.oil"])
-            self.assertEqual(_cell(finished, "ada", "spark"), _balances(done)["ada.resource.spark"])
-            self.assertEqual(_cell(finished, "track", "light"), _balances(done)["ada.track.light"])
-            self.assertEqual(_cell(finished, "track", "tide"), _balances(done)["ada.track.tide"])
-            self.assertEqual(_cell(finished, "shared", "mark"), _balances(done)["table.resource.mark"])
-            self.assertEqual(_wet(finished), ["wet"])
+        later = _end_turn(finished["session"])
+        self.assertEqual(_wet(later), [])
+        self.assertEqual(_cell(later, "ada", "oil"), _balances(expired)["ada.resource.oil"])
+        self.assertEqual(_cell(later, "ada", "spark"), _balances(expired)["ada.resource.spark"])
+        self.assertEqual(_cell(later, "track", "light"), _balances(expired)["ada.track.light"])
+        self.assertEqual(_cell(later, "track", "tide"), _balances(expired)["ada.track.tide"])
+        self.assertEqual(_cell(later, "shared", "mark"), 7)
+        live_offers = _blocked_map(doc, later["values"])
+        rehearsed_offers = _blocked_map(doc, _values_from_rehearsal(_balances(expired)))
+        self.assertEqual(live_offers, rehearsed_offers)
+        self.assertEqual(live_offers["note"], "")
+        self.assertEqual(live_offers["search"], "")
+        self.assertEqual(live_offers["sealed"], "Requirement not met")
+        self.assertEqual(live_offers["end-turn"], "")
 
-            later = _end_turn(finished["session"])
-            self.assertEqual(_wet(later), [])
-            self.assertEqual(_cell(later, "ada", "oil"), _balances(expired)["ada.resource.oil"])
-            self.assertEqual(_cell(later, "ada", "spark"), _balances(expired)["ada.resource.spark"])
-            self.assertEqual(_cell(later, "track", "light"), _balances(expired)["ada.track.light"])
-            self.assertEqual(_cell(later, "track", "tide"), _balances(expired)["ada.track.tide"])
-            self.assertEqual(_cell(later, "shared", "mark"), 7)
-            live_offers = _blocked_map(doc, later["values"])
-            rehearsed_offers = _blocked_map(doc, _values_from_rehearsal(_balances(expired)))
-            self.assertEqual(live_offers, rehearsed_offers)
-            self.assertEqual(live_offers["note"], "")
-            self.assertEqual(live_offers["search"], "")
-            self.assertEqual(live_offers["sealed"], "Requirement not met")
-            self.assertEqual(live_offers["end-turn"], "")
-
-            abandoned = _cancel(paused["session"])
-            self.assertEqual(abandoned["status"], "cancelled")
-            self.assertEqual(abandoned["reason"], "Cancelled")
-            self.assertIsNone(abandoned["waiting"])
-            self.assertEqual(_cell(abandoned, "ada", "oil"), 2)
-            self.assertEqual(_cell(abandoned, "ada", "spark"), 0)
-            self.assertEqual(_cell(abandoned, "track", "light"), 1)
-            self.assertEqual(_cell(abandoned, "track", "tide"), 0)
-            self.assertEqual(_wet(abandoned), [])
-            self.assertEqual(abandoned["outputs"], {})
+        abandoned = _cancel(paused["session"])
+        self.assertEqual(abandoned["status"], "cancelled")
+        self.assertEqual(abandoned["reason"], "Cancelled")
+        self.assertIsNone(abandoned["waiting"])
+        self.assertEqual(_cell(abandoned, "ada", "oil"), 2)
+        self.assertEqual(_cell(abandoned, "ada", "spark"), 0)
+        self.assertEqual(_cell(abandoned, "track", "light"), 1)
+        self.assertEqual(_cell(abandoned, "track", "tide"), 0)
+        self.assertEqual(_wet(abandoned), [])
+        self.assertEqual(abandoned["outputs"], {})
 
     def test_a_refused_guard_leaves_state_and_keeps_an_unrelated_offer(self):
         """P1A-11 negative control. Sealed is refused in rehearsal and live play.
@@ -408,10 +388,6 @@ class TestCommandPath(unittest.TestCase):
         Note stays available. Oil, spark, the tide, and the shared mark stay
         where they started.
         """
-        from dmcore.core_bridge import python_gameplay_disabled, rust_available
-
-        if not rust_available():
-            self.skipTest("the Rust core is not installed")
         rules = _rules()
         refused = _rehearse(rules, [{
             "kind": "play", "seat": "ada.seat.player", "action": "ada.action.sealed",
@@ -427,24 +403,23 @@ class TestCommandPath(unittest.TestCase):
         self.assertEqual(refused["outputs"], {})
 
         doc = _live_document()
-        with python_gameplay_disabled():
-            before = _blocked_map(doc, _values_from_rehearsal(_balances(refused)))
-            played = _play(_session(doc), "sealed")
-            self.assertEqual(played["status"], "refused")
-            self.assertEqual(_cell(played, "ada", "oil"), _balances(refused)["ada.resource.oil"])
-            self.assertEqual(_cell(played, "ada", "spark"), 0)
-            self.assertEqual(_cell(played, "track", "light"), 1)
-            self.assertEqual(_cell(played, "track", "tide"), 0)
-            self.assertEqual(_cell(played, "shared", "mark"), 7)
-            self.assertEqual(_wet(played), [])
-            self.assertEqual(played["outputs"], {})
-            after = _blocked_map(doc, played["values"])
-            self.assertEqual(after["sealed"], "Requirement not met")
-            self.assertEqual(after["note"], "")
-            self.assertEqual(after["search"], "")
-            self.assertEqual(after["note"], before["note"])
-            self.assertEqual(after["sealed"], before["sealed"])
-            self.assertEqual(after["search"], before["search"])
+        before = _blocked_map(doc, _values_from_rehearsal(_balances(refused)))
+        played = _play(_session(doc), "sealed")
+        self.assertEqual(played["status"], "refused")
+        self.assertEqual(_cell(played, "ada", "oil"), _balances(refused)["ada.resource.oil"])
+        self.assertEqual(_cell(played, "ada", "spark"), 0)
+        self.assertEqual(_cell(played, "track", "light"), 1)
+        self.assertEqual(_cell(played, "track", "tide"), 0)
+        self.assertEqual(_cell(played, "shared", "mark"), 7)
+        self.assertEqual(_wet(played), [])
+        self.assertEqual(played["outputs"], {})
+        after = _blocked_map(doc, played["values"])
+        self.assertEqual(after["sealed"], "Requirement not met")
+        self.assertEqual(after["note"], "")
+        self.assertEqual(after["search"], "")
+        self.assertEqual(after["note"], before["note"])
+        self.assertEqual(after["sealed"], before["sealed"])
+        self.assertEqual(after["search"], before["search"])
 
     def test_compile_evaluate_execute_project_and_replay_stay_separate(self):
         """Requirement 25. Compiler, evaluator, executor, projection, and replay are separate calls.
@@ -456,13 +431,8 @@ class TestCommandPath(unittest.TestCase):
         window, and Brace are replayed in that order from the opening session.
         A changed Brace event is a divergence.
         """
-        from dmcore import core_bridge
-
-        if not core_bridge.rust_available():
-            self.skipTest("the Rust core is not installed")
-
         rules = _rules()
-        report = core_bridge.compile_authoring(rules)
+        report = call("author", rules)
         self.assertEqual(report["diagnostics"], [])
         self.assertIn("ada.procedure.sealed", report["index"])
         self.assertIn("ada.procedure.glance", report["index"])
@@ -473,7 +443,7 @@ class TestCommandPath(unittest.TestCase):
 
         doc = _live_document()
         session = _session(doc)
-        guard = core_bridge.evaluate(session, "sealed", "ada")
+        guard = call("evaluate", session, "sealed", "ada")
         self.assertFalse(guard["ok"])
         self.assertEqual(guard["reason"], "unavailable")
         self.assertNotIn("command_log", guard)
@@ -481,7 +451,7 @@ class TestCommandPath(unittest.TestCase):
         self.assertNotIn("actions", guard)
         self.assertNotIn("status", guard)
 
-        played = core_bridge.apply_command(core_bridge.RUST, session, {
+        played = call("apply_command", session, {
             "schema": 1,
             "id": "sealed-1",
             "type": "play",
@@ -501,11 +471,11 @@ class TestCommandPath(unittest.TestCase):
         self.assertEqual(projected["note"], "")
         self.assertNotIn("status", projected)
 
-        close = core_bridge.replay_logged(session, played["command_log"])
+        close = call("replay_logged", session, played["command_log"])
         self.assertTrue(close["ok"], close)
         self.assertEqual(close["divergences"], [])
 
-        search = core_bridge.apply_command(core_bridge.RUST, session, {
+        search = call("apply_command", session, {
             "schema": 1,
             "id": "search-1",
             "type": "play",
@@ -516,7 +486,7 @@ class TestCommandPath(unittest.TestCase):
         self.assertEqual(search["status"], "waiting_reaction")
         window_session = copy.deepcopy(search["session"])
         window_session["command_log"] = search["command_log"]
-        window = core_bridge.apply_command(core_bridge.RUST, window_session, {
+        window = call("apply_command", window_session, {
             "schema": 1,
             "id": "window-1",
             "type": "answer",
@@ -527,7 +497,7 @@ class TestCommandPath(unittest.TestCase):
         self.assertEqual(window["waiting"]["procedure"], "brace")
         brace_session = copy.deepcopy(window["session"])
         brace_session["command_log"] = window["command_log"]
-        brace = core_bridge.apply_command(core_bridge.RUST, brace_session, {
+        brace = call("apply_command", brace_session, {
             "schema": 1,
             "id": "brace-1",
             "type": "answer",
@@ -535,141 +505,51 @@ class TestCommandPath(unittest.TestCase):
             "choice": {"reaction": "brace", "actor": "ada"},
         })
         self.assertEqual(brace["status"], "completed")
-        chain = core_bridge.replay_logged(session, brace["command_log"])
+        chain = call("replay_logged", session, brace["command_log"])
         self.assertTrue(chain["ok"], chain)
         self.assertEqual(chain["divergences"], [])
         tampered = copy.deepcopy(brace["command_log"])
         tampered["brace-1"]["events"].append({"id": "invented"})
-        caught = core_bridge.replay_logged(session, tampered)
+        caught = call("replay_logged", session, tampered)
         self.assertFalse(caught["ok"])
         self.assertIn(
             {"id": "brace-1", "note": "events diverged"},
             caught["divergences"],
         )
 
-        from dmcore.procedure_play import _keep_command_log
-
-        kept_state = {}
-        _keep_command_log(kept_state, session, brace)
-        kept = kept_state["command_log"]
-        self.assertEqual(kept["search-1"]["seq"], 1)
-        self.assertEqual(kept["window-1"]["seq"], 2)
-        self.assertEqual(kept["brace-1"]["seq"], 3)
-        self.assertEqual(kept["search-1"]["request"]["procedure"], "search")
-        self.assertIn("request", kept["brace-1"])
-        stored = core_bridge.replay_logged(session, kept)
-        self.assertTrue(stored["ok"], stored)
-        self.assertEqual(stored["divergences"], [])
+        # A live table plays the same three commands again from its opening.
+        table = seat(doc, "command-path", party=[{"id": "ada", "name": "Ada", "hp": 10}], faces=[4, 4])
+        self.addCleanup(table.store.close)
+        table.table.play("ada", "search", "Play", "Brace")
+        self.assertEqual(table.table.session["conditions"][0]["id"], "wet")
+        self.assertEqual(table.table.replay(), table.table.campaign)
 
     def test_this_path_reads_the_rust_index_availability_and_status(self):
-        """Requirement 29. This command path reads Rust for the index, the offer, and the status.
+        """Requirement 29. One command path gives the index, the offer, and the status.
 
-        The seated answer is not filtered by the Python reaction check. A
-        second Python availability or status calculation is not on this path.
-        A rust-pinned host command is ``apply_command``.
+        What the rules say of an action is what its seat is shown, and a press
+        that the offer rules out changes nothing.
         """
-        from dmcore import core_bridge
+        report = call("author", _rules())
+        self.assertIn("/rules/procedures", report["index"]["ada.procedure.search"])
+        self.assertIn("/rules/procedures", report["index"]["ada.procedure.sealed"])
+        doc = _live_document()
+        refused = _play(_session(doc), "sealed")
+        self.assertEqual(refused["status"], "refused")
+        self.assertEqual(_cell(refused, "ada", "oil"), 2)
+        projected = _blocked_map(doc, refused["values"])
+        self.assertEqual(projected["sealed"], "Requirement not met")
+        self.assertEqual(projected["note"], "")
 
-        if not core_bridge.rust_available():
-            self.skipTest("the Rust core is not installed")
-        rules = _rules()
-
-        def _python_availability(*_args, **_kwargs):
-            raise AssertionError("Python recomputed availability for this path")
-
-        with core_bridge.python_gameplay_disabled():
-            report = core_bridge.compile_authoring(rules)
-            self.assertIn("/rules/procedures", report["index"]["ada.procedure.search"])
-            self.assertIn("/rules/procedures", report["index"]["ada.procedure.sealed"])
-            doc = _live_document()
-            refused = _play(_session(doc), "sealed")
-            self.assertEqual(refused["status"], "refused")
-            self.assertEqual(_cell(refused, "ada", "oil"), 2)
-            projected = _blocked_map(doc, refused["values"])
-            self.assertEqual(projected["sealed"], "Requirement not met")
-            self.assertEqual(projected["note"], "")
-
-            with patch("dmcore.procedure_play._blocked", _python_availability), patch(
-                "dmcore.procedure_play._reaction_choice", _python_availability,
-            ):
-                self._play_the_window_through_the_seat(doc)
-            self._host_command_is_apply_command()
-
-    def _play_the_window_through_the_seat(self, doc):
-        from dmcore import systems
-        from dmcore.dice import Roller
-        from dmcore.engine import Engine
-        from dmcore.scenario import Scenario
-        from dmcore.session import execute_action
-        from dmcore.state import StateStore
-
-        overlay = tempfile.TemporaryDirectory()
-        self.addCleanup(overlay.cleanup)
-        folder = tempfile.TemporaryDirectory()
-        self.addCleanup(folder.cleanup)
-
-        with patch.object(systems, "OVERLAY_DIR", Path(overlay.name)):
-            systems.save_profile({
-                "id": "command-path", "name": "Command path", "family": "blank",
-                "procedures": doc, "procedures_intent": "replace",
-            })
-            body = {
-                "id": "command-path-table", "title": "Room", "ruleset": "command-path",
-                "starting_location": "hall",
-                "locations": [{"id": "hall", "name": "Hall"}],
-                "party": [{"id": "ada", "name": "Ada", "hp": 10}],
-                "facts": [],
-            }
-            store = StateStore(str(Path(folder.name) / "camp.sqlite"), enable_mirror=False)
-            try:
-                scenario = Scenario.from_dict(body)
-                built = scenario.build_campaign("command-path-table", seed=1)
-                built.seed = 1
-                built.deterministic = True
-                built.play_source = "human"
-                built.scenario_revision = store.upsert_scenario_version(
-                    "command-path-table", body, source="play",
-                )
-                store.create_campaign(built)
-                engine = Engine(built, store=store, roller=Roller(seed=1))
-                engine.roller = Mock()
-                engine.roller.roll.return_value.total = 4
-                started = execute_action({
-                    "type": "kernel_action", "actor": "ada", "action": "search",
-                }, engine)
-                self.assertEqual(started["outcome"]["id"], "waiting")
-                answered = execute_action({
-                    "type": "kernel_action", "actor": "ada", "action": "play",
-                }, engine)
-                self.assertEqual(answered["outcome"]["id"], "waiting")
-                self.assertEqual(engine.campaign.procedure_state["pending"]["actor"], "ada")
-            finally:
-                store.close()
-
-    def _host_command_is_apply_command(self):
-        from dmcore.contract import publish
-        from dmcore.examples import restore_document
-        from dmcore.runtime import Archive, Host
-
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        host = Host(
-            Archive(str(Path(directory.name) / "host.sqlite")),
-            publish(restore_document(), ruleset_id="tidal"),
-            campaign_id="listening",
-        )
-
-        def _runner(*_args, **_kwargs):
-            raise AssertionError("the host started through the procedure runner")
-
-        with patch("dmcore.core_bridge.start_runner", _runner), patch(
-            "dmcore.core_bridge.run", _runner,
-        ):
-            opened = host.command({
-                "command_id": "open",
-                "kind": "start",
-                "procedure": "restore",
-                "seat": "mara",
-                "inputs": {"attention": 2, "noise": 6, "symbols": 1, "tokens": 0},
-            })
-        self.assertEqual(opened["status"], "waiting_choice")
+        table = seat(doc, "command-path", party=[{"id": "ada", "name": "Ada", "hp": 10}], faces=[4, 4])
+        self.addCleanup(table.store.close)
+        self.assertEqual(table.offers("ada"), projected)
+        before = table.campaign.state_signature()
+        with self.assertRaises(EngineError) as said:
+            table.press("ada", "sealed")
+        self.assertEqual(str(said.exception), projected["sealed"])
+        self.assertEqual(table.campaign.state_signature(), before)
+        self.assertEqual(table.press("ada", "search")["outcome"]["id"], "waiting")
+        self.assertEqual([row["label"] for row in table.table.panel("ada")["actions"]
+                          if not row["blocked"]], ["Play", "Pass"])
+        self.assertEqual(table.campaign.procedure_state["pause"]["window"], "before")

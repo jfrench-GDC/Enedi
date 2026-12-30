@@ -10,19 +10,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from dmcore import core_bridge, engines, procedures, systems
-from dmcore.blank_play import NATIVE_STILL, year_zero_retain_document
-from dmcore.contract import compile_profile
-from dmcore.dice import Roller, roller_from_campaign
-from dmcore.engine import Engine, EngineError
-from dmcore.playtest_stats import replay_playthrough
-from dmcore.procedure_play import panel
-from dmcore.procedures import Runner
-from dmcore.scenario import Scenario
-from dmcore.session import execute_action
-from dmcore.state import StateStore
+from tests.blank_books import year_zero_retain_document
+from tests.host import (
+    Engine, EngineError, FakeRoller, Roller, Scenario, StateStore, Runner, compile_profile, diagnose,
+    execute_action, panel, replay_playthrough, systems,
+)
 
-from tests._util import FakeRoller
 
 SUCCESS_ON = 6
 NEED = 1
@@ -58,18 +51,10 @@ def _faces(engine):
     return [roll.dice[0] for roll in engine.roller.history]
 
 
-class PythonYearZeroRetain(unittest.TestCase):
-    def test_year_zero_stays_an_authored_pool_family(self):
-        runtime = systems.resolve_runtime("year-zero")
-        self.assertEqual(runtime["kind"], "authored")
-        self.assertEqual(runtime["family"], "pool")
-        self.assertIn("Year Zero retained push results stay on the catalog", NATIVE_STILL)
-        missed = engines.pool.roll([1, 2, 3, 4], sides=6, success_on=SUCCESS_ON, need=NEED)
-        self.assertFalse(missed.success)
-
+class WrittenYearZeroRetain(unittest.TestCase):
     def test_the_procedure_keeps_hits_and_rerolls_the_rest(self):
         doc = year_zero_retain_document(dice=4, success_on=SUCCESS_ON, need=2)
-        self.assertEqual(procedures.diagnose(doc), [])
+        self.assertEqual(diagnose(doc), [])
         host = compile_profile({
             "id": "year-zero-retain", "name": "Year Zero retain", "family": "blank",
             "sheet": "written", "runtime_status": "procedures", "built_in": False,
@@ -114,7 +99,6 @@ def _offer(engine, actor, action):
     return next(row for row in rows if row["id"] == action)
 
 
-@unittest.skipUnless(core_bridge.rust_available(), "the Rust core is not built")
 class RustYearZeroRetain(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
@@ -156,83 +140,56 @@ class RustYearZeroRetain(unittest.TestCase):
 
     def test_a_new_campaign_keeps_hits_and_rerolls_only_the_rest(self):
         engine = self._open("year-zero-retain-rust", dice=3, need=1)
-        with patch.object(procedures.Runner, "start", side_effect=AssertionError("python judged")):
-            with core_bridge.python_gameplay_disabled():
-                self.assertFalse(_offer(engine, "ada", "test")["blocked"])
-                self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.RUST)
-                self.assertEqual(_offer(engine, "ada", "push")["blocked"], "Requirement not met")
-                engine.roller = Roller(seed=7)
+        self.assertFalse(_offer(engine, "ada", "test")["blocked"])
+        self.assertEqual(_offer(engine, "ada", "push")["blocked"], "Requirement not met")
+        engine.roller = Roller(seed=7)
 
-                before = engine.campaign.state_signature()
-                with self.assertRaises(EngineError):
-                    execute_action(
-                        {"type": "kernel_action", "actor": "ada", "action": "push",
-                         "command_id": "push-early"},
-                        engine,
-                    )
-                self.assertEqual(engine.campaign.state_signature(), before)
-                self.assertEqual(_current(engine, "ada", "attribute_damage"), 0)
+        before = engine.campaign.state_signature()
+        with self.assertRaises(EngineError):
+            execute_action(
+                {"type": "kernel_action", "actor": "ada", "action": "push",
+                 "command_id": "push-early"},
+                engine,
+            )
+        self.assertEqual(engine.campaign.state_signature(), before)
+        self.assertEqual(_current(engine, "ada", "attribute_damage"), 0)
 
-                # Seed 7: 3,2,4 misses. Push re-rolls three dice: 6,1,1.
-                missed = execute_action(
-                    {"type": "kernel_action", "actor": "ada", "action": "test",
-                     "command_id": "test-miss"},
-                    engine,
-                )
-                self.assertFalse(missed["hit"])
-                self.assertEqual(_faces(engine), [3, 2, 4])
-                self.assertEqual(_current(engine, "ada", "kept"), 0)
-                self.assertEqual(_current(engine, "ada", "rolled"), 1)
-                self.assertEqual(_current(engine, "ada", "mark"), 0)
-                self.assertFalse(_offer(engine, "ada", "push")["blocked"])
+        # Seed 7: 3,2,4 misses. Push re-rolls three dice: 6,1,1.
+        missed = execute_action(
+            {"type": "kernel_action", "actor": "ada", "action": "test",
+             "command_id": "test-miss"},
+            engine,
+        )
+        self.assertFalse(missed["hit"])
+        self.assertEqual(_faces(engine), [3, 2, 4])
+        self.assertEqual(_current(engine, "ada", "kept"), 0)
+        self.assertEqual(_current(engine, "ada", "rolled"), 1)
+        self.assertEqual(_current(engine, "ada", "mark"), 0)
+        self.assertFalse(_offer(engine, "ada", "push")["blocked"])
 
-                pushed = execute_action(
-                    {"type": "kernel_action", "actor": "ada", "action": "push",
-                     "command_id": "push-keep"},
-                    engine,
-                )
-                self.assertTrue(pushed["hit"])
-                self.assertEqual(_faces(engine), [3, 2, 4, 6, 1, 1])
-                self.assertEqual(_current(engine, "ada", "kept"), 1)
-                self.assertEqual(_current(engine, "ada", "attribute_damage"), 1)
-                self.assertEqual(_current(engine, "ada", "mark"), 1)
-                self.assertEqual(_current(engine, "bo", "kept"), 0)
-                self.assertEqual(_current(engine, "bo", "attribute_damage"), 0)
-                self.assertEqual(_current(engine, "bo", "mark"), 0)
-                self.assertEqual(engine._resolve("ada").data["skills"]["Fight"], ADA_FIGHT)
-                self.assertEqual(engine._resolve("bo").data["skills"]["Fight"], BO_FIGHT)
+        pushed = execute_action(
+            {"type": "kernel_action", "actor": "ada", "action": "push",
+             "command_id": "push-keep"},
+            engine,
+        )
+        self.assertTrue(pushed["hit"])
+        self.assertEqual(_faces(engine), [3, 2, 4, 6, 1, 1])
+        self.assertEqual(_current(engine, "ada", "kept"), 1)
+        self.assertEqual(_current(engine, "ada", "attribute_damage"), 1)
+        self.assertEqual(_current(engine, "ada", "mark"), 1)
+        self.assertEqual(_current(engine, "bo", "kept"), 0)
+        self.assertEqual(_current(engine, "bo", "attribute_damage"), 0)
+        self.assertEqual(_current(engine, "bo", "mark"), 0)
+        self.assertEqual(engine._resolve("ada").data["skills"]["Fight"], ADA_FIGHT)
+        self.assertEqual(engine._resolve("bo").data["skills"]["Fight"], BO_FIGHT)
 
-                replayed = replay_playthrough(self.store, engine.campaign.id)
-                self.assertTrue(replayed["ok"], replayed.get("divergences"))
+        replayed = replay_playthrough(self.store, engine.campaign.id)
+        self.assertTrue(replayed["ok"], replayed.get("divergences"))
 
         restored = Engine(
             self.store.load_campaign(engine.campaign.id),
             store=self.store,
-            roller=roller_from_campaign(self.store.load_campaign(engine.campaign.id)),
         )
         self.assertEqual(_current(restored, "ada", "kept"), 1)
         self.assertEqual(_current(restored, "ada", "attribute_damage"), 1)
         self.assertEqual(_current(restored, "bo", "kept"), 0)
-        runtime = systems.resolve_runtime("year-zero")
-        self.assertEqual(runtime["kind"], "procedures")
-
-    def test_a_played_unpinned_save_stays_on_python(self):
-        engine = self._open("year-zero-retain-python", dice=3, need=1)
-        engine.campaign.procedure_state = {"done_procs": ["older"]}
-        engine.roller = FakeRoller([3, 2, 4, 6, 1, 1])
-        self.assertFalse(_offer(engine, "ada", "test")["blocked"])
-        self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.PYTHON)
-        missed = execute_action(
-            {"type": "kernel_action", "actor": "ada", "action": "test"},
-            engine,
-        )
-        self.assertFalse(missed["hit"])
-        pushed = execute_action(
-            {"type": "kernel_action", "actor": "ada", "action": "push"},
-            engine,
-        )
-        self.assertTrue(pushed["hit"])
-        self.assertEqual(engine.campaign.procedure_state.get("executor"), core_bridge.PYTHON)
-        self.assertEqual(_current(engine, "ada", "kept"), 1)
-        self.assertEqual(_current(engine, "ada", "attribute_damage"), 1)
-        self.assertEqual(_current(engine, "bo", "kept"), 0)

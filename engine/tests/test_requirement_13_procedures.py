@@ -6,14 +6,13 @@ gameplay off. ``proof`` then reloads, retries and replays it.
 
 import unittest
 
-from dmcore import core_bridge
+from tests.host import call
+from tests.steps import construct
 from tests._m2_projects import (
     action, adjust, book, branch, calc, lit, published, ref, refused_publication, resource, roll, seed_for, total,
 )
-from dmcore.procedures import construct
 
 
-@unittest.skipUnless(core_bridge.rust_available(), "the Rust core is not built")
 class Requirement13(unittest.TestCase):
     def test_requirement_13_typed_inputs_and_outputs(self):
         helper = construct("price", "Price", [
