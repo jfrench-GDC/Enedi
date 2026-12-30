@@ -40,6 +40,7 @@ mod kit_controls;
 mod library;
 mod login;
 mod model;
+mod money;
 #[cfg(feature = "native")]
 mod native_platform;
 #[cfg(not(target_arch = "wasm32"))]
@@ -130,7 +131,7 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         model::Surface::Custom => pages::custom(s, &k),
         model::Surface::Assets => pages::assets(s, &k),
         model::Surface::PackImport => pack_import::page(s, &k),
-        model::Surface::Account => account::page(s, &k),
+        model::Surface::Account => account::page(s, &k, &mut layer),
         model::Surface::Desk => desk::panes(s, &k, &mut layer),
         model::Surface::Users => users::page(s, &k),
         model::Surface::Review => review::page(s, &k),
@@ -143,8 +144,10 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     } else if let Some(sheet) = welcome::sheet(s, &k, cx.window_size()) {
         layer.push(sheet);
     }
-    if let Some(sheet) = community::submit_sheet(s, &k, cx.window_size()) {
+    let mut menus = Vec::new();
+    if let Some(sheet) = community::submit_sheet(s, &k, cx.window_size(), &mut menus) {
         layer.push(sheet);
+        layer.append(&mut menus);
     }
     if let Some(sheet) = community::report_sheet(s, &k, cx.window_size()) {
         layer.push(sheet);
@@ -311,6 +314,10 @@ fn poll(s: &mut Studio, _time: f64, tx: &mut Tx) -> bool {
         s.confirm_quit = false;
     }
     s.note_status_page();
+    if matches!(s.surface, model::Surface::Library | model::Surface::Rules) {
+        s.refresh_rates();
+        tx.wake_after(std::time::Duration::from_secs(600));
+    }
     if s.surface == model::Surface::Account && account::voice_checking() {
         tx.wake_after(std::time::Duration::from_millis(250));
     }
@@ -8652,6 +8659,75 @@ with tempfile.TemporaryDirectory() as directory:
     }
 
     #[test]
+    fn a_planned_price_can_be_typed_and_a_wrong_one_stops_the_submission() {
+        let mut rt = studio();
+        demo::submit(&mut rt.state);
+        rt.invalidate();
+        rt.frame(0.0);
+        click(&mut rt, "submit-price");
+        rt.paste("4.505");
+        rt.frame(0.0);
+        let draft = rt.state.platform.store.submit.as_mut().unwrap();
+        assert_eq!(draft.price.text, "4.505");
+        (
+            draft.owns_rights,
+            draft.credits_sources,
+            draft.accepts_terms,
+        ) = (true, true, true);
+        rt.state.send_submission();
+        let draft = rt.state.platform.store.submit.as_ref().unwrap();
+        assert!(draft.error.contains("planned price"), "{}", draft.error);
+        assert!(!draft.sending, "nothing was sent");
+    }
+
+    #[test]
+    fn a_listing_shows_its_planned_price_in_the_buyers_currency_and_stays_free() {
+        let mut rt = studio();
+        demo::community(&mut rt.state);
+        let line = |rt: &mut Runtime<Studio>| {
+            rt.invalidate();
+            rt.frame(0.0);
+            assert!(rt.find("community-add").is_some(), "it can still be added");
+            assert!(rt.find("community-price").is_some());
+            community::free_line(&rt.state, &rt.state.platform.store.listings[0])
+        };
+        rt.state.account.currency = "GBP".into();
+        assert!(
+            line(&mut rt).ends_with("plans to ask $4.50 USD later."),
+            "with no rate, the seller's own price"
+        );
+        rt.state.platform.rates.seed(&[("USD", 1.0), ("GBP", 0.8)]);
+        let shown = line(&mut rt);
+        assert!(shown.starts_with("Free while"), "{shown}");
+        assert!(shown.contains("about £3.60 GBP ($4.50 USD)"), "{shown}");
+        rt.state.account.currency = "USD".into();
+        assert!(line(&mut rt).ends_with("plans to ask $4.50 USD later."));
+        rt.state.platform.store.listings[0].price_minor = 0;
+        assert_eq!(line(&mut rt), "Free while the store is in early access.");
+    }
+
+    #[test]
+    fn a_seller_picks_the_currency_of_the_price() {
+        let mut rt = studio();
+        rt.state.account.currency = "GBP".into();
+        demo::submit(&mut rt.state);
+        rt.invalidate();
+        rt.frame(0.0);
+        let code = |rt: &Runtime<Studio>| {
+            let draft = rt.state.platform.store.submit.as_ref().unwrap();
+            draft.currency.code
+        };
+        assert_eq!(code(&rt), "GBP", "it starts as the seller's own");
+        click(&mut rt, "submit-currency-trigger");
+        rt.frame(1.0);
+        assert_eq!(rt.state.audio_menu, "submit-currency", "the list opens");
+        click(&mut rt, "option1");
+        rt.frame(1.0);
+        assert_eq!(code(&rt), "EUR");
+        assert!(rt.state.audio_menu.is_empty());
+    }
+
+    #[test]
     fn the_exchange_lists_and_adds_without_charging() {
         let mut rt = studio();
         rt.state.hold.scenarios.clear();
@@ -8988,6 +9064,50 @@ with tempfile.TemporaryDirectory() as directory:
                 )
                 .expect("png");
             }
+        }
+    }
+
+    /// The planned price where it is typed, shown and reviewed.
+    /// `cargo test shoot_shop_price -- --ignored`.
+    #[test]
+    #[ignore]
+    fn shoot_shop_price() {
+        use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer};
+        let gpu = Gpu::headless();
+        std::fs::create_dir_all("/tmp/shop-price").ok();
+        let mut renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
+        let target = Offscreen::new(&gpu.device, 2880, 1800);
+        for (name, scene, menu) in [
+            ("submit", demo::submit as fn(&mut Studio), false),
+            ("submit-menu", demo::submit, true),
+            ("community", demo::community, false),
+            ("review", demo::review, false),
+            ("account", Studio::show_account, false),
+        ] {
+            let env = Env {
+                system_dark: true,
+                scale: 2.0,
+            };
+            let mut rt = Runtime::new(Studio::sample(), view, (1440.0, 900.0), env);
+            scene(&mut rt.state);
+            if let Some(draft) = rt.state.platform.store.submit.as_mut() {
+                draft.price = rune::TextEdit::new("4.50");
+            }
+            rt.state.account.currency = "GBP".into();
+            rt.state.platform.rates.seed(&[("USD", 1.0), ("GBP", 0.78)]);
+            if menu {
+                rt.state.audio_menu = "submit-currency".into();
+            }
+            rt.invalidate();
+            rt.frame(1.0 / 60.0);
+            renderer.render_runtime_to_offscreen(&gpu.device, &gpu.queue, &target, &mut rt);
+            rune::render::write_png(
+                std::path::Path::new(&format!("/tmp/shop-price/{name}.png")),
+                2880,
+                1800,
+                &target.read(&gpu.device),
+            )
+            .expect("png");
         }
     }
 

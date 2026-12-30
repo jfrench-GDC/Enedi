@@ -18,11 +18,13 @@ use enedi_core::library::{
     package_scenario, sha256_hex, write_file,
 };
 use enedi_core::packages::{Dependency, Pin, listing_key};
+use enedi_core::platform::currency::{self, Currency};
 use rune::TextEdit;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::model::{Book, Credits, Scenario, Studio, Surface};
+use crate::money;
 use crate::platform::{self, Apply, Fail, Session};
 #[cfg(not(feature = "native"))]
 use crate::ureq;
@@ -53,6 +55,8 @@ pub struct Listing {
     pub item_id: String,
     pub title: String,
     pub summary: String,
+    pub price_minor: i64,
+    pub price_currency: String,
     pub credits: Credits,
     pub version: i64,
     pub owner_name: String,
@@ -73,6 +77,8 @@ pub struct Submission {
     pub item_id: String,
     pub title: String,
     pub summary: String,
+    pub price_minor: i64,
+    pub price_currency: String,
     pub credits: Credits,
     pub declarations: Value,
     pub version: i64,
@@ -232,6 +238,9 @@ pub struct SubmitDraft {
     pub item_id: String,
     pub title: TextEdit,
     pub summary: TextEdit,
+    /// What the seller plans to ask, in `currency`. Empty means free.
+    pub price: TextEdit,
+    pub currency: &'static Currency,
     pub designer: TextEdit,
     pub author: TextEdit,
     pub publisher: TextEdit,
@@ -639,10 +648,23 @@ fn fetch_covers(session: &Session, ids: Vec<String>) {
     }
 }
 
+/// A shop released before planned prices ignores one. Say so before anything
+/// uploads, so that a price is never lost without a word.
+fn keeps_price(sent: &Value, started: &Value) -> Result<(), String> {
+    let kept = ["price_minor", "price_currency"]
+        .iter()
+        .all(|name| started[*name] == sent[*name]);
+    if kept || sent["price_minor"].as_i64().unwrap_or(0) == 0 {
+        return Ok(());
+    }
+    Err("The Shop can't keep a planned price yet. Clear the price to submit without one.".into())
+}
+
 fn submit(session: &Session, draft: Value, package: Package) -> Result<String, String> {
     let mut body = draft;
     body["package"] = json!({ "bytes": package.bytes.len(), "sha256": package.sha256 });
     let started = shop_post(session, "/submit/start", &body, false)?;
+    keeps_price(&body, &started)?;
     let id = started
         .get("id")
         .and_then(Value::as_str)
@@ -908,6 +930,13 @@ impl Studio {
             .filter(|text| !text.is_empty())
             .unwrap_or(summary)
             .to_string();
+        let priced = sent.filter(|row| row.price_minor > 0);
+        let currency = priced
+            .and_then(|row| currency::find(&row.price_currency))
+            .unwrap_or_else(|| money::home(&self.account));
+        let price = priced
+            .map(|row| currency.plain(row.price_minor))
+            .unwrap_or_default();
         let previous = sent.map(|row| row.declarations.clone());
         let declared = |key: &str| {
             previous
@@ -926,6 +955,8 @@ impl Studio {
             item_id: item_id.into(),
             title: TextEdit::new(title),
             summary: TextEdit::new(&summary),
+            price: TextEdit::new(&price),
+            currency,
             designer: TextEdit::new(&credits.designer),
             author: TextEdit::new(&credits.author),
             publisher: TextEdit::new(&credits.publisher),
@@ -1004,8 +1035,11 @@ impl Studio {
         if draft.sending {
             return;
         }
-        let declarations = match draft.declarations() {
-            Ok(value) => value,
+        let checked = draft
+            .declarations()
+            .and_then(|value| Ok((value, draft.currency.read(&draft.price.text)?)));
+        let (declarations, price) = match checked {
+            Ok(checked) => checked,
             Err(err) => {
                 if let Some(draft) = self.platform.store.submit.as_mut() {
                     draft.error = err;
@@ -1065,6 +1099,8 @@ impl Studio {
             "item_id": item_id,
             "title": draft.title.text.trim(),
             "summary": draft.summary.text.trim(),
+            "price_minor": price,
+            "price_currency": draft.currency.code,
             "credits": draft.credits(),
             "declarations": declarations,
         });
@@ -1731,6 +1767,8 @@ mod tests {
             item_id: "fog".into(),
             title: TextEdit::new("Fog"),
             summary: TextEdit::new(""),
+            price: TextEdit::new(""),
+            currency: currency::fallback(),
             designer: TextEdit::new(""),
             author: TextEdit::new("Mira"),
             publisher: TextEdit::new(""),
@@ -1936,6 +1974,22 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&installs);
         let _ = std::fs::remove_file(dir.join("store-probe.yaml"));
+    }
+
+    #[test]
+    fn a_shop_that_drops_the_price_is_refused_before_the_upload() {
+        let sent = json!({ "price_minor": 450, "price_currency": "GBP" });
+        let kept = json!({ "id": "a", "price_minor": 450, "price_currency": "GBP" });
+        assert!(keeps_price(&sent, &kept).is_ok());
+        let err = keeps_price(&sent, &json!({ "id": "a" })).unwrap_err();
+        assert!(err.contains("planned price"), "{err}");
+        assert!(
+            keeps_price(
+                &json!({ "price_minor": 0, "price_currency": "GBP" }),
+                &json!({ "id": "a" })
+            )
+            .is_ok()
+        );
     }
 
     #[test]

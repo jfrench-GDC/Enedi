@@ -52,6 +52,8 @@ fn store(s: &mut Studio) {
         summary: "A lamplighter owes a debt to the river spirits, and the town must decide whether to pay it.".into(),
         credits: Credits { designer: "Mira Holt".into(), author: "Mira Holt".into(), ..Credits::default() },
         version: 2,
+        price_minor: 450,
+        price_currency: "USD".into(),
         owner_name: "Mira Holt".into(),
         package_bytes: 351_177,
         listing_key: "demo".into(),
