@@ -67,8 +67,8 @@ pub fn campaign_from_parts(
         campaign["making"] = making;
     }
     // Which controls the book puts on each screen, as Studio saved it.
-    if book["layout"].is_object() {
-        campaign["layout"] = book["layout"].clone();
+    if let Some(layout) = arranged(&book["layout"]) {
+        campaign["layout"] = layout;
     }
     if let Some(scenario) = scenario {
         campaign["scenario_revision"] = json!(Store::content_revision(&scenario)?);
@@ -229,9 +229,39 @@ fn ruleset_candidates(scenario: &Path, ruleset: &str) -> Vec<PathBuf> {
     paths
 }
 
+/// The screens somebody arranged. Studio saves a new book's screens empty, with
+/// nothing placed and nothing shelved, and those say nothing about any panel.
+fn arranged(layout: &Value) -> Option<Value> {
+    let faces: Map<String, Value> = layout
+        .as_object()?
+        .iter()
+        .filter(|(_, zones)| {
+            zones.as_object().is_some_and(|zones| {
+                zones
+                    .values()
+                    .any(|zone| zone.as_array().is_some_and(|zone| !zone.is_empty()))
+            })
+        })
+        .map(|(face, zones)| (face.clone(), zones.clone()))
+        .collect();
+    (!faces.is_empty()).then_some(Value::Object(faces))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn screens_nobody_arranged_hide_nothing() {
+        let empty = json!({"player": {"play": [], "off": []}, "gm": {"scene": []}});
+        assert_eq!(arranged(&empty), None);
+        assert_eq!(arranged(&Value::Null), None);
+        let shelved = json!({"player": {"play": [], "off": ["actions"]}, "gm": {"scene": []}});
+        assert_eq!(
+            arranged(&shelved),
+            Some(json!({"player": {"play": [], "off": ["actions"]}}))
+        );
+    }
 
     #[test]
     fn a_catalog_scenario_has_no_procedure_list() {

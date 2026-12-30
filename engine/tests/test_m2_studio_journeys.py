@@ -6,8 +6,7 @@ sends the saved result here on standard input:
     python -m tests.test_m2_studio_journeys harbour < book.json
 
 Nothing in this file writes a rule. It publishes the book, seats Ada and Bo,
-plays them, changes one authored value at a time and replays, with Python
-gameplay switched off. Ids are found through the names the author typed.
+plays them, changes one authored value at a time and replays. Ids are found through the names the author typed.
 """
 
 import json
@@ -15,8 +14,7 @@ import sys
 import unittest
 from copy import deepcopy
 
-from dmcore import core_bridge, systems
-
+from tests import rust_table
 from tests.test_m2_journeys import Seated, Table
 
 BOOK: dict = {}
@@ -29,27 +27,27 @@ class StudioBook(Seated):
         getattr(self, "play_" + BOOK["campaign"])(BOOK["book"])
 
     def put(self, draft):
-        """Publish the unsaved book as Studio does, then again from its own copy."""
-        from build_catalog import save_studio_book
-
-        saved = save_studio_book(save_studio_book(draft, {}), {})
-        return saved["id"], systems.profile_for(saved["id"], book=True)
+        """Put the book that Studio published on this test's own shelf."""
+        return draft["id"], rust_table.save_book(rust_table.shelf(), draft)
 
     def changed(self, kept, name, edit):
         """The same book with one authored value changed, published on its own."""
         other = {**deepcopy(kept), "id": name, "name": name}
         other.pop("revision", None)
         edit(other)
-        systems.save_profile(other)
+        rust_table.save_book(rust_table.shelf(), other)
         return name
+
+    maxDiff = None
 
     def tried(self, table, **where):
         """Try it opens on what the live seats see."""
-        people = [{"id": row.id, "name": row.name, "kind": row.kind, "location": where.get("start", ""),
-                   "template": str(row.data.get("template") or "")}
-                  for row in table.engine.campaign.entities.values() if row.kind in ("pc", "npc", "enemy")]
-        shown = core_bridge.journeys("try", table.engine.campaign.runtime["document"],
-                                     {"people": people, "seed": "7"})
+        scene = table.scene
+        rows = [("pc", row) for row in scene["party"]] + [("npc", row) for row in scene["npcs"]]
+        rows += [("enemy", row) for fight in scene.get("encounters") or [] for row in fight["enemies"]]
+        people = [{"id": row["id"], "name": row["name"], "kind": kind, "location": where.get("start", ""),
+                   "template": str(row.get("template_id") or "")} for kind, row in rows]
+        shown = rust_table.call("try", table.campaign["document"], {"people": people, "seed": "7"})
         for actor in ("ada", "bo"):
             for key in ("zones", "actions", "resources", "tracks", "journey"):
                 self.assertEqual(shown[actor].get(key), table.panel(actor).get(key), (actor, key))
@@ -102,7 +100,8 @@ class StudioBook(Seated):
         self.assertEqual((table.value("bo", grit), table.value("bo", coin), table.value("ada", coin)), (6, 2, 3))
         table.end_turn()
         table.play("ada", "attack-gaff", target="eel")
-        self.assertEqual((table.value("ada", store), table.panel("ada")["journey"].get("foes", [])), (6, []))
+        self.assertEqual((table.value("ada", store), [foe["down"] for foe in table.panel("ada")["journey"]["foes"]]),
+                         (6, [True]))
 
         # Talk opens the way. The place answers with water, and keeps its own oil.
         table.play("ada", ask)
@@ -161,7 +160,7 @@ class StudioBook(Seated):
 
         def hidden(table, *more):
             """Ada holds nothing that names what Bo holds: not now, not in what came before."""
-            for shown in (table.panel("ada"), table.engine.view("ada"), *more):
+            for shown in (table.panel("ada"), table.ask("ada", "/api/state"), *more):
                 text = json.dumps(shown)
                 self.assertNotIn("nspoken", text)
 
