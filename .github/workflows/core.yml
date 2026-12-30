@@ -1,6 +1,7 @@
 name: Rules core
 on:
   push:
+    branches: [main]
     paths-ignore:
       - "docs/**"
       - ".cursor/**"
@@ -11,52 +12,85 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-  pull-requests: write
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  authoring:
-    # Maturin emits UTF-8 wheel paths and status icons on Windows too.
-    env:
-      PYTHONUTF8: "1"
+  rust:
     strategy:
       fail-fast: false
       matrix:
         os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
       - run: rustup show
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: core-rust
+          workspaces: core
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Rust core
         shell: bash
         run: python tools/agent_ci.py --core
-      - run: python -m pip install "maturin>=1.7,<2" pytest jsonschema PyYAML
+
+  # The Studio workflow's engine job runs the same tests on macOS.
+  windows-rules:
+    # Maturin emits UTF-8 wheel paths and status icons on Windows too.
+    env:
+      PYTHONUTF8: "1"
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: rustup show
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-rules
+          workspaces: |
+            core
+            web
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: python -m pip install "maturin>=1.7,<2" pytest pytest-xdist jsonschema PyYAML
+      - uses: ./.github/actions/wasm-bindgen
       # The Frame route tests in the rules list click the real desk in Chrome.
       - name: Browser Wasm for the desks
         shell: bash
         run: bash web/build.sh
       - name: Require the installed compiler and compare all fields
         shell: bash
-        run: |
-          set -o pipefail
-          python tools/agent_ci.py --rules | tee "$RUNNER_TEMP/rules-pytest.txt"
-      - name: Replay the reference tapes
+        run: python tools/agent_ci.py --rules
+      - name: Replay the reference tapes in Python and in Rust
         shell: bash
-        run: |
-          set -o pipefail
-          python tools/agent_ci.py --tapes --executor python | tee "$RUNNER_TEMP/rules-tapes.txt"
-      - name: Replay the reference tapes on Rust
+        run: python tools/agent_ci.py --tapes
+
+  # Studio is compiled on Windows only here.
+  windows-studio-book:
+    env:
+      PYTHONUTF8: "1"
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: rustup show
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-studio
+          workspaces: |
+            core
+            studio
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: python -m pip install "maturin>=1.7,<2" pytest jsonschema PyYAML
+      - name: Play the book that Studio writes
         shell: bash
-        run: |
-          set -o pipefail
-          python tools/agent_ci.py --tapes --executor rust | tee "$RUNNER_TEMP/rules-tapes-rust.txt"
-      - name: Publish the rules-core review
-        if: github.event_name == 'pull_request' && matrix.os == 'macos-latest'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python .github/scripts/rules_core_artifact.py --pytest "$RUNNER_TEMP/rules-pytest.txt" --tapes "$RUNNER_TEMP/rules-tapes.txt" --sha "${{ github.event.pull_request.head.sha }}" --pr "${{ github.event.pull_request.number }}" --runner macos-latest
+        run: python tools/agent_ci.py --studio-book

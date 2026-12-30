@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from dmcore import core_bridge, engines, procedures, systems
-from dmcore.blank_play import NATIVE_STILL, quorum_retrieve_document
+from dmcore.blank_play import quorum_retrieve_document
 from dmcore.contract import compile_profile
 from dmcore.dice import Roller, roller_from_campaign
 from dmcore.engine import Engine, EngineError
@@ -81,14 +81,6 @@ def _kept(result, resource, actor="ada"):
 
 class PythonQuorumRetrieve(unittest.TestCase):
     """The catalog decision, recorded before the procedures route plays it."""
-
-    def test_quorum_stays_a_python_builtin(self):
-        self.assertEqual(systems.resolve_runtime("quorum"), {"kind": "builtin"})
-        self.assertIn("catalog quorum resolves as a built-in engine", NATIVE_STILL)
-        self.assertIn(
-            "new Quorum campaigns pin retrieve checks to Rust",
-            NATIVE_STILL,
-        )
 
     def test_a_tie_retrieves_and_style_is_a_catalog_label(self):
         engine = _engine([3, 2, 6])

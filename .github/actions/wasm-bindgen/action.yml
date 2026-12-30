@@ -1,0 +1,26 @@
+name: Install wasm-bindgen
+description: Add the Wasm target, and install wasm-bindgen from a cache instead of compiling it each time.
+inputs:
+  version:
+    description: The version that the crate's lock file names.
+    default: "0.2.130"
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache@v4
+      id: tool
+      with:
+        path: ~/.cargo/wasm-tools
+        key: wasm-bindgen-${{ inputs.version }}-${{ runner.os }}-${{ runner.arch }}
+    - name: Compile it on the first run
+      if: steps.tool.outputs.cache-hit != 'true'
+      shell: bash
+      run: cargo install wasm-bindgen-cli --version ${{ inputs.version }} --locked --root ~/.cargo/wasm-tools
+    - shell: bash
+      run: |
+        rustup target add wasm32-unknown-unknown
+        tools=~/.cargo/wasm-tools/bin
+        "$tools/wasm-bindgen" --version
+        # The Mac machines have no ~/.cargo/bin folder, so the tool goes on the path where it is.
+        if [ "$RUNNER_OS" = Windows ]; then tools=$(cygpath -w "$tools"); fi
+        echo "$tools" >> "$GITHUB_PATH"

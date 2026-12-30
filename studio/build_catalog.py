@@ -804,7 +804,10 @@ def table_rules() -> dict:
             # A pool of dice is hurt by the omens its book lists.
             profile["book"] = profile_for(key, book=True)["book"]
         held[key] = {
-            # The host leaves a ruleset that has been edited since to its own reader.
+            # The host works an edited ruleset out again from these.
+            "shipped": key in PROFILES,
+            "kit": shipped_kit(key, profile["sheet"]),
+            **({"bare": bare_rules(key)[0]} if key in PROFILES and overlay.is_file() else {}),
             "edited": hashlib.sha256(overlay.read_bytes()).hexdigest() if overlay.is_file() else "",
             "profile": profile,
             "runtime": runtime,
@@ -813,7 +816,66 @@ def table_rules() -> dict:
             "premades": [{name: row[name] for name in ("id", "name", "concept", "draft", "sheet")}
                          for row in creation.premades(key, profile) if not row["issues"]],
         }
+    held["_families"] = family_rules(held)
     return held
+
+
+def shipped_kit(key: str, sheet: str) -> dict:
+    """The templates a ruleset has when its author wrote none."""
+    from dmcore import kit, systems
+
+    return kit.apply_engine_sheet(systems._with_catalog_kit(key, kit.normalize_kit({})), sheet)
+
+
+def bare_rules(key: str, book: dict | None = None) -> tuple[dict, dict | None]:
+    """A ruleset's rules and check pin when its folder holds only ``book``."""
+    import tempfile
+    from pathlib import Path
+
+    from dmcore import systems
+
+    kept = systems.OVERLAY_DIR
+    with tempfile.TemporaryDirectory() as folder:
+        systems.OVERLAY_DIR = Path(folder)
+        try:
+            if book is not None:
+                (Path(folder) / f"{key}.json").write_text(json.dumps(book), encoding="utf-8")
+            return systems.profile_for(key), systems.check_snapshot(key)
+        finally:
+            systems.OVERLAY_DIR = kept
+
+
+def family_rules(held: dict) -> dict:
+    """What a copied or written rulebook starts from, for each family that runs one."""
+    from dmcore import systems, world
+
+    families = {}
+    for family, sheet in {**systems._AUTHORED_FAMILIES, "blank": "written"}.items():
+        source = next((row["profile"]["id"] for row in held.values()
+                       if row["profile"]["family"] == family and row["shipped"]), None)
+        if family == "brp":
+            source = "coc7"
+        if family == "pool":
+            source = "year-zero"
+        book = {"family": family, "sheet": sheet}
+        if source:
+            program = {**systems.PROFILES, "year-zero": {"check_program": "thresholds"}}[source]
+            book.update({name: program[name] for name in ("check_program", "action_programs")
+                         if name in program})
+        profile, runtime = bare_rules("own-book", book)
+        families[family] = {"profile": profile, "genre": "fantasy", "premades": [],
+                            "kit": shipped_kit("", sheet),
+                            "runtime": runtime or {"kind": "checks", "executor": "rust", "spec": {}},
+                            "sheet_schema": creation_schema(profile)}
+    return {"families": families, "usual": {
+        "world": world.normalize_world(world.normalize_world({})), "wait": dict(systems._WAIT_PLAIN),
+        "journal": list(systems._JOURNAL_SECTIONS)}}
+
+
+def creation_schema(profile: dict) -> dict:
+    from dmcore import creation
+
+    return creation.schema(profile["id"], profile)
 
 
 def write_shipped() -> None:

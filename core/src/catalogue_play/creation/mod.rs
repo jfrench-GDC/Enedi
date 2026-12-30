@@ -6,6 +6,7 @@
 //! wrong. The lists they read (classes, skills, weapons and their numbers) are
 //! data, in `core/data/character_tables.json`.
 
+mod form;
 mod plain;
 mod points;
 mod scores;
@@ -30,6 +31,8 @@ static ROUND_COST: LazyLock<Option<Regex>> =
 static SQUARE_COST: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"^(.*?)\s*\[\s*([+-]?\d+)\s*\]\s*$").ok());
 static LAST_COST: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"\((\d+)\)\s*$").ok());
+
+pub(super) use form::{ready, sheet, starts_from};
 
 /// No sheet holds a number past this, and sums of such numbers stay whole.
 const MOST: i64 = 1_000_000_000;
@@ -454,6 +457,10 @@ impl Table {
                 let row = rows(&self.cast["premades"])
                     .iter()
                     .find(|row| row["id"] == id.as_str());
+                let issues = ids(&self.cast["unfit"][id.as_str()]);
+                if !issues.is_empty() {
+                    return refuse(issues[..issues.len().min(4)].join("; "));
+                }
                 let Some(row) = row else {
                     let id = quoted(&id);
                     return refuse(format!("No premade character {id} for this ruleset"));

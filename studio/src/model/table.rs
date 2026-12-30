@@ -526,7 +526,10 @@ impl Studio {
         if text.is_empty() {
             return;
         }
+        // Sent with Return, the box keeps the cursor for the next line.
+        let focused = self.desk_line.focused;
         self.desk_line = TextEdit::new("");
+        self.desk_line.focused = focused;
         let mut body = serde_json::json!({ "text": text });
         if self.desk_face == DeskFace::Gm {
             body["as"] = "gm".into();

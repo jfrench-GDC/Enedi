@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from dmcore import core_bridge, engines, procedures, systems
-from dmcore.blank_play import NATIVE_STILL, osr_save_document
+from dmcore.blank_play import osr_save_document
 from dmcore.contract import compile_profile
 from dmcore.dice import Roller, roller_from_campaign
 from dmcore.engine import Engine, EngineError
@@ -80,14 +80,6 @@ def _kept(result, resource, actor="ada"):
 
 class PythonOsrSave(unittest.TestCase):
     """The catalog decision, recorded before the procedures route plays it."""
-
-    def test_osr_stays_a_python_builtin(self):
-        self.assertEqual(systems.resolve_runtime("osr"), {"kind": "builtin"})
-        self.assertIn("catalog osr resolves as a built-in engine", NATIVE_STILL)
-        self.assertIn(
-            "Engine.system_check still rolls a d20 save against the target",
-            NATIVE_STILL,
-        )
 
     def test_at_or_over_succeeds_and_one_point_under_changes_nothing(self):
         engine = _engine([12, 11])

@@ -535,6 +535,14 @@ impl Desk {
     fn show_turn(&mut self, turn: &Turn) -> Done {
         let who = self.seat.clone();
         let mut told = aligned(&turn.told, &turn.results);
+        let argued = |row: &Value| row["kind"] == "quorum_move" && row["ok"] != false;
+        if turn.results.iter().any(argued) {
+            // The move is the beat. What a scripted GM says to every line is not.
+            told = told
+                .replace(crate::table_ai::HOLDING, "")
+                .trim()
+                .to_string();
+        }
         self.table.places_mentioned(&who, &told);
         if turn.by_player {
             self.player_says(&turn.typed);

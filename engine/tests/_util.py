@@ -149,3 +149,14 @@ def signature(campaign):
     for ev in s.get("events", []):
         ev.pop("ts", None)
     return s
+
+
+def save_on_the_python_rules(database, scenario, campaign: str) -> None:
+    """Leave a built-in game's save that is pinned to the Python rules: the one
+    kind of save the host still hands to its Python worker."""
+    from dmcore.serve import build_app
+
+    app = build_app(str(scenario), db=f"{database}.catalog.sqlite", campaign_id=campaign, seed=5, manual=True)
+    app.engine.campaign.procedure_state = {**(app.engine.campaign.procedure_state or {}), "executor": "python"}
+    app.engine._save()
+    app.engine.store.close()

@@ -11,6 +11,28 @@ pub(crate) struct Tables {
     vision: Vec<(String, i64)>,
 }
 
+/// A step of the ladder, by name, and what a round on it does to Sanity.
+pub(super) struct Rung {
+    pub name: String,
+    pub light: i64,
+    pub toll: i64,
+}
+
+impl Rung {
+    /// What the written rules call this step's toll.
+    pub fn id(&self) -> String {
+        let mut out = String::from("sanity_");
+        for letter in self.name.to_lowercase().chars() {
+            if letter.is_ascii_alphanumeric() || letter == '_' {
+                out.push(letter);
+            } else if !out.ends_with('\0') {
+                out.push('\0');
+            }
+        }
+        out.replace('\0', "_")
+    }
+}
+
 fn table(value: &Value) -> Option<Vec<(String, i64)>> {
     Some(
         value
@@ -53,6 +75,25 @@ impl Tables {
             sanity: table(&rules["env_sanity"]).unwrap_or_else(|| column("sanity")),
             vision: table(&rules["env_vision"]).unwrap_or_else(|| column("vision")),
         }
+    }
+
+    /// Brightest first. A lit place leads, and the last of two on one step names it.
+    pub(super) fn rungs(&self) -> Vec<Rung> {
+        let rung = |name: &str, light| Rung {
+            name: name.into(),
+            light,
+            toll: at(&self.sanity, name).unwrap_or(0),
+        };
+        let mut steps: Vec<i64> = self.severity.iter().map(|row| -row.1).collect();
+        steps.sort_unstable_by(|a, b| b.cmp(a));
+        steps.dedup();
+        let mut out = vec![rung("lit", self.value("lit").unwrap_or(1))];
+        for light in steps {
+            if let Some(row) = self.severity.iter().rev().find(|row| -row.1 == light) {
+                out.push(rung(&row.0, light));
+            }
+        }
+        out
     }
 
     fn value(&self, status: &str) -> Option<i64> {
