@@ -657,6 +657,12 @@ fn someone_spoken_to_as_you_answers() {
         spoken(&state).last().unwrap(),
         &line("gm", "Mara: \"Go home.\"")
     );
+    // A repeat is read out after all when the second try says nothing.
+    model.say.send(reply.into()).unwrap();
+    model.say.send("Ada: \"Tell me again.\"".into()).unwrap();
+    let (status, state) = typed(&mut ada, "Can you tell me that again?");
+    assert_eq!(status, 200, "{state}");
+    assert_eq!(spoken(&state).last().unwrap(), &line("gm", reply));
 }
 
 #[test]

@@ -908,9 +908,10 @@ fn http_once(kind: &str, request: &Value) -> Result<String, String> {
     let mut answer = send(&payload);
     // Ollama cannot hold every model to a form, and refuses the whole request
     // then. The words still ask for the form, so the model is asked without it.
+    // A model that broke down is not asked twice.
     let refused = answer
         .as_ref()
-        .is_err_and(|error| matches!(**error, ureq::Error::Status(400..=501, _)));
+        .is_err_and(|error| matches!(**error, ureq::Error::Status(400 | 422 | 501, _)));
     if refused && payload.remove("format").is_some() {
         answer = send(&payload);
     }

@@ -279,6 +279,9 @@ pub fn turn(
         .filter_map(|row| row["text"].as_str())
         .take(6)
         .collect();
+    // What the first try would have said again. It is read out after all when the
+    // second try has nothing better: a repeat may be the right answer.
+    let mut repeat = String::new();
     for again in [false, true] {
         let request = model.request(&messages);
         let Some(reply) = host.wait_for_reply(seat, move || reply(&request)) else {
@@ -342,6 +345,11 @@ pub fn turn(
         };
         // A small model can send an earlier reply again, word for word.
         let parrots = !again && model.kind != SCRIPTED && !played && told.contains(&words.as_str());
+        let words = if again && words.is_empty() {
+            std::mem::take(&mut repeat)
+        } else {
+            words
+        };
         if !words.is_empty() && !parrots {
             return match narrator.say(&words) {
                 Ok(()) => Turn::Done,
@@ -356,6 +364,7 @@ pub fn turn(
             messages.push(json!({"role": "assistant", "content": raw}));
             let why = if parrots { SAME } else { AGAIN };
             messages.push(json!({"role": "user", "content": why}));
+            repeat = words;
         }
     }
     unanswered(
