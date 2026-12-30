@@ -16,7 +16,7 @@ use crate::knowledge::learned;
 
 /// What a GM may allow an AI GM to do. Revealing a fact is not on this list.
 pub const AI_PERMISSIONS: &[&str] = &["move", "objective"];
-const OBJECTIVE_STATUSES: &[&str] = &["open", "in_progress", "complete", "failed", "abandoned"];
+use crate::journeys::AIM_STATUSES as OBJECTIVE_STATUSES;
 
 /// Who is asking. The host decides this from the connection, never the body.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +45,7 @@ pub fn is_scenario_command(kind: &str) -> bool {
             | "see_enemy"
             | "defeat"
             | "ai_permissions"
+            | "choose_character"
     )
 }
 
@@ -92,6 +93,7 @@ pub fn begin(campaign: &mut Value) {
             unlock(campaign, &seat, "learn", &fact);
         }
     }
+    see(campaign);
 }
 
 /// Apply one scenario command. An error names the reason and changes nothing.
@@ -128,6 +130,12 @@ pub fn apply(campaign: &Value, command: &Value, by: Authority) -> Result<Value, 
         }
         "examine" => examine(&mut next, command, by)?,
         "take" | "read" => handle_item(&mut next, command, by, kind)?,
+        "choose_character" => {
+            let Authority::Seat(seat) = by else {
+                return Err("Only a seated player chooses their character.".into());
+            };
+            crate::own_creation::choose(&mut next, seat, command)?;
+        }
         "talk" => {
             let Authority::Seat(seat) = by else {
                 return Err("Only a seated player talks to someone.".into());
@@ -331,6 +339,82 @@ pub fn learn(campaign: &mut Value, seat: &str, fact: &str) {
         row["known_by"] = json!(known);
     }
     unlock(campaign, seat, "learn", fact);
+}
+
+/// A rule set one of the adventure's aims, which can bring the story to its end.
+pub fn set_aim(campaign: &mut Value, name: &str, status: &str) {
+    let ours = rows(document(campaign), "objectives").any(|row| text(row, "name") == name);
+    if ours && OBJECTIVE_STATUSES.contains(&status) {
+        campaign["progress"]["objectives"][name] = json!(status);
+        settle_ending(campaign);
+    }
+}
+
+/// A rule found or opened something for this seat.
+pub fn find(campaign: &mut Value, seat: &str, feature: &str) {
+    if every_feature(campaign).any(|row| text(row, "id") == feature) {
+        remember(campaign, "found", seat, feature);
+        unlock(campaign, seat, "examine", feature);
+    }
+}
+
+/// An encounter begins. Without a place its foes stand where the party is.
+pub fn bring(campaign: &mut Value, fight: &str, place: &str) {
+    if !rows(document(campaign), "encounters").any(|row| text(row, "id") == fight) {
+        return;
+    }
+    let here = match place {
+        "" => text(campaign, "current_location"),
+        place => place,
+    }
+    .to_string();
+    campaign["progress"]["moved"][fight] = json!(here);
+    see(campaign);
+}
+
+/// The party sees the enemies that stand where it is.
+pub(crate) fn see(campaign: &mut Value) {
+    let here = text(campaign, "current_location").to_string();
+    let fights: Vec<String> = rows(document(campaign), "encounters")
+        .filter(|row| !here.is_empty() && stands(campaign, row) == here)
+        .map(|row| text(row, "id").to_string())
+        .collect();
+    for fight in fights {
+        push(&mut campaign["progress"]["met"], &fight);
+        for seat in seats(campaign) {
+            for name in foe_names(campaign, &fight) {
+                unlock(campaign, &seat, "see_enemy", &name);
+            }
+        }
+    }
+}
+
+/// Someone in the story goes to a place. Without one they leave it.
+pub fn send(campaign: &mut Value, person: &str, place: &str) {
+    if rows(document(campaign), "npcs").any(|row| text(row, "id") == person) {
+        campaign["progress"]["moved"][person] = json!(place);
+    }
+}
+
+/// Where a person or an encounter stands: where a rule moved it, or where the
+/// author put it.
+pub(crate) fn stands<'a>(campaign: &'a Value, row: &'a Value) -> &'a str {
+    campaign["progress"]["moved"][text(row, "id")]
+        .as_str()
+        .unwrap_or(text(row, "location"))
+}
+
+/// The same rows with where they stand now.
+fn placed(campaign: &Value, list: &str) -> Vec<Value> {
+    rows(document(campaign), list)
+        .map(|row| {
+            let mut now = row.clone();
+            if !campaign["progress"]["moved"][text(row, "id")].is_null() {
+                now["location"] = json!(stands(campaign, row));
+            }
+            now
+        })
+        .collect()
 }
 
 /// The fact ids this table holds, for a rule that teaches one.
@@ -627,9 +711,9 @@ pub fn world(campaign: &Value) -> Value {
         })
         .collect();
     let defeated = campaign["progress"]["defeated"].clone();
-    let encounters: Vec<Value> = rows(doc, "encounters")
-        .map(|row| {
-            let mut row = row.clone();
+    let encounters: Vec<Value> = placed(campaign, "encounters")
+        .into_iter()
+        .map(|mut row| {
             let beaten = [text(&row, "id"), text(&row, "name")]
                 .iter()
                 .any(|name| holds(&defeated, name));
@@ -639,7 +723,7 @@ pub fn world(campaign: &Value) -> Value {
         .collect();
     json!({
         "locations": locations,
-        "npcs": doc.get("npcs").cloned().unwrap_or(json!([])),
+        "npcs": placed(campaign, "npcs"),
         "items": doc.get("items").cloned().unwrap_or(json!([])),
         "encounters": encounters,
         "facts": facts,
@@ -719,35 +803,43 @@ pub fn people_here(campaign: &Value) -> Vec<&Value> {
 /// The people the scenario puts in one place.
 pub(crate) fn people_at<'a>(campaign: &'a Value, place: &str) -> Vec<&'a Value> {
     rows(document(campaign), "npcs")
-        .filter(|row| text(row, "location") == place && !place.is_empty())
+        .filter(|row| stands(campaign, row) == place && !place.is_empty())
         .collect()
 }
 
 /// The enemies the scenario puts in one place, and whether each is defeated.
 pub(crate) fn foes_at(campaign: &Value, place: &str) -> Vec<(Value, bool)> {
+    rows(document(campaign), "encounters")
+        .filter(|row| stands(campaign, row) == place && !place.is_empty())
+        .flat_map(|fight| rows(fight, "enemies").map(move |foe| foe_row(campaign, fight, foe)))
+        .map(|(mut row, beaten)| {
+            row["location"] = json!(place);
+            (row, beaten)
+        })
+        .collect()
+}
+
+/// One enemy as the rules know it, and whether it is defeated.
+pub(crate) fn foe_row(campaign: &Value, fight: &Value, foe: &Value) -> (Value, bool) {
     let defeated = &campaign["progress"]["defeated"];
-    let mut out = Vec::new();
-    for fight in rows(document(campaign), "encounters")
-        .filter(|row| text(row, "location") == place && !place.is_empty())
-    {
-        for foe in rows(fight, "enemies") {
-            let name = text(foe, "name");
-            let id = match text(foe, "id") {
-                "" => format!("enemy-{name}"),
-                id => id.to_string(),
-            };
-            let beaten = [text(fight, "id"), text(fight, "name"), &id, name]
-                .iter()
-                .any(|name| holds(defeated, name));
-            out.push((
-                json!({"id": id, "name": if name.is_empty() { &id } else { name },
-                    "kind": "enemy", "present": true, "location": place,
-                    "hidden": flag(foe, "hidden"), "template": text(foe, "template")}),
-                beaten,
-            ));
-        }
+    let name = text(foe, "name");
+    let id = match text(foe, "id") {
+        "" => format!("enemy-{name}"),
+        id => id.to_string(),
+    };
+    let template = match text(foe, "template") {
+        "" => text(foe, "template_id"),
+        named => named,
+    };
+    let beaten = [text(fight, "id"), text(fight, "name"), &id, name]
+        .iter()
+        .any(|name| holds(defeated, name));
+    let mut row = json!({"id": id, "name": if name.is_empty() { &id } else { name },
+        "kind": "enemy", "present": true, "hidden": flag(foe, "hidden"), "template": template});
+    for (key, value) in crate::journeys::card(foe).as_object().into_iter().flatten() {
+        row[key] = value.clone();
     }
-    out
+    (row, beaten)
 }
 
 pub fn document(campaign: &Value) -> &Value {
@@ -843,6 +935,7 @@ fn arrive(next: &mut Value, to: &str) {
         remember(next, "known_places", &seat, to);
         unlock(next, &seat, "enter", to);
     }
+    see(next);
 }
 
 fn examine(next: &mut Value, command: &Value, by: Authority) -> Result<(), String> {
@@ -1072,6 +1165,7 @@ fn items_in_reach(campaign: &Value, seat: &str) -> Vec<Value> {
             at == here
                 && !here.is_empty()
                 && text(item, "held_by").is_empty()
+                && !used_up(campaign, text(item, "id"))
                 && holder(campaign, text(item, "id")).is_none()
                 && item_noticed(campaign, item, seat)
         })
@@ -1081,7 +1175,7 @@ fn items_in_reach(campaign: &Value, seat: &str) -> Vec<Value> {
 
 /// Whether this seat has come across the item: it lies in the open, or the seat
 /// found what it was behind.
-fn item_noticed(campaign: &Value, item: &Value, seat: &str) -> bool {
+pub(crate) fn item_noticed(campaign: &Value, item: &Value, seat: &str) -> bool {
     let feature = text(item, "feature");
     let behind = !feature.is_empty() || flag(item, "tucked");
     !behind
@@ -1121,7 +1215,28 @@ fn item_text<'a>(campaign: &'a Value, id: &str) -> &'a str {
         .unwrap_or("")
 }
 
-fn holder(campaign: &Value, item: &str) -> Option<String> {
+/// The copies of an item that the adventure's rules handed out, once they have.
+/// They can be used up, lost or given away, so they say who holds it now.
+fn copies<'a>(campaign: &'a Value, item: &'a str) -> Option<impl Iterator<Item = &'a Value>> {
+    let kept = &campaign["session"]["journey"];
+    let ruled = rows(&campaign["scenario"]["play"], "items").any(|row| text(row, "id") == item);
+    let dealt = holds(&kept["opened"], &format!("item:{item}"))
+        || rows(document(campaign), "party").any(|sheet| {
+            holds(&kept["opened"], text(sheet, "id")) && crate::journeys::carries(sheet, item)
+        })
+        // A rule handed it over.
+        || rows(kept, "items").any(|row| text(row, "item") == item);
+    (ruled && dealt).then(|| rows(kept, "items").filter(move |row| text(row, "item") == item))
+}
+
+fn used_up(campaign: &Value, item: &str) -> bool {
+    copies(campaign, item).is_some_and(|mut left| left.next().is_none())
+}
+
+pub(crate) fn holder(campaign: &Value, item: &str) -> Option<String> {
+    if let Some(mut held) = copies(campaign, item) {
+        return held.next().map(|row| text(row, "owner").to_string());
+    }
     let taken = campaign
         .pointer("/progress/held")
         .and_then(|rows| rows.get(item))
@@ -1133,6 +1248,11 @@ fn holder(campaign: &Value, item: &str) -> Option<String> {
         .find(|row| text(row, "id") == item)
         .map(|row| text(row, "held_by"))
         .filter(|name| !name.is_empty())
+        .or_else(|| {
+            rows(document(campaign), "party")
+                .find(|sheet| crate::journeys::carries(sheet, item))
+                .map(|sheet| text(sheet, "id"))
+        })
         .map(str::to_string)
 }
 
@@ -1184,9 +1304,12 @@ fn foe_names(campaign: &Value, foe: &str) -> Vec<String> {
     for encounter in rows(document(campaign), "encounters") {
         let mut names = vec![text(encounter, "id"), text(encounter, "name")];
         if !names.contains(&foe) {
-            let Some(enemy) = rows(encounter, "enemies")
-                .find(|row| [text(row, "id"), text(row, "name")].contains(&foe))
-            else {
+            let Some(enemy) = rows(encounter, "enemies").find(|row| {
+                let unnamed = foe
+                    .strip_prefix("enemy-")
+                    .filter(|_| text(row, "id").is_empty());
+                [text(row, "id"), text(row, "name")].contains(&unnamed.unwrap_or(foe))
+            }) else {
                 continue;
             };
             names.extend([text(enemy, "id"), text(enemy, "name")]);

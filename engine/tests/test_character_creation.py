@@ -24,7 +24,7 @@ from ._util import hold_presence_stream
 from dmcore.systems import PROFILES, list_profiles
 
 HERE = os.path.dirname(__file__)
-SCENARIOS = os.path.join(HERE, "..", "scenarios")
+SCENARIOS = os.path.join(HERE, "python_games", "scenarios")
 TOKEN = "test-token"
 
 

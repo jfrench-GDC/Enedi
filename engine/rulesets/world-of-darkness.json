@@ -1,6 +1,5 @@
 {
   "id": "world-of-darkness",
-  "check_program": "cancellation",
   "name": "World of Darkness",
   "family": "storyteller",
   "sheet": "storyteller",
@@ -778,6 +777,5034 @@
         "portrait",
         "character_name"
       ]
+    }
+  },
+  "creation": {
+    "version": 1,
+    "title": "Mortal (World of Darkness)",
+    "summary": "Set Attributes and Abilities in order of importance, take Backgrounds and Virtues, then spend freebie points on the rest.",
+    "starts": {
+      "work": {}
+    },
+    "sections": [
+      {
+        "id": "identity",
+        "title": "Mortal",
+        "kind": "fields",
+        "fields": [
+          {
+            "key": "name",
+            "label": "Name",
+            "type": "text",
+            "required": true,
+            "says": "Name your character.",
+            "placeholder": "Your character's name"
+          },
+          {
+            "key": "concept",
+            "label": "Concept",
+            "type": "text",
+            "placeholder": "Who they are in a line"
+          },
+          {
+            "key": "nature",
+            "label": "Nature",
+            "type": "choice",
+            "options": [
+              {
+                "id": "Architect",
+                "label": "Architect"
+              },
+              {
+                "id": "Autocrat",
+                "label": "Autocrat"
+              },
+              {
+                "id": "Bon Vivant",
+                "label": "Bon Vivant"
+              },
+              {
+                "id": "Bravo",
+                "label": "Bravo"
+              },
+              {
+                "id": "Caregiver",
+                "label": "Caregiver"
+              },
+              {
+                "id": "Celebrant",
+                "label": "Celebrant"
+              },
+              {
+                "id": "Child",
+                "label": "Child"
+              },
+              {
+                "id": "Competitor",
+                "label": "Competitor"
+              },
+              {
+                "id": "Conformist",
+                "label": "Conformist"
+              },
+              {
+                "id": "Conniver",
+                "label": "Conniver"
+              },
+              {
+                "id": "Curmudgeon",
+                "label": "Curmudgeon"
+              },
+              {
+                "id": "Deviant",
+                "label": "Deviant"
+              },
+              {
+                "id": "Director",
+                "label": "Director"
+              },
+              {
+                "id": "Fanatic",
+                "label": "Fanatic"
+              },
+              {
+                "id": "Gallant",
+                "label": "Gallant"
+              },
+              {
+                "id": "Judge",
+                "label": "Judge"
+              },
+              {
+                "id": "Loner",
+                "label": "Loner"
+              },
+              {
+                "id": "Martyr",
+                "label": "Martyr"
+              },
+              {
+                "id": "Masochist",
+                "label": "Masochist"
+              },
+              {
+                "id": "Monster",
+                "label": "Monster"
+              },
+              {
+                "id": "Pedagogue",
+                "label": "Pedagogue"
+              },
+              {
+                "id": "Penitent",
+                "label": "Penitent"
+              },
+              {
+                "id": "Perfectionist",
+                "label": "Perfectionist"
+              },
+              {
+                "id": "Rebel",
+                "label": "Rebel"
+              },
+              {
+                "id": "Rogue",
+                "label": "Rogue"
+              },
+              {
+                "id": "Survivor",
+                "label": "Survivor"
+              },
+              {
+                "id": "Thrill-Seeker",
+                "label": "Thrill-Seeker"
+              },
+              {
+                "id": "Traditionalist",
+                "label": "Traditionalist"
+              },
+              {
+                "id": "Trickster",
+                "label": "Trickster"
+              },
+              {
+                "id": "Visionary",
+                "label": "Visionary"
+              }
+            ]
+          },
+          {
+            "key": "demeanor",
+            "label": "Demeanor",
+            "type": "choice",
+            "options": [
+              {
+                "id": "Architect",
+                "label": "Architect"
+              },
+              {
+                "id": "Autocrat",
+                "label": "Autocrat"
+              },
+              {
+                "id": "Bon Vivant",
+                "label": "Bon Vivant"
+              },
+              {
+                "id": "Bravo",
+                "label": "Bravo"
+              },
+              {
+                "id": "Caregiver",
+                "label": "Caregiver"
+              },
+              {
+                "id": "Celebrant",
+                "label": "Celebrant"
+              },
+              {
+                "id": "Child",
+                "label": "Child"
+              },
+              {
+                "id": "Competitor",
+                "label": "Competitor"
+              },
+              {
+                "id": "Conformist",
+                "label": "Conformist"
+              },
+              {
+                "id": "Conniver",
+                "label": "Conniver"
+              },
+              {
+                "id": "Curmudgeon",
+                "label": "Curmudgeon"
+              },
+              {
+                "id": "Deviant",
+                "label": "Deviant"
+              },
+              {
+                "id": "Director",
+                "label": "Director"
+              },
+              {
+                "id": "Fanatic",
+                "label": "Fanatic"
+              },
+              {
+                "id": "Gallant",
+                "label": "Gallant"
+              },
+              {
+                "id": "Judge",
+                "label": "Judge"
+              },
+              {
+                "id": "Loner",
+                "label": "Loner"
+              },
+              {
+                "id": "Martyr",
+                "label": "Martyr"
+              },
+              {
+                "id": "Masochist",
+                "label": "Masochist"
+              },
+              {
+                "id": "Monster",
+                "label": "Monster"
+              },
+              {
+                "id": "Pedagogue",
+                "label": "Pedagogue"
+              },
+              {
+                "id": "Penitent",
+                "label": "Penitent"
+              },
+              {
+                "id": "Perfectionist",
+                "label": "Perfectionist"
+              },
+              {
+                "id": "Rebel",
+                "label": "Rebel"
+              },
+              {
+                "id": "Rogue",
+                "label": "Rogue"
+              },
+              {
+                "id": "Survivor",
+                "label": "Survivor"
+              },
+              {
+                "id": "Thrill-Seeker",
+                "label": "Thrill-Seeker"
+              },
+              {
+                "id": "Traditionalist",
+                "label": "Traditionalist"
+              },
+              {
+                "id": "Trickster",
+                "label": "Trickster"
+              },
+              {
+                "id": "Visionary",
+                "label": "Visionary"
+              }
+            ]
+          },
+          {
+            "key": "chronicle",
+            "label": "Chronicle",
+            "type": "text"
+          },
+          {
+            "key": "background",
+            "label": "Background",
+            "type": "longtext",
+            "placeholder": "Where they come from and why they are here"
+          },
+          {
+            "key": "look",
+            "label": "Look",
+            "type": "longtext",
+            "placeholder": "What people notice first"
+          }
+        ]
+      },
+      {
+        "id": "attributes",
+        "title": "Attributes",
+        "kind": "ratings",
+        "key": "attributes",
+        "start": {
+          "lit": 1
+        },
+        "min": {
+          "lit": 1
+        },
+        "max": {
+          "lit": 5
+        },
+        "help": "Every one starts at one dot. Put 6, 4 and 3 more into the three groups.",
+        "items": [
+          {
+            "name": "Strength",
+            "step": 1,
+            "group": "Physical"
+          },
+          {
+            "name": "Dexterity",
+            "step": 1,
+            "group": "Physical"
+          },
+          {
+            "name": "Stamina",
+            "step": 1,
+            "group": "Physical"
+          },
+          {
+            "name": "Charisma",
+            "step": 1,
+            "group": "Social"
+          },
+          {
+            "name": "Manipulation",
+            "step": 1,
+            "group": "Social"
+          },
+          {
+            "name": "Appearance",
+            "step": 1,
+            "group": "Social"
+          },
+          {
+            "name": "Perception",
+            "step": 1,
+            "group": "Mental"
+          },
+          {
+            "name": "Intelligence",
+            "step": 1,
+            "group": "Mental"
+          },
+          {
+            "name": "Wits",
+            "step": 1,
+            "group": "Mental"
+          }
+        ],
+        "tallies": [
+          {
+            "key": "work.attributes-physical",
+            "only": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "each.group"
+                },
+                {
+                  "lit": "Physical"
+                }
+              ]
+            },
+            "add": {
+              "calc": "max",
+              "of": [
+                {
+                  "lit": 0
+                },
+                {
+                  "calc": "sub",
+                  "of": [
+                    {
+                      "ref": "each.value"
+                    },
+                    {
+                      "ref": "each.start"
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "key": "work.attributes-social",
+            "only": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "each.group"
+                },
+                {
+                  "lit": "Social"
+                }
+              ]
+            },
+            "add": {
+              "calc": "max",
+              "of": [
+                {
+                  "lit": 0
+                },
+                {
+                  "calc": "sub",
+                  "of": [
+                    {
+                      "ref": "each.value"
+                    },
+                    {
+                      "ref": "each.start"
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "key": "work.attributes-mental",
+            "only": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "each.group"
+                },
+                {
+                  "lit": "Mental"
+                }
+              ]
+            },
+            "add": {
+              "calc": "max",
+              "of": [
+                {
+                  "lit": 0
+                },
+                {
+                  "calc": "sub",
+                  "of": [
+                    {
+                      "ref": "each.value"
+                    },
+                    {
+                      "ref": "each.start"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "skills",
+        "title": "Abilities",
+        "kind": "ratings",
+        "key": "skills",
+        "min": {
+          "lit": 0
+        },
+        "max": {
+          "lit": 5
+        },
+        "help": "Put 11, 7 and 4 dots into the three groups. A fourth or fifth dot is bought with freebie points.",
+        "items": [
+          {
+            "name": "Alertness",
+            "step": 1,
+            "group": "Talents"
+          },
+          {
+            "name": "Athletics",
+            "step": 1,
+            "group": "Talents"
+          },
+          {
+            "name": "Awareness",
+            "step": 1,
+            "group": "Talents"
+          },
+          {
+            "name": "Brawl",
+            "step": 1,
+            "group": "Talents"
+          },
+          {
+            "name": "Empathy",
+            "step": 1,
+            "group": "Talents"
+          },
+          {
+            "name": "Expression",
+            "step": 1,
+            "group": "Talents"
+          },
+          {
+            "name": "Intimidation",
+            "step": 1,
+            "group": "Talents"
+          },
+          {
+            "name": "Leadership",
+            "step": 1,
+            "group": "Talents"
+          },
+          {
+            "name": "Streetwise",
+            "step": 1,
+            "group": "Talents"
+          },
+          {
+            "name": "Subterfuge",
+            "step": 1,
+            "group": "Talents"
+          },
+          {
+            "name": "Animal Ken",
+            "step": 1,
+            "group": "Skills"
+          },
+          {
+            "name": "Crafts",
+            "step": 1,
+            "group": "Skills"
+          },
+          {
+            "name": "Drive",
+            "step": 1,
+            "group": "Skills"
+          },
+          {
+            "name": "Etiquette",
+            "step": 1,
+            "group": "Skills"
+          },
+          {
+            "name": "Firearms",
+            "step": 1,
+            "group": "Skills"
+          },
+          {
+            "name": "Larceny",
+            "step": 1,
+            "group": "Skills"
+          },
+          {
+            "name": "Melee",
+            "step": 1,
+            "group": "Skills"
+          },
+          {
+            "name": "Performance",
+            "step": 1,
+            "group": "Skills"
+          },
+          {
+            "name": "Stealth",
+            "step": 1,
+            "group": "Skills"
+          },
+          {
+            "name": "Survival",
+            "step": 1,
+            "group": "Skills"
+          },
+          {
+            "name": "Academics",
+            "step": 1,
+            "group": "Knowledges"
+          },
+          {
+            "name": "Computer",
+            "step": 1,
+            "group": "Knowledges"
+          },
+          {
+            "name": "Finance",
+            "step": 1,
+            "group": "Knowledges"
+          },
+          {
+            "name": "Investigation",
+            "step": 1,
+            "group": "Knowledges"
+          },
+          {
+            "name": "Law",
+            "step": 1,
+            "group": "Knowledges"
+          },
+          {
+            "name": "Medicine",
+            "step": 1,
+            "group": "Knowledges"
+          },
+          {
+            "name": "Occult",
+            "step": 1,
+            "group": "Knowledges"
+          },
+          {
+            "name": "Politics",
+            "step": 1,
+            "group": "Knowledges"
+          },
+          {
+            "name": "Science",
+            "step": 1,
+            "group": "Knowledges"
+          },
+          {
+            "name": "Technology",
+            "step": 1,
+            "group": "Knowledges"
+          }
+        ],
+        "tallies": [
+          {
+            "key": "work.skills-talents",
+            "only": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "each.group"
+                },
+                {
+                  "lit": "Talents"
+                }
+              ]
+            },
+            "add": {
+              "calc": "min",
+              "of": [
+                {
+                  "lit": 3
+                },
+                {
+                  "ref": "each.value"
+                }
+              ]
+            }
+          },
+          {
+            "key": "work.skills-skills",
+            "only": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "each.group"
+                },
+                {
+                  "lit": "Skills"
+                }
+              ]
+            },
+            "add": {
+              "calc": "min",
+              "of": [
+                {
+                  "lit": 3
+                },
+                {
+                  "ref": "each.value"
+                }
+              ]
+            }
+          },
+          {
+            "key": "work.skills-knowledges",
+            "only": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "each.group"
+                },
+                {
+                  "lit": "Knowledges"
+                }
+              ]
+            },
+            "add": {
+              "calc": "min",
+              "of": [
+                {
+                  "lit": 3
+                },
+                {
+                  "ref": "each.value"
+                }
+              ]
+            }
+          },
+          {
+            "key": "work.over",
+            "add": {
+              "calc": "max",
+              "of": [
+                {
+                  "lit": 0
+                },
+                {
+                  "calc": "sub",
+                  "of": [
+                    {
+                      "ref": "each.value"
+                    },
+                    {
+                      "lit": 3
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "backgrounds",
+        "title": "Backgrounds",
+        "kind": "ratings",
+        "key": "backgrounds",
+        "min": {
+          "lit": 0
+        },
+        "max": {
+          "lit": 5
+        },
+        "help": "Five dots.",
+        "items": [
+          {
+            "name": "Allies",
+            "step": 1
+          },
+          {
+            "name": "Alternate Identity",
+            "step": 1
+          },
+          {
+            "name": "Contacts",
+            "step": 1
+          },
+          {
+            "name": "Fame",
+            "step": 1
+          },
+          {
+            "name": "Influence",
+            "step": 1
+          },
+          {
+            "name": "Mentor",
+            "step": 1
+          },
+          {
+            "name": "Resources",
+            "step": 1
+          },
+          {
+            "name": "Retainers",
+            "step": 1
+          },
+          {
+            "name": "Status",
+            "step": 1
+          }
+        ],
+        "tallies": [
+          {
+            "key": "work.backgrounds",
+            "add": {
+              "ref": "each.value"
+            }
+          }
+        ]
+      },
+      {
+        "id": "virtues",
+        "title": "Virtues",
+        "kind": "ratings",
+        "key": "virtues",
+        "start": {
+          "lit": 1
+        },
+        "min": {
+          "lit": 1
+        },
+        "max": {
+          "lit": 5
+        },
+        "help": "Every one starts at one dot. Add seven more.",
+        "items": [
+          {
+            "name": "Conscience",
+            "step": 1
+          },
+          {
+            "name": "Self-Control",
+            "step": 1
+          },
+          {
+            "name": "Courage",
+            "step": 1
+          }
+        ],
+        "tallies": [
+          {
+            "key": "work.virtues",
+            "add": {
+              "calc": "sub",
+              "of": [
+                {
+                  "ref": "each.value"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "bonus",
+        "title": "Bought with freebie points",
+        "kind": "fields",
+        "fields": [
+          {
+            "key": "humanity_bonus",
+            "label": "Extra Humanity dots",
+            "type": "number",
+            "min": 0,
+            "max": 5
+          },
+          {
+            "key": "willpower_bonus",
+            "label": "Extra Willpower dots",
+            "type": "number",
+            "min": 0,
+            "max": 5
+          }
+        ]
+      },
+      {
+        "id": "merits",
+        "title": "Merits (cost)",
+        "kind": "list",
+        "key": "merits",
+        "min": 0,
+        "max": 6,
+        "help": "Such as Eidetic Memory (2).",
+        "must": {
+          "calc": "gt",
+          "of": [
+            {
+              "ref": "each.cost"
+            },
+            {
+              "lit": 0
+            }
+          ]
+        },
+        "says": "write its cost behind it, such as (2)."
+      },
+      {
+        "id": "flaws",
+        "title": "Flaws (value)",
+        "kind": "list",
+        "key": "flaws",
+        "min": 0,
+        "max": 6,
+        "help": "Such as Nightmares (1). They give back up to 7 points.",
+        "must": {
+          "calc": "gt",
+          "of": [
+            {
+              "ref": "each.cost"
+            },
+            {
+              "lit": 0
+            }
+          ]
+        },
+        "says": "write its value behind it, such as (1)."
+      },
+      {
+        "kind": "points",
+        "id": "freebies",
+        "label": "Freebie points",
+        "beside": "bonus",
+        "used": {
+          "calc": "add",
+          "of": [
+            {
+              "calc": "mul",
+              "of": [
+                {
+                  "lit": 5
+                },
+                {
+                  "calc": "max",
+                  "of": [
+                    {
+                      "lit": 0
+                    },
+                    {
+                      "calc": "sub",
+                      "of": [
+                        {
+                          "calc": "add",
+                          "of": [
+                            {
+                              "ref": "work.attributes-physical"
+                            },
+                            {
+                              "ref": "work.attributes-social"
+                            },
+                            {
+                              "ref": "work.attributes-mental"
+                            }
+                          ]
+                        },
+                        {
+                          "lit": 13
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "calc": "mul",
+              "of": [
+                {
+                  "lit": 2
+                },
+                {
+                  "calc": "add",
+                  "of": [
+                    {
+                      "calc": "max",
+                      "of": [
+                        {
+                          "lit": 0
+                        },
+                        {
+                          "calc": "sub",
+                          "of": [
+                            {
+                              "calc": "add",
+                              "of": [
+                                {
+                                  "ref": "work.skills-talents"
+                                },
+                                {
+                                  "ref": "work.skills-skills"
+                                },
+                                {
+                                  "ref": "work.skills-knowledges"
+                                }
+                              ]
+                            },
+                            {
+                              "lit": 22
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "ref": "work.over"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "calc": "max",
+              "of": [
+                {
+                  "lit": 0
+                },
+                {
+                  "calc": "sub",
+                  "of": [
+                    {
+                      "ref": "work.backgrounds"
+                    },
+                    {
+                      "lit": 5
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "calc": "mul",
+              "of": [
+                {
+                  "lit": 2
+                },
+                {
+                  "calc": "max",
+                  "of": [
+                    {
+                      "lit": 0
+                    },
+                    {
+                      "calc": "sub",
+                      "of": [
+                        {
+                          "ref": "work.virtues"
+                        },
+                        {
+                          "lit": 7
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "ref": "humanity_bonus"
+            },
+            {
+              "ref": "willpower_bonus"
+            },
+            {
+              "costs": "merits"
+            }
+          ]
+        },
+        "total": {
+          "calc": "add",
+          "of": [
+            {
+              "lit": 21
+            },
+            {
+              "calc": "min",
+              "of": [
+                {
+                  "lit": 7
+                },
+                {
+                  "costs": "flaws"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "id": "derived",
+        "title": "Derived",
+        "kind": "derived",
+        "items": [
+          {
+            "key": "humanity",
+            "label": "Humanity",
+            "value": {
+              "calc": "min",
+              "of": [
+                {
+                  "lit": 10
+                },
+                {
+                  "calc": "add",
+                  "of": [
+                    {
+                      "ref": "virtues.Conscience"
+                    },
+                    {
+                      "ref": "virtues.Self-Control"
+                    },
+                    {
+                      "ref": "humanity_bonus"
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "key": "willpower",
+            "label": "Willpower",
+            "value": {
+              "calc": "min",
+              "of": [
+                {
+                  "lit": 10
+                },
+                {
+                  "calc": "add",
+                  "of": [
+                    {
+                      "ref": "virtues.Courage"
+                    },
+                    {
+                      "ref": "willpower_bonus"
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "key": "pools.willpower",
+            "label": "Willpower",
+            "value": {
+              "ref": "willpower"
+            },
+            "hidden": true
+          },
+          {
+            "key": "pools.humanity",
+            "label": "Humanity",
+            "value": {
+              "ref": "humanity"
+            },
+            "hidden": true
+          },
+          {
+            "key": "max_willpower",
+            "label": "Most Willpower",
+            "value": {
+              "ref": "willpower"
+            },
+            "hidden": true
+          },
+          {
+            "key": "max_hp",
+            "label": "Health levels",
+            "value": 7
+          },
+          {
+            "key": "hp",
+            "label": "Health levels left",
+            "value": 7,
+            "hidden": true
+          },
+          {
+            "key": "health_marked",
+            "label": "Health levels lost",
+            "value": 0,
+            "hidden": true
+          },
+          {
+            "key": "freebies_left",
+            "label": "Freebie points left",
+            "value": 0,
+            "hidden": true
+          }
+        ]
+      },
+      {
+        "id": "gear",
+        "title": "Equipment",
+        "kind": "list",
+        "key": "gear",
+        "min": 0,
+        "max": 12
+      },
+      {
+        "id": "rules",
+        "kind": "rules",
+        "title": "",
+        "rules": [
+          {
+            "must": {
+              "calc": "gte",
+              "of": [
+                {
+                  "rank": {
+                    "lit": 1
+                  },
+                  "of": [
+                    {
+                      "ref": "work.attributes-physical"
+                    },
+                    {
+                      "ref": "work.attributes-social"
+                    },
+                    {
+                      "ref": "work.attributes-mental"
+                    }
+                  ]
+                },
+                {
+                  "lit": 6
+                }
+              ]
+            },
+            "says": "Attributes: put 6, 4 and 3 dots into the three groups, in any order."
+          },
+          {
+            "must": {
+              "calc": "gte",
+              "of": [
+                {
+                  "rank": {
+                    "lit": 2
+                  },
+                  "of": [
+                    {
+                      "ref": "work.attributes-physical"
+                    },
+                    {
+                      "ref": "work.attributes-social"
+                    },
+                    {
+                      "ref": "work.attributes-mental"
+                    }
+                  ]
+                },
+                {
+                  "lit": 4
+                }
+              ]
+            },
+            "says": "Attributes: put 6, 4 and 3 dots into the three groups, in any order."
+          },
+          {
+            "must": {
+              "calc": "gte",
+              "of": [
+                {
+                  "rank": {
+                    "lit": 3
+                  },
+                  "of": [
+                    {
+                      "ref": "work.attributes-physical"
+                    },
+                    {
+                      "ref": "work.attributes-social"
+                    },
+                    {
+                      "ref": "work.attributes-mental"
+                    }
+                  ]
+                },
+                {
+                  "lit": 3
+                }
+              ]
+            },
+            "says": "Attributes: put 6, 4 and 3 dots into the three groups, in any order."
+          },
+          {
+            "must": {
+              "calc": "gte",
+              "of": [
+                {
+                  "rank": {
+                    "lit": 1
+                  },
+                  "of": [
+                    {
+                      "ref": "work.skills-talents"
+                    },
+                    {
+                      "ref": "work.skills-skills"
+                    },
+                    {
+                      "ref": "work.skills-knowledges"
+                    }
+                  ]
+                },
+                {
+                  "lit": 11
+                }
+              ]
+            },
+            "says": "Abilities: put 11, 7 and 4 dots into the three groups, in any order."
+          },
+          {
+            "must": {
+              "calc": "gte",
+              "of": [
+                {
+                  "rank": {
+                    "lit": 2
+                  },
+                  "of": [
+                    {
+                      "ref": "work.skills-talents"
+                    },
+                    {
+                      "ref": "work.skills-skills"
+                    },
+                    {
+                      "ref": "work.skills-knowledges"
+                    }
+                  ]
+                },
+                {
+                  "lit": 7
+                }
+              ]
+            },
+            "says": "Abilities: put 11, 7 and 4 dots into the three groups, in any order."
+          },
+          {
+            "must": {
+              "calc": "gte",
+              "of": [
+                {
+                  "rank": {
+                    "lit": 3
+                  },
+                  "of": [
+                    {
+                      "ref": "work.skills-talents"
+                    },
+                    {
+                      "ref": "work.skills-skills"
+                    },
+                    {
+                      "ref": "work.skills-knowledges"
+                    }
+                  ]
+                },
+                {
+                  "lit": 4
+                }
+              ]
+            },
+            "says": "Abilities: put 11, 7 and 4 dots into the three groups, in any order."
+          },
+          {
+            "must": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "work.backgrounds"
+                },
+                {
+                  "lit": 5
+                }
+              ]
+            },
+            "says": "Take five dots of Backgrounds."
+          },
+          {
+            "must": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "work.virtues"
+                },
+                {
+                  "lit": 7
+                }
+              ]
+            },
+            "says": "Add seven dots to your Virtues."
+          },
+          {
+            "must": {
+              "calc": "lte",
+              "of": [
+                {
+                  "costs": "flaws"
+                },
+                {
+                  "lit": 7
+                }
+              ]
+            },
+            "says": "Flaws give at most 7 freebie points."
+          }
+        ]
+      }
+    ]
+  },
+  "procedures": {
+    "version": 1,
+    "binding_version": 2,
+    "revision": "world-of-darkness-1",
+    "resources": [
+      {
+        "id": "hp",
+        "label": "Health levels",
+        "min": 0,
+        "max": 99,
+        "initial": 7,
+        "owner": "personal",
+        "read": "linked",
+        "sheet": {
+          "entry": "hp"
+        }
+      },
+      {
+        "id": "willpower",
+        "label": "Willpower",
+        "min": 0,
+        "max": 10,
+        "initial": 5,
+        "owner": "personal",
+        "read": "linked",
+        "sheet": {
+          "entry": "willpower"
+        }
+      },
+      {
+        "id": "humanity",
+        "label": "Humanity",
+        "min": 0,
+        "max": 10,
+        "initial": 7,
+        "owner": "personal",
+        "read": "execution",
+        "sheet": {
+          "entry": "humanity"
+        }
+      },
+      {
+        "id": "max-willpower",
+        "label": "Most Willpower",
+        "min": 0,
+        "max": 10,
+        "initial": 5,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "max_willpower"
+        }
+      },
+      {
+        "id": "actions",
+        "label": "Attacks left this turn",
+        "min": 0,
+        "max": 1,
+        "initial": 1,
+        "owner": "personal"
+      },
+      {
+        "id": "attribute",
+        "label": "Attributes",
+        "min": 0,
+        "max": 9,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "each": true,
+        "sheet": {
+          "entry": "attributes"
+        }
+      },
+      {
+        "id": "ability",
+        "label": "Abilities",
+        "min": 0,
+        "max": 9,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "each": true,
+        "sheet": {
+          "entry": "skills"
+        }
+      },
+      {
+        "id": "virtue",
+        "label": "Virtues",
+        "min": 0,
+        "max": 9,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "each": true,
+        "sheet": {
+          "entry": "virtues"
+        }
+      },
+      {
+        "id": "dice",
+        "label": "Dice an enemy attacks with",
+        "min": 0,
+        "max": 30,
+        "initial": 5,
+        "owner": "personal",
+        "aside": true
+      },
+      {
+        "id": "soak",
+        "label": "Dice an enemy soaks with",
+        "min": 0,
+        "max": 30,
+        "initial": 2,
+        "owner": "personal",
+        "aside": true
+      },
+      {
+        "id": "landed",
+        "label": "Successes an enemy just rolled",
+        "min": 0,
+        "max": 30,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true
+      },
+      {
+        "id": "spared",
+        "label": "Successes that softened the last blow",
+        "min": 0,
+        "max": 30,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true
+      }
+    ],
+    "procedures": [
+      {
+        "id": "test",
+        "label": "Roll a pool",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "level",
+            "type": "number"
+          },
+          {
+            "name": "net",
+            "type": "number"
+          }
+        ],
+        "player_action": true,
+        "available": {
+          "calc": "gte",
+          "of": [
+            {
+              "ref": "resource.hp"
+            },
+            {
+              "lit": 1
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "set",
+            "name": "will",
+            "type": "number",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "choice",
+            "as": "attribute",
+            "type": "number",
+            "prompt": "Which Attribute?",
+            "options": [
+              {
+                "id": "any-attribute",
+                "each": "attribute",
+                "at_least": 1
+              }
+            ]
+          },
+          {
+            "op": "choice",
+            "as": "ability",
+            "type": "number",
+            "prompt": "Which Ability?",
+            "options": [
+              {
+                "id": "any-ability",
+                "each": "ability",
+                "at_least": 1
+              },
+              {
+                "id": "none",
+                "label": "None of these",
+                "value": {
+                  "lit": 0
+                }
+              }
+            ]
+          },
+          {
+            "op": "choice",
+            "as": "hard",
+            "type": "number",
+            "prompt": "How hard is it?",
+            "options": [
+              {
+                "id": "standard-6",
+                "label": "Standard (6)",
+                "value": 6
+              },
+              {
+                "id": "easy-3",
+                "label": "Easy (3)",
+                "value": 3
+              },
+              {
+                "id": "routine-4",
+                "label": "Routine (4)",
+                "value": 4
+              },
+              {
+                "id": "straightforward-5",
+                "label": "Straightforward (5)",
+                "value": 5
+              },
+              {
+                "id": "challenging-7",
+                "label": "Challenging (7)",
+                "value": 7
+              },
+              {
+                "id": "difficult-8",
+                "label": "Difficult (8)",
+                "value": 8
+              },
+              {
+                "id": "extremely-difficult-9",
+                "label": "Extremely difficult (9)",
+                "value": 9
+              },
+              {
+                "id": "nearly-impossible-10",
+                "label": "Nearly impossible (10)",
+                "value": 10
+              }
+            ]
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "resource.willpower"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "choice",
+                "as": "will",
+                "type": "number",
+                "prompt": "Spend a point of Willpower for a sure success?",
+                "options": [
+                  {
+                    "id": "no",
+                    "label": "No",
+                    "value": {
+                      "lit": 0
+                    }
+                  },
+                  {
+                    "id": "yes",
+                    "label": "Yes",
+                    "value": {
+                      "lit": 1
+                    }
+                  }
+                ]
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "will"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "adjust",
+                    "resource": "willpower",
+                    "amount": {
+                      "lit": -1
+                    }
+                  }
+                ],
+                "else": []
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "worse",
+            "type": "number",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "lte",
+              "of": [
+                {
+                  "ref": "resource.hp"
+                },
+                {
+                  "lit": 5
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "worse",
+                "type": "number",
+                "value": {
+                  "lit": 1
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "lte",
+              "of": [
+                {
+                  "ref": "resource.hp"
+                },
+                {
+                  "lit": 3
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "worse",
+                "type": "number",
+                "value": {
+                  "lit": 2
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "lte",
+              "of": [
+                {
+                  "ref": "resource.hp"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "worse",
+                "type": "number",
+                "value": {
+                  "lit": 5
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "size",
+            "type": "number",
+            "value": {
+              "calc": "sub",
+              "of": [
+                {
+                  "calc": "add",
+                  "of": [
+                    {
+                      "ref": "attribute"
+                    },
+                    {
+                      "ref": "ability"
+                    }
+                  ]
+                },
+                {
+                  "ref": "worse"
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "net",
+            "type": "number",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "set",
+            "name": "ones",
+            "type": "number",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "size"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "roll",
+                "as": "pool",
+                "count": {
+                  "ref": "size"
+                },
+                "sides": 10,
+                "mode": "sum",
+                "modifiers": []
+              },
+              {
+                "op": "set",
+                "name": "ones",
+                "type": "number",
+                "value": {
+                  "calc": "sub",
+                  "of": [
+                    {
+                      "ref": "size"
+                    },
+                    {
+                      "read": "pool",
+                      "reading": "count",
+                      "at": {
+                        "lit": 2
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "op": "set",
+                "name": "net",
+                "type": "number",
+                "value": {
+                  "calc": "max",
+                  "of": [
+                    {
+                      "lit": 0
+                    },
+                    {
+                      "calc": "sub",
+                      "of": [
+                        {
+                          "read": "pool",
+                          "reading": "count",
+                          "at": {
+                            "ref": "hard"
+                          }
+                        },
+                        {
+                          "ref": "ones"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "level",
+            "type": "number",
+            "value": {
+              "lit": 1
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "all": [
+                {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "net"
+                    },
+                    {
+                      "lit": 0
+                    }
+                  ]
+                },
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "ones"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                },
+                {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "will"
+                    },
+                    {
+                      "lit": 0
+                    }
+                  ]
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "level",
+                "type": "number",
+                "value": {
+                  "lit": 0
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "net",
+            "type": "number",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "ref": "net"
+                },
+                {
+                  "ref": "will"
+                }
+              ]
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "net"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "level",
+                "type": "number",
+                "value": {
+                  "lit": 2
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "net"
+                },
+                {
+                  "lit": 3
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "level",
+                "type": "number",
+                "value": {
+                  "lit": 3
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "net"
+                },
+                {
+                  "lit": 5
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "level",
+                "type": "number",
+                "value": {
+                  "lit": 4
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "level"
+                },
+                {
+                  "lit": 2
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "virtue",
+        "label": "Test a Virtue",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "level",
+            "type": "number"
+          },
+          {
+            "name": "net",
+            "type": "number"
+          }
+        ],
+        "player_action": true,
+        "available": {
+          "calc": "gte",
+          "of": [
+            {
+              "ref": "resource.hp"
+            },
+            {
+              "lit": 1
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "set",
+            "name": "will",
+            "type": "number",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "choice",
+            "as": "attribute",
+            "type": "number",
+            "prompt": "Which Virtue?",
+            "options": [
+              {
+                "id": "any-virtue",
+                "each": "virtue",
+                "at_least": 1
+              }
+            ]
+          },
+          {
+            "op": "choice",
+            "as": "hard",
+            "type": "number",
+            "prompt": "How hard is it?",
+            "options": [
+              {
+                "id": "standard-6",
+                "label": "Standard (6)",
+                "value": 6
+              },
+              {
+                "id": "easy-3",
+                "label": "Easy (3)",
+                "value": 3
+              },
+              {
+                "id": "routine-4",
+                "label": "Routine (4)",
+                "value": 4
+              },
+              {
+                "id": "straightforward-5",
+                "label": "Straightforward (5)",
+                "value": 5
+              },
+              {
+                "id": "challenging-7",
+                "label": "Challenging (7)",
+                "value": 7
+              },
+              {
+                "id": "difficult-8",
+                "label": "Difficult (8)",
+                "value": 8
+              },
+              {
+                "id": "extremely-difficult-9",
+                "label": "Extremely difficult (9)",
+                "value": 9
+              },
+              {
+                "id": "nearly-impossible-10",
+                "label": "Nearly impossible (10)",
+                "value": 10
+              }
+            ]
+          },
+          {
+            "op": "set",
+            "name": "size",
+            "type": "number",
+            "value": {
+              "ref": "attribute"
+            }
+          },
+          {
+            "op": "set",
+            "name": "net",
+            "type": "number",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "set",
+            "name": "ones",
+            "type": "number",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "size"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "roll",
+                "as": "pool",
+                "count": {
+                  "ref": "size"
+                },
+                "sides": 10,
+                "mode": "sum",
+                "modifiers": []
+              },
+              {
+                "op": "set",
+                "name": "ones",
+                "type": "number",
+                "value": {
+                  "calc": "sub",
+                  "of": [
+                    {
+                      "ref": "size"
+                    },
+                    {
+                      "read": "pool",
+                      "reading": "count",
+                      "at": {
+                        "lit": 2
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "op": "set",
+                "name": "net",
+                "type": "number",
+                "value": {
+                  "calc": "max",
+                  "of": [
+                    {
+                      "lit": 0
+                    },
+                    {
+                      "calc": "sub",
+                      "of": [
+                        {
+                          "read": "pool",
+                          "reading": "count",
+                          "at": {
+                            "ref": "hard"
+                          }
+                        },
+                        {
+                          "ref": "ones"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "level",
+            "type": "number",
+            "value": {
+              "lit": 1
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "all": [
+                {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "net"
+                    },
+                    {
+                      "lit": 0
+                    }
+                  ]
+                },
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "ones"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                },
+                {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "will"
+                    },
+                    {
+                      "lit": 0
+                    }
+                  ]
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "level",
+                "type": "number",
+                "value": {
+                  "lit": 0
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "net",
+            "type": "number",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "ref": "net"
+                },
+                {
+                  "ref": "will"
+                }
+              ]
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "net"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "level",
+                "type": "number",
+                "value": {
+                  "lit": 2
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "net"
+                },
+                {
+                  "lit": 3
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "level",
+                "type": "number",
+                "value": {
+                  "lit": 3
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "net"
+                },
+                {
+                  "lit": 5
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "level",
+                "type": "number",
+                "value": {
+                  "lit": 4
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "level"
+                },
+                {
+                  "lit": 2
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "initiative",
+        "label": "Roll for initiative",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "total",
+            "type": "number"
+          }
+        ],
+        "player_action": true,
+        "available": {
+          "calc": "gte",
+          "of": [
+            {
+              "ref": "resource.hp"
+            },
+            {
+              "lit": 1
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "roll",
+            "as": "die",
+            "count": {
+              "lit": 1
+            },
+            "sides": 10,
+            "mode": "sum",
+            "modifiers": []
+          },
+          {
+            "op": "set",
+            "name": "total",
+            "type": "number",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "read": "die",
+                  "reading": "sum"
+                },
+                {
+                  "ref": "resource.attribute",
+                  "by": {
+                    "lit": "Dexterity"
+                  }
+                },
+                {
+                  "ref": "resource.attribute",
+                  "by": {
+                    "lit": "Wits"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "mend",
+        "label": "Rest while a wound heals",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [],
+        "player_action": true,
+        "available": {
+          "all": [
+            {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "fight.foes"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            },
+            {
+              "calc": "lt",
+              "of": [
+                {
+                  "ref": "resource.hp"
+                },
+                {
+                  "lit": 7
+                }
+              ]
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "branch",
+            "when": {
+              "calc": "lt",
+              "of": [
+                {
+                  "ref": "resource.hp"
+                },
+                {
+                  "lit": 7
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "hp",
+                "amount": {
+                  "lit": 1
+                }
+              }
+            ],
+            "else": []
+          }
+        ]
+      },
+      {
+        "id": "story",
+        "label": "Begin a new story, with your Willpower back",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [],
+        "player_action": true,
+        "available": {
+          "all": [
+            {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "resource.hp"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "fight.foes"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            },
+            {
+              "calc": "lt",
+              "of": [
+                {
+                  "ref": "resource.willpower"
+                },
+                {
+                  "ref": "resource.max-willpower"
+                }
+              ]
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "adjust",
+            "resource": "willpower",
+            "set": {
+              "ref": "resource.max-willpower"
+            }
+          }
+        ]
+      },
+      {
+        "id": "blow",
+        "label": "Attack roll",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "harm",
+            "type": "number"
+          },
+          {
+            "name": "level",
+            "type": "number"
+          }
+        ],
+        "player_action": false,
+        "steps": [
+          {
+            "op": "set",
+            "name": "will",
+            "type": "number",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "choice",
+            "as": "how",
+            "type": "number",
+            "prompt": "How do you attack?",
+            "options": [
+              {
+                "id": "melee",
+                "label": "Up close: Dexterity and Melee",
+                "value": {
+                  "lit": 1
+                }
+              },
+              {
+                "id": "brawl",
+                "label": "With your hands: Dexterity and Brawl",
+                "value": {
+                  "lit": 2
+                }
+              },
+              {
+                "id": "firearms",
+                "label": "From a distance: Dexterity and Firearms",
+                "value": {
+                  "lit": 3
+                }
+              }
+            ]
+          },
+          {
+            "op": "set",
+            "name": "attribute",
+            "type": "number",
+            "value": {
+              "ref": "resource.attribute",
+              "by": {
+                "lit": "Dexterity"
+              }
+            }
+          },
+          {
+            "op": "set",
+            "name": "ability",
+            "type": "number",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "how"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "ability",
+                "type": "number",
+                "value": {
+                  "ref": "resource.ability",
+                  "by": {
+                    "lit": "Melee"
+                  }
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "how"
+                },
+                {
+                  "lit": 2
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "ability",
+                "type": "number",
+                "value": {
+                  "ref": "resource.ability",
+                  "by": {
+                    "lit": "Brawl"
+                  }
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "how"
+                },
+                {
+                  "lit": 3
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "ability",
+                "type": "number",
+                "value": {
+                  "ref": "resource.ability",
+                  "by": {
+                    "lit": "Firearms"
+                  }
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "choice",
+            "as": "weapon",
+            "type": "number",
+            "prompt": "What are you using?",
+            "options": [
+              {
+                "id": "bare-hands-strength",
+                "label": "Bare hands (Strength)",
+                "value": 1
+              },
+              {
+                "id": "a-stake-or-a-knife-strength-+1",
+                "label": "A stake or a knife (Strength +1)",
+                "value": 2
+              },
+              {
+                "id": "a-blade-or-a-club-strength-+2",
+                "label": "A blade or a club (Strength +2)",
+                "value": 3
+              },
+              {
+                "id": "a-pistol-4-dice",
+                "label": "A pistol (4 dice)",
+                "value": 4
+              },
+              {
+                "id": "a-shotgun-8-dice",
+                "label": "A shotgun (8 dice)",
+                "value": 5
+              }
+            ]
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "resource.willpower"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "choice",
+                "as": "will",
+                "type": "number",
+                "prompt": "Spend a point of Willpower for a sure success?",
+                "options": [
+                  {
+                    "id": "no",
+                    "label": "No",
+                    "value": {
+                      "lit": 0
+                    }
+                  },
+                  {
+                    "id": "yes",
+                    "label": "Yes",
+                    "value": {
+                      "lit": 1
+                    }
+                  }
+                ]
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "will"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "adjust",
+                    "resource": "willpower",
+                    "amount": {
+                      "lit": -1
+                    }
+                  }
+                ],
+                "else": []
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "worse",
+            "type": "number",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "lte",
+              "of": [
+                {
+                  "ref": "resource.hp"
+                },
+                {
+                  "lit": 5
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "worse",
+                "type": "number",
+                "value": {
+                  "lit": 1
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "lte",
+              "of": [
+                {
+                  "ref": "resource.hp"
+                },
+                {
+                  "lit": 3
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "worse",
+                "type": "number",
+                "value": {
+                  "lit": 2
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "lte",
+              "of": [
+                {
+                  "ref": "resource.hp"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "worse",
+                "type": "number",
+                "value": {
+                  "lit": 5
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "size",
+            "type": "number",
+            "value": {
+              "calc": "sub",
+              "of": [
+                {
+                  "calc": "add",
+                  "of": [
+                    {
+                      "ref": "attribute"
+                    },
+                    {
+                      "ref": "ability"
+                    }
+                  ]
+                },
+                {
+                  "ref": "worse"
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "net",
+            "type": "number",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "set",
+            "name": "ones",
+            "type": "number",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "size"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "roll",
+                "as": "pool",
+                "count": {
+                  "ref": "size"
+                },
+                "sides": 10,
+                "mode": "sum",
+                "modifiers": []
+              },
+              {
+                "op": "set",
+                "name": "ones",
+                "type": "number",
+                "value": {
+                  "calc": "sub",
+                  "of": [
+                    {
+                      "ref": "size"
+                    },
+                    {
+                      "read": "pool",
+                      "reading": "count",
+                      "at": {
+                        "lit": 2
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "op": "set",
+                "name": "net",
+                "type": "number",
+                "value": {
+                  "calc": "max",
+                  "of": [
+                    {
+                      "lit": 0
+                    },
+                    {
+                      "calc": "sub",
+                      "of": [
+                        {
+                          "read": "pool",
+                          "reading": "count",
+                          "at": {
+                            "lit": 6
+                          }
+                        },
+                        {
+                          "ref": "ones"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "level",
+            "type": "number",
+            "value": {
+              "lit": 1
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "all": [
+                {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "net"
+                    },
+                    {
+                      "lit": 0
+                    }
+                  ]
+                },
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "ones"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                },
+                {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "will"
+                    },
+                    {
+                      "lit": 0
+                    }
+                  ]
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "level",
+                "type": "number",
+                "value": {
+                  "lit": 0
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "net",
+            "type": "number",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "ref": "net"
+                },
+                {
+                  "ref": "will"
+                }
+              ]
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "net"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "level",
+                "type": "number",
+                "value": {
+                  "lit": 2
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "net"
+                },
+                {
+                  "lit": 3
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "level",
+                "type": "number",
+                "value": {
+                  "lit": 3
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "net"
+                },
+                {
+                  "lit": 5
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "level",
+                "type": "number",
+                "value": {
+                  "lit": 4
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "level"
+                },
+                {
+                  "lit": 2
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "harm",
+            "type": "number",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "set",
+            "name": "hit",
+            "type": "number",
+            "value": {
+              "ref": "net"
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "ref": "success"
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "force",
+                "type": "number",
+                "value": {
+                  "lit": 0
+                }
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "weapon"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "set",
+                    "name": "force",
+                    "type": "number",
+                    "value": {
+                      "calc": "add",
+                      "of": [
+                        {
+                          "ref": "resource.attribute",
+                          "by": {
+                            "lit": "Strength"
+                          }
+                        },
+                        {
+                          "lit": 0
+                        }
+                      ]
+                    }
+                  }
+                ],
+                "else": []
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "weapon"
+                    },
+                    {
+                      "lit": 2
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "set",
+                    "name": "force",
+                    "type": "number",
+                    "value": {
+                      "calc": "add",
+                      "of": [
+                        {
+                          "ref": "resource.attribute",
+                          "by": {
+                            "lit": "Strength"
+                          }
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    }
+                  }
+                ],
+                "else": []
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "weapon"
+                    },
+                    {
+                      "lit": 3
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "set",
+                    "name": "force",
+                    "type": "number",
+                    "value": {
+                      "calc": "add",
+                      "of": [
+                        {
+                          "ref": "resource.attribute",
+                          "by": {
+                            "lit": "Strength"
+                          }
+                        },
+                        {
+                          "lit": 2
+                        }
+                      ]
+                    }
+                  }
+                ],
+                "else": []
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "weapon"
+                    },
+                    {
+                      "lit": 4
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "set",
+                    "name": "force",
+                    "type": "number",
+                    "value": {
+                      "calc": "add",
+                      "of": [
+                        {
+                          "lit": 0
+                        },
+                        {
+                          "lit": 4
+                        }
+                      ]
+                    }
+                  }
+                ],
+                "else": []
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "weapon"
+                    },
+                    {
+                      "lit": 5
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "set",
+                    "name": "force",
+                    "type": "number",
+                    "value": {
+                      "calc": "add",
+                      "of": [
+                        {
+                          "lit": 0
+                        },
+                        {
+                          "lit": 8
+                        }
+                      ]
+                    }
+                  }
+                ],
+                "else": []
+              },
+              {
+                "op": "set",
+                "name": "size",
+                "type": "number",
+                "value": {
+                  "calc": "add",
+                  "of": [
+                    {
+                      "ref": "force"
+                    },
+                    {
+                      "calc": "sub",
+                      "of": [
+                        {
+                          "ref": "hit"
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    }
+                  ]
+                }
+              },
+              {
+                "op": "set",
+                "name": "net",
+                "type": "number",
+                "value": {
+                  "lit": 0
+                }
+              },
+              {
+                "op": "set",
+                "name": "ones",
+                "type": "number",
+                "value": {
+                  "lit": 0
+                }
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "size"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "roll",
+                    "as": "damage",
+                    "count": {
+                      "ref": "size"
+                    },
+                    "sides": 10,
+                    "mode": "sum",
+                    "modifiers": []
+                  },
+                  {
+                    "op": "set",
+                    "name": "ones",
+                    "type": "number",
+                    "value": {
+                      "calc": "sub",
+                      "of": [
+                        {
+                          "ref": "size"
+                        },
+                        {
+                          "read": "damage",
+                          "reading": "count",
+                          "at": {
+                            "lit": 2
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "op": "set",
+                    "name": "net",
+                    "type": "number",
+                    "value": {
+                      "calc": "max",
+                      "of": [
+                        {
+                          "lit": 0
+                        },
+                        {
+                          "calc": "sub",
+                          "of": [
+                            {
+                              "read": "damage",
+                              "reading": "count",
+                              "at": {
+                                "lit": 6
+                              }
+                            },
+                            {
+                              "ref": "ones"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                ],
+                "else": []
+              },
+              {
+                "op": "set",
+                "name": "harm",
+                "type": "number",
+                "value": {
+                  "ref": "net"
+                }
+              },
+              {
+                "op": "set",
+                "name": "size",
+                "type": "number",
+                "value": {
+                  "ref": "aim.resource.soak"
+                }
+              },
+              {
+                "op": "set",
+                "name": "net",
+                "type": "number",
+                "value": {
+                  "lit": 0
+                }
+              },
+              {
+                "op": "set",
+                "name": "ones",
+                "type": "number",
+                "value": {
+                  "lit": 0
+                }
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "size"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "roll",
+                    "as": "soak",
+                    "count": {
+                      "ref": "size"
+                    },
+                    "sides": 10,
+                    "mode": "sum",
+                    "modifiers": []
+                  },
+                  {
+                    "op": "set",
+                    "name": "ones",
+                    "type": "number",
+                    "value": {
+                      "calc": "sub",
+                      "of": [
+                        {
+                          "ref": "size"
+                        },
+                        {
+                          "read": "soak",
+                          "reading": "count",
+                          "at": {
+                            "lit": 2
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "op": "set",
+                    "name": "net",
+                    "type": "number",
+                    "value": {
+                      "calc": "max",
+                      "of": [
+                        {
+                          "lit": 0
+                        },
+                        {
+                          "calc": "sub",
+                          "of": [
+                            {
+                              "read": "soak",
+                              "reading": "count",
+                              "at": {
+                                "lit": 6
+                              }
+                            },
+                            {
+                              "ref": "ones"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                ],
+                "else": []
+              },
+              {
+                "op": "set",
+                "name": "harm",
+                "type": "number",
+                "value": {
+                  "calc": "max",
+                  "of": [
+                    {
+                      "lit": 0
+                    },
+                    {
+                      "calc": "sub",
+                      "of": [
+                        {
+                          "ref": "harm"
+                        },
+                        {
+                          "ref": "net"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            ],
+            "else": []
+          }
+        ]
+      },
+      {
+        "id": "foe-blow",
+        "label": "An enemy's attack roll",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "harm",
+            "type": "number"
+          }
+        ],
+        "player_action": false,
+        "steps": [
+          {
+            "op": "set",
+            "name": "size",
+            "type": "number",
+            "value": {
+              "ref": "resource.dice"
+            }
+          },
+          {
+            "op": "set",
+            "name": "net",
+            "type": "number",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "set",
+            "name": "ones",
+            "type": "number",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "size"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "roll",
+                "as": "pool",
+                "count": {
+                  "ref": "size"
+                },
+                "sides": 10,
+                "mode": "sum",
+                "modifiers": []
+              },
+              {
+                "op": "set",
+                "name": "ones",
+                "type": "number",
+                "value": {
+                  "calc": "sub",
+                  "of": [
+                    {
+                      "ref": "size"
+                    },
+                    {
+                      "read": "pool",
+                      "reading": "count",
+                      "at": {
+                        "lit": 2
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "op": "set",
+                "name": "net",
+                "type": "number",
+                "value": {
+                  "calc": "max",
+                  "of": [
+                    {
+                      "lit": 0
+                    },
+                    {
+                      "calc": "sub",
+                      "of": [
+                        {
+                          "read": "pool",
+                          "reading": "count",
+                          "at": {
+                            "lit": 6
+                          }
+                        },
+                        {
+                          "ref": "ones"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "adjust",
+            "resource": "landed",
+            "set": {
+              "ref": "net"
+            }
+          },
+          {
+            "op": "set",
+            "name": "harm",
+            "type": "number",
+            "value": {
+              "ref": "net"
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "net"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "dodge",
+        "label": "Dodge roll",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "level",
+            "type": "number"
+          },
+          {
+            "name": "net",
+            "type": "number"
+          }
+        ],
+        "player_action": false,
+        "steps": [
+          {
+            "op": "set",
+            "name": "will",
+            "type": "number",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "set",
+            "name": "attribute",
+            "type": "number",
+            "value": {
+              "ref": "resource.attribute",
+              "by": {
+                "lit": "Dexterity"
+              }
+            }
+          },
+          {
+            "op": "set",
+            "name": "ability",
+            "type": "number",
+            "value": {
+              "ref": "resource.ability",
+              "by": {
+                "lit": "Athletics"
+              }
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "resource.willpower"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "choice",
+                "as": "will",
+                "type": "number",
+                "prompt": "Spend a point of Willpower for a sure success?",
+                "options": [
+                  {
+                    "id": "no",
+                    "label": "No",
+                    "value": {
+                      "lit": 0
+                    }
+                  },
+                  {
+                    "id": "yes",
+                    "label": "Yes",
+                    "value": {
+                      "lit": 1
+                    }
+                  }
+                ]
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "will"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "adjust",
+                    "resource": "willpower",
+                    "amount": {
+                      "lit": -1
+                    }
+                  }
+                ],
+                "else": []
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "worse",
+            "type": "number",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "lte",
+              "of": [
+                {
+                  "ref": "resource.hp"
+                },
+                {
+                  "lit": 5
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "worse",
+                "type": "number",
+                "value": {
+                  "lit": 1
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "lte",
+              "of": [
+                {
+                  "ref": "resource.hp"
+                },
+                {
+                  "lit": 3
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "worse",
+                "type": "number",
+                "value": {
+                  "lit": 2
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "lte",
+              "of": [
+                {
+                  "ref": "resource.hp"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "worse",
+                "type": "number",
+                "value": {
+                  "lit": 5
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "size",
+            "type": "number",
+            "value": {
+              "calc": "sub",
+              "of": [
+                {
+                  "calc": "add",
+                  "of": [
+                    {
+                      "ref": "attribute"
+                    },
+                    {
+                      "ref": "ability"
+                    }
+                  ]
+                },
+                {
+                  "ref": "worse"
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "net",
+            "type": "number",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "set",
+            "name": "ones",
+            "type": "number",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "size"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "roll",
+                "as": "pool",
+                "count": {
+                  "ref": "size"
+                },
+                "sides": 10,
+                "mode": "sum",
+                "modifiers": []
+              },
+              {
+                "op": "set",
+                "name": "ones",
+                "type": "number",
+                "value": {
+                  "calc": "sub",
+                  "of": [
+                    {
+                      "ref": "size"
+                    },
+                    {
+                      "read": "pool",
+                      "reading": "count",
+                      "at": {
+                        "lit": 2
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "op": "set",
+                "name": "net",
+                "type": "number",
+                "value": {
+                  "calc": "max",
+                  "of": [
+                    {
+                      "lit": 0
+                    },
+                    {
+                      "calc": "sub",
+                      "of": [
+                        {
+                          "read": "pool",
+                          "reading": "count",
+                          "at": {
+                            "lit": 6
+                          }
+                        },
+                        {
+                          "ref": "ones"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "level",
+            "type": "number",
+            "value": {
+              "lit": 1
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "all": [
+                {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "net"
+                    },
+                    {
+                      "lit": 0
+                    }
+                  ]
+                },
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "ones"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                },
+                {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "will"
+                    },
+                    {
+                      "lit": 0
+                    }
+                  ]
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "level",
+                "type": "number",
+                "value": {
+                  "lit": 0
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "net",
+            "type": "number",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "ref": "net"
+                },
+                {
+                  "ref": "will"
+                }
+              ]
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "net"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "level",
+                "type": "number",
+                "value": {
+                  "lit": 2
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "net"
+                },
+                {
+                  "lit": 3
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "level",
+                "type": "number",
+                "value": {
+                  "lit": 3
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "net"
+                },
+                {
+                  "lit": 5
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "level",
+                "type": "number",
+                "value": {
+                  "lit": 4
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "level"
+                },
+                {
+                  "lit": 2
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "left",
+            "type": "number",
+            "value": {
+              "calc": "sub",
+              "of": [
+                {
+                  "ref": "aim.resource.landed"
+                },
+                {
+                  "ref": "net"
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "lte",
+              "of": [
+                {
+                  "ref": "left"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "ref": "success"
+            },
+            "then": [],
+            "else": [
+              {
+                "op": "adjust",
+                "resource": "spared",
+                "set": {
+                  "ref": "net"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "soak",
+        "label": "Soak roll",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "level",
+            "type": "number"
+          },
+          {
+            "name": "net",
+            "type": "number"
+          }
+        ],
+        "player_action": false,
+        "steps": [
+          {
+            "op": "set",
+            "name": "will",
+            "type": "number",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "set",
+            "name": "attribute",
+            "type": "number",
+            "value": {
+              "ref": "resource.attribute",
+              "by": {
+                "lit": "Stamina"
+              }
+            }
+          },
+          {
+            "op": "set",
+            "name": "ability",
+            "type": "number",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "resource.willpower"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "choice",
+                "as": "will",
+                "type": "number",
+                "prompt": "Spend a point of Willpower for a sure success?",
+                "options": [
+                  {
+                    "id": "no",
+                    "label": "No",
+                    "value": {
+                      "lit": 0
+                    }
+                  },
+                  {
+                    "id": "yes",
+                    "label": "Yes",
+                    "value": {
+                      "lit": 1
+                    }
+                  }
+                ]
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "will"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "adjust",
+                    "resource": "willpower",
+                    "amount": {
+                      "lit": -1
+                    }
+                  }
+                ],
+                "else": []
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "worse",
+            "type": "number",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "lte",
+              "of": [
+                {
+                  "ref": "resource.hp"
+                },
+                {
+                  "lit": 5
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "worse",
+                "type": "number",
+                "value": {
+                  "lit": 1
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "lte",
+              "of": [
+                {
+                  "ref": "resource.hp"
+                },
+                {
+                  "lit": 3
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "worse",
+                "type": "number",
+                "value": {
+                  "lit": 2
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "lte",
+              "of": [
+                {
+                  "ref": "resource.hp"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "worse",
+                "type": "number",
+                "value": {
+                  "lit": 5
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "size",
+            "type": "number",
+            "value": {
+              "calc": "sub",
+              "of": [
+                {
+                  "calc": "add",
+                  "of": [
+                    {
+                      "ref": "attribute"
+                    },
+                    {
+                      "ref": "ability"
+                    }
+                  ]
+                },
+                {
+                  "ref": "worse"
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "net",
+            "type": "number",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "set",
+            "name": "ones",
+            "type": "number",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "size"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "roll",
+                "as": "pool",
+                "count": {
+                  "ref": "size"
+                },
+                "sides": 10,
+                "mode": "sum",
+                "modifiers": []
+              },
+              {
+                "op": "set",
+                "name": "ones",
+                "type": "number",
+                "value": {
+                  "calc": "sub",
+                  "of": [
+                    {
+                      "ref": "size"
+                    },
+                    {
+                      "read": "pool",
+                      "reading": "count",
+                      "at": {
+                        "lit": 2
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "op": "set",
+                "name": "net",
+                "type": "number",
+                "value": {
+                  "calc": "max",
+                  "of": [
+                    {
+                      "lit": 0
+                    },
+                    {
+                      "calc": "sub",
+                      "of": [
+                        {
+                          "read": "pool",
+                          "reading": "count",
+                          "at": {
+                            "lit": 6
+                          }
+                        },
+                        {
+                          "ref": "ones"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "level",
+            "type": "number",
+            "value": {
+              "lit": 1
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "all": [
+                {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "net"
+                    },
+                    {
+                      "lit": 0
+                    }
+                  ]
+                },
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "ones"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                },
+                {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "will"
+                    },
+                    {
+                      "lit": 0
+                    }
+                  ]
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "level",
+                "type": "number",
+                "value": {
+                  "lit": 0
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "net",
+            "type": "number",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "ref": "net"
+                },
+                {
+                  "ref": "will"
+                }
+              ]
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "net"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "level",
+                "type": "number",
+                "value": {
+                  "lit": 2
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "net"
+                },
+                {
+                  "lit": 3
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "level",
+                "type": "number",
+                "value": {
+                  "lit": 3
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "net"
+                },
+                {
+                  "lit": 5
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "level",
+                "type": "number",
+                "value": {
+                  "lit": 4
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "level"
+                },
+                {
+                  "lit": 2
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "left",
+            "type": "number",
+            "value": {
+              "calc": "sub",
+              "of": [
+                {
+                  "ref": "aim.resource.landed"
+                },
+                {
+                  "ref": "net"
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "lte",
+              "of": [
+                {
+                  "ref": "left"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "ref": "success"
+            },
+            "then": [],
+            "else": [
+              {
+                "op": "adjust",
+                "resource": "spared",
+                "set": {
+                  "ref": "net"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "journeys": {
+      "version": 1,
+      "beats": [
+        {
+          "id": "new-turn",
+          "label": "A new turn",
+          "turns": 1,
+          "gives": [
+            {
+              "do": "change",
+              "resource": "actions",
+              "by": 1
+            }
+          ]
+        }
+      ],
+      "fight": {
+        "attacks": [
+          {
+            "id": "strike",
+            "label": "Attack",
+            "needs": [
+              {
+                "is": "resource",
+                "resource": "hp",
+                "at_least": 1
+              }
+            ],
+            "cost": [
+              {
+                "resource": "actions",
+                "amount": 1
+              }
+            ],
+            "check": {
+              "uses": "blow"
+            },
+            "harm": {
+              "resource": "hp",
+              "amount": 0,
+              "from": "harm"
+            }
+          }
+        ],
+        "foes": [
+          {
+            "id": "enemy",
+            "label": "Any enemy",
+            "others": true,
+            "health": "hp",
+            "starts": {
+              "hp": 7,
+              "dice": 5,
+              "soak": 2
+            },
+            "reads": {
+              "hp": "hp",
+              "dice": "dice",
+              "soak": "soak"
+            },
+            "moves": [
+              {
+                "id": "strike",
+                "label": "Strikes",
+                "check": {
+                  "uses": "foe-blow"
+                },
+                "harm": {
+                  "resource": "hp",
+                  "amount": 0,
+                  "from": "harm",
+                  "less": "spared"
+                },
+                "gives": [
+                  {
+                    "do": "change",
+                    "resource": "spared",
+                    "by": -30
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "turn_label": "Let the enemy act",
+        "defeat": {
+          "resource": "hp",
+          "says": "Nobody is left standing."
+        },
+        "defences": [
+          {
+            "id": "soak",
+            "label": "Soak it: Stamina",
+            "needs": [
+              {
+                "is": "resource",
+                "resource": "hp",
+                "at_least": 1
+              }
+            ],
+            "check": {
+              "uses": "soak"
+            },
+            "avoids": true
+          },
+          {
+            "id": "dodge",
+            "label": "Dodge: Dexterity and Athletics",
+            "needs": [
+              {
+                "is": "resource",
+                "resource": "hp",
+                "at_least": 1
+              }
+            ],
+            "check": {
+              "uses": "dodge"
+            },
+            "avoids": true
+          }
+        ]
+      }
     }
   }
 }

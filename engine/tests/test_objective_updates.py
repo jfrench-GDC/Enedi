@@ -148,7 +148,7 @@ class TestTheAimRewordsOnTheReceipt(BaseTest):
 
 class TestObjectiveUpdateValidation(BaseTest):
     def _scenario(self):
-        return load_scenario("scenarios/nightmare_dicebound.yaml")
+        return load_scenario("tests/python_games/scenarios/nightmare_dicebound.yaml")
 
     def test_the_bells_scenario_has_no_update_issues(self):
         issues = [i for i in self._scenario().validate() if "update" in i or "aim " in i]

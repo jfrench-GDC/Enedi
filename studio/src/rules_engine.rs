@@ -13,7 +13,7 @@ use crate::shell;
 
 pub(super) fn runtime_label(book: &Book) -> &'static str {
     match (book.built_in, book.runs, book.runtime_status.as_str()) {
-        (true, _, _) => "Built-in engine",
+        (true, _, _) if !book.plays_by_steps() => "Built-in engine",
         (_, _, "invalid") => "Invalid engine settings",
         (_, _, "authored") => "Authored engine · runs on this table",
         (_, true, _) => "Runs on this table",
@@ -25,7 +25,7 @@ pub(super) fn runtime_label(book: &Book) -> &'static str {
 
 /// What an authored ruleset's engine is, in the words of the family it runs on.
 fn authored_line(book: &Book) -> &'static str {
-    match book.family.as_str() {
+    match book.older_family() {
         "storyteller" => {
             "Authored Storyteller. Difficulty and sheet lists are on Values. Act rolls Attribute+Ability."
         }

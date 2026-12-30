@@ -31,6 +31,59 @@ fn number(value: &Value) -> Option<i64> {
         .or_else(|| value.as_str()?.trim().parse().ok())
 }
 
+/// What one of a table's numbers goes by: `skill.Climb`.
+pub(crate) fn entry_id(resource: &str, name: &str) -> String {
+    format!("{resource}.{name}")
+}
+
+/// An answer for every number a character has in a table, as one choice row asks for them.
+pub(crate) fn own_entries<'a>(
+    values: impl Iterator<Item = (&'a String, &'a Value)>,
+    table: &str,
+    row: &Value,
+    actor: &str,
+) -> Vec<Value> {
+    let least = row["at_least"].as_i64().unwrap_or(1);
+    let start = entry_id(table, "");
+    let only = row["only"].as_str().unwrap_or("any");
+    let mut rows: Vec<(String, Value)> = values
+        .filter(|(key, value)| key.contains(&start) && value.as_i64().is_some_and(|n| n >= least))
+        .filter_map(|(key, value)| {
+            let parts: Vec<Value> = serde_json::from_str(key).ok()?;
+            let name = parts.get(1)?.as_str()?.strip_prefix(&start)?;
+            let wanted = crate::creation_plan::fits(only, name);
+            (parts[0] == actor && wanted).then(|| {
+                let row =
+                    serde_json::json!({"id": entry_id(table, name), "label": name, "value": value});
+                (name.to_string(), row)
+            })
+        })
+        .collect();
+    rows.sort_by(|a, b| a.0.cmp(&b.0));
+    rows.into_iter().map(|(_, row)| row).collect()
+}
+
+/// The ids of every number this table has on one sheet.
+pub(crate) fn entries(resource: &Value, id: &str, sheet: &Value) -> Vec<String> {
+    let field = crate::migration::sheet_binding(&resource["sheet"], id).map(|from| from.field);
+    let held = field.map_or(&Value::Null, |field| {
+        crate::creation_plan::at(sheet, &field)
+    });
+    let names = held.as_object().into_iter().flat_map(Map::keys);
+    names.map(|name| entry_id(id, name)).collect()
+}
+
+/// The balance an id belongs to. One number of a table goes by the table's rules.
+pub(crate) fn balance_of<'a>(
+    resources: impl Fn(&str) -> Option<&'a Value>,
+    id: &str,
+) -> Option<&'a Value> {
+    resources(id).or_else(|| {
+        let (table, _) = id.split_once('.')?;
+        resources(table).filter(|row| row["each"] == true)
+    })
+}
+
 /// Every number the sheet gives, and why each of the others cannot be read.
 ///
 /// One bad number stops only the actions that read it, so it is not an error here.
@@ -72,6 +125,7 @@ pub fn read(resources: &Value, sheet: &Value) -> Result<Value, String> {
                     Some(v) if !v.is_null() => Some(v),
                     _ => field_at("proficiency")?,
                 },
+                "entry" => Some(crate::creation_plan::at(sheet, field)),
                 "scalar" => None,
                 _ => return Ok(None),
             };
@@ -108,6 +162,17 @@ pub fn read(resources: &Value, sheet: &Value) -> Result<Value, String> {
             }
             Ok(projected)
         };
+        if resource["each"] == true {
+            let held = crate::creation_plan::at(sheet, field).as_object();
+            for (name, value) in held.into_iter().flatten() {
+                let low = resource["min"].as_i64().unwrap_or(0);
+                let high = resource["max"].as_i64().unwrap_or(i64::MAX);
+                if let Some(n) = number(value) {
+                    out.insert(entry_id(id, name), Value::from(n.clamp(low, high)));
+                }
+            }
+            continue;
+        }
         match read() {
             Ok(Some(n)) => {
                 out.insert(id.clone(), Value::from(n));
@@ -119,6 +184,19 @@ pub fn read(resources: &Value, sheet: &Value) -> Result<Value, String> {
         }
     }
     Ok(serde_json::json!({"values": out, "unread": unread}))
+}
+
+/// The top field and the rest of a path that reaches inside the sheet.
+fn nested<'a>(sheet: &Value, binding: &'a SheetBinding) -> Option<(&'a str, &'a str)> {
+    let inside = binding.source == "entry" && sheet.get(&binding.field).is_none();
+    binding.field.split_once('.').filter(|_| inside)
+}
+
+fn put(rows: &mut Value, path: &str, value: Value) {
+    match path.split_once('.') {
+        Some((head, rest)) if rows.get(path).is_none() => put(&mut rows[head], rest, value),
+        _ => rows[path] = value,
+    }
 }
 
 /// The sheet's table for a binding, or nothing when the number stands on its own.
@@ -138,7 +216,13 @@ fn table(source: &str) -> Option<&'static str> {
 /// A modifier or a role bonus is worked out from other numbers on the sheet.
 pub(crate) fn writable(binding: &SheetBinding) -> bool {
     table(&binding.source).is_some()
+        || binding.source == "entry"
         || (binding.source == "scalar" && crate::catalogues::stored_sheet_scalar(&binding.field))
+}
+
+/// Whether a balance is the sheet's hit points.
+pub(crate) fn is_health(resource: &Value) -> bool {
+    resource["sheet"]["hp"] == true || resource["sheet"]["entry"] == "hp"
 }
 
 /// What finished balances change on one character's sheet, as whole top-level fields.
@@ -157,7 +241,32 @@ pub fn write(resources: &Value, sheet: &Value, values: &Value) -> Result<Value, 
     let linked = Value::Object(linked);
     let found = read(&linked, sheet)?;
     let mut out = Map::new();
-    for (id, resource) in linked.as_object().into_iter().flatten() {
+    let tables = linked.as_object().into_iter().flatten();
+    for (id, resource) in tables.filter(|(_, row)| row["each"] == true) {
+        let binding = crate::migration::sheet_binding(&resource["sheet"], id)?;
+        let mut held = crate::creation_plan::at(sheet, &binding.field).clone();
+        let mut changed = false;
+        for (name, before) in held.as_object_mut().into_iter().flatten() {
+            let after = values.get(entry_id(id, name)).and_then(Value::as_i64);
+            if let Some(after) = after.filter(|after| number(before) != Some(*after)) {
+                *before = after.into();
+                changed = true;
+            }
+        }
+        if changed {
+            match nested(sheet, &binding) {
+                Some((top, rest)) => {
+                    let rows = out.entry(top).or_insert_with(|| sheet[top].clone());
+                    put(rows, rest, held);
+                }
+                None => {
+                    out.insert(binding.field, held);
+                }
+            }
+        }
+    }
+    let single = linked.as_object().into_iter().flatten();
+    for (id, resource) in single.filter(|(_, row)| row["each"] != true) {
         let Some(value) = values.get(id).and_then(Value::as_i64) else {
             continue;
         };
@@ -169,6 +278,11 @@ pub fn write(resources: &Value, sheet: &Value, values: &Value) -> Result<Value, 
         let binding = crate::migration::sheet_binding(&resource["sheet"], &path)?;
         if !writable(&binding) {
             return Err(format!("{path}: {NOT_WRITABLE}"));
+        }
+        if let Some((name, rest)) = nested(sheet, &binding) {
+            let rows = out.entry(name).or_insert_with(|| sheet[name].clone());
+            put(rows, rest, value.into());
+            continue;
         }
         let Some(name) = table(&binding.source) else {
             out.insert(binding.field, value.into());
@@ -234,6 +348,29 @@ mod tests {
         // A number the sheet could not give was never played.
         let broken = json!({"hp":"many"});
         assert_eq!(write(&rules, &broken, &json!({"hp":4})).unwrap(), json!({}));
+        let path = json!({"str":{"sheet":{"entry":"abilities.STR"},"read":"linked","max":9},
+            "ac":{"sheet":{"entry":"ac"},"read":"linked","max":30}});
+        let hero = json!({"ac": 12, "abilities": {"STR": 2, "DEX": 1}});
+        assert_eq!(seed(&path, &hero).unwrap(), json!({"str": 2, "ac": 12}));
+        assert_eq!(
+            write(&path, &hero, &json!({"str": 1, "ac": 13})).unwrap(),
+            json!({"ac": 13, "abilities": {"STR": 1, "DEX": 1}})
+        );
+        assert_eq!(seed(&path, &json!({"ac": 12})).unwrap(), json!({"ac": 12}));
+
+        // A table gives one number for every name on it, and takes them back.
+        let table =
+            json!({"skill":{"sheet":{"entry":"skills"},"read":"linked","each":true,"max":90}});
+        let hero = json!({"skills": {"Climb": 20, "Lore (Sea)": 95, "Motto": "Onward"}});
+        assert_eq!(
+            read(&table, &hero).unwrap()["values"],
+            json!({"skill.Climb": 20, "skill.Lore (Sea)": 90})
+        );
+        assert_eq!(
+            write(&table, &hero, &json!({"skill.Climb": 23, "skill.Gone": 4})).unwrap(),
+            json!({"skills": {"Climb": 23, "Lore (Sea)": 95, "Motto": "Onward"}})
+        );
+
         let derived = json!({"m":{"sheet":{"modifier":"STR"},"read":"linked","max":9}});
         assert!(write(&derived, &json!({}), &json!({"m":4})).is_err());
     }

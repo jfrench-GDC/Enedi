@@ -1233,46 +1233,51 @@ fn review_note(s: &Studio, k: &Kit) -> El {
     ))
 }
 
+/// The form for a new ruleset: a name, and what it starts from.
 fn new_ruleset(s: &Studio, k: &Kit) -> El {
-    let mut family_picks = col().gap(6.0).w_full().min_w(0.0).key("family-pick");
-    if s.families.is_empty() {
-        family_picks = family_picks.child(shell::prose(k, "No families loaded."));
-    } else {
-        for (index, family) in s.families.iter().enumerate() {
-            let on = s.draft_family == family.id;
-            let pick = family.id.clone();
-            let label = if family.name.trim().is_empty() {
-                family.id.clone()
+    let pick = |id: &str, name: &str, says: &str| {
+        let on = s.draft_family == id;
+        let chosen = id.to_string();
+        let button = Button::new(name.to_string())
+            .variant(if on {
+                ButtonVariant::Submit
             } else {
-                family.name.clone()
-            };
-            family_picks = family_picks.child(
-                Button::new(label)
-                    .variant(if on {
-                        ButtonVariant::Submit
-                    } else {
-                        ButtonVariant::Outline
-                    })
-                    .on_press(move |s: &mut Studio| {
-                        s.draft_family = pick.clone();
-                    })
-                    .build(k)
+                ButtonVariant::Outline
+            })
+            .on_press(move |s: &mut Studio| s.draft_family = chosen.clone())
+            .build(k)
+            .press_on_return()
+            .w_full()
+            .key(format!("start-from-{id}"));
+        let mut row = col().w_full().min_w(0.0).gap(4.0).child(button);
+        if !says.trim().is_empty() {
+            row = row.child(
+                text(says.trim().to_string())
+                    .font(k.ty.small)
+                    .color(shell::cream().alpha(if on { 0.85 } else { 0.55 }))
+                    .wrap()
                     .w_full()
-                    .key(format!("family-pick-{index}")),
+                    .min_w(0.0)
+                    .px(4.0)
+                    .pb(6.0),
             );
-            if !family.says.trim().is_empty() {
-                family_picks = family_picks.child(
-                    text(family.says.trim().to_string())
-                        .font(k.ty.small)
-                        .color(shell::cream().alpha(if on { 0.85 } else { 0.55 }))
-                        .wrap()
-                        .w_full()
-                        .min_w(0.0)
-                        .px(4.0)
-                        .pb(6.0),
-                );
-            }
         }
+        row
+    };
+    let mut starts = col().gap(6.0).w_full().min_w(0.0).key("start-from");
+    starts = starts.child(pick(
+        "blank",
+        "An empty book",
+        "You write every rule, value and action.",
+    ));
+    for book in s.starting_books() {
+        // An empty book's line would say that nothing is written yet.
+        let says = if book.family == "blank" {
+            ""
+        } else {
+            &book.says
+        };
+        starts = starts.child(pick(&book.id, &book.name, says));
     }
     shell::scrolling(
         col()
@@ -1284,57 +1289,33 @@ fn new_ruleset(s: &Studio, k: &Kit) -> El {
             .child(shell::stack_title(k, "New ruleset"))
             .child(shell::prose(
                 k,
-                "Name it, then pick the family closest to how your game rolls. Everything can be retuned afterwards.",
+                "Name it, then start from an empty book or from a game that already plays. You get your own copy of that game, and can change every rule in it.",
             ))
-            .child(shell::kicker(k, "Catalog overlays"))
-            .child(shell::prose(
-                k,
-                "Open a Wave 3 overlay as a blank book. The catalog ruleset stays read-only.",
-            ))
-            .child(overlay_picks(k))
             .child(
                 Field::new()
                     .label("Name")
                     .control(
                         TextInput::new(&s.draft_name)
                             .label("Name")
-                            .placeholder("e.g. Ember Lite")
+                            .placeholder("e.g. Lantern Watch")
                             .width(None)
                             .on_edit(|s: &mut Studio| &mut s.draft_name)
                             .build(k),
                     )
                     .build(k),
             )
-            .child(shell::kicker(k, "Family"))
-            .child(family_picks)
+            .child(shell::kicker(k, "Start from"))
+            .child(starts)
             .child(
                 Button::new("Create")
                     .variant(ButtonVariant::Submit)
                     .on_press(|s: &mut Studio| s.write_ruleset())
                     .build(k)
+                    .press_on_return()
                     .w_full()
                     .key("write-ruleset"),
             ),
     )
-}
-
-fn overlay_picks(k: &Kit) -> El {
-    let mut picks = col().gap(6.0).w_full().min_w(0.0).key("wave3-overlays");
-    for family in [
-        "d20", "fifth", "fourth", "osr", "tiny", "icrpg", "gurps", "ore",
-    ] {
-        let name = family.to_string();
-        picks = picks.child(
-            Button::new(format!("Edit the {family} overlay"))
-                .variant(ButtonVariant::Outline)
-                .on_press(move |s: &mut Studio| s.open_wave3_overlay(&name))
-                .build(k)
-                .press_on_return()
-                .w_full()
-                .key(format!("wave3-overlay-{family}")),
-        );
-    }
-    picks
 }
 
 fn table_shown(s: &Studio, key: &str) -> bool {
@@ -1934,8 +1915,7 @@ fn dice_looks_panel(s: &Studio, k: &Kit, book: &crate::model::Book, layer: &mut 
             "Die types, faces, colours, and patterns. The desk and phone paint from these. Boss attacks always roll 2× d20 keep-highest — chrome here, not the pair count.",
         ));
     if !kinds.is_object() || kinds.as_object().is_some_and(|map| map.is_empty()) {
-        let can_seed = book.family == "dicebound"
-            || book.id == "dicebound"
+        let can_seed = book.older_family() == "dicebound"
             || book
                 .ruling_sections
                 .iter()

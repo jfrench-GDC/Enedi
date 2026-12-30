@@ -6,6 +6,9 @@
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
+const ONE_OF_EACH: &str = "only numbers the sheet has one of for each name can be read by name";
+/// The most a player can be asked to write in one answer.
+const WORDS: i64 = 500;
 const TYPES: &[&str] = &[
     "number",
     "boolean",
@@ -15,6 +18,8 @@ const TYPES: &[&str] = &[
     "card",
     "token",
     "condition",
+    "text",
+    "face",
 ];
 pub(crate) const SCOPES: &[&str] = &[
     "procedure",
@@ -152,6 +157,7 @@ const SHEET_NAMED: &[&str] = &[
     "modifier",
     "stat",
     "attribute",
+    "entry",
 ];
 const SHEET_FLAGS: &[&str] = &[
     "fate_points",
@@ -261,6 +267,9 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
                 "visibility",
                 "missing",
                 "read",
+                "aside",
+                "each",
+                "out_at",
             ],
             &mut diags,
         );
@@ -278,6 +287,31 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
         }
         if row.get("type").is_some_and(|value| value != "number") {
             diags.push(diag(&format!("{path}.type"), "expected a number"));
+        }
+        if row.get("aside").is_some_and(|value| !value.is_boolean()) {
+            diags.push(diag(&format!("{path}.aside"), "expected true or false"));
+        }
+        if row.get("each").is_some_and(|value| !value.is_boolean()) {
+            diags.push(diag(&format!("{path}.each"), "expected true or false"));
+        }
+        if let Some(out_at) = row.get("out_at") {
+            let (low, high) = (
+                row["min"].as_i64().unwrap_or(0),
+                row["max"].as_i64().unwrap_or(0),
+            );
+            if !out_at.as_i64().is_some_and(|at| low <= at && at <= high) {
+                diags.push(diag(
+                    &format!("{path}.out_at"),
+                    "choose a number between the minimum and the maximum",
+                ));
+            }
+        }
+        // Without a part of the sheet, play alone fills these in.
+        if row["each"] == true && !row["sheet"].is_null() && !row["sheet"]["entry"].is_string() {
+            diags.push(diag(
+                &format!("{path}.sheet"),
+                "choose the part of the sheet that holds these numbers",
+            ));
         }
         if let Some(visibility) = row.get("visibility") {
             if !matches!(visibility.as_str(), Some("public" | "owner" | "gm")) {
@@ -460,7 +494,7 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
             diags.push(diag(&path, "a die needs an id, a cap, and faces"));
             continue;
         };
-        unknown(map, &path, &["id", "cap", "faces"], &mut diags);
+        unknown(map, &path, &["id", "cap", "faces", "sheet"], &mut diags);
         let did = ident(row.get("id"), &format!("{path}.id"), &mut diags);
         if !dice_ids.insert(did) {
             diags.push(diag(&path, "duplicate die"));
@@ -471,6 +505,9 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
             diags.push(diag(&format!("{path}.cap"), "a die needs a positive cap"));
         } else {
             cap_n = cap.and_then(Value::as_i64).unwrap_or(0);
+        }
+        if row["sheet"].as_str().is_some_and(|list| !list.is_empty()) {
+            continue;
         }
         let Some(faces) = row.get("faces").and_then(Value::as_array) else {
             diags.push(diag(
@@ -702,6 +739,9 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
                 };
                 env.insert(format!("value.{id}"), kind.into());
             }
+        }
+        if !document["journeys"]["fight"].is_null() {
+            env.insert(crate::journeys::FOES_NEAR.into(), "number".into());
         }
         for tid in tracks.keys() {
             env.insert(format!("track.{tid}"), "number".into());
@@ -1163,6 +1203,23 @@ fn walk_steps(
                             ));
                         }
                     }
+                } else if let Some(most) = step.get("write") {
+                    if !most
+                        .as_i64()
+                        .is_some_and(|most| (1..=WORDS).contains(&most))
+                    {
+                        diags.push(diag(
+                            &format!("{at}.write"),
+                            &format!("let a player write between 1 and {WORDS} characters"),
+                        ));
+                    }
+                    let asks_one = step["options"].is_null() && step["participants"].is_null();
+                    if step["type"] != "text" || !asks_one || !step["participant"].is_null() {
+                        diags.push(diag(
+                            &format!("{at}.write"),
+                            "a written answer is the acting player's own words, with no others to pick",
+                        ));
+                    }
                 } else if step
                     .get("options")
                     .and_then(Value::as_array)
@@ -1174,11 +1231,60 @@ fn walk_steps(
                     .get("type")
                     .and_then(Value::as_str)
                     .unwrap_or("boolean");
+                let options = step["options"].as_array();
+                for (n, option) in options.into_iter().flatten().enumerate() {
+                    let table = option.get("each");
+                    let pile = table
+                        .and_then(Value::as_str)
+                        .filter(|id| id.starts_with("zone."));
+                    if table.is_some_and(|table| table == "dice") {
+                        if kind != "face" {
+                            diags.push(diag(
+                                &format!("{at}.type"),
+                                "an answer for each face of a character's dice gives a face",
+                            ));
+                        }
+                    } else if let Some(pile) = pile {
+                        if !env.contains_key(pile) || kind != "card" {
+                            diags.push(diag(
+                                &format!("{at}.options.{n}.each"),
+                                "an answer for each card in a pile names a pile and gives a card",
+                            ));
+                        }
+                    } else if let Some(table) = table {
+                        let known = table.as_str().and_then(|id| resources.get(id));
+                        if known.is_none_or(|row| row["each"] != true) || kind != "number" {
+                            diags.push(diag(
+                                &format!("{at}.options.{n}.each"),
+                                "choose numbers the sheet has one of for each name",
+                            ));
+                        }
+                    }
+                    let only = &option["only"];
+                    if !only.is_null() && (option["each"].is_null() || !only.is_string()) {
+                        diags.push(diag(
+                            &format!("{at}.options.{n}.only"),
+                            "name some of the numbers this answer offers",
+                        ));
+                    }
+                    for (field, want) in [("value", kind), ("when", "boolean")] {
+                        let path = format!("{at}.options.{n}.{field}");
+                        if option[field].is_object()
+                            && value_type(&option[field], env, &path, diags) != want
+                        {
+                            diags.push(diag(&path, &format!("this answer needs a {want}")));
+                        }
+                    }
+                }
                 if !TYPES.contains(&kind) {
                     diags.push(diag(&format!("{at}.type"), "unknown value type"));
                 }
                 if let Some(name) = step.get("as").and_then(Value::as_str) {
                     env.insert(name.to_string(), kind.to_string());
+                    assigned.insert(name.to_string());
+                }
+                if let Some(name) = step.get("name_as").and_then(Value::as_str) {
+                    env.insert(name.to_string(), "entity".into());
                     assigned.insert(name.to_string());
                 }
                 if step.get("participants").is_some_and(|seats| {
@@ -1242,15 +1348,15 @@ fn walk_steps(
                         .into_iter()
                         .flatten()
                     {
-                        if let Some(name) = out.get("name").and_then(Value::as_str) {
-                            env.insert(
-                                name.to_string(),
-                                out.get("type")
-                                    .and_then(Value::as_str)
-                                    .unwrap_or("number")
-                                    .to_string(),
-                            );
-                            assigned.insert(name.to_string());
+                        let Some(name) = out.get("name").and_then(Value::as_str) else {
+                            continue;
+                        };
+                        let kind = out["type"].as_str().unwrap_or("number");
+                        // Two calls to one procedure are told apart by the call's own name.
+                        let own = step["as"].as_str().map(|call| format!("{call}.{name}"));
+                        for name in own.into_iter().chain([name.to_string()]) {
+                            env.insert(name.clone(), kind.to_string());
+                            assigned.insert(name);
                         }
                     }
                     if let Some(name) = step.get("as").and_then(Value::as_str) {
@@ -1350,7 +1456,22 @@ fn walk_steps(
                     tracks,
                 );
             }
+            "pool" => {
+                for (symbol, id) in step["gives"].as_object().into_iter().flatten() {
+                    if !id.as_str().is_some_and(|id| resources.contains_key(id)) {
+                        diags.push(diag(
+                            &format!("{at}.gives.{symbol}"),
+                            "choose the number that takes what the dice show",
+                        ));
+                    }
+                }
+            }
             "face" => {
+                if !step["picked"].is_null()
+                    && value_type(&step["picked"], env, &format!("{at}.picked"), diags) != "face"
+                {
+                    diags.push(diag(&format!("{at}.picked"), "choose an earlier die face"));
+                }
                 let named = step["resource"].as_str().filter(|id| !id.is_empty());
                 if let Some(id) = named.filter(|id| !resources.contains_key(*id)) {
                     diags.push(diag(
@@ -1405,6 +1526,13 @@ fn walk_steps(
                         ));
                     }
                 }
+                if let Some(by) = step.get("by") {
+                    let table = step["resource"].as_str().and_then(|id| resources.get(id));
+                    if table.is_none_or(|row| row["each"] != true) {
+                        diags.push(diag(&format!("{at}.by"), ONE_OF_EACH));
+                    }
+                    value_type(by, env, &format!("{at}.by"), diags);
+                }
                 if let Some(amount) = step.get("amount") {
                     if !(op == "advance" && is_int(amount)) {
                         value_type(amount, env, &format!("{at}.amount"), diags);
@@ -1435,6 +1563,38 @@ fn walk_steps(
                     };
                     env.insert(name.to_string(), kind.into());
                     assigned.insert(name.to_string());
+                }
+            }
+            "place" | "amend" | "move" => {
+                if step["new"] == true && op == "place" {
+                    if !step["card"].is_null() {
+                        diags.push(diag(&format!("{at}.card"), "a new card has no other name"));
+                    }
+                    if let Some(name) = step.get("as").and_then(Value::as_str) {
+                        env.insert(name.to_string(), "card".into());
+                        assigned.insert(name.to_string());
+                    }
+                }
+                let cites = step["cites"].as_array().into_iter().flatten();
+                let cites = cites
+                    .enumerate()
+                    .map(|(n, cite)| (format!("cites.{n}"), cite, "card"));
+                let own = [("card", "card"), ("label", "text"), ("text", "text")];
+                let own = own.map(|(field, want)| (field.to_string(), &step[field], want));
+                for (field, node, want) in own.into_iter().chain(cites) {
+                    // An older book writes the card itself here, or a fixed value.
+                    if !node["ref"].is_string() {
+                        continue;
+                    }
+                    let path = format!("{at}.{field}");
+                    if value_type(node, env, &path, diags) != want {
+                        let kind = if want == "card" {
+                            "card"
+                        } else {
+                            "written answer"
+                        };
+                        diags.push(diag(&path, &format!("choose an earlier {kind}")));
+                    }
                 }
             }
             "wait" => {
@@ -1543,6 +1703,12 @@ fn value_type(
             diags.push(diag(path, &format!("missing reference {name}")));
             return "number".into();
         };
+        if let Some(by) = map.get("by") {
+            if !name.contains("resource.") {
+                diags.push(diag(&format!("{path}.by"), ONE_OF_EACH));
+            }
+            value_type(by, env, &format!("{path}.by"), diags);
+        }
         if let Some(reading) = map.get("reading") {
             if reading.as_str() == Some("matching") {
                 if !name.starts_with("resource.") {
@@ -1832,7 +1998,7 @@ pub fn step_keys(op: &str) -> Vec<&'static str> {
         "read" => &["roll", "reading", "at"],
         "compare" => &["left", "right", "lower_wins"],
         "set" => &["name", "value", "type"],
-        "adjust" => &["resource", "track", "amount", "set", "target"],
+        "adjust" => &["resource", "by", "track", "amount", "set", "target"],
         "condition" => &["id", "target", "duration", "remove"],
         "choice" => &[
             "options",
@@ -1841,6 +2007,8 @@ pub fn step_keys(op: &str) -> Vec<&'static str> {
             "participants",
             "prompt",
             "external",
+            "name_as",
+            "write",
         ],
         "wait" => &["kind", "procedure", "optional", "prompt"],
         "call" => &["procedure", "inputs", "max_depth"],
@@ -1851,10 +2019,37 @@ pub fn step_keys(op: &str) -> Vec<&'static str> {
         "draw" => &["from", "to", "count", "reshuffle_from"],
         "shuffle" => &["zone", "into"],
         "move" => &["card", "from", "to"],
-        "place" => &["card", "zone", "label", "text", "cites", "gap", "icons"],
-        "amend" => &["card", "label", "text", "cites", "gap", "icons"],
-        "face" => &["die", "index", "attribute", "resource"],
-        "pool" => &[],
+        "place" => &[
+            "card",
+            "new",
+            "zone",
+            "label",
+            "text",
+            "cites",
+            "keep_cites",
+            "gap",
+            "icons",
+        ],
+        "amend" => &[
+            "card",
+            "label",
+            "text",
+            "cites",
+            "keep_cites",
+            "gap",
+            "icons",
+        ],
+        "face" => &[
+            "die",
+            "index",
+            "attribute",
+            "resource",
+            "picked",
+            "clear",
+            "new",
+            "sides",
+        ],
+        "pool" => &["gives"],
         "react" => &["die", "blow", "attribute", "cost", "defence"],
         "strike" => &[
             "attribute",

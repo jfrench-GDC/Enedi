@@ -224,6 +224,16 @@ fn nested(node: &Value, visit: &mut impl FnMut(&[Value])) {
     }
 }
 
+/// Whether the whole table may see the dice a procedure throws.
+pub(crate) fn open_dice(document: &Value, procedure: &str) -> bool {
+    let mut flow = Flow {
+        document,
+        open: Vec::new(),
+        contest: false,
+    };
+    flow.procedure(Some(procedure)).dice == Seen::Table
+}
+
 /// Split a finished procedure's outputs into those the whole table may see and
 /// those only the acting seat may. Anything stricter is left out of both.
 pub fn split(request: &str) -> Result<String, String> {

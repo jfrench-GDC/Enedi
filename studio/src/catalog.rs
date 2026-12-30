@@ -767,6 +767,7 @@ fn parse_scenario(path: &std::path::Path, text: &str, journal: Option<&str>) -> 
         threats: threats_of(map.get(Value::String("encounters".into()))),
         sheets: sheets_of(map.get(Value::String("party".into()))),
         reactions: reactions_of(map.get(Value::String("reactions".into()))),
+        play: document["play"].clone(),
     })
 }
 
@@ -1900,6 +1901,7 @@ fn shelf_lists_playable_scenario_files() {
 #[cfg(test)]
 #[test]
 fn slipway_barrel_carries_its_unblocked_text() {
+    let _older = crate::hold::older_games();
     let scene = scenarios()
         .into_iter()
         .find(|s| s.id == "minster-requiem")

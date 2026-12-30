@@ -50,6 +50,9 @@ pub(crate) struct Guard {
     pub scope: Scope,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub needs: Vec<Need>,
+    /// Out of reach, and not merely refused, until the needs hold.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub quiet: bool,
     /// An item that has to fit its slot, a market that must have something the
     /// buyer can pay for, and a pile that must have space.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -142,10 +145,13 @@ pub(crate) fn here<'a>(book: &'a Journeys, state: &State, actor: &str) -> Option
     book.place(&place_of(book, state, actor))
 }
 
-/// A climate an effect has set holds everywhere until another replaces it.
+/// A climate an effect has set holds until another replaces it: at the place it
+/// was set for, or else everywhere.
 pub(crate) fn climate_of(book: &Journeys, state: &State, actor: &str) -> String {
     state
-        .get("climate")
+        .get("weather")
+        .and_then(|rows| rows.get(place_of(book, state, actor)))
+        .or_else(|| state.get("climate"))
         .and_then(Value::as_str)
         .filter(|id| !id.is_empty())
         .map(str::to_string)
@@ -208,10 +214,60 @@ pub(crate) fn foe_of<'a>(book: &'a Journeys, state: &State, actor: &str) -> Opti
     }
     book.foe(actor)
         .or_else(|| book.foe(str_at(row, "template")))
+        .or_else(|| {
+            let foes = &book.fight.as_ref()?.foes;
+            let enemy = str_at(row, "kind") == "enemy";
+            foes.iter().find(|foe| enemy && foe.others)
+        })
+}
+
+/// The whole numbers and the damage dice written on a scenario's character,
+/// with those it holds under names of the rulebook's own.
+pub(crate) fn card(row: &Value) -> Value {
+    let whole = |value: &Value| {
+        let text = value.as_str().map(str::trim);
+        value.as_i64().or_else(|| text?.parse().ok())
+    };
+    let own = row.get("numbers").and_then(Value::as_object);
+    let numbers: Map<String, Value> = (own.into_iter().chain(row.as_object()))
+        .flatten()
+        .filter_map(|(name, value)| Some((name.clone(), json!(whole(value)?))))
+        .collect();
+    json!({"numbers": numbers, "damage": str_at(row, "damage")})
+}
+
+/// The dice in `2d6+1`. A bare number is harm with no dice.
+pub(crate) fn damage_of(state: &State, actor: &str) -> Option<(i64, i64, i64)> {
+    let text = str_at(cast(state, actor), "damage")
+        .replace(' ', "")
+        .to_lowercase();
+    let at = text.rfind(['+', '-']).filter(|at| *at > 0);
+    let (dice, plus) = match at {
+        Some(at) => (
+            &text[..at],
+            text[at..].trim_start_matches('+').parse().ok()?,
+        ),
+        None => (text.as_str(), 0),
+    };
+    let Some((count, sides)) = dice.split_once('d') else {
+        return Some((0, 6, dice.parse::<i64>().ok()?.checked_add(plus)?));
+    };
+    let count = if count.is_empty() {
+        1
+    } else {
+        count.parse().ok()?
+    };
+    let sides = sides.parse().ok()?;
+    ((1..=100).contains(&count) && (2..=1000).contains(&sides)).then_some((count, sides, plus))
 }
 
 pub(crate) fn is_down(state: &State, actor: &str) -> bool {
     listed(state, "down", actor)
+}
+
+/// A foe that has fallen or stands down takes no turn and is no target.
+pub(crate) fn is_out(state: &State, actor: &str) -> bool {
+    is_down(state, actor) || listed(state, "calm", actor)
 }
 
 fn seen(state: &State, actor: &str) -> bool {
@@ -219,8 +275,25 @@ fn seen(state: &State, actor: &str) -> bool {
     row.get("alive") != Some(&Value::Bool(false)) && row.get("hidden") != Some(&Value::Bool(true))
 }
 
+/// How many foes still stand beside this character.
+pub(crate) fn foes_near(book: &Journeys, state: &State, actor: &str) -> usize {
+    let place = place_of(book, state, actor);
+    let cast = state.get("cast").and_then(Value::as_object);
+    (cast.into_iter().flatten())
+        .filter(|(id, _)| {
+            foe_of(book, state, id).is_some()
+                && seen(state, id)
+                && !is_out(state, id)
+                && place_of(book, state, id) == place
+        })
+        .count()
+}
+
 /// The next foe beside this character that has moves and has not acted.
 pub(crate) fn ready_foe(book: &Journeys, state: &State, actor: &str) -> Option<String> {
+    if book.fight.as_ref()?.answers() {
+        return None;
+    }
     let place = place_of(book, state, actor);
     let mut ids: Vec<&String> = state
         .get("cast")
@@ -232,7 +305,7 @@ pub(crate) fn ready_foe(book: &Journeys, state: &State, actor: &str) -> Option<S
         .find(|id| {
             foe_of(book, state, id).is_some_and(|foe| !foe.moves.is_empty())
                 && seen(state, id)
-                && !is_down(state, id)
+                && !is_out(state, id)
                 && place_of(book, state, id) == place
                 && state
                     .get("acted")
@@ -445,7 +518,10 @@ pub(crate) fn refusal(
         .iter()
         .find(|need| !met(book, table, actor, target, need))
     {
-        return Some(super::describe(doc, need));
+        return Some(match guard.quiet {
+            true => String::new(),
+            false => super::describe(doc, need),
+        });
     }
     if let Some(reason) = guard
         .fits
@@ -706,7 +782,14 @@ pub(crate) fn open(book: &Journeys, doc: &Value, at: &mut Opening) {
                 }
             }
         } else if let Some(foe) = foe_of(book, at.state, &actor) {
-            for (resource, amount) in &foe.starts {
+            let numbers = &cast(at.state, &actor)["numbers"];
+            let mut starts = foe.starts.clone();
+            for (resource, field) in &foe.reads {
+                if let Some(own) = numbers.get(field).and_then(Value::as_i64) {
+                    starts.insert(resource.clone(), own);
+                }
+            }
+            for (resource, amount) in &starts {
                 at.values.insert(
                     crate::offers::py_key(&[json!(actor), json!(resource)]),
                     json!(amount),
@@ -729,5 +812,18 @@ pub(crate) fn open(book: &Journeys, doc: &Value, at: &mut Opening) {
             continue;
         }
         push_unique(at.state, "opened", &actor);
+    }
+    // Something picked up in the story is held here from then on.
+    let found = at.state.get("found").and_then(Value::as_object).cloned();
+    for (id, who) in found.into_iter().flatten() {
+        let mark = format!("item:{id}");
+        let Some(item) = book
+            .item(&id)
+            .filter(|_| !listed(at.state, "opened", &mark))
+        else {
+            continue;
+        };
+        add_copy(at.state, item, who.as_str().unwrap_or(""), false);
+        push_unique(at.state, "opened", &mark);
     }
 }

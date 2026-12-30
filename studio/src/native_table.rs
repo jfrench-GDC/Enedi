@@ -1005,8 +1005,16 @@ fn prepare_campaign(
     std::fs::write(&seed, campaign.to_string()).map_err(|err| err.to_string())?;
     let mut store = enedi_core::store::Store::open(database).map_err(|err| err.to_string())?;
     // A row with pinned rules is a built-in game from before those had a file of
-    // their own. A new game starts in that file, so the old one stays here.
+    // their own. A new game starts in that file, so the old one stays here. A game
+    // that plays by its rulebook starts here, in the old one's place.
+    let by_the_book = campaign["document"]["procedures"]
+        .as_array()
+        .is_some_and(|rows| !rows.is_empty());
     let (saved, old_game) = match store.load_snapshot(campaign_id) {
+        Ok(saved) if by_the_book && fresh && saved["runtime"].is_object() => {
+            campaign_backup::make_room(database, campaign_id)?;
+            (false, false)
+        }
         Ok(saved) => (true, saved["runtime"].is_object()),
         Err(_) => (false, false),
     };
@@ -1234,6 +1242,7 @@ pub mod tests {
 
     #[test]
     pub fn a_procedure_scenario_and_a_catalog_scenario_both_use_the_native_host() {
+        let _older = crate::hold::older_games();
         let root = std::env::temp_dir().join(format!(
             "studio-native-route-{}-{}",
             std::process::id(),
@@ -1250,7 +1259,7 @@ pub mod tests {
         )
         .unwrap();
         assert!(hosts_scenario(procedure.to_str().unwrap()));
-        let catalog = crate::hold::scenarios_dir().join("nightmare_dicebound.yaml");
+        let catalog = crate::hold::scenarios_dir().join("year_zero_smoke.yaml");
         if catalog.is_file() {
             assert!(!hosts_scenario(catalog.to_str().unwrap()));
             let args = native_host_args_for(
@@ -1331,6 +1340,20 @@ pub mod tests {
         }
     }
 
+    /// A number of the seated character's own, by the name the rulebook gives it.
+    fn number(studio: &crate::model::Studio, id: &str) -> i64 {
+        let state = studio.table_state.as_ref().unwrap();
+        let rows = state["authored"]["resources"].as_array().unwrap();
+        let row = rows.iter().find(|row| row["id"] == id);
+        row.and_then(|row| row["current"].as_i64())
+            .unwrap_or_else(|| panic!("{id}: {state}"))
+    }
+
+    fn thrown(studio: &crate::model::Studio) -> i64 {
+        let state = studio.table_state.as_ref().unwrap();
+        state["authored"]["rolled"]["number"].as_i64().unwrap_or(0)
+    }
+
     pub fn a_solo_player_makes_a_character_and_finishes_a_roll_after_a_restart() {
         let _desk = only_desk();
         unsafe { std::env::set_var("ENEDI_HOST", host_bin()) };
@@ -1339,9 +1362,7 @@ pub mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let db = root.join("table.sqlite");
         let scenario = crate::hold::scenarios_dir().join("nightmare_dicebound.yaml");
-        let (url, _asked) = model_server(
-            "The dice leave your hand.\n```json\n{\"actions\": [{\"type\": \"roll_round\", \"actor\": \"pc\"}]}\n```",
-        );
+        let (url, _asked) = model_server("The lamp gutters, and the water answers you.");
         let open = |fresh: bool| {
             start(
                 scenario.to_str().unwrap(),
@@ -1368,7 +1389,6 @@ pub mod tests {
         read_desk(&mut studio, |studio| {
             studio.table_state.as_ref().unwrap()["character_choice"].is_null()
         });
-        studio.bind_dice(true);
         read_desk(&mut studio, |studio| !crate::desk::creating(studio));
 
         // The GM's screen of the same table still gets the GM's view.
@@ -1377,88 +1397,106 @@ pub mod tests {
             (desk.port, desk.token().to_string())
         };
         let gm = desk_http(port, &host, true, "GET", "/api/state", None).unwrap();
-        assert!(gm["party_sheets"].is_array(), "{gm}");
         assert_eq!(gm["access"], "gm");
 
-        // One press on the roll button throws the dice and starts the round.
-        let round = |studio: &crate::model::Studio| {
-            let state = studio.table_state.as_ref().unwrap();
-            assert!(state["roll_continue"] != true, "{state}");
-            state["pc"]["round"].as_i64().unwrap_or(0)
-        };
-        assert_eq!(round(&studio), 0);
-        studio.begin_dice_roll();
-        assert!(studio.dice_until.is_some());
-        read_desk(&mut studio, |studio| {
-            studio.table_state.as_ref().unwrap()["pc"]["round"] == 1
-        });
-        assert_eq!(round(&studio), 1);
-        let shown = studio.table_state.as_ref().unwrap()["last_shown"].clone();
-        assert_eq!(shown.as_array().map(Vec::len), Some(4), "{shown}");
-
-        // A roll that waited before the press is thrown by the roll button too.
-        desk_http(port, &host, false, "POST", "/api/round", Some(&json!({}))).expect("a round");
-        studio.table_state = None;
-        read_desk(&mut studio, |studio| studio.table_state.is_some());
-        assert_eq!(studio.table_state.as_ref().unwrap()["roll_continue"], true);
-        studio.begin_dice_roll();
-        read_desk(&mut studio, |studio| {
-            studio.table_state.as_ref().unwrap()["roll_continue"] != true
-        });
-        assert_eq!(round(&studio), 2);
-
-        // So does any other button that rolls. Looking harder costs Vision.
-        let vision = |studio: &crate::model::Studio| {
-            studio.table_state.as_ref().unwrap()["pc"]["pool"]["Vision"]
-                .as_i64()
-                .unwrap_or(0)
-        };
-        for next in 3..20 {
-            if vision(&studio) > 0 {
-                break;
-            }
-            studio.begin_dice_roll();
-            read_desk(&mut studio, |studio| round(studio) == next);
-        }
-        let before = studio.table_state.as_ref().unwrap()["last_gate"].clone();
-        studio.desk_act("/api/look", json!({}));
-        read_desk(&mut studio, |studio| {
-            studio.table_state.as_ref().unwrap()["last_gate"] != before
-        });
-        round(&studio);
-        assert!(crate::desk::pending_theater_roll(&studio).is_some());
-
-        // Typed words can lead to a roll. That one waits for the player.
-        studio.desk_line = rune::TextEdit::new("I throw my dice.");
-        studio.say_line();
-        read_desk(&mut studio, |studio| {
-            let state = studio.table_state.as_ref().unwrap();
-            state["roll_continue"] == true && state["turn_pending"] != true
-        });
-
-        // The first visit still holds the seat when the table comes back.
-        studio.desk = None;
-        let mut studio = sit_down(open(false));
-        let state = studio.table_state.clone().unwrap();
-        assert_eq!(state["seat"], "pc", "{state}");
-        assert_eq!(state["roll_continue"], true, "{state}");
-        assert!(!crate::desk::creating(&studio), "{state}");
+        // One press throws the dice, and the desk shows what fell.
+        assert_eq!(thrown(&studio), 0);
         let mut rt = rune::Runtime::new(studio, crate::view, (1440.0, 900.0), rune::Env::default());
-        let mut press = |key: &str| {
+        fn settle(rt: &mut rune::Runtime<crate::model::Studio>) {
             for _ in 0..90 {
                 rt.frame(1.0 / 60.0);
             }
-            let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
-            rt.pointer_down(x, y);
-            rt.pointer_up(x, y);
-            rt.frame(1.0 / 60.0);
+        }
+        let press = |rt: &mut rune::Runtime<crate::model::Studio>, key: &str| {
+            settle(rt);
+            assert!(rt.find(key).is_some(), "missing {key}");
+            let id = key
+                .trim_start_matches("authored-send-")
+                .trim_end_matches('-');
+            let act = json!({"type": "kernel_action", "action": id});
+            rt.state.desk_act("/api/act", act);
         };
-        // The result of the last roll is read before the next one is thrown.
-        press("theater-continue");
-        press("roll-continue");
-        let mut studio = rt.state;
+        press(&mut rt, "authored-send-round-");
+        read_desk(&mut rt.state, |studio| thrown(studio) == 1);
+        rt.state.ensure_theater_tumble();
+        rt.invalidate();
+        settle(&mut rt);
+        let state = rt.state.table_state.clone().unwrap();
+        let roll = &state["authored"]["rolled"]["rolls"][0];
+        assert_eq!(roll["dice"].as_array().unwrap().len(), 4, "{roll}");
+        assert!(rt.state.theater_dice_until.is_some(), "the dice tumble");
+        assert!(rt.find("rolled-die-0-3").is_some());
+        if let Ok(path) = std::env::var("ENEDI_SHOW_ROLL") {
+            std::thread::sleep(Duration::from_millis(2100));
+            settle(&mut rt);
+            crate::tests::paint_studio(&mut rt, 1440, 900, &path);
+        }
+
+        // Some deeds cost Vision, so the rounds go by until a die shows it.
+        while number(&rt.state, "vision") == 0 {
+            let last = thrown(&rt.state);
+            assert!(last < 40, "no die showed Vision");
+            press(&mut rt, "authored-send-end-turn-");
+            read_desk(&mut rt.state, |studio| number(studio, "rounds") == 1);
+            press(&mut rt, "authored-send-round-");
+            read_desk(&mut rt.state, |studio| thrown(studio) > last);
+        }
+        press(&mut rt, "authored-send-do-read-the-wax-");
+        let asked = |studio: &crate::model::Studio| {
+            let state = studio.table_state.as_ref().unwrap();
+            state["authored"]["waiting"]
+                .as_str()
+                .unwrap_or("")
+                .to_string()
+        };
+        read_desk(&mut rt.state, |studio| !asked(studio).is_empty());
+        let question = asked(&rt.state);
+        let vision = number(&rt.state, "vision");
+        let last = thrown(&rt.state);
+
+        // The question is still open when the table comes back, and the seat is held.
+        rt.state.desk = None;
+        let mut studio = sit_down(open(false));
+        let state = studio.table_state.clone().unwrap();
+        assert_eq!(state["seat"], "pc", "{state}");
+        assert_eq!(asked(&studio), question);
+        assert_eq!((number(&studio, "vision"), thrown(&studio)), (vision, last));
+        assert!(!crate::desk::creating(&studio), "{state}");
+        let answer = state["authored"]["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["blocked"].as_str().unwrap_or("").is_empty())
+            .and_then(|row| row["id"].as_str())
+            .unwrap_or_else(|| panic!("{state}"));
+        let mut answer = answer.to_string();
+        for _ in 0..4 {
+            studio.desk_act(
+                "/api/act",
+                json!({"type": "kernel_action", "action": answer}),
+            );
+            read_desk(&mut studio, |studio| {
+                studio.table_state.as_ref() != Some(&state)
+            });
+            let now = studio.table_state.clone().unwrap();
+            if asked(&studio).is_empty() {
+                break;
+            }
+            let rows = now["authored"]["actions"].as_array().unwrap();
+            answer = rows[0]["id"].as_str().unwrap().to_string();
+        }
+        assert_eq!(asked(&studio), "", "the check is settled");
+        assert!(thrown(&studio) > last, "the check threw its dice");
+
+        // Typed words go to the GM.
+        studio.desk_line = rune::TextEdit::new("I hold the lamp up.");
+        studio.say_line();
         read_desk(&mut studio, |studio| {
-            studio.table_state.as_ref().unwrap()["roll_continue"] != true
+            let state = studio.table_state.as_ref().unwrap();
+            state["transcript"]
+                .to_string()
+                .contains("the water answers you")
+                && state["turn_pending"] != true
         });
 
         // New game is the host's to ask for, from the player's screen too.
@@ -1584,6 +1622,7 @@ pub mod tests {
     }
 
     pub fn studio_starts_the_native_host_for_a_catalog_table() {
+        let _older = crate::hold::older_games();
         let bin = host_bin();
         assert!(bin.is_file(), "build enedi_host before this Studio test");
         unsafe { std::env::set_var("ENEDI_HOST", &bin) };
@@ -1686,7 +1725,7 @@ pub mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    pub(crate) fn held_lantern(state: &Value) -> bool {
+    fn held_lantern(state: &Value) -> bool {
         let hands = state["pc"]["hands"].as_array().cloned().unwrap_or_default();
         let inventory = state["pc"]["inventory"]
             .as_array()
@@ -1741,6 +1780,7 @@ pub mod tests {
     }
 
     pub fn studio_catalog_table_keeps_play_across_a_restart() {
+        let _older = crate::hold::older_games();
         let bin = host_bin();
         assert!(bin.is_file(), "build enedi_host before this Studio test");
         unsafe { std::env::set_var("ENEDI_HOST", &bin) };
@@ -1845,7 +1885,7 @@ pub mod tests {
     fn stats_replays_the_table(db: &Path, scenario: &Path) {
         enedi_core::game_files::set_home(|| enedi_core::game_files::Home {
             engine: crate::hold::engine_root(),
-            content: crate::hold::content_root(),
+            content: crate::hold::engine_root(),
         });
         let ask = |args: &[&str]| {
             let args: Vec<String> = args.iter().map(|word| word.to_string()).collect();
@@ -1856,7 +1896,8 @@ pub mod tests {
         let live = ask(&["--cmd", "replay", "--campaign", "minster-requiem"]);
         assert_eq!(live["reason"], "non_deterministic", "{live}");
 
-        let file = scenario.to_str().unwrap();
+        let batched = crate::hold::engine_root().join("scenarios/year_zero_smoke.yaml");
+        let file = batched.to_str().unwrap();
         let batch = ask(&[
             "--cmd",
             "batch",
@@ -1874,14 +1915,13 @@ pub mod tests {
         let played = ask(&["--cmd", "replay", "--campaign", game]);
         assert_eq!(played["ok"], true, "{played}");
 
-        let beside = enedi_core::game_files::catalog_database(db.to_str().unwrap());
         let edit = "import sqlite3, sys
 db = sqlite3.connect(sys.argv[1])
-done = db.execute(\"DELETE FROM action_log WHERE campaign_id = ? AND spec LIKE '%move%'\", sys.argv[2:])
+done = db.execute(\"DELETE FROM action_log WHERE campaign_id = ? AND seq < 6\", sys.argv[2:])
 db.commit()
 print(done.rowcount)";
         let done = std::process::Command::new(test_python())
-            .args(["-c", edit, &beside, game])
+            .args(["-c", edit, db.to_str().unwrap(), game])
             .output()
             .unwrap();
         assert!(done.status.success(), "{done:?}");
@@ -1905,8 +1945,8 @@ print(done.rowcount)";
             dependencies: needs.iter().map(|need| need.to_string()).collect(),
             ..Installed::default()
         };
-        // A procedure table takes its rules from an installed rule set. A
-        // catalogue table reads its scenario itself.
+        // Each table takes its rules from an installed rule set: one written for this
+        // test, and a shipped game's.
         let harbour =
             std::fs::read_to_string(crate::hold::scenarios_dir().join("nightmare_dicebound.yaml"))
                 .unwrap();
@@ -1944,6 +1984,8 @@ print(done.rowcount)";
                 .to_string(),
             )
             .unwrap();
+            let book = crate::hold::rulesets_dir().join("dicebound.json");
+            std::fs::copy(book, shelf.rulesets.join("dicebound.json")).unwrap();
             std::fs::write(
                 shelf.scenarios.join("harbour.yaml"),
                 retitle(&harbour, "harbour", version),
@@ -1954,7 +1996,14 @@ print(done.rowcount)";
             vec![
                 row("ruleset", "tide", "tide.json", version, &[]),
                 row("scenario", "dock", "dock.yaml", version, &["ruleset-tide"]),
-                row("scenario", "harbour", "harbour.yaml", version, &[]),
+                row(
+                    "scenario",
+                    "harbour",
+                    "harbour.yaml",
+                    version,
+                    &["ruleset-dicebound"],
+                ),
+                row("ruleset", "dicebound", "dicebound.json", version, &[]),
             ]
         };
         let db = root.join("table.sqlite");
@@ -2018,6 +2067,7 @@ print(done.rowcount)";
     }
 
     pub fn studio_catalog_table_plays_a_round_and_keeps_it_across_a_restart() {
+        let _older = crate::hold::older_games();
         let bin = host_bin();
         assert!(bin.is_file(), "build enedi_host before this Studio test");
         unsafe { std::env::set_var("ENEDI_HOST", &bin) };

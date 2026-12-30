@@ -174,6 +174,8 @@ pub enum Section {
     Flow,
     Sheets,
     Stats,
+    /// The adventure's own talk, usable items, foes and events.
+    Rules,
 }
 
 impl Section {
@@ -186,6 +188,7 @@ impl Section {
             Section::Flow => 4,
             Section::Sheets => 5,
             Section::Stats => 6,
+            Section::Rules => 7,
         }
     }
 
@@ -197,6 +200,7 @@ impl Section {
             3 => Section::Weapons,
             4 => Section::Flow,
             5 => Section::Sheets,
+            7 => Section::Rules,
             _ => Section::Stats,
         }
     }

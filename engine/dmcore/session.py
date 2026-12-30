@@ -1440,7 +1440,7 @@ def _execute_action_body(spec: dict, engine: Engine) -> dict:
     if t == "kernel_action":
         return {"ok": True, **engine.kernel_action(
             spec.get("actor", "pc"), spec.get("action"), target=spec.get("target"),
-            command_id=spec.get("command_id"),
+            command_id=spec.get("command_id"), text=spec.get("text"),
         )}
     if t == "procedure_answer":
         from .procedure_play import answer

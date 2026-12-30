@@ -1,5 +1,5 @@
 //! Seat offers for a procedure table. The host supplies the campaign snapshot.
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 const END_TURN: &str = "end-turn";
 const TURN_BLOCKED: &str = "Resolve the open choice before the turn ends";
@@ -88,18 +88,45 @@ fn resource_rows(view: &Value) -> Vec<Value> {
                 .filter(|(_, meta)| {
                     gm || meta.get("visibility").and_then(Value::as_str) != Some("gm")
                 })
+                // The rules read a number kept aside. The sheet is where players see it.
+                .filter(|(_, meta)| meta["aside"] != true)
                 .filter(|(rid, _)| unread(&view["unread"], rid, &actor).is_none())
-                .map(|(rid, meta)| {
-                    json!({
-                        "id": rid,
-                        "label": meta.get("label").and_then(Value::as_str).unwrap_or(rid),
-                        "maximum": meta.get("max").and_then(i64_of).unwrap_or(0),
-                        "current": amount(view, rid, &actor),
-                    })
+                .flat_map(|(rid, meta)| {
+                    let row = |id: &str, label: &str| {
+                        json!({
+                            "id": id, "label": label,
+                            "maximum": meta.get("max").and_then(i64_of).unwrap_or(0),
+                            "current": amount(view, id, &actor),
+                        })
+                    };
+                    if meta["each"] == true {
+                        let start = crate::sheet::entry_id(rid, "");
+                        let mut names = numbers_named(view, &start, &actor);
+                        names.sort();
+                        let named = names.iter();
+                        return named
+                            .map(|name| row(&format!("{start}{name}"), name))
+                            .collect();
+                    }
+                    let label = meta.get("label").and_then(Value::as_str);
+                    vec![row(rid, label.unwrap_or(rid))]
                 })
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// The names this character has a number for in one table.
+fn numbers_named(view: &Value, start: &str, actor: &str) -> Vec<String> {
+    let values = view["values"].as_object().into_iter().flat_map(Map::keys);
+    values
+        .filter(|key| key.contains(start))
+        .filter_map(|key| {
+            let parts: Vec<Value> = serde_json::from_str(key).ok()?;
+            let name = parts.get(1)?.as_str()?.strip_prefix(start)?;
+            (parts[0] == actor).then(|| name.to_string())
+        })
+        .collect()
 }
 
 fn track_rows(view: &Value) -> Vec<Value> {
@@ -175,6 +202,17 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
                 .is_empty()
             {
                 let decision = text(pending.get("decision"));
+                if let Some(most) = pause.get("write") {
+                    let asked = text(pause.get("prompt"));
+                    let asked = if asked.is_empty() {
+                        "Write your answer"
+                    } else {
+                        &asked
+                    };
+                    let mut row = chip(&format!("answer-{decision}-write"), asked, json!({}), "");
+                    row["write"] = most.clone();
+                    actions.push(row);
+                }
                 for (index, item) in pause
                     .get("options")
                     .and_then(Value::as_array)
@@ -270,11 +308,20 @@ pub(crate) fn spoken_to(row: &Value) -> Option<&str> {
     row.pointer("/journey/with").and_then(Value::as_str)
 }
 
+/// A card an earlier answer names. The step that asked offers only cards that
+/// are there.
+fn picked(card: &Value) -> bool {
+    card["ref"]
+        .as_str()
+        .is_some_and(|name| !name.contains('.') && !name.is_empty())
+}
+
 /// Walk the same call graph for the offer, sheet request and submission.
 /// A literal object is data even if it contains a step-shaped value.
 pub(crate) fn target_use(doc: &Value, row: &Value) -> TargetUse {
     // Whoever a topic is asked of is the target, so there is nobody to choose.
-    if spoken_to(row).is_some() {
+    // A defence rolled in a foe's turn faces the foe that struck.
+    if spoken_to(row).is_some() || row["journey"]["kind"] == "foe" {
         return TargetUse::default();
     }
     let scene = row["target"] == "other_actor";
@@ -315,7 +362,8 @@ pub(crate) fn target_use(doc: &Value, row: &Value) -> TargetUse {
                     usage.sheet = true;
                     break;
                 }
-                if op == Some("call") {
+                // A foe's own roll faces the character it was called against.
+                if op == Some("call") && node["by"].is_null() {
                     if let Some(id) = node["procedure"].as_str().filter(|id| seen.insert(*id)) {
                         if let Some(helper) = doc["procedures"]
                             .as_array()
@@ -469,12 +517,21 @@ fn blocked(view: &Value, actor: &str, row: &Value) -> Result<String, String> {
     if let Some(reason) = crate::journeys::offer::reason(view, actor, row) {
         return Ok(reason);
     }
+    for need in row["must"].as_array().into_iter().flatten() {
+        let label = need["label"].as_str().unwrap_or("");
+        if !label.is_empty() && matches!(truth(view, actor, row, &need["when"]), Ok(false)) {
+            return Ok(format!("This takes {label}"));
+        }
+    }
     if let Some(available) = row.get("available").filter(|node| !node.is_null()) {
         match truth(view, actor, row, available) {
             Ok(false) => return Ok("Requirement not met".into()),
             Ok(true) => {}
             Err(_) => return Ok("Check the action bindings in Studio".into()),
         }
+    }
+    if nothing_to_pick(view, actor, row) {
+        return Ok("You have nothing to choose here".into());
     }
     if let Err(reason) = check_path(view, row, &[], &json!({})) {
         if reason.starts_with("Bind the input ")
@@ -504,6 +561,26 @@ fn blocked(view: &Value, actor: &str, row: &Value) -> Result<String, String> {
     shortage(view, actor, row)
 }
 
+/// Whether the first thing an action asks is which of the character's own numbers to
+/// use, and the character has none of them.
+fn nothing_to_pick(view: &Value, actor: &str, row: &Value) -> bool {
+    let mut steps = row["steps"].as_array().into_iter().flatten();
+    let Some(first) = steps.find(|step| step["op"] != "set") else {
+        return false;
+    };
+    let options = first["options"].as_array().filter(|rows| !rows.is_empty());
+    let Some(options) = options.filter(|_| first["op"] == "choice") else {
+        return false;
+    };
+    options.iter().all(|option| {
+        let table = option["each"].as_str().unwrap_or("dice");
+        let values = view["values"].as_object().into_iter().flatten();
+        table != "dice"
+            && !table.starts_with("zone.")
+            && crate::sheet::own_entries(values, table, option, actor).is_empty()
+    })
+}
+
 /// An action whose own requirement reads the sheet's hit points decides for itself
 /// whether a character with none left may take it, as a death save does.
 fn asks_about_health(view: &Value, row: &Value) -> bool {
@@ -511,7 +588,7 @@ fn asks_about_health(view: &Value, row: &Value) -> bool {
         let named = node["ref"]
             .as_str()
             .and_then(|name| name.strip_prefix("resource."))
-            .is_some_and(|id| view["resources"][id]["sheet"]["hp"] == true);
+            .is_some_and(|id| crate::sheet::is_health(&view["resources"][id]));
         named
             || match node {
                 Value::Array(rows) => rows.iter().any(|row| reads(view, row)),
@@ -871,15 +948,16 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .is_empty()
-                && options.is_some_and(|rows| {
-                    !rows.is_empty()
-                        && rows.iter().all(|option| {
-                            option
-                                .get("id")
-                                .and_then(Value::as_str)
-                                .is_some_and(|id| !id.is_empty())
-                        })
-                });
+                && (step["write"].is_i64()
+                    || options.is_some_and(|rows| {
+                        !rows.is_empty()
+                            && rows.iter().all(|option| {
+                                option
+                                    .get("id")
+                                    .and_then(Value::as_str)
+                                    .is_some_and(|id| !id.is_empty())
+                            })
+                    }));
             if local {
                 continue;
             }
@@ -895,17 +973,23 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
             if op == "place" && pile(view, &zone).is_none() {
                 return Err("Missing card zone".into());
             }
-            if text(step.get("card")).is_empty() {
+            let named = picked(&step["card"]) || !text(step.get("card")).is_empty();
+            if !named && step["new"] != true {
                 return Err("Unavailable card".into());
             }
         } else if op == "draw" || op == "move" {
+            // A picked card can be taken from wherever it lies.
+            let anywhere = op == "move" && picked(&step["card"]) && step["from"].is_null();
             for key in ["from", "to"] {
                 let zone = text(step.get(key));
+                if key == "from" && anywhere {
+                    continue;
+                }
                 if pile(view, &zone).is_none() {
                     return Err("Missing card zone".into());
                 }
             }
-            if op == "move" {
+            if op == "move" && !picked(&step["card"]) {
                 let zone = text(step.get("from"));
                 // Accept the same static card identifier as op_move. Dynamic
                 // expressions need a resolved projection before they can be offered.
@@ -930,6 +1014,8 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
                     return Err("Unavailable card".into());
                 }
             }
+        } else if op == "face" && (step["new"] == true || !step["picked"].is_null()) {
+            // The question before this offers only faces that are there.
         } else if op == "face" {
             let resource = step
                 .get("resource")
@@ -1238,6 +1324,10 @@ fn eval(view: &Value, actor: &str, row: &Value, node: &Value) -> Result<Value, S
     {
         return Ok(map["lit"].clone());
     }
+    if let (Some(reference), Some(by)) = (map.get("ref").and_then(Value::as_str), map.get("by")) {
+        let named = crate::sheet::entry_id(reference, &text(Some(&eval(view, actor, row, by)?)));
+        return resolve(view, actor, row, &named);
+    }
     if let Some(reference) = map.get("ref").and_then(Value::as_str) {
         if let Some(reading) = map.get("reading").and_then(Value::as_str) {
             let at = match map.get("at") {
@@ -1280,7 +1370,8 @@ fn eval(view: &Value, actor: &str, row: &Value, node: &Value) -> Result<Value, S
         {
             args.push(eval(view, actor, row, arg)?);
         }
-        return calc(text(map.get("calc")).as_str(), &args);
+        let rounding = map.get("round").and_then(Value::as_str).unwrap_or("floor");
+        return calc(text(map.get("calc")).as_str(), &args, rounding);
     }
     if map.contains_key("fact") {
         return Ok(json!(known_fact(view, text(map.get("fact")).as_str())));
@@ -1305,13 +1396,19 @@ fn resolve(view: &Value, actor: &str, row: &Value, reference: &str) -> Result<Va
             .cloned()
             .ok_or_else(|| format!("missing reference {reference}"));
     }
+    if reference == crate::journeys::FOES_NEAR {
+        let book = crate::journeys::Journeys::shared(view)?;
+        let near = (book.as_ref().zip(view["journey"].as_object()))
+            .map(|(book, state)| crate::journeys::state::foes_near(book, state, actor));
+        return Ok(json!(near.unwrap_or(0)));
+    }
     if let Some(name) = reference.strip_prefix("track.") {
         return Ok(json!(track_value(view, name)));
     }
     Err(format!("missing reference {reference}"))
 }
 
-fn calc(op: &str, args: &[Value]) -> Result<Value, String> {
+fn calc(op: &str, args: &[Value], rounding: &str) -> Result<Value, String> {
     let left = args.first().cloned().unwrap_or(Value::Null);
     let right = args.get(1).cloned().unwrap_or(Value::Null);
     let compared = match op {
@@ -1330,7 +1427,7 @@ fn calc(op: &str, args: &[Value]) -> Result<Value, String> {
     let value = match op {
         "add" => numbers.iter().sum(),
         "sub" => numbers.first().copied().unwrap_or(0) - numbers.iter().skip(1).sum::<i64>(),
-        _ => return Err("unsupported offer expression".into()),
+        _ => return crate::executor::calc(op, args, rounding),
     };
     Ok(json!(value))
 }
@@ -1404,15 +1501,15 @@ fn matching_count(view: &Value, resource: &str, want: i64) -> i64 {
 pub(crate) fn amount(view: &Value, resource: &str, actor: &str) -> i64 {
     let owner = view
         .get("resources")
-        .and_then(|rows| rows.get(resource))
+        .and_then(|rows| crate::sheet::balance_of(|id| rows.get(id), resource))
         .and_then(|meta| meta.get("owner"))
         .and_then(Value::as_str)
         .unwrap_or("personal");
     let book = (owner == "location")
-        .then(|| crate::journeys::Journeys::of(view).ok().flatten())
+        .then(|| crate::journeys::Journeys::shared(view).ok().flatten())
         .flatten();
     let state = view.get("journey").and_then(Value::as_object);
-    let keeper = crate::journeys::state::keeper(book.as_ref(), state, owner, actor);
+    let keeper = crate::journeys::state::keeper(book.as_deref(), state, owner, actor);
     let key = py_key(&[json!(keeper), json!(resource)]);
     if let Some(value) = view
         .get("values")

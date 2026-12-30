@@ -20,6 +20,7 @@ pub fn issues(document: &Value) -> Vec<String> {
     }
     aims(document, &mut out);
     journal(document, &mut out);
+    out.extend(crate::journeys::misshapen(document));
     if rows(document, "objectives").next().is_none() {
         out.push("warning: no objectives defined".into());
     }
@@ -51,7 +52,7 @@ fn encounters(document: &Value, out: &mut Vec<String>) {
 /// An aim's reworded text must wait on a fact that something teaches.
 fn aims(document: &Value, out: &mut Vec<String>) {
     let mut taught = BTreeSet::new();
-    for table in ["items", "locations", "npcs", "encounters"] {
+    for table in ["items", "locations", "npcs", "encounters", "play"] {
         if let Some(rows) = document.get(table) {
             lessons(rows, &mut taught);
         }
@@ -92,6 +93,10 @@ fn aims(document: &Value, out: &mut Vec<String>) {
 fn lessons(value: &Value, taught: &mut BTreeSet<String>) {
     match value {
         Value::Object(map) => {
+            // An adventure's own rule teaches with an effect.
+            if map.get("do").and_then(Value::as_str) == Some("learn") {
+                taught.extend(map.get("fact").and_then(Value::as_str).map(str::to_string));
+            }
             for (name, child) in map {
                 if name != "learn" {
                     lessons(child, taught);
@@ -167,6 +172,14 @@ mod tests {
     #[test]
     fn a_whole_scenario_has_no_issues() {
         assert_eq!(issues(&harbour()), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_fact_that_a_rule_teaches_can_be_waited_on() {
+        let mut document = harbour();
+        document["locations"][0]["features"] = json!([]);
+        document["play"] = json!({"topics": [{"gives": [{"do": "learn", "fact": "tide"}]}]});
+        assert_eq!(issues(&document), Vec::<String>::new());
     }
 
     #[test]

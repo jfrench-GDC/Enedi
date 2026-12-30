@@ -458,6 +458,7 @@ mod tests {
 
     fn open(kind: &str, id: &str) -> Studio {
         let mut s = Studio::sample();
+        s.books_before_steps();
         s.duplicate_ruleset("dicebound");
         s.show_kit();
         s.selection = Selection::KitEntry {

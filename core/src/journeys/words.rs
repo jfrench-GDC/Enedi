@@ -165,11 +165,13 @@ pub(crate) fn effect(doc: &Value, effect: &Value) -> Option<String> {
             format!("{verb} {name}{length}{}", on(&who))
         }
         Effect::Go { place } => format!("goes to {}", label(doc, "places", &place)),
-        Effect::Climate { climate } => {
-            format!(
-                "changes the climate to {}",
-                label(doc, "climates", &climate)
-            )
+        Effect::Climate { climate, place } => {
+            let at = match place.as_str() {
+                "" => String::new(),
+                place => format!(" at {}", label(doc, "places", place)),
+            };
+            let climate = label(doc, "climates", &climate);
+            format!("changes the climate{at} to {climate}")
         }
         Effect::Gain { item, who } => format!("gains {}{}", label(doc, "items", &item), on(&who)),
         Effect::Lose { item, who } => format!("loses {}{}", label(doc, "items", &item), on(&who)),
@@ -188,6 +190,30 @@ pub(crate) fn effect(doc: &Value, effect: &Value) -> Option<String> {
             label(doc, "zones", &to)
         ),
         Effect::Table { table } => format!("rolls on {}", label(doc, "tables", &table)),
+        Effect::Aim { aim, status } => {
+            format!("sets the aim {aim} to {}", status.replace('_', " "))
+        }
+        Effect::Find { feature } => format!("finds {}", label(doc, "features", &feature)),
+        Effect::Bring { fight, place } => {
+            let name = label(doc, "encounters", &fight);
+            match place.as_str() {
+                "" => format!("begins {name}"),
+                place => format!("begins {name} at {}", label(doc, "places", place)),
+            }
+        }
+        Effect::Send { person, place } => {
+            let name = label(doc, "people", &person);
+            match place.as_str() {
+                "" => format!("sends {name} away"),
+                place => format!("sends {name} to {}", label(doc, "places", place)),
+            }
+        }
+        Effect::Calm { foe } if foe.is_empty() => "makes the foe stand down".into(),
+        Effect::Calm { foe } => {
+            let name = label(doc, "fight/foes", &foe);
+            format!("makes {name} stand down")
+        }
+        Effect::End { outcome } => format!("ends the game: {outcome}"),
     })
 }
 

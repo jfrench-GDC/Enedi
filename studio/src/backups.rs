@@ -379,7 +379,7 @@ fn asking(s: &Studio, k: &Kit, open: &Open, backup: &Backup) -> El {
 mod tests {
     use super::*;
     use crate::native_table::desk_http;
-    use crate::native_table::tests::{held_lantern, host_bin, launch, temp_root, write_dock};
+    use crate::native_table::tests::{host_bin, launch, temp_root, write_dock};
     use crate::table::Desk;
     use rune::Runtime;
     use serde_json::{Value, json};
@@ -409,6 +409,21 @@ mod tests {
         let body = (method == "POST").then_some(body);
         desk_http(desk.port, desk.token(), true, method, path, body.as_ref())
             .unwrap_or_else(|err| panic!("{path}: {err}"))
+    }
+
+    /// The same, from the player's screen.
+    fn press_as_player(desk: &Desk, path: &str, body: Value) -> Value {
+        desk_http(desk.port, desk.token(), false, "POST", path, Some(&body))
+            .unwrap_or_else(|err| panic!("{path}: {err}"))
+    }
+
+    fn player_sees(desk: &Desk) -> Value {
+        desk_http(desk.port, desk.token(), false, "GET", "/api/state", None).unwrap()
+    }
+
+    fn holds_the_board(state: &Value) -> bool {
+        let held = state["pc"]["inventory"].as_array().unwrap();
+        held.iter().any(|item| item["id"] == "nail-board")
     }
 
     /// The Play page with `campaign` picked and `desk` on its table.
@@ -453,12 +468,11 @@ mod tests {
             .expect("the table starts")
         };
         let desk = open(true);
-        ask(&desk, "POST", "/api/seats/claim", json!({"seat": "pc"}));
-        let ready = json!({"skip": true, "hp": 15, "sanity": 10});
-        ask(&desk, "POST", "/api/character", ready);
-        ask(&desk, "POST", "/api/glance", json!({}));
-        let before = ask(&desk, "GET", "/api/state", Value::Null);
-        assert!(!held_lantern(&before));
+        press_as_player(&desk, "/api/seats/claim", json!({"seat": "pc"}));
+        let written = json!({"mode": "written"});
+        press_as_player(&desk, "/api/character/choose", written);
+        let before = player_sees(&desk);
+        assert!(!holds_the_board(&before));
 
         // The backup is made while the game is on the table.
         let mut rt = at_play("minster-requiem", desk);
@@ -466,8 +480,8 @@ mod tests {
         press(&mut rt, "backup-now");
         assert_eq!(said(&rt), "Backed up.");
         let desk = rt.state.desk.as_ref().unwrap();
-        let taken = ask(desk, "POST", "/api/take", json!({"item": "lantern"}));
-        assert!(held_lantern(&taken));
+        let taken = press_as_player(desk, "/api/take", json!({"item": "nail-board"}));
+        assert!(holds_the_board(&taken));
 
         // Nothing happens before a yes.
         press(&mut rt, "backup-restore-0");
@@ -481,12 +495,15 @@ mod tests {
         assert_eq!(rows.len(), 2);
         assert!(!rows[0].place.is_empty());
         let desk = open(false);
-        let back = ask(&desk, "GET", "/api/state", Value::Null);
-        assert!(!held_lantern(&back), "{back}");
+        let back = player_sees(&desk);
+        assert!(!holds_the_board(&back), "{back}");
         assert_eq!(back["transcript"], before["transcript"]);
-        assert_eq!(back["pc"]["pool"], before["pc"]["pool"]);
-        ask(&desk, "POST", "/api/seats/claim", json!({"seat": "pc"}));
-        ask(&desk, "POST", "/api/take", json!({"item": "lantern"}));
+        assert_eq!(
+            back["authored"]["resources"],
+            before["authored"]["resources"]
+        );
+        press_as_player(&desk, "/api/seats/claim", json!({"seat": "pc"}));
+        press_as_player(&desk, "/api/take", json!({"item": "nail-board"}));
         drop(desk);
 
         // New game on the desk keeps the one it ends, or leaves it on the table.
@@ -503,11 +520,11 @@ mod tests {
         );
         let refused = refused.expect_err("it is refused");
         assert!(refused.contains("could not be backed up"), "{refused}");
-        assert!(held_lantern(&ask(&desk, "GET", "/api/state", Value::Null)));
+        assert!(holds_the_board(&player_sees(&desk)));
         std::fs::remove_file(root.join("backups")).unwrap();
         std::fs::rename(root.join("aside"), root.join("backups")).unwrap();
         ask(&desk, "POST", "/api/reset", json!({}));
-        assert!(!held_lantern(&ask(&desk, "GET", "/api/state", Value::Null)));
+        assert!(!holds_the_board(&player_sees(&desk)));
         drop(desk);
         open_sheet(&mut rt, &root);
         let rows = &rt.state.backups.as_ref().unwrap().rows;
@@ -518,7 +535,7 @@ mod tests {
         press(&mut rt, "backup-confirm");
         assert!(said(&rt).starts_with("Restored."), "{}", said(&rt));
         let desk = open(false);
-        assert!(held_lantern(&ask(&desk, "GET", "/api/state", Value::Null)));
+        assert!(holds_the_board(&player_sees(&desk)));
         drop(desk);
         let rows = &rt.state.backups.as_ref().unwrap().rows;
 
@@ -528,7 +545,7 @@ mod tests {
         press(&mut rt, "backup-confirm");
         assert!(said(&rt).starts_with("Restored."), "{}", said(&rt));
         let desk = open(false);
-        assert!(held_lantern(&ask(&desk, "GET", "/api/state", Value::Null)));
+        assert!(holds_the_board(&player_sees(&desk)));
         drop(desk);
         let _ = std::fs::remove_dir_all(&root);
     }

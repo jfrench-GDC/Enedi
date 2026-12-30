@@ -232,9 +232,31 @@ def _module(ruleset: str, profile: dict):
     return _templates()[template_id(ruleset, profile)]
 
 
+def written_plan(profile: dict) -> dict | None:
+    """The character creation a rulebook writes for itself, which Rust reads."""
+    plan = profile.get("creation")
+    return plan if isinstance(plan, dict) and isinstance(plan.get("sections"), list) else None
+
+
+def own_creation(plan) -> dict:
+    """A rulebook's creation section, ready to save. The first fault is the refusal."""
+    if not isinstance(plan, dict):
+        raise ValueError("Character creation must be a form.")
+    if written_plan({"creation": plan}):
+        from .. import core_bridge
+        found = core_bridge.creation_plan("faults", plan)
+        if found:
+            raise ValueError(f"{found[0]['path']}: {found[0]['message']}")
+    return deepcopy(plan)
+
+
 def schema(ruleset: str, profile: dict | None = None) -> dict:
     """The builder's sheet for a ruleset."""
     profile = profile if profile is not None else _profile(ruleset)
+    plan = written_plan(profile)
+    if plan:
+        from .. import core_bridge
+        return {**core_bridge.creation_plan("form", plan), "template": "book", "ruleset": ruleset}
     module = _module(ruleset, profile)
     built = module.schema(profile)
     built.setdefault("template", module.ID)
@@ -247,6 +269,11 @@ def check(ruleset: str, draft: dict, *, profile: dict | None = None, roll: str |
           seed: int | None = None) -> dict:
     """Run a ruleset's creation rules over a draft. ``roll`` names a section to roll."""
     profile = profile if profile is not None else _profile(ruleset)
+    plan = written_plan(profile)
+    if plan:
+        from .. import core_bridge
+        read = core_bridge.creation_plan("check", plan, draft if isinstance(draft, dict) else {})
+        return {**read, "form": core_bridge.creation_plan("form", plan, read["sheet"])}
     module = _module(ruleset, profile)
     rng = random.Random(seed)
     result = module.check(profile, draft if isinstance(draft, dict) else {}, roll, rng)

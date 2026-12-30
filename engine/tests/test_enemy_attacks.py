@@ -20,7 +20,7 @@ from ._util import FakeRoller, BaseTest
 from .test_dicebound import dock, townsman_here
 
 HERE = os.path.dirname(__file__)
-DOCK_YAML = os.path.join(HERE, "..", "scenarios", "nightmare_dicebound.yaml")
+DOCK_YAML = os.path.join(HERE, "python_games", "scenarios", "nightmare_dicebound.yaml")
 
 STRIKE = {"id": "strike", "name": "Strike", "damage": "1d4"}
 HEAVY = {"id": "heavy-blow", "name": "Heavy Blow", "damage": "1d6+1"}

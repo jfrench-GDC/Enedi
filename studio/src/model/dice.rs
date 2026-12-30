@@ -61,8 +61,7 @@ impl Studio {
 
     pub fn forge_attrs(&self) -> Vec<String> {
         let book = crate::desk::rules_book_for(self);
-        let mut attrs = book
-            .and_then(|book| book.mechanics.get("attributes"))
+        book.and_then(|book| book.mechanics.get("attributes"))
             .and_then(|value| value.as_array())
             .map(|rows| {
                 rows.iter()
@@ -70,16 +69,7 @@ impl Studio {
                     .filter(|name| !name.is_empty())
                     .collect::<Vec<_>>()
             })
-            .unwrap_or_default();
-        if attrs.is_empty() {
-            attrs = vec![
-                "Brawn".into(),
-                "Finesse".into(),
-                "Vision".into(),
-                "Insight".into(),
-            ];
-        }
-        attrs
+            .unwrap_or_default()
     }
 
     pub fn ensure_forge_slots(&mut self) {
@@ -216,7 +206,15 @@ impl Studio {
         if self.theater_dice_mark.as_deref() == Some(key.as_str()) {
             return;
         }
+        // A table that opens again shows its last throw at rest.
+        let resting = self.theater_dice_mark.is_none()
+            && key
+                .strip_prefix("rolled-")
+                .is_some_and(|number| number != "1");
         self.theater_dice_mark = Some(key);
+        if resting {
+            return;
+        }
         self.start_dice_tumble_n(count, crate::desk::pending_theater_sfx_kind(self));
     }
 

@@ -358,7 +358,7 @@ fn gain(value: &Value) -> Value {
 }
 
 /// What a place keeps from its scenario.
-pub(super) fn location(row: &Value) -> Value {
+pub(crate) fn location(row: &Value) -> Value {
     let sounds = &row["ambience"];
     let (bed, mut layers) = match rows(sounds).split_first() {
         Some((bed, rest)) => {

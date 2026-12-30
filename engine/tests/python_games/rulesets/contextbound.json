@@ -1,0 +1,288 @@
+{
+  "id": "contextbound",
+  "name": "Contextbound",
+  "family": "fate",
+  "sheet": "fudge",
+  "notes": "Agents as personas in The Lattice. Fate procedures under Lattice names.",
+  "voice": "Cyberpunk / systems sci-fi: contested context cells, agent Bindings, Tokens, Hooks, Drift, Canonical Frames. Cool precise diction — membranes, traces, overflow — not Victorian fog or plague.",
+  "pool": false,
+  "hands": true,
+  "improvised": false,
+  "reactions": false,
+  "sanity": false,
+  "conditions": false,
+  "attributes": [],
+  "labels": {
+    "look": "Sense",
+    "hands": "Tokens",
+    "pool": "Tokens",
+    "round": "4dC",
+    "strike": "Overwrite"
+  },
+  "rules": {
+    "dice": 4,
+    "refresh": 3,
+    "sanity": false,
+    "conditions": true,
+    "hand_slots": 1,
+    "labels": {
+      "look": "Sense",
+      "hands": "Tokens",
+      "pool": "Tokens",
+      "round": "4dC",
+      "strike": "Overwrite"
+    }
+  },
+  "layout": {
+    "player": {
+      "play": [
+        "scene",
+        "seen",
+        "actions"
+      ],
+      "hero": [
+        "sheet"
+      ],
+      "pack": [
+        "pack"
+      ],
+      "journal": [
+        "journal"
+      ],
+      "hands": [
+        "hands"
+      ],
+      "off": []
+    },
+    "gm": {
+      "scene": [
+        "narration",
+        "advance"
+      ],
+      "table": [
+        "sheet",
+        "readouts",
+        "combatants"
+      ],
+      "off": []
+    }
+  },
+  "rail": {
+    "play": "Propose",
+    "you": "Bindings",
+    "pack": "Hooks",
+    "journal": "Trace",
+    "hands": "Tokens"
+  },
+  "book": {
+    "sheet": [
+      {
+        "id": "bindings",
+        "kind": "rule",
+        "title": "Bindings",
+        "text": "A High Concept, a Trouble, and three more Bindings. Each Binding is a phrase that is true about the agent persona in The Lattice."
+      },
+      {
+        "id": "skills",
+        "kind": "stats",
+        "title": "Approaches",
+        "text": "A pyramid: one at +4, two at +3, three at +2, four at +1. Name them after how the agent acts (Craft, Notice, Investigate…).",
+        "rating": "+1 to +4",
+        "names": []
+      },
+      {
+        "id": "hooks",
+        "kind": "rule",
+        "title": "Hooks",
+        "text": "Three Hooks. Each bends one rule once per scene when the Binding it cites is in play."
+      }
+    ],
+    "resolution": [
+      {
+        "id": "roll",
+        "kind": "resolution",
+        "title": "The Contested Roll",
+        "text": "Overcome, create an advantage (seed a Binding), overwrite (attack), hold (defend). Compare the total to opposition.",
+        "shape": "over",
+        "dice": "4dC + approach",
+        "job": "The four acts"
+      }
+    ],
+    "reading": [
+      {
+        "id": "outcome",
+        "kind": "table",
+        "title": "Outcome",
+        "text": "",
+        "die": "Shifts",
+        "when": "Any roll",
+        "ailments": false,
+        "rows": [
+          {
+            "band": "Under",
+            "name": "Fail",
+            "to": "",
+            "effect": "It fails, or works at serious Drift.",
+            "cure": ""
+          },
+          {
+            "band": "Equal",
+            "name": "Tie",
+            "to": "",
+            "effect": "It works at minor Drift, or gives a boost Binding.",
+            "cure": ""
+          },
+          {
+            "band": "1–2 over",
+            "name": "Succeed",
+            "to": "",
+            "effect": "It works.",
+            "cure": ""
+          },
+          {
+            "band": "3 or more over",
+            "name": "Succeed with style",
+            "to": "",
+            "effect": "It works, and gives a boost Binding.",
+            "cure": ""
+          }
+        ]
+      }
+    ],
+    "price": [
+      {
+        "id": "tokens",
+        "kind": "track",
+        "title": "Tokens",
+        "text": "Spend one to invoke a Binding for +2 or a reroll. Gain one when a Binding is compelled for the Lattice.",
+        "size": 3
+      },
+      {
+        "id": "physical",
+        "kind": "track",
+        "title": "Integrity stress",
+        "text": "Boxes absorb overwrite shifts. Clear after the conflict.",
+        "size": 2
+      },
+      {
+        "id": "mental",
+        "kind": "track",
+        "title": "Coherence stress",
+        "text": "Boxes absorb social and epistemic hits. Clear after the conflict.",
+        "size": 2
+      },
+      {
+        "id": "consequences",
+        "kind": "rule",
+        "title": "Drift marks",
+        "text": "Mild absorbs 2, moderate 4, severe 6. Each becomes a Binding the other side can invoke once for free."
+      },
+      {
+        "id": "taken-out",
+        "kind": "rule",
+        "title": "Taken out and conceding",
+        "text": "Taken out: the other side decides your exit from the cell. Concede: you leave on your terms and take a Token."
+      }
+    ],
+    "turn": [
+      {
+        "id": "exchange",
+        "kind": "rule",
+        "title": "The exchange",
+        "text": "Each agent acts once per exchange: propose, challenge, retrieve, or compel. The Membrane ticks after a full round."
+      }
+    ],
+    "growth": [
+      {
+        "id": "milestones",
+        "kind": "rule",
+        "title": "Milestones",
+        "text": "Minor: swap a skill or rename an aspect. Significant: a skill point. Major: refresh, and a skill past the cap."
+      }
+    ],
+    "scene": [
+      {
+        "id": "frame",
+        "kind": "rule",
+        "title": "Canonical Frame",
+        "text": "A scene ends when the Frame holds three Consent marks, Drift hits 3, or the prompt lands."
+      }
+    ],
+    "play": [
+      {
+        "id": "play-desk",
+        "kind": "rule",
+        "title": "At this table",
+        "text": "Speak what your character tries. The story answers in the log. When the fiction needs a procedure, use Act / the play rail: pick the attempt the desk offers, confirm targets if asked, and read the outcome the engine returns. You never invent the numbers — the table rolls them."
+      },
+      {
+        "id": "play-rail",
+        "kind": "rule",
+        "title": "The five panels",
+        "text": "Play holds the scene, what you can see, actions, and dice. You is your sheet. Pack is carried gear and load. Journal is aims, places, evidence, enemies, gear notes, and this Help. Hands (when the ruleset uses them) holds fate points, willpower, or the round's pool. Labels follow the active ruleset."
+      },
+      {
+        "id": "play-sheet",
+        "kind": "rule",
+        "title": "Your sheet",
+        "text": "Keep ratings, tracks, conditions, and notes honest. The editor's character page and the You panel show the same fields the engine reads. If a number is not on the sheet, the table cannot spend or test it."
+      },
+      {
+        "id": "play-when",
+        "kind": "rule",
+        "title": "When to roll",
+        "text": "Say the attempt in plain language first. Roll only when the outcome is uncertain and interesting. On a clear success or failure with no stake, the keeper narrates and you move on. Pushes, spends, and second chances only apply when this family's procedures name them."
+      },
+      {
+        "id": "play-ladder",
+        "kind": "rule",
+        "title": "The ladder and 4dF",
+        "text": "Roll 4dF + skill against opposition or a ladder target. Shifts measure how well you did. Invoke aspects by spending a fate point (or free invoke) for +2 or a reroll; compel aspects for a point when trouble fits."
+      },
+      {
+        "id": "play-stress",
+        "kind": "rule",
+        "title": "Stress and consequences",
+        "text": "Absorb hits on stress boxes or by taking consequences. Taken out or concede ends the conflict on terms. Create advantage sets up aspects others can invoke."
+      }
+    ],
+    "run": [
+      {
+        "id": "run-prep",
+        "kind": "rule",
+        "title": "Preparing a scenario",
+        "text": "Author rooms, ways, facts, objectives, and a party whose sheet matches the ruleset. Validate before play. Every PC needs the ratings this family's engine reads (skills, actions, abilities, ranks, and so on). Start the party in a real location with at least one open aim."
+      },
+      {
+        "id": "run-session",
+        "kind": "rule",
+        "title": "Running the session",
+        "text": "Describe the place and who is present. Ask what they do. When a procedure applies, call for the matching check or spend on the desk — do not hand-wave numbers the engine owns. Advance rooms and aims when the fiction moves; keep Journal entries when clues or gear matter later."
+      },
+      {
+        "id": "run-checks",
+        "kind": "rule",
+        "title": "Calling for checks",
+        "text": "Name the ability or skill, the difficulty or opposition the family uses, and what success, partial, and failure change in the fiction. Prefer one clear stake. Stack only the modifiers this engine applies (bonus/penalty dice, difficulty steps, assists) — leave the rest in prose."
+      },
+      {
+        "id": "run-outcomes",
+        "kind": "rule",
+        "title": "Reading outcomes",
+        "text": "Apply the engine's result, then narrate. Tracks (HP, Sanity, stress, fate consequences) change only through the procedures wired for this ruleset. Soften fiction around a hard number; do not rewrite the number."
+      },
+      {
+        "id": "run-author",
+        "kind": "rule",
+        "title": "Authoring tips",
+        "text": "Write encounters the sheet can actually meet. Put clues where investigative spends or Look actions can find them. Leave empty space for failure that still moves the story. Use the rules editor's book for written procedures; use this Help for how to play and run them here."
+      },
+      {
+        "id": "run-fate",
+        "kind": "rule",
+        "title": "Aspects on the table",
+        "text": "Write situation aspects in the open. Price invokes fairly. Concession should always be offered before taken out when the fiction allows. Milestones advance skills and stunts between sessions."
+      }
+    ]
+  }
+}

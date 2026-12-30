@@ -1241,7 +1241,8 @@ def test_the_supported_loader_opens_the_catalog_scenario_through_rust():
     assert document["journal_file"] == "minster_journal.yaml"
     assert document["party"][0]["id"] == "pc"
     assert document["party"][0]["hp"] == 15
-    assert document["npcs"][0]["lines"]["knife_dc"] == 12
+    assert document["npcs"][0]["name"] == "The Skiffman"
+    assert document["play"]["topics"], "the adventure lost what its people talk about"
     assert len(document["journal"]) > 1
     loaded = load_scenario(path)
     assert loaded.id == "minster-requiem"

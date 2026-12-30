@@ -1,0 +1,5701 @@
+{
+  "id": "fate",
+  "name": "Fate",
+  "family": "fate",
+  "sheet": "fudge",
+  "creation": {
+    "version": 1,
+    "title": "Character (Fate)",
+    "summary": "Five aspects, a pyramid of ten skills and three stunts.",
+    "starts": {
+      "physical_stress": {},
+      "mental_stress": {},
+      "consequences": {}
+    },
+    "sections": [
+      {
+        "id": "identity",
+        "title": "Character",
+        "kind": "fields",
+        "fields": [
+          {
+            "key": "name",
+            "label": "Name",
+            "type": "text",
+            "required": true,
+            "says": "Name your character.",
+            "placeholder": "Your character's name"
+          },
+          {
+            "key": "description",
+            "label": "Description",
+            "type": "longtext",
+            "placeholder": "What people notice first"
+          }
+        ]
+      },
+      {
+        "id": "aspects",
+        "title": "Aspects",
+        "kind": "list",
+        "key": "aspects",
+        "min": 5,
+        "max": 5,
+        "labels": [
+          "High Concept",
+          "Trouble",
+          "Aspect",
+          "Aspect",
+          "Aspect"
+        ],
+        "help": "Short phrases that are true of you, for good and for ill."
+      },
+      {
+        "id": "skills",
+        "title": "Skills",
+        "kind": "ratings",
+        "key": "skills",
+        "min": {
+          "lit": 0
+        },
+        "max": {
+          "lit": 4
+        },
+        "items": [
+          {
+            "name": "Athletics",
+            "step": 1
+          },
+          {
+            "name": "Burglary",
+            "step": 1
+          },
+          {
+            "name": "Contacts",
+            "step": 1
+          },
+          {
+            "name": "Crafts",
+            "step": 1
+          },
+          {
+            "name": "Deceive",
+            "step": 1
+          },
+          {
+            "name": "Drive",
+            "step": 1
+          },
+          {
+            "name": "Empathy",
+            "step": 1
+          },
+          {
+            "name": "Fight",
+            "step": 1
+          },
+          {
+            "name": "Investigate",
+            "step": 1
+          },
+          {
+            "name": "Lore",
+            "step": 1
+          },
+          {
+            "name": "Notice",
+            "step": 1
+          },
+          {
+            "name": "Physique",
+            "step": 1
+          },
+          {
+            "name": "Provoke",
+            "step": 1
+          },
+          {
+            "name": "Rapport",
+            "step": 1
+          },
+          {
+            "name": "Resources",
+            "step": 1
+          },
+          {
+            "name": "Shoot",
+            "step": 1
+          },
+          {
+            "name": "Stealth",
+            "step": 1
+          },
+          {
+            "name": "Will",
+            "step": 1
+          }
+        ],
+        "help": "One at +4, two at +3, three at +2 and four at +1.",
+        "tallies": [
+          {
+            "key": "work.at4",
+            "only": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "each.value"
+                },
+                {
+                  "lit": 4
+                }
+              ]
+            }
+          },
+          {
+            "key": "work.at3",
+            "only": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "each.value"
+                },
+                {
+                  "lit": 3
+                }
+              ]
+            }
+          },
+          {
+            "key": "work.at2",
+            "only": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "each.value"
+                },
+                {
+                  "lit": 2
+                }
+              ]
+            }
+          },
+          {
+            "key": "work.at1",
+            "only": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "each.value"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "stunts",
+        "title": "Stunts",
+        "kind": "list",
+        "key": "stunts",
+        "min": 3,
+        "max": 5,
+        "help": "Three are free. Each one more takes a point off your refresh."
+      },
+      {
+        "id": "derived",
+        "title": "Stress and refresh",
+        "kind": "derived",
+        "items": [
+          {
+            "key": "refresh",
+            "label": "Refresh",
+            "value": {
+              "calc": "max",
+              "of": [
+                {
+                  "lit": 1
+                },
+                {
+                  "calc": "sub",
+                  "of": [
+                    {
+                      "lit": 3
+                    },
+                    {
+                      "calc": "max",
+                      "of": [
+                        {
+                          "lit": 0
+                        },
+                        {
+                          "calc": "sub",
+                          "of": [
+                            {
+                              "count": "stunts"
+                            },
+                            {
+                              "lit": 3
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "key": "fate_points",
+            "label": "Fate points",
+            "value": {
+              "ref": "refresh"
+            }
+          },
+          {
+            "key": "physical_stress",
+            "label": "Physical stress",
+            "value": 1,
+            "each": [
+              {
+                "name": "Box 1",
+                "n": 1
+              },
+              {
+                "name": "Box 2",
+                "n": 2
+              },
+              {
+                "name": "Box 3",
+                "n": 3
+              },
+              {
+                "name": "Box 4",
+                "n": 4
+              }
+            ],
+            "only": {
+              "calc": "lte",
+              "of": [
+                {
+                  "ref": "each.n"
+                },
+                {
+                  "look": {
+                    "ref": "skills.Physique"
+                  },
+                  "rows": [
+                    {
+                      "at": 0,
+                      "use": {
+                        "lit": 2
+                      }
+                    },
+                    {
+                      "at": 1,
+                      "use": {
+                        "lit": 3
+                      }
+                    },
+                    {
+                      "at": 3,
+                      "use": {
+                        "lit": 4
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "key": "mental_stress",
+            "label": "Mental stress",
+            "value": 1,
+            "each": [
+              {
+                "name": "Box 1",
+                "n": 1
+              },
+              {
+                "name": "Box 2",
+                "n": 2
+              },
+              {
+                "name": "Box 3",
+                "n": 3
+              },
+              {
+                "name": "Box 4",
+                "n": 4
+              }
+            ],
+            "only": {
+              "calc": "lte",
+              "of": [
+                {
+                  "ref": "each.n"
+                },
+                {
+                  "look": {
+                    "ref": "skills.Will"
+                  },
+                  "rows": [
+                    {
+                      "at": 0,
+                      "use": {
+                        "lit": 2
+                      }
+                    },
+                    {
+                      "at": 1,
+                      "use": {
+                        "lit": 3
+                      }
+                    },
+                    {
+                      "at": 3,
+                      "use": {
+                        "lit": 4
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "key": "consequences",
+            "label": "Consequences free",
+            "value": 1,
+            "each": [
+              {
+                "name": "Mild"
+              },
+              {
+                "name": "Moderate"
+              },
+              {
+                "name": "Severe"
+              }
+            ]
+          },
+          {
+            "key": "max_hp",
+            "label": "Physical boxes",
+            "value": {
+              "count": "physical_stress"
+            },
+            "hidden": true
+          },
+          {
+            "key": "hp",
+            "label": "Physical boxes open",
+            "value": {
+              "ref": "max_hp"
+            },
+            "hidden": true
+          },
+          {
+            "key": "max_mind",
+            "label": "Mental boxes",
+            "value": {
+              "count": "mental_stress"
+            },
+            "hidden": true
+          }
+        ]
+      },
+      {
+        "id": "rules",
+        "kind": "rules",
+        "title": "",
+        "rules": [
+          {
+            "must": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "work.at4"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            "says": "The pyramid needs 1 skill at Great (+4)."
+          },
+          {
+            "must": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "work.at3"
+                },
+                {
+                  "lit": 2
+                }
+              ]
+            },
+            "says": "The pyramid needs 2 skills at Good (+3)."
+          },
+          {
+            "must": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "work.at2"
+                },
+                {
+                  "lit": 3
+                }
+              ]
+            },
+            "says": "The pyramid needs 3 skills at Fair (+2)."
+          },
+          {
+            "must": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "work.at1"
+                },
+                {
+                  "lit": 4
+                }
+              ]
+            },
+            "says": "The pyramid needs 4 skills at Average (+1)."
+          }
+        ]
+      }
+    ]
+  },
+  "procedures": {
+    "version": 1,
+    "binding_version": 2,
+    "revision": "fate-1",
+    "resources": [
+      {
+        "id": "fate-points",
+        "label": "Fate points",
+        "min": 0,
+        "max": 20,
+        "initial": 3,
+        "owner": "personal",
+        "read": "linked",
+        "sheet": {
+          "entry": "fate_points"
+        }
+      },
+      {
+        "id": "free",
+        "label": "Free invokes",
+        "min": 0,
+        "max": 9,
+        "initial": 0,
+        "owner": "personal"
+      },
+      {
+        "id": "physical",
+        "label": "Physical stress left",
+        "min": 0,
+        "max": 1,
+        "initial": 0,
+        "owner": "personal",
+        "read": "linked",
+        "each": true,
+        "sheet": {
+          "entry": "physical_stress"
+        }
+      },
+      {
+        "id": "mental",
+        "label": "Mental stress left",
+        "min": 0,
+        "max": 1,
+        "initial": 0,
+        "owner": "personal",
+        "read": "linked",
+        "each": true,
+        "sheet": {
+          "entry": "mental_stress"
+        }
+      },
+      {
+        "id": "consequence",
+        "label": "Consequences left",
+        "min": 0,
+        "max": 1,
+        "initial": 0,
+        "owner": "personal",
+        "read": "linked",
+        "each": true,
+        "sheet": {
+          "entry": "consequences"
+        }
+      },
+      {
+        "id": "refresh",
+        "label": "Refresh",
+        "min": 0,
+        "max": 9,
+        "initial": 3,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "refresh"
+        }
+      },
+      {
+        "id": "skill",
+        "label": "Skills",
+        "min": 0,
+        "max": 9,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "each": true,
+        "sheet": {
+          "entry": "skills"
+        }
+      },
+      {
+        "id": "actions",
+        "label": "Attacks left this turn",
+        "min": 0,
+        "max": 1,
+        "initial": 1,
+        "owner": "personal"
+      },
+      {
+        "id": "standing",
+        "label": "Still in it",
+        "min": 0,
+        "max": 1,
+        "initial": 1,
+        "owner": "personal",
+        "aside": true
+      },
+      {
+        "id": "hp",
+        "label": "Stress an enemy can take",
+        "min": 0,
+        "max": 99,
+        "initial": 3,
+        "owner": "personal",
+        "aside": true
+      },
+      {
+        "id": "fighting",
+        "label": "Fighting, for an enemy",
+        "min": -9,
+        "max": 20,
+        "initial": 1,
+        "owner": "personal",
+        "aside": true
+      },
+      {
+        "id": "guard",
+        "label": "Guard, for an enemy",
+        "min": -9,
+        "max": 20,
+        "initial": 1,
+        "owner": "personal",
+        "aside": true
+      },
+      {
+        "id": "pressing",
+        "label": "How hard an enemy just struck",
+        "min": -20,
+        "max": 40,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true
+      },
+      {
+        "id": "physical-boxes",
+        "label": "Physical boxes",
+        "min": 0,
+        "max": 4,
+        "initial": 2,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "max_hp"
+        }
+      },
+      {
+        "id": "mental-boxes",
+        "label": "Mental boxes",
+        "min": 0,
+        "max": 4,
+        "initial": 2,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "max_mind"
+        }
+      }
+    ],
+    "procedures": [
+      {
+        "id": "overcome",
+        "label": "Overcome an obstacle",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "shifts",
+            "type": "number"
+          }
+        ],
+        "player_action": true,
+        "available": {
+          "calc": "eq",
+          "of": [
+            {
+              "ref": "resource.standing"
+            },
+            {
+              "lit": 1
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "choice",
+            "as": "rating",
+            "type": "number",
+            "prompt": "Which skill?",
+            "options": [
+              {
+                "id": "any-skill",
+                "each": "skill"
+              },
+              {
+                "id": "other",
+                "label": "None of these fits (+0)",
+                "value": {
+                  "lit": 0
+                }
+              }
+            ]
+          },
+          {
+            "op": "choice",
+            "as": "against",
+            "type": "number",
+            "prompt": "How hard is it?",
+            "options": [
+              {
+                "id": "fair-+2",
+                "label": "Fair (+2)",
+                "value": 2
+              },
+              {
+                "id": "mediocre-+0",
+                "label": "Mediocre (+0)",
+                "value": 0
+              },
+              {
+                "id": "average-+1",
+                "label": "Average (+1)",
+                "value": 1
+              },
+              {
+                "id": "good-+3",
+                "label": "Good (+3)",
+                "value": 3
+              },
+              {
+                "id": "great-+4",
+                "label": "Great (+4)",
+                "value": 4
+              },
+              {
+                "id": "superb-+5",
+                "label": "Superb (+5)",
+                "value": 5
+              },
+              {
+                "id": "fantastic-+6",
+                "label": "Fantastic (+6)",
+                "value": 6
+              },
+              {
+                "id": "epic-+7",
+                "label": "Epic (+7)",
+                "value": 7
+              },
+              {
+                "id": "legendary-+8",
+                "label": "Legendary (+8)",
+                "value": 8
+              }
+            ]
+          },
+          {
+            "op": "set",
+            "name": "called",
+            "type": "number",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "roll",
+            "as": "mine-dice",
+            "count": {
+              "lit": 4
+            },
+            "sides": 3,
+            "mode": "sum",
+            "modifiers": []
+          },
+          {
+            "op": "set",
+            "name": "mine",
+            "type": "number",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "calc": "sub",
+                  "of": [
+                    {
+                      "read": "mine-dice",
+                      "reading": "sum"
+                    },
+                    {
+                      "lit": 8
+                    }
+                  ]
+                },
+                {
+                  "ref": "rating"
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "going",
+            "type": "boolean",
+            "value": {
+              "any": [
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.fate-points"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                },
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.free"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "op": "repeat",
+            "max": 6,
+            "stop_when": {
+              "not": {
+                "ref": "going"
+              }
+            },
+            "steps": [
+              {
+                "op": "choice",
+                "as": "call",
+                "type": "number",
+                "prompt": "Call on an aspect?",
+                "options": [
+                  {
+                    "id": "enough",
+                    "label": "No, let it stand",
+                    "value": {
+                      "lit": 0
+                    }
+                  },
+                  {
+                    "id": "free",
+                    "label": "Use a free invoke: +2",
+                    "value": {
+                      "lit": 1
+                    },
+                    "when": {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "ref": "resource.free"
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "point",
+                    "label": "Spend a fate point: +2",
+                    "value": {
+                      "lit": 2
+                    },
+                    "when": {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "ref": "resource.fate-points"
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "again",
+                    "label": "Spend a fate point: roll again",
+                    "value": {
+                      "lit": 3
+                    },
+                    "when": {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "ref": "resource.fate-points"
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    }
+                  }
+                ]
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "call"
+                    },
+                    {
+                      "lit": 0
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "set",
+                    "name": "going",
+                    "type": "boolean",
+                    "value": {
+                      "lit": false
+                    }
+                  }
+                ],
+                "else": [
+                  {
+                    "op": "branch",
+                    "when": {
+                      "calc": "eq",
+                      "of": [
+                        {
+                          "ref": "call"
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "adjust",
+                        "resource": "free",
+                        "amount": {
+                          "lit": -1
+                        }
+                      }
+                    ],
+                    "else": [
+                      {
+                        "op": "adjust",
+                        "resource": "fate-points",
+                        "amount": {
+                          "lit": -1
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "op": "branch",
+                    "when": {
+                      "calc": "eq",
+                      "of": [
+                        {
+                          "ref": "call"
+                        },
+                        {
+                          "lit": 3
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "roll",
+                        "as": "again-dice",
+                        "count": {
+                          "lit": 4
+                        },
+                        "sides": 3,
+                        "mode": "sum",
+                        "modifiers": []
+                      },
+                      {
+                        "op": "set",
+                        "name": "mine",
+                        "type": "number",
+                        "value": {
+                          "calc": "add",
+                          "of": [
+                            {
+                              "calc": "sub",
+                              "of": [
+                                {
+                                  "read": "again-dice",
+                                  "reading": "sum"
+                                },
+                                {
+                                  "lit": 8
+                                }
+                              ]
+                            },
+                            {
+                              "ref": "rating"
+                            },
+                            {
+                              "ref": "called"
+                            }
+                          ]
+                        }
+                      }
+                    ],
+                    "else": [
+                      {
+                        "op": "set",
+                        "name": "called",
+                        "type": "number",
+                        "value": {
+                          "calc": "add",
+                          "of": [
+                            {
+                              "ref": "called"
+                            },
+                            {
+                              "lit": 2
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "op": "set",
+                        "name": "mine",
+                        "type": "number",
+                        "value": {
+                          "calc": "add",
+                          "of": [
+                            {
+                              "ref": "mine"
+                            },
+                            {
+                              "lit": 2
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "op": "set",
+                    "name": "going",
+                    "type": "boolean",
+                    "value": {
+                      "any": [
+                        {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "resource.fate-points"
+                            },
+                            {
+                              "lit": 1
+                            }
+                          ]
+                        },
+                        {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "resource.free"
+                            },
+                            {
+                              "lit": 1
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "op": "set",
+            "name": "shifts",
+            "type": "number",
+            "value": {
+              "calc": "sub",
+              "of": [
+                {
+                  "ref": "mine"
+                },
+                {
+                  "ref": "against"
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "shifts"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "advantage",
+        "label": "Create an advantage",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "shifts",
+            "type": "number"
+          }
+        ],
+        "player_action": true,
+        "available": {
+          "all": [
+            {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "resource.standing"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            {
+              "calc": "lte",
+              "of": [
+                {
+                  "ref": "resource.free"
+                },
+                {
+                  "lit": 7
+                }
+              ]
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "choice",
+            "as": "rating",
+            "type": "number",
+            "prompt": "Which skill?",
+            "options": [
+              {
+                "id": "any-skill",
+                "each": "skill"
+              },
+              {
+                "id": "other",
+                "label": "None of these fits (+0)",
+                "value": {
+                  "lit": 0
+                }
+              }
+            ]
+          },
+          {
+            "op": "choice",
+            "as": "against",
+            "type": "number",
+            "prompt": "How hard is it?",
+            "options": [
+              {
+                "id": "fair-+2",
+                "label": "Fair (+2)",
+                "value": 2
+              },
+              {
+                "id": "mediocre-+0",
+                "label": "Mediocre (+0)",
+                "value": 0
+              },
+              {
+                "id": "average-+1",
+                "label": "Average (+1)",
+                "value": 1
+              },
+              {
+                "id": "good-+3",
+                "label": "Good (+3)",
+                "value": 3
+              },
+              {
+                "id": "great-+4",
+                "label": "Great (+4)",
+                "value": 4
+              },
+              {
+                "id": "superb-+5",
+                "label": "Superb (+5)",
+                "value": 5
+              },
+              {
+                "id": "fantastic-+6",
+                "label": "Fantastic (+6)",
+                "value": 6
+              },
+              {
+                "id": "epic-+7",
+                "label": "Epic (+7)",
+                "value": 7
+              },
+              {
+                "id": "legendary-+8",
+                "label": "Legendary (+8)",
+                "value": 8
+              }
+            ]
+          },
+          {
+            "op": "set",
+            "name": "called",
+            "type": "number",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "roll",
+            "as": "mine-dice",
+            "count": {
+              "lit": 4
+            },
+            "sides": 3,
+            "mode": "sum",
+            "modifiers": []
+          },
+          {
+            "op": "set",
+            "name": "mine",
+            "type": "number",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "calc": "sub",
+                  "of": [
+                    {
+                      "read": "mine-dice",
+                      "reading": "sum"
+                    },
+                    {
+                      "lit": 8
+                    }
+                  ]
+                },
+                {
+                  "ref": "rating"
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "going",
+            "type": "boolean",
+            "value": {
+              "any": [
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.fate-points"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                },
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.free"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "op": "repeat",
+            "max": 6,
+            "stop_when": {
+              "not": {
+                "ref": "going"
+              }
+            },
+            "steps": [
+              {
+                "op": "choice",
+                "as": "call",
+                "type": "number",
+                "prompt": "Call on an aspect?",
+                "options": [
+                  {
+                    "id": "enough",
+                    "label": "No, let it stand",
+                    "value": {
+                      "lit": 0
+                    }
+                  },
+                  {
+                    "id": "free",
+                    "label": "Use a free invoke: +2",
+                    "value": {
+                      "lit": 1
+                    },
+                    "when": {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "ref": "resource.free"
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "point",
+                    "label": "Spend a fate point: +2",
+                    "value": {
+                      "lit": 2
+                    },
+                    "when": {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "ref": "resource.fate-points"
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "again",
+                    "label": "Spend a fate point: roll again",
+                    "value": {
+                      "lit": 3
+                    },
+                    "when": {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "ref": "resource.fate-points"
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    }
+                  }
+                ]
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "call"
+                    },
+                    {
+                      "lit": 0
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "set",
+                    "name": "going",
+                    "type": "boolean",
+                    "value": {
+                      "lit": false
+                    }
+                  }
+                ],
+                "else": [
+                  {
+                    "op": "branch",
+                    "when": {
+                      "calc": "eq",
+                      "of": [
+                        {
+                          "ref": "call"
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "adjust",
+                        "resource": "free",
+                        "amount": {
+                          "lit": -1
+                        }
+                      }
+                    ],
+                    "else": [
+                      {
+                        "op": "adjust",
+                        "resource": "fate-points",
+                        "amount": {
+                          "lit": -1
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "op": "branch",
+                    "when": {
+                      "calc": "eq",
+                      "of": [
+                        {
+                          "ref": "call"
+                        },
+                        {
+                          "lit": 3
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "roll",
+                        "as": "again-dice",
+                        "count": {
+                          "lit": 4
+                        },
+                        "sides": 3,
+                        "mode": "sum",
+                        "modifiers": []
+                      },
+                      {
+                        "op": "set",
+                        "name": "mine",
+                        "type": "number",
+                        "value": {
+                          "calc": "add",
+                          "of": [
+                            {
+                              "calc": "sub",
+                              "of": [
+                                {
+                                  "read": "again-dice",
+                                  "reading": "sum"
+                                },
+                                {
+                                  "lit": 8
+                                }
+                              ]
+                            },
+                            {
+                              "ref": "rating"
+                            },
+                            {
+                              "ref": "called"
+                            }
+                          ]
+                        }
+                      }
+                    ],
+                    "else": [
+                      {
+                        "op": "set",
+                        "name": "called",
+                        "type": "number",
+                        "value": {
+                          "calc": "add",
+                          "of": [
+                            {
+                              "ref": "called"
+                            },
+                            {
+                              "lit": 2
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "op": "set",
+                        "name": "mine",
+                        "type": "number",
+                        "value": {
+                          "calc": "add",
+                          "of": [
+                            {
+                              "ref": "mine"
+                            },
+                            {
+                              "lit": 2
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "op": "set",
+                    "name": "going",
+                    "type": "boolean",
+                    "value": {
+                      "any": [
+                        {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "resource.fate-points"
+                            },
+                            {
+                              "lit": 1
+                            }
+                          ]
+                        },
+                        {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "resource.free"
+                            },
+                            {
+                              "lit": 1
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "op": "set",
+            "name": "shifts",
+            "type": "number",
+            "value": {
+              "calc": "sub",
+              "of": [
+                {
+                  "ref": "mine"
+                },
+                {
+                  "ref": "against"
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "shifts"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "ref": "success"
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "free",
+                "amount": {
+                  "lit": 1
+                }
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "shifts"
+                    },
+                    {
+                      "lit": 3
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "adjust",
+                    "resource": "free",
+                    "amount": {
+                      "lit": 1
+                    }
+                  }
+                ],
+                "else": []
+              }
+            ],
+            "else": []
+          }
+        ]
+      },
+      {
+        "id": "withstand",
+        "label": "Withstand a hit from elsewhere",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          }
+        ],
+        "player_action": true,
+        "available": {
+          "calc": "eq",
+          "of": [
+            {
+              "ref": "resource.standing"
+            },
+            {
+              "lit": 1
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "choice",
+            "as": "where",
+            "type": "number",
+            "prompt": "What does it hurt?",
+            "options": [
+              {
+                "id": "body",
+                "label": "Your body",
+                "value": {
+                  "lit": 1
+                }
+              },
+              {
+                "id": "mind",
+                "label": "Your mind or your standing",
+                "value": {
+                  "lit": 2
+                }
+              }
+            ]
+          },
+          {
+            "op": "choice",
+            "as": "left",
+            "type": "number",
+            "prompt": "How many shifts is it?",
+            "options": [
+              {
+                "id": "1",
+                "label": "1",
+                "value": 1
+              },
+              {
+                "id": "2",
+                "label": "2",
+                "value": 2
+              },
+              {
+                "id": "3",
+                "label": "3",
+                "value": 3
+              },
+              {
+                "id": "4",
+                "label": "4",
+                "value": 4
+              },
+              {
+                "id": "5",
+                "label": "5",
+                "value": 5
+              },
+              {
+                "id": "6",
+                "label": "6",
+                "value": 6
+              },
+              {
+                "id": "7",
+                "label": "7",
+                "value": 7
+              },
+              {
+                "id": "8",
+                "label": "8",
+                "value": 8
+              },
+              {
+                "id": "9",
+                "label": "9",
+                "value": 9
+              },
+              {
+                "id": "10",
+                "label": "10",
+                "value": 10
+              },
+              {
+                "id": "11",
+                "label": "11",
+                "value": 11
+              },
+              {
+                "id": "12",
+                "label": "12",
+                "value": 12
+              }
+            ]
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "where"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "box",
+                "type": "number",
+                "value": {
+                  "lit": 0
+                }
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "any": [
+                    {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "ref": "resource.physical",
+                          "by": {
+                            "lit": "Box 1"
+                          }
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    },
+                    {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "ref": "resource.physical",
+                          "by": {
+                            "lit": "Box 2"
+                          }
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    },
+                    {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "ref": "resource.physical",
+                          "by": {
+                            "lit": "Box 3"
+                          }
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    },
+                    {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "ref": "resource.physical",
+                          "by": {
+                            "lit": "Box 4"
+                          }
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "choice",
+                    "as": "box",
+                    "type": "number",
+                    "prompt": "Which stress box takes the hit?",
+                    "options": [
+                      {
+                        "id": "box-1",
+                        "label": "Box 1",
+                        "value": {
+                          "lit": 1
+                        },
+                        "when": {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "resource.physical",
+                              "by": {
+                                "lit": "Box 1"
+                              }
+                            },
+                            {
+                              "lit": 1
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "id": "box-2",
+                        "label": "Box 2",
+                        "value": {
+                          "lit": 2
+                        },
+                        "when": {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "resource.physical",
+                              "by": {
+                                "lit": "Box 2"
+                              }
+                            },
+                            {
+                              "lit": 1
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "id": "box-3",
+                        "label": "Box 3",
+                        "value": {
+                          "lit": 3
+                        },
+                        "when": {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "resource.physical",
+                              "by": {
+                                "lit": "Box 3"
+                              }
+                            },
+                            {
+                              "lit": 1
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "id": "box-4",
+                        "label": "Box 4",
+                        "value": {
+                          "lit": 4
+                        },
+                        "when": {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "resource.physical",
+                              "by": {
+                                "lit": "Box 4"
+                              }
+                            },
+                            {
+                              "lit": 1
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "id": "none",
+                        "label": "None",
+                        "value": {
+                          "lit": 0
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "op": "branch",
+                    "when": {
+                      "calc": "eq",
+                      "of": [
+                        {
+                          "ref": "box"
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "adjust",
+                        "resource": "physical",
+                        "by": {
+                          "lit": "Box 1"
+                        },
+                        "set": {
+                          "lit": 0
+                        }
+                      }
+                    ],
+                    "else": []
+                  },
+                  {
+                    "op": "branch",
+                    "when": {
+                      "calc": "eq",
+                      "of": [
+                        {
+                          "ref": "box"
+                        },
+                        {
+                          "lit": 2
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "adjust",
+                        "resource": "physical",
+                        "by": {
+                          "lit": "Box 2"
+                        },
+                        "set": {
+                          "lit": 0
+                        }
+                      }
+                    ],
+                    "else": []
+                  },
+                  {
+                    "op": "branch",
+                    "when": {
+                      "calc": "eq",
+                      "of": [
+                        {
+                          "ref": "box"
+                        },
+                        {
+                          "lit": 3
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "adjust",
+                        "resource": "physical",
+                        "by": {
+                          "lit": "Box 3"
+                        },
+                        "set": {
+                          "lit": 0
+                        }
+                      }
+                    ],
+                    "else": []
+                  },
+                  {
+                    "op": "branch",
+                    "when": {
+                      "calc": "eq",
+                      "of": [
+                        {
+                          "ref": "box"
+                        },
+                        {
+                          "lit": 4
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "adjust",
+                        "resource": "physical",
+                        "by": {
+                          "lit": "Box 4"
+                        },
+                        "set": {
+                          "lit": 0
+                        }
+                      }
+                    ],
+                    "else": []
+                  },
+                  {
+                    "op": "set",
+                    "name": "left",
+                    "type": "number",
+                    "value": {
+                      "calc": "sub",
+                      "of": [
+                        {
+                          "ref": "left"
+                        },
+                        {
+                          "ref": "box"
+                        }
+                      ]
+                    }
+                  }
+                ],
+                "else": []
+              },
+              {
+                "op": "set",
+                "name": "given",
+                "type": "boolean",
+                "value": {
+                  "lit": false
+                }
+              },
+              {
+                "op": "repeat",
+                "max": 4,
+                "stop_when": {
+                  "any": [
+                    {
+                      "calc": "lte",
+                      "of": [
+                        {
+                          "ref": "left"
+                        },
+                        {
+                          "lit": 0
+                        }
+                      ]
+                    },
+                    {
+                      "ref": "given"
+                    }
+                  ]
+                },
+                "steps": [
+                  {
+                    "op": "branch",
+                    "when": {
+                      "any": [
+                        {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "resource.consequence",
+                              "by": {
+                                "lit": "Mild"
+                              }
+                            },
+                            {
+                              "lit": 1
+                            }
+                          ]
+                        },
+                        {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "resource.consequence",
+                              "by": {
+                                "lit": "Moderate"
+                              }
+                            },
+                            {
+                              "lit": 1
+                            }
+                          ]
+                        },
+                        {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "resource.consequence",
+                              "by": {
+                                "lit": "Severe"
+                              }
+                            },
+                            {
+                              "lit": 1
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "choice",
+                        "as": "hurt",
+                        "type": "number",
+                        "prompt": "What does it cost you? Say what the consequence is.",
+                        "options": [
+                          {
+                            "id": "mild",
+                            "label": "A mild consequence (takes 2)",
+                            "value": {
+                              "lit": 2
+                            },
+                            "when": {
+                              "calc": "gte",
+                              "of": [
+                                {
+                                  "ref": "resource.consequence",
+                                  "by": {
+                                    "lit": "Mild"
+                                  }
+                                },
+                                {
+                                  "lit": 1
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "id": "moderate",
+                            "label": "A moderate consequence (takes 4)",
+                            "value": {
+                              "lit": 4
+                            },
+                            "when": {
+                              "calc": "gte",
+                              "of": [
+                                {
+                                  "ref": "resource.consequence",
+                                  "by": {
+                                    "lit": "Moderate"
+                                  }
+                                },
+                                {
+                                  "lit": 1
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "id": "severe",
+                            "label": "A severe consequence (takes 6)",
+                            "value": {
+                              "lit": 6
+                            },
+                            "when": {
+                              "calc": "gte",
+                              "of": [
+                                {
+                                  "ref": "resource.consequence",
+                                  "by": {
+                                    "lit": "Severe"
+                                  }
+                                },
+                                {
+                                  "lit": 1
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "id": "out",
+                            "label": "Be taken out",
+                            "value": {
+                              "lit": 0
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "op": "branch",
+                        "when": {
+                          "calc": "eq",
+                          "of": [
+                            {
+                              "ref": "hurt"
+                            },
+                            {
+                              "lit": 0
+                            }
+                          ]
+                        },
+                        "then": [
+                          {
+                            "op": "set",
+                            "name": "given",
+                            "type": "boolean",
+                            "value": {
+                              "lit": true
+                            }
+                          }
+                        ],
+                        "else": [
+                          {
+                            "op": "branch",
+                            "when": {
+                              "calc": "eq",
+                              "of": [
+                                {
+                                  "ref": "hurt"
+                                },
+                                {
+                                  "lit": 2
+                                }
+                              ]
+                            },
+                            "then": [
+                              {
+                                "op": "adjust",
+                                "resource": "consequence",
+                                "by": {
+                                  "lit": "Mild"
+                                },
+                                "set": {
+                                  "lit": 0
+                                }
+                              }
+                            ],
+                            "else": []
+                          },
+                          {
+                            "op": "branch",
+                            "when": {
+                              "calc": "eq",
+                              "of": [
+                                {
+                                  "ref": "hurt"
+                                },
+                                {
+                                  "lit": 4
+                                }
+                              ]
+                            },
+                            "then": [
+                              {
+                                "op": "adjust",
+                                "resource": "consequence",
+                                "by": {
+                                  "lit": "Moderate"
+                                },
+                                "set": {
+                                  "lit": 0
+                                }
+                              }
+                            ],
+                            "else": []
+                          },
+                          {
+                            "op": "branch",
+                            "when": {
+                              "calc": "eq",
+                              "of": [
+                                {
+                                  "ref": "hurt"
+                                },
+                                {
+                                  "lit": 6
+                                }
+                              ]
+                            },
+                            "then": [
+                              {
+                                "op": "adjust",
+                                "resource": "consequence",
+                                "by": {
+                                  "lit": "Severe"
+                                },
+                                "set": {
+                                  "lit": 0
+                                }
+                              }
+                            ],
+                            "else": []
+                          },
+                          {
+                            "op": "set",
+                            "name": "left",
+                            "type": "number",
+                            "value": {
+                              "calc": "sub",
+                              "of": [
+                                {
+                                  "ref": "left"
+                                },
+                                {
+                                  "ref": "hurt"
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      }
+                    ],
+                    "else": [
+                      {
+                        "op": "set",
+                        "name": "given",
+                        "type": "boolean",
+                        "value": {
+                          "lit": true
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "op": "set",
+                "name": "success",
+                "type": "boolean",
+                "value": {
+                  "calc": "lte",
+                  "of": [
+                    {
+                      "ref": "left"
+                    },
+                    {
+                      "lit": 0
+                    }
+                  ]
+                }
+              }
+            ],
+            "else": [
+              {
+                "op": "set",
+                "name": "box",
+                "type": "number",
+                "value": {
+                  "lit": 0
+                }
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "any": [
+                    {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "ref": "resource.mental",
+                          "by": {
+                            "lit": "Box 1"
+                          }
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    },
+                    {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "ref": "resource.mental",
+                          "by": {
+                            "lit": "Box 2"
+                          }
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    },
+                    {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "ref": "resource.mental",
+                          "by": {
+                            "lit": "Box 3"
+                          }
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    },
+                    {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "ref": "resource.mental",
+                          "by": {
+                            "lit": "Box 4"
+                          }
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "choice",
+                    "as": "box",
+                    "type": "number",
+                    "prompt": "Which stress box takes the hit?",
+                    "options": [
+                      {
+                        "id": "box-1",
+                        "label": "Box 1",
+                        "value": {
+                          "lit": 1
+                        },
+                        "when": {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "resource.mental",
+                              "by": {
+                                "lit": "Box 1"
+                              }
+                            },
+                            {
+                              "lit": 1
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "id": "box-2",
+                        "label": "Box 2",
+                        "value": {
+                          "lit": 2
+                        },
+                        "when": {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "resource.mental",
+                              "by": {
+                                "lit": "Box 2"
+                              }
+                            },
+                            {
+                              "lit": 1
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "id": "box-3",
+                        "label": "Box 3",
+                        "value": {
+                          "lit": 3
+                        },
+                        "when": {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "resource.mental",
+                              "by": {
+                                "lit": "Box 3"
+                              }
+                            },
+                            {
+                              "lit": 1
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "id": "box-4",
+                        "label": "Box 4",
+                        "value": {
+                          "lit": 4
+                        },
+                        "when": {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "resource.mental",
+                              "by": {
+                                "lit": "Box 4"
+                              }
+                            },
+                            {
+                              "lit": 1
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "id": "none",
+                        "label": "None",
+                        "value": {
+                          "lit": 0
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "op": "branch",
+                    "when": {
+                      "calc": "eq",
+                      "of": [
+                        {
+                          "ref": "box"
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "adjust",
+                        "resource": "mental",
+                        "by": {
+                          "lit": "Box 1"
+                        },
+                        "set": {
+                          "lit": 0
+                        }
+                      }
+                    ],
+                    "else": []
+                  },
+                  {
+                    "op": "branch",
+                    "when": {
+                      "calc": "eq",
+                      "of": [
+                        {
+                          "ref": "box"
+                        },
+                        {
+                          "lit": 2
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "adjust",
+                        "resource": "mental",
+                        "by": {
+                          "lit": "Box 2"
+                        },
+                        "set": {
+                          "lit": 0
+                        }
+                      }
+                    ],
+                    "else": []
+                  },
+                  {
+                    "op": "branch",
+                    "when": {
+                      "calc": "eq",
+                      "of": [
+                        {
+                          "ref": "box"
+                        },
+                        {
+                          "lit": 3
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "adjust",
+                        "resource": "mental",
+                        "by": {
+                          "lit": "Box 3"
+                        },
+                        "set": {
+                          "lit": 0
+                        }
+                      }
+                    ],
+                    "else": []
+                  },
+                  {
+                    "op": "branch",
+                    "when": {
+                      "calc": "eq",
+                      "of": [
+                        {
+                          "ref": "box"
+                        },
+                        {
+                          "lit": 4
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "adjust",
+                        "resource": "mental",
+                        "by": {
+                          "lit": "Box 4"
+                        },
+                        "set": {
+                          "lit": 0
+                        }
+                      }
+                    ],
+                    "else": []
+                  },
+                  {
+                    "op": "set",
+                    "name": "left",
+                    "type": "number",
+                    "value": {
+                      "calc": "sub",
+                      "of": [
+                        {
+                          "ref": "left"
+                        },
+                        {
+                          "ref": "box"
+                        }
+                      ]
+                    }
+                  }
+                ],
+                "else": []
+              },
+              {
+                "op": "set",
+                "name": "given",
+                "type": "boolean",
+                "value": {
+                  "lit": false
+                }
+              },
+              {
+                "op": "repeat",
+                "max": 4,
+                "stop_when": {
+                  "any": [
+                    {
+                      "calc": "lte",
+                      "of": [
+                        {
+                          "ref": "left"
+                        },
+                        {
+                          "lit": 0
+                        }
+                      ]
+                    },
+                    {
+                      "ref": "given"
+                    }
+                  ]
+                },
+                "steps": [
+                  {
+                    "op": "branch",
+                    "when": {
+                      "any": [
+                        {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "resource.consequence",
+                              "by": {
+                                "lit": "Mild"
+                              }
+                            },
+                            {
+                              "lit": 1
+                            }
+                          ]
+                        },
+                        {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "resource.consequence",
+                              "by": {
+                                "lit": "Moderate"
+                              }
+                            },
+                            {
+                              "lit": 1
+                            }
+                          ]
+                        },
+                        {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "resource.consequence",
+                              "by": {
+                                "lit": "Severe"
+                              }
+                            },
+                            {
+                              "lit": 1
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "choice",
+                        "as": "hurt",
+                        "type": "number",
+                        "prompt": "What does it cost you? Say what the consequence is.",
+                        "options": [
+                          {
+                            "id": "mild",
+                            "label": "A mild consequence (takes 2)",
+                            "value": {
+                              "lit": 2
+                            },
+                            "when": {
+                              "calc": "gte",
+                              "of": [
+                                {
+                                  "ref": "resource.consequence",
+                                  "by": {
+                                    "lit": "Mild"
+                                  }
+                                },
+                                {
+                                  "lit": 1
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "id": "moderate",
+                            "label": "A moderate consequence (takes 4)",
+                            "value": {
+                              "lit": 4
+                            },
+                            "when": {
+                              "calc": "gte",
+                              "of": [
+                                {
+                                  "ref": "resource.consequence",
+                                  "by": {
+                                    "lit": "Moderate"
+                                  }
+                                },
+                                {
+                                  "lit": 1
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "id": "severe",
+                            "label": "A severe consequence (takes 6)",
+                            "value": {
+                              "lit": 6
+                            },
+                            "when": {
+                              "calc": "gte",
+                              "of": [
+                                {
+                                  "ref": "resource.consequence",
+                                  "by": {
+                                    "lit": "Severe"
+                                  }
+                                },
+                                {
+                                  "lit": 1
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "id": "out",
+                            "label": "Be taken out",
+                            "value": {
+                              "lit": 0
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "op": "branch",
+                        "when": {
+                          "calc": "eq",
+                          "of": [
+                            {
+                              "ref": "hurt"
+                            },
+                            {
+                              "lit": 0
+                            }
+                          ]
+                        },
+                        "then": [
+                          {
+                            "op": "set",
+                            "name": "given",
+                            "type": "boolean",
+                            "value": {
+                              "lit": true
+                            }
+                          }
+                        ],
+                        "else": [
+                          {
+                            "op": "branch",
+                            "when": {
+                              "calc": "eq",
+                              "of": [
+                                {
+                                  "ref": "hurt"
+                                },
+                                {
+                                  "lit": 2
+                                }
+                              ]
+                            },
+                            "then": [
+                              {
+                                "op": "adjust",
+                                "resource": "consequence",
+                                "by": {
+                                  "lit": "Mild"
+                                },
+                                "set": {
+                                  "lit": 0
+                                }
+                              }
+                            ],
+                            "else": []
+                          },
+                          {
+                            "op": "branch",
+                            "when": {
+                              "calc": "eq",
+                              "of": [
+                                {
+                                  "ref": "hurt"
+                                },
+                                {
+                                  "lit": 4
+                                }
+                              ]
+                            },
+                            "then": [
+                              {
+                                "op": "adjust",
+                                "resource": "consequence",
+                                "by": {
+                                  "lit": "Moderate"
+                                },
+                                "set": {
+                                  "lit": 0
+                                }
+                              }
+                            ],
+                            "else": []
+                          },
+                          {
+                            "op": "branch",
+                            "when": {
+                              "calc": "eq",
+                              "of": [
+                                {
+                                  "ref": "hurt"
+                                },
+                                {
+                                  "lit": 6
+                                }
+                              ]
+                            },
+                            "then": [
+                              {
+                                "op": "adjust",
+                                "resource": "consequence",
+                                "by": {
+                                  "lit": "Severe"
+                                },
+                                "set": {
+                                  "lit": 0
+                                }
+                              }
+                            ],
+                            "else": []
+                          },
+                          {
+                            "op": "set",
+                            "name": "left",
+                            "type": "number",
+                            "value": {
+                              "calc": "sub",
+                              "of": [
+                                {
+                                  "ref": "left"
+                                },
+                                {
+                                  "ref": "hurt"
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      }
+                    ],
+                    "else": [
+                      {
+                        "op": "set",
+                        "name": "given",
+                        "type": "boolean",
+                        "value": {
+                          "lit": true
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "op": "set",
+                "name": "success",
+                "type": "boolean",
+                "value": {
+                  "calc": "lte",
+                  "of": [
+                    {
+                      "ref": "left"
+                    },
+                    {
+                      "lit": 0
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "op": "branch",
+            "when": {
+              "ref": "success"
+            },
+            "then": [],
+            "else": [
+              {
+                "op": "adjust",
+                "resource": "standing",
+                "set": {
+                  "lit": 0
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "concede",
+        "label": "Give in on your own terms",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [],
+        "player_action": true,
+        "available": {
+          "all": [
+            {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "resource.standing"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "fight.foes"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "adjust",
+            "resource": "fate-points",
+            "amount": {
+              "lit": 1
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "standing",
+            "set": {
+              "lit": 0
+            }
+          }
+        ]
+      },
+      {
+        "id": "breathe",
+        "label": "Catch your breath and clear your stress",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [],
+        "player_action": true,
+        "available": {
+          "calc": "eq",
+          "of": [
+            {
+              "ref": "fight.foes"
+            },
+            {
+              "lit": 0
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "adjust",
+            "resource": "standing",
+            "set": {
+              "lit": 1
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "resource.physical-boxes"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "physical",
+                "by": {
+                  "lit": "Box 1"
+                },
+                "set": {
+                  "lit": 1
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "resource.physical-boxes"
+                },
+                {
+                  "lit": 2
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "physical",
+                "by": {
+                  "lit": "Box 2"
+                },
+                "set": {
+                  "lit": 1
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "resource.physical-boxes"
+                },
+                {
+                  "lit": 3
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "physical",
+                "by": {
+                  "lit": "Box 3"
+                },
+                "set": {
+                  "lit": 1
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "resource.physical-boxes"
+                },
+                {
+                  "lit": 4
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "physical",
+                "by": {
+                  "lit": "Box 4"
+                },
+                "set": {
+                  "lit": 1
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "resource.mental-boxes"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "mental",
+                "by": {
+                  "lit": "Box 1"
+                },
+                "set": {
+                  "lit": 1
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "resource.mental-boxes"
+                },
+                {
+                  "lit": 2
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "mental",
+                "by": {
+                  "lit": "Box 2"
+                },
+                "set": {
+                  "lit": 1
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "resource.mental-boxes"
+                },
+                {
+                  "lit": 3
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "mental",
+                "by": {
+                  "lit": "Box 3"
+                },
+                "set": {
+                  "lit": 1
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "resource.mental-boxes"
+                },
+                {
+                  "lit": 4
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "mental",
+                "by": {
+                  "lit": "Box 4"
+                },
+                "set": {
+                  "lit": 1
+                }
+              }
+            ],
+            "else": []
+          }
+        ]
+      },
+      {
+        "id": "recover",
+        "label": "Recover from a consequence",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "shifts",
+            "type": "number"
+          }
+        ],
+        "player_action": true,
+        "available": {
+          "all": [
+            {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "resource.standing"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "fight.foes"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            },
+            {
+              "any": [
+                {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "resource.consequence",
+                      "by": {
+                        "lit": "Mild"
+                      }
+                    },
+                    {
+                      "lit": 0
+                    }
+                  ]
+                },
+                {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "resource.consequence",
+                      "by": {
+                        "lit": "Moderate"
+                      }
+                    },
+                    {
+                      "lit": 0
+                    }
+                  ]
+                },
+                {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "resource.consequence",
+                      "by": {
+                        "lit": "Severe"
+                      }
+                    },
+                    {
+                      "lit": 0
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "choice",
+            "as": "against",
+            "type": "number",
+            "prompt": "Which one?",
+            "options": [
+              {
+                "id": "mild",
+                "label": "The mild one (against +2)",
+                "value": {
+                  "lit": 2
+                },
+                "when": {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "resource.consequence",
+                      "by": {
+                        "lit": "Mild"
+                      }
+                    },
+                    {
+                      "lit": 0
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "moderate",
+                "label": "The moderate one (against +4)",
+                "value": {
+                  "lit": 4
+                },
+                "when": {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "resource.consequence",
+                      "by": {
+                        "lit": "Moderate"
+                      }
+                    },
+                    {
+                      "lit": 0
+                    }
+                  ]
+                }
+              },
+              {
+                "id": "severe",
+                "label": "The severe one (against +6)",
+                "value": {
+                  "lit": 6
+                },
+                "when": {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "resource.consequence",
+                      "by": {
+                        "lit": "Severe"
+                      }
+                    },
+                    {
+                      "lit": 0
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "op": "set",
+            "name": "which",
+            "type": "number",
+            "value": {
+              "ref": "against"
+            }
+          },
+          {
+            "op": "choice",
+            "as": "rating",
+            "type": "number",
+            "prompt": "Which skill tends it?",
+            "options": [
+              {
+                "id": "any-skill",
+                "each": "skill"
+              },
+              {
+                "id": "other",
+                "label": "None of these fits (+0)",
+                "value": {
+                  "lit": 0
+                }
+              }
+            ]
+          },
+          {
+            "op": "set",
+            "name": "called",
+            "type": "number",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "roll",
+            "as": "mine-dice",
+            "count": {
+              "lit": 4
+            },
+            "sides": 3,
+            "mode": "sum",
+            "modifiers": []
+          },
+          {
+            "op": "set",
+            "name": "mine",
+            "type": "number",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "calc": "sub",
+                  "of": [
+                    {
+                      "read": "mine-dice",
+                      "reading": "sum"
+                    },
+                    {
+                      "lit": 8
+                    }
+                  ]
+                },
+                {
+                  "ref": "rating"
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "going",
+            "type": "boolean",
+            "value": {
+              "any": [
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.fate-points"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                },
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.free"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "op": "repeat",
+            "max": 6,
+            "stop_when": {
+              "not": {
+                "ref": "going"
+              }
+            },
+            "steps": [
+              {
+                "op": "choice",
+                "as": "call",
+                "type": "number",
+                "prompt": "Call on an aspect?",
+                "options": [
+                  {
+                    "id": "enough",
+                    "label": "No, let it stand",
+                    "value": {
+                      "lit": 0
+                    }
+                  },
+                  {
+                    "id": "free",
+                    "label": "Use a free invoke: +2",
+                    "value": {
+                      "lit": 1
+                    },
+                    "when": {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "ref": "resource.free"
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "point",
+                    "label": "Spend a fate point: +2",
+                    "value": {
+                      "lit": 2
+                    },
+                    "when": {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "ref": "resource.fate-points"
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "again",
+                    "label": "Spend a fate point: roll again",
+                    "value": {
+                      "lit": 3
+                    },
+                    "when": {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "ref": "resource.fate-points"
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    }
+                  }
+                ]
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "call"
+                    },
+                    {
+                      "lit": 0
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "set",
+                    "name": "going",
+                    "type": "boolean",
+                    "value": {
+                      "lit": false
+                    }
+                  }
+                ],
+                "else": [
+                  {
+                    "op": "branch",
+                    "when": {
+                      "calc": "eq",
+                      "of": [
+                        {
+                          "ref": "call"
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "adjust",
+                        "resource": "free",
+                        "amount": {
+                          "lit": -1
+                        }
+                      }
+                    ],
+                    "else": [
+                      {
+                        "op": "adjust",
+                        "resource": "fate-points",
+                        "amount": {
+                          "lit": -1
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "op": "branch",
+                    "when": {
+                      "calc": "eq",
+                      "of": [
+                        {
+                          "ref": "call"
+                        },
+                        {
+                          "lit": 3
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "roll",
+                        "as": "again-dice",
+                        "count": {
+                          "lit": 4
+                        },
+                        "sides": 3,
+                        "mode": "sum",
+                        "modifiers": []
+                      },
+                      {
+                        "op": "set",
+                        "name": "mine",
+                        "type": "number",
+                        "value": {
+                          "calc": "add",
+                          "of": [
+                            {
+                              "calc": "sub",
+                              "of": [
+                                {
+                                  "read": "again-dice",
+                                  "reading": "sum"
+                                },
+                                {
+                                  "lit": 8
+                                }
+                              ]
+                            },
+                            {
+                              "ref": "rating"
+                            },
+                            {
+                              "ref": "called"
+                            }
+                          ]
+                        }
+                      }
+                    ],
+                    "else": [
+                      {
+                        "op": "set",
+                        "name": "called",
+                        "type": "number",
+                        "value": {
+                          "calc": "add",
+                          "of": [
+                            {
+                              "ref": "called"
+                            },
+                            {
+                              "lit": 2
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "op": "set",
+                        "name": "mine",
+                        "type": "number",
+                        "value": {
+                          "calc": "add",
+                          "of": [
+                            {
+                              "ref": "mine"
+                            },
+                            {
+                              "lit": 2
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "op": "set",
+                    "name": "going",
+                    "type": "boolean",
+                    "value": {
+                      "any": [
+                        {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "resource.fate-points"
+                            },
+                            {
+                              "lit": 1
+                            }
+                          ]
+                        },
+                        {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "resource.free"
+                            },
+                            {
+                              "lit": 1
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "op": "set",
+            "name": "shifts",
+            "type": "number",
+            "value": {
+              "calc": "sub",
+              "of": [
+                {
+                  "ref": "mine"
+                },
+                {
+                  "ref": "against"
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "shifts"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "ref": "success"
+            },
+            "then": [
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "which"
+                    },
+                    {
+                      "lit": 2
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "adjust",
+                    "resource": "consequence",
+                    "by": {
+                      "lit": "Mild"
+                    },
+                    "set": {
+                      "lit": 1
+                    }
+                  }
+                ],
+                "else": []
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "which"
+                    },
+                    {
+                      "lit": 4
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "adjust",
+                    "resource": "consequence",
+                    "by": {
+                      "lit": "Moderate"
+                    },
+                    "set": {
+                      "lit": 1
+                    }
+                  }
+                ],
+                "else": []
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "which"
+                    },
+                    {
+                      "lit": 6
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "adjust",
+                    "resource": "consequence",
+                    "by": {
+                      "lit": "Severe"
+                    },
+                    "set": {
+                      "lit": 1
+                    }
+                  }
+                ],
+                "else": []
+              }
+            ],
+            "else": []
+          }
+        ]
+      },
+      {
+        "id": "session",
+        "label": "Start a new session",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [],
+        "player_action": true,
+        "available": {
+          "all": [
+            {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "fight.foes"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            },
+            {
+              "calc": "lt",
+              "of": [
+                {
+                  "ref": "resource.fate-points"
+                },
+                {
+                  "ref": "resource.refresh"
+                }
+              ]
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "branch",
+            "when": {
+              "calc": "lt",
+              "of": [
+                {
+                  "ref": "resource.fate-points"
+                },
+                {
+                  "ref": "resource.refresh"
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "fate-points",
+                "set": {
+                  "ref": "resource.refresh"
+                }
+              }
+            ],
+            "else": []
+          }
+        ]
+      },
+      {
+        "id": "blow",
+        "label": "Attack roll",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "harm",
+            "type": "number"
+          },
+          {
+            "name": "shifts",
+            "type": "number"
+          }
+        ],
+        "player_action": false,
+        "steps": [
+          {
+            "op": "choice",
+            "as": "rating",
+            "type": "number",
+            "prompt": "Which skill do you attack with?",
+            "options": [
+              {
+                "id": "any-skill",
+                "each": "skill",
+                "only": "Fight or Shoot or Provoke"
+              },
+              {
+                "id": "other",
+                "label": "None of these fits (+0)",
+                "value": {
+                  "lit": 0
+                }
+              }
+            ]
+          },
+          {
+            "op": "roll",
+            "as": "theirs-dice",
+            "count": {
+              "lit": 4
+            },
+            "sides": 3,
+            "mode": "sum",
+            "modifiers": []
+          },
+          {
+            "op": "set",
+            "name": "theirs",
+            "type": "number",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "calc": "sub",
+                  "of": [
+                    {
+                      "read": "theirs-dice",
+                      "reading": "sum"
+                    },
+                    {
+                      "lit": 8
+                    }
+                  ]
+                },
+                {
+                  "ref": "aim.resource.guard"
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "called",
+            "type": "number",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "roll",
+            "as": "mine-dice",
+            "count": {
+              "lit": 4
+            },
+            "sides": 3,
+            "mode": "sum",
+            "modifiers": []
+          },
+          {
+            "op": "set",
+            "name": "mine",
+            "type": "number",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "calc": "sub",
+                  "of": [
+                    {
+                      "read": "mine-dice",
+                      "reading": "sum"
+                    },
+                    {
+                      "lit": 8
+                    }
+                  ]
+                },
+                {
+                  "ref": "rating"
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "going",
+            "type": "boolean",
+            "value": {
+              "any": [
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.fate-points"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                },
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.free"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "op": "repeat",
+            "max": 6,
+            "stop_when": {
+              "not": {
+                "ref": "going"
+              }
+            },
+            "steps": [
+              {
+                "op": "choice",
+                "as": "call",
+                "type": "number",
+                "prompt": "Call on an aspect?",
+                "options": [
+                  {
+                    "id": "enough",
+                    "label": "No, let it stand",
+                    "value": {
+                      "lit": 0
+                    }
+                  },
+                  {
+                    "id": "free",
+                    "label": "Use a free invoke: +2",
+                    "value": {
+                      "lit": 1
+                    },
+                    "when": {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "ref": "resource.free"
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "point",
+                    "label": "Spend a fate point: +2",
+                    "value": {
+                      "lit": 2
+                    },
+                    "when": {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "ref": "resource.fate-points"
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "again",
+                    "label": "Spend a fate point: roll again",
+                    "value": {
+                      "lit": 3
+                    },
+                    "when": {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "ref": "resource.fate-points"
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    }
+                  }
+                ]
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "call"
+                    },
+                    {
+                      "lit": 0
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "set",
+                    "name": "going",
+                    "type": "boolean",
+                    "value": {
+                      "lit": false
+                    }
+                  }
+                ],
+                "else": [
+                  {
+                    "op": "branch",
+                    "when": {
+                      "calc": "eq",
+                      "of": [
+                        {
+                          "ref": "call"
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "adjust",
+                        "resource": "free",
+                        "amount": {
+                          "lit": -1
+                        }
+                      }
+                    ],
+                    "else": [
+                      {
+                        "op": "adjust",
+                        "resource": "fate-points",
+                        "amount": {
+                          "lit": -1
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "op": "branch",
+                    "when": {
+                      "calc": "eq",
+                      "of": [
+                        {
+                          "ref": "call"
+                        },
+                        {
+                          "lit": 3
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "roll",
+                        "as": "again-dice",
+                        "count": {
+                          "lit": 4
+                        },
+                        "sides": 3,
+                        "mode": "sum",
+                        "modifiers": []
+                      },
+                      {
+                        "op": "set",
+                        "name": "mine",
+                        "type": "number",
+                        "value": {
+                          "calc": "add",
+                          "of": [
+                            {
+                              "calc": "sub",
+                              "of": [
+                                {
+                                  "read": "again-dice",
+                                  "reading": "sum"
+                                },
+                                {
+                                  "lit": 8
+                                }
+                              ]
+                            },
+                            {
+                              "ref": "rating"
+                            },
+                            {
+                              "ref": "called"
+                            }
+                          ]
+                        }
+                      }
+                    ],
+                    "else": [
+                      {
+                        "op": "set",
+                        "name": "called",
+                        "type": "number",
+                        "value": {
+                          "calc": "add",
+                          "of": [
+                            {
+                              "ref": "called"
+                            },
+                            {
+                              "lit": 2
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "op": "set",
+                        "name": "mine",
+                        "type": "number",
+                        "value": {
+                          "calc": "add",
+                          "of": [
+                            {
+                              "ref": "mine"
+                            },
+                            {
+                              "lit": 2
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "op": "set",
+                    "name": "going",
+                    "type": "boolean",
+                    "value": {
+                      "any": [
+                        {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "resource.fate-points"
+                            },
+                            {
+                              "lit": 1
+                            }
+                          ]
+                        },
+                        {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "resource.free"
+                            },
+                            {
+                              "lit": 1
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "op": "set",
+            "name": "shifts",
+            "type": "number",
+            "value": {
+              "calc": "sub",
+              "of": [
+                {
+                  "ref": "mine"
+                },
+                {
+                  "ref": "theirs"
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "shifts"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "harm",
+            "type": "number",
+            "value": {
+              "calc": "max",
+              "of": [
+                {
+                  "lit": 0
+                },
+                {
+                  "ref": "shifts"
+                }
+              ]
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "shifts"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "free",
+                "amount": {
+                  "lit": 1
+                }
+              },
+              {
+                "op": "set",
+                "name": "success",
+                "type": "boolean",
+                "value": {
+                  "lit": false
+                }
+              }
+            ],
+            "else": []
+          }
+        ]
+      },
+      {
+        "id": "foe-blow",
+        "label": "An enemy's attack roll",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          }
+        ],
+        "player_action": false,
+        "steps": [
+          {
+            "op": "roll",
+            "as": "theirs-dice",
+            "count": {
+              "lit": 4
+            },
+            "sides": 3,
+            "mode": "sum",
+            "modifiers": []
+          },
+          {
+            "op": "set",
+            "name": "theirs",
+            "type": "number",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "calc": "sub",
+                  "of": [
+                    {
+                      "read": "theirs-dice",
+                      "reading": "sum"
+                    },
+                    {
+                      "lit": 8
+                    }
+                  ]
+                },
+                {
+                  "ref": "resource.fighting"
+                }
+              ]
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "pressing",
+            "set": {
+              "ref": "theirs"
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "lit": true
+            }
+          }
+        ]
+      },
+      {
+        "id": "defend",
+        "label": "Defence roll",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "shifts",
+            "type": "number"
+          }
+        ],
+        "player_action": false,
+        "steps": [
+          {
+            "op": "choice",
+            "as": "rating",
+            "type": "number",
+            "prompt": "Which skill do you defend with?",
+            "options": [
+              {
+                "id": "any-skill",
+                "each": "skill",
+                "only": "Athletics or Fight or Will"
+              },
+              {
+                "id": "other",
+                "label": "None of these fits (+0)",
+                "value": {
+                  "lit": 0
+                }
+              }
+            ]
+          },
+          {
+            "op": "set",
+            "name": "called",
+            "type": "number",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "roll",
+            "as": "mine-dice",
+            "count": {
+              "lit": 4
+            },
+            "sides": 3,
+            "mode": "sum",
+            "modifiers": []
+          },
+          {
+            "op": "set",
+            "name": "mine",
+            "type": "number",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "calc": "sub",
+                  "of": [
+                    {
+                      "read": "mine-dice",
+                      "reading": "sum"
+                    },
+                    {
+                      "lit": 8
+                    }
+                  ]
+                },
+                {
+                  "ref": "rating"
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "going",
+            "type": "boolean",
+            "value": {
+              "any": [
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.fate-points"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                },
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "ref": "resource.free"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "op": "repeat",
+            "max": 6,
+            "stop_when": {
+              "not": {
+                "ref": "going"
+              }
+            },
+            "steps": [
+              {
+                "op": "choice",
+                "as": "call",
+                "type": "number",
+                "prompt": "Call on an aspect?",
+                "options": [
+                  {
+                    "id": "enough",
+                    "label": "No, let it stand",
+                    "value": {
+                      "lit": 0
+                    }
+                  },
+                  {
+                    "id": "free",
+                    "label": "Use a free invoke: +2",
+                    "value": {
+                      "lit": 1
+                    },
+                    "when": {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "ref": "resource.free"
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "point",
+                    "label": "Spend a fate point: +2",
+                    "value": {
+                      "lit": 2
+                    },
+                    "when": {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "ref": "resource.fate-points"
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "id": "again",
+                    "label": "Spend a fate point: roll again",
+                    "value": {
+                      "lit": 3
+                    },
+                    "when": {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "ref": "resource.fate-points"
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    }
+                  }
+                ]
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "call"
+                    },
+                    {
+                      "lit": 0
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "set",
+                    "name": "going",
+                    "type": "boolean",
+                    "value": {
+                      "lit": false
+                    }
+                  }
+                ],
+                "else": [
+                  {
+                    "op": "branch",
+                    "when": {
+                      "calc": "eq",
+                      "of": [
+                        {
+                          "ref": "call"
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "adjust",
+                        "resource": "free",
+                        "amount": {
+                          "lit": -1
+                        }
+                      }
+                    ],
+                    "else": [
+                      {
+                        "op": "adjust",
+                        "resource": "fate-points",
+                        "amount": {
+                          "lit": -1
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "op": "branch",
+                    "when": {
+                      "calc": "eq",
+                      "of": [
+                        {
+                          "ref": "call"
+                        },
+                        {
+                          "lit": 3
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "roll",
+                        "as": "again-dice",
+                        "count": {
+                          "lit": 4
+                        },
+                        "sides": 3,
+                        "mode": "sum",
+                        "modifiers": []
+                      },
+                      {
+                        "op": "set",
+                        "name": "mine",
+                        "type": "number",
+                        "value": {
+                          "calc": "add",
+                          "of": [
+                            {
+                              "calc": "sub",
+                              "of": [
+                                {
+                                  "read": "again-dice",
+                                  "reading": "sum"
+                                },
+                                {
+                                  "lit": 8
+                                }
+                              ]
+                            },
+                            {
+                              "ref": "rating"
+                            },
+                            {
+                              "ref": "called"
+                            }
+                          ]
+                        }
+                      }
+                    ],
+                    "else": [
+                      {
+                        "op": "set",
+                        "name": "called",
+                        "type": "number",
+                        "value": {
+                          "calc": "add",
+                          "of": [
+                            {
+                              "ref": "called"
+                            },
+                            {
+                              "lit": 2
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "op": "set",
+                        "name": "mine",
+                        "type": "number",
+                        "value": {
+                          "calc": "add",
+                          "of": [
+                            {
+                              "ref": "mine"
+                            },
+                            {
+                              "lit": 2
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "op": "set",
+                    "name": "going",
+                    "type": "boolean",
+                    "value": {
+                      "any": [
+                        {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "resource.fate-points"
+                            },
+                            {
+                              "lit": 1
+                            }
+                          ]
+                        },
+                        {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "resource.free"
+                            },
+                            {
+                              "lit": 1
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "op": "set",
+            "name": "shifts",
+            "type": "number",
+            "value": {
+              "calc": "sub",
+              "of": [
+                {
+                  "ref": "mine"
+                },
+                {
+                  "ref": "aim.resource.pressing"
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "shifts"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "shifts"
+                },
+                {
+                  "lit": 3
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "free",
+                "amount": {
+                  "lit": 1
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "ref": "success"
+            },
+            "then": [],
+            "else": [
+              {
+                "op": "set",
+                "name": "left",
+                "type": "number",
+                "value": {
+                  "calc": "sub",
+                  "of": [
+                    {
+                      "lit": 0
+                    },
+                    {
+                      "ref": "shifts"
+                    }
+                  ]
+                }
+              },
+              {
+                "op": "set",
+                "name": "box",
+                "type": "number",
+                "value": {
+                  "lit": 0
+                }
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "any": [
+                    {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "ref": "resource.physical",
+                          "by": {
+                            "lit": "Box 1"
+                          }
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    },
+                    {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "ref": "resource.physical",
+                          "by": {
+                            "lit": "Box 2"
+                          }
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    },
+                    {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "ref": "resource.physical",
+                          "by": {
+                            "lit": "Box 3"
+                          }
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    },
+                    {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "ref": "resource.physical",
+                          "by": {
+                            "lit": "Box 4"
+                          }
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "choice",
+                    "as": "box",
+                    "type": "number",
+                    "prompt": "Which stress box takes the hit?",
+                    "options": [
+                      {
+                        "id": "box-1",
+                        "label": "Box 1",
+                        "value": {
+                          "lit": 1
+                        },
+                        "when": {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "resource.physical",
+                              "by": {
+                                "lit": "Box 1"
+                              }
+                            },
+                            {
+                              "lit": 1
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "id": "box-2",
+                        "label": "Box 2",
+                        "value": {
+                          "lit": 2
+                        },
+                        "when": {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "resource.physical",
+                              "by": {
+                                "lit": "Box 2"
+                              }
+                            },
+                            {
+                              "lit": 1
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "id": "box-3",
+                        "label": "Box 3",
+                        "value": {
+                          "lit": 3
+                        },
+                        "when": {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "resource.physical",
+                              "by": {
+                                "lit": "Box 3"
+                              }
+                            },
+                            {
+                              "lit": 1
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "id": "box-4",
+                        "label": "Box 4",
+                        "value": {
+                          "lit": 4
+                        },
+                        "when": {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "resource.physical",
+                              "by": {
+                                "lit": "Box 4"
+                              }
+                            },
+                            {
+                              "lit": 1
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "id": "none",
+                        "label": "None",
+                        "value": {
+                          "lit": 0
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "op": "branch",
+                    "when": {
+                      "calc": "eq",
+                      "of": [
+                        {
+                          "ref": "box"
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "adjust",
+                        "resource": "physical",
+                        "by": {
+                          "lit": "Box 1"
+                        },
+                        "set": {
+                          "lit": 0
+                        }
+                      }
+                    ],
+                    "else": []
+                  },
+                  {
+                    "op": "branch",
+                    "when": {
+                      "calc": "eq",
+                      "of": [
+                        {
+                          "ref": "box"
+                        },
+                        {
+                          "lit": 2
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "adjust",
+                        "resource": "physical",
+                        "by": {
+                          "lit": "Box 2"
+                        },
+                        "set": {
+                          "lit": 0
+                        }
+                      }
+                    ],
+                    "else": []
+                  },
+                  {
+                    "op": "branch",
+                    "when": {
+                      "calc": "eq",
+                      "of": [
+                        {
+                          "ref": "box"
+                        },
+                        {
+                          "lit": 3
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "adjust",
+                        "resource": "physical",
+                        "by": {
+                          "lit": "Box 3"
+                        },
+                        "set": {
+                          "lit": 0
+                        }
+                      }
+                    ],
+                    "else": []
+                  },
+                  {
+                    "op": "branch",
+                    "when": {
+                      "calc": "eq",
+                      "of": [
+                        {
+                          "ref": "box"
+                        },
+                        {
+                          "lit": 4
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "adjust",
+                        "resource": "physical",
+                        "by": {
+                          "lit": "Box 4"
+                        },
+                        "set": {
+                          "lit": 0
+                        }
+                      }
+                    ],
+                    "else": []
+                  },
+                  {
+                    "op": "set",
+                    "name": "left",
+                    "type": "number",
+                    "value": {
+                      "calc": "sub",
+                      "of": [
+                        {
+                          "ref": "left"
+                        },
+                        {
+                          "ref": "box"
+                        }
+                      ]
+                    }
+                  }
+                ],
+                "else": []
+              },
+              {
+                "op": "set",
+                "name": "given",
+                "type": "boolean",
+                "value": {
+                  "lit": false
+                }
+              },
+              {
+                "op": "repeat",
+                "max": 4,
+                "stop_when": {
+                  "any": [
+                    {
+                      "calc": "lte",
+                      "of": [
+                        {
+                          "ref": "left"
+                        },
+                        {
+                          "lit": 0
+                        }
+                      ]
+                    },
+                    {
+                      "ref": "given"
+                    }
+                  ]
+                },
+                "steps": [
+                  {
+                    "op": "branch",
+                    "when": {
+                      "any": [
+                        {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "resource.consequence",
+                              "by": {
+                                "lit": "Mild"
+                              }
+                            },
+                            {
+                              "lit": 1
+                            }
+                          ]
+                        },
+                        {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "resource.consequence",
+                              "by": {
+                                "lit": "Moderate"
+                              }
+                            },
+                            {
+                              "lit": 1
+                            }
+                          ]
+                        },
+                        {
+                          "calc": "gte",
+                          "of": [
+                            {
+                              "ref": "resource.consequence",
+                              "by": {
+                                "lit": "Severe"
+                              }
+                            },
+                            {
+                              "lit": 1
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "choice",
+                        "as": "hurt",
+                        "type": "number",
+                        "prompt": "What does it cost you? Say what the consequence is.",
+                        "options": [
+                          {
+                            "id": "mild",
+                            "label": "A mild consequence (takes 2)",
+                            "value": {
+                              "lit": 2
+                            },
+                            "when": {
+                              "calc": "gte",
+                              "of": [
+                                {
+                                  "ref": "resource.consequence",
+                                  "by": {
+                                    "lit": "Mild"
+                                  }
+                                },
+                                {
+                                  "lit": 1
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "id": "moderate",
+                            "label": "A moderate consequence (takes 4)",
+                            "value": {
+                              "lit": 4
+                            },
+                            "when": {
+                              "calc": "gte",
+                              "of": [
+                                {
+                                  "ref": "resource.consequence",
+                                  "by": {
+                                    "lit": "Moderate"
+                                  }
+                                },
+                                {
+                                  "lit": 1
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "id": "severe",
+                            "label": "A severe consequence (takes 6)",
+                            "value": {
+                              "lit": 6
+                            },
+                            "when": {
+                              "calc": "gte",
+                              "of": [
+                                {
+                                  "ref": "resource.consequence",
+                                  "by": {
+                                    "lit": "Severe"
+                                  }
+                                },
+                                {
+                                  "lit": 1
+                                }
+                              ]
+                            }
+                          },
+                          {
+                            "id": "out",
+                            "label": "Be taken out",
+                            "value": {
+                              "lit": 0
+                            }
+                          }
+                        ]
+                      },
+                      {
+                        "op": "branch",
+                        "when": {
+                          "calc": "eq",
+                          "of": [
+                            {
+                              "ref": "hurt"
+                            },
+                            {
+                              "lit": 0
+                            }
+                          ]
+                        },
+                        "then": [
+                          {
+                            "op": "set",
+                            "name": "given",
+                            "type": "boolean",
+                            "value": {
+                              "lit": true
+                            }
+                          }
+                        ],
+                        "else": [
+                          {
+                            "op": "branch",
+                            "when": {
+                              "calc": "eq",
+                              "of": [
+                                {
+                                  "ref": "hurt"
+                                },
+                                {
+                                  "lit": 2
+                                }
+                              ]
+                            },
+                            "then": [
+                              {
+                                "op": "adjust",
+                                "resource": "consequence",
+                                "by": {
+                                  "lit": "Mild"
+                                },
+                                "set": {
+                                  "lit": 0
+                                }
+                              }
+                            ],
+                            "else": []
+                          },
+                          {
+                            "op": "branch",
+                            "when": {
+                              "calc": "eq",
+                              "of": [
+                                {
+                                  "ref": "hurt"
+                                },
+                                {
+                                  "lit": 4
+                                }
+                              ]
+                            },
+                            "then": [
+                              {
+                                "op": "adjust",
+                                "resource": "consequence",
+                                "by": {
+                                  "lit": "Moderate"
+                                },
+                                "set": {
+                                  "lit": 0
+                                }
+                              }
+                            ],
+                            "else": []
+                          },
+                          {
+                            "op": "branch",
+                            "when": {
+                              "calc": "eq",
+                              "of": [
+                                {
+                                  "ref": "hurt"
+                                },
+                                {
+                                  "lit": 6
+                                }
+                              ]
+                            },
+                            "then": [
+                              {
+                                "op": "adjust",
+                                "resource": "consequence",
+                                "by": {
+                                  "lit": "Severe"
+                                },
+                                "set": {
+                                  "lit": 0
+                                }
+                              }
+                            ],
+                            "else": []
+                          },
+                          {
+                            "op": "set",
+                            "name": "left",
+                            "type": "number",
+                            "value": {
+                              "calc": "sub",
+                              "of": [
+                                {
+                                  "ref": "left"
+                                },
+                                {
+                                  "ref": "hurt"
+                                }
+                              ]
+                            }
+                          }
+                        ]
+                      }
+                    ],
+                    "else": [
+                      {
+                        "op": "set",
+                        "name": "given",
+                        "type": "boolean",
+                        "value": {
+                          "lit": true
+                        }
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "op": "set",
+                "name": "success",
+                "type": "boolean",
+                "value": {
+                  "calc": "lte",
+                  "of": [
+                    {
+                      "ref": "left"
+                    },
+                    {
+                      "lit": 0
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "journeys": {
+      "version": 1,
+      "beats": [
+        {
+          "id": "new-turn",
+          "label": "A new turn",
+          "turns": 1,
+          "gives": [
+            {
+              "do": "change",
+              "resource": "actions",
+              "by": 1
+            }
+          ]
+        }
+      ],
+      "fight": {
+        "attacks": [
+          {
+            "id": "strike",
+            "label": "Attack",
+            "needs": [
+              {
+                "is": "resource",
+                "resource": "standing",
+                "at_least": 1
+              }
+            ],
+            "cost": [
+              {
+                "resource": "actions",
+                "amount": 1
+              }
+            ],
+            "check": {
+              "uses": "blow"
+            },
+            "harm": {
+              "resource": "hp",
+              "amount": 0,
+              "from": "harm"
+            }
+          }
+        ],
+        "foes": [
+          {
+            "id": "enemy",
+            "label": "Any enemy",
+            "others": true,
+            "health": "hp",
+            "starts": {
+              "hp": 3,
+              "fighting": 1,
+              "guard": 1
+            },
+            "reads": {
+              "hp": "hp",
+              "fighting": "fighting",
+              "guard": "guard"
+            },
+            "moves": [
+              {
+                "id": "strike",
+                "label": "Strikes",
+                "check": {
+                  "uses": "foe-blow"
+                },
+                "harm": {
+                  "resource": "standing",
+                  "amount": 1
+                },
+                "answered": true
+              }
+            ]
+          }
+        ],
+        "turn_label": "Let the enemy act",
+        "defeat": {
+          "resource": "standing",
+          "says": "Nobody is left in it."
+        },
+        "defences": [
+          {
+            "id": "defend",
+            "label": "Defend yourself",
+            "check": {
+              "uses": "defend"
+            },
+            "avoids": true
+          }
+        ]
+      }
+    }
+  }
+}

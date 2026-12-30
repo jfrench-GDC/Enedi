@@ -15,7 +15,7 @@ from dmcore.state import StateStore, pin_declarative_runtime
 from tests._util import FakeRoller
 
 ROOT = Path(__file__).resolve().parents[1]
-FIXTURE = ROOT / "scenarios" / "fixtures" / "lantern_struggle.yaml"
+FIXTURE = ROOT / "tests" / "python_games" / "scenarios" / "fixtures" / "lantern_struggle.yaml"
 
 
 def _value(engine, key):
@@ -28,7 +28,7 @@ def _pile(engine, actor, zone="hand"):
 
 class CatalogLanternProcedurePlay(unittest.TestCase):
     def setUp(self):
-        overlay = patch.object(systems, "OVERLAY_DIR", ROOT / "rulesets")
+        overlay = patch.object(systems, "OVERLAY_DIR", ROOT / "tests" / "python_games" / "rulesets")
         overlay.start()
         self.addCleanup(overlay.stop)
         self.store = StateStore(enable_mirror=False)

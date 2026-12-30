@@ -359,6 +359,9 @@ fn sheet_caption(binding: &Value) -> Option<String> {
     if let Some(track) = binding.get("track").and_then(Value::as_str) {
         return Some(format!("Sheet track · {}", pretty(track)));
     }
+    if let Some(path) = binding.get("entry").and_then(Value::as_str) {
+        return Some(format!("Made with the character · {path}"));
+    }
     None
 }
 
@@ -383,8 +386,33 @@ fn bound_to_sheet(row: &Value, field: &str, track: bool) -> bool {
     }
 }
 
+/// The parts of the sheet with a number for each of several names.
+fn creation_tables(s: &Studio) -> Vec<(String, String)> {
+    s.open_book_doc()
+        .map(|book| enedi_core::creation_plan::tables(&book.creation))
+        .unwrap_or_default()
+}
+
+/// The numbers this book's own character creation works out.
+fn creation_numbers(s: &Studio) -> Vec<(String, String)> {
+    s.open_book_doc()
+        .map(|book| enedi_core::creation_plan::numbers(&book.creation))
+        .unwrap_or_default()
+}
+
 fn sheet_missing(s: &Studio, binding: &Value) -> Option<String> {
     let book = s.open_book_doc()?;
+    if let Some(path) = binding.get("entry").and_then(Value::as_str) {
+        let mut numbers = creation_numbers(s);
+        numbers.extend(creation_tables(s));
+        let found = numbers.iter().any(|(id, _)| id == path);
+        if !found {
+            return Some(format!(
+                "Making a character no longer gives {}. Choose a number that exists, or keep the starting value.",
+                pretty(path)
+            ));
+        }
+    }
     if let Some(field) = binding.get("field").and_then(Value::as_str) {
         let found = book
             .character
@@ -812,7 +840,10 @@ fn patch_value(s: &mut Studio, kind: &str, id: &str, field: &str, value: Value) 
         .and_then(Value::as_array_mut)
         .and_then(|a| a.iter_mut().find(|v| pid(v) == id))
     {
-        item[field] = value;
+        match item.as_object_mut() {
+            Some(held) if value.is_null() => _ = held.remove(field),
+            _ => item[field] = value,
+        }
         save_document(s, doc);
     }
 }
@@ -828,6 +859,9 @@ fn patch_sheet(s: &mut Studio, id: &str, binding: Option<Value>) {
         if binding.is_some() && item["owner"] == "shared" {
             s.status = "A sheet binding belongs to each character. Choose Each character to bind the sheet, or keep The table and leave the starting value.".into();
             return;
+        }
+        if let Some(map) = item.as_object_mut() {
+            map.remove("each");
         }
         match binding {
             Some(sheet) => item["sheet"] = sheet,
@@ -1223,9 +1257,9 @@ fn definition_form(s: &Studio, k: &Kit, kind: &str, id: &str) -> El {
             form = form.child(paper::label(k, "Sheet source"));
             form = form.child(shell::prose(
                 k,
-                "Choose a named field or track. Zero is a value.",
+                "Choose a named field or track, or a number the character's own creation gives. Zero is a value.",
             ));
-            let bound_none = sheet_caption_of(&v).is_none();
+            let bound_none = sheet_caption_of(&v).is_none() && v["each"] != true;
             let clear_id = id.to_string();
             form = form.child(press(
                 k,
@@ -1260,6 +1294,42 @@ fn definition_form(s: &Studio, k: &Kit, kind: &str, id: &str) -> El {
                             json!({"field": source})
                         };
                         patch_sheet(studio, &bind_id, Some(sheet));
+                    },
+                ));
+            }
+            for (path, label) in creation_tables(s) {
+                let bind_id = id.to_string();
+                form = form.child(press(
+                    k,
+                    &format!("One for each name · {label}"),
+                    format!("{prefix}-bind-each-{}", path.replace('.', "-")),
+                    v["each"] == true && v["sheet"]["entry"] == path,
+                    move |studio| {
+                        patch_sheet(studio, &bind_id, Some(json!({"entry": path})));
+                        patch_value(studio, "resources", &bind_id, "each", json!(true));
+                    },
+                ));
+            }
+            let bind_id = id.to_string();
+            form = form.child(press(
+                k,
+                "One for each name · Filled in during play",
+                format!("{prefix}-each"),
+                v["each"] == true && v["sheet"].is_null(),
+                move |studio| {
+                    patch_sheet(studio, &bind_id, None);
+                    patch_value(studio, "resources", &bind_id, "each", json!(true));
+                },
+            ));
+            for (path, label) in creation_numbers(s) {
+                let bind_id = id.to_string();
+                form = form.child(press(
+                    k,
+                    &format!("Made with the character · {label}"),
+                    format!("{prefix}-bind-entry-{}", path.replace('.', "-")),
+                    v["sheet"]["entry"] == path,
+                    move |studio| {
+                        patch_sheet(studio, &bind_id, Some(json!({"entry": path})));
                     },
                 ));
             }
@@ -1327,6 +1397,16 @@ fn definition_form(s: &Studio, k: &Kit, kind: &str, id: &str) -> El {
                 move |studio| patch_value(studio, &vis_kind, &vis_id, "visibility", json!(chosen)),
             ));
         }
+        if kind == "resources" {
+            let (aside, own) = (v["aside"] == true, id.to_string());
+            form = form.child(pickers::switch(
+                k,
+                "Only the rules use this, so leave it off the play panel",
+                &format!("{prefix}-aside"),
+                aside,
+                move |studio| patch_value(studio, "resources", &own, "aside", json!(!aside)),
+            ));
+        }
         for (key, title) in [
             ("initial", "Starting value"),
             ("min", "Minimum"),
@@ -1340,8 +1420,21 @@ fn definition_form(s: &Studio, k: &Kit, kind: &str, id: &str) -> El {
                 &format!("{prefix}-{key}"),
                 title,
                 v[key].as_i64().unwrap_or(0),
-                0..=9999,
+                if kind == "resources" { -9999 } else { 0 }..=9999,
                 move |studio, next| patch_value(studio, &value_kind, &value_id, key, json!(next)),
+            ));
+        }
+        if kind == "resources" {
+            let own = id.to_string();
+            form = form.child(pickers::number_opt(
+                k,
+                s,
+                &format!("{prefix}-out-at"),
+                "Counts as run out at (empty is the minimum)",
+                v["out_at"].as_i64(),
+                -9999..=9999,
+                true,
+                move |studio, next| patch_value(studio, "resources", &own, "out_at", json!(next)),
             ));
         }
         if kind == "tracks" {
@@ -2957,7 +3050,8 @@ pub(crate) fn step_controls(s: &Studio, k: &Kit, at: usize, step: &Value) -> El 
                         ));
                     }
                 }
-            } else {
+            } else if !matches!(step["type"].as_str(), Some("text" | "card" | "face")) {
+                // A player who writes or picks from their own things answers alone.
                 body = body.child(super::choice_seats(s, k, at, step));
             }
         }

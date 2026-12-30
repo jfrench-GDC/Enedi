@@ -197,6 +197,13 @@ pub fn rules(ruleset: &str) -> Result<Value, Stop> {
             "Its own procedures have to be attached to the scenario.",
         ));
     }
+    // Only books saved before they held their own steps play by the older games. A book
+    // that builds characters by its own form had steps, and has lost them.
+    if book["creation"]["sections"].is_array() && !truthy(&book["procedures"]["procedures"]) {
+        return Err(refused(
+            "It has no actions left. Write one in Engine, or start again from a copy of the game.",
+        ));
+    }
     let families = usual()?;
     let own = shipped.as_ref().filter(|_| !builtin).cloned();
     let mut base = match shipped.filter(|_| builtin) {
@@ -713,6 +720,10 @@ pub fn refuse_old(scenario: &Path, database: &str, table: &str) -> Result<(), St
         {
             return Ok(());
         }
+        // A shipped game may have been begun before it had a rulebook.
+        if built_in_game_waits(database, table, &id)? && !by_the_book(database, table) {
+            return Err(OLD_SAVE.into());
+        }
         return match saved_as(database, table)? {
             Some(None) => Err(OLD_SAVE.into()),
             Some(Some(saved)) => {
@@ -734,6 +745,36 @@ pub fn refuse_old(scenario: &Path, database: &str, table: &str) -> Result<(), St
         Err(_) => return Ok(()),
     }
     Ok(())
+}
+
+/// Whether the file holds a game that its rulebook plays.
+fn by_the_book(database: &str, table: &str) -> bool {
+    if !Path::new(database).is_file() {
+        return false;
+    }
+    let Ok(store) = Store::look(database) else {
+        return false;
+    };
+    let hosted = store.load_session_host(table).ok().flatten();
+    let state: Value = hosted
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default();
+    truthy(&state["campaigns"][table]["document"]["procedures"])
+}
+
+/// Whether the last game of this scenario is in the file that built-in games kept.
+fn built_in_game_waits(database: &str, table: &str, scenario: &str) -> Result<bool, String> {
+    let beside = game_files::catalog_database(database);
+    if !Path::new(&beside).is_file() {
+        return Ok(false);
+    }
+    let id = Store::look(&beside)?.campaign_head(table, scenario);
+    let id = id.ok().flatten().unwrap_or_else(|| table.to_string());
+    Ok(match saved_as(&beside, &id)? {
+        Some(None) => true,
+        Some(Some(saved)) => saved["scenario_id"] == scenario && begun(&saved),
+        None => false,
+    })
 }
 
 /// The same for one built-in game, with its rules.

@@ -9,7 +9,7 @@ from dmcore.engine import Engine
 from dmcore.scenario import Scenario, load_scenario
 from tests._util import FakeRoller
 
-FIX = os.path.join(os.path.dirname(__file__), "..", "scenarios", "fixtures", "d20_minimal.yaml")
+FIX = os.path.join(os.path.dirname(__file__), "python_games", "scenarios", "fixtures", "d20_minimal.yaml")
 
 
 class TestD20Pure(unittest.TestCase):

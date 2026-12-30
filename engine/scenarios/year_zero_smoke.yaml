@@ -35,6 +35,9 @@ locations:
 objectives:
   - name: Open the hatch
     description: Force or finesse the bunker hatch before the stalker strikes.
+  - name: Get inside
+    description: Be under the hatch before the stalker is on you.
+    requires_fact: hatch-open
   - name: Spot the stalker
     description: Scout the scrub and learn what hunts you.
 
@@ -44,15 +47,14 @@ encounters:
   - id: zone-stalker
     name: Zone Stalker
     location: scrub-line
-    note: Hunts noise. Claws and a pounce.
     enemies:
       - id: zone-stalker
         name: Zone Stalker
         template_id: zone-stalker
-        hp: 8
-        max_hp: 8
-        ac: 12
-        damage: 1d6
+        hp: 4
+        numbers:
+          dice: 5
+        damage: "1"
 
 items:
   - id: scrap-knife
@@ -60,12 +62,21 @@ items:
     name: Scrap Knife
     at: bunker-ridge
     kind: weapon
-    note: Filed scrap blade.
+    found: A blade filed out of scrap, wedged by the hatch.
 
 facts:
   - id: hatch-seized
-    text: The hatch wheel is seized with rust; Force can break it free.
-    gm_only: true
+    kind: gm_secret
+    text: The hatch wheel is seized with rust. Force can break it free, and every loud failure brings the stalker closer.
+    known_by: []
+  - id: hatch-open
+    kind: world
+    text: The bunker hatch stands open.
+    known_by: []
+  - id: stalker-seen
+    kind: world
+    text: A Zone Stalker hunts the ridge. It hunts by sound.
+    known_by: []
 
 party:
   - id: danna
@@ -90,3 +101,93 @@ party:
       Manipulate: 1
       Heal: 1
       Insight: 1
+
+# --- what can be done here ----------------------------------------------
+# The rulebook brings the pools, the blows and the wounds. This is what only
+# this adventure has. A check can settle what the rulebook would ask, so
+# Danna rolls Strength and Force at the hatch without choosing them.
+play:
+  doings:
+    - id: force-the-hatch
+      place: bunker-ridge
+      label: Force the hatch with Strength and Force
+      needs: &hatch-shut
+        - { is: fact, fact: hatch-open, not: true }
+      check: { uses: test, settled: { attribute: Strength, skill: Force, ease: neither, need: one } }
+      success: &hatch-opens
+        - { do: learn, fact: hatch-open }
+        - { do: aim, aim: Open the hatch, status: complete }
+        - { do: aim, aim: Get inside, status: in_progress }
+      failure: &noise
+        - { do: clock, track: noise, by: 1 }
+      says: >
+        Rust cracks like a shot. The wheel turns a hand's width, then all the
+        way, and stale air breathes up out of the dark.
+
+    - id: work-the-wheel
+      place: bunker-ridge
+      label: Work the wheel loose with Wits and Comprehend
+      needs: *hatch-shut
+      check: { uses: test, settled: { attribute: Wits, skill: Comprehend, ease: neither, need: one } }
+      success: *hatch-opens
+      failure: *noise
+      says: >
+        There is a pin under the grease. You tap it out, and the wheel gives.
+
+    - id: go-inside
+      place: bunker-ridge
+      label: Drop through the hatch and pull it shut
+      quiet: true
+      needs:
+        - { is: fact, fact: hatch-open }
+      gives:
+        - { do: aim, aim: Get inside, status: complete }
+        - { do: end, outcome: won }
+      says: >
+        The hatch closes over your head. Claws find the plate a moment later,
+        and find no way in.
+
+    - id: read-the-tracks
+      place: bunker-ridge
+      label: Read the tracks from the lip with Wits and Scout
+      needs: &not-spotted
+        - { is: fact, fact: stalker-seen, not: true }
+      check: { uses: test, settled: { attribute: Wits, skill: Scout, ease: neither, need: one } }
+      success: &spotted
+        - &seen-it { do: learn, fact: stalker-seen }
+        - { do: aim, aim: Spot the stalker, status: complete }
+      failure: *noise
+      says: >
+        Three toes and a drag mark. The scrub below has eyes, and they are on
+        your hands.
+
+    - id: watch-the-scrub
+      place: scrub-line
+      label: Search the brush with Wits and Scout
+      needs: *not-spotted
+      check: { uses: test, settled: { attribute: Wits, skill: Scout, ease: good-gear-or-a-good-spot-+1-die, need: one } }
+      success: *spotted
+      says: >
+        One patch of brush does not move with the wind. It is watching you
+        breathe.
+
+  tracks:
+    - { id: noise, label: Noise you have made, min: 0, max: 3, initial: 0, owner: shared }
+
+  alarms:
+    - id: it-comes
+      label: The stalker comes up the ridge
+      track: noise
+      at: 3
+      gives:
+        - { do: bring, fight: zone-stalker, place: bunker-ridge }
+        - *seen-it
+      says: >
+        Too much noise. The Zone Stalker comes over the lip of the ridge.
+
+  fight:
+    foes:
+      - id: zone-stalker
+        falls:
+          - *seen-it
+          - { do: aim, aim: Spot the stalker, status: complete }

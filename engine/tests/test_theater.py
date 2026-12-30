@@ -24,7 +24,7 @@ from dmcore.theater import (
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SCENARIOS = ROOT / "scenarios"
+SCENARIOS = ROOT / "tests" / "python_games" / "scenarios"
 
 
 class FakeProvider(Provider):

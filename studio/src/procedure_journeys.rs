@@ -4,6 +4,7 @@
 //! a cost, a requirement or an effect works the same wherever it appears. The
 //! Rust core checks the section and plays it. This page never decides a rule.
 use super::*;
+use crate::model::{Book, Scenario, Section, Surface, Threat};
 use crate::{paper, pickers};
 use enedi_core::journeys::{
     self, Problem,
@@ -13,6 +14,7 @@ use rune::TextEdit;
 
 const TOPIC: &str = "@engine.play.topic";
 const OPEN_ROW: &str = "@engine.play.open";
+const OWN_TOPIC: &str = "@story.play.topic";
 
 /// Where a control's choices come from. Each one names the page that adds more.
 #[derive(Clone, Copy, PartialEq)]
@@ -37,6 +39,12 @@ enum From {
     People,
     Party,
     Defences,
+    Aims,
+    Foes,
+    /// Things to find, encounters and people an adventure has written.
+    Features,
+    Encounters,
+    Cast,
     /// Actions that roll, by the id they play under.
     Rolls,
 }
@@ -54,6 +62,24 @@ enum Field {
     Amounts(&'static str, &'static str, From),
     /// One choice for each choice, such as the pile that refills a pile.
     Pairs(&'static str, &'static str, From),
+    /// One of a fixed list for each choice, such as the number an enemy's card
+    /// gives a balance.
+    Named(
+        &'static str,
+        &'static str,
+        From,
+        &'static [(&'static str, &'static str)],
+    ),
+    /// One of a fixed list. Choosing the first takes the setting out.
+    Choice(
+        &'static str,
+        &'static str,
+        &'static [(&'static str, &'static str)],
+    ),
+    /// An answer for each question the check beside this asks.
+    Settled(&'static str, &'static str),
+    /// A result of one type that the check beside this ends with, such as `critical`.
+    Outcome(&'static str, &'static str, &'static str),
     /// A part the author switches on.
     Part(&'static str, &'static str, fn() -> Value, &'static [Field]),
     List(
@@ -145,7 +171,10 @@ const EFFECTS: &[Kind] = &[
         title: "Change the climate",
         needs: Some(From::Climates),
         blank: |id| json!({"do": "climate", "climate": id}),
-        fields: &[One("climate", "Climate", From::Climates, false)],
+        fields: &[
+            One("climate", "Climate", From::Climates, false),
+            One("place", "Where (none is everywhere)", From::Places, true),
+        ],
         rolls: false,
     },
     Kind {
@@ -207,6 +236,87 @@ const EFFECTS: &[Kind] = &[
         fields: &[One("table", "Table", From::Tables, false)],
         rolls: true,
     },
+    Kind {
+        tag: "aim",
+        title: "Set an aim",
+        needs: Some(From::Aims),
+        blank: |id| json!({"do": "aim", "aim": id, "status": "complete"}),
+        fields: &[
+            One("aim", "Aim", From::Aims, false),
+            Choice("status", "It becomes", AIM_STATUSES),
+        ],
+        rolls: false,
+    },
+    Kind {
+        tag: "find",
+        title: "Find or open something",
+        needs: Some(From::Features),
+        blank: |id| json!({"do": "find", "feature": id}),
+        fields: &[One("feature", "Thing at a place", From::Features, false)],
+        rolls: false,
+    },
+    Kind {
+        tag: "bring",
+        title: "Begin an encounter",
+        needs: Some(From::Encounters),
+        blank: |id| json!({"do": "bring", "fight": id}),
+        fields: &[
+            One("fight", "Encounter", From::Encounters, false),
+            One(
+                "place",
+                "At (none is where this happens)",
+                From::Places,
+                true,
+            ),
+        ],
+        rolls: false,
+    },
+    Kind {
+        tag: "send",
+        title: "Send someone away",
+        needs: Some(From::Cast),
+        blank: |id| json!({"do": "send", "person": id}),
+        fields: &[
+            One("person", "Who", From::Cast, false),
+            One("place", "To (none leaves the story)", From::Places, true),
+        ],
+        rolls: false,
+    },
+    Kind {
+        tag: "calm",
+        title: "Make a foe stand down",
+        needs: None,
+        blank: |_| json!({"do": "calm"}),
+        fields: &[One(
+            "foe",
+            "Foe (none is the one this is said or done to)",
+            From::Foes,
+            true,
+        )],
+        rolls: false,
+    },
+    Kind {
+        tag: "end",
+        title: "End the game",
+        needs: None,
+        blank: |_| json!({"do": "end", "outcome": "won"}),
+        fields: &[Choice("outcome", "The players have", ENDINGS)],
+        rolls: false,
+    },
+];
+
+const AIM_STATUSES: &[(&str, &str)] = &[
+    ("complete", "Complete"),
+    ("in_progress", "In progress"),
+    ("failed", "Failed"),
+    ("abandoned", "Abandoned"),
+    ("open", "Open again"),
+];
+const ENDINGS: &[(&str, &str)] = &[("won", "Won"), ("lost", "Lost")];
+const ANSWERED: &[(&str, &str)] = &[
+    ("never", "No, it waits for its own turn"),
+    ("hit", "When the blow lands"),
+    ("always", "Hit or miss"),
 ];
 
 const NEEDS: &[Kind] = &[
@@ -353,6 +463,7 @@ const CHECK: &[Field] = &[
         From::Actions,
         true,
     ),
+    Settled("settled", "What the check asks, settled here"),
     Part("dice", "Roll these dice", blank_dice, DICE),
     Many("plus", "Add these numbers", From::Resources),
     Number("against", "Reach at least", -999, 999),
@@ -364,10 +475,30 @@ const AIMED_CHECK: &[Field] = &[
         From::Actions,
         true,
     ),
+    Settled("settled", "What the check asks, settled here"),
     Part("dice", "Roll these dice", blank_dice, DICE),
     Many("plus", "Add these numbers", From::Resources),
     Number("against", "Reach at least", -999, 999),
     One("opposed", "Raised by the target's", From::Resources, true),
+];
+/// The foe rolls this with its own numbers, against the character it strikes.
+const FOE_CHECK: &[Field] = &[
+    One(
+        "uses",
+        "Use a check from the Engine page",
+        From::Actions,
+        true,
+    ),
+    Settled("settled", "What the check asks, settled here"),
+    Part("dice", "Roll these dice", blank_dice, DICE),
+    Many("plus", "Add the foe's", From::Resources),
+    Number("against", "Reach at least", -999, 999),
+    One(
+        "opposed",
+        "Raised by the character's",
+        From::Resources,
+        true,
+    ),
 ];
 fn blank_check() -> Value {
     json!({"dice": {"count": 1, "sides": 6}, "against": 4})
@@ -386,10 +517,26 @@ const BONUS: &[Field] = &[
 fn blank_bonus() -> Value {
     json!({"by": 1})
 }
+const SHARPER: &[(&str, &str)] = &[
+    ("all", "All of the harm"),
+    ("dice", "Only the dice"),
+    ("most", "The dice, at their highest"),
+];
 const HARM: &[Field] = &[
     One("resource", "Number it harms", From::Resources, false),
     Number("amount", "Harm", 0, 999),
     Part("dice", "Roll for it", blank_dice, DICE),
+    Flag("own", "Add the damage dice written on whoever strikes"),
+    Outcome("from", "Add a number the check gives", "number"),
+    Outcome("twice", "Doubled when the check gives", "boolean"),
+    Outcome("times", "Multiplied by a number the check gives", "number"),
+    Choice("sharper", "A harder blow makes more of", SHARPER),
+    One(
+        "less",
+        "Less this number of whoever is struck, such as armour",
+        From::Resources,
+        true,
+    ),
 ];
 fn blank_harm() -> Value {
     json!({"resource": "", "amount": 1})
@@ -410,6 +557,7 @@ macro_rules! deed {
             Kinds("failure", "On a failure", true),
             List("choose", "The player picks one", "+ Option", blank_pick, PICK),
             Text("says", "Words shown at the table"),
+            Flag("quiet", "Keep it out of sight until its needs are met"),
             Number("limit", "Times each character may do this (0 is no limit)", 0, 99),
         ]
     };
@@ -456,12 +604,39 @@ const PART: &[Field] = &[
 fn blank_part() -> Value {
     json!({"label": "", "harm": 1})
 }
+/// The numbers a scenario writes on an enemy.
+const ENEMY_NUMBERS: &[(&str, &str)] =
+    &[("hp", "Hit points"), ("ac", "Armour"), ("to_hit", "To hit")];
+/// The numbers a book reads from an enemy besides the usual three, each with
+/// its name and the number used when the enemy has none.
+pub(crate) fn enemy_numbers(doc: &Value) -> Vec<(String, String, i64)> {
+    let mut found: Vec<(String, String, i64)> = Vec::new();
+    for foe in rows_of(&doc["journeys"]["fight"]["foes"]) {
+        for (resource, name) in foe["reads"].as_object().into_iter().flatten() {
+            let Some(name) = name.as_str() else { continue };
+            if ENEMY_NUMBERS.iter().any(|(id, _)| *id == name)
+                || found.iter().any(|(id, _, _)| id == name)
+            {
+                continue;
+            }
+            let label = rows_of(&doc["resources"])
+                .find(|row| row["id"] == json!(resource))
+                .and_then(|row| row["label"].as_str())
+                .map_or_else(|| pretty(name), str::to_string);
+            let usual = foe["starts"][resource].as_i64().unwrap_or(0);
+            found.push((name.to_string(), label, usual));
+        }
+    }
+    found
+}
 const MOVE: &[Field] = &[
     Text("label", "Name"),
     Number("copies", "Copies in its deck", 1, 20),
+    Part("check", "It must roll to land", blank_check, FOE_CHECK),
     Part("harm", "Harms someone", blank_harm, HARM),
     Kinds("gives", "What follows", true),
     Many("answers", "Only these defences answer it", From::Defences),
+    Flag("answered", "Whoever is struck must choose a defence"),
 ];
 fn blank_move() -> Value {
     json!({"label": "", "copies": 1})
@@ -524,6 +699,17 @@ const SETS: &[Set] = &[
             One("person", "Who it is said to", From::People, false)
         ),
         aims: true,
+        alone: false,
+    },
+    Set {
+        at: "doings",
+        topic: "world",
+        title: "Things to do",
+        note: "Something that can be done at a place, or anywhere when you choose none. It can cost something, ask for a roll and change the story.",
+        add: "Name something to do",
+        blank: || json!({}),
+        fields: deed!(CHECK, One("place", "Where", From::Places, true)),
+        aims: false,
         alone: false,
     },
     Set {
@@ -605,9 +791,10 @@ const SETS: &[Set] = &[
         fields: &[
             Text("label", "Name"),
             Number("turns", "Every this many turns", 1, 999),
-            Flag("once", "Only once, on that turn"),
+            Flag("once", "Only once, from that turn on"),
             Kinds("needs", "Only while", false),
             Kinds("gives", "What happens", true),
+            Text("says", "Words shown at the table"),
         ],
         aims: false,
         alone: true,
@@ -688,6 +875,7 @@ const SETS: &[Set] = &[
             One("weapon", "Weapon (none is bare hands)", From::Items, true),
             Part("harm", "Harm", blank_harm, HARM),
             Flag("aims", "The attacker may choose a part"),
+            Choice("answered", "The foe struck moves at once", ANSWERED),
         ),
         aims: true,
         alone: false,
@@ -703,6 +891,7 @@ const SETS: &[Set] = &[
             AIMED_CHECK,
             Number("lessens", "Harm it takes off", 0, 999),
             Flag("avoids", "Stops the blow and all that follows it"),
+            Part("harm", "Harm back to whoever struck", blank_harm, HARM),
         ),
         aims: true,
         alone: false,
@@ -716,8 +905,18 @@ const SETS: &[Set] = &[
         blank: || json!({"starts": {}, "health": ""}),
         fields: &[
             Text("label", "Name"),
+            Flag(
+                "others",
+                "Stands for every enemy without an entry of its own",
+            ),
             One("health", "Down when this runs out", From::Resources, false),
             Amounts("starts", "Starts with", From::Resources),
+            Named(
+                "reads",
+                "Opens at the enemy's own",
+                From::Resources,
+                ENEMY_NUMBERS,
+            ),
             List("moves", "Moves", "+ Move", blank_move, MOVE),
             List("parts", "Parts to aim at", "+ Part", blank_part, PART),
             Kinds("falls", "When it falls", true),
@@ -841,6 +1040,19 @@ const CARD_TABLE: &[Field] = &[
     Pairs("reshuffle", "When empty, reshuffle from", From::Piles),
 ];
 
+const DEFEAT: &[Field] = &[Part(
+    "defeat",
+    "The game is lost when a number runs out for every character",
+    blank_defeat,
+    &[
+        One("resource", "Number", From::Resources, false),
+        Text("says", "Words shown at the table"),
+    ],
+)];
+fn blank_defeat() -> Value {
+    json!({"resource": ""})
+}
+
 const TOPICS: &[(&str, &str)] = &[
     ("travel", "Travel"),
     ("growth", "Growth"),
@@ -868,8 +1080,60 @@ fn focus(s: &Studio, key: &str) -> String {
         .unwrap_or_default()
 }
 
-/// The document as it is saved, with the World and Kit pages read in.
+/// The adventure whose own rules are open, instead of a rulebook's.
+fn story(s: &Studio) -> Option<&Scenario> {
+    (s.surface == Surface::Board && s.section == Section::Rules)
+        .then(|| s.open_scenario())
+        .flatten()
+}
+
+fn rulebook(s: &Studio) -> Option<&Book> {
+    match story(s) {
+        Some(scene) => s.books.iter().find(|book| book.id == scene.ruleset),
+        None => s.open_book_doc(),
+    }
+}
+
+fn editable(s: &Studio) -> bool {
+    if story(s).is_some() {
+        s.scenario_editable()
+    } else {
+        s.book_editable()
+    }
+}
+
+/// What the rules read of an adventure, with the edits not saved yet.
+fn telling(scene: &Scenario) -> Value {
+    let enemies = |threat: &Threat| {
+        serde_json::from_str::<Value>(&threat.enemies).unwrap_or_else(|_| json!([]))
+    };
+    let rows = |list: Vec<Value>| Value::Array(list);
+    json!({
+        "play": if scene.play.is_null() { json!({}) } else { scene.play.clone() },
+        "facts": rows(scene.facts.iter().map(|row| json!({"id": row.id, "text": row.text})).collect()),
+        "objectives": rows(scene.aims.iter().map(|row| json!({"name": row.name})).collect()),
+        "locations": rows(scene.places.iter().map(|row| json!({"id": row.id, "name": row.name,
+            "features": row.features.iter().map(|row| json!({"id": row.id, "name": row.name})).collect::<Vec<_>>()})).collect()),
+        "items": rows(scene.items.iter().map(|row| json!({"id": row.id, "name": row.name})).collect()),
+        "encounters": rows(scene.threats.iter().map(|row| json!({"id": row.id, "name": row.name, "enemies": enemies(row)})).collect()),
+        "npcs": rows(scene.people.iter().map(|row| json!({"id": row.id, "name": row.name})).collect()),
+    })
+}
+
+/// The document as it is saved, with the World and Kit pages read in. An
+/// adventure's own rules are joined to its rulebook's, as they are at a table.
 fn document(s: &Studio) -> Value {
+    if let Some(scene) = story(s) {
+        let mut doc = json!({"version": 1, "procedures": []});
+        if let Some(book) = rulebook(s) {
+            if let Some(held) = book.mechanics.get("procedures") {
+                let kit =
+                    json!({"items": book.kit.table("items"), "enemies": book.kit.table("enemies")});
+                doc = journeys::gather(held, &book.world, &kit).unwrap_or_else(|_| held.clone());
+            }
+        }
+        return journeys::bring(&doc, &telling(scene)).unwrap_or(doc);
+    }
     let doc = Value::Object(document_map(s));
     let Some(book) = s.open_book_doc() else {
         return doc;
@@ -887,10 +1151,22 @@ fn read(s: &Studio, path: &str) -> Value {
             .cloned()
             .unwrap_or_default();
     }
+    if let Some(scene) = story(s) {
+        return scene
+            .play
+            .pointer(&format!("/{}", own_path(path)))
+            .cloned()
+            .unwrap_or_default();
+    }
     Value::Object(document_map(s))
         .pointer(&format!("/{path}"))
         .cloned()
         .unwrap_or_default()
+}
+
+/// An adventure keeps its lists without the `journeys` a rulebook puts them in.
+fn own_path(path: &str) -> &str {
+    path.strip_prefix("journeys/").unwrap_or(path)
 }
 
 /// Put a value at a path, making what holds it. `None` takes it out.
@@ -946,7 +1222,37 @@ fn put(node: &mut Value, path: &[&str], value: Option<Value>) {
 }
 
 fn write(s: &mut Studio, path: &str, value: Option<Value>) {
-    if !s.book_editable() {
+    if !editable(s) {
+        return;
+    }
+    // Answers belong to the check they settle, and none settled is no record.
+    let asked = path
+        .rsplit_once('/')
+        .filter(|(all, _)| all.ends_with("/settled"));
+    let value = value.filter(|value| asked.is_none() || *value != json!(""));
+    if let Some(check) = path.strip_suffix("/uses") {
+        let held = read(s, check);
+        if !held["settled"].is_null() && Some(&held["uses"]) != value.as_ref() {
+            write(s, &format!("{check}/settled"), None);
+        }
+    } else if let (None, Some((all, name))) = (&value, asked) {
+        let held = read(s, all);
+        if held
+            .as_object()
+            .is_none_or(|row| row.keys().all(|key| key == name))
+        {
+            if !held.is_null() {
+                write(s, all, None);
+            }
+            return;
+        }
+    }
+    if story(s).is_some() {
+        if let Some(scene) = s.open_scenario_mut() {
+            let steps: Vec<&str> = own_path(path).split('/').collect();
+            put(&mut scene.play, &steps, value);
+            s.dirty = true;
+        }
         return;
     }
     let steps: Vec<&str> = path.split('/').collect();
@@ -1032,12 +1338,22 @@ fn options(s: &Studio, doc: &Value, from: From) -> Vec<(String, String)> {
         From::Tracks => named(&doc["tracks"]),
         From::Facts => named(&doc["facts"]),
         From::Statuses => named(&doc["conditions"]),
+        From::Climates if story(s).is_some() => named(&play["climates"]),
         From::Climates => {
             let mut list = named(&s.world_view()["climates"]);
             more(&mut list, named(&play["climates"]));
             list
         }
+        From::Places if story(s).is_some() => named(&play["places"]),
         From::Places => named(&s.world_view()["places"]),
+        From::Aims => rows_of(&play["aims"])
+            .filter_map(|row| row.as_str())
+            .map(|name| (name.to_string(), name.to_string()))
+            .collect(),
+        From::Foes => named(&play["fight"]["foes"]),
+        From::Features => named(&play["features"]),
+        From::Encounters => named(&play["encounters"]),
+        From::Cast => named(&play["people"]),
         From::Items => named(&play["items"]),
         From::Rewards => named(&play["rewards"]),
         From::Tokens => named(&play["tokens"]),
@@ -1055,6 +1371,16 @@ fn options(s: &Studio, doc: &Value, from: From) -> Vec<(String, String)> {
             .collect(),
         From::People => {
             let mut list: Vec<(String, String)> = Vec::new();
+            if let Some(scene) = story(s) {
+                let people = scene.people.iter();
+                list.extend(people.map(|row| (row.id.clone(), row.name.clone())));
+                for foe in rows_of(&telling(scene)["encounters"])
+                    .flat_map(|fight| rows_of(&fight["enemies"]).collect::<Vec<_>>())
+                {
+                    more(&mut list, named(&json!([foe])));
+                }
+                return list;
+            }
             for story in &s.scenarios {
                 if Some(&story.ruleset) == s.book.as_ref() {
                     let people = story.people.iter();
@@ -1077,6 +1403,11 @@ fn options(s: &Studio, doc: &Value, from: From) -> Vec<(String, String)> {
             list
         }
         From::Rolls => rolls(doc),
+        From::Party if story(s).is_some() => story(s)
+            .into_iter()
+            .flat_map(|scene| &scene.sheets)
+            .map(|row| (row.id.clone(), row.name.clone()))
+            .collect(),
         From::Party => s
             .open_book_doc()
             .map(|book| named(&Value::Array(book.characters.clone())))
@@ -1114,6 +1445,11 @@ fn home(from: From) -> &'static str {
         From::Party => "Characters are added on the Characters page.",
         From::Rolls => "Nothing rolls yet. This raises every roll.",
         From::Defences => "No defences yet. Name one above.",
+        From::Aims => "An adventure names its aims on its Flow tab.",
+        From::Foes => "No foes yet. Name one under Fight.",
+        From::Features => "Add something to a place on the adventure's Places tab.",
+        From::Encounters => "Add an encounter to the adventure first.",
+        From::Cast => "Add someone to the adventure first.",
     }
 }
 
@@ -1341,13 +1677,22 @@ fn field(
             body = body.child(line);
             body
         }
-        Pairs(key, label, from) => {
+        Pairs(key, label, from) | Named(key, label, from, _) => {
             let list = options(s, doc, *from);
             let mut body = col().w_full().gap(8.0);
             for (id, name) in &list {
                 let to = format!("{}/{id}", at(key));
                 let now = held[key][id].as_str().unwrap_or("").to_string();
-                let others: Vec<_> = list.iter().filter(|(one, _)| one != id).cloned().collect();
+                let others: Vec<(String, String)> = match spec {
+                    // A number of the book's own is written on the enemy under the name it has here.
+                    Named(_, _, _, fixed) => fixed
+                        .iter()
+                        .filter(|(one, _)| one != id)
+                        .map(|(one, name)| (one.to_string(), name.to_string()))
+                        .chain([(id.clone(), format!("Own number: {name}"))])
+                        .collect(),
+                    _ => list.iter().filter(|(one, _)| one != id).cloned().collect(),
+                };
                 let chosen = vec![now.clone()];
                 let title = format!("{name}: {}", label.to_lowercase());
                 body = body.child(chips(k, &to.clone(), &title, &others, &chosen, "", {
@@ -1355,6 +1700,74 @@ fn field(
                 }));
             }
             body
+        }
+        Choice(key, label, fixed) => {
+            let to = at(key);
+            let list: Vec<(String, String)> = fixed
+                .iter()
+                .map(|(id, name)| (id.to_string(), name.to_string()))
+                .collect();
+            let usual = fixed[0].0;
+            let now = held[key].as_str().unwrap_or(usual).to_string();
+            chips(k, &at(key), label, &list, &[now], "", move |s, id| {
+                write(s, &to, Some(json!(id)));
+            })
+        }
+        Settled(key, label) => {
+            let asked = questions(doc, &held["uses"]);
+            if asked.is_empty() {
+                return col();
+            }
+            let mut body = col().w_full().gap(8.0).child(paper::label(k, label));
+            for (name, prompt, answers) in asked {
+                let to = format!("{}/{name}", at(key));
+                let now = held[key][&name].as_str().unwrap_or("").to_string();
+                let Some(mut answers) = answers else {
+                    // Answers read from a character are named as the sheet names them.
+                    let label = format!("{prompt} (empty lets the player choose)");
+                    body = body.child(typed(s, k, &to, &label, &now));
+                    continue;
+                };
+                answers.insert(0, (String::new(), "The player chooses".into()));
+                body = body.child(chips(
+                    k,
+                    &to.clone(),
+                    &prompt,
+                    &answers,
+                    &[now],
+                    "",
+                    move |s, id| write(s, &to, (!id.is_empty()).then(|| json!(id))),
+                ));
+            }
+            body
+        }
+        Outcome(key, label, kind) => {
+            let to = at(key);
+            let now = held[key].as_str().unwrap_or("").to_string();
+            // The check is a neighbour of the harm it settles.
+            let beside = path.rsplit_once('/').map_or("", |(beside, _)| beside);
+            let uses = read(s, &format!("{beside}/check/uses"));
+            let list: Vec<(String, String)> = rows_of(&doc["procedures"])
+                .filter(|row| uses.is_string() && row["id"] == uses)
+                .flat_map(|row| rows_of(&row["outputs"]))
+                .filter(|row| row["type"] == *kind && row["name"] != "success")
+                .filter_map(|row| row["name"].as_str())
+                .map(|name| (name.to_string(), pretty(name)))
+                .collect();
+            if list.is_empty() && now.is_empty() {
+                return col();
+            }
+            chips(
+                k,
+                &at(key),
+                label,
+                &list,
+                &[now.clone()],
+                "",
+                move |s, id| {
+                    write(s, &to, (id != now).then(|| json!(id)));
+                },
+            )
         }
         Part(key, label, blank, fields) => {
             let (to, on, blank) = (at(key), !held[key].is_null(), *blank);
@@ -1369,7 +1782,12 @@ fn field(
             ));
             if on {
                 let mut inner = nested();
+                // A check from the Engine page brings its own dice and numbers.
+                let borrowed = held[key]["uses"].is_string();
                 for spec in *fields {
+                    if borrowed && !matches!(spec, One("uses", ..) | Settled(..)) {
+                        continue;
+                    }
                     inner = inner.child(field(s, k, doc, &at(key), &held[key], spec, site));
                 }
                 body = body.child(inner);
@@ -1422,6 +1840,34 @@ fn field(
 }
 
 /// Every rule that rolls and can be raised, by the id it plays under.
+/// What a check asks the player, by the name of the answer. The answers are
+/// `None` where they come from the character's own sheet.
+type Question = (String, String, Option<Vec<(String, String)>>);
+
+fn questions(doc: &Value, uses: &Value) -> Vec<Question> {
+    fn look(steps: &Value, out: &mut Vec<Question>) {
+        for step in rows_of(steps) {
+            let name = step["as"].as_str().unwrap_or("");
+            if step["op"] == "choice" && !name.is_empty() && !out.iter().any(|row| row.0 == name) {
+                let own = rows_of(&step["options"]).any(|row| !row["each"].is_null());
+                let prompt = step["prompt"].as_str().unwrap_or(name).to_string();
+                let answers = (!own).then(|| named(&step["options"]));
+                if own || answers.as_ref().is_some_and(|rows| !rows.is_empty()) {
+                    out.push((name.into(), prompt, answers));
+                }
+            }
+            for key in ["then", "else", "steps"] {
+                look(&step[key], out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for row in rows_of(&doc["procedures"]).filter(|row| uses.is_string() && row["id"] == *uses) {
+        look(&row["steps"], &mut out);
+    }
+    out
+}
+
 fn rolls(doc: &Value) -> Vec<(String, String)> {
     let Ok(expanded) = journeys::expand(doc) else {
         return Vec::new();
@@ -1435,10 +1881,7 @@ fn rolls(doc: &Value) -> Vec<(String, String)> {
 
 /// With a single number to choose from, a new cost already names it.
 fn only_resource(s: &Studio) -> Option<String> {
-    let rows = document_map(s)
-        .get("resources")
-        .map(named)
-        .unwrap_or_default();
+    let rows = named(&document(s)["resources"]);
     (rows.len() == 1).then(|| rows[0].0.clone())
 }
 
@@ -1522,12 +1965,12 @@ fn kinds(
     let mut line = row().w_full().gap(6.0).flex_wrap();
     let mut any = false;
     for kind in known {
-        let list = kind
-            .needs
-            .map(|from| options(s, doc, from))
-            .unwrap_or_default();
-        let Some((first, _)) = list.first().cloned() else {
-            continue;
+        let first = match kind.needs {
+            None => String::new(),
+            Some(from) => match options(s, doc, from).into_iter().next() {
+                Some((first, _)) => first,
+                None => continue,
+            },
         };
         if site.alone && kind.rolls {
             continue;
@@ -1609,6 +2052,17 @@ fn owner(doc: &Value, problem: &str) -> Option<(&'static str, String)> {
     }
 }
 
+/// Where a joined entry was written. An adventure holds only its own.
+fn own_row(s: &Studio, doc: &Value, path: String) -> Option<String> {
+    if story(s).is_none() {
+        return Some(path);
+    }
+    let (list, _) = path.rsplit_once('/')?;
+    let id = &doc.pointer(&format!("/{path}"))?["id"];
+    let at = rows_of(&read(s, list)).position(|row| row["id"] == *id)?;
+    Some(format!("{list}/{at}"))
+}
+
 fn problem_list(s: &Studio, k: &Kit) -> El {
     let doc = document(s);
     let found = problems(s);
@@ -1631,12 +2085,16 @@ fn problem_list(s: &Studio, k: &Kit) -> El {
             ),
         ));
     for (index, problem) in found.iter().enumerate().take(8) {
-        let place = owner(&doc, &problem.path);
+        let place = owner(&doc, &problem.path)
+            .and_then(|(topic, path)| Some((topic, own_row(s, &doc, path)?)));
         let name = place
             .as_ref()
             .map(|(_, path)| title_at(s, path))
             .filter(|name| !name.is_empty())
-            .unwrap_or_else(|| "Play".into());
+            .unwrap_or_else(|| match story(s) {
+                Some(_) => "Rulebook".into(),
+                None => "Play".into(),
+            });
         body = body.child(paper::entry(
             k,
             format!("play-problem-{index}"),
@@ -1669,7 +2127,7 @@ fn title_at(s: &Studio, path: &str) -> String {
         Some(name) => name.into(),
         None => {
             let id = row["id"].as_str().unwrap_or("");
-            let doc = Value::Object(document_map(s));
+            let doc = document(s);
             named_in(&doc["conditions"], id).unwrap_or_else(|| pretty(id))
         }
     }
@@ -1797,6 +2255,12 @@ fn set_section(s: &Studio, k: &Kit, doc: &Value, set: &'static Set) -> El {
         .key(format!("{}-set", key_of(&base)))
         .child(paper::section_title(k, set.title))
         .child(paper::support(k, set.note));
+    if set.at == "fight/foes" && story(s).is_some() {
+        body = body.child(paper::support(
+            k,
+            "Leave out whatever the rulebook already gives every enemy.",
+        ));
+    }
     let site = Site {
         aims: set.aims,
         alone: set.alone,
@@ -1819,12 +2283,23 @@ fn set_section(s: &Studio, k: &Kit, doc: &Value, set: &'static Set) -> El {
             body = body.child(open_row(s, k, doc, &path, set.fields, site));
         }
     }
-    if !s.book_editable() {
+    if !editable(s) {
         return body;
     }
     // Records that already exist on another page are offered by name.
     let found: Vec<(String, String)> = match set.at {
         "climates" => named(&s.world_view()["climates"]),
+        "items" if story(s).is_some() => story(s)
+            .into_iter()
+            .flat_map(|scene| &scene.items)
+            .map(|row| (row.id.clone(), row.name.clone()))
+            .collect(),
+        "fight/foes" if story(s).is_some() => story(s)
+            .into_iter()
+            .flat_map(|scene| &scene.threats)
+            .filter_map(|threat| serde_json::from_str::<Value>(&threat.enemies).ok())
+            .flat_map(|rows| named(&rows))
+            .collect(),
         "items" => kit_names(s, "items"),
         "fight/foes" => kit_names(s, "enemies"),
         "statuses" => named(&doc["conditions"]),
@@ -1970,6 +2445,66 @@ fn travel(s: &Studio, k: &Kit, doc: &Value) -> El {
     body
 }
 
+/// The kinds of rule an adventure can add to its rulebook's.
+const OWN_TOPICS: &[&str] = &["talk", "kit", "fight", "world", "growth"];
+
+fn own_topic(s: &Studio) -> String {
+    let picked = focus(s, OWN_TOPIC);
+    if OWN_TOPICS.contains(&picked.as_str()) {
+        picked
+    } else {
+        OWN_TOPICS[0].into()
+    }
+}
+
+/// An adventure's own talk, usable items, foes and events, on its board.
+pub(crate) fn adventure(s: &Studio) -> El {
+    let Some(scene) = story(s) else {
+        return col();
+    };
+    let k = &shell::paper_kit();
+    let doc = document(s);
+    let open = own_topic(s);
+    let name = |id: &str| {
+        let found = TOPICS.iter().find(|(one, _)| *one == id);
+        found.map_or("", |(_, name)| *name).to_string()
+    };
+    let book = rulebook(s).map_or(scene.ruleset.as_str(), |book| book.name.as_str());
+    let mut body = col()
+        .w_full()
+        .min_w(0.0)
+        .gap(16.0)
+        .child(paper::support(
+            k,
+            &format!("These rules belong to this adventure and join those of {book} when it is played. An entry with the same name as the rulebook's takes its place."),
+        ))
+        .child(paper::option_pills(
+            k,
+            "play-topic",
+            OWN_TOPICS
+                .iter()
+                .map(|id| (id.to_string(), name(id), *id == open))
+                .collect(),
+            |s, id| {
+                remember(s, OWN_TOPIC, id);
+                remember(s, OPEN_ROW, "");
+            },
+        ))
+        .child(problem_list(s, k));
+    let sets = SETS.iter().filter(|set| set.topic == open);
+    // Attacks and defences are how the rulebook fights.
+    for set in sets.filter(|set| !matches!(set.at, "fight/attacks" | "fight/defences")) {
+        body = body.child(set_section(s, k, &doc, set).pt(12.0));
+    }
+    paper::page(
+        k,
+        "story-rules-scroll",
+        "Adventure / Rules",
+        &scene.title,
+        body,
+    )
+}
+
 pub(super) fn page(s: &Studio, k: &Kit) -> El {
     let doc = document(s);
     let open = topic(s);
@@ -2012,6 +2547,16 @@ pub(super) fn page(s: &Studio, k: &Kit) -> El {
         }
         for set in SETS.iter().filter(|set| set.topic == open) {
             body = body.child(set_section(s, k, &doc, set).pt(12.0));
+        }
+        if open == "fight" {
+            let site = Site {
+                aims: false,
+                alone: true,
+            };
+            let held = read(s, "journeys/fight");
+            for spec in DEFEAT {
+                body = body.child(field(s, k, &doc, "journeys/fight", &held, spec, site));
+            }
         }
     }
     let title = TOPICS
@@ -2074,6 +2619,8 @@ fn keep_table(s: &mut Studio, rules: &str, desk: &Desk) {
 
 fn cast(s: &Studio, doc: &Value) -> Vec<Person> {
     let person = |id: String, name: String, kind: &str, template: String| Person {
+        numbers: Default::default(),
+        damage: "1d6".into(),
         location: if kind == "pc" {
             // Every player starts where the Travel page says.
             String::new()
@@ -2173,7 +2720,9 @@ fn press_offer(s: &mut Studio, seat: &str, label: &str, action: &str, target: Op
     let Some((mut desk, _)) = table(s, &doc) else {
         return;
     };
-    let told = match desk.press(seat, action, target) {
+    let written = format!("@engine.play.words.{action}");
+    let words = s.drafts.get(&written).map(|line| line.text.clone());
+    let told = match desk.answer(seat, action, target, words.unwrap_or_default().trim()) {
         Ok(told) => {
             let mut lines = vec![label.to_string()];
             for faces in &told.rolls {
@@ -2193,6 +2742,7 @@ fn press_offer(s: &mut Studio, seat: &str, label: &str, action: &str, target: Op
                 lines.push("Choose how to go on.".into());
             }
             keep_table(s, &doc.to_string(), &desk);
+            s.drafts.remove(&written);
             lines.join("\n")
         }
         Err(reason) => format!("{label}\nRefused: {reason}. Nothing changed."),
@@ -2310,15 +2860,30 @@ fn try_it(s: &Studio, k: &Kit, doc: &Value) -> El {
     body = body.child(screen(k, &panel));
     body = body.child(paper::section_title(k, &format!("{} can", seat.name)));
     for offer in rows_of(&panel["actions"]) {
-        body = body.child(offer_row(k, &seat.id, offer));
+        body = body.child(offer_row(s, k, &seat.id, offer));
     }
     body
 }
 
-fn offer_row(k: &Kit, seat: &str, offer: &Value) -> El {
+fn offer_row(s: &Studio, k: &Kit, seat: &str, offer: &Value) -> El {
     let id = offer["id"].as_str().unwrap_or("").to_string();
     let label = offer["label"].as_str().unwrap_or("").to_string();
     let blocked = offer["blocked"].as_str().unwrap_or("");
+    if offer["write"].is_i64() {
+        let (seat, action, said) = (seat.to_string(), id.clone(), label.clone());
+        let written = format!("@engine.play.words.{id}");
+        return col()
+            .w_full()
+            .gap(6.0)
+            .child(pickers::text_line(k, s, &written, &label, |_, _| {}))
+            .child(press(
+                k,
+                "Send",
+                format!("play-offer-{id}"),
+                false,
+                move |s| press_offer(s, &seat, &said, &action, None),
+            ));
+    }
     let mut line = row().w_full().gap(8.0).flex_wrap().items_center();
     let aimed = offer["target"] == "other";
     if !blocked.is_empty() || !aimed {

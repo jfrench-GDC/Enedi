@@ -40,6 +40,9 @@ fn sidebar(s: &Studio, k: &Kit) -> El {
             .section(reaction_section(s, k, scene)),
         Section::Sheets => side.section(sheet_section(s, k, scene)),
         Section::Stats => return crate::stats::sidebar(s, k),
+        Section::Rules => side
+            .section(people_section(s, k, scene))
+            .section(threat_section(s, k, scene)),
     };
     side.build(k).w(240.0)
 }
@@ -308,7 +311,21 @@ fn main(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
                 .child(shell::kicker(k, &name)),
         );
     }
-    let body = if s.section == Section::Stats {
+    let body = if s.section == Section::Rules {
+        col()
+            .key("board")
+            .w_full()
+            .h_full()
+            .min_w(0.0)
+            .min_h(0.0)
+            .child(head)
+            .child(
+                crate::procedure_ui::journeys_page::adventure(s)
+                    .grow(1.0)
+                    .min_h(0.0)
+                    .min_w(0.0),
+            )
+    } else if s.section == Section::Stats {
         col()
             .key("board")
             .w_full()
@@ -597,13 +614,19 @@ fn board_grid(s: &Studio) -> Shape {
 
 fn section_bar(s: &Studio, k: &Kit) -> El {
     let mut bar = row().key("sections").gap(6.0);
-    for (index, label) in ["Places", "NPCs", "Items", "Gear", "Flow", "Sheets", "Stats"]
-        .iter()
-        .enumerate()
-    {
+    for (index, label) in [
+        (0, "Places"),
+        (1, "NPCs"),
+        (2, "Items"),
+        (3, "Gear"),
+        (4, "Flow"),
+        (7, "Rules"),
+        (5, "Sheets"),
+        (6, "Stats"),
+    ] {
         let on = s.section.index() == index;
         bar = bar.child(
-            Button::new(*label)
+            Button::new(label)
                 .variant(if on {
                     ButtonVariant::Submit
                 } else {
@@ -618,7 +641,7 @@ fn section_bar(s: &Studio, k: &Kit) -> El {
 }
 
 fn inspector(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
-    if s.section == Section::Stats {
+    if !s.shows_board_inspector() {
         // Stats owns the full main pane; RHSP is omitted via shows_board_inspector.
         return col().key("stats-no-inspector").w(0.0).h_full();
     }
@@ -644,7 +667,7 @@ fn graph(s: &Studio, k: &Kit, scene: &crate::model::Scenario) -> (El, [f32; 4]) 
         Section::Weapons => lay_notes(s, item_nodes(s, scene, true)),
         Section::Flow => lay_notes(s, flow_nodes(s, scene)),
         Section::Sheets => lay_notes(s, sheet_nodes(s, scene)),
-        Section::Stats => lay_notes(s, Vec::new()),
+        Section::Stats | Section::Rules => lay_notes(s, Vec::new()),
     };
     let bounds = card_bounds(&laid.cards);
     let mut wires = paint_wires(&laid);
@@ -1997,6 +2020,7 @@ mod tests {
             file: String::new(),
             source_yaml: String::new(),
             source_journal: None,
+            play: Default::default(),
             reactions: Vec::new(),
             description: String::new(),
             setup: String::new(),

@@ -117,6 +117,12 @@ _FIELDS = {
     "text": ("text", "text"),
     "cites": ("list", "list"),
     "gap": ("boolean", "switch"),
+    "new": ("boolean", "switch"),
+    "picked": ("face", "reference"),
+    "clear": ("boolean", "switch"),
+    "gives": ("map", "list"),
+    "keep_cites": ("boolean", "switch"),
+    "write": ("number", "number"),
     "icons": ("map", "list"),
     "die": ("text", "text"),
     "index": ("number", "number"),
@@ -148,6 +154,8 @@ _FIELDS = {
     "who": ("enum", "choice"),
     "of": ("collection", "reference"),
     "indices": ("list", "list"),
+    "by": ("entity", "reference"),
+    "name_as": ("text", "text"),
 }
 
 _ABOUT = {
@@ -494,7 +502,9 @@ PRESENTATION = ("name", "art", "credit", "says", "layout", "rail", "wait")
 
 def _builtin_profile(profile: dict) -> bool:
     from .systems import PROFILES
-    return str(profile.get("id") or "") in PROFILES or profile.get("runtime_status") == "builtin"
+    status = profile.get("runtime_status")
+    # A shipped ruleset whose file holds its own procedures plays those.
+    return status == "builtin" or (status != "procedures" and str(profile.get("id") or "") in PROFILES)
 
 
 def _step_ops(steps, found: set) -> None:
@@ -1257,6 +1267,9 @@ def _judge_journeys(body: dict, compiled: dict, *, any_written: bool) -> None:
     kept = compiled.get("diagnostics") or []
     if not any_written:
         kept = [row for row in kept if row.get("path") not in ("behaviour.procedures", "entry.start")]
+    if body["journeys"].get("fight"):
+        # The compiled document leaves the fight out, so it cannot know this name.
+        kept = [row for row in kept if row.get("message") != "missing reference fight.foes"]
     for row in core_bridge.journeys("diagnose", body):
         kept.append({**_diag(f"procedures.{row['path']}", row["message"], "INVALID"), "repair": row["repair"]})
     compiled["diagnostics"] = kept

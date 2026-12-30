@@ -17,7 +17,8 @@ from tests.test_live_dice import _check, _seat
 
 class MechanicalNeutrality(unittest.TestCase):
     def test_every_shipped_profile_has_an_explicit_route(self):
-        # A legacy route is migration debt. It must never count as Rust coverage.
+        # The books as they were before they held their own steps, which older saves
+        # and the recorded games still name. test_shipped_matrix holds today's books.
         routes = {
             "builtin": "amber brp coc7 contextbound d20 dicebound ember-lite fate fifth fitd "
                        "fourth gumshoe gurps icrpg ore osr quorum storyteller tiny",
@@ -29,7 +30,7 @@ class MechanicalNeutrality(unittest.TestCase):
         from tests.test_m2_check_programs import MODES
 
         expected = {name: route for route, ids in routes.items() for name in ids.split()}
-        shipped = Path(__file__).resolve().parents[1] / "rulesets"
+        shipped = Path(__file__).resolve().parent / "python_games" / "rulesets"
         with patch.object(systems, "OVERLAY_DIR", shipped):
             actual = {p["id"]: p["runtime_status"] for p in systems.list_profiles()}
             self.assertEqual(actual, expected)

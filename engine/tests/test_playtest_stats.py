@@ -30,8 +30,8 @@ from dmcore.synthetic_play import run_automated_playtests, run_synthetic
 
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
-NIGHTMARE = os.path.join(ROOT, "scenarios", "nightmare_dicebound.yaml")
-FATE = os.path.join(ROOT, "scenarios", "fixtures", "fate_minimal.yaml")
+NIGHTMARE = os.path.join(ROOT, "tests", "python_games", "scenarios", "nightmare_dicebound.yaml")
+FATE = os.path.join(ROOT, "tests", "python_games", "scenarios", "fixtures", "fate_minimal.yaml")
 
 
 class PlaytestStatsTests(unittest.TestCase):

@@ -86,13 +86,15 @@ impl Studio {
         }
     }
 
-    /// Append a Dicebound-style card ability (cost / check / effects).
+    /// Append a card ability (cost / check / effects).
     pub fn add_kit_ability(&mut self) {
         let mut abilities = self.kit_abilities();
         let n = abilities.len() + 1;
+        let open = self.book.clone();
+        let cost = self.first_attribute(|book| Some(&book.id) == open.as_ref());
         if self
             .open_book_doc()
-            .is_some_and(|book| book.family == "storyteller")
+            .is_some_and(|book| book.older_family() == "storyteller")
         {
             abilities.push(serde_json::json!({
                 "name": format!("ability_{n}"),
@@ -101,7 +103,7 @@ impl Studio {
         } else {
             abilities.push(serde_json::json!({
                 "name": format!("ability_{n}"),
-                "cost": {"Brawn": 1},
+                "cost": cost,
                 "effect": {"damage": "1d4"},
             }));
         }
@@ -742,7 +744,7 @@ impl Studio {
             .retain(|key, _| !key.starts_with("at.") && !key.starts_with("wp."));
         if self
             .open_book_doc()
-            .is_some_and(|book| book.family == "storyteller")
+            .is_some_and(|book| book.older_family() == "storyteller")
         {
             for field in ["pool", "soak"] {
                 self.drafts

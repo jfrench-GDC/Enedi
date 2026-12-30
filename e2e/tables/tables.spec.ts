@@ -23,6 +23,6 @@ test("two players and a GM keep a procedure table through a failed save and a re
   await play("native_browser_reconnect.mjs", browserName);
 });
 
-test("a player, a second page and a GM keep a catalogue table through a restart", async ({ browserName }) => {
+test("a player, a second page and a GM keep a shipped adventure through a restart", async ({ browserName }) => {
   await play("native_catalog_reconnect.mjs", browserName);
 });

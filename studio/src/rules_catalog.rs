@@ -94,6 +94,7 @@ pub fn load() -> Result<(Vec<Family>, Vec<Book>, KernelCatalog), String> {
                 .as_str()
                 .unwrap_or("")
                 .to_string();
+            fit_steps(book);
         }
         return Ok((families, books, kernel_catalog));
     }
@@ -107,6 +108,35 @@ pub fn load() -> Result<(Vec<Family>, Vec<Book>, KernelCatalog), String> {
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
     Ok((families, books, kernel_catalog))
+}
+
+/// A shipped book's cards with the abilities they had before its steps replaced them.
+#[cfg(test)]
+pub fn kit_before_steps(id: &str) -> Option<crate::model::RulesKit> {
+    serde_json::from_value(runtime()["profiles"][id].get("kit")?.clone()).ok()
+}
+
+/// Fits the rest of a book to the steps it plays by. Each number they name is listed
+/// among the Engine values under its own id. An older card ability whose cost no step can
+/// take is left out, since its step replaced it.
+fn fit_steps(book: &mut Book) {
+    let Some(steps) = book.mechanics.get("procedures").cloned() else {
+        return;
+    };
+    for row in steps["values"].as_array().into_iter().flatten() {
+        if let (Some(id), true) = (row["id"].as_str(), row["initial"].is_i64()) {
+            let listed = book.mechanics.entry(id.to_string());
+            listed.or_insert_with(|| row["initial"].clone());
+        }
+    }
+    if steps["procedures"].as_array().is_none_or(Vec::is_empty) {
+        return;
+    }
+    for item in book.kit.items.values_mut() {
+        if let Some(rows) = item.get_mut("abilities").and_then(Value::as_array_mut) {
+            rows.retain(|row| row["cost"]["resource"].is_string());
+        }
+    }
 }
 
 fn overlays_match_dump() -> bool {
@@ -135,7 +165,11 @@ pub fn reset(book: &Book) -> Result<Book, String> {
     if current.get("revision").and_then(Value::as_str) != Some(book.revision.as_str()) {
         return Err("This ruleset changed on disk. Reload it before restoring defaults.".into());
     }
-    remove_overlay(&id)?;
+    // A shipped ruleset plays by its file, so its defaults are what that file held.
+    match runtime()["overlay_text"][&id].as_str() {
+        Some(shipped) => write_text(&id, shipped)?,
+        None => remove_overlay(&id)?,
+    }
     project(&profile_for(&id)?)
 }
 
@@ -550,6 +584,14 @@ fn save_draft(draft: &Value, as_owner: bool) -> Result<Book, String> {
     if let Some(characters) = draft.get("characters") {
         profile["characters"] = characters.clone();
     }
+    if let Some(creation) = draft.get("creation").filter(|plan| plan.is_object()) {
+        if creation["sections"].is_array() {
+            if let Some(fault) = enedi_core::creation_plan::faults(creation).first() {
+                return Err(format!("Characters: {} ({}).", fault.message, fault.path));
+            }
+        }
+        profile["creation"] = creation.clone();
+    }
     if let Some(character) = draft.get("character") {
         if character.is_object() {
             profile["character"] = character.clone();
@@ -664,6 +706,7 @@ fn merge_overlay(profile: &mut Value, overlay: &Value) {
         "procedures",
         "procedures_history",
         "characters",
+        "creation",
         "character",
         "ruling_sections",
         "starter_party",
@@ -718,7 +761,7 @@ fn finish_profile(profile: &mut Value, overlay: Option<&Value>) {
         .and_then(Value::as_str)
         == Some("quorum_v1");
     profile["engine"] = json!(builtin(&id) || kernels.is_some() || (pinned && !procedures));
-    profile["runtime_status"] = json!(if builtin(&id) {
+    profile["runtime_status"] = json!(if builtin(&id) && !(procedures && stored) {
         "builtin"
     } else if kernels.is_some() && !generated {
         "declarative"
@@ -881,6 +924,7 @@ fn project(profile: &Value) -> Result<Book, String> {
         "advice": profile.get("advice").cloned().unwrap_or(json!([])),
         "forked_from": profile.get("forked_from").cloned().unwrap_or(json!("")),
         "characters": profile.get("characters").cloned().unwrap_or(json!([])),
+        "creation": profile.get("creation").cloned().unwrap_or(json!({})),
         "character_library": character_library(profile),
         "character": profile
             .get("character")
@@ -888,7 +932,9 @@ fn project(profile: &Value) -> Result<Book, String> {
             .cloned()
             .unwrap_or(json!({})),
     });
-    serde_json::from_value(book).map_err(|err| err.to_string())
+    let mut book: Book = serde_json::from_value(book).map_err(|err| err.to_string())?;
+    fit_steps(&mut book);
+    Ok(book)
 }
 
 fn project_chapters(profile: &Value) -> Vec<Value> {
@@ -1072,6 +1118,9 @@ fn character_library(profile: &Value) -> Value {
 }
 
 fn creation_schema(id: &str, profile: &Value) -> Value {
+    if let Some(plan) = crate::creation_check::written_plan(profile) {
+        return enedi_core::creation_plan::form(plan, &json!({}));
+    }
     runtime()["creation"]
         .get(id)
         .cloned()
@@ -2214,7 +2263,10 @@ fn overlay_ids() -> Vec<String> {
 }
 
 fn write_overlay(id: &str, profile: &Value) -> Result<(), String> {
-    let text = stored_overlay(profile)?;
+    write_text(id, &stored_overlay(profile)?)
+}
+
+fn write_text(id: &str, text: &str) -> Result<(), String> {
     let body = json!({"id": id, "text": text, "revision": overlay_hashes().get(id)});
     #[cfg(not(target_arch = "wasm32"))]
     rules_file::save(&overlay_dir(), &body)?;

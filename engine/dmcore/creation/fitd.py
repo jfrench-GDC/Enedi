@@ -93,7 +93,7 @@ def check(profile: dict, draft: dict, roll: str | None, rng: random.Random) -> R
     actions = {a: rated.get(a, start.get(a, 0)) for a in every}
     for a, value in actions.items():
         if value < start.get(a, 0):
-            result.issue(f"{a} cannot drop below the playbook's {start[a]}.")
+            result.issue(f"{a} cannot drop below the playbook's {start.get(a, 0)}.")
         if value > as_int(rules.get("max_dots"), 2):
             result.issue(f"{a} may have at most 2 dots at creation.")
     added = sum(actions.values()) - sum(start.values())

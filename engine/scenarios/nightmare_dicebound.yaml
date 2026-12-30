@@ -1,4 +1,3 @@
-# Written by the scenario editor.
 id: minster-requiem
 built_in: true
 title: The Bell's Red Requiem
@@ -18,80 +17,21 @@ description: |
 
   Yet, as Charles ventures deeper into the murk, he cannot help but feel as though he is being drawn into a trap—a whispering web of fear and shadows, spun by a force that should not be named.
 starting_location: the-dock
-ending_location: the-old-ones-chamber
+ending_location: the-forest
 journal_file: minster_journal.yaml
-setup: The journey across the waters was gruelling, as if the sea itself sought to turn you
-  back. Fog parts on the slipway. The docks lie empty, steeped in a silence that presses the
-  ears. Salt and rot cling to the air. Through it all, a bell tolls—faint, mournful. The skiffman
-  kills the lamp; one hand stays on the tiller, the other on a blade. Jamerson's letter is
-  why you came.
-case_variants:
-  A:
-    lodging: the-inn-room
-    chapel_key_at: the-warehouse
-    chapel_key_feature: watchman-desk
-  B:
-    lodging: the-inn-room
-    chapel_key_at: the-kiosk
-    chapel_key_feature: safe
-  C:
-    lodging: the-kiosk
-    chapel_key_at: the-inn-room
-    chapel_key_feature: desk
+setup: The journey across the waters was gruelling, as if the sea itself sought to turn you back.
+  Fog parts on the slipway. The docks lie empty, steeped in a silence that presses the ears. Salt
+  and rot cling to the air. Through it all, a bell tolls—faint, mournful. The skiffman kills the
+  lamp; one hand stays on the tiller, the other on a blade. Jamerson's letter is why you came.
 npcs:
 - id: the-captain
-  knife:
-    ask:
-      ability: Insight
-      cost:
-        Insight: 1
-    force:
-      ability: Brawn
-      cost:
-        Brawn: 1
-      dc: 12
-      needs_refusal: true
-    revealed_by: ask
   knowledge:
   - The red fog is not natural
-  - A fisher's knife hangs at his belt; he keeps a hand on it, trusts nothing else in this
-    fog, and brings it up when questioned
+  - A fisher's knife hangs at his belt; he keeps a hand on it, trusts nothing else in this fog,
+    and brings it up when questioned
   - He ferried Inspector Jamerson to this slipway about three weeks ago
   - He has not seen or heard of Jamerson since putting him ashore
-  - He does not know where Jamerson went, what he found, or why the town is wrong — only that
-    it feels wrong
-  - He will not invent news of the inspector, the bell, the abbey, or any town secret he has
-    not lived
-  - asked about the bell, the square, the abbey, a plague source, or what hides in town, he
-    hedges or refuses — he does not explain them
-  lines:
-    ask: He will not meet your eye. "The fog is not natural. I brought another man like you
-      in, weeks back — inspector — and never heard of him since. I brought you in too, and
-      I will not stay to see what this place is hiding. I suggest you get back in the skiff."
-      His hand never leaves the fisher's knife at his belt. He holds it like the only thing
-      he trusts in this fog.
-    knife_dc: 12
-    knife_fail: His hand stays on the blade. "This is the only thing I trust in this fog.
-      Find your own."
-    knife_force: You take the knife off his belt. The skiff kicks as he goes over the side,
-      and the red water closes over him. The handle is in your hand. Something in you slips.
-    knife_force_fail: You wrench at the blade and he holds it, knuckles white on the handle.
-      The knife stays on his belt.
-    knife_hold: His hand stays on the blade. He has not offered it.
-    knife_resolve: You speak to the fear in him, and it is enough. His hand leaves the blade.
-      He turns it and sets the handle in your palm. "Bring it back if the fog lets you."
-    plea_dc: 12
-    plea_fail: He shakes his head and pushes off without you. The fog closes over the gap
-      he left, and something in it moves.
-    plea_success: He nods once, already casting off. The slipway shrinks into the red mist.
-      You never see what was waiting in it.
-    stay: You tell him to go. He does not argue. When the skiff is gone the dock is quieter
-      — and then it is not.
-    wait_again: He has already agreed to wait a while. "Not longer than that."
-    wait_dc: 12
-    wait_fail: He will not meet your eye. "I will not stay past what I said. Get back in the
-      skiff, or I leave without you."
-    wait_success: He keeps a hand on the tiller. "A while longer. Not the night."
+  - He knows nothing of the bell, the square, the abbey, or what became of Jamerson
   location: the-dock
   motivations: keep what he saw in the red water to himself; get off Minster-on-Sea
   name: The Skiffman
@@ -101,10 +41,6 @@ npcs:
   relationships:
   - brought Jamerson to shore three weeks ago and never saw him again
   - owes the harbormaster a debt he cannot name
-  sounds:
-    knife_fail: sfx-knife-fail.mp3
-    knife_force: sfx-knife-finesse.mp3
-    knife_resolve: sfx-knife-resolve.mp3
   template_id: the-captain
 - id: the-inn-keeper
   knowledge:
@@ -114,12 +50,11 @@ npcs:
   - Jamerson took the upper room and paid a week in advance
   - he will not talk about the stains on his hands; pressed on them, the plague in him answers
   location: the-inn
-  motivations: keep the inn standing and the town's secrets buried; send Charles away before
-    dusk
+  motivations: keep the inn standing and the town's secrets buried; send Charles away before dusk
   name: Gideon Craddock
   personality: gruff, short-tempered, a widower who will not meet a stranger's eye. He fidgets
-    with a bar cloth to hide the red on his hands, and he mutters to his dead wife as if she
-    were still in the room.
+    with a bar cloth to hide the red on his hands, and he mutters to his dead wife as if she were
+    still in the room.
   relationships:
   - served Inspector Jamerson every night of the week he vanished
   - an occasional word with Ewan Hale, and nothing warmer
@@ -133,11 +68,11 @@ npcs:
   - an old pact with a figure in London brought the plague here
   - the plague is on his own skin; challenge his faith and the man is gone
   location: minster-abbey
-  motivations: keep the Old Ones chamber sealed until the hour; drive the town back to the
-    abbey through fear
+  motivations: keep the Old Ones chamber sealed until the hour; drive the town back to the abbey
+    through fear
   name: Father Malcolm Ainsley
-  personality: gaunt, cryptic, pacing. He preaches the crimson plague as a purification and
-    touches his cassock as if hiding something in it. He will not answer a straight question.
+  personality: gaunt, cryptic, pacing. He preaches the crimson plague as a purification and touches
+    his cassock as if hiding something in it. He will not answer a straight question.
   reacts_to:
   - sigil-true
   relationships:
@@ -154,8 +89,8 @@ npcs:
   motivations: stay at his post; keep Charles out of the deeper racks
   name: Ewan Hale
   personality: silent, stoic, standing where the shadow is thickest. He shudders as if holding
-    pain down, and now and then mutters to someone who is not there. Crimson has reached his
-    hands and his neck.
+    pain down, and now and then mutters to someone who is not there. Crimson has reached his hands
+    and his neck.
   relationships:
   - took orders from a harbormaster who is no longer on the pay list
   - a rare word with Gideon Craddock, and nothing more
@@ -165,10 +100,11 @@ npcs:
   knowledge:
   - what the red things in the water were hauling up
   - the bell's tongue was a gift, not a theft
-  - a scrap of red-seal wax from the warehouse crates is what he wants for a third die
+  - for a scrap of red-seal wax from the warehouse crates he will wake three blank faces on a
+    stranger's dice
   location: the-town-square
-  motivations: trade for proof of the red seal; seed a third die for those who bring him warehouse
-    evidence
+  motivations: trade for proof of the red seal; wake the blank faces of dice for those who bring
+    him warehouse evidence
   name: Mortimer Quilp
   personality: thin, hunched, nasal, giggling at the wrong moment. He keeps a hand on whatever
     he is selling, and the smile lasts too long.
@@ -186,102 +122,26 @@ locations:
     gain: 0.56
   - file: abbey-wind.mp3
     gain: 1.0
-  clock:
-  - after_round: 1
-    do: note
-    text: A whisper rides the waves against the piles — not the sea's voice, and not yours.
-      Gulls cry as if answering it.
-  - after_round: 2
-    do: note
-    text: The skiffman will not meet your eye. "I will not stay to see what this place is
-      hiding. Get back in the skiff, or I leave without you."
-  - after_round: 3
-    do: cast_off
-    text: The skiffman pushes away from the landing. The gap where his boat had been goes dark.
-  - after_round: 4
-    climate: fog
-    do: climate
-    stinger: fog-roll.mp3
-    text: Red fog rolls in over the gap he left. The lantern's glow is a small island
-      of light.
-  - after_round: 5
-    do: close_in
-    stinger: something-approaches.mp3
-  - after_round: 6
-    do: note
-    text: On the planks a grotesque fish lies bloated and slick. It shudders once and bursts,
-      spraying rot into the fog — the smell clings like a hand on the throat.
-  description: Weathered planks under a dock lamp, the hull knocking the pilings. The air
-    is brine and rotting fish. The lamp keeps the slipway lit — for now.
-  draws: red-procession
+  description: Weathered planks under a dock lamp, the hull knocking the pilings. The air is brine
+    and rotting fish. The lamp keeps the slipway lit — for now.
   environment: lit
   exits:
   - the-causeway
   features:
-  - blocked_by: lantern
-    check:
-      ability: Brawn
-      dc: 12
-      partial: 3
-      tag: force
-    cost:
-      Brawn: 1
-    id: barrel
-    mark:
-      check:
-        ability: Vision
-        dc: 12
-        partial: 3
-        tag: perception
-      cost:
-        Vision: 1
-      recall:
-        cost:
-          Insight: 1
-      prose:
-        miss: You lean over the wax. Whatever is scored there will not resolve. The lid stays
-          sealed.
-        seen: Cut into the wax is a crimson sigil — a brand, not a maker's stamp. The lid
-          stays sealed.
+  - id: barrel
     name: Wax-sealed Barrel
-    prose:
-      fail: You set both hands on the waxed lid and pull. The seal holds.
-      open: The wax splits under the wedge. The lid comes up.
-      partial: The lid shifts a finger's width. The wax cracks, then seats again.
-    requires_item: crowbar
-    sounds:
-      fail: sfx-barrel-fail.mp3
-      open: sfx-barrel-open.mp3
-      partial: sfx-barrel-partial.mp3
-    text: A barrel set on the planks. The lid is sealed with wax. The dock lantern sits on
-      top — bare hands will not lift the lid while it burns there.
-    text_unblocked: A barrel set on the planks. The lid is sealed with wax, a pale ring on
-      top where the lantern stood.
+    text: A barrel set on the planks, with the dock lantern burning on top. The lid is sealed
+      with wax, and something is cut into it.
     words:
     - barrel
-  - check:
-      ability: Finesse
-      dc: 12
-      partial: 3
-      tag: force
-    cost:
-      Finesse: 1
-    hidden: true
-    id: crate
+  - id: crate
     name: Salt-crust Crate
-    prose:
-      fail: The salt-crust lid holds. Without a blade to work the seam, the wood will not
-        give.
-      open: The knife works the seam. Salt crust cracks; the lid comes free.
-      partial: The blade finds a seam, then bites salt and sticks. The lid will not lift yet.
-    requires_item: knife
-    text: A crate shoved against the pilings, salted stiff. The lid is wedged shut — a knife
-      and a hard pull might free it.
+    text: A crate shoved against the pilings, salted stiff. The lid is wedged shut, and a blade
+      might find the seam.
     words:
     - crate
     - box
-  - hidden: true
-    id: tide-stairs
+  - id: tide-stairs
     name: Tide-Stairs
     text: Wet steps that drop from the slipway into the red water.
     words:
@@ -290,7 +150,7 @@ locations:
     - steps
   - id: boat
     name: The Skiff
-    text: The skiff that brought you, still knocking the pilings.
+    text: The skiff that brought you, knocking against the pilings.
     words:
     - boat
     - skiff
@@ -302,42 +162,15 @@ locations:
   surface: mud
 - ambience: causeway-water.mp3
   ambience_gain: 0.53
-  clock:
-  - after_round: 1
-    do: note
-    text: Out over the water, flitting lights dance like will-o'-the-wisps.
-  - after_round: 2
-    do: note
-    text: Resounding beats — a booming heart in the sky, not weather.
-  - after_round: 3
-    do: note
-    text: Something takes a step in the red mist ahead of you.
-  description: Stone stairs up from the water, still in the red mist. A ruined kiosk, coin
-    binoculars, and a bin that has not been emptied.
+  description: Stone stairs up from the water, still in the red mist. A ruined kiosk, coin binoculars,
+    and a bin that has not been emptied.
   environment: fog
   exit_locks:
     the-kiosk:
       any:
       - requires_item: kiosk-door-key
-      - requires_forced: true
-      force:
-        check:
-          ability: Brawn
-          dc: 12
-          partial: 2
-          tag: smash
-        cost:
-          Brawn: 2
-        fail_effect:
-          damage: 1
-        label: Shoulder the kiosk door
-        partial_effect:
-          damage: 1
-        prose:
-          fail: You bounce off the kiosk door. The frame holds — your shoulder does not.
-          partial: You crash through the kiosk door — splinters and a hard jar of pain.
-          success: The kiosk door splinters inward. You step into the dark.
-      hint: The kiosk door is locked. Shoulder it (Brawn 2) or find the booth key.
+      - requires_fact: kiosk-open
+      hint: The kiosk door is locked. Shoulder it, or find the booth key.
   exits:
   - the-dock
   - the-town-square
@@ -372,19 +205,8 @@ locations:
   name: The Causeway
   surface: stone
 - ambience: kiosk-roomtone.mp3
-  clock:
-  - after_round: 1
-    do: note
-    text: Chalk on the pinboard catches your eye.
-  - after_round: 2
-    do: note
-    text: A gust flicks a dusty pamphlet open to a woodcut of a monster rising from waves.
-  - after_round: 3
-    do: note
-    text: Under the floorboards something ticks once — then the dark holds still again.
-  description: The kiosk's inside is dark. Moonlight comes through the broken window onto
-    a safe, a dead cash register, a cold candle, and a pinboard of scrawls. A corner has been
-    lived in — blanket, tin cup, Jamerson's hand on a scrap.
+  description: The kiosk's inside is dark. Moonlight comes through the broken window onto a safe,
+    a dead cash register, a cold candle, and a pinboard of scrawls. A corner has been lived in.
   environment: darkness
   exits:
   - the-causeway
@@ -403,22 +225,13 @@ locations:
     - till
   - id: pinboard
     name: The Pinboard
-    text: Notes and scrawls. One torn page looks like Jamerson's hand.
+    text: Notes and scrawls. One torn corner looks like Jamerson's hand.
     words:
     - pinboard
     - notes
     - page
-  - check:
-      ability: Finesse
-      dc: 13
-      partial: 2
-      tag: lockpick
-    id: safe
+  - id: safe
     name: The Farrel Safe
-    prose:
-      fail: The tumblers will not give.
-      open: The safe door swings. Something small waits inside.
-      partial: One tumbler seats; the others hold.
     text: A Farrel, Herring & Co. safe, sinking through rotten boards.
     words:
     - safe
@@ -436,17 +249,9 @@ locations:
   name: The Kiosk
   surface: wood
 - ambience: alley-drone.mp3
-  clock:
-  - after_round: 2
-    do: note
-    text: For a breath the square stills — an eerie calm.
-  - after_round: 4
-    do: note
-    text: Mortimer Quilp's smile finds you across the paving.
-  description: The open heart of Minster-on-Sea. At its centre the old Town Bell stands as
-    a monument — draped, roped, and silent. A weathered sign points to the fish market and
-    a side street. Quilp's stall crouches in a recess.
-  draws: red-procession
+  description: The open heart of Minster-on-Sea. At its centre the old Town Bell stands as a monument
+    — draped, roped, and silent. A weathered sign points to the fish market and a side street.
+    Quilp's stall crouches in a recess.
   environment: fog
   exit_locks:
     minster-abbey:
@@ -460,13 +265,8 @@ locations:
   features:
   - id: bell
     name: The Old Town Bell
-    on_examine:
-      note: A low humming rises from under the cloth — not metal settling, not wind. It crawls
-        the bones behind your eyes. Something in you slips.
-      sanity: -1
-    text: The old Town Bell at the centre of the square — a monument to a time before. Dark
-      cloth is lashed over the bronze; ropes stake it to the paving. Something in it is not
-      still.
+    text: The old Town Bell at the centre of the square — a monument to a time before. Dark cloth
+      is lashed over the bronze; ropes stake it to the paving. Something in it is not still.
     words:
     - bell
     - monument
@@ -498,12 +298,8 @@ locations:
   name: The Town Square
   surface: stone
 - ambience: alley-drone.mp3
-  clock:
-  - after_round: 1
-    do: note
-    text: Boot scrapes echo once, then stop. No one turns the corner.
-  description: A narrow street off the square. One way smells of stale beer and polish — the
-    Harbour Inn. The other runs to the warehouse doors under a rusted sign.
+  description: A narrow street off the square. One way smells of stale beer and polish — the Harbour
+    Inn. The other runs to the warehouse doors under a rusted sign.
   environment: dim
   exits:
   - the-town-square
@@ -525,8 +321,8 @@ locations:
     - doors
   - id: etched-stones
     name: Etched Stones
-    text: Strange symbols cut into the paving toward the square — faded, yet wrong, like an
-      old wound reopened. A torn page is wedged in a crack.
+    text: Strange symbols cut into the paving toward the square — faded, yet wrong, like an old
+      wound reopened. A torn page is wedged in a crack.
     words:
     - symbols
     - stones
@@ -538,15 +334,8 @@ locations:
   name: The Side Street
   surface: stone
 - ambience: fish-market.mp3
-  clock:
-  - after_round: 1
-    do: note
-    text: Maggots work a forgotten tray. The market does not mind.
-  - after_round: 3
-    do: note
-    text: A stall cloth lifts with no wind.
-  description: Stalls stand empty under the rot of old catch. Crates and barrels lie stacked
-    and tipped. Red veins crawl the cobbles. A lane between them points into a back alley.
+  description: Stalls stand empty under the rot of old catch. Crates and barrels lie stacked and
+    tipped. Red veins crawl the cobbles. A lane between them points into a back alley.
   environment: fog
   exits:
   - the-town-square
@@ -554,10 +343,6 @@ locations:
   features:
   - id: market-crates
     name: The Stacked Crates
-    on_examine:
-      note: The crates burst. Two writhing masses spill onto the cobbles — wet, faceless,
-        and hungry.
-      wake_encounter: fish-market-masses
     text: Crates of old catch, wet and wrong. Something has swollen the wood from inside.
     words:
     - crates
@@ -595,13 +380,8 @@ locations:
   name: The Fish Market
   surface: wood
 - ambience: alley-drone.mp3
-  clock:
-  - after_round: 2
-    do: draw
-    encounter: red-procession
-    text: Something steps into the alley with you.
-  description: Wet brick and refuse. The alley opens toward the walled garden. From here you
-    can smell kitchen smoke from the inn's rear.
+  description: Wet brick and refuse. The alley opens toward the walled garden. From here you can
+    smell kitchen smoke from the inn's rear.
   environment: dim
   exits:
   - the-fish-market
@@ -626,18 +406,13 @@ locations:
   name: The Back Alley
   surface: stone
 - ambience: garden-wind.mp3
-  clock:
-  - after_round: 1
-    do: note
-    text: Something crashes beyond the wall. The forest door is the way that does not lead
-      back into the red.
   description: Overgrown beds and a rusted gate. One door returns to the Harbour Inn's garden
     wall. Beyond the far wall the trees stand close.
   environment: dim
   exit_locks:
     the-forest:
-      hint: The forest door will not open — you need the escape key, and the town must already
-        be coming apart.
+      hint: The forest door will not open. It wants a key, and the town has not let go of you
+        yet.
       requires_fact: abomata-fallen
       requires_item: escape-key
   exits:
@@ -661,8 +436,7 @@ locations:
     - door
   - id: overgrown-bed
     name: Overgrown Beds
-    text: Tangled beds and damp earth. Something pale may have knelt here; a scrap of paper
-      lies under the thorns.
+    text: Tangled beds and damp earth. A scrap of paper lies under the thorns.
     words:
     - beds
     - garden
@@ -674,23 +448,16 @@ locations:
   name: The Walled Garden
   surface: gravel
 - ambience: forest-night.mp3
-  description: Wet earth and close trees. The town's fog thins to ordinary mist. Behind you,
-    Minster-on-Sea burns its own name.
+  description: Wet earth and close trees. The town's fog thins to ordinary mist. Behind you, Minster-on-Sea
+    burns its own name.
   environment: dim
   exits: []
   id: the-forest
   name: The Forest Edge
   surface: leaves
 - ambience: inn-house-night.mp3
-  clock:
-  - after_round: 1
-    do: note
-    text: A floorboard creaks hard in the empty room. Your feet are still.
-  - after_round: 3
-    do: note
-    text: Craddock's warning hardens. He hides the red on his hands in the bar cloth.
-  description: Gideon Craddock's common room. Tables set for a night that never came. Doors
-    lead to the kitchen and upstairs to Room 3. Street and garden doors keep two ways out.
+  description: Gideon Craddock's common room. Tables set for a night that never came. Doors lead
+    to the kitchen and upstairs to Room 3. Street and garden doors keep two ways out.
   environment: lit
   exits:
   - the-side-street
@@ -716,13 +483,8 @@ locations:
   name: The Harbour Inn
   surface: wood
 - ambience: kiosk-roomtone.mp3
-  clock:
-  - after_round: 1
-    do: note
-    text: The window sash ticks. No wind moves the fog beyond the glass.
-  description: Room 3. A rented upper room at the Harbour Inn. The bed is unslept. Papers
-    are pinned and torn. This is where Jamerson worked — when the variant says so, the full
-    trail is here.
+  description: Room 3. A rented upper room at the Harbour Inn. The bed is unslept. Papers are
+    pinned and torn. This is where Jamerson worked.
   environment: dim
   exits:
   - the-inn
@@ -751,12 +513,8 @@ locations:
   name: Jamerson's Room
   surface: wood
 - ambience: inn-house-night.mp3
-  clock:
-  - after_round: 2
-    do: note
-    text: A pot lid rattles once on the cold hob.
-  description: Grease and iron. A stair drops to the larder. Knives are gone from the block;
-    one remains.
+  description: Grease and iron. A stair drops to the larder. Knives are gone from the block; one
+    remains.
   environment: dim
   exits:
   - the-inn
@@ -780,12 +538,8 @@ locations:
   name: The Kitchen
   surface: wood
 - ambience: larder-basement.mp3
-  clock:
-  - after_round: 1
-    do: note
-    text: Drips count time in the dark.
-  description: Cool stone and hanging hooks. Behind a false rack the brickwork is newer —
-    a hidden door into the smugglers' tunnels.
+  description: Cool stone and hanging hooks. Behind an empty meat rack the brickwork is newer
+    than the rest.
   environment: darkness
   exit_locks:
     the-smugglers-tunnels:
@@ -797,47 +551,28 @@ locations:
   features:
   - id: rack
     name: The Meat Rack
-    text: Empty hooks. The wall behind is wrong.
+    text: Empty hooks. The brick behind them is newer than the wall.
     words:
     - rack
     - hooks
-  - check:
-      ability: Vision
-      dc: 11
-      partial: 2
-      tag: search
-    id: hidden-door
+  - id: hidden-door
     name: The Hidden Door
-    prose:
-      fail: The wall stays a wall.
-      open: The false rack swings. A black mouth opens into the tunnels.
-      partial: You feel a seam; it will not open yet.
-    text: Newer brick set into older stone. A seam a hand can find.
+    text: The false rack stands open on a passage into the smugglers' tunnels.
     words:
     - door
     - brick
     - hidden
     - seam
+    hidden: true
   id: the-basement
   music: chamber-doomed.mp3
   name: The Larder
   surface: stone
 - ambience: tunnels-echo.mp3
-  clock:
-  - after_round: 1
-    do: note
-    text: A tripwire scrapes. You freeze; it holds.
-  - after_round: 3
-    do: note
-    text: Wet footsteps that are not yours stop when you stop.
-  description: Narrow winding passages under the town. One branch climbs to the warehouse.
-    Another ends at a grate toward the docks — and a body leans against it. A third runs toward
-    the crypt.
-  draws: crawling-hunger
+  description: Narrow winding passages under the town. One branch climbs to the warehouse. Another
+    ends at a grate toward the docks — and a body leans against it. A third runs toward the crypt.
   environment: darkness
   exit_locks:
-    the-basement:
-      hint: The way back to the larder is open once you have come through.
     the-dock:
       hint: The dock grate is locked. The Night Watchman keeps that key.
       requires_item: dock-grate-key
@@ -849,8 +584,8 @@ locations:
   features:
   - id: dock-grate
     name: The Dock Grate
-    text: Iron grate toward the slipway. Inspector Jamerson leans against it, coat dark with
-      tunnel damp. His journal is under one hand.
+    text: Iron grate toward the slipway. Inspector Jamerson leans against it, coat dark with tunnel
+      damp. His journal is under one hand.
     words:
     - grate
     - body
@@ -874,31 +609,15 @@ locations:
   name: The Smuggler's Tunnels
   surface: stone
 - ambience: warehouse-drone.mp3
-  clock:
-  - after_round: 1
-    do: note
-    text: Befouled air billows from the racks.
-  - after_round: 3
-    do: note
-    text: Hale's silence breaks. He will not be asked about the red-seal crates again.
-  description: Ewan Hale's watch. Rusted racks, red-sealed crates, a desk in the shadow, and
-    a hatch into the tunnels.
+  description: Ewan Hale's watch. Rusted racks, red-sealed crates, a desk in the shadow, and a
+    hatch into the tunnels.
   environment: dim
   exits:
   - the-side-street
   - the-smugglers-tunnels
   features:
-  - check:
-      ability: Brawn
-      dc: 11
-      partial: 2
-      tag: force
-    id: red-seal-crate
+  - id: red-seal-crate
     name: Red-Seal Crate
-    prose:
-      fail: The wax holds.
-      open: The wax splits. A shard of the red seal comes free.
-      partial: A hairline crack, then the seal seats again.
     text: A crate stamped with the same red seal as the slipway barrels.
     words:
     - crate
@@ -923,13 +642,6 @@ locations:
   name: The Warehouse
   surface: wood
 - ambience: abbey-wind.mp3
-  clock:
-  - after_round: 2
-    do: note
-    text: A door slams in the nave — no wind, no hand you can see.
-  - after_round: 4
-    do: note
-    text: Ainsley's eyes flick to his cassock and back to you.
   description: Father Ainsley's nave. Cold wax and repentance. A locked gate faces the square;
     stone steps descend to the crypt. He keeps something in his cassock.
   environment: dim
@@ -939,8 +651,7 @@ locations:
   features:
   - id: altar
     name: The Altar
-    text: Bare except for a ring of red wax. A torn leaf of Jamerson's hand may lie among
-      the wax.
+    text: Bare except for a ring of red wax. A torn leaf in Jamerson's hand lies among it.
     words:
     - altar
     - shrine
@@ -952,7 +663,7 @@ locations:
     - door
   - id: cassock-chest
     name: The Vestry Chest
-    text: Ainsley's keeping. The preacher's seal may rest here — or on him.
+    text: Ainsley's own chest. He watches you look at it.
     words:
     - chest
     - vestry
@@ -973,13 +684,9 @@ locations:
   name: Minster Abbey
   surface: stone
 - ambience: crypt-eerie.mp3
-  clock:
-  - after_round: 2
-    do: note
-    text: A dead mouse lies stiff on the stone, milky eyes following as you pass.
-  description: Damp stone beneath the abbey. An empty open coffin. A shrine of wax and rope.
-    One stair climbs to the chapel. A sealed arch waits for the preacher's seal — the Old
-    Ones chamber.
+  description: Damp stone beneath the abbey. An empty open coffin. A shrine of wax and rope. One
+    stair climbs to the chapel. A sealed arch fills the far wall, with a recess in it the shape
+    of a seal.
   environment: darkness
   exit_locks:
     the-old-ones-chamber:
@@ -1014,12 +721,8 @@ locations:
   name: The Crypt
   surface: stone
 - ambience: crypt-eerie.mp3
-  clock:
-  - after_round: 1
-    do: note
-    text: The chant does not need mouths. It is already in the stone.
-  description: A circular room under the crypt. Cultists and townsfolk freeze mid-rite around
-    a pit of red light. The summoning is finishing. The town above is about to wake the bell.
+  description: A circular room under the crypt. Cultists and townsfolk stand frozen mid-rite around
+    a pit of red light. The summoning is nearly finished.
   environment: darkness
   exits:
   - the-crypt
@@ -1043,172 +746,62 @@ locations:
   name: The Old Ones Chamber
   surface: stone
 items:
-- abilities:
-  - cost:
-      Finesse: 1
-    effect:
-      damage: 1d4
-    name: quick_slash
-  - check:
-      ability: Finesse
-      dc: 14
-      partial: 2
-      tag: cut
-    cost:
-      Brawn: 1
-      Finesse: 1
-    effect:
-      damage: 1d6+1
-    name: hard_stab
-    partial_effect:
-      damage: 1d4
-  found: On the skiffman's belt. He has not offered it.
-  held_by: the-captain
+- found: The skiffman's own blade, worn thin with sharpening.
   id: knife
   kind: weapon
   name: Fisher's Knife
-  notes: On the skiffman's belt. He has not offered it.
+  notes: The skiffman's own blade, worn thin with sharpening.
   template_id: knife
-- abilities:
-  - cost:
-      Brawn: 1
-    effect:
-      grant:
-      - coins
-      journal: Harbour Log — the red thing took the seal-wax.
-    name: pry
-  at: the-dock
-  feature: crate
-  found: Lying where the crate meets the planks.
+- found: An iron wedge, long as a forearm.
   id: crowbar
   kind: tool
   name: Iron Wedge
-  notes: Lying where the crate meets the planks.
+  notes: An iron wedge, long as a forearm.
   template_id: crowbar
-  tucked: true
-- abilities:
-  - check:
-      ability: Vision
-      dc: 12
-      partial: 3
-      tag: perception
-    cost:
-      Vision: 1
-    effect:
-      journal: Red Sigil — the barrel's mark matches the seal in the abbey; the same red as
-        the fog.
-      learn:
-      - sigil-true
-      sanity: 1
-    fail_effect:
-      sanity: -1
-    name: decipher
-    partial_effect:
-      journal: You glimpse a shape in the mark — almost a sigil.
-  at: the-dock
+- at: the-dock
   feature: barrel
   found: Still burning, set on the barrel.
   id: lantern
   kind: tool
-  light: 2
   name: Dock Lantern
   notes: Still burning, set on the barrel.
   template_id: lantern
   tucked: false
 - at: the-causeway
-  discovers:
-  - the-side-street
-  - the-inn
-  - the-inn-room
-  effect:
-    learn:
-    - lodging-trail
-    - lodging-address
   feature: rubbish-bin
   found: Crumpled in the refuse, initialed J.
   id: lodging-receipt
-  journal: Jamerson rented Room 3 at the Harbour Inn.
   kind: clue
   name: Lodging Receipt
   notes: Jamerson rented Room 3 at the Harbour Inn.
   template_id: lodging-receipt
   text: Room 3, upper floor, Harbour Inn. Paid a week. — J.
   tucked: true
-  variant:
-  - A
-  - B
-- at: the-causeway
-  discovers:
-  - the-kiosk
-  - the-causeway
-  effect:
-    learn:
-    - lodging-trail
-  feature: rubbish-bin
-  found: 'A rusted kiosk key-tag in the refuse: "Leave it at the counter — won''t need it
-    after tonight."'
-  id: lodging-receipt-kiosk
-  journal: Jamerson used the causeway kiosk as a hideout.
-  kind: clue
-  name: Kiosk Note
-  notes: Jamerson used the causeway kiosk as a hideout.
-  template_id: lodging-receipt-kiosk
-  text: Kiosk key tag in Jamerson's scratch.
-  tucked: true
-  variant:
-  - C
 - at: the-fish-market
-  discovers:
-  - the-inn
-  - the-inn-room
-  effect:
-    learn:
-    - lodging-trail
   feature: matchbook-crack
   found: 'Harbour Inn matchbook; Jamerson''s hand inside: "Quiet enough, can work here."'
   id: inn-matchbook
-  journal: The matchbook points to the Inn as Jamerson's workroom.
   kind: clue
-  kindles: true
   name: Inn Matchbook
   notes: The matchbook points to the Inn as Jamerson's workroom.
   template_id: inn-matchbook
   tucked: true
-  variant:
-  - A
-  - B
-- at: the-dock
-  discovers:
-  - the-causeway
-  - the-town-square
-  - the-side-street
-  - the-fish-market
-  - the-inn
-  - the-warehouse
-  - the-garden
-  feature: barrel
-  found: Folded under the seal-wax.
+  text: 'Inside the cover, in his hand: "Quiet enough, can work here."'
+- found: Folded under the seal-wax.
   id: harbour-chart
-  journal: 'The chart shows the streets off the square: side street to inn and warehouse;
-    market to alley and garden.'
   kind: document
   name: Harbour Chart
   notes: 'The chart shows the streets off the square: side street to inn and warehouse; market
     to alley and garden.'
   template_id: harbour-chart
-  text: The slipway, causeway, square, side street to the inn and warehouse, fish market to
-    the back alley and garden — the town inked in salt.
-  tucked: true
+  text: The slipway, causeway, square, side street to the inn and warehouse, fish market to the
+    back alley and garden — the town inked in salt.
 - found: The letter that brought you to Minster-on-Sea.
   id: jamersons-letter
-  journal: Jamerson wrote a week after landing — two weeks before you arrived — asking for
-    help on a missing girl that already felt like the edge of a larger case.
   kind: document
   name: Jamerson's Letter
   notes: Jamerson wrote a week after landing — two weeks before you arrived — asking for help
     on a missing girl that already felt like the edge of a larger case.
-  sounds:
-    read: sfx-paper-read.mp3
   template_id: jamersons-letter
   text: |
     Minster-on-Sea
@@ -1232,19 +825,13 @@ items:
 
     — Jamerson
 - at: the-smugglers-tunnels
-  effect:
-    learn:
-    - jamerson-found
-    - notes-deciphered
   feature: dock-grate
-  found: Under the inspector's hand at the dock grate — his last entry.
+  found: 'Under the inspector''s hand at the dock grate: his last entry.'
   id: jamersons-journal
-  journal: Jamerson died at the dock grate. The priest lied. The chamber under the crypt is
-    the wound.
   kind: document
   name: Jamerson's Journal
-  notes: Jamerson died at the dock grate. The priest lied. The chamber under the crypt is
-    the wound.
+  notes: Jamerson died at the dock grate. The priest lied. The chamber under the crypt is the
+    wound.
   template_id: jamersons-journal
   text: |
     I fear this will be my last note, penned here in the smothering dark of the crypt. They know I
@@ -1267,7 +854,6 @@ items:
   feature: desk
   found: A torn leaf from Jamerson's journal among the desk papers.
   id: jamerson-page-1
-  journal: Jamerson already felt the townsfolk turning — the ichor in their souls.
   kind: document
   name: Jamerson's Journal — Page 1
   notes: Jamerson already felt the townsfolk turning — the ichor in their souls.
@@ -1278,31 +864,10 @@ items:
     darkness that clings to their minds like damp fog. The ichor, if it is indeed what I suspect, has
     seeped into their very souls.
   tucked: true
-  variant:
-  - A
-  - B
-- at: the-kiosk
-  feature: pinboard
-  found: A torn leaf pinned among the kiosk scrawls — Jamerson's hand.
-  id: jamerson-page-1-kiosk
-  journal: Jamerson already felt the townsfolk turning — the ichor in their souls.
-  kind: document
-  name: Jamerson's Journal — Page 1
-  notes: Jamerson already felt the townsfolk turning — the ichor in their souls.
-  template_id: jamerson-page-1-kiosk
-  text: |
-    The townsfolk look upon me with distrust. It's as if I wear the very contagion I seek to uncover.
-    Every face I meet is etched with a wary, haunted look—as if they know something I do not, some
-    darkness that clings to their minds like damp fog. The ichor, if it is indeed what I suspect, has
-    seeped into their very souls.
-  tucked: true
-  variant:
-  - C
 - at: the-side-street
   feature: etched-stones
   found: Wedged in the etched stones toward the square.
   id: jamerson-page-2
-  journal: Symbols near the bell. A townsman muttered of a Sealed Old One.
   kind: document
   name: Jamerson's Journal — Page 2
   notes: Symbols near the bell. A townsman muttered of a Sealed Old One.
@@ -1314,14 +879,9 @@ items:
     signs tied to the ichor, or to something far older?
   tucked: true
 - at: the-warehouse
-  effect:
-    learn:
-    - evidence-warehouse
   feature: watchman-desk
   found: A charred shipment note tucked in Hale's desk.
   id: jamerson-page-3
-  journal: Special consignments from London bear the underground seal. The church may be receiving
-    them.
   kind: document
   name: Jamerson's Journal — Page 3
   notes: Special consignments from London bear the underground seal. The church may be receiving
@@ -1337,7 +897,6 @@ items:
   feature: stall
   found: Outside Quilp's stall — a torn page speaking of a Crimson Gift.
   id: jamerson-page-4
-  journal: Quilp knows of a Crimson Gift — favor from those beyond. The ichor may be ritual.
   kind: document
   name: Jamerson's Journal — Page 4
   notes: Quilp knows of a Crimson Gift — favor from those beyond. The ichor may be ritual.
@@ -1352,7 +911,6 @@ items:
   feature: bell
   found: Wedged under a rope at the old Town Bell.
   id: jamerson-page-5
-  journal: The silent bell still tolls at night. Fear answers when it is named.
   kind: document
   name: Jamerson's Journal — Page 5
   notes: The silent bell still tolls at night. Fear answers when it is named.
@@ -1367,7 +925,6 @@ items:
   feature: graveyard
   found: Stuck to a headstone where red ichor pools in the abbey yard.
   id: jamerson-page-6
-  journal: Graveyard ichor moved from his hand. A living blight — not a mere contagion.
   kind: document
   name: Jamerson's Journal — Page 6
   notes: Graveyard ichor moved from his hand. A living blight — not a mere contagion.
@@ -1384,7 +941,6 @@ items:
   feature: overgrown-bed
   found: Under the thorns in the walled garden.
   id: jamerson-page-7
-  journal: A hollow-eyed woman touched him in the garden and fled with a warning.
   kind: document
   name: Jamerson's Journal — Page 7
   notes: A hollow-eyed woman touched him in the garden and fled with a warning.
@@ -1396,18 +952,12 @@ items:
     cold and damp, like the fog itself.
   tucked: true
 - at: minster-abbey
-  effect:
-    learn:
-    - evidence-chapel
   feature: altar
   found: Among the red wax on the abbey altar.
   id: jamerson-page-8
-  journal: Ainsley's sermons reek of fear-worship. Jamerson suspected the shipments — and
-    the priest.
   kind: document
   name: Jamerson's Journal — Page 8
-  notes: Ainsley's sermons reek of fear-worship. Jamerson suspected the shipments — and the
-    priest.
+  notes: Ainsley's sermons reek of fear-worship. Jamerson suspected the shipments — and the priest.
   template_id: jamerson-page-8
   text: |
     The priest avoids me, his sermons twisted with fevered talk of redemption through fear, of
@@ -1419,7 +969,6 @@ items:
   feature: tripwire
   found: Near the tripwire in the smugglers' tunnels.
   id: jamerson-page-9
-  journal: He watched ichor writhe on a handkerchief. Alive. Profane. Far from its source.
   kind: document
   name: Jamerson's Journal — Page 9
   notes: He watched ichor writhe on a handkerchief. Alive. Profane. Far from its source.
@@ -1434,7 +983,6 @@ items:
   feature: refuse
   found: Among the refuse — the torn notebook scrap was his.
   id: jamerson-page-10
-  journal: Cloaked watchers in the alleys. The noose was already around him.
   kind: document
   name: Jamerson's Journal — Page 10
   notes: Cloaked watchers in the alleys. The noose was already around him.
@@ -1445,33 +993,10 @@ items:
     know of my investigation, then I may have drawn the ire of something vast and unseen. I must tread
     carefully, lest I find myself swallowed by the very darkness I seek to illuminate.
   tucked: true
-- abilities:
-  - check:
-      ability: Vision
-      dc: 11
-      partial: 2
-      tag: puzzle
-    cost:
-      Vision: 1
-    effect:
-      journal: The fragments name the cellar door and the preacher's seal.
-      learn:
-      - notes-deciphered
-      - lodging-found
-    fail_effect:
-      sanity: -1
-    name: assemble
-    partial_effect:
-      journal: Half a map of the tunnels — not enough yet.
-  at: the-inn-room
-  effect:
-    learn:
-    - notes-deciphered
-    - lodging-found
+- at: the-inn-room
   feature: desk
   found: Working scraps — not journal prose, but the path he meant you to walk.
   id: jamerson-notes
-  journal: Jamerson's notes point under the inn and toward the chapel seal.
   kind: clue
   name: Jamerson's Working Notes
   notes: Jamerson's notes point under the inn and toward the chapel seal.
@@ -1482,153 +1007,66 @@ items:
     …chapel altar, red wax — preacher's seal in the cassock chest opens the arch…
     …do not open the chamber until you must…
   tucked: true
-  variant:
-  - A
-  - B
-- at: the-kiosk
-  effect:
-    learn:
-    - notes-deciphered
-    - lodging-found
-  feature: hideout-corner
-  found: Jamerson's scrap from the kiosk corner.
-  id: kiosk-notes
-  journal: He hid in the kiosk and wrote of the cellar and the seal.
-  kind: clue
-  name: Hideout Scrap
-  notes: He hid in the kiosk and wrote of the cellar and the seal.
-  template_id: kiosk-notes
-  text: |
-    Left the Inn. Safer here. Cellar door behind the false rack — tunnels.
-    Same crimson seal on the warehouse crates. Preacher's seal opens the crypt arch.
-    Mayhew: if you find this, finish it.
-  tucked: true
-  variant:
-  - C
 - at: the-inn
   feature: bar
   found: A stub of candle beside the rinsed glass.
   id: candle
   kind: tool
-  light: 1
   name: Stub of Candle
   notes: A stub of candle beside the rinsed glass.
   template_id: candle
   tucked: false
-- abilities:
-  - check:
-      ability: Brawn
-      dc: 12
-      partial: 2
-      tag: smash
-    cost:
-      Brawn: 1
-    effect:
-      damage: 2
-    name: Swing
-    partial_effect:
-      damage: 1
-  at: the-dock
+- at: the-dock
   found: A board studded with nails, leaning by the lamp post. One swing and it comes apart.
   id: nail-board
-  improvised: true
   kind: improvised
   name: The Nail Board
   notes: A board studded with nails, leaning by the lamp post. One swing and it comes apart.
   template_id: nail-board
-  uses: 1
-- abilities:
-  - check:
-      ability: Finesse
-      dc: 12
-      partial: 2
-      tag: throw
-    cost:
-      Finesse: 1
-    effect:
-      damage: 2
-    name: hurl_bottle
-    partial_effect:
-      damage: 1
-  at: the-inn
+- at: the-inn
   feature: bar
   found: A rinsed bottle, empty and ready to break.
   id: bottle
-  improvised: true
   kind: improvised
   name: Rinsed Bottle
   notes: A rinsed bottle, empty and ready to break.
   template_id: bottle
-  uses: 1
-- abilities:
-  - check:
-      ability: Brawn
-      dc: 13
-      partial: 2
-      tag: smash
-    cost:
-      Brawn: 1
-    effect:
-      damage: 3
-    name: swing_chair
-    partial_effect:
-      damage: 1
-  at: the-inn
+- at: the-inn
   feature: bar
   found: A rush-seat chair, lighter than it looks.
   id: chair
-  improvised: true
   kind: improvised
   name: Rush-seat Chair
   notes: A rush-seat chair, lighter than it looks.
   template_id: chair
-  uses: 1
-- abilities:
-  - check:
-      ability: Brawn
-      dc: 12
-      partial: 2
-      tag: smash
-    cost:
-      Brawn: 1
-    effect:
-      damage: 2
-    name: swing_plank
-    partial_effect:
-      damage: 1
-  at: the-warehouse
+- at: the-warehouse
   found: A loose plank leaning against the racks.
   id: plank
-  improvised: true
   kind: improvised
   name: Loose Plank
   notes: A loose plank leaning against the racks.
   template_id: plank
-  uses: 1
-- at: the-warehouse
-  feature: red-seal-crate
-  found: A shard of red wax bearing the seal. Quilp asked for proof like this.
+- found: A shard of red wax bearing the seal.
   id: red-seal-scrap
   kind: clue
   name: Wax Seal Scrap
-  notes: A shard of red wax bearing the seal. Quilp asked for proof like this.
+  notes: A shard of red wax bearing the seal.
   template_id: red-seal-scrap
-  tucked: true
+  text: Half a crimson sigil, pressed deep. The other half is still on the crate.
 - at: the-warehouse
   feature: watchman-desk
   found: A heavy key tagged "grate — slipway". Hale's charge.
   id: dock-grate-key
-  journal: The Night Watchman's key opens the tunnel grate to the docks.
   kind: key
   name: Dock Grate Key
   notes: The Night Watchman's key opens the tunnel grate to the docks.
   template_id: dock-grate-key
   tucked: true
+  text: 'A tag on a loop of string: "grate, slipway".'
 - at: the-causeway
   feature: rubbish-bin
   found: A brass ticket-booth key, green with salt, half-buried in the refuse.
   id: kiosk-door-key
-  journal: The booth key opens the causeway kiosk door.
   kind: key
   name: Kiosk Door Key
   notes: The booth key opens the causeway kiosk door.
@@ -1636,68 +1074,29 @@ items:
   tucked: true
 - found: The key to the square gate of the abbey.
   id: chapel-gate-key
-  journal: This opens the chapel gate from the town square.
   kind: key
   name: Chapel Gate Key
   notes: This opens the chapel gate from the town square.
   template_id: chapel-gate-key
-  variant_place: true
-- alias_id: chapel-gate-key
-  at: the-warehouse
-  feature: watchman-desk
-  found: 'A second key in Hale''s desk: abbey gate.'
-  id: chapel-key-warehouse
-  kind: key
-  name: Chapel Gate Key
-  notes: 'A second key in Hale''s desk: abbey gate.'
-  template_id: chapel-key-warehouse
-  tucked: true
-  variant:
-  - A
-- alias_id: chapel-gate-key
-  at: the-kiosk
-  feature: safe
-  found: 'Inside the Farrel safe: the abbey gate key.'
-  id: chapel-key-kiosk
-  kind: key
-  name: Chapel Gate Key
-  notes: 'Inside the Farrel safe: the abbey gate key.'
-  template_id: chapel-key-kiosk
-  tucked: true
-  variant:
-  - B
-- alias_id: chapel-gate-key
-  at: the-inn-room
-  feature: desk
-  found: 'In Jamerson''s desk drawer: the abbey gate key he never used.'
-  id: chapel-key-inn
-  kind: key
-  name: Chapel Gate Key
-  notes: 'In Jamerson''s desk drawer: the abbey gate key he never used.'
-  template_id: chapel-key-inn
-  tucked: true
-  variant:
-  - C
 - at: minster-abbey
   feature: cassock-chest
   found: A cold metal seal shaped for the crypt arch. Ainsley kept it close.
   id: preacher-seal
-  journal: The preacher's seal opens the Old Ones chamber under the crypt.
   kind: key
   name: Preacher's Seal
   notes: The preacher's seal opens the Old Ones chamber under the crypt.
   template_id: preacher-seal
   tucked: true
+  text: The mark from the barrels, cut the other way round. It is a key as much as a stamp.
 - found: Pulled from the Abomata's ruin — opens the forest door.
   id: escape-key
-  journal: The key out of Minster-on-Sea.
   kind: key
   name: Escape Key
   notes: The key out of Minster-on-Sea.
   template_id: escape-key
+  text: Green paint in the teeth of it, the same green as the door in the garden wall.
 - found: A sealed letter on the mayor's hand, left when the bell fell.
   id: mayors-letter
-  journal: The mayor confesses the pact that doomed Minster-on-Sea.
   kind: document
   name: The Mayor's Letter
   notes: The mayor confesses the pact that doomed Minster-on-Sea.
@@ -1711,142 +1110,44 @@ items:
     Forgive us.
 
     — the Mayor
-- id: coins
-  kind: generic
-  name: Loose Coins
-  template_id: coins
 - at: the-basement
   feature: rack
   found: A tallow torch jammed behind the rack.
   id: torch
   kind: tool
-  light: 2
   name: Tallow Torch
   notes: A tallow torch jammed behind the rack.
   template_id: torch
   tucked: true
-reactions:
-- cost:
-    Brawn: 1
-  defence: 2
-  id: block
-  name: Block
-- cost:
-    Finesse: 1
-  defence: 2
-  id: dodge
-  name: Dodge
-- cost:
-    Vision: 1
-  defence: 2
-  id: cover
-  name: Cover
 encounters:
 - enemies:
   - ac: 8
-    clocks:
-    - beats:
-      - after: 1
-        climate: lit
-        op: climate
-        text: The red fog thins. The lamp finds the planks again.
-      id: fog-lifts
-      label: Fog lifts
-      shape: schedule
-      type: battle
-      when:
-        kind: stat_below
-        stat: hp
-        value: 1
-        who: self
-    attack_choice:
-      die: d6
-      table:
-      - attack: strike
-        range:
-        - 1
-        - 5
-      - attack: heavy-blow
-        range:
-        - 6
-        - 6
-    attacks:
-    - damage: 1d4
-      id: strike
-      name: Strike
-    - damage: 1d6+1
-      id: heavy-blow
-      name: Heavy Blow
     damage: 1d4
     hp: 3
-    journal: Corrupt townsfolk. Bloodshot, muttering scripture. Killing one clears the dock
-      fog.
+    journal: One of the townsfolk, bloodshot, muttering scripture through a mouth full of red.
     name: Red Townsman
-    resist:
-      cut: 1
     template_id: red-townsman
     tier: minion
     to_hit: 0
   id: red-procession
   location: the-town-square
   name: The Red Procession
-  note: Corrupt townsfolk. Bloodshot, muttering scripture. Killing one clears the dock fog.
   reward:
   - the procession is put down
   trigger: the fog parts like a curtain
 - enemies:
   - ac: 14
-    attack_table:
-    - band: 2-12
-      damage: 1d6
-      line: The Abomata's bulk rolls through you like a falling wall of wet iron.
-      name: Crushing Bulk
-    - band: 13-22
-      damage: 1d8
-      line: The tongue of the dead bell snaps out — a black cable of bronze and meat.
-      name: Bell-Tongue Lash
-    - band: 23-32
-      damage: 1d10
-      line: The seal on its chest screams. The note peels Sanity from the bone.
-      name: Seal-Scream
-      sanity: -1
-    - band: 33-40
-      damage: 2d6
-      line: Red fog tears open. The square fills with the Abomata's hunger.
-      name: Red Tide
-    body_shot: glance
     damage: 1d8
     hp: 22
     id: enemy-The Bell-Horror
-    journal: A sealed plate of wet iron and meat. It rolls 2d20 keep-highest.
+    journal: A sealed plate of wet iron and meat. The bell was its prison.
     name: The Sealed Abomata
-    resist:
-      cut: 2
-      smash: 2
     template_id: sealed-abomata
     tier: boss
     to_hit: 2
-    vuln:
-      pierce: 1
-    weak_points:
-    - ac_mod: -13
-      damage_bonus: 21
-      hint: A hairline fracture runs the sealed plate on its chest — pierce there.
-      id: cracked-seal
-      name: cracked seal
-      vuln:
-        pierce: 2
-    - ac_mod: -2
-      hint: Deep in the bell-cage, a wet eye watches — the softest mark on the horror.
-      id: bell-eye
-      name: bell's eye
-      vuln:
-        pierce: 1
   id: bell-horror
   location: ''
   name: The Bell That Hungers
-  note: The Sealed Abomata walks the square. The bell was its prison. Look harder or examine
-    it to find the cracked seal and the bell's eye — the rest of it shrugs off blows.
   reward:
   - escape-key
   - mayors-letter
@@ -1857,57 +1158,80 @@ encounters:
     damage: 1d4
     hp: 6
     id: enemy-market-mass-1
-    journal: A faceless mass of the plague, spilled from crates and tunnels. Blades slide
-      off it; fire takes it apart.
+    journal: A faceless mass of the plague. Blades slide in it. Fire takes it apart.
     name: Writhing Mass
-    resist:
-      cut: 1
     template_id: writhing-mass
     tier: minion
     to_hit: 0
-    vuln:
-      fire: 1
   - ac: 8
     damage: 1d4
     hp: 6
     id: enemy-market-mass-2
-    journal: A faceless mass of the plague, spilled from crates and tunnels. Blades slide
-      off it; fire takes it apart.
+    journal: A faceless mass of the plague. Blades slide in it. Fire takes it apart.
     name: Writhing Mass
-    resist:
-      cut: 1
     template_id: writhing-mass
     tier: minion
     to_hit: 0
-    vuln:
-      fire: 1
   id: fish-market-masses
   location: ''
   name: Market Hunger
-  note: Two faceless masses of the plague, spilled from the market crates.
   trigger: the crates in the fish market split open
 - enemies:
   - ac: 8
     damage: 1d4
     hp: 8
     id: enemy-writhing-mass
-    journal: A faceless mass of the plague, spilled from crates and tunnels. Blades slide
-      off it; fire takes it apart.
+    journal: A faceless mass of the plague. Blades slide in it. Fire takes it apart.
     name: Writhing Mass
-    resist:
-      cut: 1
     template_id: writhing-mass
     tier: minion
     to_hit: 1
-    vuln:
-      fire: 1
   id: crawling-hunger
   location: the-smugglers-tunnels
   name: The Crawling Hunger
-  note: A faceless mass of the plague under the town.
   reward:
   - the mass is burned down, or it is not
   trigger: the red slick on the tunnel floor moves
+- id: craddock-claimed
+  name: Gideon Craddock, claimed
+  trigger: Craddock comes over the bar with a broken glass, and he does not know you.
+  enemies:
+  - id: craddock-claimed-foe
+    name: Gideon Craddock, Claimed
+    template_id: claimed-craddock
+    journal: The man is gone. The plague wears his outline.
+    tier: minion
+    hp: 6
+    ac: 9
+    to_hit: 1
+    damage: 1d4
+- id: hale-claimed
+  name: Ewan Hale, claimed
+  trigger: Hale has left his post at last. He is between you and the door.
+  enemies:
+  - id: hale-claimed-foe
+    name: Ewan Hale, Claimed
+    template_id: claimed-hale
+    journal: The man is gone. The plague wears his outline.
+    tier: minion
+    hp: 6
+    ac: 9
+    to_hit: 1
+    damage: 1d4
+- id: ainsley-claimed
+  name: Father Ainsley, claimed
+  trigger: Ainsley waits in the nave with his cassock torn open and the plague bright under his
+    skin.
+  enemies:
+  - id: ainsley-claimed-foe
+    name: Father Ainsley, Claimed
+    template_id: claimed-ainsley
+    journal: The man is gone. The plague wears his outline.
+    tier: minion
+    hp: 6
+    ac: 9
+    to_hit: 1
+    damage: 1d4
 objectives:
 - description: Find out where Jamerson was staying.
   name: Find Jamerson's Lodgings
@@ -1918,22 +1242,22 @@ objectives:
     and preacher's seal.
   name: Decipher Jamerson's Messages
   requires_fact: lodging-found
-- description: Gather Jamerson's scattered journal pages and proof from chapel, warehouse,
-    and crypt — the island is a testing ground for the crimson blight.
+- description: Gather Jamerson's scattered journal pages and proof from chapel, warehouse, and
+    crypt — the island is a testing ground for the crimson blight.
   name: Uncover Evidence
   requires_fact: notes-deciphered
-- description: Uncover Inspector Jamerson's fate at the dock grate and learn the source of
-    the corruption before confronting what the bell becomes.
+- description: Uncover Inspector Jamerson's fate at the dock grate and learn the source of the
+    corruption before confronting what the bell becomes.
   name: Find Jamerson's Fate
   requires_fact: notes-deciphered
 - description: Enter the Old Ones chamber, then defeat the Sealed Abomata in the town square.
   name: Silence the Bell
   requires_fact: jamerson-found
-- description: With the escape key, leave by the forest door — or the abandoned skiff if the
-    skiffman went overboard.
+- description: With the escape key, leave by the forest door in the walled garden.
   name: Escape Minster
   requires_fact: abomata-fallen
-- description: Bring Quilp a scrap of the red seal for a third die.
+- description: Bring Quilp a scrap of the red seal, and he will wake three blank faces on your
+    dice.
   name: Quilp's Bargain
   requires_fact: quilp-bargain
 facts:
@@ -1976,8 +1300,7 @@ facts:
 - id: abomata-fallen
   kind: world
   known_by: []
-  text: The Sealed Abomata is down in the square. The escape key and the mayor's letter are
-    yours.
+  text: The Sealed Abomata is down in the square. The escape key and the mayor's letter are yours.
 - id: sigil-true
   kind: gm_secret
   known_by: []
@@ -1986,16 +1309,11 @@ facts:
   kind: world
   known_by:
   - the-curio-shop-keeper
-  text: Quilp will seed a third die for red-seal wax.
+  text: Quilp will wake three blank faces on your dice for a scrap of red-seal wax.
 - id: quilp-third-die
   kind: world
   known_by: []
   text: Quilp kept his bargain.
-- id: quilp-fate
-  kind: world
-  known_by:
-  - the-curio-shop-keeper
-  text: Quilp deals in curios and destinies.
 - id: hale-seal
   kind: world
   known_by:
@@ -2006,44 +1324,38 @@ facts:
   known_by:
   - the-abbey-minister
   text: Ainsley knows the London pact that brought the plague.
-- id: craddock-warning
-  kind: world
-  known_by:
-  - the-inn-keeper
-  text: Craddock wants Charles gone before dusk.
 - id: craddock-decline
   kind: world
   known_by: []
   text: The plague shows in Craddock's pallor and shaking hands.
-- id: craddock-hostile
-  kind: world
-  known_by: []
-  text: Craddock is no longer the man who kept the inn.
-- id: hale-decline
-  kind: world
-  known_by: []
-  text: Hale's crimson stain spreads; he mutters to someone absent.
-- id: hale-hostile
-  kind: world
-  known_by: []
-  text: The Night Watchman is claimed; only the plague answers now.
-- id: ainsley-decline
-  kind: world
-  known_by: []
-  text: Ainsley preaches the plague as purification; the congregation thins.
-- id: ainsley-hostile
-  kind: world
-  known_by: []
-  text: Father Ainsley is a hollowed vessel of the crimson faith.
-- id: dock-fog
-  kind: gm_secret
-  known_by: []
-  text: The fog hides the slipway.
 - id: skiffman-uneasy
   kind: world
-  known_by:
-  - the-captain
-  text: The skiffman saw something in the red water.
+  known_by: []
+  text: The skiffman is gone from the landing.
+- id: knife-refused
+  kind: world
+  known_by: []
+  text: The skiffman will not part with his knife.
+- id: procession-down
+  kind: world
+  known_by: []
+  text: The thing that walked in the red fog is down.
+- id: kiosk-open
+  kind: world
+  known_by: []
+  text: The kiosk on the causeway stands open.
+- id: cellar-door
+  kind: world
+  known_by: []
+  text: A hidden door in the larder of the Harbour Inn leads to the tunnels.
+- id: bell-hums
+  kind: world
+  known_by: []
+  text: Something hums inside the old town bell.
+- id: crack-seen
+  kind: world
+  known_by: []
+  text: A hairline crack runs through the seal on the Abomata's chest.
 party:
 - ac: 10
   background: |
@@ -2097,3 +1409,489 @@ party:
   portrait: charles.jpg
   sanity: 10
   traits: []
+  proficiency:
+    Brawn: 4
+    Finesse: 2
+    Vision: 2
+    Insight: 2
+
+play:
+  slots:
+    - { id: hand, label: In hand, holds: 2, swaps: true }
+
+  tracks:
+    - { id: footsteps, label: Footsteps in the alley, min: 0, max: 2, initial: 0, owner: shared }
+    - { id: proof, label: Proof of the plague, min: 0, max: 3, initial: 0, owner: shared }
+
+  beats:
+    - id: whisper-on-the-water
+      label: A whisper on the water
+      turns: 1
+      once: true
+      needs: [&on-the-dock { is: place, place: the-dock }]
+      gives: []
+      says: >
+        A whisper rides the waves against the piles, and it is not the sea's voice.
+        Gulls cry as if answering it.
+    - id: last-call
+      label: The skiffman's last call
+      turns: 2
+      once: true
+      needs: [*on-the-dock, &skiff-here { is: fact, fact: skiffman-uneasy, not: true }]
+      gives: []
+      says: >
+        The skiffman will not meet your eye. "I will not stay to see what this
+        place is hiding."
+    - id: cast-off
+      label: The skiffman casts off
+      turns: 3
+      once: true
+      needs: [*skiff-here]
+      gives: [&skiff-leaves { do: send, person: the-captain }, &skiff-gone { do: learn, fact: skiffman-uneasy }]
+      says: >
+        Down at the landing the skiffman pushes away. The gap where his boat had
+        been goes dark.
+    - id: red-fog
+      label: Red fog over the slipway
+      turns: 4
+      once: true
+      needs: [*on-the-dock]
+      gives: [{ do: climate, climate: fog, place: the-dock }]
+      says: >
+        Red fog rolls in over the water. The lantern's glow is a small island of
+        light.
+    - id: something-closes-in
+      label: Something closes in
+      turns: 5
+      once: true
+      needs: [*on-the-dock, &street-alive { is: fact, fact: procession-down, not: true }]
+      gives: [{ do: bring, fight: red-procession, place: the-dock }]
+      says: The fog parts like a curtain, and someone walks out of it on ruined feet.
+    - id: will-o-the-wisps
+      label: Lights over the water
+      turns: 1
+      once: true
+      needs: [{ is: place, place: the-causeway }]
+      gives: []
+      says: >
+        Out over the water, flitting lights dance like will-o'-the-wisps. Behind them
+        something beats, slow and enormous, and it is not weather.
+    - id: steps-behind-you
+      label: Steps in the alley
+      turns: 1
+      needs: [&in-the-alley { is: place, place: the-back-alley }, *street-alive]
+      gives: [{ do: clock, track: footsteps, by: 1 }]
+    - id: smile-across-the-square
+      label: Quilp looks up
+      turns: 1
+      once: true
+      needs: [{ is: place, place: the-town-square }]
+      gives: []
+      says: For a breath the square stills. Mortimer Quilp's smile finds you across the paving.
+    - id: wet-footsteps
+      label: Wet footsteps
+      turns: 1
+      once: true
+      needs: [{ is: place, place: the-smugglers-tunnels }]
+      gives: []
+      says: Wet footsteps that are not yours stop when you stop.
+    - id: the-chant
+      label: The chant
+      turns: 1
+      once: true
+      needs: [{ is: place, place: the-old-ones-chamber }]
+      gives: []
+      says: The chant does not need mouths. It is already in the stone.
+
+  alarms:
+    - id: alley-ambush
+      label: Something steps into the alley
+      track: footsteps
+      at: 2
+      gives: [{ do: bring, fight: red-procession, place: the-back-alley }]
+      says: Something steps into the alley with you.
+    - id: proof-complete
+      label: The proof is complete
+      track: proof
+      at: 3
+      gives: [{ do: aim, aim: Uncover Evidence, status: complete }]
+      says: >
+        Warehouse, chapel, crypt. Laid side by side they say one thing: this island
+        is where the plague was sent to be tried.
+
+  topics:
+    - id: question-the-skiffman
+      person: the-captain
+      label: Ask the skiffman what he saw (1 Insight)
+      limit: 1
+      cost: [{ resource: insight, amount: 1 }]
+      says: >
+        "The fog is not natural. I brought another man like you in, weeks back, an
+        inspector, and never heard of him since." His hand never leaves the fisher's
+        knife at his belt. He holds it like the only thing he trusts in this fog.
+    - id: ask-for-the-knife
+      person: the-captain
+      label: Speak to the fear in him and ask for the knife
+      needs: [&no-knife { is: item, item: knife, not: true }]
+      check: { uses: attempt, settled: { paid: Insight, target: Fair (11) } }
+      success: [{ do: gain, item: knife }]
+      failure: [{ do: learn, fact: knife-refused }]
+      says: >
+        You speak to the fear in him, and it is enough. He turns the blade and sets
+        the handle in your palm. "Bring it back if the fog lets you."
+    - id: take-the-knife
+      person: the-captain
+      label: Tear the knife off his belt
+      quiet: true
+      needs: [*no-knife, { is: fact, fact: knife-refused }]
+      check: { uses: attempt, settled: { paid: Brawn, target: Fair (11) } }
+      success: [{ do: gain, item: knife }, { do: change, resource: sanity, by: -1 }, *skiff-leaves, *skiff-gone]
+      says: >
+        The skiff kicks as he goes over the side, and the red water closes over him.
+        The handle is in your hand. Something in you slips.
+    - id: send-him-away
+      person: the-captain
+      label: Tell him to go
+      gives: [*skiff-leaves, *skiff-gone]
+      says: >
+        He does not argue. When the skiff is gone the dock is quieter, and then it is
+        not.
+    - id: ask-craddock
+      person: the-inn-keeper
+      label: Ask Craddock about the inspector
+      limit: 1
+      gives: [&trail { do: learn, fact: lodging-trail }, &address { do: learn, fact: lodging-address }]
+      says: >
+        "Room 3. Paid a week, slept two nights of it." He wipes a glass that is
+        already dry. "Go home before dusk. I would tell anybody the same."
+    - id: press-craddock
+      person: the-inn-keeper
+      label: Ask what is on his hands
+      limit: 1
+      gives: [{ do: learn, fact: craddock-decline }, { do: change, resource: sanity, by: -1 }]
+      says: >
+        The cloth stops. The red goes up past his wrists, and it is moving. "She says
+        it doesn't hurt," he tells the empty chair beside him.
+    - id: ask-hale
+      person: the-warehouse-night-watchman
+      label: Ask Hale about the crates with the red seal
+      limit: 1
+      gives: [{ do: learn, fact: hale-seal }]
+      says: >
+        "First night, I counted eleven. Morning, nine, and wet boards all the way to
+        the hatch." He turns his mother's ring round and round. "I don't count them now."
+    - id: challenge-ainsley
+      person: the-abbey-minister
+      label: Tell Ainsley that what he preaches is a sickness
+      needs: [{ is: fact, fact: ainsley-pact, not: true }]
+      check: { uses: attempt, settled: { paid: Insight, target: Hard (14) } }
+      success: [{ do: learn, fact: ainsley-pact }]
+      failure: [{ do: change, resource: sanity, by: -1 }]
+      says: >
+        "We asked for it!" It is out before he can stop it. "London had it to give,
+        and we had stopped being afraid of God."
+    - id: hear-quilp
+      person: the-curio-shop-keeper
+      label: Ask Quilp what he is selling
+      limit: 1
+      gives: [{ do: learn, fact: quilp-bargain }]
+      says: >
+        "Faces! Dear sir, faces." He taps the dice in your palm, one blank side after
+        another. "Bring me a scrap of the red seal, and I shall see that three of
+        these say something."
+    - id: pay-quilp
+      person: the-curio-shop-keeper
+      label: Give Quilp the scrap of red wax
+      quiet: true
+      needs: [{ is: fact, fact: quilp-bargain }, { is: item, item: red-seal-scrap }]
+      gives:
+        - { do: lose, item: red-seal-scrap }
+        - { do: learn, fact: quilp-third-die }
+        - { do: change, resource: face_points, by: 3 }
+        - { do: aim, aim: Quilp's Bargain, status: complete }
+      says: >
+        He puts the wax on his tongue, giggles, and breathes on your dice. Three
+        blank faces go soft, like something waiting to be written on.
+
+  doings:
+    - id: open-the-crate
+      place: the-dock
+      label: Work the knife along the seam of the salted crate
+      needs: [{ is: item, item: knife }, { is: item, item: crowbar, not: true }]
+      check: { uses: attempt, settled: { paid: Finesse, target: Fair (11) } }
+      success: [{ do: gain, item: crowbar }]
+      says: Salt crust cracks and the lid comes free. An iron wedge lies in the straw.
+    - id: read-the-wax
+      place: the-dock
+      label: Study the mark in the barrel's wax
+      needs: [{ is: fact, fact: sigil-true, not: true }]
+      check: { uses: attempt, settled: { paid: Vision, target: Fair (11) } }
+      success: [{ do: learn, fact: sigil-true }, { do: change, resource: sanity, by: 1 }]
+      failure: [{ do: change, resource: sanity, by: -1 }]
+      says: >
+        Cut into the wax is a crimson sigil. It is a brand and not a maker's stamp, and
+        knowing what it is makes it a little smaller.
+    - id: open-the-barrel
+      place: the-dock
+      label: Split the barrel's seal with the iron wedge
+      needs: [{ is: item, item: crowbar }, { is: item, item: harbour-chart, not: true }]
+      check: { uses: attempt, settled: { paid: Brawn, target: Fair (11) } }
+      success: [{ do: gain, item: harbour-chart }]
+      says: The wax splits under the wedge. Folded beneath the seal is a chart of the town.
+    - id: break-the-kiosk-door
+      place: the-causeway
+      label: Put your shoulder to the kiosk door
+      needs: [{ is: fact, fact: kiosk-open, not: true }]
+      check: { uses: attempt, settled: { paid: Brawn, target: Fair (11) } }
+      success: [{ do: learn, fact: kiosk-open }]
+      failure: [{ do: change, resource: hp, by: -1 }]
+      says: The kiosk door splinters inward onto the dark.
+    - id: crack-the-safe
+      place: the-kiosk
+      label: Listen for the tumblers of the Farrel safe
+      needs: [{ is: item, item: chapel-gate-key, not: true }]
+      check: { uses: attempt, settled: { paid: Finesse, target: Fair (11) } }
+      success: [{ do: gain, item: chapel-gate-key }]
+      says: The safe door swings. On its one shelf lies the key to the abbey gate.
+    - id: touch-the-bell
+      place: the-town-square
+      label: Lay a hand on the shrouded bell
+      limit: 1
+      gives: [{ do: learn, fact: bell-hums }, { do: change, resource: sanity, by: -1 }]
+      says: >
+        A low humming rises from under the cloth. It is not metal settling, and it is
+        not wind. It crawls the bones behind your eyes.
+    - id: open-the-market-crates
+      place: the-fish-market
+      label: Lift the lid of the swollen crates
+      limit: 1
+      gives: [{ do: bring, fight: fish-market-masses, place: the-fish-market }]
+      says: The crates burst. Two writhing masses spill onto the cobbles, wet, faceless, and hungry.
+    - id: feel-along-the-bricks
+      place: the-basement
+      label: Feel along the newer brick behind the rack
+      needs: [{ is: fact, fact: cellar-door, not: true }]
+      check: { uses: attempt, settled: { paid: Vision, target: Fair (11) } }
+      success: [{ do: learn, fact: cellar-door }, { do: find, feature: hidden-door }]
+      says: A seam, and then a latch. The false rack swings, and a black mouth opens into the tunnels.
+    - id: break-the-red-seal
+      place: the-warehouse
+      label: Break the seal on the marked crate
+      needs:
+        - { is: item, item: red-seal-scrap, not: true }
+        - { is: fact, fact: quilp-third-die, not: true }
+      check: { uses: attempt, settled: { paid: Brawn, target: Fair (11) } }
+      success: [{ do: gain, item: red-seal-scrap }]
+      says: The wax splits, and a shard of the red seal comes away in your hand.
+    - id: study-the-shrine
+      place: the-crypt
+      label: Look closely at the red shrine
+      limit: 1
+      gives: [{ do: learn, fact: evidence-crypt }, &one-proof { do: clock, track: proof, by: 1 }]
+      says: >
+        The rope is new. So is the wax. Somebody has knelt here this week, facing the
+        sealed arch and not the cross.
+    - id: break-the-circle
+      place: the-old-ones-chamber
+      label: Break the circle around the pit
+      limit: 1
+      gives:
+        - { do: learn, fact: summoning-begun }
+        - { do: change, resource: sanity, by: -1 }
+        - { do: bring, fight: bell-horror, place: the-town-square }
+        - { do: send, person: the-inn-keeper }
+        - { do: bring, fight: craddock-claimed, place: the-inn }
+        - { do: send, person: the-warehouse-night-watchman }
+        - { do: bring, fight: hale-claimed, place: the-warehouse }
+        - { do: send, person: the-abbey-minister }
+        - { do: bring, fight: ainsley-claimed, place: minster-abbey }
+      says: >
+        You are a moment too late. The light goes up through the stone like a held
+        breath let go, and far above you, in the square, the old bell begins to ring.
+    - id: look-for-the-crack
+      place: the-town-square
+      label: Look for where the plates do not meet
+      quiet: true
+      needs:
+        - { is: fact, fact: summoning-begun }
+        - { is: fact, fact: abomata-fallen, not: true }
+        - { is: fact, fact: crack-seen, not: true }
+      check: { uses: attempt, settled: { paid: Vision, target: Fair (11) } }
+      success: [{ do: learn, fact: crack-seen }]
+      says: A hairline fracture runs the sealed plate on its chest. Strike there.
+    - id: leave-minster
+      place: the-forest
+      label: Walk on into the trees
+      gives:
+        - { do: aim, aim: Escape Minster, status: complete }
+        - { do: end, outcome: won }
+      says: >
+        The fog thins to ordinary mist. Behind you Minster-on-Sea burns its own name,
+        and you do not look back, and you will write all of it down.
+
+  items:
+    - id: knife
+      slot: hand
+      tags: [blade]
+    - id: crowbar
+      slot: hand
+    - id: lantern
+      slot: hand
+      bonuses: &a-light [{ to: look, by: 1 }]
+    - id: candle
+      slot: hand
+      bonuses: *a-light
+    - id: torch
+      slot: hand
+      bonuses: *a-light
+    - { id: nail-board, slot: hand }
+    - { id: bottle, slot: hand }
+    - { id: chair, slot: hand, size: 2 }
+    - { id: plank, slot: hand }
+    - id: harbour-chart
+    - id: jamersons-letter
+    - id: chapel-gate-key
+    - id: red-seal-scrap
+    - id: escape-key
+    - id: mayors-letter
+    - id: lodging-receipt
+      used:
+        label: Follow the lodging receipt
+        needs: [{ is: fact, fact: lodging-address, not: true }]
+        gives: [*trail, *address]
+        says: Room 3, upper floor, the Harbour Inn. He paid a week.
+    - id: inn-matchbook
+      used:
+        label: Think about where the matchbook came from
+        needs: [{ is: fact, fact: lodging-trail, not: true }]
+        gives: [*trail]
+        says: The Harbour Inn. He wrote that it was quiet enough to work there.
+    - id: jamerson-notes
+      used:
+        label: Piece Jamerson's working notes together
+        needs: [{ is: fact, fact: notes-deciphered, not: true }]
+        gives:
+          - { do: learn, fact: lodging-found }
+          - { do: aim, aim: Find Jamerson's Lodgings, status: complete }
+        check: { uses: attempt, settled: { paid: Vision, target: Fair (11) } }
+        success:
+          - { do: learn, fact: notes-deciphered }
+          - { do: aim, aim: Decipher Jamerson's Messages, status: complete }
+        failure: [{ do: change, resource: sanity, by: -1 }]
+        says: >
+          A cellar door behind a false rack. Tunnels under the inn. A preacher's seal
+          in the vestry chest, and an arch that it opens.
+    - id: jamerson-page-3
+      used:
+        label: Set the shipment note against what you know
+        needs: [{ is: fact, fact: evidence-warehouse, not: true }]
+        gives: [{ do: learn, fact: evidence-warehouse }, *one-proof]
+        says: The same seal, from the same city. This was sent here on purpose.
+    - id: jamerson-page-8
+      used:
+        label: Set the page on Ainsley against what you know
+        needs: [{ is: fact, fact: evidence-chapel, not: true }]
+        gives: [{ do: learn, fact: evidence-chapel }, *one-proof]
+        says: He is not warning them about the plague. He is thanking it.
+    - id: jamersons-journal
+      used:
+        label: Read Jamerson's last entry beside him
+        needs: [{ is: fact, fact: jamerson-found, not: true }]
+        gives:
+          - { do: learn, fact: jamerson-found }
+          - { do: learn, fact: notes-deciphered }
+          - { do: aim, aim: Find Jamerson's Fate, status: complete }
+        says: >
+          "If I fail, finish it." You close his eyes, and put the journal inside your
+          coat, next to the letter.
+
+  fight:
+    attacks:
+      - id: quick-slash
+        weapon: knife
+        aims: true
+        label: Quick slash with the knife
+        needs: &able [{ is: resource, resource: hp, at_least: 1 }, { is: resource, resource: hands, at_least: 1 }]
+        cost: [{ resource: finesse, amount: 1 }]
+        check: { uses: armed-finesse }
+        harm: { resource: hp, amount: 0, dice: { count: 1, sides: 4 }, twice: critical }
+      - id: hard-stab
+        weapon: knife
+        aims: true
+        label: Put your weight behind the knife
+        needs: *able
+        cost: [{ resource: finesse, amount: 1 }, { resource: brawn, amount: 1 }]
+        check: { uses: armed-finesse }
+        harm: { resource: hp, amount: 1, dice: { count: 1, sides: 6 }, twice: critical }
+      - id: swing-the-wedge
+        weapon: crowbar
+        aims: true
+        label: Swing the iron wedge
+        needs: *able
+        cost: &heavy [{ resource: brawn, amount: 1 }]
+        check: { uses: armed-brawn }
+        harm: { resource: hp, amount: 0, dice: { count: 1, sides: 4 }, twice: critical }
+      - id: swing-the-board
+        weapon: nail-board
+        label: Swing the nail board. It breaks
+        needs: *able
+        cost: *heavy
+        gives: [{ do: lose, item: nail-board }]
+        check: { uses: armed-brawn }
+        harm: &breaks { resource: hp, amount: 3 }
+      - id: hurl-the-bottle
+        weapon: bottle
+        label: Hurl the bottle. It breaks
+        needs: *able
+        cost: [{ resource: finesse, amount: 1 }]
+        gives: [{ do: lose, item: bottle }]
+        check: { uses: armed-finesse }
+        harm: *breaks
+      - id: swing-the-chair
+        weapon: chair
+        label: Break the chair over it
+        needs: *able
+        cost: *heavy
+        gives: [{ do: lose, item: chair }]
+        check: { uses: armed-brawn }
+        harm: { resource: hp, amount: 4 }
+      - id: swing-the-plank
+        weapon: plank
+        label: Swing the plank. It breaks
+        needs: *able
+        cost: *heavy
+        gives: [{ do: lose, item: plank }]
+        check: { uses: armed-brawn }
+        harm: *breaks
+      - id: burn-it
+        weapon: torch
+        label: Thrust the torch into it
+        needs: *able
+        cost: *heavy
+        check: { uses: armed-brawn }
+        harm: { resource: hp, amount: 1, dice: { count: 1, sides: 6 }, twice: critical }
+
+    foes:
+      - id: red-townsman
+        moves:
+          - { id: strike, label: Strikes, copies: 5, check: &its-blow { uses: foe-blow }, harm: { resource: hp, amount: 0, dice: { count: 1, sides: 4 } } }
+          - { id: heavy-blow, label: Brings both fists down, copies: 1, check: *its-blow, harm: { resource: hp, amount: 1, dice: { count: 1, sides: 6 } } }
+        falls:
+          - &a-face { do: change, resource: face_points, by: 1 }
+          - { do: learn, fact: procession-down }
+          - { do: climate, climate: lit, place: the-dock }
+      - id: sealed-abomata
+        parts:
+          - { id: cracked-seal, label: The cracked seal, harm: 6, needs: [{ is: fact, fact: crack-seen }] }
+          - { id: bell-eye, label: The bell's eye, harm: 2 }
+        moves:
+          - { id: crushing-bulk, label: Rolls through you like a falling wall of wet iron, copies: 3, check: *its-blow, harm: { resource: hp, amount: 0, dice: { count: 1, sides: 6 } } }
+          - { id: bell-tongue, label: "Lashes with the tongue of the dead bell, bronze and meat", copies: 3, check: *its-blow, harm: { resource: hp, amount: 0, dice: { count: 1, sides: 8 } } }
+          - { id: seal-scream, label: Screams through the seal on its chest, copies: 2, check: *its-blow, harm: { resource: hp, amount: 0, dice: { count: 1, sides: 6 } }, gives: [{ do: change, resource: sanity, by: -1 }] }
+          - { id: red-tide, label: Tears the red fog open over the square, copies: 1, check: *its-blow, harm: { resource: hp, amount: 0, dice: { count: 2, sides: 6 } } }
+        falls:
+          - { do: change, resource: face_points, by: 3 }
+          - { do: learn, fact: abomata-fallen }
+          - { do: gain, item: escape-key }
+          - { do: gain, item: mayors-letter }
+          - { do: aim, aim: Silence the Bell, status: complete }

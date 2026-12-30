@@ -214,7 +214,7 @@ class RustYearZeroRetain(unittest.TestCase):
         self.assertEqual(_current(restored, "ada", "attribute_damage"), 1)
         self.assertEqual(_current(restored, "bo", "kept"), 0)
         runtime = systems.resolve_runtime("year-zero")
-        self.assertEqual(runtime["kind"], "authored")
+        self.assertEqual(runtime["kind"], "procedures")
 
     def test_a_played_unpinned_save_stays_on_python(self):
         engine = self._open("year-zero-retain-python", dice=3, need=1)

@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use enedi_core::catalogue_play::live::{
     refuse_old, Answer, LiveTable, Opening, Stop, OLD_SAVE, UNKNOWN_SAVE,
 };
+use enedi_core::native_host::NativeHost;
 use enedi_core::scenario_seed::campaign_from_scenario;
 use enedi_core::store::Store;
 use serde_json::{json, Value};
@@ -19,8 +20,33 @@ fn folder(name: &str) -> PathBuf {
     path
 }
 
+/// Ember Hollow as it was before it played from its own rulebook.
 fn shipped() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../engine/tests/python_games/scenarios/ember_hollow.yaml")
+}
+
+fn rebuilt() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../engine/scenarios/ember_hollow.yaml")
+}
+
+/// The save of a shipped game from before it was rebuilt is not passed over in silence.
+#[test]
+fn a_game_begun_before_its_rulebook_is_refused_until_a_new_one_starts() {
+    let folder = folder("rebuilt");
+    let database = folder.join("t.sqlite").to_string_lossy().into_owned();
+    refuse_old(&rebuilt(), &database, TABLE).unwrap();
+    open(&database, false).unwrap();
+    let before = files(&folder);
+    assert_eq!(
+        refuse_old(&rebuilt(), &database, TABLE).unwrap_err(),
+        OLD_SAVE
+    );
+    assert!(before == files(&folder), "a refusal changed the save");
+
+    let new = campaign_from_scenario(&rebuilt(), TABLE).unwrap();
+    NativeHost::open(&database, TABLE, new).unwrap();
+    refuse_old(&rebuilt(), &database, TABLE).unwrap();
 }
 
 fn written(folder: &Path) -> PathBuf {

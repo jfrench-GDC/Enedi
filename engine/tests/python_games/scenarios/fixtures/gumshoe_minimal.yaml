@@ -1,0 +1,34 @@
+# Minimal Gumshoe scenario: one room, one investigator, one objective.
+id: gumshoe-minimal
+title: Gumshoe Minimal
+ruleset: gumshoe
+starting_location: foyer
+
+description: >
+  A foyer with a scratched desk. Something was taken from the blotter.
+
+locations:
+  - id: foyer
+    name: Foyer
+    description: A narrow foyer, rain still in the coats, a desk under a lamp.
+
+objectives:
+  - name: Recover the missing page
+
+party:
+  - id: pc
+    name: Avery Quinn
+    investigative:
+      Evidence Collection: 2
+      Streetwise: 1
+    general:
+      Athletics: 4
+      Health: 8
+      Preparedness: 3
+      Scuffling: 3
+      Shooting: 2
+      Stability: 8
+    hp: 8
+    max_hp: 8
+    sanity: 8
+    max_sanity: 8

@@ -278,9 +278,9 @@ class TestCreateScenarioFile(unittest.TestCase):
                     target = packaged / rel
                     target.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(path, target)
-            self.assertFalse(
+            self.assertTrue(
                 (rulesets / "dicebound.json").is_file(),
-                "packaged layout has no top-level dicebound ruleset file",
+                "packaged Studio must ship the rulebook the table plays from",
             )
             self.assertTrue(
                 (rulesets / "starters" / "dicebound.json").is_file(),

@@ -1,7 +1,9 @@
 //! Each authored definition becomes one player procedure. The steps are the
 //! ones procedures already have, plus `journey` for state only a journey keeps.
 use super::state::{Guard, Scope};
-use super::{Check, Cost, Deed, Effect, Harm, Item, Journeys, Move, Need, Who};
+use super::{
+    Answer, Check, Cost, Deed, Effect, Fight, Harm, Item, Journeys, Move, Need, Sharper, Who,
+};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
@@ -65,7 +67,11 @@ fn check_steps(check: &Check) -> Vec<Value> {
     let mut steps =
         vec![json!({"op": "set", "name": "success", "type": "boolean", "value": {"lit": false}})];
     if let Some(uses) = &check.uses {
-        steps.push(json!({"op": "call", "procedure": uses, "as": "check"}));
+        let mut call = json!({"op": "call", "procedure": uses, "as": "check"});
+        if !check.settled.is_empty() {
+            call["settled"] = json!(check.settled);
+        }
+        steps.push(call);
         return steps;
     }
     let dice = check
@@ -196,6 +202,7 @@ fn row(made: Made) -> Value {
         mut steps,
     } = made;
     guard.needs.extend(deed.needs.iter().cloned());
+    guard.quiet = deed.quiet;
     if deed.limit > 0 {
         guard.scope.limit = Some((deed.id.clone(), deed.limit));
     }
@@ -250,6 +257,32 @@ fn harm_steps(harm: &Harm, to: &str, names: &mut Names) -> Vec<Value> {
     let mut steps = Vec::new();
     let mut land = json!({"op": "journey", "do": "harm", "resource": harm.resource,
                           "amount": harm.amount, "to": to});
+    if !harm.from.is_empty() {
+        land["from"] = json!(harm.from);
+    }
+    if !harm.twice.is_empty() {
+        land["twice"] = json!(harm.twice);
+    }
+    if !harm.times.is_empty() {
+        land["times"] = json!(harm.times);
+    }
+    if harm.sharper != Sharper::All {
+        land["sharper"] = json!(harm.sharper);
+        land["highest"] = json!(harm.dice.as_ref().map_or(0, |dice| dice.count * dice.sides));
+    }
+    if !harm.less.is_empty() {
+        land["less"] = json!(harm.less);
+    }
+    if harm.own {
+        let name = names.next();
+        let by = if to == "target" { "self" } else { "foe" };
+        steps.push(json!({"op": "journey", "do": "dice", "by": by}));
+        let mut own = roll(&name, 0, 6);
+        own["count"] = json!({"ref": "own-dice"});
+        own["sides"] = json!({"ref": "own-sides"});
+        steps.push(own);
+        land["own"] = json!(name);
+    }
     if let Some(dice) = &harm.dice {
         let name = names.next();
         steps.push(roll(&name, dice.count, dice.sides));
@@ -400,7 +433,13 @@ pub(super) fn aims_at_target(deed: &Deed) -> bool {
             }
         )
     };
+    let calms = |list: &[Effect]| {
+        list.iter()
+            .any(|effect| matches!(effect, Effect::Calm { foe } if foe.is_empty()))
+    };
     hits(&deed.gives)
+        || calms(&deed.gives)
+        || calms(&deed.success)
         || hits(&deed.success)
         || hits(&deed.failure)
         || deed.choose.iter().any(|pick| hits(&pick.gives))
@@ -409,6 +448,48 @@ pub(super) fn aims_at_target(deed: &Deed) -> bool {
             .check
             .as_ref()
             .is_some_and(|check| check.opposed.is_some())
+}
+
+fn foe_check_id(foe: &str, row: &Move) -> String {
+    format!("foe-check-{foe}-{}", row.id)
+}
+
+/// The roll a foe makes, played with the foe's own numbers. What opposes it is
+/// read from the character it strikes and handed in.
+fn foe_check(foe: &str, row: &Move) -> Option<Value> {
+    let check = row.check.as_ref().filter(|check| check.uses.is_none())?;
+    let mut steps = check_steps(&Check {
+        opposed: None,
+        ..check.clone()
+    });
+    steps[1]["against"] = json!({"ref": "input.against"});
+    Some(json!({
+        "id": foe_check_id(foe, row), "label": row.label, "actor": "self",
+        "player_action": false, "automation_level": "automated",
+        "inputs": [{"name": "against", "type": "number"}],
+        "outputs": [{"name": "success", "type": "boolean"}],
+        "steps": steps,
+    }))
+}
+
+fn foe_rolls(foe: &str, row: &Move, check: &Check, then: Vec<Value>) -> Vec<Value> {
+    let mut call = json!({"op": "call", "as": "check", "by": "foe"});
+    match &check.uses {
+        Some(uses) => call["procedure"] = json!(uses),
+        None => {
+            call["procedure"] = json!(foe_check_id(foe, row));
+            call["inputs"] = json!({"against": match &check.opposed {
+                Some(id) => json!({"calc": "add", "of": [{"lit": check.against},
+                                                         {"ref": format!("resource.{id}")}]}),
+                None => json!({"lit": check.against}),
+            }});
+        }
+    }
+    vec![
+        json!({"op": "set", "name": "success", "type": "boolean", "value": {"lit": false}}),
+        call,
+        json!({"op": "branch", "when": {"ref": "success"}, "then": then, "else": []}),
+    ]
 }
 
 fn foe_move(book: &Journeys, foe: &str, row: &Move, names: &mut Names) -> Value {
@@ -421,7 +502,11 @@ fn foe_move(book: &Journeys, foe: &str, row: &Move, names: &mut Names) -> Value 
     let mut steps = Vec::new();
     if !answers.is_empty() {
         let ids: Vec<&str> = answers.iter().map(|d| d.deed.id.as_str()).collect();
-        steps.push(json!({"op": "journey", "do": "defend", "answers": ids, "prompt": row.label}));
+        let mut ask = json!({"op": "journey", "do": "defend", "answers": ids, "prompt": row.label});
+        if row.answered {
+            ask["must"] = json!(true);
+        }
+        steps.push(ask);
         for defence in &answers {
             let held = body(book, &defence.deed, false, Vec::new(), names);
             if !held.is_empty() {
@@ -433,14 +518,34 @@ fn foe_move(book: &Journeys, foe: &str, row: &Move, names: &mut Names) -> Value 
         }
     }
     steps.push(json!({"op": "journey", "do": "shield"}));
+    for defence in &answers {
+        let Some(harm) = &defence.harm else { continue };
+        let back = harm_steps(harm, "target", names);
+        steps.push(json!({"op": "branch", "then": back, "else": [], "when":
+            {"all": [same("guard", &defence.deed.id), {"ref": "held"}]}}));
+    }
     let mut lands = Vec::new();
     if let Some(harm) = &row.harm {
         lands.extend(harm_steps(harm, "self", names));
     }
     lands.extend(effects(book, &row.gives, names));
     steps.push(json!({"op": "branch", "when": {"ref": "avoided"}, "then": [], "else": lands}));
+    if let Some(check) = &row.check {
+        steps = foe_rolls(foe, row, check, steps);
+    }
     json!({"op": "branch", "when": same("move", &format!("{foe}/{}", row.id)),
            "then": steps, "else": []})
+}
+
+/// Every move any foe could make. Only the one it has drawn plays.
+fn foe_moves(book: &Journeys, fight: &Fight, names: &mut Names) -> Vec<Value> {
+    let mut steps = Vec::new();
+    for foe in &fight.foes {
+        for one in &foe.moves {
+            steps.push(foe_move(book, &foe.id, one, names));
+        }
+    }
+    steps
 }
 
 fn fight(book: &Journeys, out: &mut Vec<Value>) {
@@ -455,6 +560,25 @@ fn fight(book: &Journeys, out: &mut Vec<Value>) {
         }
         let hit = harm_steps(&attack.harm, "target", &mut names);
         steps.extend(body(book, &attack.deed, false, hit, &mut names));
+        // The foe's roll leaves its own result, so the attack's is put back.
+        let keep = |name: &str, from: &str| json!({"op": "set", "name": name, "type": "boolean", "value": {"ref": from}});
+        let judged = attack.deed.check.is_some();
+        let mut back = Vec::new();
+        if judged {
+            back.push(keep("landed", "success"));
+        }
+        back.push(json!({"op": "journey", "do": "foe", "answer": true}));
+        back.extend(foe_moves(book, fight, &mut names));
+        if judged {
+            back.push(keep("success", "landed"));
+        }
+        match attack.answered {
+            Answer::Never => {}
+            Answer::Hit if judged => steps.push(
+                json!({"op": "branch", "when": {"ref": "success"}, "then": back, "else": []}),
+            ),
+            _ => steps.extend(back),
+        }
         out.push(row(Made {
             kind: "attack",
             deed: &attack.deed,
@@ -466,14 +590,12 @@ fn fight(book: &Journeys, out: &mut Vec<Value>) {
             steps,
         }));
     }
-    if fight.foes.iter().any(|foe| !foe.moves.is_empty()) {
-        let mut names = Names::default();
+    for foe in &fight.foes {
+        out.extend(foe.moves.iter().filter_map(|one| foe_check(&foe.id, one)));
+    }
+    if !fight.answers() && fight.foes.iter().any(|foe| !foe.moves.is_empty()) {
         let mut steps = vec![json!({"op": "journey", "do": "foe"})];
-        for foe in &fight.foes {
-            for one in &foe.moves {
-                steps.push(foe_move(book, &foe.id, one, &mut names));
-            }
-        }
+        steps.extend(foe_moves(book, fight, &mut Names::default()));
         let label = if fight.turn_label.trim().is_empty() {
             "Let a foe act".to_string()
         } else {
@@ -635,6 +757,54 @@ pub fn granted_procedures(book: &Journeys) -> BTreeSet<String> {
     out
 }
 
+/// What a character must have before a check whose questions are already
+/// answered can start: what the check itself asks, and what each settled answer
+/// asks. Without this a player short of the answer would be asked for another.
+fn settled_needs(procedures: &[Value], steps: &Value) -> Vec<(String, Value)> {
+    let mut out = Vec::new();
+    for call in steps.as_array().into_iter().flatten() {
+        let Some(settled) = call["settled"].as_object().filter(|rows| !rows.is_empty()) else {
+            continue;
+        };
+        let Some(check) = procedures.iter().find(|row| row["id"] == call["procedure"]) else {
+            continue;
+        };
+        if on_the_sheet(&check["available"]) {
+            out.push((String::new(), check["available"].clone()));
+        }
+        for step in check["steps"].as_array().into_iter().flatten() {
+            let Some(answer) = step["as"].as_str().and_then(|name| settled.get(name)) else {
+                continue;
+            };
+            let options = step["options"].as_array().into_iter().flatten();
+            for row in options.filter(|row| row["id"] == *answer || row["label"] == *answer) {
+                if on_the_sheet(&row["when"]) {
+                    let label = row["label"].as_str().unwrap_or("").to_string();
+                    out.push((label, row["when"].clone()));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Whether a condition reads nothing but the character's own balances, so it
+/// can be told before the check has begun.
+fn on_the_sheet(node: &Value) -> bool {
+    fn clean(node: &Value) -> bool {
+        match node {
+            Value::Object(map) => map.iter().all(|(key, value)| match key.as_str() {
+                "ref" => value.as_str().is_some_and(|id| id.starts_with("resource.")),
+                "read" | "journey" => false,
+                _ => clean(value),
+            }),
+            Value::Array(rows) => rows.iter().all(clean),
+            _ => true,
+        }
+    }
+    !node.is_null() && clean(node)
+}
+
 /// The document the table runs. A document with no journeys is unchanged, and
 /// expanding twice changes nothing more.
 pub fn expand(doc: &Value) -> Result<Value, String> {
@@ -659,6 +829,18 @@ pub fn expand(doc: &Value) -> Result<Value, String> {
         });
         said["journey"]["with"] = json!(topic.person);
         rows.push(said);
+    }
+    for doing in &book.doings {
+        rows.push(row(Made {
+            kind: "do",
+            deed: &doing.deed,
+            guard: scoped(Scope {
+                at: (!doing.place.is_empty()).then(|| doing.place.clone()),
+                ..Scope::default()
+            }),
+            aim: Aim::Nobody,
+            steps: body(&book, &doing.deed, false, Vec::new(), &mut Names::default()),
+        }));
     }
     for reward in &book.rewards {
         rows.push(row(Made {
@@ -693,6 +875,18 @@ pub fn expand(doc: &Value) -> Result<Value, String> {
             Some(own) => json!({"all": [gate, own]}),
             None => gate,
         };
+    }
+    for made in &mut rows {
+        let must = settled_needs(&all, &made["steps"]);
+        if must.is_empty() {
+            continue;
+        }
+        let mut whole = vec![made["available"].take()];
+        whole.extend(must.iter().map(|(_, when)| when.clone()));
+        made["available"] = json!({"all": whole});
+        made["must"] = (must.into_iter())
+            .map(|(label, when)| json!({"label": label, "when": when}))
+            .collect();
     }
     all.extend(rows);
     out["procedures"] = Value::Array(all);

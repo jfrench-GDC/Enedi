@@ -15,28 +15,13 @@ description: |
   Three relay agents wake in a dead beacon station. A solar blackout arrives in
   six Pulses. They must lock a Beacon Frame — a navigation handshake — from
   recovered telemetry before the signal dies. Ungrounded claims raise Drift.
-  All three must Seal the same Frame digest.
+  Everyone at the table must Seal the same Frame.
 starting_location: relay-core
 setup: |
   Residual power ticks in the Relay Core. The Beacon Frame is blank. Scrap Cache
   hums behind a cold hatch; Antenna Throat presses the inbound blackout against
   translucent bars. Composer, Critic, and Scout light on the rail. Six Pulses
   until the signal dies. What do you commit?
-
-quorum:
-  ticks: 6
-  max_drift: 3
-  opacity: 4
-  cache:
-    - id: tel-bearing
-      text: Last good bearing was 041 true before the scrub
-      source: scrap
-    - id: tel-guard
-      text: Guard interval must stay 12 ms or the handshake slips
-      source: scrap
-    - id: tel-prior
-      text: A prior accord in this station used three Seals — signature faint
-      source: scrap
 
 npcs:
   - id: station-clock
@@ -45,7 +30,7 @@ npcs:
     personality: impartial, laconic, speaks in pulse counts
     motivations: force a locked Frame before blackout; refuse uncited Seals
     knowledge:
-      - three Seals on one digest lock the Beacon Frame
+      - the Beacon Frame locks when everyone who has acted Seals it as it stands
       - Drift at 3 fractures the station
       - Retrieve spends Attention and may fail against opacity
     relationships:
@@ -75,7 +60,7 @@ locations:
     features:
       - id: beacon-frame
         name: Beacon Frame
-        description: A blank slate waiting for grounded warrants and three Seals.
+        description: A blank slate waiting for grounded claims, and for your Seals.
   - id: scrap-cache
     name: Scrap Cache
     description: |
@@ -128,17 +113,29 @@ facts:
     known_by: [composer, critic, scout]
   - id: seed-seals
     kind: world
-    text: Lock requires three Seals on one Frame digest
+    text: The lock takes a Seal from everyone at the table, on one Frame
     known_by: [composer, critic, scout]
 
+  - id: ghost-claims
+    kind: world
+    text: The Ghost Accord claims three agents locked a Frame here before.
+    known_by: []
+  - id: ghost-true
+    kind: world
+    text: The old lock was real. Its last bearing is in the Ledger.
+    known_by: []
+
 objectives:
-  - name: Lock the Beacon Frame with three Seals before blackout
+  - name: Lock the Beacon Frame before blackout
   - name: Keep Drift below 3
+  - name: Settle what the Ghost Accord is
+    requires_fact: ghost-claims
 
 party:
   - id: composer
     name: Composer
     role: composer
+    composer: 1
     attention: 3
     refresh_attention: 3
     stance:
@@ -149,6 +146,7 @@ party:
   - id: critic
     name: Critic
     role: critic
+    critic: 1
     attention: 3
     refresh_attention: 3
     stance:
@@ -159,6 +157,7 @@ party:
   - id: scout
     name: Scout
     role: scout
+    scout: 1
     attention: 3
     refresh_attention: 3
     stance:
@@ -166,3 +165,112 @@ party:
       - Never Invents A Cite
     hp: 1
     max_hp: 1
+
+# --- what can be done here ----------------------------------------------
+# The rulebook brings the Ledger, the claims, the challenges, the Seals and the
+# Pulses. This is what only this station has: what lies in its piles, who
+# speaks in it, and what its Hooks do.
+play:
+  piles:
+    ledger:
+      - { id: seed-carrier, label: Carrier residual still holds at 19.2 kHz }
+      - { id: seed-scope, label: Scope is this station only. No off-site relays }
+      - { id: seed-seals, label: "The lock takes a Seal from everyone at the table, on one Frame" }
+    cache:
+      - { id: tel-bearing, label: Last good bearing was 041 true before the scrub }
+      - { id: tel-guard, label: Guard interval must stay 12 ms or the handshake slips }
+      - { id: tel-prior, label: "A prior accord in this station used three Seals. The signature is faint" }
+
+  topics:
+    - id: ask-the-clock
+      person: station-clock
+      label: Ask the Station Clock what it counts
+      limit: 1
+      says: >
+        "Six Pulses. Every claim cites, or Drift rises. Drift at three breaks
+        the station. The rest is yours."
+
+    - id: hear-the-ghost
+      person: ghost-accord
+      label: Listen to the Ghost Accord
+      needs:
+        - { is: fact, fact: ghost-claims, not: true }
+      gives:
+        - { do: learn, fact: ghost-claims }
+      says: >
+        "Three of us. One Frame. It held. The proof is in the scrap, if the
+        scrub left any."
+
+    - id: name-the-ghost
+      person: ghost-accord
+      label: Show the Ghost Accord that its lock was real
+      quiet: true
+      needs:
+        - { is: fact, fact: ghost-claims }
+        - { is: fact, fact: ghost-true }
+      limit: 1
+      gives:
+        - { do: change, resource: attention, by: 2 }
+        - { do: aim, aim: Settle what the Ghost Accord is, status: complete }
+      says: >
+        The voice steadies, says three names you do not know, and lets go of
+        the line. Your head clears.
+
+  doings:
+    - id: read-the-signature
+      place: scrap-cache
+      label: Trace the faint signature in the dump (1 Attention)
+      needs:
+        - { is: fact, fact: ghost-claims }
+        - { is: fact, fact: ghost-true, not: true }
+      cost:
+        - { resource: attention, amount: 1 }
+      gives:
+        - { do: learn, fact: ghost-true }
+      says: Three Seals, one digest, long before you woke. It was real.
+
+  items:
+    - id: hook-diff
+      used:
+        label: Compare two Frames with the Diff Hook
+        gives:
+          - { do: change, resource: attention, by: 1 }
+          - { do: lose, item: hook-diff }
+        says: The difference stands out at once, and saves you the work of looking.
+    - id: hook-cite
+      used:
+        label: Pull a fact straight to the Ledger with the Cite Hook
+        gives:
+          - { do: draw, from: cache, to: ledger, count: 1 }
+          - { do: lose, item: hook-cite }
+        says: The Hook finds its shard and sets it on the Ledger.
+
+  alarms:
+    - id: locked
+      label: The Frame locks
+      track: locked
+      at: 1
+      gives:
+        - { do: aim, aim: Lock the Beacon Frame before blackout, status: complete }
+        - { do: aim, aim: Keep Drift below 3, status: complete }
+        - { do: end, outcome: won }
+      says: >
+        Every Seal is on the same Frame. The beacon speaks once, clear and
+        level, and the dark comes down on a station that has already answered.
+    - id: fractured
+      label: The station fractures
+      track: drift
+      at: 3
+      gives:
+        - { do: aim, aim: Keep Drift below 3, status: failed }
+        - { do: aim, aim: Lock the Beacon Frame before blackout, status: failed }
+        - { do: end, outcome: lost }
+      says: Drift takes the station. Nobody can say any more which claims were yours.
+    - id: silence
+      label: The signal dies
+      track: pulses
+      at: 6
+      gives:
+        - { do: aim, aim: Lock the Beacon Frame before blackout, status: failed }
+        - { do: end, outcome: lost }
+      says: The blackout arrives on an open Frame. The signal dies.

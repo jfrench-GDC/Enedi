@@ -13,9 +13,9 @@ from dmcore.session import Session
 
 
 ROOT = Path(__file__).resolve().parents[1]
-BASELINE = ROOT / "scenarios" / "fixtures" / "quorum_minimal.yaml"
-VARIANT = ROOT / "scenarios" / "fixtures" / "relay_compact.yaml"
-SIGNAL = ROOT / "scenarios" / "signal_accord.yaml"
+BASELINE = ROOT / "tests" / "python_games" / "scenarios" / "fixtures" / "quorum_minimal.yaml"
+VARIANT = ROOT / "tests" / "python_games" / "scenarios" / "fixtures" / "relay_compact.yaml"
+SIGNAL = ROOT / "tests" / "python_games" / "scenarios" / "signal_accord.yaml"
 
 
 def test_variant_is_config_only_same_native_module():

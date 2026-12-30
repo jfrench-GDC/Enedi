@@ -1128,7 +1128,7 @@ def test_requirement_15_catalog_lantern_fixture_parks_leftover_attack(tmp_path):
 
     from dmcore.scenario import load_scenario
 
-    fixture = Path(__file__).resolve().parents[1] / "scenarios" / "fixtures" / "lantern_struggle.yaml"
+    fixture = Path(__file__).resolve().parent / "python_games" / "scenarios" / "fixtures" / "lantern_struggle.yaml"
     scenario = load_scenario(str(fixture))
     path = tmp_path / "lantern-fixture.sqlite"
     with core_bridge.python_gameplay_disabled():

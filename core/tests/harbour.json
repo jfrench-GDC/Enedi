@@ -9,7 +9,7 @@
       {"owner":"ada","id":"traits","initial":{"list":["Keen","Quiet"]}}
     ],
     "tracks":[{"owner":"ada","id":"light","min":0,"max":6,"initial":1,"per_character":true,"other_write":true}],
-    "resources":[{"owner":"ada","id":"oil","other_write":true,"min":0,"max":3,"initial":3,"sheet":{"source":"skill","field":"Supply"},"visibility":"owner","missing":"optional","read":"seed"}],
+    "resources":[{"owner":"ada","id":"oil","other_write":true,"min":0,"max":3,"initial":3,"sheet":{"source":"skill","field":"Supply"},"visibility":"owner","missing":"optional","read":"seed","aside":false,"each":false,"out_at":0}],
     "dice":[{"owner":"ada","id":"signal","faces":[{"weight":1,"value":{"symbol":"Glow"}},{"weight":2,"value":"blank"},{"weight":1,"value":{"number":0}}]}, {"owner":"ada","id":"toss","faces":[{"weight":1,"value":{"number":1}},{"weight":1,"value":{"number":2}}]}, {"owner":"ada","id":"iron","faces":[{"weight":1,"value":{"pips":{"Brawn":2,"Insight":1}}},{"weight":1,"value":"blank"}]}],
     "zones":[{"owner":"ada","id":"hand","visibility":"owner","capacity":2,"cards":["lantern"],"opposed_icons":["scroll"],"starts":{"ada":["lantern"]}}],
     "cards":[{"owner":"ada","id":"lantern","label":"Lantern","icons":{"scroll":1}}],

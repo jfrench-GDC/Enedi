@@ -3,6 +3,8 @@
 //! Python used to issue these SELECT statements through the host handle.
 //! The queries stay here so the host adapter does not own the SQL.
 
+use crate::book_history;
+use crate::book_playtest;
 use crate::catalogue_play::live::{self, Stop, OLD_SAVE};
 use crate::catalogue_play::playtest::{self, Batch};
 use crate::store::Store;
@@ -371,6 +373,8 @@ pub fn query(db: &str, root: &str, args: &[String]) -> Result<Option<Value>, Str
     if cmd == "batch" {
         return batch_playtests(store, root, args).map(Some);
     }
+    // A file that only reads still answers, with the history it already has.
+    let _ = book_history::catch_up(&mut store);
     store.begin_read()?;
     let result = if cmd == "replay" {
         replay_campaign(&store, args)
@@ -400,10 +404,14 @@ fn catalog_games(db: &str, args: &[String], root: &str) -> Option<String> {
     });
     let found = match (flag(args, "--campaign"), scenario) {
         (Some(campaign), _) => held("id", campaign),
+        // The games a rulebook plays are in the table's own file, whatever an older
+        // version of the game left here.
+        (None, Some(_)) if scenario_path(args, root).is_some_and(|path| by_the_book(&path)) => {
+            false
+        }
         (None, Some(id)) => {
             held("scenario_id", &id)
-                || scenario_path(args, root)
-                    .is_some_and(|path| play_document(&path, &Value::Null).is_none())
+                || scenario_path(args, root).is_some_and(|path| !by_the_book(&path))
         }
         (None, None) => false,
     };
@@ -416,18 +424,9 @@ fn scenario_path(args: &[String], root: &str) -> Option<String> {
         .or_else(|| find_scenario(root, flag(args, "--scenario-id")?))
 }
 
-/// The procedures a scenario plays: its own, or the ones its ruleset holds.
-fn play_document(path: &str, doc: &Value) -> Option<Value> {
-    let runs = |document: &Value| {
-        document["procedures"]
-            .as_array()
-            .is_some_and(|rows| !rows.is_empty())
-    };
-    if runs(&doc["procedures"]) {
-        return Some(doc["procedures"].clone());
-    }
-    let campaign = crate::scenario_seed::campaign_from_scenario(Path::new(path), "table").ok()?;
-    Some(campaign["document"].clone()).filter(runs)
+/// Whether a scenario plays from its own rules or its rulebook's.
+fn by_the_book(path: &str) -> bool {
+    crate::scenario_seed::scenario_is_catalog(Path::new(path)) == Ok(false)
 }
 
 fn run_query(store: &Store, root: &str, args: &[String], cmd: &str) -> Result<Value, String> {
@@ -1454,9 +1453,17 @@ fn replay_campaign(store: &Store, args: &[String]) -> Result<Value, String> {
         .and_then(|row| row.get("document"))
         .cloned()
         .unwrap_or(json!({}));
-    let procedure = procedure_document(&campaign, &document);
-    if let Some(document) = procedure {
-        return replay_procedure(&campaign, &meta, &document, &actions, seed.as_i64());
+    if let Some(start) = book_playtest::kept(campaign.runtime.as_ref()) {
+        let place = json!(campaign.current_location);
+        return book_playtest::replay(&start, &actions, &campaign.status, &place);
+    }
+    // A written game's own seeded run from before playtests sat at a real table.
+    if campaign
+        .runtime
+        .as_ref()
+        .is_some_and(|runtime| runtime["kind"] == "procedures")
+    {
+        return Ok(json!({"ok": false, "reason": "old_save", "message": OLD_SAVE}));
     }
     match playtest::replay(store, campaign_id, &document, &actions) {
         Ok(verdict) => Ok(verdict),
@@ -1470,331 +1477,38 @@ fn replay_campaign(store: &Store, args: &[String]) -> Result<Value, String> {
     }
 }
 
-fn procedure_document(campaign: &crate::store::CampaignRecord, scenario: &Value) -> Option<Value> {
-    if let Some(document) = campaign
-        .runtime
-        .as_ref()
-        .and_then(|runtime| runtime.get("document"))
-        .filter(|document| document.get("procedures").is_some())
-    {
-        return Some(document.clone());
-    }
-    if campaign
-        .runtime
-        .as_ref()
-        .and_then(|runtime| runtime.get("kind"))
-        .and_then(Value::as_str)
-        == Some("procedures")
-    {
-        return campaign
-            .runtime
-            .as_ref()
-            .and_then(|runtime| runtime.get("document"))
-            .cloned();
-    }
-    scenario
-        .get("procedures")
-        .filter(|document| document.get("procedures").is_some())
-        .cloned()
-}
-
-fn replay_procedure(
-    campaign: &crate::store::CampaignRecord,
-    meta: &Value,
-    document: &Value,
-    actions: &[Value],
-    seed: Option<i64>,
-) -> Result<Value, String> {
-    let mut session = json!({
-        "document": document,
-        "seed": seed,
-        "roller": {"seed": seed.unwrap_or(1), "state": seed.unwrap_or(1)},
-    });
-    let seated = true;
-    let mut steps = Vec::new();
-    for entry in actions {
-        let spec = procedure_spec(entry.get("spec").unwrap_or(&json!({})));
-        let expect_ok = entry.get("ok").and_then(Value::as_bool).unwrap_or(true);
-        let mut command = spec.clone();
-        if command.get("schema").is_none() {
-            command["schema"] = json!(1);
-        }
-        if command.get("id").is_none() {
-            command["id"] = json!(format!(
-                "replay-{}",
-                entry.get("seq").and_then(Value::as_i64).unwrap_or(0)
-            ));
-        }
-        let applied = crate::executor::apply_command(&session.to_string(), &command.to_string());
-        let (error, unexpected, next) = match applied {
-            Ok(body) => {
-                let body: Value = serde_json::from_str(&body).unwrap_or(json!({}));
-                let next = body.get("session").cloned().unwrap_or(session.clone());
-                (None, !expect_ok, next)
-            }
-            Err(err) => {
-                if expect_ok {
-                    (Some(err), false, session.clone())
-                } else {
-                    (None, false, session.clone())
-                }
-            }
-        };
-        session = next;
-        let actual = crate::replay::fingerprint(&json!({"state": session}).to_string()).ok();
-        steps.push(json!({
-            "seq": entry.get("seq"),
-            "spec": spec,
-            "expect_ok": expect_ok,
-            "error": error,
-            "succeeded_unexpectedly": unexpected,
-            "seated": seated,
-            "actual": actual.and_then(|text| serde_json::from_str::<Value>(&text).ok()),
-            "recorded": entry.get("state"),
-        }));
-    }
-    let close = json!({
-        "divergences": [],
-        "final_location": session.get("location").or_else(|| meta.get("current_location")),
-        "expected_location": meta.get("current_location"),
-        "status": session.get("status").cloned().unwrap_or(json!(campaign.status)),
-        "seated": seated,
-        "actual": crate::replay::fingerprint(&json!({"state": session}).to_string())
-            .ok()
-            .and_then(|text| serde_json::from_str::<Value>(&text).ok()),
-        "recorded": crate::replay::fingerprint(&json!({"state": campaign.procedure_state}).to_string())
-            .ok()
-            .and_then(|text| serde_json::from_str::<Value>(&text).ok()),
-    });
-    let verdict = crate::replay::traverse(&Value::Array(steps).to_string(), &close.to_string())?;
-    serde_json::from_str(&verdict).map_err(|err| err.to_string())
-}
-
-fn procedure_spec(spec: &Value) -> Value {
-    if spec
-        .get("type")
-        .and_then(Value::as_str)
-        .is_some_and(|kind| matches!(kind, "play" | "answer" | "cancel" | "end_turn"))
-    {
-        return spec.clone();
-    }
-    if let Some(command) = spec.get("command") {
-        return command.clone();
-    }
-    spec.clone()
-}
-
 fn batch_playtests(mut store: Store, root: &str, args: &[String]) -> Result<Value, String> {
     let scenario_path = scenario_path(args, root);
     let doc = scenario_path
         .as_deref()
         .and_then(|path| scenario_document(path).ok())
         .ok_or("could not read the scenario")?;
-    let scenario_id = doc
-        .get("id")
-        .and_then(Value::as_str)
-        .or_else(|| flag(args, "--scenario-id"))
-        .unwrap_or("")
-        .to_string();
     let path = scenario_path.ok_or("The scenario file was not found.")?;
     let path = crate::game_files::absolute(&path);
     let path = path.to_string_lossy().into_owned();
-    let Some(document) = play_document(&path, &doc) else {
-        let count = |name: &str, unset: i64| {
-            let given = flag(args, name).and_then(|text| text.parse::<i64>().ok());
-            given.unwrap_or(unset).max(0)
-        };
-        let batch = Batch {
-            seeded: count("--n-det", 5),
-            live: count("--n-live", 5),
-            most_steps: count("--step-cap", 80),
-        };
-        return playtest::batch(&mut store, &doc, &batch).map_err(String::from);
+    let count = |name: &str, unset: i64| {
+        let given = flag(args, name).and_then(|text| text.parse::<i64>().ok());
+        given.unwrap_or(unset).max(0)
     };
-    let store = &mut store;
-    let n_det = flag(args, "--n-det")
-        .and_then(|text| text.parse::<i64>().ok())
-        .unwrap_or(5)
-        .max(0);
-    let n_live = flag(args, "--n-live")
-        .and_then(|text| text.parse::<i64>().ok())
-        .unwrap_or(5)
-        .max(0);
-    let step_cap = flag(args, "--step-cap")
-        .and_then(|text| text.parse::<i64>().ok())
-        .unwrap_or(80)
-        .max(0);
-    let revision = store.upsert_scenario_version(&scenario_id, &doc, "play", None)?;
-    let mut runs = Vec::new();
-    let notes = vec!["heuristic_only".to_string()];
-    for index in 0..n_det {
-        runs.push(run_one(
-            store,
-            &doc,
-            &document,
-            &scenario_id,
-            &revision,
-            Some(10_000 + index),
-            step_cap,
-        )?);
-    }
-    for _ in 0..n_live {
-        runs.push(run_one(
-            store,
-            &doc,
-            &document,
-            &scenario_id,
-            &revision,
-            None,
-            step_cap,
-        )?);
-    }
-    Ok(json!({
-        "ok": true,
-        "scenario_id": scenario_id,
-        "count": runs.len(),
-        "runs": runs,
-        "notes": notes,
-        "elapsed_s": 0,
-    }))
-}
-
-fn run_one(
-    store: &mut Store,
-    doc: &Value,
-    document: &Value,
-    scenario_id: &str,
-    revision: &str,
-    seed: Option<i64>,
-    step_cap: i64,
-) -> Result<Value, String> {
-    let deterministic = seed.is_some();
-    let campaign_id = format!(
-        "camp-{}",
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|value| value.as_nanos())
-            .unwrap_or(0)
+    let (seeded, live, most_steps) = (
+        count("--n-det", 5),
+        count("--n-live", 5),
+        count("--step-cap", 80),
     );
-    let start = doc
-        .get("starting_location")
-        .and_then(Value::as_str)
-        .unwrap_or("");
-    let ruleset = doc.get("ruleset").and_then(Value::as_str).unwrap_or("");
-    let runtime = json!({"kind": "procedures", "document": document});
-    let mut session = json!({
-        "document": document,
-        "seed": seed,
-        "location": start,
-        "status": "active",
-    });
-    store.save_snapshot(&json!({
-        "id": campaign_id,
-        "scenario_id": scenario_id,
-        "ruleset": ruleset,
-        "status": "active",
-        "current_location": start,
-        "runtime": runtime,
-        "play_source": "scripted",
-        "scenario_revision": revision,
-        "seed": seed,
-        "deterministic": deterministic,
-        "procedure_state": {},
-    }))?;
-    let mut steps = 0;
-    let mut stop_reason = "step_cap";
-    let mut chooser = json!({"heuristic": 0, "llm": 0});
-    while steps < step_cap {
-        steps += 1;
-        let status = session
-            .get("status")
-            .and_then(Value::as_str)
-            .unwrap_or("active")
-            .to_string();
-        if status == "won" || status == "lost" {
-            stop_reason = if status == "won" { "won" } else { "lost" };
-            break;
-        }
-        let Some(action) = heuristic_action(&session) else {
-            stop_reason = "needs_choice";
-            break;
+    if by_the_book(&path) {
+        let batch = book_playtest::Batch {
+            seeded,
+            live,
+            most_steps,
         };
-        let mut command = action;
-        command["schema"] = json!(1);
-        command["id"] = json!(format!("{campaign_id}-{steps}"));
-        match crate::executor::apply_command(&session.to_string(), &command.to_string()) {
-            Ok(body) => {
-                let body: Value = serde_json::from_str(&body).unwrap_or(json!({}));
-                if let Some(next) = body.get("session") {
-                    session = next.clone();
-                }
-                chooser["heuristic"] = json!(chooser["heuristic"].as_i64().unwrap_or(0) + 1);
-                let record = store.load_campaign(&campaign_id)?;
-                let mut next = record;
-                next.procedure_state = session.clone();
-                next.status = session
-                    .get("status")
-                    .and_then(Value::as_str)
-                    .unwrap_or("active")
-                    .to_string();
-                next.current_location = session
-                    .get("location")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-                    .or(next.current_location);
-                let _ = store.commit_outcome(
-                    &next,
-                    &[],
-                    &command,
-                    body.get("receipt").unwrap_or(&json!({})),
-                );
-            }
-            Err(_) => {
-                chooser["heuristic"] = json!(chooser["heuristic"].as_i64().unwrap_or(0) + 1);
-            }
-        }
+        return book_playtest::batch(&mut store, Path::new(&path), &doc, &batch);
     }
-    Ok(json!({
-        "campaign_id": campaign_id,
-        "status": session.get("status").cloned().unwrap_or(json!("active")),
-        "location": session.get("location").cloned().unwrap_or(json!(start)),
-        "steps": steps,
-        "stop_reason": stop_reason,
-        "seed": seed,
-        "deterministic": deterministic,
-        "scenario_revision": revision,
-        "play_source": "scripted",
-        "chooser": chooser,
-        "replayable": deterministic,
-    }))
-}
-
-fn heuristic_action(session: &Value) -> Option<Value> {
-    let view = json!({
-        "kind": "pc",
-        "actor": "pc",
-        "alive": true,
-        "present": true,
-        "ended": false,
-        "document": session.get("document"),
-        "procedures": session.pointer("/document/procedures"),
-        "layout": {"play": ["actions"]},
-    });
-    let offers: Value =
-        serde_json::from_str(&crate::offers::offers(&view.to_string()).ok()?).ok()?;
-    let action = offers
-        .get("actions")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .find(|row| {
-            row.get("blocked")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .is_empty()
-        })?;
-    let id = action.get("id").and_then(Value::as_str)?;
-    Some(json!({"type": "play", "procedure": id, "actor": "pc", "inputs": {}}))
+    let batch = Batch {
+        seeded,
+        live,
+        most_steps,
+    };
+    playtest::batch(&mut store, &doc, &batch).map_err(String::from)
 }
 
 #[cfg(test)]
@@ -1917,7 +1631,7 @@ mod tests {
     }
 
     #[test]
-    fn replay_refuses_live_dice_and_a_seeded_procedure_log_replays() {
+    fn replay_refuses_live_dice_and_a_batch_needs_the_scenario_file() {
         let db = std::env::temp_dir().join(format!(
             "enedi-stats-replay-{}.sqlite",
             std::time::SystemTime::now()
@@ -1970,71 +1684,6 @@ mod tests {
         .unwrap()
         .unwrap();
         assert_eq!(refused["reason"], "non_deterministic");
-
-        let session = json!({
-            "document": document["procedures"],
-            "seed": 1,
-            "roller": {"seed": 1, "state": 1},
-            "location": "hall",
-            "status": "active",
-        });
-        let command = json!({
-            "schema": 1,
-            "type": "play",
-            "procedure": "mark",
-            "actor": "pc",
-            "inputs": {},
-        });
-        let applied = crate::executor::apply_command(&session.to_string(), &command.to_string())
-            .expect("seeded procedure play");
-        let played: Value = serde_json::from_str(&applied).unwrap();
-        let next = played
-            .get("session")
-            .cloned()
-            .unwrap_or_else(|| played.clone());
-        let recorded: Value = serde_json::from_str(
-            &crate::replay::fingerprint(&json!({"state": next}).to_string()).unwrap(),
-        )
-        .unwrap();
-        let mut store = Store::open(&db).unwrap();
-        store
-            .save_snapshot(&json!({
-                "id": "seeded",
-                "scenario_id": "room",
-                "ruleset": "blank",
-                "status": "active",
-                "current_location": "hall",
-                "play_source": "human",
-                "scenario_revision": revision,
-                "seed": 1,
-                "deterministic": true,
-                "runtime": {"kind": "procedures", "document": document["procedures"]},
-                "procedure_state": next,
-            }))
-            .unwrap();
-        store
-            .conn
-            .execute(
-                "INSERT INTO action_log (campaign_id, seq, ts, spec, ok, error, state)
-                 VALUES ('seeded', 1, '1', ?1, 1, NULL, ?2)",
-                rusqlite::params![command.to_string(), recorded.to_string()],
-            )
-            .unwrap();
-        drop(store);
-        let replayed = query(
-            &db,
-            "",
-            &[
-                "--cmd".into(),
-                "replay".into(),
-                "--campaign".into(),
-                "seeded".into(),
-            ],
-        )
-        .unwrap()
-        .unwrap();
-        assert_eq!(replayed["ok"], true, "{replayed}");
-        assert_eq!(replayed["divergences"], json!([]), "{replayed}");
 
         let batch = query(
             &db,

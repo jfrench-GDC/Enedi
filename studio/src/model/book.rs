@@ -835,6 +835,9 @@ pub struct Book {
     /// Fields, tracks, a creation budget, and a loadout. The compiler reads this.
     #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
     pub character: serde_json::Value,
+    /// How a character is made: the form, its limits and what each choice gives.
+    #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
+    pub creation: serde_json::Value,
     /// Where the procedure document came from: authored, book, generated, or none.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub procedures_origin: String,
@@ -847,6 +850,32 @@ pub struct Book {
     /// Advice beside a generated section. The compiler never reads it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub advice: Vec<BookNote>,
+}
+
+impl Book {
+    /// Whether the table plays this book by the steps written in Engine.
+    pub fn plays_by_steps(&self) -> bool {
+        self.mechanics
+            .get("procedures")
+            .and_then(|document| document["procedures"].as_array())
+            .is_some_and(|rows| !rows.is_empty())
+    }
+
+    /// Whether everything this book plays by is written in it: it starts empty, or it
+    /// holds its steps. The editor treats both the same.
+    pub fn holds_its_rules(&self) -> bool {
+        self.plays_by_steps() || self.family == "blank"
+    }
+
+    /// The family whose own rules play a book saved before books held their steps.
+    /// Empty for every other book, so a family's name never decides how those play.
+    pub fn older_family(&self) -> &str {
+        if self.plays_by_steps() {
+            ""
+        } else {
+            &self.family
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]

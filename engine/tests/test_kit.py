@@ -1,6 +1,8 @@
 """Ruleset Kit: templates, merge, promote, and profile round-trip."""
 from __future__ import annotations
 
+from pathlib import Path
+
 from dmcore import kit, systems
 
 
@@ -188,7 +190,7 @@ def test_merge_template_never_lends_its_id_to_the_instance():
     assert merged["template_id"] == "red-townsman"
 
 
-def test_every_shipped_scenario_row_has_a_kit_card():
+def test_every_shipped_scenario_row_has_a_kit_card(monkeypatch):
     """Each bundled enemy, item, and NPC links to a template in its ruleset Kit."""
     import glob
     import os
@@ -196,6 +198,7 @@ def test_every_shipped_scenario_row_has_a_kit_card():
     import yaml
 
     here = os.path.join(os.path.dirname(__file__), "..", "scenarios")
+    monkeypatch.setattr(systems, "OVERLAY_DIR", Path(here).parent / "rulesets")
     checked = 0
     for path in sorted(glob.glob(os.path.join(here, "*.yaml"))):
         doc = yaml.safe_load(open(path, encoding="utf-8")) or {}

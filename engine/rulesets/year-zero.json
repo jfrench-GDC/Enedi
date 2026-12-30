@@ -1,6 +1,5 @@
 {
   "id": "year-zero",
-  "check_program": "thresholds",
   "name": "Year Zero",
   "family": "pool",
   "sheet": "pool",
@@ -578,6 +577,2009 @@
         "portrait",
         "character_name"
       ]
+    }
+  },
+  "creation": {
+    "version": 1,
+    "title": "Character",
+    "summary": "An archetype, 14 attribute points, 10 skill points and a talent.",
+    "starts": {
+      "key_attribute": "",
+      "work": {}
+    },
+    "sections": [
+      {
+        "id": "identity",
+        "title": "Character",
+        "kind": "fields",
+        "fields": [
+          {
+            "key": "name",
+            "label": "Name",
+            "type": "text",
+            "required": true,
+            "says": "Name your character.",
+            "placeholder": "Your character's name"
+          },
+          {
+            "key": "archetype",
+            "label": "Archetype",
+            "type": "choice",
+            "options": [
+              {
+                "id": "Soldier",
+                "label": "Soldier",
+                "help": "Strength may reach 5. Skilled at Endure, Fight, Shoot.",
+                "gives": [
+                  {
+                    "key": "key_attribute",
+                    "set": {
+                      "lit": "Strength"
+                    }
+                  },
+                  {
+                    "key": "work.skills",
+                    "set": {
+                      "lit": [
+                        "Endure",
+                        "Fight",
+                        "Shoot"
+                      ]
+                    }
+                  },
+                  {
+                    "key": "work.talents",
+                    "set": {
+                      "lit": [
+                        "Bodyguard",
+                        "Hard Hitter",
+                        "Sharpshooter"
+                      ]
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "Brute",
+                "label": "Brute",
+                "help": "Strength may reach 5. Skilled at Endure, Force, Fight.",
+                "gives": [
+                  {
+                    "key": "key_attribute",
+                    "set": {
+                      "lit": "Strength"
+                    }
+                  },
+                  {
+                    "key": "work.skills",
+                    "set": {
+                      "lit": [
+                        "Endure",
+                        "Force",
+                        "Fight"
+                      ]
+                    }
+                  },
+                  {
+                    "key": "work.talents",
+                    "set": {
+                      "lit": [
+                        "Unbreakable",
+                        "Rampage",
+                        "Iron Grip"
+                      ]
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "Scout",
+                "label": "Scout",
+                "help": "Agility may reach 5. Skilled at Move, Scout, Survive.",
+                "gives": [
+                  {
+                    "key": "key_attribute",
+                    "set": {
+                      "lit": "Agility"
+                    }
+                  },
+                  {
+                    "key": "work.skills",
+                    "set": {
+                      "lit": [
+                        "Move",
+                        "Scout",
+                        "Survive"
+                      ]
+                    }
+                  },
+                  {
+                    "key": "work.talents",
+                    "set": {
+                      "lit": [
+                        "Pathfinder",
+                        "Fast Footwork",
+                        "Eagle Eye"
+                      ]
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "Rogue",
+                "label": "Rogue",
+                "help": "Agility may reach 5. Skilled at Sneak, Move, Manipulate.",
+                "gives": [
+                  {
+                    "key": "key_attribute",
+                    "set": {
+                      "lit": "Agility"
+                    }
+                  },
+                  {
+                    "key": "work.skills",
+                    "set": {
+                      "lit": [
+                        "Sneak",
+                        "Move",
+                        "Manipulate"
+                      ]
+                    }
+                  },
+                  {
+                    "key": "work.talents",
+                    "set": {
+                      "lit": [
+                        "Light Fingers",
+                        "Backstab",
+                        "Shadow"
+                      ]
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "Scholar",
+                "label": "Scholar",
+                "help": "Wits may reach 5. Skilled at Comprehend, Insight, Scout.",
+                "gives": [
+                  {
+                    "key": "key_attribute",
+                    "set": {
+                      "lit": "Wits"
+                    }
+                  },
+                  {
+                    "key": "work.skills",
+                    "set": {
+                      "lit": [
+                        "Comprehend",
+                        "Insight",
+                        "Scout"
+                      ]
+                    }
+                  },
+                  {
+                    "key": "work.talents",
+                    "set": {
+                      "lit": [
+                        "Lore Keeper",
+                        "Analyst",
+                        "Polyglot"
+                      ]
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "Tinker",
+                "label": "Tinker",
+                "help": "Wits may reach 5. Skilled at Comprehend, Force, Survive.",
+                "gives": [
+                  {
+                    "key": "key_attribute",
+                    "set": {
+                      "lit": "Wits"
+                    }
+                  },
+                  {
+                    "key": "work.skills",
+                    "set": {
+                      "lit": [
+                        "Comprehend",
+                        "Force",
+                        "Survive"
+                      ]
+                    }
+                  },
+                  {
+                    "key": "work.talents",
+                    "set": {
+                      "lit": [
+                        "Jury-Rigger",
+                        "Scrounger",
+                        "Inventor"
+                      ]
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "Medic",
+                "label": "Medic",
+                "help": "Empathy may reach 5. Skilled at Heal, Insight, Endure.",
+                "gives": [
+                  {
+                    "key": "key_attribute",
+                    "set": {
+                      "lit": "Empathy"
+                    }
+                  },
+                  {
+                    "key": "work.skills",
+                    "set": {
+                      "lit": [
+                        "Heal",
+                        "Insight",
+                        "Endure"
+                      ]
+                    }
+                  },
+                  {
+                    "key": "work.talents",
+                    "set": {
+                      "lit": [
+                        "Field Surgeon",
+                        "Calm Voice",
+                        "Herbalist"
+                      ]
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "Leader",
+                "label": "Leader",
+                "help": "Empathy may reach 5. Skilled at Manipulate, Insight, Fight.",
+                "gives": [
+                  {
+                    "key": "key_attribute",
+                    "set": {
+                      "lit": "Empathy"
+                    }
+                  },
+                  {
+                    "key": "work.skills",
+                    "set": {
+                      "lit": [
+                        "Manipulate",
+                        "Insight",
+                        "Fight"
+                      ]
+                    }
+                  },
+                  {
+                    "key": "work.talents",
+                    "set": {
+                      "lit": [
+                        "Commanding",
+                        "Inspiring",
+                        "Negotiator"
+                      ]
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "key": "concept",
+            "label": "Concept",
+            "type": "text",
+            "placeholder": "Who they are in a line"
+          },
+          {
+            "key": "look",
+            "label": "Appearance",
+            "type": "longtext",
+            "placeholder": "What people notice first"
+          },
+          {
+            "key": "friend",
+            "label": "Buddy",
+            "type": "text"
+          },
+          {
+            "key": "rival",
+            "label": "Rival",
+            "type": "text"
+          },
+          {
+            "key": "drives",
+            "label": "Big dream",
+            "type": "text"
+          }
+        ]
+      },
+      {
+        "id": "attributes",
+        "title": "Attributes",
+        "kind": "ratings",
+        "key": "attributes",
+        "min": {
+          "lit": 2
+        },
+        "max": {
+          "if": {
+            "calc": "eq",
+            "of": [
+              {
+                "ref": "key_attribute"
+              },
+              {
+                "ref": "each.name"
+              }
+            ]
+          },
+          "then": {
+            "lit": 5
+          },
+          "else": {
+            "lit": 4
+          }
+        },
+        "items": [
+          {
+            "name": "Strength",
+            "step": 1
+          },
+          {
+            "name": "Agility",
+            "step": 1
+          },
+          {
+            "name": "Wits",
+            "step": 1
+          },
+          {
+            "name": "Empathy",
+            "step": 1
+          }
+        ],
+        "budget": {
+          "label": "Attribute points",
+          "total": 14
+        }
+      },
+      {
+        "id": "skills",
+        "title": "Skills",
+        "kind": "ratings",
+        "key": "skills",
+        "min": {
+          "lit": 0
+        },
+        "max": {
+          "if": {
+            "has": "work.skills",
+            "name": {
+              "ref": "each.name"
+            }
+          },
+          "then": {
+            "lit": 3
+          },
+          "else": {
+            "lit": 1
+          }
+        },
+        "items": [
+          {
+            "name": "Endure",
+            "step": 1
+          },
+          {
+            "name": "Force",
+            "step": 1
+          },
+          {
+            "name": "Fight",
+            "step": 1
+          },
+          {
+            "name": "Sneak",
+            "step": 1
+          },
+          {
+            "name": "Move",
+            "step": 1
+          },
+          {
+            "name": "Shoot",
+            "step": 1
+          },
+          {
+            "name": "Scout",
+            "step": 1
+          },
+          {
+            "name": "Comprehend",
+            "step": 1
+          },
+          {
+            "name": "Survive",
+            "step": 1
+          },
+          {
+            "name": "Manipulate",
+            "step": 1
+          },
+          {
+            "name": "Heal",
+            "step": 1
+          },
+          {
+            "name": "Insight",
+            "step": 1
+          }
+        ],
+        "help": "Your archetype's skills may reach 3, any other 1.",
+        "budget": {
+          "label": "Skill points",
+          "total": 10
+        }
+      },
+      {
+        "id": "talents",
+        "title": "Talents",
+        "kind": "picks",
+        "key": "talents",
+        "from": "work.talents",
+        "min": 1,
+        "max": 1
+      },
+      {
+        "id": "derived",
+        "title": "Derived",
+        "kind": "derived",
+        "items": [
+          {
+            "key": "max_hp",
+            "label": "Health",
+            "value": {
+              "ref": "attributes.Strength"
+            }
+          },
+          {
+            "key": "hp",
+            "label": "Health now",
+            "value": {
+              "ref": "max_hp"
+            },
+            "hidden": true
+          }
+        ]
+      },
+      {
+        "id": "gear",
+        "title": "Gear",
+        "kind": "list",
+        "key": "gear",
+        "min": 0,
+        "max": 10
+      }
+    ]
+  },
+  "procedures": {
+    "version": 1,
+    "binding_version": 2,
+    "revision": "year-zero-1",
+    "resources": [
+      {
+        "id": "hp",
+        "label": "Health",
+        "min": 0,
+        "max": 99,
+        "initial": 3,
+        "owner": "personal",
+        "read": "linked",
+        "other_write": true,
+        "sheet": {
+          "entry": "hp"
+        }
+      },
+      {
+        "id": "max-hp",
+        "label": "Most health",
+        "min": 0,
+        "max": 99,
+        "initial": 3,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "max_hp"
+        }
+      },
+      {
+        "id": "attribute",
+        "label": "Attributes",
+        "min": 0,
+        "max": 9,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "each": true,
+        "sheet": {
+          "entry": "attributes"
+        }
+      },
+      {
+        "id": "skill",
+        "label": "Skills",
+        "min": 0,
+        "max": 9,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "each": true,
+        "sheet": {
+          "entry": "skills"
+        }
+      },
+      {
+        "id": "actions",
+        "label": "Attacks left this turn",
+        "min": 0,
+        "max": 1,
+        "initial": 1,
+        "owner": "personal"
+      },
+      {
+        "id": "dice",
+        "label": "Dice an enemy attacks with",
+        "min": 0,
+        "max": 30,
+        "initial": 4,
+        "owner": "personal",
+        "aside": true
+      },
+      {
+        "id": "landed",
+        "label": "Successes an enemy just rolled",
+        "min": 0,
+        "max": 30,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true
+      }
+    ],
+    "procedures": [
+      {
+        "id": "test",
+        "label": "Test a skill",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "hits",
+            "type": "number"
+          }
+        ],
+        "player_action": true,
+        "available": {
+          "calc": "gte",
+          "of": [
+            {
+              "ref": "resource.hp"
+            },
+            {
+              "lit": 1
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "choice",
+            "as": "skill",
+            "type": "number",
+            "prompt": "Which skill?",
+            "options": [
+              {
+                "id": "any-skill",
+                "each": "skill"
+              },
+              {
+                "id": "none",
+                "label": "No skill fits",
+                "value": {
+                  "lit": 0
+                }
+              }
+            ]
+          },
+          {
+            "op": "choice",
+            "as": "attribute",
+            "type": "number",
+            "prompt": "With which attribute?",
+            "options": [
+              {
+                "id": "any-attribute",
+                "each": "attribute"
+              }
+            ]
+          },
+          {
+            "op": "choice",
+            "as": "ease",
+            "type": "number",
+            "prompt": "Does anything help or get in the way?",
+            "options": [
+              {
+                "id": "neither",
+                "label": "Neither",
+                "value": 0
+              },
+              {
+                "id": "good-gear-or-a-good-spot-+1-die",
+                "label": "Good gear or a good spot (+1 die)",
+                "value": 1
+              },
+              {
+                "id": "everything-is-on-your-side-+2-dice",
+                "label": "Everything is on your side (+2 dice)",
+                "value": 2
+              },
+              {
+                "id": "awkward-−1-die",
+                "label": "Awkward (−1 die)",
+                "value": -1
+              },
+              {
+                "id": "very-hard-−2-dice",
+                "label": "Very hard (−2 dice)",
+                "value": -2
+              }
+            ]
+          },
+          {
+            "op": "choice",
+            "as": "need",
+            "type": "number",
+            "prompt": "How many successes does it take?",
+            "options": [
+              {
+                "id": "one",
+                "label": "One",
+                "value": 1
+              },
+              {
+                "id": "two",
+                "label": "Two",
+                "value": 2
+              },
+              {
+                "id": "three",
+                "label": "Three",
+                "value": 3
+              }
+            ]
+          },
+          {
+            "op": "set",
+            "name": "dice",
+            "type": "number",
+            "value": {
+              "calc": "max",
+              "of": [
+                {
+                  "lit": 0
+                },
+                {
+                  "calc": "add",
+                  "of": [
+                    {
+                      "ref": "skill"
+                    },
+                    {
+                      "ref": "attribute"
+                    },
+                    {
+                      "ref": "ease"
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "hits",
+            "type": "number",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gt",
+              "of": [
+                {
+                  "ref": "dice"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "roll",
+                "as": "first",
+                "count": {
+                  "ref": "dice"
+                },
+                "sides": 6,
+                "mode": "sum",
+                "modifiers": []
+              },
+              {
+                "op": "set",
+                "name": "hits",
+                "type": "number",
+                "value": {
+                  "read": "first",
+                  "reading": "count",
+                  "at": {
+                    "lit": 6
+                  }
+                }
+              },
+              {
+                "op": "set",
+                "name": "rest",
+                "type": "number",
+                "value": {
+                  "calc": "sub",
+                  "of": [
+                    {
+                      "ref": "dice"
+                    },
+                    {
+                      "ref": "hits"
+                    }
+                  ]
+                }
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "gt",
+                  "of": [
+                    {
+                      "ref": "rest"
+                    },
+                    {
+                      "lit": 0
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "choice",
+                    "as": "push",
+                    "type": "number",
+                    "prompt": "Push your luck?",
+                    "options": [
+                      {
+                        "id": "stay",
+                        "label": "No, let it stand",
+                        "value": {
+                          "lit": 0
+                        }
+                      },
+                      {
+                        "id": "push",
+                        "label": "Yes, roll every die that is not a 6 again",
+                        "value": {
+                          "lit": 1
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "op": "branch",
+                    "when": {
+                      "calc": "eq",
+                      "of": [
+                        {
+                          "ref": "push"
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "roll",
+                        "as": "second",
+                        "count": {
+                          "ref": "rest"
+                        },
+                        "sides": 6,
+                        "mode": "sum",
+                        "modifiers": []
+                      },
+                      {
+                        "op": "set",
+                        "name": "hits",
+                        "type": "number",
+                        "value": {
+                          "calc": "add",
+                          "of": [
+                            {
+                              "ref": "hits"
+                            },
+                            {
+                              "read": "second",
+                              "reading": "count",
+                              "at": {
+                                "lit": 6
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    ],
+                    "else": []
+                  }
+                ],
+                "else": []
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "hits"
+                },
+                {
+                  "ref": "need"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "tend",
+        "label": "Tend to somebody's wounds",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "hits",
+            "type": "number"
+          }
+        ],
+        "player_action": true,
+        "available": {
+          "calc": "gte",
+          "of": [
+            {
+              "ref": "resource.hp"
+            },
+            {
+              "lit": 1
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "choice",
+            "as": "ease",
+            "type": "number",
+            "prompt": "Does anything help or get in the way?",
+            "options": [
+              {
+                "id": "neither",
+                "label": "Neither",
+                "value": 0
+              },
+              {
+                "id": "good-gear-or-a-good-spot-+1-die",
+                "label": "Good gear or a good spot (+1 die)",
+                "value": 1
+              },
+              {
+                "id": "everything-is-on-your-side-+2-dice",
+                "label": "Everything is on your side (+2 dice)",
+                "value": 2
+              },
+              {
+                "id": "awkward-−1-die",
+                "label": "Awkward (−1 die)",
+                "value": -1
+              },
+              {
+                "id": "very-hard-−2-dice",
+                "label": "Very hard (−2 dice)",
+                "value": -2
+              }
+            ]
+          },
+          {
+            "op": "set",
+            "name": "dice",
+            "type": "number",
+            "value": {
+              "calc": "max",
+              "of": [
+                {
+                  "lit": 0
+                },
+                {
+                  "calc": "add",
+                  "of": [
+                    {
+                      "ref": "resource.skill",
+                      "by": {
+                        "lit": "Heal"
+                      }
+                    },
+                    {
+                      "ref": "resource.attribute",
+                      "by": {
+                        "lit": "Empathy"
+                      }
+                    },
+                    {
+                      "ref": "ease"
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "hits",
+            "type": "number",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gt",
+              "of": [
+                {
+                  "ref": "dice"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "roll",
+                "as": "first",
+                "count": {
+                  "ref": "dice"
+                },
+                "sides": 6,
+                "mode": "sum",
+                "modifiers": []
+              },
+              {
+                "op": "set",
+                "name": "hits",
+                "type": "number",
+                "value": {
+                  "read": "first",
+                  "reading": "count",
+                  "at": {
+                    "lit": 6
+                  }
+                }
+              },
+              {
+                "op": "set",
+                "name": "rest",
+                "type": "number",
+                "value": {
+                  "calc": "sub",
+                  "of": [
+                    {
+                      "ref": "dice"
+                    },
+                    {
+                      "ref": "hits"
+                    }
+                  ]
+                }
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "gt",
+                  "of": [
+                    {
+                      "ref": "rest"
+                    },
+                    {
+                      "lit": 0
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "choice",
+                    "as": "push",
+                    "type": "number",
+                    "prompt": "Push your luck?",
+                    "options": [
+                      {
+                        "id": "stay",
+                        "label": "No, let it stand",
+                        "value": {
+                          "lit": 0
+                        }
+                      },
+                      {
+                        "id": "push",
+                        "label": "Yes, roll every die that is not a 6 again",
+                        "value": {
+                          "lit": 1
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "op": "branch",
+                    "when": {
+                      "calc": "eq",
+                      "of": [
+                        {
+                          "ref": "push"
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "roll",
+                        "as": "second",
+                        "count": {
+                          "ref": "rest"
+                        },
+                        "sides": 6,
+                        "mode": "sum",
+                        "modifiers": []
+                      },
+                      {
+                        "op": "set",
+                        "name": "hits",
+                        "type": "number",
+                        "value": {
+                          "calc": "add",
+                          "of": [
+                            {
+                              "ref": "hits"
+                            },
+                            {
+                              "read": "second",
+                              "reading": "count",
+                              "at": {
+                                "lit": 6
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    ],
+                    "else": []
+                  }
+                ],
+                "else": []
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "hits"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "ref": "success"
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "hp",
+                "amount": {
+                  "calc": "min",
+                  "of": [
+                    {
+                      "ref": "hits"
+                    },
+                    {
+                      "calc": "sub",
+                      "of": [
+                        {
+                          "ref": "aim.resource.max-hp"
+                        },
+                        {
+                          "ref": "aim.resource.hp"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                "target": "other"
+              }
+            ],
+            "else": []
+          }
+        ]
+      },
+      {
+        "id": "rest",
+        "label": "Rest until you are whole",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [],
+        "player_action": true,
+        "available": {
+          "all": [
+            {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "fight.foes"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            },
+            {
+              "calc": "lt",
+              "of": [
+                {
+                  "ref": "resource.hp"
+                },
+                {
+                  "ref": "resource.max-hp"
+                }
+              ]
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "adjust",
+            "resource": "hp",
+            "set": {
+              "ref": "resource.max-hp"
+            }
+          }
+        ]
+      },
+      {
+        "id": "blow",
+        "label": "Attack roll",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "harm",
+            "type": "number"
+          },
+          {
+            "name": "hits",
+            "type": "number"
+          }
+        ],
+        "player_action": false,
+        "steps": [
+          {
+            "op": "choice",
+            "as": "reach",
+            "type": "number",
+            "prompt": "How do you attack?",
+            "options": [
+              {
+                "id": "near",
+                "label": "Up close: Strength and Fight",
+                "value": {
+                  "lit": 1
+                }
+              },
+              {
+                "id": "far",
+                "label": "From a distance: Agility and Shoot",
+                "value": {
+                  "lit": 2
+                }
+              }
+            ]
+          },
+          {
+            "op": "choice",
+            "as": "weapon",
+            "type": "number",
+            "prompt": "What are you using?",
+            "options": [
+              {
+                "id": "bare-hands-1-harm",
+                "label": "Bare hands (1 harm)",
+                "value": 1
+              },
+              {
+                "id": "a-light-weapon-1-harm,-+1-die",
+                "label": "A light weapon (1 harm, +1 die)",
+                "value": 2
+              },
+              {
+                "id": "a-heavy-weapon-2-harm",
+                "label": "A heavy weapon (2 harm)",
+                "value": 3
+              }
+            ]
+          },
+          {
+            "op": "set",
+            "name": "size",
+            "type": "number",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "ref": "resource.attribute",
+                  "by": {
+                    "lit": "Strength"
+                  }
+                },
+                {
+                  "ref": "resource.skill",
+                  "by": {
+                    "lit": "Fight"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "reach"
+                },
+                {
+                  "lit": 2
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "size",
+                "type": "number",
+                "value": {
+                  "calc": "add",
+                  "of": [
+                    {
+                      "ref": "resource.attribute",
+                      "by": {
+                        "lit": "Agility"
+                      }
+                    },
+                    {
+                      "ref": "resource.skill",
+                      "by": {
+                        "lit": "Shoot"
+                      }
+                    }
+                  ]
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "weapon"
+                },
+                {
+                  "lit": 2
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "size",
+                "type": "number",
+                "value": {
+                  "calc": "add",
+                  "of": [
+                    {
+                      "ref": "size"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "dice",
+            "type": "number",
+            "value": {
+              "calc": "max",
+              "of": [
+                {
+                  "lit": 0
+                },
+                {
+                  "ref": "size"
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "hits",
+            "type": "number",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gt",
+              "of": [
+                {
+                  "ref": "dice"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "roll",
+                "as": "first",
+                "count": {
+                  "ref": "dice"
+                },
+                "sides": 6,
+                "mode": "sum",
+                "modifiers": []
+              },
+              {
+                "op": "set",
+                "name": "hits",
+                "type": "number",
+                "value": {
+                  "read": "first",
+                  "reading": "count",
+                  "at": {
+                    "lit": 6
+                  }
+                }
+              },
+              {
+                "op": "set",
+                "name": "rest",
+                "type": "number",
+                "value": {
+                  "calc": "sub",
+                  "of": [
+                    {
+                      "ref": "dice"
+                    },
+                    {
+                      "ref": "hits"
+                    }
+                  ]
+                }
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "gt",
+                  "of": [
+                    {
+                      "ref": "rest"
+                    },
+                    {
+                      "lit": 0
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "choice",
+                    "as": "push",
+                    "type": "number",
+                    "prompt": "Push your luck?",
+                    "options": [
+                      {
+                        "id": "stay",
+                        "label": "No, let it stand",
+                        "value": {
+                          "lit": 0
+                        }
+                      },
+                      {
+                        "id": "push",
+                        "label": "Yes, roll every die that is not a 6 again",
+                        "value": {
+                          "lit": 1
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "op": "branch",
+                    "when": {
+                      "calc": "eq",
+                      "of": [
+                        {
+                          "ref": "push"
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "roll",
+                        "as": "second",
+                        "count": {
+                          "ref": "rest"
+                        },
+                        "sides": 6,
+                        "mode": "sum",
+                        "modifiers": []
+                      },
+                      {
+                        "op": "set",
+                        "name": "hits",
+                        "type": "number",
+                        "value": {
+                          "calc": "add",
+                          "of": [
+                            {
+                              "ref": "hits"
+                            },
+                            {
+                              "read": "second",
+                              "reading": "count",
+                              "at": {
+                                "lit": 6
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    ],
+                    "else": []
+                  }
+                ],
+                "else": []
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "hits"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "harm",
+            "type": "number",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "ref": "success"
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "harm",
+                "type": "number",
+                "value": {
+                  "ref": "hits"
+                }
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "weapon"
+                    },
+                    {
+                      "lit": 3
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "set",
+                    "name": "harm",
+                    "type": "number",
+                    "value": {
+                      "calc": "add",
+                      "of": [
+                        {
+                          "ref": "hits"
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    }
+                  }
+                ],
+                "else": []
+              }
+            ],
+            "else": []
+          }
+        ]
+      },
+      {
+        "id": "foe-blow",
+        "label": "An enemy's attack roll",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "harm",
+            "type": "number"
+          }
+        ],
+        "player_action": false,
+        "steps": [
+          {
+            "op": "roll",
+            "as": "dice",
+            "count": {
+              "ref": "resource.dice"
+            },
+            "sides": 6,
+            "mode": "sum",
+            "modifiers": []
+          },
+          {
+            "op": "set",
+            "name": "harm",
+            "type": "number",
+            "value": {
+              "read": "dice",
+              "reading": "count",
+              "at": {
+                "lit": 6
+              }
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "landed",
+            "set": {
+              "ref": "harm"
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "harm"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "dodge",
+        "label": "Dodge roll",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "hits",
+            "type": "number"
+          }
+        ],
+        "player_action": false,
+        "steps": [
+          {
+            "op": "set",
+            "name": "dice",
+            "type": "number",
+            "value": {
+              "calc": "max",
+              "of": [
+                {
+                  "lit": 0
+                },
+                {
+                  "calc": "add",
+                  "of": [
+                    {
+                      "ref": "resource.attribute",
+                      "by": {
+                        "lit": "Agility"
+                      }
+                    },
+                    {
+                      "ref": "resource.skill",
+                      "by": {
+                        "lit": "Move"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "hits",
+            "type": "number",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gt",
+              "of": [
+                {
+                  "ref": "dice"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "roll",
+                "as": "first",
+                "count": {
+                  "ref": "dice"
+                },
+                "sides": 6,
+                "mode": "sum",
+                "modifiers": []
+              },
+              {
+                "op": "set",
+                "name": "hits",
+                "type": "number",
+                "value": {
+                  "read": "first",
+                  "reading": "count",
+                  "at": {
+                    "lit": 6
+                  }
+                }
+              },
+              {
+                "op": "set",
+                "name": "rest",
+                "type": "number",
+                "value": {
+                  "calc": "sub",
+                  "of": [
+                    {
+                      "ref": "dice"
+                    },
+                    {
+                      "ref": "hits"
+                    }
+                  ]
+                }
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "gt",
+                  "of": [
+                    {
+                      "ref": "rest"
+                    },
+                    {
+                      "lit": 0
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "choice",
+                    "as": "push",
+                    "type": "number",
+                    "prompt": "Push your luck?",
+                    "options": [
+                      {
+                        "id": "stay",
+                        "label": "No, let it stand",
+                        "value": {
+                          "lit": 0
+                        }
+                      },
+                      {
+                        "id": "push",
+                        "label": "Yes, roll every die that is not a 6 again",
+                        "value": {
+                          "lit": 1
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "op": "branch",
+                    "when": {
+                      "calc": "eq",
+                      "of": [
+                        {
+                          "ref": "push"
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "roll",
+                        "as": "second",
+                        "count": {
+                          "ref": "rest"
+                        },
+                        "sides": 6,
+                        "mode": "sum",
+                        "modifiers": []
+                      },
+                      {
+                        "op": "set",
+                        "name": "hits",
+                        "type": "number",
+                        "value": {
+                          "calc": "add",
+                          "of": [
+                            {
+                              "ref": "hits"
+                            },
+                            {
+                              "read": "second",
+                              "reading": "count",
+                              "at": {
+                                "lit": 6
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    ],
+                    "else": []
+                  }
+                ],
+                "else": []
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "hits"
+                },
+                {
+                  "ref": "aim.resource.landed"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "journeys": {
+      "version": 1,
+      "beats": [
+        {
+          "id": "new-turn",
+          "label": "A new turn",
+          "turns": 1,
+          "gives": [
+            {
+              "do": "change",
+              "resource": "actions",
+              "by": 1
+            }
+          ]
+        }
+      ],
+      "fight": {
+        "attacks": [
+          {
+            "id": "strike",
+            "label": "Attack",
+            "needs": [
+              {
+                "is": "resource",
+                "resource": "hp",
+                "at_least": 1
+              }
+            ],
+            "cost": [
+              {
+                "resource": "actions",
+                "amount": 1
+              }
+            ],
+            "check": {
+              "uses": "blow"
+            },
+            "harm": {
+              "resource": "hp",
+              "amount": 0,
+              "from": "harm"
+            }
+          }
+        ],
+        "foes": [
+          {
+            "id": "enemy",
+            "label": "Any enemy",
+            "others": true,
+            "health": "hp",
+            "starts": {
+              "hp": 3,
+              "dice": 4
+            },
+            "reads": {
+              "hp": "hp",
+              "dice": "dice"
+            },
+            "moves": [
+              {
+                "id": "strike",
+                "label": "Strikes",
+                "check": {
+                  "uses": "foe-blow"
+                },
+                "harm": {
+                  "resource": "hp",
+                  "amount": 0,
+                  "from": "harm"
+                }
+              }
+            ]
+          }
+        ],
+        "turn_label": "Let the enemy act",
+        "defeat": {
+          "resource": "hp",
+          "says": "Nobody is left standing."
+        },
+        "defences": [
+          {
+            "id": "dodge",
+            "label": "Dodge",
+            "needs": [
+              {
+                "is": "resource",
+                "resource": "hp",
+                "at_least": 1
+              }
+            ],
+            "check": {
+              "uses": "dodge"
+            },
+            "avoids": true
+          }
+        ]
+      }
     }
   }
 }

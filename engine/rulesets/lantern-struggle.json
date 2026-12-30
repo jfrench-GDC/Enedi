@@ -126,187 +126,6 @@
       }
     ]
   },
-  "kernels": {
-    "version": 1,
-    "host": "pool_spend_roll",
-    "resources": [
-      {
-        "id": "effort",
-        "label": "Effort",
-        "initial": 2,
-        "maximum": 3
-      },
-      {
-        "id": "guard",
-        "label": "Guard",
-        "initial": 5,
-        "maximum": 5
-      }
-    ],
-    "actions": [
-      {
-        "id": "refresh",
-        "label": "Refresh effort",
-        "target": "self",
-        "cost": {},
-        "hit": {
-          "kind": "adjust",
-          "resource": "effort",
-          "amount": 3
-        }
-      },
-      {
-        "id": "strike",
-        "label": "Strike",
-        "target": "actor",
-        "cost": {
-          "effort": 1
-        },
-        "roll": {
-          "sides": 20,
-          "threshold": 10
-        },
-        "hit": {
-          "kind": "adjust",
-          "resource": "guard",
-          "amount": -2
-        }
-      },
-      {
-        "id": "survey",
-        "label": "Survey",
-        "target": "self",
-        "cost": {},
-        "roll": {
-          "sides": 6,
-          "outcomes": [
-            {
-              "id": "setback",
-              "label": "Setback",
-              "min": 1,
-              "max": 2,
-              "effect": {
-                "kind": "adjust_track",
-                "track": "alarm",
-                "amount": 2
-              }
-            },
-            {
-              "id": "opening",
-              "label": "Opening",
-              "min": 3,
-              "max": 5,
-              "effect": {
-                "kind": "adjust_track",
-                "track": "alarm",
-                "amount": 1
-              }
-            },
-            {
-              "id": "clear",
-              "label": "Clear",
-              "min": 6,
-              "max": 6,
-              "effect": {
-                "kind": "adjust_track",
-                "track": "resolve",
-                "amount": 1
-              }
-            }
-          ]
-        }
-      }
-    ],
-    "tracks": [
-      {
-        "id": "resolve",
-        "label": "Resolve",
-        "kind": "track",
-        "initial": 2,
-        "maximum": 3
-      },
-      {
-        "id": "alarm",
-        "label": "Alarm",
-        "kind": "clock",
-        "initial": 0,
-        "maximum": 4
-      }
-    ],
-    "card_struggle": {
-      "icons": [
-        "scroll",
-        "tentacle"
-      ],
-      "hand": [
-        "lantern_notes"
-      ],
-      "opposition_hand": [
-        "tangled_mark"
-      ],
-      "cards": [
-        {
-          "id": "lantern_notes",
-          "label": "Lantern Notes",
-          "icons": {
-            "scroll": 2,
-            "tentacle": 1
-          },
-          "plays": [
-            {
-              "id": "interpret",
-              "label": "Interpret the mark",
-              "icon": "scroll",
-              "icon_cost": 1,
-              "cost": {
-                "effort": 1
-              },
-              "win": {
-                "kind": "adjust_track",
-                "track": "resolve",
-                "amount": -1
-              },
-              "tie": {
-                "kind": "none"
-              },
-              "loss": {
-                "kind": "none"
-              }
-            },
-            {
-              "id": "unravel",
-              "label": "Unravel the mark",
-              "icon": "tentacle",
-              "icon_cost": 1,
-              "cost": {
-                "effort": 1
-              },
-              "win": {
-                "kind": "none"
-              },
-              "tie": {
-                "kind": "none"
-              },
-              "loss": {
-                "kind": "adjust_track",
-                "track": "alarm",
-                "amount": 1
-              }
-            }
-          ]
-        },
-        {
-          "id": "tangled_mark",
-          "label": "Tangled Mark",
-          "icons": {
-            "scroll": 1,
-            "tentacle": 2
-          },
-          "plays": []
-        }
-      ]
-    }
-  },
   "layout": {
     "player": {
       "play": [
@@ -347,6 +166,723 @@
         "character_name",
         "authored_resources"
       ]
+    }
+  },
+  "creation": {
+    "version": 1,
+    "title": "Character",
+    "summary": "A character in words: who they are, what they carry, what drives them.",
+    "sections": [
+      {
+        "id": "identity",
+        "title": "Character",
+        "kind": "fields",
+        "fields": [
+          {
+            "key": "name",
+            "label": "Name",
+            "type": "text",
+            "required": true,
+            "says": "Name your character.",
+            "placeholder": "Your character's name"
+          },
+          {
+            "key": "concept",
+            "label": "Concept",
+            "type": "text",
+            "placeholder": "Who they are in a line"
+          },
+          {
+            "key": "background",
+            "label": "Background",
+            "type": "longtext",
+            "placeholder": "Where they come from and why they are here"
+          },
+          {
+            "key": "look",
+            "label": "Look",
+            "type": "longtext",
+            "placeholder": "What people notice first"
+          }
+        ]
+      },
+      {
+        "id": "traits",
+        "title": "Traits",
+        "kind": "list",
+        "key": "traits",
+        "min": 1,
+        "max": 6
+      },
+      {
+        "id": "drives",
+        "title": "Drives",
+        "kind": "list",
+        "key": "drives",
+        "min": 0,
+        "max": 3
+      },
+      {
+        "id": "gear",
+        "title": "Gear",
+        "kind": "list",
+        "key": "gear",
+        "min": 0,
+        "max": 12
+      }
+    ]
+  },
+  "procedures": {
+    "version": 1,
+    "binding_version": 2,
+    "revision": "lantern-struggle-1",
+    "resources": [
+      {
+        "id": "effort",
+        "label": "Effort",
+        "min": 0,
+        "max": 3,
+        "initial": 2,
+        "owner": "personal"
+      },
+      {
+        "id": "guard",
+        "label": "Guard",
+        "min": 0,
+        "max": 5,
+        "initial": 5,
+        "owner": "personal"
+      },
+      {
+        "id": "resolve",
+        "label": "Resolve",
+        "min": 0,
+        "max": 3,
+        "initial": 2,
+        "owner": "personal"
+      },
+      {
+        "id": "actions",
+        "label": "Moves left this turn",
+        "min": 0,
+        "max": 1,
+        "initial": 1,
+        "owner": "personal"
+      }
+    ],
+    "procedures": [
+      {
+        "id": "interpret",
+        "label": "Interpret the mark (Scrolls)",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "margin",
+            "type": "number"
+          }
+        ],
+        "player_action": true,
+        "cost": [
+          {
+            "resource": "actions",
+            "amount": 1
+          },
+          {
+            "resource": "effort",
+            "amount": 1
+          }
+        ],
+        "available": {
+          "calc": "gte",
+          "of": [
+            {
+              "ref": "zone.hand",
+              "reading": "count"
+            },
+            {
+              "lit": 1
+            }
+          ]
+        },
+        "group": "Cards",
+        "steps": [
+          {
+            "op": "move",
+            "card": "lantern_notes",
+            "from": "hand",
+            "to": "spent"
+          },
+          {
+            "op": "set",
+            "name": "margin",
+            "type": "number",
+            "value": {
+              "calc": "sub",
+              "of": [
+                {
+                  "ref": "card.lantern_notes",
+                  "reading": "icons",
+                  "at": "scroll"
+                },
+                {
+                  "ref": "zone.marks",
+                  "reading": "icons",
+                  "at": "scroll"
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gt",
+              "of": [
+                {
+                  "ref": "margin"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "ref": "success"
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "track": "settled",
+                "amount": {
+                  "lit": 1
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "lt",
+              "of": [
+                {
+                  "ref": "margin"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            },
+            "then": [],
+            "else": []
+          }
+        ]
+      },
+      {
+        "id": "unravel",
+        "label": "Unravel the mark (Tentacles)",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "margin",
+            "type": "number"
+          }
+        ],
+        "player_action": true,
+        "cost": [
+          {
+            "resource": "actions",
+            "amount": 1
+          },
+          {
+            "resource": "effort",
+            "amount": 1
+          }
+        ],
+        "available": {
+          "calc": "gte",
+          "of": [
+            {
+              "ref": "zone.hand",
+              "reading": "count"
+            },
+            {
+              "lit": 1
+            }
+          ]
+        },
+        "group": "Cards",
+        "steps": [
+          {
+            "op": "move",
+            "card": "lantern_notes",
+            "from": "hand",
+            "to": "spent"
+          },
+          {
+            "op": "set",
+            "name": "margin",
+            "type": "number",
+            "value": {
+              "calc": "sub",
+              "of": [
+                {
+                  "ref": "card.lantern_notes",
+                  "reading": "icons",
+                  "at": "tentacle"
+                },
+                {
+                  "ref": "zone.marks",
+                  "reading": "icons",
+                  "at": "tentacle"
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gt",
+              "of": [
+                {
+                  "ref": "margin"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "ref": "success"
+            },
+            "then": [],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "lt",
+              "of": [
+                {
+                  "ref": "margin"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "track": "alarm",
+                "amount": {
+                  "lit": 1
+                }
+              }
+            ],
+            "else": []
+          }
+        ]
+      },
+      {
+        "id": "survey",
+        "label": "Survey the room",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          }
+        ],
+        "player_action": true,
+        "cost": [
+          {
+            "resource": "actions",
+            "amount": 1
+          }
+        ],
+        "steps": [
+          {
+            "op": "roll",
+            "as": "look",
+            "count": {
+              "lit": 1
+            },
+            "sides": 6,
+            "mode": "sum",
+            "modifiers": []
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "eq",
+              "of": [
+                {
+                  "read": "look",
+                  "reading": "sum"
+                },
+                {
+                  "lit": 6
+                }
+              ]
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "lte",
+              "of": [
+                {
+                  "read": "look",
+                  "reading": "sum"
+                },
+                {
+                  "lit": 2
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "track": "alarm",
+                "amount": {
+                  "lit": 2
+                }
+              }
+            ],
+            "else": [
+              {
+                "op": "branch",
+                "when": {
+                  "ref": "success"
+                },
+                "then": [
+                  {
+                    "op": "adjust",
+                    "resource": "resolve",
+                    "amount": {
+                      "lit": 1
+                    }
+                  }
+                ],
+                "else": [
+                  {
+                    "op": "adjust",
+                    "track": "alarm",
+                    "amount": {
+                      "lit": 1
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "refresh",
+        "label": "Refresh effort",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [],
+        "player_action": true,
+        "cost": [
+          {
+            "resource": "actions",
+            "amount": 1
+          }
+        ],
+        "steps": [
+          {
+            "op": "adjust",
+            "resource": "effort",
+            "amount": {
+              "lit": 3
+            }
+          }
+        ]
+      },
+      {
+        "id": "blow",
+        "label": "Attack roll",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          }
+        ],
+        "player_action": false,
+        "steps": [
+          {
+            "op": "roll",
+            "as": "swing",
+            "count": {
+              "lit": 1
+            },
+            "sides": 20,
+            "mode": "sum",
+            "modifiers": []
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "read": "swing",
+                  "reading": "sum"
+                },
+                {
+                  "lit": 10
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "foe-blow",
+        "label": "An enemy's attack roll",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          }
+        ],
+        "player_action": false,
+        "steps": [
+          {
+            "op": "roll",
+            "as": "swing",
+            "count": {
+              "lit": 1
+            },
+            "sides": 20,
+            "mode": "sum",
+            "modifiers": []
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "read": "swing",
+                  "reading": "sum"
+                },
+                {
+                  "lit": 10
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "journeys": {
+      "version": 1,
+      "beats": [
+        {
+          "id": "new-turn",
+          "label": "A new turn",
+          "turns": 1,
+          "gives": [
+            {
+              "do": "change",
+              "resource": "actions",
+              "by": 1
+            }
+          ]
+        }
+      ],
+      "fight": {
+        "attacks": [
+          {
+            "id": "strike",
+            "label": "Strike",
+            "needs": [
+              {
+                "is": "resource",
+                "resource": "guard",
+                "at_least": 1
+              }
+            ],
+            "cost": [
+              {
+                "resource": "actions",
+                "amount": 1
+              },
+              {
+                "resource": "effort",
+                "amount": 1
+              }
+            ],
+            "check": {
+              "uses": "blow"
+            },
+            "harm": {
+              "resource": "guard",
+              "amount": 2
+            }
+          }
+        ],
+        "foes": [
+          {
+            "id": "enemy",
+            "label": "Any enemy",
+            "others": true,
+            "health": "guard",
+            "starts": {
+              "guard": 5
+            },
+            "reads": {},
+            "moves": [
+              {
+                "id": "strike",
+                "label": "Strikes",
+                "check": {
+                  "uses": "foe-blow"
+                },
+                "harm": {
+                  "resource": "guard",
+                  "amount": 2
+                }
+              }
+            ]
+          }
+        ],
+        "turn_label": "Let the enemy act",
+        "defeat": {
+          "resource": "guard",
+          "says": "Nobody is left on guard."
+        }
+      },
+      "alarms": [
+        {
+          "id": "settled",
+          "label": "The mark is settled",
+          "track": "settled",
+          "at": 1,
+          "gives": [
+            {
+              "do": "end",
+              "outcome": "won"
+            }
+          ],
+          "says": "The mark reads true at last. It is settled."
+        },
+        {
+          "id": "alarm",
+          "label": "The alarm is raised",
+          "track": "alarm",
+          "at": 4,
+          "gives": [
+            {
+              "do": "end",
+              "outcome": "lost"
+            }
+          ],
+          "says": "The alarm fills. Somebody has heard."
+        }
+      ],
+      "cards": {
+        "face_down": []
+      }
+    },
+    "tracks": [
+      {
+        "id": "settled",
+        "label": "The mark is settled",
+        "min": 0,
+        "max": 1,
+        "initial": 0,
+        "owner": "shared"
+      },
+      {
+        "id": "alarm",
+        "label": "Alarm",
+        "min": 0,
+        "max": 4,
+        "initial": 0,
+        "owner": "shared"
+      }
+    ],
+    "cards": [
+      {
+        "id": "lantern_notes",
+        "label": "Lantern Notes",
+        "icons": {
+          "scroll": 2,
+          "tentacle": 1
+        }
+      },
+      {
+        "id": "tangled_mark",
+        "label": "Tangled Mark",
+        "icons": {
+          "scroll": 1,
+          "tentacle": 2
+        }
+      }
+    ],
+    "zones": [
+      {
+        "id": "hand",
+        "owner": "personal",
+        "visibility": "owner",
+        "initial": [
+          "lantern_notes"
+        ]
+      },
+      {
+        "id": "spent",
+        "visibility": "public",
+        "initial": []
+      },
+      {
+        "id": "marks",
+        "visibility": "public",
+        "initial": [
+          "tangled_mark"
+        ]
+      }
+    ],
+    "presents": {
+      "studio_piles": {
+        "hand": "Your hand",
+        "spent": "Spent",
+        "marks": "The mark"
+      }
     }
   }
 }

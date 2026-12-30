@@ -456,4 +456,7 @@ pub struct Scenario {
     pub threats: Vec<Threat>,
     pub sheets: Vec<Sheet>,
     pub reactions: Vec<Reaction>,
+    /// Rules only this adventure has, in the form the Play pages write.
+    #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
+    pub play: serde_json::Value,
 }

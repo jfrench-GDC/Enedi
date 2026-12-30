@@ -1,0 +1,761 @@
+{
+  "id": "tiny",
+  "name": "TinyD6",
+  "family": "tiny",
+  "sheet": "hits",
+  "creation": {
+    "version": 1,
+    "title": "Adventurer (TinyD6)",
+    "summary": "Heritage, three traits, a weapon group and a mastered weapon, family trade and belief.",
+    "starts": {
+      "max_hp": 0,
+      "extra_traits": 0,
+      "focus": false
+    },
+    "sections": [
+      {
+        "id": "identity",
+        "title": "Adventurer",
+        "kind": "fields",
+        "fields": [
+          {
+            "key": "name",
+            "label": "Name",
+            "type": "text",
+            "required": true,
+            "says": "Name your adventurer."
+          },
+          {
+            "key": "heritage",
+            "label": "Heritage",
+            "type": "choice",
+            "options": [
+              {
+                "id": "Human",
+                "label": "Human",
+                "help": "6 HP; Select an additional Trait from the Trait List.",
+                "gives": [
+                  {
+                    "key": "max_hp",
+                    "by": 6
+                  },
+                  {
+                    "key": "extra_traits",
+                    "by": 1
+                  }
+                ]
+              },
+              {
+                "id": "Fey",
+                "label": "Fey",
+                "help": "6 HP; Bow Mastery: Bows are Mastered and you have Advantage with them.",
+                "gives": [
+                  {
+                    "key": "max_hp",
+                    "by": 6
+                  },
+                  {
+                    "key": "traits",
+                    "add": "Bow Mastery"
+                  }
+                ]
+              },
+              {
+                "id": "Dwarf",
+                "label": "Dwarf",
+                "help": "8 HP; Dark Vision: See in total darkness; sudden light gives Disadvantage next turn.",
+                "gives": [
+                  {
+                    "key": "max_hp",
+                    "by": 8
+                  },
+                  {
+                    "key": "traits",
+                    "add": "Dark Vision"
+                  }
+                ]
+              },
+              {
+                "id": "Goblin",
+                "label": "Goblin",
+                "help": "4 HP; Goblin Agility: Test 1d6 when hit; on a success, evade and take no damage.",
+                "gives": [
+                  {
+                    "key": "max_hp",
+                    "by": 4
+                  },
+                  {
+                    "key": "traits",
+                    "add": "Goblin Agility"
+                  }
+                ]
+              },
+              {
+                "id": "Karhu",
+                "label": "Karhu",
+                "help": "7 HP; Powerful Claws: Claw is a Mastered weapon; cannot use ranged weapons.",
+                "gives": [
+                  {
+                    "key": "max_hp",
+                    "by": 7
+                  },
+                  {
+                    "key": "traits",
+                    "add": "Powerful Claws"
+                  }
+                ]
+              },
+              {
+                "id": "Lizardfolk",
+                "label": "Lizardfolk",
+                "help": "6 HP; Cold-Blooded: Appeals to emotion against you suffer Disadvantage.",
+                "gives": [
+                  {
+                    "key": "max_hp",
+                    "by": 6
+                  },
+                  {
+                    "key": "traits",
+                    "add": "Cold-Blooded"
+                  }
+                ]
+              },
+              {
+                "id": "Treefolk",
+                "label": "Treefolk",
+                "help": "9 HP; Ancient Heart: Healed only by direct sunlight and sleep.",
+                "gives": [
+                  {
+                    "key": "max_hp",
+                    "by": 9
+                  },
+                  {
+                    "key": "traits",
+                    "add": "Ancient Heart"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "key": "weapon_group",
+            "label": "Weapon group",
+            "type": "choice",
+            "options": [
+              {
+                "id": "Light Melee",
+                "label": "Light Melee",
+                "saves": "light melee",
+                "help": "Dagger, Short sword, Hand axe, Club, Rapier"
+              },
+              {
+                "id": "Heavy Melee",
+                "label": "Heavy Melee",
+                "saves": "heavy melee",
+                "help": "Longsword, Greatsword, Battle axe, Warhammer, Spear, Halberd"
+              },
+              {
+                "id": "Ranged",
+                "label": "Ranged",
+                "saves": "ranged",
+                "help": "Shortbow, Longbow, Crossbow, Sling, Throwing knives",
+                "needs": {
+                  "not": {
+                    "calc": "eq",
+                    "of": [
+                      {
+                        "ref": "heritage"
+                      },
+                      {
+                        "lit": "Karhu"
+                      }
+                    ]
+                  }
+                },
+                "says": "Karhu cannot use ranged weapons."
+              }
+            ]
+          },
+          {
+            "key": "mastered",
+            "label": "Mastered weapon",
+            "type": "text",
+            "required": true,
+            "says": "Name the weapon you have Mastered."
+          },
+          {
+            "key": "trade",
+            "label": "Family trade",
+            "type": "text",
+            "required": true
+          },
+          {
+            "key": "belief",
+            "label": "Belief",
+            "type": "longtext",
+            "required": true
+          },
+          {
+            "key": "look",
+            "label": "Look",
+            "type": "longtext"
+          }
+        ]
+      },
+      {
+        "id": "traits",
+        "title": "Traits",
+        "kind": "picks",
+        "key": "traits",
+        "options": [
+          "Acrobat",
+          "Alchemist",
+          "Armor Master",
+          "Barfighter",
+          "Beastspeaker",
+          "Berserker",
+          "Blacksmith",
+          "Brawler",
+          "Charismatic",
+          "Cleave",
+          "Dark-fighter",
+          "Defender",
+          "Diehard",
+          "Drunken Master",
+          "Dungeoneer",
+          "Educated",
+          "Eidetic Memory",
+          "Familiar",
+          "Fleet of Foot",
+          "Healer",
+          "Insightful",
+          "Lucky",
+          {
+            "id": "Marksman",
+            "gives": [
+              {
+                "key": "focus",
+                "set": true
+              }
+            ]
+          },
+          "Martial Artist",
+          "Nimble Fingers",
+          "Opportunist",
+          "Perceptive",
+          "Quartermaster",
+          "Quick Shot",
+          "Sneaky",
+          "Spell Reader",
+          "Spell-Touched",
+          "Strong",
+          "Survivalist",
+          {
+            "id": "Tough",
+            "gives": [
+              {
+                "key": "max_hp",
+                "by": 2
+              }
+            ]
+          },
+          "Tracker",
+          "Trapmaster",
+          "Vigilant"
+        ],
+        "min": {
+          "calc": "add",
+          "of": [
+            {
+              "lit": 3
+            },
+            {
+              "ref": "extra_traits"
+            }
+          ]
+        },
+        "max": {
+          "calc": "add",
+          "of": [
+            {
+              "lit": 3
+            },
+            {
+              "ref": "extra_traits"
+            }
+          ]
+        }
+      },
+      {
+        "id": "derived",
+        "title": "Hit points",
+        "kind": "derived",
+        "items": [
+          {
+            "key": "max_hp",
+            "label": "HP"
+          },
+          {
+            "key": "hp",
+            "label": "HP now",
+            "hidden": true,
+            "value": {
+              "ref": "max_hp"
+            }
+          }
+        ]
+      },
+      {
+        "id": "gear",
+        "title": "Gear",
+        "kind": "list",
+        "key": "gear",
+        "min": 0,
+        "max": 10
+      }
+    ]
+  },
+  "procedures": {
+    "version": 1,
+    "binding_version": 2,
+    "revision": "tiny-1",
+    "resources": [
+      {
+        "id": "hp",
+        "label": "Hit points",
+        "min": 0,
+        "max": 999,
+        "initial": 6,
+        "owner": "personal",
+        "sheet": {
+          "entry": "hp"
+        },
+        "read": "linked"
+      },
+      {
+        "id": "actions",
+        "label": "Actions",
+        "min": 0,
+        "max": 2,
+        "initial": 2,
+        "owner": "personal"
+      },
+      {
+        "id": "focus",
+        "label": "Focused",
+        "min": 0,
+        "max": 1,
+        "initial": 0,
+        "owner": "personal"
+      },
+      {
+        "id": "evading",
+        "label": "Evading",
+        "min": 0,
+        "max": 1,
+        "initial": 0,
+        "owner": "personal"
+      }
+    ],
+    "procedures": [
+      {
+        "id": "test",
+        "label": "Test",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          }
+        ],
+        "player_action": true,
+        "steps": [
+          {
+            "op": "choice",
+            "as": "dice",
+            "type": "number",
+            "prompt": "How do the odds stand?",
+            "options": [
+              {
+                "id": "even",
+                "label": "Even: two dice",
+                "value": 2
+              },
+              {
+                "id": "advantage",
+                "label": "Advantage: three dice",
+                "value": 3
+              },
+              {
+                "id": "disadvantage",
+                "label": "Disadvantage: one die",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "op": "roll",
+            "as": "die",
+            "count": {
+              "ref": "dice"
+            },
+            "sides": 6,
+            "mode": "sum"
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "read": "die",
+                  "reading": "highest"
+                },
+                {
+                  "calc": "sub",
+                  "of": [
+                    {
+                      "lit": 5
+                    },
+                    {
+                      "ref": "resource.focus"
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "focus",
+            "set": {
+              "lit": 0
+            }
+          }
+        ],
+        "available": {
+          "calc": "gte",
+          "of": [
+            {
+              "ref": "resource.hp"
+            },
+            {
+              "lit": 1
+            }
+          ]
+        }
+      },
+      {
+        "id": "two-dice",
+        "label": "Roll two dice",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          }
+        ],
+        "player_action": false,
+        "steps": [
+          {
+            "op": "roll",
+            "as": "die",
+            "count": {
+              "lit": 2
+            },
+            "sides": 6,
+            "mode": "sum"
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "read": "die",
+                  "reading": "highest"
+                },
+                {
+                  "lit": 5
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "focus",
+        "label": "Focus",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [],
+        "player_action": true,
+        "steps": [
+          {
+            "op": "adjust",
+            "resource": "focus",
+            "set": {
+              "lit": 1
+            }
+          }
+        ],
+        "available": {
+          "all": [
+            {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "resource.hp"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "resource.focus"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            }
+          ]
+        },
+        "cost": [
+          {
+            "resource": "actions",
+            "amount": 1
+          }
+        ]
+      },
+      {
+        "id": "evade",
+        "label": "Evade",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [],
+        "player_action": true,
+        "steps": [
+          {
+            "op": "adjust",
+            "resource": "evading",
+            "set": {
+              "lit": 1
+            }
+          }
+        ],
+        "available": {
+          "all": [
+            {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "resource.hp"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "resource.evading"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            }
+          ]
+        },
+        "cost": [
+          {
+            "resource": "actions",
+            "amount": 1
+          }
+        ]
+      },
+      {
+        "id": "hold-on",
+        "label": "Hold on",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          }
+        ],
+        "player_action": true,
+        "steps": [
+          {
+            "op": "roll",
+            "as": "die",
+            "count": {
+              "lit": 1
+            },
+            "sides": 6,
+            "mode": "sum"
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "read": "die",
+                  "reading": "highest"
+                },
+                {
+                  "lit": 5
+                }
+              ]
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "ref": "success"
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "hp",
+                "amount": {
+                  "lit": 1
+                }
+              }
+            ],
+            "else": []
+          }
+        ],
+        "available": {
+          "calc": "eq",
+          "of": [
+            {
+              "ref": "resource.hp"
+            },
+            {
+              "lit": 0
+            }
+          ]
+        },
+        "cost": [
+          {
+            "resource": "actions",
+            "amount": 1
+          }
+        ]
+      }
+    ],
+    "journeys": {
+      "version": 1,
+      "beats": [
+        {
+          "id": "new-turn",
+          "label": "A new turn",
+          "turns": 1,
+          "gives": [
+            {
+              "do": "change",
+              "resource": "actions",
+              "by": 2
+            },
+            {
+              "do": "change",
+              "resource": "evading",
+              "by": -1
+            }
+          ]
+        }
+      ],
+      "fight": {
+        "turn_label": "Face the enemy",
+        "attacks": [
+          {
+            "id": "strike",
+            "label": "Attack",
+            "needs": [
+              {
+                "is": "resource",
+                "resource": "hp",
+                "at_least": 1
+              }
+            ],
+            "cost": [
+              {
+                "resource": "actions",
+                "amount": 1
+              }
+            ],
+            "check": {
+              "uses": "test"
+            },
+            "harm": {
+              "resource": "hp",
+              "amount": 1
+            }
+          }
+        ],
+        "defences": [
+          {
+            "id": "evade",
+            "label": "Try to evade",
+            "needs": [
+              {
+                "is": "resource",
+                "resource": "evading",
+                "at_least": 1
+              }
+            ],
+            "check": {
+              "uses": "two-dice"
+            },
+            "avoids": true
+          }
+        ],
+        "foes": [
+          {
+            "id": "enemy",
+            "label": "Any enemy",
+            "others": true,
+            "health": "hp",
+            "starts": {
+              "hp": 3
+            },
+            "reads": {
+              "hp": "hp"
+            },
+            "moves": [
+              {
+                "id": "strike",
+                "label": "Strikes at you",
+                "check": {
+                  "uses": "two-dice"
+                },
+                "harm": {
+                  "resource": "hp",
+                  "amount": 1
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

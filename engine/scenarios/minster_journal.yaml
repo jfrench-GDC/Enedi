@@ -52,7 +52,7 @@ journal:
   title: The Red-Marked Barrel
   unlock:
     feature: barrel
-    'on': recall
+    'on': examine
 - id: dock-sigil
   text: |
     By lantern light the mark clarifies into something worse than ornament. It is the same seal that binds faith to flesh in this town—the brand of the thing that hung in the bell. The wood remembers. So, I suspect, does the abbey.
@@ -73,13 +73,6 @@ journal:
   title: A Receipt in the Salt
   unlock:
     item: lodging-receipt
-    'on': read
-- id: dock-receipt-kiosk
-  text: |
-    In the causeway bin, under the refuse: a note pointing not to the inn, but to the ruined kiosk. Jamerson hid where the tickets used to be sold. Even his lodgings refused to sit still.
-  title: A Receipt in the Salt
-  unlock:
-    item: lodging-receipt-kiosk
     'on': read
 - id: causeway
   text: |
@@ -191,8 +184,8 @@ journal:
     They came from the fog with the patience of parishioners late to service—townsfolk in outline only, skin gone wrong, eyes bright with a light that is not life. The Red Procession does not march so much as seep. I have written about riots and funerals. This is neither. This is the plague learning to walk in formation.
   title: The Crimson Procession
   unlock:
-    feature: chapel-gate
-    'on': examine
+    fact: procession-down
+    'on': learn
 - id: garden
   text: |
     Overgrown beds behind the inn, a green door set in the far wall like a promise or a joke. The forest beyond is ordinary mist—or pretends to be. The town must already be coming apart before that door will open. I note it. I do not trust it yet.
@@ -219,9 +212,8 @@ journal:
     It would be foolish to trust him, yet I cannot deny the value of the hints he leaves scattered among his words. Still, as I leave, his laugh follows me, low and guttural, and I am left with the disquieting impression that I have once again played a role in a scheme I do not fully understand.
   title: The Keeper of Curious Bargains
   unlock:
-    npc: the-curio-shop-keeper
-    'on': talk
-    stage: 2
+    feature: stall
+    'on': examine
 - id: quilp-3
   text: |
     Tonight, I stumbled upon the shop once more, tucked into a shadowed recess of Minster-on-Sea, as if the town itself were hiding it. And there he was—the shopkeeper, with that crooked grin stretching thinly over yellowed teeth, his eyes glinting with a strange satisfaction. He claims to offer aid: weapon upgrades, potent elixirs, armor, and artifacts that practically hum with latent energy. Tools that could mean the difference between survival and ruin in this godforsaken place.
@@ -235,8 +227,8 @@ journal:
     'on': learn
 - id: quilp-paid
   text: |
-    He took the red-seal scrap as if it were communion. The fog, he said, would give me another die—no coins, just the seal. I felt the bargain close like a door. Mortimer Quilp keeps his promises the way a snare keeps a rabbit: completely, and at a price I have not finished paying.
-  title: The Third Die
+    He took the red-seal scrap as if it were communion. He breathed on my dice, and three blank faces went soft—no coins, just the seal. I felt the bargain close like a door. Mortimer Quilp keeps his promises the way a snare keeps a rabbit: completely, and at a price I have not finished paying.
+  title: Three Faces
   unlock:
     fact: quilp-third-die
     'on': learn
@@ -267,17 +259,15 @@ journal:
     Returning to the inn today, I noticed a troubling change in Craddock. His skin had lost its ruddy color, replaced by an unnatural pallor, and his eyes were bloodshot, rimmed in crimson as if he hadn't slept in days. When I pressed him again about the strange crimson substance, his face twisted—whether in anger or fear, I cannot say. His hand shook as he poured my drink, and a bead of sweat slipped down his brow. He spat out some excuse, but it was clear he was hiding something. Whatever it is, it gnaws at him from within, and I fear he may be closer to this plague than he realizes. In his wary gaze, I glimpsed not just suspicion, but a creeping terror.
   title: The Feverish Look Beneath His Calm
   unlock:
-    npc: the-inn-keeper
-    'on': talk
-    stage: 2
+    fact: craddock-decline
+    'on': learn
 - id: craddock-3
   text: |
     The man who once welcomed patrons to this tavern is gone. What stands before me is no longer Gideon Craddock but a monstrous apparition, his eyes aglow with an unnatural red light, his skin pulsing faintly as though infected from within. His movements have lost all semblance of calm restraint; he lunges with feral aggression, clutching anything he can find to use as a weapon. His words have twisted into snarls and guttural hisses, no longer human. The crimson plague has claimed him utterly, leaving nothing but rage and hatred in its wake. I am left with no choice but to defend myself, and perhaps, to grant him the release he cannot find himself.
   title: An Unholy Transformation
   unlock:
-    npc: the-inn-keeper
-    'on': talk
-    stage: 3
+    enemy: craddock-claimed
+    'on': see_enemy
 - id: inn-room
   text: |
     The bed is unslept. Papers pinned and torn. Jamerson's room smells of ink, fear, and a sash that ticks with no wind. He paid a week. He did not stay a week. Whatever he found in Minster, he found it after he stopped pretending this was lodgings and started treating it as a hide.
@@ -299,20 +289,6 @@ journal:
   unlock:
     item: jamerson-notes
     'on': read
-- id: kiosk-notes
-  text: |
-    The kiosk scrap says what the inn desk says, only thinner and more desperate: cellar, tunnels, preacher's seal. He fled Room 3 and kept writing. A man who writes while hiding expects a reader. I hope I am the one he meant.
-  title: Hideout Scrap
-  unlock:
-    item: kiosk-notes
-    'on': read
-- expands: jamerson-letter
-  id: kiosk-notes-expand
-  text: |
-    The hideout scrap answers the letter's urgency. He left the inn and kept the case alive on torn paper in a ticket booth. The wound under the crypt was already named. I am late to the naming.
-  unlock:
-    item: kiosk-notes
-    'on': read
 - id: kitchen
   text: |
     The block is nearly bare. One cheap blade left, as if even the cutlery knew to flee. The cellar stair drops into a dark that is not merely unlit. Craddock's kitchen feeds no one honest tonight.
@@ -332,8 +308,8 @@ journal:
     The false rack gives. Cold air climbs out of the tunnels like a held breath released. I have crossed from the inn's polite dark into the kind that remembers cargo, blood, and footsteps that mimic your own.
   title: Behind the Larder
   unlock:
-    feature: hidden-door
-    'on': examine
+    fact: cellar-door
+    'on': learn
 - id: warehouse
   text: |
     Rusted racks. Red-sealed crates that never left. A hatch into the same dark that runs under the inn. Ewan Hale stands where the shadow is thickest, as if the post itself were a vow. The air is befouled. Last week's cargo still watches from the wood.
@@ -354,24 +330,22 @@ journal:
     Hale is worse. The stain has climbed. He shudders as if holding pain down, and his silence has edges now—he will not be asked about the red-seal crates again. He keeps the dock grate key as if it were a relic. I saw him among the first to receive those shipments. The plague does not recruit. It promotes.
   title: The Crimson Stain Spreads
   unlock:
-    npc: the-warehouse-night-watchman
-    'on': talk
-    stage: 2
+    fact: hale-seal
+    'on': learn
 - id: hale-3
   text: |
     Whatever kept Hale at his post has finished its work. The man is gone; the plague wears his outline and answers questions with violence. I came for keys and truth. I may leave with neither unless I survive what he has become.
   title: The Watchman's End
   unlock:
-    npc: the-warehouse-night-watchman
-    'on': talk
-    stage: 3
+    enemy: hale-claimed
+    'on': see_enemy
 - id: red-seal-crate
   text: |
     Forced wood, cracked wax, the same crimson brand as the slipway barrel. Evidence enough to tie harbour to warehouse to abbey. Quilp will want a scrap of this. The town should want a pyre.
   title: Crates That Never Left
   unlock:
-    feature: red-seal-crate
-    'on': examine
+    item: red-seal-scrap
+    'on': read
 - id: evidence-warehouse-learn
   text: |
     Warehouse and slipway speak with one mark. The cargo was never meant to leave. It was meant to ripen.
@@ -406,17 +380,15 @@ journal:
     His sermons name the plague a cleansing. The congregation has learned to fear him more than whatever he fears. He wants the Old Ones chamber sealed until "the hour," and the town driven back to the abbey through terror. I have heard priests comfort the dying. This one comforts the contagion.
   title: Sermons of the Crimson Plague
   unlock:
-    npc: the-abbey-minister
-    'on': talk
-    stage: 2
+    feature: cassock-chest
+    'on': examine
 - id: ainsley-3
   text: |
     Challenge his faith and the man is gone—that was the warning written in his own knowledge of himself. What remains is a hollowed vessel, eyes wrong, plague bright under the skin of piety. The cassock cannot hide what the hour has already claimed.
   title: The Hollowed Vessel
   unlock:
-    npc: the-abbey-minister
-    'on': talk
-    stage: 3
+    enemy: ainsley-claimed
+    'on': see_enemy
 - id: altar-wax
   text: |
     A ring of red wax on the altar—the same language as the well, the barrel, the crates. Chapel evidence tying rite to seal to plague. If this is worship, it is worship that eats its flock.

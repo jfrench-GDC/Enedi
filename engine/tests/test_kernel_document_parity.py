@@ -12,8 +12,8 @@ from dmcore import procedure_sets
 from dmcore.scenario import load_scenario
 
 ROOT = Path(__file__).resolve().parents[1]
-FIXTURE = ROOT / "scenarios" / "fixtures" / "lantern_struggle.yaml"
-BOOK = json.loads((ROOT / "rulesets" / "lantern-struggle.json").read_text(encoding="utf-8"))
+FIXTURE = ROOT / "tests" / "python_games" / "scenarios" / "fixtures" / "lantern_struggle.yaml"
+BOOK = json.loads((ROOT / "tests" / "python_games" / "rulesets" / "lantern-struggle.json").read_text(encoding="utf-8"))
 
 
 def _plain(document):

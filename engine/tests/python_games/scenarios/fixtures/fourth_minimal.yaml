@@ -1,0 +1,30 @@
+id: fourth-minimal
+title: Fourth Minimal
+ruleset: fourth
+
+description: >
+  A one-room training hall used to exercise 4e-line attack and skill checks.
+
+starting_location: hall
+
+locations:
+  - id: hall
+    name: Training Hall
+    description: "Mats, a practice dummy, and a chalk DC on the wall."
+
+objectives:
+  - name: Land a power
+    description: "Hit the dummy or clear the skill mark."
+
+party:
+  - id: pc
+    name: Shieldbearer
+    level: 3
+    hp: 36
+    max_hp: 36
+    surges: 8
+    max_surges: 8
+    skills:
+      Athletics: 7
+      Melee: 7
+      Perception: 5

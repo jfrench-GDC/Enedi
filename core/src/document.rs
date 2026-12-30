@@ -136,6 +136,9 @@ fn upsert_balance(
     }
     rows.push(Balance {
         other_write: None,
+        aside: None,
+        each: None,
+        out_at: None,
         per_character: None,
         sheet: None,
         visibility: None,
@@ -1888,6 +1891,15 @@ fn copy_balance_policy(row: &mut Value, balance: &Balance) {
             ReadWhen::Linked => "linked",
         });
     }
+    if let Some(aside) = balance.aside {
+        row["aside"] = json!(aside);
+    }
+    if let Some(each) = balance.each {
+        row["each"] = json!(each);
+    }
+    if let Some(out_at) = balance.out_at {
+        row["out_at"] = json!(out_at);
+    }
 }
 
 fn push_resource(
@@ -2057,6 +2069,7 @@ fn host_document(ruleset: &Ruleset) -> Result<Value, Vec<Fault>> {
                             | "modifier"
                             | "stat"
                             | "attribute"
+                            | "entry"
                     )
                 {
                     row["sheet"] = json!({ (binding.source.clone()):binding.field });

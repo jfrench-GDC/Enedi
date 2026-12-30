@@ -14,9 +14,11 @@ use serde_json::{json, Value};
 use crate::asset_file;
 use crate::desk_voice;
 use crate::gm_desk;
+use crate::gm_hand;
 use crate::media;
 use crate::native_host::{HttpMessage, Launch, NativeHost, STILL_ANSWERING};
 use crate::offers::offers;
+use crate::own_creation;
 use crate::protocol::ProtocolHello;
 use crate::rules_file;
 use crate::scenario_edit;
@@ -207,6 +209,18 @@ fn api(host: &NativeHost, http: &HttpMessage) -> DeskReply {
                     }
                     scenario_act(host, session, http, &command)
                 }
+            })
+        }
+        ("POST", "/api/character/check") if !host.has_catalog() => {
+            with_session(host, http, |session| check_character(host, session, http))
+        }
+        ("POST", "/api/character/choose") if !host.has_catalog() => {
+            with_session(host, http, |session| {
+                let body = parse_body(http);
+                let command = json!({"type": "choose_character", "mode": body["mode"],
+                    "premade": body["id"], "sheet": body["sheet"],
+                    "command_id": body["command_id"]});
+                scenario_act(host, session, http, &command)
             })
         }
         // Dictation needs no seat, so it opens no connection of its own.
@@ -1044,7 +1058,7 @@ fn gm_act(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> DeskR
     }
     let body = parse_body(http);
     let op = body.get("op").and_then(Value::as_str).unwrap_or("");
-    if scenario_play::is_scenario_command(op) {
+    if scenario_play::is_scenario_command(op) || gm_hand::is_op(op) {
         return scenario_act(host, session, http, &body);
     }
     if op == "export_log" {
@@ -1211,6 +1225,27 @@ fn scenario_act(
     )
 }
 
+/// Work out the character a player is making. The table does not change.
+fn check_character(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> DeskReply {
+    let snapshot = host.table();
+    let campaign = campaign_of(&snapshot, &host.campaign_id);
+    let checked = own_creation::check(campaign, &parse_body(http));
+    match (checked, desk_state(host, session, http)) {
+        (Ok(draft), Ok(mut state)) => {
+            if state["character_choice"].is_object() {
+                state["character_choice"]["draft"] = draft;
+            }
+            json_reply(200, state, session.cookies.clone())
+        }
+        (Err(message), state) => json_reply(
+            400,
+            json!({"error": message, "state": state.unwrap_or(json!({}))}),
+            session.cookies.clone(),
+        ),
+        (_, Err(message)) => json_reply(400, json!({"error": message}), session.cookies.clone()),
+    }
+}
+
 fn run_turn(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> DeskReply {
     let body = parse_body(http);
     let text = body
@@ -1318,7 +1353,17 @@ fn desk_state(
     } else {
         json!(visible_facts(&view))
     };
+    let own_name = party
+        .iter()
+        .find(|row| row["id"] == *session.seat)
+        .and_then(|row| row["name"].as_str())
+        .filter(|name| !name.is_empty())
+        .unwrap_or(&session.seat);
     let authored = authored_panel(campaign, &view, &session.seat, &session.role);
+    let mut authored = authored;
+    if let Some(rolled) = rolls_seen(campaign, &session.seat, &session.role) {
+        authored["rolled"] = rolled;
+    }
     let transcript = desk_transcript(&snapshot);
     let mut state = json!({
         "ok": true,
@@ -1331,7 +1376,7 @@ fn desk_state(
         "party": party,
         "pc": {
             "id": session.seat,
-            "name": session.seat,
+            "name": own_name,
         },
         "facts": facts,
         "location": {
@@ -1355,6 +1400,13 @@ fn desk_state(
     });
     if campaign.get("scenario").is_some_and(Value::is_object) {
         show_scenario(&mut state, campaign, &view, session);
+        show_looks(host, &mut state, campaign);
+    }
+    let choice = own_creation::choice(campaign, &session.seat);
+    if session.role != "gm" && choice.is_object() {
+        state["pc"] = own_creation::written(campaign, &session.seat);
+        state["pc"]["id"] = json!(session.seat);
+        state["character_choice"] = choice;
     }
     show_gm_screen(&mut state, campaign);
     if let Some(prompt) = projected
@@ -1454,13 +1506,133 @@ fn show_scenario(state: &mut Value, campaign: &Value, view: &Value, session: &De
     }
 }
 
-fn authored_panel(campaign: &Value, projected: &Value, seat: &str, role: &str) -> Value {
+/// How the table looks and sounds: the opening words, the rulebook the desk is dressed
+/// from, faces, and what plays where the party stands.
+fn show_looks(host: &NativeHost, state: &mut Value, campaign: &Value) {
+    use crate::catalogue_play::{place_card, portrait};
+    let scenario = &campaign["scenario"];
+    state["ruleset"] = campaign["ruleset"].clone();
+    state["intro"] = json!(scenario["setup"].as_str().unwrap_or(""));
+    let row = |list: &str, id: &Value| -> Value {
+        let mut rows = scenario[list].as_array().into_iter().flatten();
+        let named = |row: &&Value| row["id"] == *id || (row["id"].is_null() && row["name"] == *id);
+        rows.find(named).cloned().unwrap_or_default()
+    };
+    for person in state["present"].as_array_mut().into_iter().flatten() {
+        person["portrait"] = json!(portrait(&row("npcs", &person["id"])["portrait"]));
+    }
+    let seat = state["pc"]["id"].clone();
+    state["pc"]["portrait"] = json!(portrait(&row("party", &seat)["portrait"]));
+    if state["location"].is_object() {
+        let place = place_card(&row("locations", &state["location"]["id"]));
+        let scenario = scenario_path(host).unwrap_or_default();
+        let find = |name: &str| {
+            let file = (!name.is_empty()).then(|| media::resolve_loop(&scenario, name));
+            let name = file
+                .flatten()
+                .and_then(|file| Some(file.file_name()?.to_str()?.to_string()));
+            name.map_or(String::new(), |name| format!("/audio/{name}"))
+        };
+        crate::place_sounds::play(&mut state["location"], &place, &find);
+    }
+}
+
+/// The last dice thrown at the table, as far as this seat may see them.
+fn rolls_seen(campaign: &Value, seat: &str, role: &str) -> Option<Value> {
+    let kept = &campaign["last_rolls"];
+    let names = |id: &Value| {
+        let rows = ["party", "encounters"].iter();
+        let rows =
+            rows.flat_map(|list| campaign["scenario"][*list].as_array().into_iter().flatten());
+        rows.flat_map(|row| {
+            std::iter::once(row).chain(row["enemies"].as_array().into_iter().flatten())
+        })
+        .find(|row| row["id"] == *id)
+        .and_then(|row| row["name"].as_str().map(str::to_string))
+    };
+    let seen: Vec<Value> = kept["rolls"]
+        .as_array()?
+        .iter()
+        .filter(|roll| {
+            role == "gm"
+                || match roll["visibility"].as_str() {
+                    Some("gm") => false,
+                    Some("owner" | "selected") => roll["owner"] == seat,
+                    _ => true,
+                }
+        })
+        .map(|roll| {
+            let mut shown = roll.clone();
+            let by = names(&roll["owner"]);
+            let unnamed = roll["owner"]
+                .as_str()
+                .and_then(|id| id.strip_prefix("enemy-"));
+            shown["by"] = json!(by.or_else(|| unnamed.map(str::to_string)));
+            shown["says"] = json!(roll_words(roll));
+            for key in ["procedure", "visibility", "owner"] {
+                shown.as_object_mut().unwrap().remove(key);
+            }
+            shown
+        })
+        .collect();
+    (!seen.is_empty()).then(|| json!({"number": kept["number"], "rolls": seen}))
+}
+
+/// What the dice came to, in a line: "Total 11 (8, +3) against 10", or the symbols they show.
+fn roll_words(roll: &Value) -> String {
+    if roll["total"].is_null() {
+        let mut found: Vec<(String, i64)> = Vec::new();
+        for (name, count) in roll["dice"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|die| die["shows"].as_object())
+            .flatten()
+        {
+            let count = count.as_i64().unwrap_or(0);
+            match found.iter_mut().find(|row| row.0 == *name) {
+                Some(row) => row.1 += count,
+                None => found.push((name.clone(), count)),
+            }
+        }
+        let shown: Vec<String> = found
+            .iter()
+            .map(|(name, n)| format!("{name} {n}"))
+            .collect();
+        return if shown.is_empty() {
+            "Nothing shows.".into()
+        } else {
+            shown.join(" · ")
+        };
+    }
+    let total = roll["total"].as_i64().unwrap_or(0);
+    let mut words = match (roll["counts"] == json!(true), total) {
+        (true, 1) => "1 success".to_string(),
+        (true, _) => format!("{total} successes"),
+        _ => format!("Total {total}"),
+    };
+    if let Some(bonus) = roll["bonus"].as_i64() {
+        words.push_str(&format!(" with {bonus:+}"));
+    }
+    if let Some(against) = roll["against"].as_i64() {
+        words.push_str(&format!(" · against {against}"));
+    }
+    words
+}
+
+pub(crate) fn authored_panel(campaign: &Value, projected: &Value, seat: &str, role: &str) -> Value {
     let pending = projected
         .get("pending")
         .or_else(|| campaign.get("pending"))
         .unwrap_or(&Value::Null);
     let kind = if role == "gm" { "gm" } else { "pc" };
-    seat_view::view(campaign, seat, kind, pending)
+    // The offers read the open question itself, not the session it stopped.
+    let mut open = pending.clone();
+    if open["session"]["pause"].is_object() {
+        open["pause"] = open["session"]["pause"].take();
+        open["session"] = Value::Null;
+    }
+    seat_view::view(campaign, seat, kind, &open)
         .and_then(|view| offers(&view.to_string()))
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
@@ -1511,8 +1683,10 @@ fn procedure_command(body: &Value, session: &DeskSession) -> Option<Value> {
             "actor": session.seat,
             "inputs": body.get("inputs").cloned().unwrap_or(json!({})),
         });
-        if let Some(target) = body.get("target") {
-            command["target"] = target.clone();
+        for field in ["target", "text"] {
+            if let Some(value) = body.get(field) {
+                command[field] = value.clone();
+            }
         }
         return Some(command);
     }
@@ -1883,12 +2057,33 @@ fn gm_world(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> Des
 fn add_gm_desk(host: &NativeHost, state: &mut Value) {
     let snapshot = host.table();
     let campaign = campaign_of(&snapshot, &host.campaign_id);
-    let world = gm_desk::world(&campaign["gm_desk"], &gm_desk::table_scene(campaign));
+    // A table whose rules cannot be read still opens the rest of the desk.
+    let table = Some(campaign)
+        .filter(|campaign| campaign["scenario"].is_object())
+        .and_then(|campaign| gm_hand::world(campaign).ok())
+        .unwrap_or_default();
+    let mut scene = gm_desk::table_scene(campaign);
+    let people: Vec<&Value> = ["party", "enemies"]
+        .iter()
+        .flat_map(|list| table[list].as_array().into_iter().flatten())
+        .collect();
+    for row in scene["entities"].as_array_mut().into_iter().flatten() {
+        if let Some(now) = people.iter().find(|now| now["id"] == row["id"]) {
+            // Rules with no health leave the number the scenario wrote.
+            for key in ["hp", "max_hp", "alive"] {
+                if !now[key].is_null() {
+                    row[key] = now[key].clone();
+                }
+            }
+        }
+    }
+    let world = gm_desk::world(&campaign["gm_desk"], &scene);
     for (key, value) in world.as_object().into_iter().flatten() {
         if key != "positions" {
             state[key] = value.clone();
         }
     }
+    add_the_table(&table, state);
     for place in state["locations"].as_array_mut().into_iter().flatten() {
         if let Some(at) = place["id"]
             .as_str()
@@ -1904,6 +2099,23 @@ fn add_gm_desk(host: &NativeHost, state: &mut Value) {
         .map(str::to_string)
         .collect();
     state["audio"] = json!(loops);
+}
+
+/// Who has what left, what they carry, and the clocks, from the table's rules.
+fn add_the_table(table: &Value, state: &mut Value) {
+    for place in state["locations"].as_array_mut().into_iter().flatten() {
+        let now = place["id"]
+            .as_str()
+            .map(|id| table["places_now"][id].clone());
+        for (key, value) in now.iter().filter_map(Value::as_object).flatten() {
+            place[key] = value.clone();
+        }
+    }
+    for (key, value) in table.as_object().into_iter().flatten() {
+        if key != "places_now" {
+            state[key] = value.clone();
+        }
+    }
 }
 
 fn studio_read(session: &DeskSession, http: &HttpMessage) -> DeskReply {
@@ -2535,3 +2747,40 @@ const DENIED_PAGE: &str = r##"<!doctype html>
 </body>
 </html>
 "##;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dice_reach_only_the_seats_that_may_see_them() {
+        let roll = |owner: &str, visibility: &str, total: i64| {
+            json!({"procedure": "look", "owner": owner, "visibility": visibility, "total": total,
+                "against": 9})
+        };
+        let campaign = json!({
+            "scenario": {"party": [{"id": "ada", "name": "Ada"}, {"id": "bo", "name": "Bo"}]},
+            "last_rolls": {"number": 3, "rolls": [
+                roll("ada", "public", 11), roll("ada", "owner", 12), roll("ada", "gm", 13),
+            ]},
+        });
+        let says = |seat: &str, role: &str| -> Vec<String> {
+            let seen = rolls_seen(&campaign, seat, role).unwrap();
+            assert_eq!(seen["number"], 3);
+            let rows = seen["rolls"].as_array().unwrap().iter();
+            rows.map(|row| {
+                assert_eq!(row["by"], "Ada");
+                assert!(row.get("procedure").is_none() && row.get("visibility").is_none());
+                row["says"].as_str().unwrap().to_string()
+            })
+            .collect()
+        };
+        let line = |total: i64| format!("Total {total} · against 9");
+        assert_eq!(says("bo", "player"), [line(11)]);
+        assert_eq!(says("ada", "player"), [line(11), line(12)]);
+        assert_eq!(says("", "gm"), [line(11), line(12), line(13)]);
+        // The campaign a player's desk reads holds none of it.
+        let sent = crate::session_host::project_campaign(&campaign, "bo", "player");
+        assert!(sent.get("last_rolls").is_none());
+    }
+}

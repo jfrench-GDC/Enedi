@@ -112,10 +112,12 @@ class Table:
         result = execute_action(spec, self.engine)
         for answer in answers:
             # The choice is offered by its label. A pause is saved before it is answered.
-            row = next(row for row in self.panel(actor)["actions"] if row["label"] == answer)
+            # A question that asks for words is offered with the most it takes.
+            row = next(row for row in self.panel(actor)["actions"] if row["label"] == answer or row.get("write"))
             self.count += 1
+            said = {"text": answer} if row.get("write") else {}
             result = execute_action({"type": "kernel_action", "actor": actor, "action": row["id"],
-                                     "command_id": f"c{self.count}"}, self.engine)
+                                     "command_id": f"c{self.count}", **said}, self.engine)
         return result
 
     def end_turn(self):

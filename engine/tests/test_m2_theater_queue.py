@@ -15,7 +15,7 @@ from tests.test_m2_frame_routes import (
 )
 from pathlib import Path
 
-DOCK = Path(__file__).resolve().parents[1] / "scenarios" / "nightmare_dicebound.yaml"
+DOCK = Path(__file__).resolve().parent / "python_games" / "scenarios" / "nightmare_dicebound.yaml"
 
 STEP = """(() => {
   const theater = document.getElementById('theater');
@@ -103,7 +103,7 @@ def table(tmp_path):
              f"--user-data-dir={user_dir.name}", f"--remote-debugging-port={debug}", "about:blank"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
         )
-        pages, deadline = [], time.time() + 20
+        pages, deadline = [], time.time() + 60
         while not pages and time.time() < deadline:
             try:
                 with urllib.request.urlopen(f"http://127.0.0.1:{debug}/json/list") as reply:
@@ -149,11 +149,12 @@ def _roll(app, *, boss=False):
                         "line": "Your hands shake."})
 
 
-def _settled(cdp, want):
+def _settled(cdp, want, die):
     _wait_js(cdp, f"document.getElementById('theater-read').innerText.toLowerCase().includes({json.dumps(want.lower())})"
                   " && !document.getElementById('theater').classList.contains('hidden')")
-    # The die tumbles for under a second.
-    time.sleep(1.3)
+    # The die tumbles for under a second, longer on a busy machine; its outcome stays covered until it lands.
+    _wait_js(cdp, "!document.querySelector('#theater .is-covered') && "
+                  f"document.getElementById('theater-die').textContent.trim() === {json.dumps(die)}")
     return cdp.evaluate(STEP)
 
 
@@ -168,18 +169,18 @@ def test_requirement_15_continue_steps_through_the_roll_its_answer_and_the_omen(
     _roll(app)
     _sit(cdp, url)
 
-    first = _settled(cdp, "strike")
+    first = _settled(cdp, "strike", "12")
     assert (first["label"], first["die"], first["focus"]) == ("", "12", "theater-ok"), first
     # Tab has nowhere to go behind the open die.
     _press(cdp, "Tab", 9)
     assert cdp.evaluate(STEP)["focus"] == "theater-ok"
 
     _press(cdp, "Enter", 13)
-    second = _settled(cdp, "dock rat")
+    second = _settled(cdp, "dock rat", "17")
     assert (second["label"], second["die"], second["focus"]) == ("Enemy Die", "17", "theater-ok"), second
 
     _press(cdp, "Enter", 13)
-    third = _settled(cdp, "your hands shake")
+    third = _settled(cdp, "your hands shake", "6")
     assert (third["label"], third["die"], third["focus"]) == ("Red Die", "6", "theater-ok"), third
 
     _press(cdp, "Enter", 13)
@@ -195,7 +196,7 @@ def test_requirement_15_continue_steps_through_the_roll_its_answer_and_the_omen(
         "attacker_name": "Harbour King", "d20": 9, "to_hit": 0, "total": 9, "ac": 12,
         "would_hit": False, "dice": [9, 14], "tier": "boss"})
     _sit(cdp, url)
-    boss = _settled(cdp, "harbour king")
+    boss = _settled(cdp, "harbour king", "9")
     assert (boss["label"], boss["die"], boss["pair"]) == ("Boss Die", "9", True), boss
 
 
@@ -210,8 +211,9 @@ def test_requirement_15_the_table_reads_clearly_wide_and_narrow(table, width, he
     assert fits, "the table scrolls sideways"
     _roll(app)
     _sit(cdp, url)
-    for name, words in (("roll", "strike"), ("answer", "dock rat"), ("omen", "your hands shake")):
-        _settled(cdp, words)
+    for name, words, die in (("roll", "strike", "12"), ("answer", "dock rat", "17"),
+                             ("omen", "your hands shake", "6")):
+        _settled(cdp, words, die)
         seen[name] = cdp.evaluate(PAINT)
         inside = cdp.evaluate("(() => { const b = document.getElementById('theater-ok').getBoundingClientRect();"
                               "return b.top >= 0 && b.bottom <= innerHeight && b.left >= 0 && b.right <= innerWidth; })()")

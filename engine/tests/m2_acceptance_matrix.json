@@ -1,6 +1,8 @@
 {
   "installed-profiles": {
     "tests": [
+      "tests/test_shipped_matrix.py::test_every_shipped_book_is_played_or_only_read",
+      "tests/test_shipped_matrix.py::test_every_shipped_book_succeeds_misses_refuses_and_survives",
       "tests/test_m2_neutrality.py::MechanicalNeutrality::test_every_shipped_profile_has_an_explicit_route",
       "tests/test_m2_check_programs.py::test_real_program_matches_historical_check_and_history",
       "tests/test_m2_check_programs.py::test_check_retry_refusal_reload_and_replay",
@@ -30,7 +32,7 @@
       "tests/test_requirement_24_before_and_after.py::Requirement24::test_requirement_24_a_new_table_never_asks_the_python_rules",
       "tests/test_requirement_24_before_and_after.py::Requirement24::test_requirement_24_a_refused_decision_changes_nothing_and_a_run_replays"
     ],
-    "remaining": "Every Wave 3 decision with a Python original matches it on the same faces, and a blow on an enemy and the answer to it match on every profile. No playable profile asks the Python rules on a new table. The Wave 3 hit points, surges and hit dice are read from the sheet and written to it. The host still rolls damage dice and writes sheet hit points. Studio cannot yet author these overlay documents from a blank Book."
+    "remaining": "All 25 playable books are written as steps and play on the Rust table, which decides their dice, damage and hit points. The two read-only books are named. The tests of the older routes stay as the comparison for saved games until M6."
   },
   "CP-01": {
     "tests": [

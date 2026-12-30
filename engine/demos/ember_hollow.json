@@ -1,18 +1,42 @@
 {
   "gm": [
-    "@move the-bridge",
-    "@check pc WIS 15",
-    "@transfer pc halven ring",
-    "@attack pc ashward"
+    "Every chimney in the Hollow is cold. Maren is waiting in her doorway.",
+    {
+      "op": "ai_permissions",
+      "allow": [
+        "move"
+      ]
+    },
+    {
+      "seat": "pc",
+      "play": "talk-ask-maren"
+    },
+    {
+      "op": "teleport",
+      "location": "the-bridge"
+    },
+    {
+      "op": "damage",
+      "target": "pc",
+      "amount": 2
+    },
+    {
+      "seat": "pc",
+      "play": "talk-offer-the-ring"
+    },
+    {
+      "seat": "pc",
+      "play": "talk-offer-the-ring"
+    }
   ],
   "model": [
     {
-      "say": "We show Halven the signet and ask for passage to the Hollow.",
-      "reply": "Halven's hand drifts to his sword hilt, but he studies you a moment longer, as if remembering someone. 'You carry the Hollow's signet,' he says slowly. 'That changes things.'\n\n```json\n{\"actions\": [{\"type\": \"check\", \"actor\": \"pc\", \"ability\": \"CHA\", \"dc\": 13, \"purpose\": \"persuade Halven to grant passage\"}]}\n```"
+      "say": "We cross the bridge and climb to the Hollow.",
+      "reply": "Halven steps aside. The path climbs into a cold that has a shape.\n\n```json\n{\"actions\": [{\"type\": \"move\", \"location\": \"the-hollow\"}]}\n```"
     },
     {
-      "say": "We try to give Halven the ring again, but we already gave it to him.",
-      "reply": "The party, misreading the moment, offers Halven the ring once more, but they already gave it away.\n\n```json\n{\"actions\": [{\"type\": \"transfer\", \"from\": \"pc\", \"to\": \"halven\", \"item\": \"ring\"}]}\n```"
+      "say": "We walk straight back to the cottage.",
+      "reply": "You are at the cottage again, warm by the fire.\n\n```json\n{\"actions\": [{\"type\": \"move\", \"location\": \"the-cottage\"}]}\n```"
     }
   ]
 }

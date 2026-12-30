@@ -70,7 +70,7 @@ class TestEngineUsesTheScenarioRuleset(unittest.TestCase):
         import shutil
         import tempfile
         from ._util import copy_scenario
-        src = os.path.join(os.path.dirname(__file__), "..", "scenarios", "nightmare_dicebound.yaml")
+        src = os.path.join(os.path.dirname(__file__), "python_games", "scenarios", "nightmare_dicebound.yaml")
         folder = tempfile.mkdtemp()
         path = copy_scenario(src, folder, "dock.yaml")
         current = __import__("dmcore.author", fromlist=["read_document"]).read_document(path)

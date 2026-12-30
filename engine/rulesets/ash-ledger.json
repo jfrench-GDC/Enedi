@@ -543,6 +543,109 @@
     "play",
     "run"
   ],
+  "layout": {
+    "player": {
+      "play": [
+        "scene",
+        "seen",
+        "actions"
+      ],
+      "hero": [
+        "sheet",
+        "conditions"
+      ],
+      "pack": [
+        "pack"
+      ],
+      "journal": [
+        "journal"
+      ],
+      "hands": [],
+      "off": [
+        "portrait",
+        "character_name"
+      ]
+    },
+    "gm": {
+      "scene": [
+        "narration",
+        "advance"
+      ],
+      "table": [
+        "sheet",
+        "readouts",
+        "combatants"
+      ],
+      "off": [
+        "portrait",
+        "character_name"
+      ]
+    }
+  },
+  "creation": {
+    "version": 1,
+    "title": "Character",
+    "summary": "A character in words: who they are, what they carry, what drives them.",
+    "sections": [
+      {
+        "id": "identity",
+        "title": "Character",
+        "kind": "fields",
+        "fields": [
+          {
+            "key": "name",
+            "label": "Name",
+            "type": "text",
+            "required": true,
+            "says": "Name your character.",
+            "placeholder": "Your character's name"
+          },
+          {
+            "key": "concept",
+            "label": "Concept",
+            "type": "text",
+            "placeholder": "Who they are in a line"
+          },
+          {
+            "key": "background",
+            "label": "Background",
+            "type": "longtext",
+            "placeholder": "Where they come from and why they are here"
+          },
+          {
+            "key": "look",
+            "label": "Look",
+            "type": "longtext",
+            "placeholder": "What people notice first"
+          }
+        ]
+      },
+      {
+        "id": "traits",
+        "title": "Traits",
+        "kind": "list",
+        "key": "traits",
+        "min": 1,
+        "max": 6
+      },
+      {
+        "id": "drives",
+        "title": "Drives",
+        "kind": "list",
+        "key": "drives",
+        "min": 0,
+        "max": 3
+      },
+      {
+        "id": "gear",
+        "title": "Gear",
+        "kind": "list",
+        "key": "gear",
+        "min": 0,
+        "max": 12
+      }
+    ]
+  },
   "procedures": {
     "procedures": [
       {
@@ -596,44 +699,5 @@
     ],
     "revision": "2",
     "version": 1
-  },
-  "layout": {
-    "player": {
-      "play": [
-        "scene",
-        "seen",
-        "actions"
-      ],
-      "hero": [
-        "sheet",
-        "conditions"
-      ],
-      "pack": [
-        "pack"
-      ],
-      "journal": [
-        "journal"
-      ],
-      "hands": [],
-      "off": [
-        "portrait",
-        "character_name"
-      ]
-    },
-    "gm": {
-      "scene": [
-        "narration",
-        "advance"
-      ],
-      "table": [
-        "sheet",
-        "readouts",
-        "combatants"
-      ],
-      "off": [
-        "portrait",
-        "character_name"
-      ]
-    }
   }
 }

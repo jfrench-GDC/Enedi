@@ -26,6 +26,7 @@ pub(super) fn vestry_lamp() -> Scenario {
     Scenario {
         source_yaml: String::new(),
         source_journal: None,
+        play: Default::default(),
         id: "vestry-lamp".into(),
         title: "Vestry Lamp".into(),
         ruleset: "ember-lite".into(),
@@ -118,6 +119,7 @@ pub(super) fn card_struggle() -> Book {
         forked_from: String::new(),
         character_library: serde_json::Value::Null,
         character: serde_json::Value::Null,
+        creation: serde_json::Value::Null,
         procedures_origin: String::new(),
         procedures_revision: String::new(),
         procedures_intent: String::new(),

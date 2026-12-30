@@ -102,8 +102,8 @@ fn packaged_ruleset_layout_keeps_the_authored_starter_party() {
     copy_packaged_rulesets(&engine, &packaged, &patterns);
 
     assert!(
-        !rulesets.join("dicebound.json").is_file(),
-        "packaged layout has no top-level dicebound ruleset file"
+        rulesets.join("dicebound.json").is_file(),
+        "packaged Studio must ship the rulebook the table plays from"
     );
     let starter_path = rulesets.join("starters").join("dicebound.json");
     assert!(

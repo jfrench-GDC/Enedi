@@ -1,0 +1,42 @@
+# Tiny Quorum scenario: one relay, one PC, seed Ledger, one objective.
+id: quorum-minimal
+title: Quorum minimal
+ruleset: quorum
+starting_location: relay
+description: A dead relay and a single Frame to lock.
+setup: |
+  The relay core hums on residual power. One warrant will do — cite the seed, Seal it.
+voice: |
+  Protocol / signal-ops. Cool precise diction. Pulses, Ledger, Frame, Seal.
+
+quorum:
+  ticks: 4
+  max_drift: 3
+  opacity: 3
+  cache:
+    - id: cache-bearing
+      text: Bearing residual 041 true
+      source: cache
+
+locations:
+  - id: relay
+    name: Relay Core
+    description: A glass rack and a blank Beacon Frame.
+    exits: []
+
+facts:
+  - id: seed-carrier
+    kind: world
+    text: Carrier frequency locked at 19.2 kHz
+
+objectives:
+  - name: Lock the Beacon Frame
+
+party:
+  - id: pc
+    name: Relay One
+    role: composer
+    attention: 3
+    refresh_attention: 3
+    stance:
+      - Spec First

@@ -1,3 +1,4 @@
+import importlib.util
 import json
 import os
 import sys
@@ -7,6 +8,12 @@ import pytest
 
 # Tests exercise the classic web faces unless one turns Studio's browser build on.
 os.environ.setdefault("DM_STUDIO_WEB", "")
+
+# The shipped games are data for the Rust table now. The Python rules play the copies
+# kept from before that, see python_games/README.md.
+if importlib.util.find_spec("dmcore"):
+    from dmcore import systems
+    systems.OVERLAY_DIR = Path(__file__).parent / "python_games" / "rulesets"
 
 
 @pytest.fixture(autouse=True)

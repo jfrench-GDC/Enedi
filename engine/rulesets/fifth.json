@@ -1,0 +1,5604 @@
+{
+  "id": "fifth",
+  "name": "5th edition",
+  "family": "fifth",
+  "sheet": "fifth",
+  "creation": {
+    "version": 1,
+    "title": "Character (5e)",
+    "summary": "27-point buy, race, class and background, skill proficiencies, then equipment.",
+    "starts": {
+      "asi": {},
+      "skills": {},
+      "race_skills": [],
+      "race_traits": [],
+      "background_skills": [],
+      "good_saves": [],
+      "class_options": [],
+      "class_features": [],
+      "weapons_known": [],
+      "tough": 0,
+      "hit_die": 8,
+      "skill_count": 2,
+      "armour_trained": 0,
+      "shield_trained": false,
+      "caster": false,
+      "armour_class": 10,
+      "dex_cap": 99,
+      "armour_rank": 0,
+      "noisy": false,
+      "needs_str": 0,
+      "metal": false,
+      "shield_bonus": 0,
+      "weapon_die": "1d4",
+      "weapon_harm": "",
+      "grip": "",
+      "proficiency_bonus": 2,
+      "level": 1,
+      "speed": "30 ft"
+    },
+    "sections": [
+      {
+        "id": "identity",
+        "title": "Character",
+        "kind": "fields",
+        "fields": [
+          {
+            "key": "name",
+            "label": "Name",
+            "type": "text",
+            "required": true,
+            "says": "Name your character.",
+            "placeholder": "Your character's name"
+          },
+          {
+            "key": "race",
+            "label": "Race",
+            "type": "choice",
+            "options": [
+              {
+                "id": "Human",
+                "label": "Human",
+                "help": "STR +1, DEX +1, CON +1, INT +1, WIS +1, CHA +1; Extra language",
+                "gives": [
+                  {
+                    "key": "asi.STR",
+                    "by": 1
+                  },
+                  {
+                    "key": "asi.DEX",
+                    "by": 1
+                  },
+                  {
+                    "key": "asi.CON",
+                    "by": 1
+                  },
+                  {
+                    "key": "asi.INT",
+                    "by": 1
+                  },
+                  {
+                    "key": "asi.WIS",
+                    "by": 1
+                  },
+                  {
+                    "key": "asi.CHA",
+                    "by": 1
+                  },
+                  {
+                    "key": "speed",
+                    "set": "30 ft"
+                  },
+                  {
+                    "key": "race_traits",
+                    "add": [
+                      "Extra language"
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "Hill dwarf",
+                "label": "Hill dwarf",
+                "help": "CON +2, WIS +1; Darkvision, Dwarven resilience, Stonecunning, Dwarven toughness (+1 HP/level)",
+                "gives": [
+                  {
+                    "key": "asi.CON",
+                    "by": 2
+                  },
+                  {
+                    "key": "asi.WIS",
+                    "by": 1
+                  },
+                  {
+                    "key": "speed",
+                    "set": "25 ft"
+                  },
+                  {
+                    "key": "race_traits",
+                    "add": [
+                      "Darkvision",
+                      "Dwarven resilience",
+                      "Stonecunning",
+                      "Dwarven toughness (+1 HP/level)"
+                    ]
+                  },
+                  {
+                    "key": "tough",
+                    "set": {
+                      "lit": 1
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "High elf",
+                "label": "High elf",
+                "help": "DEX +2, INT +1; Darkvision, Fey ancestry, Trance, Cantrip (INT)",
+                "gives": [
+                  {
+                    "key": "asi.DEX",
+                    "by": 2
+                  },
+                  {
+                    "key": "asi.INT",
+                    "by": 1
+                  },
+                  {
+                    "key": "speed",
+                    "set": "30 ft"
+                  },
+                  {
+                    "key": "race_skills",
+                    "add": [
+                      "Perception"
+                    ]
+                  },
+                  {
+                    "key": "race_traits",
+                    "add": [
+                      "Darkvision",
+                      "Fey ancestry",
+                      "Trance",
+                      "Cantrip (INT)"
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "Lightfoot halfling",
+                "label": "Lightfoot halfling",
+                "help": "DEX +2, CHA +1; Lucky, Brave, Halfling nimbleness, Naturally stealthy",
+                "gives": [
+                  {
+                    "key": "asi.DEX",
+                    "by": 2
+                  },
+                  {
+                    "key": "asi.CHA",
+                    "by": 1
+                  },
+                  {
+                    "key": "speed",
+                    "set": "25 ft"
+                  },
+                  {
+                    "key": "race_traits",
+                    "add": [
+                      "Lucky",
+                      "Brave",
+                      "Halfling nimbleness",
+                      "Naturally stealthy"
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "Dragonborn",
+                "label": "Dragonborn",
+                "help": "STR +2, CHA +1; Draconic ancestry, Breath weapon 2d6, Damage resistance",
+                "gives": [
+                  {
+                    "key": "asi.STR",
+                    "by": 2
+                  },
+                  {
+                    "key": "asi.CHA",
+                    "by": 1
+                  },
+                  {
+                    "key": "speed",
+                    "set": "30 ft"
+                  },
+                  {
+                    "key": "race_traits",
+                    "add": [
+                      "Draconic ancestry",
+                      "Breath weapon 2d6",
+                      "Damage resistance"
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "Rock gnome",
+                "label": "Rock gnome",
+                "help": "INT +2, CON +1; Darkvision, Gnome cunning, Artificer's lore, Tinker",
+                "gives": [
+                  {
+                    "key": "asi.INT",
+                    "by": 2
+                  },
+                  {
+                    "key": "asi.CON",
+                    "by": 1
+                  },
+                  {
+                    "key": "speed",
+                    "set": "25 ft"
+                  },
+                  {
+                    "key": "race_traits",
+                    "add": [
+                      "Darkvision",
+                      "Gnome cunning",
+                      "Artificer's lore",
+                      "Tinker"
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "Half-elf",
+                "label": "Half-elf",
+                "help": "CHA +2; Darkvision, Fey ancestry, Skill versatility (two skills)",
+                "gives": [
+                  {
+                    "key": "asi.CHA",
+                    "by": 2
+                  },
+                  {
+                    "key": "speed",
+                    "set": "30 ft"
+                  },
+                  {
+                    "key": "race_traits",
+                    "add": [
+                      "Darkvision",
+                      "Fey ancestry",
+                      "Skill versatility (two skills)"
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "Half-orc",
+                "label": "Half-orc",
+                "help": "STR +2, CON +1; Darkvision, Relentless endurance, Savage attacks",
+                "gives": [
+                  {
+                    "key": "asi.STR",
+                    "by": 2
+                  },
+                  {
+                    "key": "asi.CON",
+                    "by": 1
+                  },
+                  {
+                    "key": "speed",
+                    "set": "30 ft"
+                  },
+                  {
+                    "key": "race_skills",
+                    "add": [
+                      "Intimidation"
+                    ]
+                  },
+                  {
+                    "key": "race_traits",
+                    "add": [
+                      "Darkvision",
+                      "Relentless endurance",
+                      "Savage attacks"
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "Tiefling",
+                "label": "Tiefling",
+                "help": "CHA +2, INT +1; Darkvision, Hellish resistance, Infernal legacy",
+                "gives": [
+                  {
+                    "key": "asi.CHA",
+                    "by": 2
+                  },
+                  {
+                    "key": "asi.INT",
+                    "by": 1
+                  },
+                  {
+                    "key": "speed",
+                    "set": "30 ft"
+                  },
+                  {
+                    "key": "race_traits",
+                    "add": [
+                      "Darkvision",
+                      "Hellish resistance",
+                      "Infernal legacy"
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "key": "class",
+            "label": "Class",
+            "type": "choice",
+            "options": [
+              {
+                "id": "Barbarian",
+                "label": "Barbarian",
+                "help": "d12; saves STR & CON; 2 skills",
+                "gives": [
+                  {
+                    "key": "hit_die",
+                    "set": {
+                      "lit": 12
+                    }
+                  },
+                  {
+                    "key": "good_saves",
+                    "add": [
+                      "STR",
+                      "CON"
+                    ]
+                  },
+                  {
+                    "key": "skill_count",
+                    "set": {
+                      "lit": 2
+                    }
+                  },
+                  {
+                    "key": "class_options",
+                    "add": [
+                      "Animal Handling",
+                      "Athletics",
+                      "Intimidation",
+                      "Nature",
+                      "Perception",
+                      "Survival"
+                    ]
+                  },
+                  {
+                    "key": "armour_trained",
+                    "set": {
+                      "lit": 2
+                    }
+                  },
+                  {
+                    "key": "shield_trained",
+                    "set": {
+                      "lit": true
+                    }
+                  },
+                  {
+                    "key": "class_features",
+                    "add": [
+                      "Rage (2/day)",
+                      "Unarmoured defence (10 + DEX + CON)"
+                    ]
+                  },
+                  {
+                    "key": "caster",
+                    "set": {
+                      "lit": false
+                    }
+                  },
+                  {
+                    "key": "weapons_known",
+                    "add": [
+                      "Club",
+                      "Dagger",
+                      "Handaxe",
+                      "Mace",
+                      "Quarterstaff",
+                      "Spear",
+                      "Light crossbow",
+                      "Shortbow",
+                      "Battleaxe",
+                      "Longsword",
+                      "Rapier",
+                      "Scimitar",
+                      "Shortsword",
+                      "Warhammer",
+                      "Greataxe",
+                      "Greatsword",
+                      "Longbow"
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "Bard",
+                "label": "Bard",
+                "help": "d8; saves DEX & CHA; 3 skills",
+                "gives": [
+                  {
+                    "key": "hit_die",
+                    "set": {
+                      "lit": 8
+                    }
+                  },
+                  {
+                    "key": "good_saves",
+                    "add": [
+                      "DEX",
+                      "CHA"
+                    ]
+                  },
+                  {
+                    "key": "skill_count",
+                    "set": {
+                      "lit": 3
+                    }
+                  },
+                  {
+                    "key": "class_options",
+                    "add": [
+                      "Acrobatics",
+                      "Animal Handling",
+                      "Arcana",
+                      "Athletics",
+                      "Deception",
+                      "History",
+                      "Insight",
+                      "Intimidation",
+                      "Investigation",
+                      "Medicine",
+                      "Nature",
+                      "Perception",
+                      "Performance",
+                      "Persuasion",
+                      "Religion",
+                      "Sleight of Hand",
+                      "Stealth",
+                      "Survival"
+                    ]
+                  },
+                  {
+                    "key": "armour_trained",
+                    "set": {
+                      "lit": 1
+                    }
+                  },
+                  {
+                    "key": "shield_trained",
+                    "set": {
+                      "lit": false
+                    }
+                  },
+                  {
+                    "key": "class_features",
+                    "add": [
+                      "Spellcasting (CHA)",
+                      "Bardic inspiration (d6)"
+                    ]
+                  },
+                  {
+                    "key": "caster",
+                    "set": {
+                      "lit": true
+                    }
+                  },
+                  {
+                    "key": "weapons_known",
+                    "add": [
+                      "Club",
+                      "Dagger",
+                      "Handaxe",
+                      "Mace",
+                      "Quarterstaff",
+                      "Spear",
+                      "Light crossbow",
+                      "Shortbow",
+                      "Longsword",
+                      "Rapier",
+                      "Shortsword"
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "Cleric",
+                "label": "Cleric",
+                "help": "d8; saves WIS & CHA; 2 skills",
+                "gives": [
+                  {
+                    "key": "hit_die",
+                    "set": {
+                      "lit": 8
+                    }
+                  },
+                  {
+                    "key": "good_saves",
+                    "add": [
+                      "WIS",
+                      "CHA"
+                    ]
+                  },
+                  {
+                    "key": "skill_count",
+                    "set": {
+                      "lit": 2
+                    }
+                  },
+                  {
+                    "key": "class_options",
+                    "add": [
+                      "History",
+                      "Insight",
+                      "Medicine",
+                      "Persuasion",
+                      "Religion"
+                    ]
+                  },
+                  {
+                    "key": "armour_trained",
+                    "set": {
+                      "lit": 2
+                    }
+                  },
+                  {
+                    "key": "shield_trained",
+                    "set": {
+                      "lit": true
+                    }
+                  },
+                  {
+                    "key": "class_features",
+                    "add": [
+                      "Spellcasting (WIS)",
+                      "Divine domain"
+                    ]
+                  },
+                  {
+                    "key": "caster",
+                    "set": {
+                      "lit": true
+                    }
+                  },
+                  {
+                    "key": "weapons_known",
+                    "add": [
+                      "Club",
+                      "Dagger",
+                      "Handaxe",
+                      "Mace",
+                      "Quarterstaff",
+                      "Spear",
+                      "Light crossbow",
+                      "Shortbow"
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "Druid",
+                "label": "Druid",
+                "help": "d8; saves INT & WIS; 2 skills",
+                "gives": [
+                  {
+                    "key": "hit_die",
+                    "set": {
+                      "lit": 8
+                    }
+                  },
+                  {
+                    "key": "good_saves",
+                    "add": [
+                      "INT",
+                      "WIS"
+                    ]
+                  },
+                  {
+                    "key": "skill_count",
+                    "set": {
+                      "lit": 2
+                    }
+                  },
+                  {
+                    "key": "class_options",
+                    "add": [
+                      "Arcana",
+                      "Animal Handling",
+                      "Insight",
+                      "Medicine",
+                      "Nature",
+                      "Perception",
+                      "Religion",
+                      "Survival"
+                    ]
+                  },
+                  {
+                    "key": "armour_trained",
+                    "set": {
+                      "lit": 2
+                    }
+                  },
+                  {
+                    "key": "shield_trained",
+                    "set": {
+                      "lit": true
+                    }
+                  },
+                  {
+                    "key": "class_features",
+                    "add": [
+                      "Druidic",
+                      "Spellcasting (WIS)"
+                    ]
+                  },
+                  {
+                    "key": "caster",
+                    "set": {
+                      "lit": true
+                    }
+                  },
+                  {
+                    "key": "weapons_known",
+                    "add": [
+                      "Club",
+                      "Dagger",
+                      "Handaxe",
+                      "Mace",
+                      "Quarterstaff",
+                      "Spear",
+                      "Light crossbow",
+                      "Shortbow",
+                      "Scimitar"
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "Fighter",
+                "label": "Fighter",
+                "help": "d10; saves STR & CON; 2 skills",
+                "gives": [
+                  {
+                    "key": "hit_die",
+                    "set": {
+                      "lit": 10
+                    }
+                  },
+                  {
+                    "key": "good_saves",
+                    "add": [
+                      "STR",
+                      "CON"
+                    ]
+                  },
+                  {
+                    "key": "skill_count",
+                    "set": {
+                      "lit": 2
+                    }
+                  },
+                  {
+                    "key": "class_options",
+                    "add": [
+                      "Acrobatics",
+                      "Animal Handling",
+                      "Athletics",
+                      "History",
+                      "Insight",
+                      "Intimidation",
+                      "Perception",
+                      "Survival"
+                    ]
+                  },
+                  {
+                    "key": "armour_trained",
+                    "set": {
+                      "lit": 3
+                    }
+                  },
+                  {
+                    "key": "shield_trained",
+                    "set": {
+                      "lit": true
+                    }
+                  },
+                  {
+                    "key": "class_features",
+                    "add": [
+                      "Fighting style",
+                      "Second wind"
+                    ]
+                  },
+                  {
+                    "key": "caster",
+                    "set": {
+                      "lit": false
+                    }
+                  },
+                  {
+                    "key": "weapons_known",
+                    "add": [
+                      "Club",
+                      "Dagger",
+                      "Handaxe",
+                      "Mace",
+                      "Quarterstaff",
+                      "Spear",
+                      "Light crossbow",
+                      "Shortbow",
+                      "Battleaxe",
+                      "Longsword",
+                      "Rapier",
+                      "Scimitar",
+                      "Shortsword",
+                      "Warhammer",
+                      "Greataxe",
+                      "Greatsword",
+                      "Longbow"
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "Monk",
+                "label": "Monk",
+                "help": "d8; saves STR & DEX; 2 skills",
+                "gives": [
+                  {
+                    "key": "hit_die",
+                    "set": {
+                      "lit": 8
+                    }
+                  },
+                  {
+                    "key": "good_saves",
+                    "add": [
+                      "STR",
+                      "DEX"
+                    ]
+                  },
+                  {
+                    "key": "skill_count",
+                    "set": {
+                      "lit": 2
+                    }
+                  },
+                  {
+                    "key": "class_options",
+                    "add": [
+                      "Acrobatics",
+                      "Athletics",
+                      "History",
+                      "Insight",
+                      "Religion",
+                      "Stealth"
+                    ]
+                  },
+                  {
+                    "key": "armour_trained",
+                    "set": {
+                      "lit": 0
+                    }
+                  },
+                  {
+                    "key": "shield_trained",
+                    "set": {
+                      "lit": false
+                    }
+                  },
+                  {
+                    "key": "class_features",
+                    "add": [
+                      "Unarmoured defence (10 + DEX + WIS)",
+                      "Martial arts (d4)"
+                    ]
+                  },
+                  {
+                    "key": "caster",
+                    "set": {
+                      "lit": false
+                    }
+                  },
+                  {
+                    "key": "weapons_known",
+                    "add": [
+                      "Club",
+                      "Dagger",
+                      "Handaxe",
+                      "Mace",
+                      "Quarterstaff",
+                      "Spear",
+                      "Light crossbow",
+                      "Shortbow",
+                      "Shortsword"
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "Paladin",
+                "label": "Paladin",
+                "help": "d10; saves WIS & CHA; 2 skills",
+                "gives": [
+                  {
+                    "key": "hit_die",
+                    "set": {
+                      "lit": 10
+                    }
+                  },
+                  {
+                    "key": "good_saves",
+                    "add": [
+                      "WIS",
+                      "CHA"
+                    ]
+                  },
+                  {
+                    "key": "skill_count",
+                    "set": {
+                      "lit": 2
+                    }
+                  },
+                  {
+                    "key": "class_options",
+                    "add": [
+                      "Athletics",
+                      "Insight",
+                      "Intimidation",
+                      "Medicine",
+                      "Persuasion",
+                      "Religion"
+                    ]
+                  },
+                  {
+                    "key": "armour_trained",
+                    "set": {
+                      "lit": 3
+                    }
+                  },
+                  {
+                    "key": "shield_trained",
+                    "set": {
+                      "lit": true
+                    }
+                  },
+                  {
+                    "key": "class_features",
+                    "add": [
+                      "Divine sense",
+                      "Lay on hands (5 HP)"
+                    ]
+                  },
+                  {
+                    "key": "caster",
+                    "set": {
+                      "lit": false
+                    }
+                  },
+                  {
+                    "key": "weapons_known",
+                    "add": [
+                      "Club",
+                      "Dagger",
+                      "Handaxe",
+                      "Mace",
+                      "Quarterstaff",
+                      "Spear",
+                      "Light crossbow",
+                      "Shortbow",
+                      "Battleaxe",
+                      "Longsword",
+                      "Rapier",
+                      "Scimitar",
+                      "Shortsword",
+                      "Warhammer",
+                      "Greataxe",
+                      "Greatsword",
+                      "Longbow"
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "Ranger",
+                "label": "Ranger",
+                "help": "d10; saves STR & DEX; 3 skills",
+                "gives": [
+                  {
+                    "key": "hit_die",
+                    "set": {
+                      "lit": 10
+                    }
+                  },
+                  {
+                    "key": "good_saves",
+                    "add": [
+                      "STR",
+                      "DEX"
+                    ]
+                  },
+                  {
+                    "key": "skill_count",
+                    "set": {
+                      "lit": 3
+                    }
+                  },
+                  {
+                    "key": "class_options",
+                    "add": [
+                      "Animal Handling",
+                      "Athletics",
+                      "Insight",
+                      "Investigation",
+                      "Nature",
+                      "Perception",
+                      "Stealth",
+                      "Survival"
+                    ]
+                  },
+                  {
+                    "key": "armour_trained",
+                    "set": {
+                      "lit": 2
+                    }
+                  },
+                  {
+                    "key": "shield_trained",
+                    "set": {
+                      "lit": true
+                    }
+                  },
+                  {
+                    "key": "class_features",
+                    "add": [
+                      "Favoured enemy",
+                      "Natural explorer"
+                    ]
+                  },
+                  {
+                    "key": "caster",
+                    "set": {
+                      "lit": false
+                    }
+                  },
+                  {
+                    "key": "weapons_known",
+                    "add": [
+                      "Club",
+                      "Dagger",
+                      "Handaxe",
+                      "Mace",
+                      "Quarterstaff",
+                      "Spear",
+                      "Light crossbow",
+                      "Shortbow",
+                      "Battleaxe",
+                      "Longsword",
+                      "Rapier",
+                      "Scimitar",
+                      "Shortsword",
+                      "Warhammer",
+                      "Greataxe",
+                      "Greatsword",
+                      "Longbow"
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "Rogue",
+                "label": "Rogue",
+                "help": "d8; saves DEX & INT; 4 skills",
+                "gives": [
+                  {
+                    "key": "hit_die",
+                    "set": {
+                      "lit": 8
+                    }
+                  },
+                  {
+                    "key": "good_saves",
+                    "add": [
+                      "DEX",
+                      "INT"
+                    ]
+                  },
+                  {
+                    "key": "skill_count",
+                    "set": {
+                      "lit": 4
+                    }
+                  },
+                  {
+                    "key": "class_options",
+                    "add": [
+                      "Acrobatics",
+                      "Athletics",
+                      "Deception",
+                      "Insight",
+                      "Intimidation",
+                      "Investigation",
+                      "Perception",
+                      "Performance",
+                      "Persuasion",
+                      "Sleight of Hand",
+                      "Stealth"
+                    ]
+                  },
+                  {
+                    "key": "armour_trained",
+                    "set": {
+                      "lit": 1
+                    }
+                  },
+                  {
+                    "key": "shield_trained",
+                    "set": {
+                      "lit": false
+                    }
+                  },
+                  {
+                    "key": "class_features",
+                    "add": [
+                      "Expertise (two skills)",
+                      "Sneak attack 1d6",
+                      "Thieves' cant"
+                    ]
+                  },
+                  {
+                    "key": "caster",
+                    "set": {
+                      "lit": false
+                    }
+                  },
+                  {
+                    "key": "weapons_known",
+                    "add": [
+                      "Club",
+                      "Dagger",
+                      "Handaxe",
+                      "Mace",
+                      "Quarterstaff",
+                      "Spear",
+                      "Light crossbow",
+                      "Shortbow",
+                      "Longsword",
+                      "Rapier",
+                      "Shortsword"
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "Sorcerer",
+                "label": "Sorcerer",
+                "help": "d6; saves CON & CHA; 2 skills",
+                "gives": [
+                  {
+                    "key": "hit_die",
+                    "set": {
+                      "lit": 6
+                    }
+                  },
+                  {
+                    "key": "good_saves",
+                    "add": [
+                      "CON",
+                      "CHA"
+                    ]
+                  },
+                  {
+                    "key": "skill_count",
+                    "set": {
+                      "lit": 2
+                    }
+                  },
+                  {
+                    "key": "class_options",
+                    "add": [
+                      "Arcana",
+                      "Deception",
+                      "Insight",
+                      "Intimidation",
+                      "Persuasion",
+                      "Religion"
+                    ]
+                  },
+                  {
+                    "key": "armour_trained",
+                    "set": {
+                      "lit": 0
+                    }
+                  },
+                  {
+                    "key": "shield_trained",
+                    "set": {
+                      "lit": false
+                    }
+                  },
+                  {
+                    "key": "class_features",
+                    "add": [
+                      "Spellcasting (CHA)",
+                      "Sorcerous origin"
+                    ]
+                  },
+                  {
+                    "key": "caster",
+                    "set": {
+                      "lit": true
+                    }
+                  },
+                  {
+                    "key": "weapons_known",
+                    "add": [
+                      "Dagger",
+                      "Quarterstaff",
+                      "Light crossbow",
+                      "Club"
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "Warlock",
+                "label": "Warlock",
+                "help": "d8; saves WIS & CHA; 2 skills",
+                "gives": [
+                  {
+                    "key": "hit_die",
+                    "set": {
+                      "lit": 8
+                    }
+                  },
+                  {
+                    "key": "good_saves",
+                    "add": [
+                      "WIS",
+                      "CHA"
+                    ]
+                  },
+                  {
+                    "key": "skill_count",
+                    "set": {
+                      "lit": 2
+                    }
+                  },
+                  {
+                    "key": "class_options",
+                    "add": [
+                      "Arcana",
+                      "Deception",
+                      "History",
+                      "Intimidation",
+                      "Investigation",
+                      "Nature",
+                      "Religion"
+                    ]
+                  },
+                  {
+                    "key": "armour_trained",
+                    "set": {
+                      "lit": 1
+                    }
+                  },
+                  {
+                    "key": "shield_trained",
+                    "set": {
+                      "lit": false
+                    }
+                  },
+                  {
+                    "key": "class_features",
+                    "add": [
+                      "Otherworldly patron",
+                      "Pact magic (CHA)"
+                    ]
+                  },
+                  {
+                    "key": "caster",
+                    "set": {
+                      "lit": true
+                    }
+                  },
+                  {
+                    "key": "weapons_known",
+                    "add": [
+                      "Club",
+                      "Dagger",
+                      "Handaxe",
+                      "Mace",
+                      "Quarterstaff",
+                      "Spear",
+                      "Light crossbow",
+                      "Shortbow"
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "Wizard",
+                "label": "Wizard",
+                "help": "d6; saves INT & WIS; 2 skills",
+                "gives": [
+                  {
+                    "key": "hit_die",
+                    "set": {
+                      "lit": 6
+                    }
+                  },
+                  {
+                    "key": "good_saves",
+                    "add": [
+                      "INT",
+                      "WIS"
+                    ]
+                  },
+                  {
+                    "key": "skill_count",
+                    "set": {
+                      "lit": 2
+                    }
+                  },
+                  {
+                    "key": "class_options",
+                    "add": [
+                      "Arcana",
+                      "History",
+                      "Insight",
+                      "Investigation",
+                      "Medicine",
+                      "Religion"
+                    ]
+                  },
+                  {
+                    "key": "armour_trained",
+                    "set": {
+                      "lit": 0
+                    }
+                  },
+                  {
+                    "key": "shield_trained",
+                    "set": {
+                      "lit": false
+                    }
+                  },
+                  {
+                    "key": "class_features",
+                    "add": [
+                      "Spellcasting (INT)",
+                      "Arcane recovery"
+                    ]
+                  },
+                  {
+                    "key": "caster",
+                    "set": {
+                      "lit": true
+                    }
+                  },
+                  {
+                    "key": "weapons_known",
+                    "add": [
+                      "Dagger",
+                      "Quarterstaff",
+                      "Light crossbow",
+                      "Club"
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "key": "background_choice",
+            "label": "Background",
+            "type": "choice",
+            "options": [
+              {
+                "id": "Acolyte",
+                "label": "Acolyte",
+                "help": "Insight & Religion",
+                "gives": [
+                  {
+                    "key": "background_skills",
+                    "add": [
+                      "Insight",
+                      "Religion"
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "Charlatan",
+                "label": "Charlatan",
+                "help": "Deception & Sleight of Hand",
+                "gives": [
+                  {
+                    "key": "background_skills",
+                    "add": [
+                      "Deception",
+                      "Sleight of Hand"
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "Criminal",
+                "label": "Criminal",
+                "help": "Deception & Stealth",
+                "gives": [
+                  {
+                    "key": "background_skills",
+                    "add": [
+                      "Deception",
+                      "Stealth"
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "Entertainer",
+                "label": "Entertainer",
+                "help": "Acrobatics & Performance",
+                "gives": [
+                  {
+                    "key": "background_skills",
+                    "add": [
+                      "Acrobatics",
+                      "Performance"
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "Folk Hero",
+                "label": "Folk Hero",
+                "help": "Animal Handling & Survival",
+                "gives": [
+                  {
+                    "key": "background_skills",
+                    "add": [
+                      "Animal Handling",
+                      "Survival"
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "Guild Artisan",
+                "label": "Guild Artisan",
+                "help": "Insight & Persuasion",
+                "gives": [
+                  {
+                    "key": "background_skills",
+                    "add": [
+                      "Insight",
+                      "Persuasion"
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "Hermit",
+                "label": "Hermit",
+                "help": "Medicine & Religion",
+                "gives": [
+                  {
+                    "key": "background_skills",
+                    "add": [
+                      "Medicine",
+                      "Religion"
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "Noble",
+                "label": "Noble",
+                "help": "History & Persuasion",
+                "gives": [
+                  {
+                    "key": "background_skills",
+                    "add": [
+                      "History",
+                      "Persuasion"
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "Outlander",
+                "label": "Outlander",
+                "help": "Athletics & Survival",
+                "gives": [
+                  {
+                    "key": "background_skills",
+                    "add": [
+                      "Athletics",
+                      "Survival"
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "Sage",
+                "label": "Sage",
+                "help": "Arcana & History",
+                "gives": [
+                  {
+                    "key": "background_skills",
+                    "add": [
+                      "Arcana",
+                      "History"
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "Sailor",
+                "label": "Sailor",
+                "help": "Athletics & Perception",
+                "gives": [
+                  {
+                    "key": "background_skills",
+                    "add": [
+                      "Athletics",
+                      "Perception"
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "Soldier",
+                "label": "Soldier",
+                "help": "Athletics & Intimidation",
+                "gives": [
+                  {
+                    "key": "background_skills",
+                    "add": [
+                      "Athletics",
+                      "Intimidation"
+                    ]
+                  }
+                ]
+              },
+              {
+                "id": "Urchin",
+                "label": "Urchin",
+                "help": "Sleight of Hand & Stealth",
+                "gives": [
+                  {
+                    "key": "background_skills",
+                    "add": [
+                      "Sleight of Hand",
+                      "Stealth"
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "key": "alignment",
+            "label": "Alignment",
+            "type": "choice",
+            "options": [
+              {
+                "id": "Lawful good",
+                "label": "Lawful good"
+              },
+              {
+                "id": "Neutral good",
+                "label": "Neutral good"
+              },
+              {
+                "id": "Chaotic good",
+                "label": "Chaotic good"
+              },
+              {
+                "id": "Lawful neutral",
+                "label": "Lawful neutral"
+              },
+              {
+                "id": "Neutral",
+                "label": "Neutral"
+              },
+              {
+                "id": "Chaotic neutral",
+                "label": "Chaotic neutral"
+              },
+              {
+                "id": "Lawful evil",
+                "label": "Lawful evil"
+              },
+              {
+                "id": "Neutral evil",
+                "label": "Neutral evil"
+              },
+              {
+                "id": "Chaotic evil",
+                "label": "Chaotic evil"
+              }
+            ]
+          },
+          {
+            "key": "background",
+            "label": "Background",
+            "type": "longtext",
+            "placeholder": "Where they come from and why they are here"
+          },
+          {
+            "key": "look",
+            "label": "Look",
+            "type": "longtext",
+            "placeholder": "What people notice first"
+          }
+        ]
+      },
+      {
+        "id": "point_buy",
+        "title": "Ability scores (before race)",
+        "kind": "ratings",
+        "key": "point_buy",
+        "start": {
+          "lit": 10
+        },
+        "items": [
+          {
+            "name": "STR",
+            "min": 8,
+            "max": 15,
+            "step": 1
+          },
+          {
+            "name": "DEX",
+            "min": 8,
+            "max": 15,
+            "step": 1
+          },
+          {
+            "name": "CON",
+            "min": 8,
+            "max": 15,
+            "step": 1
+          },
+          {
+            "name": "INT",
+            "min": 8,
+            "max": 15,
+            "step": 1
+          },
+          {
+            "name": "WIS",
+            "min": 8,
+            "max": 15,
+            "step": 1
+          },
+          {
+            "name": "CHA",
+            "min": 8,
+            "max": 15,
+            "step": 1
+          }
+        ],
+        "budget": {
+          "label": "Ability points",
+          "total": 27,
+          "prices": {
+            "8": 0,
+            "9": 1,
+            "10": 2,
+            "11": 3,
+            "12": 4,
+            "13": 5,
+            "14": 7,
+            "15": 9
+          }
+        }
+      },
+      {
+        "id": "asi_choice",
+        "title": "Half-elf: +1 to two abilities",
+        "kind": "picks",
+        "key": "asi_choice",
+        "min": 2,
+        "max": 2,
+        "when": {
+          "calc": "in",
+          "of": [
+            {
+              "ref": "race"
+            },
+            {
+              "lit": "Half-elf"
+            }
+          ]
+        },
+        "options": [
+          {
+            "id": "STR",
+            "label": "STR",
+            "gives": [
+              {
+                "key": "asi.STR",
+                "by": 1
+              }
+            ]
+          },
+          {
+            "id": "DEX",
+            "label": "DEX",
+            "gives": [
+              {
+                "key": "asi.DEX",
+                "by": 1
+              }
+            ]
+          },
+          {
+            "id": "CON",
+            "label": "CON",
+            "gives": [
+              {
+                "key": "asi.CON",
+                "by": 1
+              }
+            ]
+          },
+          {
+            "id": "INT",
+            "label": "INT",
+            "gives": [
+              {
+                "key": "asi.INT",
+                "by": 1
+              }
+            ]
+          },
+          {
+            "id": "WIS",
+            "label": "WIS",
+            "gives": [
+              {
+                "key": "asi.WIS",
+                "by": 1
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "scores",
+        "title": "Ability scores",
+        "kind": "derived",
+        "items": [
+          {
+            "key": "scores",
+            "label": "Scores",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "ref": "point_buy",
+                  "by": {
+                    "ref": "each.name"
+                  }
+                },
+                {
+                  "ref": "asi",
+                  "by": {
+                    "ref": "each.name"
+                  }
+                }
+              ]
+            },
+            "each": [
+              {
+                "name": "STR"
+              },
+              {
+                "name": "DEX"
+              },
+              {
+                "name": "CON"
+              },
+              {
+                "name": "INT"
+              },
+              {
+                "name": "WIS"
+              },
+              {
+                "name": "CHA"
+              }
+            ]
+          },
+          {
+            "key": "abilities",
+            "label": "Bonuses",
+            "value": {
+              "calc": "div",
+              "of": [
+                {
+                  "calc": "sub",
+                  "of": [
+                    {
+                      "ref": "scores",
+                      "by": {
+                        "ref": "each.name"
+                      }
+                    },
+                    {
+                      "lit": 10
+                    }
+                  ]
+                },
+                {
+                  "lit": 2
+                }
+              ],
+              "round": "floor"
+            },
+            "each": [
+              {
+                "name": "STR"
+              },
+              {
+                "name": "DEX"
+              },
+              {
+                "name": "CON"
+              },
+              {
+                "name": "INT"
+              },
+              {
+                "name": "WIS"
+              },
+              {
+                "name": "CHA"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "class_skills",
+        "title": "Class skills",
+        "kind": "picks",
+        "key": "class_skills",
+        "from": "class_options",
+        "min": {
+          "ref": "skill_count"
+        },
+        "max": {
+          "ref": "skill_count"
+        }
+      },
+      {
+        "id": "extra_skills",
+        "title": "Half-elf: two more skills",
+        "kind": "picks",
+        "key": "extra_skills",
+        "options": [
+          "Acrobatics",
+          "Animal Handling",
+          "Arcana",
+          "Athletics",
+          "Deception",
+          "History",
+          "Insight",
+          "Intimidation",
+          "Investigation",
+          "Medicine",
+          "Nature",
+          "Perception",
+          "Performance",
+          "Persuasion",
+          "Religion",
+          "Sleight of Hand",
+          "Stealth",
+          "Survival"
+        ],
+        "min": 2,
+        "max": 2,
+        "when": {
+          "calc": "in",
+          "of": [
+            {
+              "ref": "race"
+            },
+            {
+              "lit": "Half-elf"
+            }
+          ]
+        }
+      },
+      {
+        "id": "expertise",
+        "title": "Rogue: expertise",
+        "kind": "picks",
+        "key": "expertise",
+        "options": [
+          "Acrobatics",
+          "Animal Handling",
+          "Arcana",
+          "Athletics",
+          "Deception",
+          "History",
+          "Insight",
+          "Intimidation",
+          "Investigation",
+          "Medicine",
+          "Nature",
+          "Perception",
+          "Performance",
+          "Persuasion",
+          "Religion",
+          "Sleight of Hand",
+          "Stealth",
+          "Survival",
+          "Thieves' tools"
+        ],
+        "min": 2,
+        "max": 2,
+        "when": {
+          "calc": "in",
+          "of": [
+            {
+              "ref": "class"
+            },
+            {
+              "lit": "Rogue"
+            }
+          ]
+        }
+      },
+      {
+        "id": "kit",
+        "title": "Equipment",
+        "kind": "fields",
+        "fields": [
+          {
+            "key": "weapon",
+            "label": "Weapon",
+            "type": "choice",
+            "options": [
+              {
+                "id": "Club",
+                "label": "Club",
+                "help": "1d4 bludgeoning (simple)",
+                "gives": [
+                  {
+                    "key": "weapon_die",
+                    "set": "1d4"
+                  },
+                  {
+                    "key": "weapon_harm",
+                    "set": "bludgeoning"
+                  },
+                  {
+                    "key": "grip",
+                    "set": ""
+                  }
+                ]
+              },
+              {
+                "id": "Dagger",
+                "label": "Dagger",
+                "help": "1d4 piercing (simple, finesse)",
+                "gives": [
+                  {
+                    "key": "weapon_die",
+                    "set": "1d4"
+                  },
+                  {
+                    "key": "weapon_harm",
+                    "set": "piercing"
+                  },
+                  {
+                    "key": "grip",
+                    "set": "finesse"
+                  }
+                ]
+              },
+              {
+                "id": "Handaxe",
+                "label": "Handaxe",
+                "help": "1d6 slashing (simple)",
+                "gives": [
+                  {
+                    "key": "weapon_die",
+                    "set": "1d6"
+                  },
+                  {
+                    "key": "weapon_harm",
+                    "set": "slashing"
+                  },
+                  {
+                    "key": "grip",
+                    "set": ""
+                  }
+                ]
+              },
+              {
+                "id": "Mace",
+                "label": "Mace",
+                "help": "1d6 bludgeoning (simple)",
+                "gives": [
+                  {
+                    "key": "weapon_die",
+                    "set": "1d6"
+                  },
+                  {
+                    "key": "weapon_harm",
+                    "set": "bludgeoning"
+                  },
+                  {
+                    "key": "grip",
+                    "set": ""
+                  }
+                ]
+              },
+              {
+                "id": "Quarterstaff",
+                "label": "Quarterstaff",
+                "help": "1d6 bludgeoning (simple)",
+                "gives": [
+                  {
+                    "key": "weapon_die",
+                    "set": "1d6"
+                  },
+                  {
+                    "key": "weapon_harm",
+                    "set": "bludgeoning"
+                  },
+                  {
+                    "key": "grip",
+                    "set": ""
+                  }
+                ]
+              },
+              {
+                "id": "Spear",
+                "label": "Spear",
+                "help": "1d6 piercing (simple)",
+                "gives": [
+                  {
+                    "key": "weapon_die",
+                    "set": "1d6"
+                  },
+                  {
+                    "key": "weapon_harm",
+                    "set": "piercing"
+                  },
+                  {
+                    "key": "grip",
+                    "set": ""
+                  }
+                ]
+              },
+              {
+                "id": "Light crossbow",
+                "label": "Light crossbow",
+                "help": "1d8 piercing (simple, ranged)",
+                "gives": [
+                  {
+                    "key": "weapon_die",
+                    "set": "1d8"
+                  },
+                  {
+                    "key": "weapon_harm",
+                    "set": "piercing"
+                  },
+                  {
+                    "key": "grip",
+                    "set": "ranged"
+                  }
+                ]
+              },
+              {
+                "id": "Shortbow",
+                "label": "Shortbow",
+                "help": "1d6 piercing (simple, ranged)",
+                "gives": [
+                  {
+                    "key": "weapon_die",
+                    "set": "1d6"
+                  },
+                  {
+                    "key": "weapon_harm",
+                    "set": "piercing"
+                  },
+                  {
+                    "key": "grip",
+                    "set": "ranged"
+                  }
+                ]
+              },
+              {
+                "id": "Battleaxe",
+                "label": "Battleaxe",
+                "help": "1d8 slashing (martial)",
+                "gives": [
+                  {
+                    "key": "weapon_die",
+                    "set": "1d8"
+                  },
+                  {
+                    "key": "weapon_harm",
+                    "set": "slashing"
+                  },
+                  {
+                    "key": "grip",
+                    "set": ""
+                  }
+                ]
+              },
+              {
+                "id": "Longsword",
+                "label": "Longsword",
+                "help": "1d8 slashing (martial)",
+                "gives": [
+                  {
+                    "key": "weapon_die",
+                    "set": "1d8"
+                  },
+                  {
+                    "key": "weapon_harm",
+                    "set": "slashing"
+                  },
+                  {
+                    "key": "grip",
+                    "set": ""
+                  }
+                ]
+              },
+              {
+                "id": "Rapier",
+                "label": "Rapier",
+                "help": "1d8 piercing (martial, finesse)",
+                "gives": [
+                  {
+                    "key": "weapon_die",
+                    "set": "1d8"
+                  },
+                  {
+                    "key": "weapon_harm",
+                    "set": "piercing"
+                  },
+                  {
+                    "key": "grip",
+                    "set": "finesse"
+                  }
+                ]
+              },
+              {
+                "id": "Scimitar",
+                "label": "Scimitar",
+                "help": "1d6 slashing (martial, finesse)",
+                "gives": [
+                  {
+                    "key": "weapon_die",
+                    "set": "1d6"
+                  },
+                  {
+                    "key": "weapon_harm",
+                    "set": "slashing"
+                  },
+                  {
+                    "key": "grip",
+                    "set": "finesse"
+                  }
+                ]
+              },
+              {
+                "id": "Shortsword",
+                "label": "Shortsword",
+                "help": "1d6 piercing (martial, finesse)",
+                "gives": [
+                  {
+                    "key": "weapon_die",
+                    "set": "1d6"
+                  },
+                  {
+                    "key": "weapon_harm",
+                    "set": "piercing"
+                  },
+                  {
+                    "key": "grip",
+                    "set": "finesse"
+                  }
+                ]
+              },
+              {
+                "id": "Warhammer",
+                "label": "Warhammer",
+                "help": "1d8 bludgeoning (martial)",
+                "gives": [
+                  {
+                    "key": "weapon_die",
+                    "set": "1d8"
+                  },
+                  {
+                    "key": "weapon_harm",
+                    "set": "bludgeoning"
+                  },
+                  {
+                    "key": "grip",
+                    "set": ""
+                  }
+                ]
+              },
+              {
+                "id": "Greataxe",
+                "label": "Greataxe",
+                "help": "1d12 slashing (martial)",
+                "gives": [
+                  {
+                    "key": "weapon_die",
+                    "set": "1d12"
+                  },
+                  {
+                    "key": "weapon_harm",
+                    "set": "slashing"
+                  },
+                  {
+                    "key": "grip",
+                    "set": ""
+                  }
+                ]
+              },
+              {
+                "id": "Greatsword",
+                "label": "Greatsword",
+                "help": "2d6 slashing (martial)",
+                "gives": [
+                  {
+                    "key": "weapon_die",
+                    "set": "2d6"
+                  },
+                  {
+                    "key": "weapon_harm",
+                    "set": "slashing"
+                  },
+                  {
+                    "key": "grip",
+                    "set": ""
+                  }
+                ]
+              },
+              {
+                "id": "Longbow",
+                "label": "Longbow",
+                "help": "1d8 piercing (martial, ranged)",
+                "gives": [
+                  {
+                    "key": "weapon_die",
+                    "set": "1d8"
+                  },
+                  {
+                    "key": "weapon_harm",
+                    "set": "piercing"
+                  },
+                  {
+                    "key": "grip",
+                    "set": "ranged"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "key": "armour",
+            "label": "Armour",
+            "type": "choice",
+            "required": false,
+            "options": [
+              {
+                "id": "None",
+                "label": "None",
+                "help": "AC 10 + DEX",
+                "gives": [
+                  {
+                    "key": "armour_class",
+                    "set": {
+                      "lit": 10
+                    }
+                  },
+                  {
+                    "key": "dex_cap",
+                    "set": {
+                      "lit": 99
+                    }
+                  },
+                  {
+                    "key": "armour_rank",
+                    "set": {
+                      "lit": 0
+                    }
+                  },
+                  {
+                    "key": "noisy",
+                    "set": {
+                      "lit": false
+                    }
+                  },
+                  {
+                    "key": "needs_str",
+                    "set": {
+                      "lit": 0
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "Padded",
+                "label": "Padded",
+                "help": "AC 11 + DEX",
+                "gives": [
+                  {
+                    "key": "armour_class",
+                    "set": {
+                      "lit": 11
+                    }
+                  },
+                  {
+                    "key": "dex_cap",
+                    "set": {
+                      "lit": 99
+                    }
+                  },
+                  {
+                    "key": "armour_rank",
+                    "set": {
+                      "lit": 1
+                    }
+                  },
+                  {
+                    "key": "noisy",
+                    "set": {
+                      "lit": true
+                    }
+                  },
+                  {
+                    "key": "needs_str",
+                    "set": {
+                      "lit": 0
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "Leather",
+                "label": "Leather",
+                "help": "AC 11 + DEX",
+                "gives": [
+                  {
+                    "key": "armour_class",
+                    "set": {
+                      "lit": 11
+                    }
+                  },
+                  {
+                    "key": "dex_cap",
+                    "set": {
+                      "lit": 99
+                    }
+                  },
+                  {
+                    "key": "armour_rank",
+                    "set": {
+                      "lit": 1
+                    }
+                  },
+                  {
+                    "key": "noisy",
+                    "set": {
+                      "lit": false
+                    }
+                  },
+                  {
+                    "key": "needs_str",
+                    "set": {
+                      "lit": 0
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "Studded leather",
+                "label": "Studded leather",
+                "help": "AC 12 + DEX",
+                "gives": [
+                  {
+                    "key": "armour_class",
+                    "set": {
+                      "lit": 12
+                    }
+                  },
+                  {
+                    "key": "dex_cap",
+                    "set": {
+                      "lit": 99
+                    }
+                  },
+                  {
+                    "key": "armour_rank",
+                    "set": {
+                      "lit": 1
+                    }
+                  },
+                  {
+                    "key": "noisy",
+                    "set": {
+                      "lit": false
+                    }
+                  },
+                  {
+                    "key": "needs_str",
+                    "set": {
+                      "lit": 0
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "Hide",
+                "label": "Hide",
+                "help": "AC 12 + DEX (max 2)",
+                "gives": [
+                  {
+                    "key": "armour_class",
+                    "set": {
+                      "lit": 12
+                    }
+                  },
+                  {
+                    "key": "dex_cap",
+                    "set": {
+                      "lit": 2
+                    }
+                  },
+                  {
+                    "key": "armour_rank",
+                    "set": {
+                      "lit": 2
+                    }
+                  },
+                  {
+                    "key": "noisy",
+                    "set": {
+                      "lit": false
+                    }
+                  },
+                  {
+                    "key": "needs_str",
+                    "set": {
+                      "lit": 0
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "Chain shirt",
+                "label": "Chain shirt",
+                "help": "AC 13 + DEX (max 2)",
+                "gives": [
+                  {
+                    "key": "armour_class",
+                    "set": {
+                      "lit": 13
+                    }
+                  },
+                  {
+                    "key": "dex_cap",
+                    "set": {
+                      "lit": 2
+                    }
+                  },
+                  {
+                    "key": "armour_rank",
+                    "set": {
+                      "lit": 2
+                    }
+                  },
+                  {
+                    "key": "noisy",
+                    "set": {
+                      "lit": false
+                    }
+                  },
+                  {
+                    "key": "needs_str",
+                    "set": {
+                      "lit": 0
+                    }
+                  },
+                  {
+                    "key": "metal",
+                    "set": {
+                      "lit": true
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "Scale mail",
+                "label": "Scale mail",
+                "help": "AC 14 + DEX (max 2)",
+                "gives": [
+                  {
+                    "key": "armour_class",
+                    "set": {
+                      "lit": 14
+                    }
+                  },
+                  {
+                    "key": "dex_cap",
+                    "set": {
+                      "lit": 2
+                    }
+                  },
+                  {
+                    "key": "armour_rank",
+                    "set": {
+                      "lit": 2
+                    }
+                  },
+                  {
+                    "key": "noisy",
+                    "set": {
+                      "lit": true
+                    }
+                  },
+                  {
+                    "key": "needs_str",
+                    "set": {
+                      "lit": 0
+                    }
+                  },
+                  {
+                    "key": "metal",
+                    "set": {
+                      "lit": true
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "Breastplate",
+                "label": "Breastplate",
+                "help": "AC 14 + DEX (max 2)",
+                "gives": [
+                  {
+                    "key": "armour_class",
+                    "set": {
+                      "lit": 14
+                    }
+                  },
+                  {
+                    "key": "dex_cap",
+                    "set": {
+                      "lit": 2
+                    }
+                  },
+                  {
+                    "key": "armour_rank",
+                    "set": {
+                      "lit": 2
+                    }
+                  },
+                  {
+                    "key": "noisy",
+                    "set": {
+                      "lit": false
+                    }
+                  },
+                  {
+                    "key": "needs_str",
+                    "set": {
+                      "lit": 0
+                    }
+                  },
+                  {
+                    "key": "metal",
+                    "set": {
+                      "lit": true
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "Half plate",
+                "label": "Half plate",
+                "help": "AC 15 + DEX (max 2)",
+                "gives": [
+                  {
+                    "key": "armour_class",
+                    "set": {
+                      "lit": 15
+                    }
+                  },
+                  {
+                    "key": "dex_cap",
+                    "set": {
+                      "lit": 2
+                    }
+                  },
+                  {
+                    "key": "armour_rank",
+                    "set": {
+                      "lit": 2
+                    }
+                  },
+                  {
+                    "key": "noisy",
+                    "set": {
+                      "lit": true
+                    }
+                  },
+                  {
+                    "key": "needs_str",
+                    "set": {
+                      "lit": 0
+                    }
+                  },
+                  {
+                    "key": "metal",
+                    "set": {
+                      "lit": true
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "Ring mail",
+                "label": "Ring mail",
+                "help": "AC 14",
+                "gives": [
+                  {
+                    "key": "armour_class",
+                    "set": {
+                      "lit": 14
+                    }
+                  },
+                  {
+                    "key": "dex_cap",
+                    "set": {
+                      "lit": 0
+                    }
+                  },
+                  {
+                    "key": "armour_rank",
+                    "set": {
+                      "lit": 3
+                    }
+                  },
+                  {
+                    "key": "noisy",
+                    "set": {
+                      "lit": true
+                    }
+                  },
+                  {
+                    "key": "needs_str",
+                    "set": {
+                      "lit": 0
+                    }
+                  },
+                  {
+                    "key": "metal",
+                    "set": {
+                      "lit": true
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "Chain mail",
+                "label": "Chain mail",
+                "help": "AC 16",
+                "gives": [
+                  {
+                    "key": "armour_class",
+                    "set": {
+                      "lit": 16
+                    }
+                  },
+                  {
+                    "key": "dex_cap",
+                    "set": {
+                      "lit": 0
+                    }
+                  },
+                  {
+                    "key": "armour_rank",
+                    "set": {
+                      "lit": 3
+                    }
+                  },
+                  {
+                    "key": "noisy",
+                    "set": {
+                      "lit": true
+                    }
+                  },
+                  {
+                    "key": "needs_str",
+                    "set": {
+                      "lit": 13
+                    }
+                  },
+                  {
+                    "key": "metal",
+                    "set": {
+                      "lit": true
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "Splint",
+                "label": "Splint",
+                "help": "AC 17",
+                "gives": [
+                  {
+                    "key": "armour_class",
+                    "set": {
+                      "lit": 17
+                    }
+                  },
+                  {
+                    "key": "dex_cap",
+                    "set": {
+                      "lit": 0
+                    }
+                  },
+                  {
+                    "key": "armour_rank",
+                    "set": {
+                      "lit": 3
+                    }
+                  },
+                  {
+                    "key": "noisy",
+                    "set": {
+                      "lit": true
+                    }
+                  },
+                  {
+                    "key": "needs_str",
+                    "set": {
+                      "lit": 15
+                    }
+                  },
+                  {
+                    "key": "metal",
+                    "set": {
+                      "lit": true
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "Plate",
+                "label": "Plate",
+                "help": "AC 18",
+                "gives": [
+                  {
+                    "key": "armour_class",
+                    "set": {
+                      "lit": 18
+                    }
+                  },
+                  {
+                    "key": "dex_cap",
+                    "set": {
+                      "lit": 0
+                    }
+                  },
+                  {
+                    "key": "armour_rank",
+                    "set": {
+                      "lit": 3
+                    }
+                  },
+                  {
+                    "key": "noisy",
+                    "set": {
+                      "lit": true
+                    }
+                  },
+                  {
+                    "key": "needs_str",
+                    "set": {
+                      "lit": 15
+                    }
+                  },
+                  {
+                    "key": "metal",
+                    "set": {
+                      "lit": true
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "key": "shield",
+            "label": "Shield",
+            "type": "choice",
+            "required": false,
+            "options": [
+              {
+                "id": "No",
+                "label": "No"
+              },
+              {
+                "id": "Yes",
+                "label": "Shield",
+                "help": "+2 AC",
+                "gives": [
+                  {
+                    "key": "shield_bonus",
+                    "set": {
+                      "lit": 2
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "combat",
+        "title": "Combat",
+        "kind": "derived",
+        "items": [
+          {
+            "key": "max_hp",
+            "label": "HP",
+            "value": {
+              "calc": "max",
+              "of": [
+                {
+                  "lit": 1
+                },
+                {
+                  "calc": "add",
+                  "of": [
+                    {
+                      "ref": "hit_die"
+                    },
+                    {
+                      "ref": "abilities.CON"
+                    },
+                    {
+                      "ref": "tough"
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "key": "hp",
+            "label": "HP now",
+            "value": {
+              "ref": "max_hp"
+            },
+            "hidden": true
+          },
+          {
+            "key": "ac",
+            "label": "AC",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "if": {
+                    "all": [
+                      {
+                        "calc": "eq",
+                        "of": [
+                          {
+                            "ref": "armour_rank"
+                          },
+                          {
+                            "lit": 0
+                          }
+                        ]
+                      },
+                      {
+                        "calc": "in",
+                        "of": [
+                          {
+                            "ref": "class"
+                          },
+                          {
+                            "lit": "Barbarian"
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  "then": {
+                    "calc": "add",
+                    "of": [
+                      {
+                        "lit": 10
+                      },
+                      {
+                        "ref": "abilities.DEX"
+                      },
+                      {
+                        "ref": "abilities.CON"
+                      }
+                    ]
+                  },
+                  "else": {
+                    "if": {
+                      "all": [
+                        {
+                          "calc": "eq",
+                          "of": [
+                            {
+                              "ref": "armour_rank"
+                            },
+                            {
+                              "lit": 0
+                            }
+                          ]
+                        },
+                        {
+                          "calc": "in",
+                          "of": [
+                            {
+                              "ref": "class"
+                            },
+                            {
+                              "lit": "Monk"
+                            }
+                          ]
+                        },
+                        {
+                          "calc": "eq",
+                          "of": [
+                            {
+                              "ref": "shield_bonus"
+                            },
+                            {
+                              "lit": 0
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    "then": {
+                      "calc": "add",
+                      "of": [
+                        {
+                          "lit": 10
+                        },
+                        {
+                          "ref": "abilities.DEX"
+                        },
+                        {
+                          "ref": "abilities.WIS"
+                        }
+                      ]
+                    },
+                    "else": {
+                      "calc": "add",
+                      "of": [
+                        {
+                          "ref": "armour_class"
+                        },
+                        {
+                          "calc": "min",
+                          "of": [
+                            {
+                              "ref": "abilities.DEX"
+                            },
+                            {
+                              "ref": "dex_cap"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "ref": "shield_bonus"
+                }
+              ]
+            }
+          },
+          {
+            "key": "initiative",
+            "label": "Initiative",
+            "value": {
+              "ref": "abilities.DEX"
+            }
+          },
+          {
+            "key": "speed",
+            "label": "Speed"
+          },
+          {
+            "key": "aim",
+            "label": "Weapon ability",
+            "value": {
+              "look": {
+                "ref": "grip"
+              },
+              "rows": [
+                {
+                  "at": "ranged",
+                  "use": {
+                    "ref": "abilities.DEX"
+                  }
+                },
+                {
+                  "at": "finesse",
+                  "use": {
+                    "calc": "max",
+                    "of": [
+                      {
+                        "ref": "abilities.STR"
+                      },
+                      {
+                        "ref": "abilities.DEX"
+                      }
+                    ]
+                  }
+                }
+              ],
+              "else": {
+                "ref": "abilities.STR"
+              }
+            },
+            "hidden": true
+          },
+          {
+            "key": "to_hit",
+            "label": "Attack",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "ref": "aim"
+                },
+                {
+                  "ref": "proficiency_bonus"
+                }
+              ]
+            }
+          },
+          {
+            "key": "damage",
+            "label": "Damage",
+            "value": {
+              "die": {
+                "ref": "weapon_die"
+              },
+              "plus": {
+                "ref": "aim"
+              }
+            }
+          },
+          {
+            "key": "proficiency_bonus",
+            "label": "Proficiency"
+          },
+          {
+            "key": "weapons",
+            "label": "Weapons",
+            "value": {
+              "card": [
+                {
+                  "key": "name",
+                  "use": {
+                    "ref": "weapon"
+                  }
+                },
+                {
+                  "key": "attack",
+                  "use": {
+                    "signed": {
+                      "ref": "to_hit"
+                    }
+                  }
+                },
+                {
+                  "key": "damage",
+                  "use": {
+                    "text": [
+                      {
+                        "ref": "damage"
+                      },
+                      {
+                        "lit": " "
+                      },
+                      {
+                        "ref": "weapon_harm"
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            "hidden": true
+          },
+          {
+            "key": "proficiencies",
+            "label": "Proficiencies",
+            "value": {
+              "lines": [
+                {
+                  "lines": [
+                    {
+                      "ref": "class_skills"
+                    },
+                    {
+                      "ref": "background_skills"
+                    },
+                    {
+                      "ref": "race_skills"
+                    },
+                    {
+                      "if": {
+                        "calc": "in",
+                        "of": [
+                          {
+                            "ref": "race"
+                          },
+                          {
+                            "lit": "Half-elf"
+                          }
+                        ]
+                      },
+                      "then": {
+                        "ref": "extra_skills"
+                      },
+                      "else": {
+                        "lit": ""
+                      }
+                    }
+                  ],
+                  "sort": true
+                },
+                {
+                  "if": {
+                    "calc": "in",
+                    "of": [
+                      {
+                        "ref": "class"
+                      },
+                      {
+                        "lit": "Rogue"
+                      }
+                    ]
+                  },
+                  "then": {
+                    "lit": "Thieves' tools"
+                  },
+                  "else": {
+                    "lit": ""
+                  }
+                }
+              ]
+            },
+            "hidden": true
+          }
+        ]
+      },
+      {
+        "id": "skills",
+        "title": "Saves & skills",
+        "kind": "derived",
+        "items": [
+          {
+            "key": "saves",
+            "label": "Saves",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "ref": "abilities",
+                  "by": {
+                    "ref": "each.uses"
+                  }
+                },
+                {
+                  "if": {
+                    "has": "good_saves",
+                    "name": {
+                      "ref": "each.uses"
+                    }
+                  },
+                  "then": {
+                    "ref": "proficiency_bonus"
+                  },
+                  "else": {
+                    "lit": 0
+                  }
+                }
+              ]
+            },
+            "each": [
+              {
+                "name": "Strength save",
+                "uses": "STR"
+              },
+              {
+                "name": "Dexterity save",
+                "uses": "DEX"
+              },
+              {
+                "name": "Constitution save",
+                "uses": "CON"
+              },
+              {
+                "name": "Intelligence save",
+                "uses": "INT"
+              },
+              {
+                "name": "Wisdom save",
+                "uses": "WIS"
+              },
+              {
+                "name": "Charisma save",
+                "uses": "CHA"
+              }
+            ]
+          },
+          {
+            "key": "skills",
+            "label": "Skills",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "ref": "abilities",
+                  "by": {
+                    "ref": "each.uses"
+                  }
+                },
+                {
+                  "if": {
+                    "has": "proficiencies",
+                    "name": {
+                      "ref": "each.name"
+                    }
+                  },
+                  "then": {
+                    "if": {
+                      "all": [
+                        {
+                          "calc": "in",
+                          "of": [
+                            {
+                              "ref": "class"
+                            },
+                            {
+                              "lit": "Rogue"
+                            }
+                          ]
+                        },
+                        {
+                          "has": "expertise",
+                          "name": {
+                            "ref": "each.name"
+                          }
+                        }
+                      ]
+                    },
+                    "then": {
+                      "calc": "mul",
+                      "of": [
+                        {
+                          "lit": 2
+                        },
+                        {
+                          "ref": "proficiency_bonus"
+                        }
+                      ]
+                    },
+                    "else": {
+                      "ref": "proficiency_bonus"
+                    }
+                  },
+                  "else": {
+                    "lit": 0
+                  }
+                }
+              ]
+            },
+            "each": [
+              {
+                "name": "Acrobatics",
+                "uses": "DEX"
+              },
+              {
+                "name": "Animal Handling",
+                "uses": "WIS"
+              },
+              {
+                "name": "Arcana",
+                "uses": "INT"
+              },
+              {
+                "name": "Athletics",
+                "uses": "STR"
+              },
+              {
+                "name": "Deception",
+                "uses": "CHA"
+              },
+              {
+                "name": "History",
+                "uses": "INT"
+              },
+              {
+                "name": "Insight",
+                "uses": "WIS"
+              },
+              {
+                "name": "Intimidation",
+                "uses": "CHA"
+              },
+              {
+                "name": "Investigation",
+                "uses": "INT"
+              },
+              {
+                "name": "Medicine",
+                "uses": "WIS"
+              },
+              {
+                "name": "Nature",
+                "uses": "INT"
+              },
+              {
+                "name": "Perception",
+                "uses": "WIS"
+              },
+              {
+                "name": "Performance",
+                "uses": "CHA"
+              },
+              {
+                "name": "Persuasion",
+                "uses": "CHA"
+              },
+              {
+                "name": "Religion",
+                "uses": "INT"
+              },
+              {
+                "name": "Sleight of Hand",
+                "uses": "DEX"
+              },
+              {
+                "name": "Stealth",
+                "uses": "DEX"
+              },
+              {
+                "name": "Survival",
+                "uses": "WIS"
+              }
+            ]
+          },
+          {
+            "key": "skills",
+            "label": "Saves among the skills",
+            "value": {
+              "ref": "saves",
+              "by": {
+                "ref": "each.name"
+              }
+            },
+            "hidden": true,
+            "each": [
+              {
+                "name": "Strength save"
+              },
+              {
+                "name": "Dexterity save"
+              },
+              {
+                "name": "Constitution save"
+              },
+              {
+                "name": "Intelligence save"
+              },
+              {
+                "name": "Wisdom save"
+              },
+              {
+                "name": "Charisma save"
+              }
+            ]
+          },
+          {
+            "key": "skills",
+            "label": "Your weapon among the skills",
+            "value": {
+              "ref": "to_hit"
+            },
+            "hidden": true,
+            "each": [
+              {
+                "name": {
+                  "ref": "weapon"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "features",
+        "title": "Features & traits",
+        "kind": "derived",
+        "items": [
+          {
+            "key": "features",
+            "label": "Features",
+            "value": {
+              "lines": [
+                {
+                  "ref": "class_features"
+                },
+                {
+                  "if": {
+                    "ref": "noisy"
+                  },
+                  "then": {
+                    "lit": "Stealth at disadvantage (armour)"
+                  },
+                  "else": {
+                    "lit": ""
+                  }
+                },
+                {
+                  "ref": "race_traits"
+                },
+                {
+                  "text": [
+                    {
+                      "lit": "Background: "
+                    },
+                    {
+                      "ref": "background_choice"
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "key": "species",
+            "label": "Species",
+            "value": {
+              "ref": "race"
+            },
+            "hidden": true
+          },
+          {
+            "key": "languages",
+            "label": "Languages",
+            "value": {
+              "if": {
+                "calc": "gt",
+                "of": [
+                  {
+                    "count": "languages"
+                  },
+                  {
+                    "lit": 0
+                  }
+                ]
+              },
+              "then": {
+                "lines": [
+                  {
+                    "ref": "languages"
+                  }
+                ]
+              },
+              "else": {
+                "lines": [
+                  {
+                    "lit": "Common"
+                  }
+                ]
+              }
+            },
+            "hidden": true
+          }
+        ]
+      },
+      {
+        "id": "spells",
+        "title": "Cantrips & spells",
+        "kind": "list",
+        "key": "spells",
+        "min": 0,
+        "max": 99
+      },
+      {
+        "id": "languages",
+        "title": "Languages",
+        "kind": "list",
+        "key": "languages",
+        "min": 0,
+        "max": 99
+      },
+      {
+        "id": "gear",
+        "title": "Gear",
+        "kind": "list",
+        "key": "gear",
+        "min": 0,
+        "max": 99
+      },
+      {
+        "id": "personality",
+        "title": "Personality",
+        "kind": "fields",
+        "fields": [
+          {
+            "key": "traits_text",
+            "label": "Personality traits",
+            "type": "longtext"
+          },
+          {
+            "key": "ideals",
+            "label": "Ideals",
+            "type": "longtext"
+          },
+          {
+            "key": "bonds",
+            "label": "Bonds",
+            "type": "longtext"
+          },
+          {
+            "key": "flaws_text",
+            "label": "Flaws",
+            "type": "longtext"
+          }
+        ]
+      },
+      {
+        "id": "rules",
+        "kind": "rules",
+        "title": "",
+        "rules": [
+          {
+            "must": {
+              "not": {
+                "has": "background_skills",
+                "some": "class_skills"
+              }
+            },
+            "says": "A class skill already comes from the background; choose another."
+          },
+          {
+            "must": {
+              "any": [
+                {
+                  "not": {
+                    "calc": "in",
+                    "of": [
+                      {
+                        "ref": "class"
+                      },
+                      {
+                        "lit": "Rogue"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "has": "proficiencies",
+                  "every": "expertise"
+                }
+              ]
+            },
+            "says": "Expertise in a skill needs proficiency in it first."
+          },
+          {
+            "must": {
+              "calc": "lte",
+              "of": [
+                {
+                  "ref": "armour_rank"
+                },
+                {
+                  "ref": "armour_trained"
+                }
+              ]
+            },
+            "says": "Your class is not proficient with that armour."
+          },
+          {
+            "must": {
+              "any": [
+                {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "shield_bonus"
+                    },
+                    {
+                      "lit": 0
+                    }
+                  ]
+                },
+                {
+                  "ref": "shield_trained"
+                }
+              ]
+            },
+            "says": "Your class is not proficient with shields."
+          },
+          {
+            "must": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "scores.STR"
+                },
+                {
+                  "ref": "needs_str"
+                }
+              ]
+            },
+            "says": "That armour needs more STR (13 for chain mail, 15 for splint and plate)."
+          },
+          {
+            "must": {
+              "any": [
+                {
+                  "not": {
+                    "calc": "in",
+                    "of": [
+                      {
+                        "ref": "class"
+                      },
+                      {
+                        "lit": "Druid"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "not": {
+                    "ref": "metal"
+                  }
+                }
+              ]
+            },
+            "says": "Druids will not wear metal armour."
+          },
+          {
+            "must": {
+              "has": "weapons_known",
+              "name": {
+                "ref": "weapon"
+              }
+            },
+            "says": "Your class is not proficient with that weapon."
+          },
+          {
+            "must": {
+              "any": [
+                {
+                  "not": {
+                    "ref": "caster"
+                  }
+                },
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "count": "spells"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                }
+              ]
+            },
+            "says": "List your cantrips and first-level spells."
+          }
+        ]
+      }
+    ]
+  },
+  "procedures": {
+    "version": 1,
+    "binding_version": 2,
+    "revision": "fifth-1",
+    "resources": [
+      {
+        "id": "hp",
+        "label": "Hit points",
+        "min": 0,
+        "max": 999,
+        "initial": 8,
+        "owner": "personal",
+        "read": "linked",
+        "sheet": {
+          "entry": "hp"
+        }
+      },
+      {
+        "id": "ac",
+        "label": "Armour class",
+        "min": 0,
+        "max": 60,
+        "initial": 10,
+        "owner": "personal",
+        "read": "execution",
+        "sheet": {
+          "entry": "ac"
+        }
+      },
+      {
+        "id": "max-hp",
+        "label": "Most hit points",
+        "min": 0,
+        "max": 999,
+        "initial": 8,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "max_hp"
+        }
+      },
+      {
+        "id": "actions",
+        "label": "Attacks left this turn",
+        "min": 0,
+        "max": 1,
+        "initial": 1,
+        "owner": "personal"
+      },
+      {
+        "id": "death-saves",
+        "label": "Death saves made",
+        "min": 0,
+        "max": 3,
+        "initial": 0,
+        "owner": "personal"
+      },
+      {
+        "id": "death-fails",
+        "label": "Death saves failed",
+        "min": 0,
+        "max": 3,
+        "initial": 0,
+        "owner": "personal"
+      },
+      {
+        "id": "to-hit",
+        "label": "Attack bonus",
+        "min": -20,
+        "max": 50,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "to_hit"
+        }
+      },
+      {
+        "id": "acrobatics",
+        "label": "Acrobatics",
+        "min": -20,
+        "max": 50,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "skills.Acrobatics"
+        }
+      },
+      {
+        "id": "animal-handling",
+        "label": "Animal Handling",
+        "min": -20,
+        "max": 50,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "skills.Animal Handling"
+        }
+      },
+      {
+        "id": "arcana",
+        "label": "Arcana",
+        "min": -20,
+        "max": 50,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "skills.Arcana"
+        }
+      },
+      {
+        "id": "athletics",
+        "label": "Athletics",
+        "min": -20,
+        "max": 50,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "skills.Athletics"
+        }
+      },
+      {
+        "id": "deception",
+        "label": "Deception",
+        "min": -20,
+        "max": 50,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "skills.Deception"
+        }
+      },
+      {
+        "id": "history",
+        "label": "History",
+        "min": -20,
+        "max": 50,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "skills.History"
+        }
+      },
+      {
+        "id": "insight",
+        "label": "Insight",
+        "min": -20,
+        "max": 50,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "skills.Insight"
+        }
+      },
+      {
+        "id": "intimidation",
+        "label": "Intimidation",
+        "min": -20,
+        "max": 50,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "skills.Intimidation"
+        }
+      },
+      {
+        "id": "investigation",
+        "label": "Investigation",
+        "min": -20,
+        "max": 50,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "skills.Investigation"
+        }
+      },
+      {
+        "id": "medicine",
+        "label": "Medicine",
+        "min": -20,
+        "max": 50,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "skills.Medicine"
+        }
+      },
+      {
+        "id": "nature",
+        "label": "Nature",
+        "min": -20,
+        "max": 50,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "skills.Nature"
+        }
+      },
+      {
+        "id": "perception",
+        "label": "Perception",
+        "min": -20,
+        "max": 50,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "skills.Perception"
+        }
+      },
+      {
+        "id": "performance",
+        "label": "Performance",
+        "min": -20,
+        "max": 50,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "skills.Performance"
+        }
+      },
+      {
+        "id": "persuasion",
+        "label": "Persuasion",
+        "min": -20,
+        "max": 50,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "skills.Persuasion"
+        }
+      },
+      {
+        "id": "religion",
+        "label": "Religion",
+        "min": -20,
+        "max": 50,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "skills.Religion"
+        }
+      },
+      {
+        "id": "sleight-of-hand",
+        "label": "Sleight of Hand",
+        "min": -20,
+        "max": 50,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "skills.Sleight of Hand"
+        }
+      },
+      {
+        "id": "stealth",
+        "label": "Stealth",
+        "min": -20,
+        "max": 50,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "skills.Stealth"
+        }
+      },
+      {
+        "id": "survival",
+        "label": "Survival",
+        "min": -20,
+        "max": 50,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "skills.Survival"
+        }
+      },
+      {
+        "id": "str",
+        "label": "Strength",
+        "min": -20,
+        "max": 50,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "abilities.STR"
+        }
+      },
+      {
+        "id": "dex",
+        "label": "Dexterity",
+        "min": -20,
+        "max": 50,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "abilities.DEX"
+        }
+      },
+      {
+        "id": "con",
+        "label": "Constitution",
+        "min": -20,
+        "max": 50,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "abilities.CON"
+        }
+      },
+      {
+        "id": "int",
+        "label": "Intelligence",
+        "min": -20,
+        "max": 50,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "abilities.INT"
+        }
+      },
+      {
+        "id": "wis",
+        "label": "Wisdom",
+        "min": -20,
+        "max": 50,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "abilities.WIS"
+        }
+      },
+      {
+        "id": "cha",
+        "label": "Charisma",
+        "min": -20,
+        "max": 50,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "abilities.CHA"
+        }
+      },
+      {
+        "id": "save-str",
+        "label": "Strength save",
+        "min": -20,
+        "max": 50,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "saves.Strength save"
+        }
+      },
+      {
+        "id": "save-dex",
+        "label": "Dexterity save",
+        "min": -20,
+        "max": 50,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "saves.Dexterity save"
+        }
+      },
+      {
+        "id": "save-con",
+        "label": "Constitution save",
+        "min": -20,
+        "max": 50,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "saves.Constitution save"
+        }
+      },
+      {
+        "id": "save-int",
+        "label": "Intelligence save",
+        "min": -20,
+        "max": 50,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "saves.Intelligence save"
+        }
+      },
+      {
+        "id": "save-wis",
+        "label": "Wisdom save",
+        "min": -20,
+        "max": 50,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "saves.Wisdom save"
+        }
+      },
+      {
+        "id": "save-cha",
+        "label": "Charisma save",
+        "min": -20,
+        "max": 50,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "saves.Charisma save"
+        }
+      }
+    ],
+    "procedures": [
+      {
+        "id": "check",
+        "label": "Make a check",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "total",
+            "type": "number"
+          }
+        ],
+        "player_action": true,
+        "available": {
+          "calc": "gte",
+          "of": [
+            {
+              "ref": "resource.hp"
+            },
+            {
+              "lit": 1
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "choice",
+            "as": "bonus",
+            "type": "number",
+            "prompt": "What are you doing?",
+            "options": [
+              {
+                "id": "acrobatics",
+                "label": "Acrobatics",
+                "value": {
+                  "ref": "resource.acrobatics"
+                }
+              },
+              {
+                "id": "animal-handling",
+                "label": "Animal Handling",
+                "value": {
+                  "ref": "resource.animal-handling"
+                }
+              },
+              {
+                "id": "arcana",
+                "label": "Arcana",
+                "value": {
+                  "ref": "resource.arcana"
+                }
+              },
+              {
+                "id": "athletics",
+                "label": "Athletics",
+                "value": {
+                  "ref": "resource.athletics"
+                }
+              },
+              {
+                "id": "deception",
+                "label": "Deception",
+                "value": {
+                  "ref": "resource.deception"
+                }
+              },
+              {
+                "id": "history",
+                "label": "History",
+                "value": {
+                  "ref": "resource.history"
+                }
+              },
+              {
+                "id": "insight",
+                "label": "Insight",
+                "value": {
+                  "ref": "resource.insight"
+                }
+              },
+              {
+                "id": "intimidation",
+                "label": "Intimidation",
+                "value": {
+                  "ref": "resource.intimidation"
+                }
+              },
+              {
+                "id": "investigation",
+                "label": "Investigation",
+                "value": {
+                  "ref": "resource.investigation"
+                }
+              },
+              {
+                "id": "medicine",
+                "label": "Medicine",
+                "value": {
+                  "ref": "resource.medicine"
+                }
+              },
+              {
+                "id": "nature",
+                "label": "Nature",
+                "value": {
+                  "ref": "resource.nature"
+                }
+              },
+              {
+                "id": "perception",
+                "label": "Perception",
+                "value": {
+                  "ref": "resource.perception"
+                }
+              },
+              {
+                "id": "performance",
+                "label": "Performance",
+                "value": {
+                  "ref": "resource.performance"
+                }
+              },
+              {
+                "id": "persuasion",
+                "label": "Persuasion",
+                "value": {
+                  "ref": "resource.persuasion"
+                }
+              },
+              {
+                "id": "religion",
+                "label": "Religion",
+                "value": {
+                  "ref": "resource.religion"
+                }
+              },
+              {
+                "id": "sleight-of-hand",
+                "label": "Sleight of Hand",
+                "value": {
+                  "ref": "resource.sleight-of-hand"
+                }
+              },
+              {
+                "id": "stealth",
+                "label": "Stealth",
+                "value": {
+                  "ref": "resource.stealth"
+                }
+              },
+              {
+                "id": "survival",
+                "label": "Survival",
+                "value": {
+                  "ref": "resource.survival"
+                }
+              },
+              {
+                "id": "strength,-with-no-skill",
+                "label": "Strength, with no skill",
+                "value": {
+                  "ref": "resource.str"
+                }
+              },
+              {
+                "id": "dexterity,-with-no-skill",
+                "label": "Dexterity, with no skill",
+                "value": {
+                  "ref": "resource.dex"
+                }
+              },
+              {
+                "id": "constitution,-with-no-skill",
+                "label": "Constitution, with no skill",
+                "value": {
+                  "ref": "resource.con"
+                }
+              },
+              {
+                "id": "intelligence,-with-no-skill",
+                "label": "Intelligence, with no skill",
+                "value": {
+                  "ref": "resource.int"
+                }
+              },
+              {
+                "id": "wisdom,-with-no-skill",
+                "label": "Wisdom, with no skill",
+                "value": {
+                  "ref": "resource.wis"
+                }
+              },
+              {
+                "id": "charisma,-with-no-skill",
+                "label": "Charisma, with no skill",
+                "value": {
+                  "ref": "resource.cha"
+                }
+              }
+            ]
+          },
+          {
+            "op": "choice",
+            "as": "dc",
+            "type": "number",
+            "prompt": "How hard is it?",
+            "options": [
+              {
+                "id": "very-easy-5",
+                "label": "Very easy (5)",
+                "value": 5
+              },
+              {
+                "id": "easy-10",
+                "label": "Easy (10)",
+                "value": 10
+              },
+              {
+                "id": "moderate-15",
+                "label": "Moderate (15)",
+                "value": 15
+              },
+              {
+                "id": "hard-20",
+                "label": "Hard (20)",
+                "value": 20
+              },
+              {
+                "id": "very-hard-25",
+                "label": "Very hard (25)",
+                "value": 25
+              },
+              {
+                "id": "nearly-impossible-30",
+                "label": "Nearly impossible (30)",
+                "value": 30
+              }
+            ]
+          },
+          {
+            "op": "choice",
+            "as": "edge",
+            "type": "number",
+            "prompt": "Does anything help or get in the way?",
+            "options": [
+              {
+                "id": "neither,-or-both",
+                "label": "Neither, or both",
+                "value": 0
+              },
+              {
+                "id": "advantage:-keep-the-higher-of-two-dice",
+                "label": "Advantage: keep the higher of two dice",
+                "value": 1
+              },
+              {
+                "id": "disadvantage:-keep-the-lower-of-two-dice",
+                "label": "Disadvantage: keep the lower of two dice",
+                "value": -1
+              }
+            ]
+          },
+          {
+            "op": "roll",
+            "as": "die",
+            "count": {
+              "calc": "add",
+              "of": [
+                {
+                  "lit": 1
+                },
+                {
+                  "calc": "max",
+                  "of": [
+                    {
+                      "ref": "edge"
+                    },
+                    {
+                      "calc": "sub",
+                      "of": [
+                        {
+                          "lit": 0
+                        },
+                        {
+                          "ref": "edge"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            "sides": 20,
+            "mode": "sum",
+            "modifiers": []
+          },
+          {
+            "op": "set",
+            "name": "natural",
+            "type": "number",
+            "value": {
+              "read": "die",
+              "reading": "highest"
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "lt",
+              "of": [
+                {
+                  "ref": "edge"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "natural",
+                "type": "number",
+                "value": {
+                  "read": "die",
+                  "reading": "lowest"
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "total",
+            "type": "number",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "ref": "natural"
+                },
+                {
+                  "ref": "bonus"
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "total"
+                },
+                {
+                  "ref": "dc"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "save",
+        "label": "Make a saving throw",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "total",
+            "type": "number"
+          }
+        ],
+        "player_action": true,
+        "available": {
+          "calc": "gte",
+          "of": [
+            {
+              "ref": "resource.hp"
+            },
+            {
+              "lit": 1
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "choice",
+            "as": "bonus",
+            "type": "number",
+            "prompt": "Against what?",
+            "options": [
+              {
+                "id": "strength",
+                "label": "Strength",
+                "value": {
+                  "ref": "resource.save-str"
+                }
+              },
+              {
+                "id": "dexterity",
+                "label": "Dexterity",
+                "value": {
+                  "ref": "resource.save-dex"
+                }
+              },
+              {
+                "id": "constitution",
+                "label": "Constitution",
+                "value": {
+                  "ref": "resource.save-con"
+                }
+              },
+              {
+                "id": "intelligence",
+                "label": "Intelligence",
+                "value": {
+                  "ref": "resource.save-int"
+                }
+              },
+              {
+                "id": "wisdom",
+                "label": "Wisdom",
+                "value": {
+                  "ref": "resource.save-wis"
+                }
+              },
+              {
+                "id": "charisma",
+                "label": "Charisma",
+                "value": {
+                  "ref": "resource.save-cha"
+                }
+              }
+            ]
+          },
+          {
+            "op": "choice",
+            "as": "dc",
+            "type": "number",
+            "prompt": "How hard is it?",
+            "options": [
+              {
+                "id": "very-easy-5",
+                "label": "Very easy (5)",
+                "value": 5
+              },
+              {
+                "id": "easy-10",
+                "label": "Easy (10)",
+                "value": 10
+              },
+              {
+                "id": "moderate-15",
+                "label": "Moderate (15)",
+                "value": 15
+              },
+              {
+                "id": "hard-20",
+                "label": "Hard (20)",
+                "value": 20
+              },
+              {
+                "id": "very-hard-25",
+                "label": "Very hard (25)",
+                "value": 25
+              },
+              {
+                "id": "nearly-impossible-30",
+                "label": "Nearly impossible (30)",
+                "value": 30
+              }
+            ]
+          },
+          {
+            "op": "choice",
+            "as": "edge",
+            "type": "number",
+            "prompt": "Does anything help or get in the way?",
+            "options": [
+              {
+                "id": "neither,-or-both",
+                "label": "Neither, or both",
+                "value": 0
+              },
+              {
+                "id": "advantage:-keep-the-higher-of-two-dice",
+                "label": "Advantage: keep the higher of two dice",
+                "value": 1
+              },
+              {
+                "id": "disadvantage:-keep-the-lower-of-two-dice",
+                "label": "Disadvantage: keep the lower of two dice",
+                "value": -1
+              }
+            ]
+          },
+          {
+            "op": "roll",
+            "as": "die",
+            "count": {
+              "calc": "add",
+              "of": [
+                {
+                  "lit": 1
+                },
+                {
+                  "calc": "max",
+                  "of": [
+                    {
+                      "ref": "edge"
+                    },
+                    {
+                      "calc": "sub",
+                      "of": [
+                        {
+                          "lit": 0
+                        },
+                        {
+                          "ref": "edge"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            "sides": 20,
+            "mode": "sum",
+            "modifiers": []
+          },
+          {
+            "op": "set",
+            "name": "natural",
+            "type": "number",
+            "value": {
+              "read": "die",
+              "reading": "highest"
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "lt",
+              "of": [
+                {
+                  "ref": "edge"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "natural",
+                "type": "number",
+                "value": {
+                  "read": "die",
+                  "reading": "lowest"
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "total",
+            "type": "number",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "ref": "natural"
+                },
+                {
+                  "ref": "bonus"
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "total"
+                },
+                {
+                  "ref": "dc"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "concentrate",
+        "label": "Keep concentrating",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "total",
+            "type": "number"
+          }
+        ],
+        "player_action": true,
+        "available": {
+          "calc": "gte",
+          "of": [
+            {
+              "ref": "resource.hp"
+            },
+            {
+              "lit": 1
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "set",
+            "name": "bonus",
+            "type": "number",
+            "value": {
+              "ref": "resource.save-con"
+            }
+          },
+          {
+            "op": "choice",
+            "as": "dc",
+            "type": "number",
+            "prompt": "How much harm did you just take?",
+            "options": [
+              {
+                "id": "21-or-less",
+                "label": "21 or less",
+                "value": 10
+              },
+              {
+                "id": "22-or-23",
+                "label": "22 or 23",
+                "value": 11
+              },
+              {
+                "id": "24-or-25",
+                "label": "24 or 25",
+                "value": 12
+              },
+              {
+                "id": "26-or-27",
+                "label": "26 or 27",
+                "value": 13
+              },
+              {
+                "id": "28-or-29",
+                "label": "28 or 29",
+                "value": 14
+              },
+              {
+                "id": "30-or-31",
+                "label": "30 or 31",
+                "value": 15
+              },
+              {
+                "id": "32-or-33",
+                "label": "32 or 33",
+                "value": 16
+              },
+              {
+                "id": "34-or-35",
+                "label": "34 or 35",
+                "value": 17
+              },
+              {
+                "id": "36-or-37",
+                "label": "36 or 37",
+                "value": 18
+              },
+              {
+                "id": "38-or-39",
+                "label": "38 or 39",
+                "value": 19
+              },
+              {
+                "id": "40-or-41",
+                "label": "40 or 41",
+                "value": 20
+              }
+            ]
+          },
+          {
+            "op": "choice",
+            "as": "edge",
+            "type": "number",
+            "prompt": "Does anything help or get in the way?",
+            "options": [
+              {
+                "id": "neither,-or-both",
+                "label": "Neither, or both",
+                "value": 0
+              },
+              {
+                "id": "advantage:-keep-the-higher-of-two-dice",
+                "label": "Advantage: keep the higher of two dice",
+                "value": 1
+              },
+              {
+                "id": "disadvantage:-keep-the-lower-of-two-dice",
+                "label": "Disadvantage: keep the lower of two dice",
+                "value": -1
+              }
+            ]
+          },
+          {
+            "op": "roll",
+            "as": "die",
+            "count": {
+              "calc": "add",
+              "of": [
+                {
+                  "lit": 1
+                },
+                {
+                  "calc": "max",
+                  "of": [
+                    {
+                      "ref": "edge"
+                    },
+                    {
+                      "calc": "sub",
+                      "of": [
+                        {
+                          "lit": 0
+                        },
+                        {
+                          "ref": "edge"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            "sides": 20,
+            "mode": "sum",
+            "modifiers": []
+          },
+          {
+            "op": "set",
+            "name": "natural",
+            "type": "number",
+            "value": {
+              "read": "die",
+              "reading": "highest"
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "lt",
+              "of": [
+                {
+                  "ref": "edge"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "natural",
+                "type": "number",
+                "value": {
+                  "read": "die",
+                  "reading": "lowest"
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "total",
+            "type": "number",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "ref": "natural"
+                },
+                {
+                  "ref": "bonus"
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "total"
+                },
+                {
+                  "ref": "dc"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "death-save",
+        "label": "Hold on to life",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          }
+        ],
+        "player_action": true,
+        "available": {
+          "all": [
+            {
+              "calc": "lte",
+              "of": [
+                {
+                  "ref": "resource.hp"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            },
+            {
+              "calc": "lt",
+              "of": [
+                {
+                  "ref": "resource.death-saves"
+                },
+                {
+                  "lit": 3
+                }
+              ]
+            },
+            {
+              "calc": "lt",
+              "of": [
+                {
+                  "ref": "resource.death-fails"
+                },
+                {
+                  "lit": 3
+                }
+              ]
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "roll",
+            "as": "die",
+            "count": {
+              "lit": 1
+            },
+            "sides": 20,
+            "mode": "sum",
+            "modifiers": []
+          },
+          {
+            "op": "set",
+            "name": "natural",
+            "type": "number",
+            "value": {
+              "read": "die",
+              "reading": "sum"
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "natural"
+                },
+                {
+                  "lit": 10
+                }
+              ]
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "natural"
+                },
+                {
+                  "lit": 20
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "hp",
+                "set": {
+                  "lit": 1
+                }
+              },
+              {
+                "op": "adjust",
+                "resource": "death-saves",
+                "set": {
+                  "lit": 0
+                }
+              },
+              {
+                "op": "adjust",
+                "resource": "death-fails",
+                "set": {
+                  "lit": 0
+                }
+              }
+            ],
+            "else": [
+              {
+                "op": "branch",
+                "when": {
+                  "ref": "success"
+                },
+                "then": [
+                  {
+                    "op": "adjust",
+                    "resource": "death-saves",
+                    "amount": {
+                      "lit": 1
+                    }
+                  }
+                ],
+                "else": [
+                  {
+                    "op": "adjust",
+                    "resource": "death-fails",
+                    "amount": {
+                      "lit": 1
+                    }
+                  },
+                  {
+                    "op": "branch",
+                    "when": {
+                      "calc": "eq",
+                      "of": [
+                        {
+                          "ref": "natural"
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "adjust",
+                        "resource": "death-fails",
+                        "amount": {
+                          "lit": 1
+                        }
+                      }
+                    ],
+                    "else": []
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "revive",
+        "label": "Come round once the danger has passed",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [],
+        "player_action": true,
+        "available": {
+          "all": [
+            {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "fight.foes"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            },
+            {
+              "calc": "lte",
+              "of": [
+                {
+                  "ref": "resource.hp"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            },
+            {
+              "calc": "lt",
+              "of": [
+                {
+                  "ref": "resource.death-fails"
+                },
+                {
+                  "lit": 3
+                }
+              ]
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "adjust",
+            "resource": "hp",
+            "set": {
+              "lit": 1
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "death-saves",
+            "set": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "death-fails",
+            "set": {
+              "lit": 0
+            }
+          }
+        ]
+      },
+      {
+        "id": "rest",
+        "label": "Sleep for the night",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [],
+        "player_action": true,
+        "available": {
+          "all": [
+            {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "resource.hp"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "fight.foes"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "adjust",
+            "resource": "hp",
+            "set": {
+              "ref": "resource.max-hp"
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "death-saves",
+            "set": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "death-fails",
+            "set": {
+              "lit": 0
+            }
+          }
+        ]
+      },
+      {
+        "id": "blow",
+        "label": "Attack roll",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "critical",
+            "type": "boolean"
+          }
+        ],
+        "player_action": false,
+        "steps": [
+          {
+            "op": "choice",
+            "as": "edge",
+            "type": "number",
+            "prompt": "Does anything help or get in the way?",
+            "options": [
+              {
+                "id": "neither,-or-both",
+                "label": "Neither, or both",
+                "value": 0
+              },
+              {
+                "id": "advantage:-keep-the-higher-of-two-dice",
+                "label": "Advantage: keep the higher of two dice",
+                "value": 1
+              },
+              {
+                "id": "disadvantage:-keep-the-lower-of-two-dice",
+                "label": "Disadvantage: keep the lower of two dice",
+                "value": -1
+              }
+            ]
+          },
+          {
+            "op": "roll",
+            "as": "die",
+            "count": {
+              "calc": "add",
+              "of": [
+                {
+                  "lit": 1
+                },
+                {
+                  "calc": "max",
+                  "of": [
+                    {
+                      "ref": "edge"
+                    },
+                    {
+                      "calc": "sub",
+                      "of": [
+                        {
+                          "lit": 0
+                        },
+                        {
+                          "ref": "edge"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            "sides": 20,
+            "mode": "sum",
+            "modifiers": []
+          },
+          {
+            "op": "set",
+            "name": "natural",
+            "type": "number",
+            "value": {
+              "read": "die",
+              "reading": "highest"
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "lt",
+              "of": [
+                {
+                  "ref": "edge"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "natural",
+                "type": "number",
+                "value": {
+                  "read": "die",
+                  "reading": "lowest"
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "critical",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "natural"
+                },
+                {
+                  "lit": 20
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "any": [
+                {
+                  "ref": "critical"
+                },
+                {
+                  "all": [
+                    {
+                      "calc": "gt",
+                      "of": [
+                        {
+                          "ref": "natural"
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    },
+                    {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "calc": "add",
+                          "of": [
+                            {
+                              "ref": "natural"
+                            },
+                            {
+                              "ref": "resource.to-hit"
+                            }
+                          ]
+                        },
+                        {
+                          "ref": "aim.resource.ac"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "foe-blow",
+        "label": "An enemy's attack roll",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "critical",
+            "type": "boolean"
+          }
+        ],
+        "player_action": false,
+        "steps": [
+          {
+            "op": "roll",
+            "as": "die",
+            "count": {
+              "lit": 1
+            },
+            "sides": 20,
+            "mode": "sum",
+            "modifiers": []
+          },
+          {
+            "op": "set",
+            "name": "natural",
+            "type": "number",
+            "value": {
+              "read": "die",
+              "reading": "sum"
+            }
+          },
+          {
+            "op": "set",
+            "name": "critical",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "natural"
+                },
+                {
+                  "lit": 20
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "any": [
+                {
+                  "ref": "critical"
+                },
+                {
+                  "all": [
+                    {
+                      "calc": "gt",
+                      "of": [
+                        {
+                          "ref": "natural"
+                        },
+                        {
+                          "lit": 1
+                        }
+                      ]
+                    },
+                    {
+                      "calc": "gte",
+                      "of": [
+                        {
+                          "calc": "add",
+                          "of": [
+                            {
+                              "ref": "natural"
+                            },
+                            {
+                              "ref": "resource.to-hit"
+                            }
+                          ]
+                        },
+                        {
+                          "ref": "aim.resource.ac"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "journeys": {
+      "version": 1,
+      "beats": [
+        {
+          "id": "new-turn",
+          "label": "A new turn",
+          "turns": 1,
+          "gives": [
+            {
+              "do": "change",
+              "resource": "actions",
+              "by": 1
+            }
+          ]
+        }
+      ],
+      "fight": {
+        "attacks": [
+          {
+            "id": "strike",
+            "label": "Attack",
+            "needs": [
+              {
+                "is": "resource",
+                "resource": "hp",
+                "at_least": 1
+              }
+            ],
+            "cost": [
+              {
+                "resource": "actions",
+                "amount": 1
+              }
+            ],
+            "check": {
+              "uses": "blow"
+            },
+            "harm": {
+              "resource": "hp",
+              "amount": 0,
+              "own": true,
+              "twice": "critical",
+              "sharper": "dice"
+            }
+          }
+        ],
+        "foes": [
+          {
+            "id": "enemy",
+            "label": "Any enemy",
+            "others": true,
+            "health": "hp",
+            "starts": {
+              "hp": 8,
+              "ac": 12,
+              "to-hit": 3
+            },
+            "reads": {
+              "hp": "hp",
+              "ac": "ac",
+              "to-hit": "to_hit"
+            },
+            "moves": [
+              {
+                "id": "strike",
+                "label": "Strikes",
+                "check": {
+                  "uses": "foe-blow"
+                },
+                "harm": {
+                  "resource": "hp",
+                  "amount": 0,
+                  "own": true,
+                  "twice": "critical",
+                  "sharper": "dice"
+                }
+              }
+            ]
+          }
+        ],
+        "turn_label": "Let the enemy act",
+        "defeat": {
+          "resource": "hp",
+          "says": "Nobody is left standing."
+        }
+      }
+    }
+  }
+}

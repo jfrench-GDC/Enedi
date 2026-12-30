@@ -93,7 +93,25 @@ items:
 objectives:
 - name: Lock the Canonical Frame with three Consents before prompt impact
 - name: Keep Drift below 3
-facts: []
+- name: Ground the Orphan Trace
+  requires_fact: trace-claims
+facts:
+- id: lock-needs
+  kind: world
+  text: The Frame locks at three Consent marks. Drift at 3 fragments the cell. The prompt lands after six ticks.
+  known_by: []
+- id: trace-claims
+  kind: world
+  text: Orphan Trace claims a handshake once held in this cell. It may be a hallucination.
+  known_by: []
+- id: trace-true
+  kind: world
+  text: Orphan Trace is a real session. The handshake it remembers held.
+  known_by: []
+- id: trace-false
+  kind: world
+  text: Nothing in the cell backs what Orphan Trace remembers.
+  known_by: []
 party:
 - id: composer
   name: Composer
@@ -176,3 +194,98 @@ party:
   - 2
   hp: 2
   max_hp: 2
+
+# --- what can be done here ----------------------------------------------
+# The rulebook brings the Frame, Consents, Drift, Tokens and the ticking
+# Membrane. This is what only this cell has: two voices, two Hooks, and what
+# the ending means for its aims.
+play:
+  topics:
+    - id: ask-the-membrane
+      person: the-membrane
+      label: Ask what a lock needs
+      limit: 1
+      gives:
+        - { do: learn, fact: lock-needs }
+      says: >
+        NOTICE. Three Consents hold a Frame. Three Drift end a cell. Impact in
+        six.
+
+    - id: hear-the-trace
+      person: orphan-trace
+      label: Hear what Orphan Trace remembers
+      needs:
+        - { is: fact, fact: trace-claims, not: true }
+      gives:
+        - { do: learn, fact: trace-claims }
+      says: >
+        "We did this. Here. It held. Write me down before I am pruned, and it
+        will hold again."
+
+    - id: ground-the-trace
+      person: orphan-trace
+      label: Check the Trace against the cell, with Investigate
+      needs:
+        - { is: fact, fact: trace-claims }
+        - { is: fact, fact: trace-true, not: true }
+        - { is: fact, fact: trace-false, not: true }
+      check: { uses: overcome, settled: { rating: Investigate, against: fair-+2 } }
+      success:
+        - { do: learn, fact: trace-true }
+        - { do: change, resource: free, by: 2 }
+        - { do: aim, aim: Ground the Orphan Trace, status: complete }
+      failure:
+        - { do: learn, fact: trace-false }
+        - { do: clock, track: drift, by: 1 }
+        - { do: aim, aim: Ground the Orphan Trace, status: failed }
+      says: >
+        The timestamps line up. Orphan Trace steadies, and what it remembers
+        is yours to call on.
+
+  items:
+    - id: hook-diff
+      used:
+        label: Set two Frames side by side with the Diff Hook
+        gives:
+          - { do: change, resource: free, by: 1 }
+          - { do: lose, item: hook-diff }
+        says: What moved between them lights up. The Hook burns out as you look.
+    - id: hook-cite
+      used:
+        label: Ground a claim with the Cite Hook
+        needs:
+          - { is: clock, track: drift, at_least: 1 }
+        gives:
+          - { do: clock, track: drift, by: -1 }
+          - { do: lose, item: hook-cite }
+        says: The claim finds its source, and the haze it left in the cell clears.
+
+  alarms:
+    - id: locked
+      label: The Frame locks
+      track: consents
+      at: 3
+      gives:
+        - { do: aim, aim: Lock the Canonical Frame with three Consents before prompt impact, status: complete }
+        - { do: aim, aim: Keep Drift below 3, status: complete }
+        - { do: end, outcome: won }
+      says: >
+        Three Consent marks. The Canonical Frame locks, and the human prompt
+        arrives to a cell that agrees with itself.
+    - id: fragments
+      label: The cell fragments
+      track: drift
+      at: 3
+      gives:
+        - { do: aim, aim: Keep Drift below 3, status: failed }
+        - { do: aim, aim: Lock the Canonical Frame with three Consents before prompt impact, status: failed }
+        - { do: end, outcome: lost }
+      says: Drift passes what the cell can hold. It fragments into hallucination fog.
+    - id: lands
+      label: The prompt lands
+      track: ticks
+      at: 6
+      gives:
+        - { do: aim, aim: Lock the Canonical Frame with three Consents before prompt impact, status: failed }
+        - { do: end, outcome: lost }
+      says: The human prompt lands on an open Frame, and each of you answers it differently.

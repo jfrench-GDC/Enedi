@@ -1,0 +1,36 @@
+id: fifth-minimal
+title: Fifth Minimal
+ruleset: fifth
+description: Tiny 5e fixture — one room, one PC, one check.
+starting_location: hall
+setup: A torchlit hall. Roll Perception to notice the trap.
+
+locations:
+  - id: hall
+    name: Hall
+    description: A short stone hall with a pressure plate under dust.
+    exits: []
+
+objectives:
+  - name: Spot the trap
+    description: Notice the pressure plate before stepping on it.
+
+party:
+  - id: pc
+    name: Scout
+    level: 1
+    hp: 10
+    max_hp: 10
+    ac: 14
+    abilities:
+      STR: 10
+      DEX: 16
+      CON: 12
+      INT: 10
+      WIS: 14
+      CHA: 8
+    skills:
+      Perception: 5
+      Stealth: 5
+      CON: 3
+      Attack: 5

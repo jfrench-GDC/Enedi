@@ -4,6 +4,7 @@
 //! replay are the ones every procedure already uses. Nothing here reads a
 //! rule from a label, a name or a family.
 
+mod bring;
 pub(crate) mod chains;
 mod check;
 pub mod desk;
@@ -13,14 +14,19 @@ pub(crate) mod offer;
 pub(crate) mod state;
 mod words;
 
+pub(crate) use bring::carries;
+pub use bring::{bring, misshapen};
 pub use check::{diagnose, Problem};
 pub use expand::{expand, granted_procedures};
 pub use gather::gather;
+pub(crate) use state::card;
 pub(crate) use words::{describe, effect, guard, label};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 pub const VERSION: i64 = 1;
 
@@ -84,8 +90,11 @@ pub enum Effect {
     Go {
         place: String,
     },
+    /// Everywhere, or only at one place.
     Climate {
         climate: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        place: String,
     },
     Gain {
         item: String,
@@ -119,7 +128,41 @@ pub enum Effect {
     Table {
         table: String,
     },
+    /// Set one of the adventure's aims, such as complete or failed.
+    Aim {
+        aim: String,
+        status: String,
+    },
+    /// The foe stops fighting without falling. Without a name it is the one
+    /// this is said or done to.
+    Calm {
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        foe: String,
+    },
+    /// Something at a place is found or opened, with whatever lay behind it.
+    Find {
+        feature: String,
+    },
+    /// An encounter begins. Its foes stand at a place, or where this happens.
+    Bring {
+        fight: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        place: String,
+    },
+    /// Someone in the story goes to a place, or leaves it when none is named.
+    Send {
+        person: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        place: String,
+    },
+    /// The game is over, and this is how.
+    End {
+        outcome: String,
+    },
 }
+
+/// What an aim can be set to.
+pub const AIM_STATUSES: &[&str] = &["open", "in_progress", "complete", "failed", "abandoned"];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "is", rename_all = "snake_case", deny_unknown_fields)]
@@ -188,6 +231,10 @@ pub enum Need {
     },
 }
 
+/// The number of foes still standing beside whoever acts, so a rule can tell a
+/// fight from a quiet moment.
+pub const FOES_NEAR: &str = "fight.foes";
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Cost {
@@ -225,6 +272,10 @@ pub struct Check {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub plus: Vec<String>,
     pub against: i64,
+    /// Questions of the check in `uses` that are settled here, by the name of
+    /// the answer. The player is asked the rest.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub settled: BTreeMap<String, String>,
     /// A balance of the chosen target added to the number to reach.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub opposed: Option<String>,
@@ -265,6 +316,9 @@ pub struct Deed {
     /// Words the author wrote for the table to show.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub says: String,
+    /// Not shown until its requirements hold, so it gives nothing away.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub quiet: bool,
     /// Times each character may do this. Zero is no limit.
     #[serde(skip_serializing_if = "is_zero")]
     pub limit: i64,
@@ -307,6 +361,24 @@ pub struct Topic {
     pub deed: Deed,
     /// The story character this is said to. Never matched by name.
     pub person: String,
+}
+
+/// Something that can be done at a place, or anywhere when it names none.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Doing {
+    #[serde(flatten)]
+    pub deed: Deed,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub place: String,
+}
+
+/// Something an adventure has written, by its id and the name it shows.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Named {
+    pub id: String,
+    pub name: String,
 }
 
 /// Raises an authored number on every roll, or on one named rule.
@@ -380,13 +452,16 @@ pub struct Alarm {
 pub struct Beat {
     pub id: String,
     pub label: String,
-    /// Every this many turns, or once when `once` is set.
+    /// Every this many turns. With `once`, a single time, as soon as this many
+    /// have passed and its needs hold.
     pub turns: i64,
     #[serde(skip_serializing_if = "is_false")]
     pub once: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub needs: Vec<Need>,
     pub gives: Vec<Effect>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub says: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -467,6 +542,43 @@ pub struct Harm {
     pub amount: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dice: Option<Dice>,
+    /// Adds the damage dice written on whoever strikes, such as `1d6+2`.
+    #[serde(skip_serializing_if = "is_false")]
+    pub own: bool,
+    /// Adds a number the check ends with, such as `effort`, so the check can
+    /// work the harm out itself.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub from: String,
+    /// Doubles the harm when the check ends with this result true, such as
+    /// `critical`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub twice: String,
+    /// Multiplies the harm by a number the check ends with.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub times: String,
+    /// What a harder blow makes more of.
+    #[serde(skip_serializing_if = "Sharper::is_all")]
+    pub sharper: Sharper,
+    /// A balance of whoever is struck that is taken off, such as armour.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub less: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Sharper {
+    #[default]
+    All,
+    /// Only what the dice show. What is added to them stays as it is.
+    Dice,
+    /// Every die counts as its highest face.
+    Most,
+}
+
+impl Sharper {
+    fn is_all(&self) -> bool {
+        *self == Self::All
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -481,6 +593,26 @@ pub struct Attack {
     /// The attacker may pick one of the target's parts.
     #[serde(skip_serializing_if = "is_false")]
     pub aims: bool,
+    /// Whether the foe struck makes a move at once. Foes that answer take no
+    /// turn of their own.
+    #[serde(skip_serializing_if = "Answer::is_never")]
+    pub answered: Answer,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Answer {
+    #[default]
+    Never,
+    /// Only a blow that lands is answered.
+    Hit,
+    Always,
+}
+
+impl Answer {
+    fn is_never(&self) -> bool {
+        *self == Self::Never
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -503,6 +635,9 @@ pub struct Move {
     pub label: String,
     #[serde(default = "one")]
     pub copies: i64,
+    /// The foe rolls this first, with its own numbers. A miss ends the move.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub check: Option<Check>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub harm: Option<Harm>,
     /// Follows when the blow is not avoided.
@@ -511,6 +646,9 @@ pub struct Move {
     /// Which defences answer it. Empty lets any defence answer.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub answers: Vec<String>,
+    /// Whoever is struck answers it, and may not just take it.
+    #[serde(skip_serializing_if = "is_false")]
+    pub answered: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -518,7 +656,14 @@ pub struct Move {
 pub struct Foe {
     pub id: String,
     pub label: String,
+    /// Stands for every enemy in a scenario that has no entry of its own.
+    #[serde(skip_serializing_if = "is_false")]
+    pub others: bool,
     pub starts: BTreeMap<String, i64>,
+    /// Balances that open at a number written on the enemy itself, by the name
+    /// it has there. `starts` is used when the enemy has no such number.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub reads: BTreeMap<String, String>,
     /// At this balance's minimum the foe is down.
     pub health: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -540,6 +685,9 @@ pub struct Defence {
     /// Stops the harm and everything that would follow it.
     #[serde(skip_serializing_if = "is_false")]
     pub avoids: bool,
+    /// What whoever struck takes when the defence works.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub harm: Option<Harm>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -554,6 +702,18 @@ pub struct Fight {
     /// Shown on the action that lets a foe take its turn.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub turn_label: String,
+    /// How the whole party loses. Empty lets play go on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub defeat: Option<Defeat>,
+}
+
+/// The game ends when this balance has run out for every character.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Defeat {
+    pub resource: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub says: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -691,6 +851,8 @@ pub struct Journeys {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub topics: Vec<Topic>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub doings: Vec<Doing>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub climates: Vec<Climate>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub statuses: Vec<Status>,
@@ -710,6 +872,23 @@ pub struct Journeys {
     pub fight: Option<Fight>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cards: Option<Cards>,
+    /// The adventure's aims by name, filled by [`bring`] for its own rules.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub aims: Vec<String>,
+    /// Its things to find and its encounters, filled the same way.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub features: Vec<Named>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub encounters: Vec<Named>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub people: Vec<Named>,
+}
+
+impl Fight {
+    /// Whether foes strike back as they are struck, with no turn of their own.
+    pub(crate) fn answers(&self) -> bool {
+        self.attacks.iter().any(|row| !row.answered.is_never())
+    }
 }
 
 impl Journeys {
@@ -721,6 +900,28 @@ impl Journeys {
                 .map(Some)
                 .map_err(|err| format!("journeys: {err}")),
         }
+    }
+
+    /// The same section, read once for all the questions asked about one table.
+    /// A desk asks for every action it shows, and reading a whole adventure
+    /// each time made one press take a third of a second.
+    pub fn shared(doc: &Value) -> Result<Option<Rc<Self>>, String> {
+        thread_local! {
+            static LAST: RefCell<Option<(Value, Rc<Journeys>)>> = const { RefCell::new(None) };
+        }
+        let Some(section) = doc.get("journeys").filter(|section| !section.is_null()) else {
+            return Ok(None);
+        };
+        LAST.with_borrow_mut(|last| {
+            if let Some((read, book)) = last {
+                if read == section {
+                    return Ok(Some(book.clone()));
+                }
+            }
+            let book = Self::of(doc)?.map(Rc::new);
+            *last = book.clone().map(|book| (section.clone(), book));
+            Ok(book)
+        })
     }
 
     pub fn place(&self, id: &str) -> Option<&Place> {

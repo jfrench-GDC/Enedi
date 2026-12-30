@@ -9,7 +9,7 @@ from dmcore.engine import Engine
 from dmcore.scenario import Scenario, load_scenario
 from tests._util import FakeRoller
 
-FIX = Path(__file__).resolve().parents[1] / "scenarios" / "fixtures" / "amber_minimal.yaml"
+FIX = Path(__file__).resolve().parent / "python_games" / "scenarios" / "fixtures" / "amber_minimal.yaml"
 
 
 class TestAmberPure(unittest.TestCase):

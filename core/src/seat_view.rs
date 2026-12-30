@@ -38,12 +38,40 @@ fn document_of(campaign: &Value) -> Value {
     crate::journeys::expand(&document).unwrap_or(document)
 }
 
+/// Each character's own dice, when the book keeps them on the sheet.
+fn read_dice(session: &mut Value, campaign: &Value) {
+    for sheet in rows(&campaign["scenario"], "party") {
+        let held = crate::symbol_dice::from_sheet(&session["document"], sheet);
+        if let (Some(id), Some(dice)) = (sheet["id"].as_str().or(sheet["name"].as_str()), held) {
+            if !session["dice"].is_object() {
+                session["dice"] = json!({});
+            }
+            session["dice"][id] = dice;
+        }
+    }
+}
+
+fn write_dice(campaign: &mut Value) {
+    let session = session_of(campaign);
+    if crate::symbol_dice::kept_on_sheet(&session["document"]).is_none() {
+        return;
+    }
+    let (document, dice) = (session["document"].clone(), session["dice"].clone());
+    let party = campaign["scenario"]["party"].as_array_mut();
+    for sheet in party.into_iter().flatten() {
+        let id = sheet["id"].as_str().or(sheet["name"].as_str());
+        let held = id.map_or(Value::Null, |id| dice[id].clone());
+        crate::symbol_dice::onto_sheet(&document, &held, sheet);
+    }
+}
+
 /// The number one character's sheet gives each resource bound to it.
 ///
 /// A balance the table already holds stays, unless the author reads the sheet at
 /// each action or keeps the number there. A number the sheet should give and does not is kept as the reason,
 /// and only an action that reads it is refused.
 pub fn read_sheets(session: &mut Value, campaign: &Value) -> Result<(), String> {
+    read_dice(session, campaign);
     let document = &session["document"];
     let bound: Map<String, Value> = by_id(document, "resources")
         .into_iter()
@@ -67,6 +95,11 @@ pub fn read_sheets(session: &mut Value, campaign: &Value) -> Result<(), String> 
             })
             .map(|(name, row)| (name.clone(), row.clone()))
             .collect();
+        // A name taken off the sheet takes its number with it.
+        for (name, _) in pending.iter().filter(|(_, row)| row["each"] == true) {
+            let table = format!("{}.", key(name).trim_end_matches("\"]"));
+            values.retain(|held, _| !held.starts_with(&table));
+        }
         let found = crate::sheet::read(&Value::Object(pending), sheet)?;
         for (name, value) in found["values"].as_object().into_iter().flatten() {
             values.insert(key(name), value.clone());
@@ -86,6 +119,7 @@ pub fn read_sheets(session: &mut Value, campaign: &Value) -> Result<(), String> 
 
 /// Put the balances the author keeps on the sheet back on it, once an action ends.
 pub fn write_sheets(campaign: &mut Value) -> Result<(), String> {
+    write_dice(campaign);
     let session = session_of(campaign);
     let resources = by_id(&session["document"], "resources");
     if !resources.values().any(|row| row["read"] == "linked") {
@@ -103,7 +137,11 @@ pub fn write_sheets(campaign: &mut Value) -> Result<(), String> {
         let held: Map<String, Value> = resources
             .as_object()
             .into_iter()
-            .flat_map(|rows| rows.keys())
+            .flatten()
+            .flat_map(|(name, row)| match row["each"] == true {
+                true => crate::sheet::entries(row, name, sheet),
+                false => vec![name.clone()],
+            })
             .filter_map(|name| {
                 let value = values.get(py_key(&[json!(id), json!(name)]))?;
                 Some((name.clone(), value.clone()))
@@ -149,7 +187,17 @@ fn people(campaign: &Value) -> Vec<Value> {
                 .and_then(|row| row["name"].as_str())
                 .unwrap_or(id);
             let place = stood(campaign, id);
-            let row = person(id, name, "pc", &place, false);
+            let mut row = person(id, name, "pc", &place, false);
+            let sheet = rows(party, "party").find(|row| row["id"] == id.as_str());
+            for (key, value) in sheet
+                .map(crate::journeys::card)
+                .as_ref()
+                .and_then(Value::as_object)
+                .into_iter()
+                .flatten()
+            {
+                row[key] = value.clone();
+            }
             if !places.contains(&place) {
                 places.push(place);
             }
@@ -191,6 +239,11 @@ fn journey(campaign: &Value, session: &Value, people: &[Value]) -> Value {
         .filter_map(|row| Some((row["id"].as_str()?.to_string(), row.clone())))
         .collect::<Map<_, _>>()
         .into();
+    if let Some(found) = campaign["progress"]["held"].as_object() {
+        if !found.is_empty() {
+            journey["found"] = json!(found);
+        }
+    }
     journey
 }
 
@@ -256,7 +309,8 @@ pub fn view(campaign: &Value, seat: &str, kind: &str, pending: &Value) -> Result
         "seats": seats, "scene_actors": people,
         "procedures": procedures, "instruments": list("instruments"),
         "resources": resources, "tracks": by_id(&document, "tracks"),
-        "zones": piles, "zone_meta": list("zones"), "cards": list("cards"),
+        "zones": piles, "zone_meta": list("zones"),
+        "cards": crate::piles::seed_cards(&crate::piles::live_doc(&document, &kept["cards"])),
         "presents": document["presents"], "dice": held("dice", json!({})),
         "pool": held("pool", json!({})), "blows": held("blows", json!({})),
         "wounds": held("wounds", json!({})), "values": held("values", json!({})),
@@ -271,10 +325,11 @@ pub fn view(campaign: &Value, seat: &str, kind: &str, pending: &Value) -> Result
         view["journey"] = kept["journey"].clone();
     }
     // The one number that decides whether a character is still up.
-    let health = rows(&document, "resources").find(|row| row["sheet"]["hp"] == true);
+    let health = rows(&document, "resources").find(|row| crate::sheet::is_health(row));
+    let out_at = health.map_or(0, |row| row["out_at"].as_i64().unwrap_or(0));
     if let Some(id) = health.and_then(|row| row["id"].as_str()) {
         if present && view["unread"][seat][id].is_null() {
-            let up = crate::offers::amount(&view, id, seat) > 0;
+            let up = crate::offers::amount(&view, id, seat) > out_at;
             view["alive"] = json!(up);
             view["down"] = json!(!up);
         }
@@ -282,7 +337,8 @@ pub fn view(campaign: &Value, seat: &str, kind: &str, pending: &Value) -> Result
     Ok(view)
 }
 
-fn known_facts(campaign: &Value, seat: &str) -> Vec<Value> {
+/// The scenario facts one seat knows.
+pub fn known_facts(campaign: &Value, seat: &str) -> Vec<Value> {
     rows(campaign, "facts")
         .filter(|row| rows(row, "known_by").any(|name| name == seat))
         .map(|row| row["id"].clone())

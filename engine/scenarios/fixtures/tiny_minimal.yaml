@@ -10,6 +10,21 @@ locations:
     name: Corridor
     description: Narrow stone, torch smoke, one closed door at the far end.
 
+encounters:
+  - id: scraper
+    name: The Scraper
+    location: corridor
+    enemies:
+      - id: scraper
+        name: The Scraper
+        hp: 2
+
+facts:
+  - id: door-open
+    kind: world
+    text: The door at the far end stands open.
+    known_by: []
+
 objectives:
   - name: Reach the door
     description: Cross the corridor and open the door.
@@ -26,3 +41,22 @@ party:
     weapon_group: light melee
     hp: 6
     max_hp: 6
+
+play:
+  doings:
+    - id: slip-past
+      place: corridor
+      label: Slip past it while it feeds on the torch smoke
+      needs: &shut
+        - { is: fact, fact: door-open, not: true }
+      check: { uses: test, settled: { dice: even } }
+      success: &opens
+        - { do: learn, fact: door-open }
+        - { do: aim, aim: Reach the door, status: complete }
+        - { do: end, outcome: won }
+      says: You are at the door before it turns, and then through it.
+
+  fight:
+    foes:
+      - id: scraper
+        falls: *opens

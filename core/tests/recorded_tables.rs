@@ -236,6 +236,39 @@ impl Browser {
     }
 }
 
+/// The games as Python played them, by their older rules. Their sounds and pictures are
+/// still beside the shipped scenarios, so files of the same names stand in for those.
+fn older() -> &'static Path {
+    static SHELF: OnceLock<PathBuf> = OnceLock::new();
+    SHELF.get_or_init(|| {
+        let engine = Path::new(env!("CARGO_MANIFEST_DIR")).join("../engine");
+        let shelf = std::env::temp_dir().join(format!("enedi-older-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&shelf);
+        for name in ["scenarios", "scenarios/fixtures", "rulesets"] {
+            let to = shelf.join(name);
+            std::fs::create_dir_all(&to).unwrap();
+            for entry in std::fs::read_dir(engine.join("tests/python_games").join(name)).unwrap() {
+                let from = entry.unwrap();
+                if from.path().is_file() {
+                    std::fs::copy(from.path(), to.join(from.file_name())).unwrap();
+                }
+            }
+        }
+        for folder in std::fs::read_dir(engine.join("scenarios")).unwrap() {
+            let folder = folder.unwrap();
+            let to = shelf.join("scenarios").join(folder.file_name());
+            if !folder.path().is_dir() || to.is_dir() {
+                continue;
+            }
+            std::fs::create_dir_all(&to).unwrap();
+            for entry in std::fs::read_dir(folder.path()).unwrap() {
+                std::fs::write(to.join(entry.unwrap().file_name()), "").unwrap();
+            }
+        }
+        shelf
+    })
+}
+
 struct Table {
     folder: PathBuf,
     host: Option<(Child, String)>,
@@ -244,7 +277,7 @@ struct Table {
 impl Table {
     fn command(&self, program: &Path) -> Command {
         let mut command = Command::new(program);
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../engine");
+        let root = older();
         command
             .env("DM_CONTENT", root.canonicalize().unwrap())
             .env("DM_PYTHON", "/no/python/here");
@@ -257,9 +290,7 @@ impl Table {
 
     fn path(&self, name: &str) -> PathBuf {
         match name.strip_prefix("shipped/") {
-            Some(name) => Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../engine/scenarios")
-                .join(name),
+            Some(name) => older().join("scenarios").join(name),
             None => self.folder.join(name),
         }
     }
@@ -343,7 +374,7 @@ fn stats_answers_in_a_process_of_its_own() {
     let asked: Value = serde_json::from_str(&asked).unwrap();
     let args = asked[0][1].as_array().unwrap().iter();
     let args: Vec<String> = args.map(|word| text(word).to_string()).collect();
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../engine/scenarios");
+    let root = older().join("scenarios");
     let answer = enedi_core::stats::query(text(&asked[0][0]), root.to_str().unwrap(), &args);
     let answer = answer.unwrap().unwrap_or_default();
     std::fs::write(text(&asked[1]), answer.to_string()).unwrap();
@@ -523,7 +554,7 @@ fn a_shipped_rulebook_with_windows_line_ends_plays_the_same() {
     let files = files("recorded_tables");
     let mut games = files.iter().flat_map(|file| read(file));
     let mut tape = games.find(|game| game.0.starts_with(name)).unwrap().1;
-    let shelf = Path::new(env!("CARGO_MANIFEST_DIR")).join("../engine/rulesets");
+    let shelf = older().join("rulesets");
     let book = std::fs::read_to_string(shelf.join("vampire-masquerade.json")).unwrap();
     let book = book.replace("\r\n", "\n").replace('\n', "\r\n");
     tape["files"]["rulesets/vampire-masquerade.json"] = json!(book);

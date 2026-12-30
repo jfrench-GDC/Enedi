@@ -1,0 +1,2205 @@
+{
+  "id": "amber",
+  "name": "Amber Diceless",
+  "family": "amber",
+  "sheet": "rank",
+  "creation": {
+    "version": 1,
+    "title": "Amberite",
+    "summary": "100 points across four attributes, powers and items. What is left over is Good Stuff, and up to 10 too many is Bad Stuff.",
+    "sections": [
+      {
+        "id": "identity",
+        "title": "Amberite",
+        "kind": "fields",
+        "fields": [
+          {
+            "key": "name",
+            "label": "Name",
+            "type": "text",
+            "required": true,
+            "says": "Name your character.",
+            "placeholder": "Your amberite's name"
+          },
+          {
+            "key": "parentage",
+            "label": "Parentage",
+            "type": "text"
+          },
+          {
+            "key": "concept",
+            "label": "Concept",
+            "type": "text",
+            "placeholder": "Who they are in a line"
+          },
+          {
+            "key": "background",
+            "label": "Background",
+            "type": "longtext",
+            "placeholder": "Where they come from and why they are here"
+          },
+          {
+            "key": "look",
+            "label": "Look",
+            "type": "longtext",
+            "placeholder": "What people notice first"
+          }
+        ]
+      },
+      {
+        "id": "sold",
+        "title": "Attributes you sell down",
+        "kind": "fields",
+        "fields": [
+          {
+            "key": "rank_psyche",
+            "label": "Psyche rank",
+            "type": "choice",
+            "required": false,
+            "options": [
+              {
+                "id": "Amber",
+                "label": "Amber (or above)"
+              },
+              {
+                "id": "Chaos",
+                "label": "Chaos (+10 points)"
+              },
+              {
+                "id": "Human",
+                "label": "Human (+25 points)"
+              }
+            ]
+          },
+          {
+            "key": "rank_strength",
+            "label": "Strength rank",
+            "type": "choice",
+            "required": false,
+            "options": [
+              {
+                "id": "Amber",
+                "label": "Amber (or above)"
+              },
+              {
+                "id": "Chaos",
+                "label": "Chaos (+10 points)"
+              },
+              {
+                "id": "Human",
+                "label": "Human (+25 points)"
+              }
+            ]
+          },
+          {
+            "key": "rank_endurance",
+            "label": "Endurance rank",
+            "type": "choice",
+            "required": false,
+            "options": [
+              {
+                "id": "Amber",
+                "label": "Amber (or above)"
+              },
+              {
+                "id": "Chaos",
+                "label": "Chaos (+10 points)"
+              },
+              {
+                "id": "Human",
+                "label": "Human (+25 points)"
+              }
+            ]
+          },
+          {
+            "key": "rank_warfare",
+            "label": "Warfare rank",
+            "type": "choice",
+            "required": false,
+            "options": [
+              {
+                "id": "Amber",
+                "label": "Amber (or above)"
+              },
+              {
+                "id": "Chaos",
+                "label": "Chaos (+10 points)"
+              },
+              {
+                "id": "Human",
+                "label": "Human (+25 points)"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "ranks",
+        "title": "Attributes (points above Amber)",
+        "kind": "ratings",
+        "key": "ranks",
+        "start": {
+          "lit": 0
+        },
+        "items": [
+          {
+            "name": "Psyche",
+            "step": 1,
+            "min": {
+              "look": {
+                "ref": "rank_psyche"
+              },
+              "rows": [
+                {
+                  "at": "Chaos",
+                  "use": {
+                    "lit": -10
+                  }
+                },
+                {
+                  "at": "Human",
+                  "use": {
+                    "lit": -25
+                  }
+                }
+              ],
+              "else": {
+                "lit": 0
+              }
+            },
+            "max": {
+              "if": {
+                "calc": "in",
+                "of": [
+                  {
+                    "ref": "rank_psyche"
+                  },
+                  {
+                    "lit": "Chaos"
+                  },
+                  {
+                    "lit": "Human"
+                  }
+                ]
+              },
+              "then": {
+                "lit": 0
+              },
+              "else": {
+                "lit": 100
+              }
+            }
+          },
+          {
+            "name": "Strength",
+            "step": 1,
+            "min": {
+              "look": {
+                "ref": "rank_strength"
+              },
+              "rows": [
+                {
+                  "at": "Chaos",
+                  "use": {
+                    "lit": -10
+                  }
+                },
+                {
+                  "at": "Human",
+                  "use": {
+                    "lit": -25
+                  }
+                }
+              ],
+              "else": {
+                "lit": 0
+              }
+            },
+            "max": {
+              "if": {
+                "calc": "in",
+                "of": [
+                  {
+                    "ref": "rank_strength"
+                  },
+                  {
+                    "lit": "Chaos"
+                  },
+                  {
+                    "lit": "Human"
+                  }
+                ]
+              },
+              "then": {
+                "lit": 0
+              },
+              "else": {
+                "lit": 100
+              }
+            }
+          },
+          {
+            "name": "Endurance",
+            "step": 1,
+            "min": {
+              "look": {
+                "ref": "rank_endurance"
+              },
+              "rows": [
+                {
+                  "at": "Chaos",
+                  "use": {
+                    "lit": -10
+                  }
+                },
+                {
+                  "at": "Human",
+                  "use": {
+                    "lit": -25
+                  }
+                }
+              ],
+              "else": {
+                "lit": 0
+              }
+            },
+            "max": {
+              "if": {
+                "calc": "in",
+                "of": [
+                  {
+                    "ref": "rank_endurance"
+                  },
+                  {
+                    "lit": "Chaos"
+                  },
+                  {
+                    "lit": "Human"
+                  }
+                ]
+              },
+              "then": {
+                "lit": 0
+              },
+              "else": {
+                "lit": 100
+              }
+            }
+          },
+          {
+            "name": "Warfare",
+            "step": 1,
+            "min": {
+              "look": {
+                "ref": "rank_warfare"
+              },
+              "rows": [
+                {
+                  "at": "Chaos",
+                  "use": {
+                    "lit": -10
+                  }
+                },
+                {
+                  "at": "Human",
+                  "use": {
+                    "lit": -25
+                  }
+                }
+              ],
+              "else": {
+                "lit": 0
+              }
+            },
+            "max": {
+              "if": {
+                "calc": "in",
+                "of": [
+                  {
+                    "ref": "rank_warfare"
+                  },
+                  {
+                    "lit": "Chaos"
+                  },
+                  {
+                    "lit": "Human"
+                  }
+                ]
+              },
+              "then": {
+                "lit": 0
+              },
+              "else": {
+                "lit": 100
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": "powers",
+        "title": "Powers",
+        "kind": "picks",
+        "key": "powers",
+        "min": 0,
+        "max": 4,
+        "options": [
+          "Pattern Imprint (50)",
+          "Logrus Mastery (45)",
+          "Trump Artistry (40)",
+          "Shape Shifting (35)",
+          "Power Words (10)",
+          "Magic Sorcery (15)",
+          "Conjuration (20)"
+        ]
+      },
+      {
+        "id": "items",
+        "title": "Items, allies and shadows (cost)",
+        "kind": "list",
+        "key": "items",
+        "min": 0,
+        "max": 8,
+        "help": "Such as Personal Shadow (2) or Ally: Benedict (6).",
+        "must": {
+          "calc": "gt",
+          "of": [
+            {
+              "ref": "each.cost"
+            },
+            {
+              "lit": 0
+            }
+          ]
+        },
+        "says": "write its cost behind it, such as (2)."
+      },
+      {
+        "id": "derived",
+        "title": "Stuff",
+        "kind": "derived",
+        "items": [
+          {
+            "key": "ranks.Psyche",
+            "label": "Psyche",
+            "value": {
+              "look": {
+                "ref": "rank_psyche"
+              },
+              "rows": [
+                {
+                  "at": "Chaos",
+                  "use": {
+                    "lit": -10
+                  }
+                },
+                {
+                  "at": "Human",
+                  "use": {
+                    "lit": -25
+                  }
+                }
+              ],
+              "else": {
+                "ref": "ranks.Psyche"
+              }
+            }
+          },
+          {
+            "key": "ranks.Strength",
+            "label": "Strength",
+            "value": {
+              "look": {
+                "ref": "rank_strength"
+              },
+              "rows": [
+                {
+                  "at": "Chaos",
+                  "use": {
+                    "lit": -10
+                  }
+                },
+                {
+                  "at": "Human",
+                  "use": {
+                    "lit": -25
+                  }
+                }
+              ],
+              "else": {
+                "ref": "ranks.Strength"
+              }
+            }
+          },
+          {
+            "key": "ranks.Endurance",
+            "label": "Endurance",
+            "value": {
+              "look": {
+                "ref": "rank_endurance"
+              },
+              "rows": [
+                {
+                  "at": "Chaos",
+                  "use": {
+                    "lit": -10
+                  }
+                },
+                {
+                  "at": "Human",
+                  "use": {
+                    "lit": -25
+                  }
+                }
+              ],
+              "else": {
+                "ref": "ranks.Endurance"
+              }
+            }
+          },
+          {
+            "key": "ranks.Warfare",
+            "label": "Warfare",
+            "value": {
+              "look": {
+                "ref": "rank_warfare"
+              },
+              "rows": [
+                {
+                  "at": "Chaos",
+                  "use": {
+                    "lit": -10
+                  }
+                },
+                {
+                  "at": "Human",
+                  "use": {
+                    "lit": -25
+                  }
+                }
+              ],
+              "else": {
+                "ref": "ranks.Warfare"
+              }
+            }
+          },
+          {
+            "key": "points_spent",
+            "label": "Points spent",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "sum": "ranks"
+                },
+                {
+                  "costs": "powers"
+                },
+                {
+                  "costs": "items"
+                }
+              ]
+            }
+          },
+          {
+            "key": "stuff",
+            "label": "Good (+) or Bad (−) Stuff",
+            "value": {
+              "calc": "sub",
+              "of": [
+                {
+                  "lit": 100
+                },
+                {
+                  "ref": "points_spent"
+                }
+              ]
+            }
+          },
+          {
+            "key": "max_hp",
+            "label": "Wounds you can take",
+            "value": {
+              "calc": "max",
+              "of": [
+                {
+                  "lit": 1
+                },
+                {
+                  "calc": "add",
+                  "of": [
+                    {
+                      "lit": 10
+                    },
+                    {
+                      "calc": "div",
+                      "of": [
+                        {
+                          "ref": "ranks.Endurance"
+                        },
+                        {
+                          "lit": 10
+                        }
+                      ],
+                      "round": "floor"
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "key": "hp",
+            "label": "Wounds left",
+            "value": {
+              "ref": "max_hp"
+            },
+            "hidden": true
+          }
+        ]
+      },
+      {
+        "id": "rules",
+        "kind": "rules",
+        "title": "",
+        "rules": [
+          {
+            "must": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "stuff"
+                },
+                {
+                  "lit": -10
+                }
+              ]
+            },
+            "says": "You are more than 10 points over."
+          },
+          {
+            "must": {
+              "not": {
+                "all": [
+                  {
+                    "has": "powers",
+                    "name": "Pattern Imprint",
+                    "detail": true
+                  },
+                  {
+                    "has": "powers",
+                    "name": "Logrus Mastery",
+                    "detail": true
+                  }
+                ]
+              }
+            },
+            "says": "Pattern and Logrus cannot be held together."
+          }
+        ]
+      }
+    ]
+  },
+  "procedures": {
+    "version": 1,
+    "binding_version": 2,
+    "revision": "amber-1",
+    "resources": [
+      {
+        "id": "hp",
+        "label": "Wounds you can still take",
+        "min": 0,
+        "max": 99,
+        "initial": 10,
+        "owner": "personal",
+        "read": "linked",
+        "sheet": {
+          "entry": "hp"
+        }
+      },
+      {
+        "id": "stuff",
+        "label": "Stuff",
+        "min": -10,
+        "max": 100,
+        "initial": 0,
+        "owner": "personal",
+        "read": "execution",
+        "sheet": {
+          "entry": "stuff"
+        }
+      },
+      {
+        "id": "max-hp",
+        "label": "Most wounds",
+        "min": 0,
+        "max": 99,
+        "initial": 10,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "max_hp"
+        }
+      },
+      {
+        "id": "rank",
+        "label": "Attributes",
+        "min": -25,
+        "max": 100,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "each": true,
+        "sheet": {
+          "entry": "ranks"
+        }
+      },
+      {
+        "id": "actions",
+        "label": "Attacks left this turn",
+        "min": 0,
+        "max": 1,
+        "initial": 1,
+        "owner": "personal"
+      },
+      {
+        "id": "warfare",
+        "label": "Warfare, for an enemy",
+        "min": -25,
+        "max": 100,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true
+      },
+      {
+        "id": "strength",
+        "label": "Strength, for an enemy",
+        "min": -25,
+        "max": 100,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true
+      },
+      {
+        "id": "psyche",
+        "label": "Psyche, for an enemy",
+        "min": -25,
+        "max": 100,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true
+      }
+    ],
+    "procedures": [
+      {
+        "id": "contest",
+        "label": "Contest against someone",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "result",
+            "type": "number"
+          }
+        ],
+        "player_action": true,
+        "available": {
+          "calc": "gte",
+          "of": [
+            {
+              "ref": "resource.hp"
+            },
+            {
+              "lit": 1
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "choice",
+            "as": "mine",
+            "type": "number",
+            "prompt": "What is this about?",
+            "name_as": "which",
+            "options": [
+              {
+                "id": "any-rank",
+                "each": "rank",
+                "at_least": -25
+              }
+            ]
+          },
+          {
+            "op": "choice",
+            "as": "theirs",
+            "type": "number",
+            "prompt": "How good are they at it?",
+            "options": [
+              {
+                "id": "human",
+                "label": "Human",
+                "value": -25
+              },
+              {
+                "id": "of-chaos",
+                "label": "Of Chaos",
+                "value": -10
+              },
+              {
+                "id": "of-amber",
+                "label": "Of Amber",
+                "value": 0
+              },
+              {
+                "id": "above-amber-10",
+                "label": "Above Amber (10)",
+                "value": 10
+              },
+              {
+                "id": "among-the-best-25",
+                "label": "Among the best (25)",
+                "value": 25
+              },
+              {
+                "id": "nearly-the-best-50",
+                "label": "Nearly the best (50)",
+                "value": 50
+              },
+              {
+                "id": "the-best-there-is-100",
+                "label": "The best there is (100)",
+                "value": 100
+              }
+            ]
+          },
+          {
+            "op": "set",
+            "name": "result",
+            "type": "number",
+            "value": {
+              "lit": 1
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gt",
+              "of": [
+                {
+                  "ref": "mine"
+                },
+                {
+                  "ref": "theirs"
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "result",
+                "type": "number",
+                "value": {
+                  "lit": 2
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "lt",
+              "of": [
+                {
+                  "ref": "mine"
+                },
+                {
+                  "ref": "theirs"
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "result",
+                "type": "number",
+                "value": {
+                  "lit": 0
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "going",
+            "type": "boolean",
+            "value": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "result"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            }
+          },
+          {
+            "op": "repeat",
+            "max": 4,
+            "stop_when": {
+              "not": {
+                "ref": "going"
+              }
+            },
+            "steps": [
+              {
+                "op": "choice",
+                "as": "footing",
+                "type": "number",
+                "prompt": "You are outranked. What do you do?",
+                "options": [
+                  {
+                    "id": "yield",
+                    "label": "Lose, and live with it",
+                    "value": {
+                      "lit": 0
+                    }
+                  },
+                  {
+                    "id": "turn",
+                    "label": "Make it about something else",
+                    "value": {
+                      "lit": 1
+                    }
+                  },
+                  {
+                    "id": "help",
+                    "label": "Get help, or cheat, if the table agrees that it works",
+                    "value": {
+                      "lit": 2
+                    }
+                  },
+                  {
+                    "id": "leave",
+                    "label": "Leave before it is settled",
+                    "value": {
+                      "lit": 3
+                    }
+                  }
+                ]
+              },
+              {
+                "op": "set",
+                "name": "going",
+                "type": "boolean",
+                "value": {
+                  "lit": false
+                }
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "footing"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "choice",
+                    "as": "mine",
+                    "type": "number",
+                    "prompt": "What is it about now?",
+                    "name_as": "which",
+                    "options": [
+                      {
+                        "id": "any-rank",
+                        "each": "rank",
+                        "at_least": -25
+                      }
+                    ]
+                  },
+                  {
+                    "op": "choice",
+                    "as": "theirs",
+                    "type": "number",
+                    "prompt": "How good are they at it?",
+                    "options": [
+                      {
+                        "id": "human",
+                        "label": "Human",
+                        "value": -25
+                      },
+                      {
+                        "id": "of-chaos",
+                        "label": "Of Chaos",
+                        "value": -10
+                      },
+                      {
+                        "id": "of-amber",
+                        "label": "Of Amber",
+                        "value": 0
+                      },
+                      {
+                        "id": "above-amber-10",
+                        "label": "Above Amber (10)",
+                        "value": 10
+                      },
+                      {
+                        "id": "among-the-best-25",
+                        "label": "Among the best (25)",
+                        "value": 25
+                      },
+                      {
+                        "id": "nearly-the-best-50",
+                        "label": "Nearly the best (50)",
+                        "value": 50
+                      },
+                      {
+                        "id": "the-best-there-is-100",
+                        "label": "The best there is (100)",
+                        "value": 100
+                      }
+                    ]
+                  },
+                  {
+                    "op": "set",
+                    "name": "result",
+                    "type": "number",
+                    "value": {
+                      "lit": 1
+                    }
+                  },
+                  {
+                    "op": "branch",
+                    "when": {
+                      "calc": "gt",
+                      "of": [
+                        {
+                          "ref": "mine"
+                        },
+                        {
+                          "ref": "theirs"
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "set",
+                        "name": "result",
+                        "type": "number",
+                        "value": {
+                          "lit": 2
+                        }
+                      }
+                    ],
+                    "else": []
+                  },
+                  {
+                    "op": "branch",
+                    "when": {
+                      "calc": "lt",
+                      "of": [
+                        {
+                          "ref": "mine"
+                        },
+                        {
+                          "ref": "theirs"
+                        }
+                      ]
+                    },
+                    "then": [
+                      {
+                        "op": "set",
+                        "name": "result",
+                        "type": "number",
+                        "value": {
+                          "lit": 0
+                        }
+                      }
+                    ],
+                    "else": []
+                  },
+                  {
+                    "op": "set",
+                    "name": "going",
+                    "type": "boolean",
+                    "value": {
+                      "calc": "eq",
+                      "of": [
+                        {
+                          "ref": "result"
+                        },
+                        {
+                          "lit": 0
+                        }
+                      ]
+                    }
+                  }
+                ],
+                "else": []
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "footing"
+                    },
+                    {
+                      "lit": 2
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "set",
+                    "name": "result",
+                    "type": "number",
+                    "value": {
+                      "lit": 2
+                    }
+                  }
+                ],
+                "else": []
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "footing"
+                    },
+                    {
+                      "lit": 3
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "set",
+                    "name": "result",
+                    "type": "number",
+                    "value": {
+                      "lit": 3
+                    }
+                  }
+                ],
+                "else": []
+              }
+            ]
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "result"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "versus",
+        "label": "Contest against another player",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "result",
+            "type": "number"
+          }
+        ],
+        "player_action": true,
+        "available": {
+          "calc": "gte",
+          "of": [
+            {
+              "ref": "resource.hp"
+            },
+            {
+              "lit": 1
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "choice",
+            "as": "mine",
+            "type": "number",
+            "prompt": "What is this about?",
+            "name_as": "which",
+            "options": [
+              {
+                "id": "any-rank",
+                "each": "rank",
+                "at_least": -25
+              }
+            ]
+          },
+          {
+            "op": "set",
+            "name": "result",
+            "type": "number",
+            "value": {
+              "lit": 1
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gt",
+              "of": [
+                {
+                  "ref": "mine"
+                },
+                {
+                  "ref": "aim.resource.rank",
+                  "by": {
+                    "ref": "which"
+                  }
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "result",
+                "type": "number",
+                "value": {
+                  "lit": 2
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "lt",
+              "of": [
+                {
+                  "ref": "mine"
+                },
+                {
+                  "ref": "aim.resource.rank",
+                  "by": {
+                    "ref": "which"
+                  }
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "result",
+                "type": "number",
+                "value": {
+                  "lit": 0
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "result"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "outlast",
+        "label": "Outlast someone",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "result",
+            "type": "number"
+          }
+        ],
+        "player_action": true,
+        "available": {
+          "calc": "gte",
+          "of": [
+            {
+              "ref": "resource.hp"
+            },
+            {
+              "lit": 1
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "choice",
+            "as": "theirs",
+            "type": "number",
+            "prompt": "How good are they at it?",
+            "options": [
+              {
+                "id": "human",
+                "label": "Human",
+                "value": -25
+              },
+              {
+                "id": "of-chaos",
+                "label": "Of Chaos",
+                "value": -10
+              },
+              {
+                "id": "of-amber",
+                "label": "Of Amber",
+                "value": 0
+              },
+              {
+                "id": "above-amber-10",
+                "label": "Above Amber (10)",
+                "value": 10
+              },
+              {
+                "id": "among-the-best-25",
+                "label": "Among the best (25)",
+                "value": 25
+              },
+              {
+                "id": "nearly-the-best-50",
+                "label": "Nearly the best (50)",
+                "value": 50
+              },
+              {
+                "id": "the-best-there-is-100",
+                "label": "The best there is (100)",
+                "value": 100
+              }
+            ]
+          },
+          {
+            "op": "set",
+            "name": "result",
+            "type": "number",
+            "value": {
+              "lit": 1
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gt",
+              "of": [
+                {
+                  "ref": "resource.rank",
+                  "by": {
+                    "lit": "Endurance"
+                  }
+                },
+                {
+                  "ref": "theirs"
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "result",
+                "type": "number",
+                "value": {
+                  "lit": 2
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "lt",
+              "of": [
+                {
+                  "ref": "resource.rank",
+                  "by": {
+                    "lit": "Endurance"
+                  }
+                },
+                {
+                  "ref": "theirs"
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "result",
+                "type": "number",
+                "value": {
+                  "lit": 0
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "result"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "luck",
+        "label": "See which way luck leans",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "lean",
+            "type": "number"
+          }
+        ],
+        "player_action": true,
+        "available": {
+          "calc": "gte",
+          "of": [
+            {
+              "ref": "resource.hp"
+            },
+            {
+              "lit": 1
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "set",
+            "name": "lean",
+            "type": "number",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gt",
+              "of": [
+                {
+                  "ref": "resource.stuff"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "lean",
+                "type": "number",
+                "value": {
+                  "lit": 1
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "lt",
+              "of": [
+                {
+                  "ref": "resource.stuff"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "lean",
+                "type": "number",
+                "value": {
+                  "lit": -1
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "lean"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "rest",
+        "label": "Rest until your wounds have closed",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [],
+        "player_action": true,
+        "available": {
+          "all": [
+            {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "fight.foes"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            },
+            {
+              "calc": "lt",
+              "of": [
+                {
+                  "ref": "resource.hp"
+                },
+                {
+                  "ref": "resource.max-hp"
+                }
+              ]
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "adjust",
+            "resource": "hp",
+            "set": {
+              "ref": "resource.max-hp"
+            }
+          }
+        ]
+      },
+      {
+        "id": "blow",
+        "label": "How your attack compares",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "harm",
+            "type": "number"
+          }
+        ],
+        "player_action": false,
+        "steps": [
+          {
+            "op": "choice",
+            "as": "how",
+            "type": "number",
+            "prompt": "How do you fight?",
+            "options": [
+              {
+                "id": "warfare",
+                "label": "With a blade: Warfare",
+                "value": {
+                  "lit": 1
+                }
+              },
+              {
+                "id": "strength",
+                "label": "Hand to hand: Strength",
+                "value": {
+                  "lit": 2
+                }
+              },
+              {
+                "id": "psyche",
+                "label": "Mind to mind: Psyche",
+                "value": {
+                  "lit": 3
+                }
+              }
+            ]
+          },
+          {
+            "op": "set",
+            "name": "mine",
+            "type": "number",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "set",
+            "name": "theirs",
+            "type": "number",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "how"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "mine",
+                "type": "number",
+                "value": {
+                  "ref": "resource.rank",
+                  "by": {
+                    "lit": "Warfare"
+                  }
+                }
+              },
+              {
+                "op": "set",
+                "name": "theirs",
+                "type": "number",
+                "value": {
+                  "ref": "aim.resource.warfare"
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "how"
+                },
+                {
+                  "lit": 2
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "mine",
+                "type": "number",
+                "value": {
+                  "ref": "resource.rank",
+                  "by": {
+                    "lit": "Strength"
+                  }
+                }
+              },
+              {
+                "op": "set",
+                "name": "theirs",
+                "type": "number",
+                "value": {
+                  "ref": "aim.resource.strength"
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "how"
+                },
+                {
+                  "lit": 3
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "mine",
+                "type": "number",
+                "value": {
+                  "ref": "resource.rank",
+                  "by": {
+                    "lit": "Psyche"
+                  }
+                }
+              },
+              {
+                "op": "set",
+                "name": "theirs",
+                "type": "number",
+                "value": {
+                  "ref": "aim.resource.psyche"
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "harm",
+            "type": "number",
+            "value": {
+              "lit": 1
+            }
+          },
+          {
+            "op": "set",
+            "name": "gap",
+            "type": "number",
+            "value": {
+              "calc": "sub",
+              "of": [
+                {
+                  "ref": "mine"
+                },
+                {
+                  "ref": "theirs"
+                }
+              ]
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gt",
+              "of": [
+                {
+                  "ref": "gap"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "harm",
+                "type": "number",
+                "value": {
+                  "lit": 2
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "gap"
+                },
+                {
+                  "lit": 25
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "harm",
+                "type": "number",
+                "value": {
+                  "lit": 3
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "gap"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "foe-blow",
+        "label": "How an enemy's attack compares",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "harm",
+            "type": "number"
+          }
+        ],
+        "player_action": false,
+        "steps": [
+          {
+            "op": "set",
+            "name": "harm",
+            "type": "number",
+            "value": {
+              "lit": 1
+            }
+          },
+          {
+            "op": "set",
+            "name": "gap",
+            "type": "number",
+            "value": {
+              "calc": "sub",
+              "of": [
+                {
+                  "ref": "resource.warfare"
+                },
+                {
+                  "ref": "aim.resource.rank",
+                  "by": {
+                    "lit": "Warfare"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gt",
+              "of": [
+                {
+                  "ref": "gap"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "harm",
+                "type": "number",
+                "value": {
+                  "lit": 2
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "gap"
+                },
+                {
+                  "lit": 25
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "harm",
+                "type": "number",
+                "value": {
+                  "lit": 3
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "gap"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "footing",
+        "label": "Change what the fight is about",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          }
+        ],
+        "player_action": false,
+        "steps": [
+          {
+            "op": "choice",
+            "as": "how",
+            "type": "number",
+            "prompt": "What do you make it about?",
+            "options": [
+              {
+                "id": "strength",
+                "label": "Close in and grapple: Strength",
+                "value": {
+                  "lit": 2
+                }
+              },
+              {
+                "id": "psyche",
+                "label": "Meet their mind: Psyche",
+                "value": {
+                  "lit": 3
+                }
+              }
+            ]
+          },
+          {
+            "op": "set",
+            "name": "mine",
+            "type": "number",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "set",
+            "name": "theirs",
+            "type": "number",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "how"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "mine",
+                "type": "number",
+                "value": {
+                  "ref": "resource.rank",
+                  "by": {
+                    "lit": "Warfare"
+                  }
+                }
+              },
+              {
+                "op": "set",
+                "name": "theirs",
+                "type": "number",
+                "value": {
+                  "ref": "aim.resource.warfare"
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "how"
+                },
+                {
+                  "lit": 2
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "mine",
+                "type": "number",
+                "value": {
+                  "ref": "resource.rank",
+                  "by": {
+                    "lit": "Strength"
+                  }
+                }
+              },
+              {
+                "op": "set",
+                "name": "theirs",
+                "type": "number",
+                "value": {
+                  "ref": "aim.resource.strength"
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "how"
+                },
+                {
+                  "lit": 3
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "mine",
+                "type": "number",
+                "value": {
+                  "ref": "resource.rank",
+                  "by": {
+                    "lit": "Psyche"
+                  }
+                }
+              },
+              {
+                "op": "set",
+                "name": "theirs",
+                "type": "number",
+                "value": {
+                  "ref": "aim.resource.psyche"
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gt",
+              "of": [
+                {
+                  "ref": "mine"
+                },
+                {
+                  "ref": "theirs"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "journeys": {
+      "version": 1,
+      "beats": [
+        {
+          "id": "new-turn",
+          "label": "A new turn",
+          "turns": 1,
+          "gives": [
+            {
+              "do": "change",
+              "resource": "actions",
+              "by": 1
+            }
+          ]
+        }
+      ],
+      "fight": {
+        "attacks": [
+          {
+            "id": "strike",
+            "label": "Attack",
+            "needs": [
+              {
+                "is": "resource",
+                "resource": "hp",
+                "at_least": 1
+              }
+            ],
+            "cost": [
+              {
+                "resource": "actions",
+                "amount": 1
+              }
+            ],
+            "check": {
+              "uses": "blow"
+            },
+            "harm": {
+              "resource": "hp",
+              "amount": 0,
+              "from": "harm"
+            }
+          }
+        ],
+        "foes": [
+          {
+            "id": "enemy",
+            "label": "Any enemy",
+            "others": true,
+            "health": "hp",
+            "starts": {
+              "hp": 6,
+              "warfare": 0,
+              "strength": 0,
+              "psyche": 0
+            },
+            "reads": {
+              "hp": "hp",
+              "warfare": "warfare",
+              "strength": "strength",
+              "psyche": "psyche"
+            },
+            "moves": [
+              {
+                "id": "strike",
+                "label": "Strikes",
+                "check": {
+                  "uses": "foe-blow"
+                },
+                "harm": {
+                  "resource": "hp",
+                  "amount": 0,
+                  "from": "harm"
+                }
+              }
+            ]
+          }
+        ],
+        "turn_label": "Let the enemy act",
+        "defeat": {
+          "resource": "hp",
+          "says": "Nobody is left standing."
+        },
+        "defences": [
+          {
+            "id": "footing",
+            "label": "Change the footing",
+            "needs": [
+              {
+                "is": "resource",
+                "resource": "hp",
+                "at_least": 1
+              }
+            ],
+            "check": {
+              "uses": "footing"
+            },
+            "avoids": true
+          }
+        ]
+      }
+    }
+  }
+}

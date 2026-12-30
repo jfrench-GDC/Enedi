@@ -23,7 +23,7 @@ from dmcore.serve import App, build_app, make_server
 from ._util import FakeRoller, hold_presence_stream, signature
 
 HERE = os.path.dirname(__file__)
-DOCK = os.path.join(HERE, "..", "scenarios", "nightmare_dicebound.yaml")
+DOCK = os.path.join(HERE, "python_games", "scenarios", "nightmare_dicebound.yaml")
 TOKEN = "test-token"
 
 

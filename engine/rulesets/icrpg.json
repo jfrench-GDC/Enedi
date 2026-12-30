@@ -1,0 +1,2587 @@
+{
+  "id": "icrpg",
+  "name": "Index Card RPG",
+  "family": "icrpg",
+  "sheet": "icrpg",
+  "creation": {
+    "version": 1,
+    "title": "Hero",
+    "summary": "Life form and type, 6 stat points, 4 effort points, one starting ability and loot, 4 basic loot.",
+    "starts": {
+      "stats.STR": 0,
+      "stats.DEX": 0,
+      "stats.CON": 0,
+      "stats.INT": 0,
+      "stats.WIS": 0,
+      "stats.CHA": 0,
+      "effort_bonus.Basic": 0,
+      "effort_bonus.Weapons": 0,
+      "effort_bonus.Guns": 0,
+      "effort_bonus.Magic": 0,
+      "effort_bonus.Ultimate": 0,
+      "armour": 0,
+      "hearts": 1,
+      "effort": {
+        "Basic": 4,
+        "Weapons": 6,
+        "Guns": 8,
+        "Magic": 10,
+        "Ultimate": 12
+      }
+    },
+    "sections": [
+      {
+        "id": "identity",
+        "title": "Hero",
+        "kind": "fields",
+        "fields": [
+          {
+            "key": "name",
+            "label": "Name",
+            "type": "text",
+            "required": true,
+            "says": "Name your hero."
+          },
+          {
+            "key": "life_form",
+            "label": "Life form",
+            "type": "choice",
+            "options": [
+              {
+                "id": "Human",
+                "label": "Human",
+                "help": "+1 INT, +1 CHA",
+                "gives": [
+                  {
+                    "key": "stats.INT",
+                    "by": 1
+                  },
+                  {
+                    "key": "stats.CHA",
+                    "by": 1
+                  }
+                ]
+              },
+              {
+                "id": "Dwarf",
+                "label": "Dwarf",
+                "help": "+1 STR, +1 CON",
+                "gives": [
+                  {
+                    "key": "stats.STR",
+                    "by": 1
+                  },
+                  {
+                    "key": "stats.CON",
+                    "by": 1
+                  }
+                ]
+              },
+              {
+                "id": "Elf",
+                "label": "Elf",
+                "help": "+1 DEX, +1 CHA",
+                "gives": [
+                  {
+                    "key": "stats.DEX",
+                    "by": 1
+                  },
+                  {
+                    "key": "stats.CHA",
+                    "by": 1
+                  }
+                ]
+              },
+              {
+                "id": "Torton",
+                "label": "Torton",
+                "help": "+1 CON, +1 Magic",
+                "gives": [
+                  {
+                    "key": "stats.CON",
+                    "by": 1
+                  },
+                  {
+                    "key": "effort_bonus.Magic",
+                    "by": 1
+                  }
+                ]
+              },
+              {
+                "id": "Gerblin",
+                "label": "Gerblin",
+                "help": "+1 DEX, +1 Guns",
+                "gives": [
+                  {
+                    "key": "stats.DEX",
+                    "by": 1
+                  },
+                  {
+                    "key": "effort_bonus.Guns",
+                    "by": 1
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "key": "type",
+            "label": "Type",
+            "type": "choice",
+            "options": [
+              {
+                "id": "Warrior",
+                "label": "Warrior"
+              },
+              {
+                "id": "Hunter",
+                "label": "Hunter"
+              },
+              {
+                "id": "Shadow",
+                "label": "Shadow"
+              },
+              {
+                "id": "Bard",
+                "label": "Bard"
+              },
+              {
+                "id": "Mage",
+                "label": "Mage"
+              },
+              {
+                "id": "Priest",
+                "label": "Priest"
+              }
+            ]
+          },
+          {
+            "key": "starting_ability",
+            "label": "Starting ability",
+            "type": "choice",
+            "options": [
+              {
+                "id": "Slayer",
+                "label": "Slayer",
+                "help": "Warrior",
+                "needs": {
+                  "calc": "in",
+                  "of": [
+                    {
+                      "ref": "type"
+                    },
+                    {
+                      "lit": "Warrior"
+                    }
+                  ]
+                },
+                "says": "Slayer is a starting ability for a Warrior."
+              },
+              {
+                "id": "Defender",
+                "label": "Defender",
+                "help": "Warrior",
+                "needs": {
+                  "calc": "in",
+                  "of": [
+                    {
+                      "ref": "type"
+                    },
+                    {
+                      "lit": "Warrior"
+                    }
+                  ]
+                },
+                "says": "Defender is a starting ability for a Warrior."
+              },
+              {
+                "id": "Pit Fighter",
+                "label": "Pit Fighter",
+                "help": "Warrior",
+                "needs": {
+                  "calc": "in",
+                  "of": [
+                    {
+                      "ref": "type"
+                    },
+                    {
+                      "lit": "Warrior"
+                    }
+                  ]
+                },
+                "says": "Pit Fighter is a starting ability for a Warrior."
+              },
+              {
+                "id": "Quick Draw",
+                "label": "Quick Draw",
+                "help": "Hunter",
+                "needs": {
+                  "calc": "in",
+                  "of": [
+                    {
+                      "ref": "type"
+                    },
+                    {
+                      "lit": "Hunter"
+                    }
+                  ]
+                },
+                "says": "Quick Draw is a starting ability for a Hunter."
+              },
+              {
+                "id": "Dead Eye",
+                "label": "Dead Eye",
+                "help": "Hunter",
+                "needs": {
+                  "calc": "in",
+                  "of": [
+                    {
+                      "ref": "type"
+                    },
+                    {
+                      "lit": "Hunter"
+                    }
+                  ]
+                },
+                "says": "Dead Eye is a starting ability for a Hunter."
+              },
+              {
+                "id": "Trap Expert",
+                "label": "Trap Expert",
+                "help": "Hunter",
+                "needs": {
+                  "calc": "in",
+                  "of": [
+                    {
+                      "ref": "type"
+                    },
+                    {
+                      "lit": "Hunter"
+                    }
+                  ]
+                },
+                "says": "Trap Expert is a starting ability for a Hunter."
+              },
+              {
+                "id": "Assassin",
+                "label": "Assassin",
+                "help": "Shadow",
+                "needs": {
+                  "calc": "in",
+                  "of": [
+                    {
+                      "ref": "type"
+                    },
+                    {
+                      "lit": "Shadow"
+                    }
+                  ]
+                },
+                "says": "Assassin is a starting ability for a Shadow."
+              },
+              {
+                "id": "Thief",
+                "label": "Thief",
+                "help": "Shadow",
+                "needs": {
+                  "calc": "in",
+                  "of": [
+                    {
+                      "ref": "type"
+                    },
+                    {
+                      "lit": "Shadow"
+                    }
+                  ]
+                },
+                "says": "Thief is a starting ability for a Shadow."
+              },
+              {
+                "id": "Scout",
+                "label": "Scout",
+                "help": "Shadow",
+                "needs": {
+                  "calc": "in",
+                  "of": [
+                    {
+                      "ref": "type"
+                    },
+                    {
+                      "lit": "Shadow"
+                    }
+                  ]
+                },
+                "says": "Scout is a starting ability for a Shadow."
+              },
+              {
+                "id": "Battle Hymn",
+                "label": "Battle Hymn",
+                "help": "Bard",
+                "needs": {
+                  "calc": "in",
+                  "of": [
+                    {
+                      "ref": "type"
+                    },
+                    {
+                      "lit": "Bard"
+                    }
+                  ]
+                },
+                "says": "Battle Hymn is a starting ability for a Bard."
+              },
+              {
+                "id": "Provoker",
+                "label": "Provoker",
+                "help": "Bard",
+                "needs": {
+                  "calc": "in",
+                  "of": [
+                    {
+                      "ref": "type"
+                    },
+                    {
+                      "lit": "Bard"
+                    }
+                  ]
+                },
+                "says": "Provoker is a starting ability for a Bard."
+              },
+              {
+                "id": "Thespian",
+                "label": "Thespian",
+                "help": "Bard",
+                "needs": {
+                  "calc": "in",
+                  "of": [
+                    {
+                      "ref": "type"
+                    },
+                    {
+                      "lit": "Bard"
+                    }
+                  ]
+                },
+                "says": "Thespian is a starting ability for a Bard."
+              },
+              {
+                "id": "Spell Scholar",
+                "label": "Spell Scholar",
+                "help": "Mage",
+                "needs": {
+                  "calc": "in",
+                  "of": [
+                    {
+                      "ref": "type"
+                    },
+                    {
+                      "lit": "Mage"
+                    }
+                  ]
+                },
+                "says": "Spell Scholar is a starting ability for a Mage."
+              },
+              {
+                "id": "Wild Power",
+                "label": "Wild Power",
+                "help": "Mage",
+                "needs": {
+                  "calc": "in",
+                  "of": [
+                    {
+                      "ref": "type"
+                    },
+                    {
+                      "lit": "Mage"
+                    }
+                  ]
+                },
+                "says": "Wild Power is a starting ability for a Mage."
+              },
+              {
+                "id": "Dark Pact",
+                "label": "Dark Pact",
+                "help": "Mage",
+                "needs": {
+                  "calc": "in",
+                  "of": [
+                    {
+                      "ref": "type"
+                    },
+                    {
+                      "lit": "Mage"
+                    }
+                  ]
+                },
+                "says": "Dark Pact is a starting ability for a Mage."
+              },
+              {
+                "id": "Elemental",
+                "label": "Elemental",
+                "help": "Priest",
+                "needs": {
+                  "calc": "in",
+                  "of": [
+                    {
+                      "ref": "type"
+                    },
+                    {
+                      "lit": "Priest"
+                    }
+                  ]
+                },
+                "says": "Elemental is a starting ability for a Priest."
+              },
+              {
+                "id": "Healer",
+                "label": "Healer",
+                "help": "Priest",
+                "needs": {
+                  "calc": "in",
+                  "of": [
+                    {
+                      "ref": "type"
+                    },
+                    {
+                      "lit": "Priest"
+                    }
+                  ]
+                },
+                "says": "Healer is a starting ability for a Priest."
+              },
+              {
+                "id": "Monk",
+                "label": "Monk",
+                "help": "Priest",
+                "needs": {
+                  "calc": "in",
+                  "of": [
+                    {
+                      "ref": "type"
+                    },
+                    {
+                      "lit": "Priest"
+                    }
+                  ]
+                },
+                "says": "Monk is a starting ability for a Priest."
+              }
+            ]
+          },
+          {
+            "key": "starting_loot",
+            "label": "Starting loot",
+            "type": "choice",
+            "options": [
+              {
+                "id": "Weapon Gem",
+                "label": "Weapon Gem",
+                "help": "Warrior",
+                "needs": {
+                  "calc": "in",
+                  "of": [
+                    {
+                      "ref": "type"
+                    },
+                    {
+                      "lit": "Warrior"
+                    }
+                  ]
+                },
+                "says": "Weapon Gem is starting loot for a Warrior."
+              },
+              {
+                "id": "Shield Glove",
+                "label": "Shield Glove",
+                "help": "Warrior",
+                "needs": {
+                  "calc": "in",
+                  "of": [
+                    {
+                      "ref": "type"
+                    },
+                    {
+                      "lit": "Warrior"
+                    }
+                  ]
+                },
+                "says": "Shield Glove is starting loot for a Warrior."
+              },
+              {
+                "id": "Battle Standard",
+                "label": "Battle Standard",
+                "help": "Warrior",
+                "needs": {
+                  "calc": "in",
+                  "of": [
+                    {
+                      "ref": "type"
+                    },
+                    {
+                      "lit": "Warrior"
+                    }
+                  ]
+                },
+                "says": "Battle Standard is starting loot for a Warrior."
+              },
+              {
+                "id": "Crystal Scope",
+                "label": "Crystal Scope",
+                "help": "Hunter",
+                "needs": {
+                  "calc": "in",
+                  "of": [
+                    {
+                      "ref": "type"
+                    },
+                    {
+                      "lit": "Hunter"
+                    }
+                  ]
+                },
+                "says": "Crystal Scope is starting loot for a Hunter."
+              },
+              {
+                "id": "Arcane Cartridge",
+                "label": "Arcane Cartridge",
+                "help": "Hunter",
+                "needs": {
+                  "calc": "in",
+                  "of": [
+                    {
+                      "ref": "type"
+                    },
+                    {
+                      "lit": "Hunter"
+                    }
+                  ]
+                },
+                "says": "Arcane Cartridge is starting loot for a Hunter."
+              },
+              {
+                "id": "Trap Launcher",
+                "label": "Trap Launcher",
+                "help": "Hunter",
+                "needs": {
+                  "calc": "in",
+                  "of": [
+                    {
+                      "ref": "type"
+                    },
+                    {
+                      "lit": "Hunter"
+                    }
+                  ]
+                },
+                "says": "Trap Launcher is starting loot for a Hunter."
+              },
+              {
+                "id": "Dagger Kit",
+                "label": "Dagger Kit",
+                "help": "Shadow",
+                "needs": {
+                  "calc": "in",
+                  "of": [
+                    {
+                      "ref": "type"
+                    },
+                    {
+                      "lit": "Shadow"
+                    }
+                  ]
+                },
+                "says": "Dagger Kit is starting loot for a Shadow."
+              },
+              {
+                "id": "Spider Claws",
+                "label": "Spider Claws",
+                "help": "Shadow",
+                "needs": {
+                  "calc": "in",
+                  "of": [
+                    {
+                      "ref": "type"
+                    },
+                    {
+                      "lit": "Shadow"
+                    }
+                  ]
+                },
+                "says": "Spider Claws is starting loot for a Shadow."
+              },
+              {
+                "id": "Pocket Cloak",
+                "label": "Pocket Cloak",
+                "help": "Shadow",
+                "needs": {
+                  "calc": "in",
+                  "of": [
+                    {
+                      "ref": "type"
+                    },
+                    {
+                      "lit": "Shadow"
+                    }
+                  ]
+                },
+                "says": "Pocket Cloak is starting loot for a Shadow."
+              },
+              {
+                "id": "Fine Instrument",
+                "label": "Fine Instrument",
+                "help": "Bard",
+                "needs": {
+                  "calc": "in",
+                  "of": [
+                    {
+                      "ref": "type"
+                    },
+                    {
+                      "lit": "Bard"
+                    }
+                  ]
+                },
+                "says": "Fine Instrument is starting loot for a Bard."
+              },
+              {
+                "id": "Heirloom",
+                "label": "Heirloom",
+                "help": "Bard",
+                "needs": {
+                  "calc": "in",
+                  "of": [
+                    {
+                      "ref": "type"
+                    },
+                    {
+                      "lit": "Bard"
+                    }
+                  ]
+                },
+                "says": "Heirloom is starting loot for a Bard."
+              },
+              {
+                "id": "Reverse Cloak",
+                "label": "Reverse Cloak",
+                "help": "Bard",
+                "needs": {
+                  "calc": "in",
+                  "of": [
+                    {
+                      "ref": "type"
+                    },
+                    {
+                      "lit": "Bard"
+                    }
+                  ]
+                },
+                "says": "Reverse Cloak is starting loot for a Bard."
+              },
+              {
+                "id": "Astral Grimoire",
+                "label": "Astral Grimoire",
+                "help": "Mage",
+                "needs": {
+                  "calc": "in",
+                  "of": [
+                    {
+                      "ref": "type"
+                    },
+                    {
+                      "lit": "Mage"
+                    }
+                  ]
+                },
+                "says": "Astral Grimoire is starting loot for a Mage."
+              },
+              {
+                "id": "Memory Ring",
+                "label": "Memory Ring",
+                "help": "Mage",
+                "needs": {
+                  "calc": "in",
+                  "of": [
+                    {
+                      "ref": "type"
+                    },
+                    {
+                      "lit": "Mage"
+                    }
+                  ]
+                },
+                "says": "Memory Ring is starting loot for a Mage."
+              },
+              {
+                "id": "The Master's Skull",
+                "label": "The Master's Skull",
+                "help": "Mage",
+                "needs": {
+                  "calc": "in",
+                  "of": [
+                    {
+                      "ref": "type"
+                    },
+                    {
+                      "lit": "Mage"
+                    }
+                  ]
+                },
+                "says": "The Master's Skull is starting loot for a Mage."
+              },
+              {
+                "id": "Greenstaff",
+                "label": "Greenstaff",
+                "help": "Priest",
+                "needs": {
+                  "calc": "in",
+                  "of": [
+                    {
+                      "ref": "type"
+                    },
+                    {
+                      "lit": "Priest"
+                    }
+                  ]
+                },
+                "says": "Greenstaff is starting loot for a Priest."
+              },
+              {
+                "id": "Book of Truths",
+                "label": "Book of Truths",
+                "help": "Priest",
+                "needs": {
+                  "calc": "in",
+                  "of": [
+                    {
+                      "ref": "type"
+                    },
+                    {
+                      "lit": "Priest"
+                    }
+                  ]
+                },
+                "says": "Book of Truths is starting loot for a Priest."
+              },
+              {
+                "id": "Amber Beads",
+                "label": "Amber Beads",
+                "help": "Priest",
+                "needs": {
+                  "calc": "in",
+                  "of": [
+                    {
+                      "ref": "type"
+                    },
+                    {
+                      "lit": "Priest"
+                    }
+                  ]
+                },
+                "says": "Amber Beads is starting loot for a Priest."
+              }
+            ]
+          },
+          {
+            "key": "concept",
+            "label": "Story",
+            "type": "text",
+            "placeholder": "What just pushed you onto the road?"
+          }
+        ]
+      },
+      {
+        "id": "stat_points",
+        "title": "Stats",
+        "kind": "ratings",
+        "key": "stat_points",
+        "signed": true,
+        "items": [
+          {
+            "name": "STR",
+            "min": 0,
+            "max": 6,
+            "step": 1
+          },
+          {
+            "name": "DEX",
+            "min": 0,
+            "max": 6,
+            "step": 1
+          },
+          {
+            "name": "CON",
+            "min": 0,
+            "max": 6,
+            "step": 1
+          },
+          {
+            "name": "INT",
+            "min": 0,
+            "max": 6,
+            "step": 1
+          },
+          {
+            "name": "WIS",
+            "min": 0,
+            "max": 6,
+            "step": 1
+          },
+          {
+            "name": "CHA",
+            "min": 0,
+            "max": 6,
+            "step": 1
+          }
+        ],
+        "budget": {
+          "label": "Stat points",
+          "total": 6
+        }
+      },
+      {
+        "id": "effort_points",
+        "title": "Effort",
+        "kind": "ratings",
+        "key": "effort_points",
+        "signed": true,
+        "items": [
+          {
+            "name": "Basic",
+            "min": 0,
+            "max": 4,
+            "step": 1
+          },
+          {
+            "name": "Weapons",
+            "min": 0,
+            "max": 4,
+            "step": 1
+          },
+          {
+            "name": "Guns",
+            "min": 0,
+            "max": 4,
+            "step": 1
+          },
+          {
+            "name": "Magic",
+            "min": 0,
+            "max": 4,
+            "step": 1
+          }
+        ],
+        "budget": {
+          "label": "Effort points",
+          "total": 4
+        }
+      },
+      {
+        "id": "loot",
+        "title": "Basic loot",
+        "kind": "picks",
+        "key": "basic_loot",
+        "min": 4,
+        "max": 4,
+        "options": [
+          {
+            "id": "Adventurer's Pack",
+            "label": "Adventurer's Pack"
+          },
+          {
+            "id": "Miner's Pack",
+            "label": "Miner's Pack"
+          },
+          {
+            "id": "Polar Pack",
+            "label": "Polar Pack"
+          },
+          {
+            "id": "Fisherman's Satchel",
+            "label": "Fisherman's Satchel"
+          },
+          {
+            "id": "Mender's Toolbox",
+            "label": "Mender's Toolbox"
+          },
+          {
+            "id": "Healer's Case",
+            "label": "Healer's Case"
+          },
+          {
+            "id": "Climbing Gear",
+            "label": "Climbing Gear"
+          },
+          {
+            "id": "Mixed Armor Garb",
+            "label": "Mixed Armor Garb",
+            "help": "+2 Defense",
+            "gives": [
+              {
+                "key": "armour",
+                "by": 2
+              }
+            ]
+          },
+          {
+            "id": "Heavy Plate and Chain Armor",
+            "label": "Heavy Plate and Chain Armor",
+            "help": "+4 Defense",
+            "gives": [
+              {
+                "key": "armour",
+                "by": 4
+              }
+            ]
+          },
+          {
+            "id": "Common Shield",
+            "label": "Common Shield",
+            "help": "+2 Defense",
+            "gives": [
+              {
+                "key": "armour",
+                "by": 2
+              }
+            ]
+          },
+          {
+            "id": "Iron Shield",
+            "label": "Iron Shield",
+            "help": "+3 Defense",
+            "gives": [
+              {
+                "key": "armour",
+                "by": 3
+              }
+            ]
+          },
+          {
+            "id": "Traveler's Garb",
+            "label": "Traveler's Garb",
+            "help": "+1 Defense",
+            "gives": [
+              {
+                "key": "armour",
+                "by": 1
+              }
+            ]
+          },
+          {
+            "id": "Sword and Scabbard",
+            "label": "Sword and Scabbard"
+          },
+          {
+            "id": "Battle Axe and Harness",
+            "label": "Battle Axe and Harness"
+          },
+          {
+            "id": "Spearman's Kit",
+            "label": "Spearman's Kit"
+          },
+          {
+            "id": "Bow and Quiver",
+            "label": "Bow and Quiver"
+          },
+          {
+            "id": "Crossbow and Bolt Kit",
+            "label": "Crossbow and Bolt Kit"
+          },
+          {
+            "id": "Warhammer",
+            "label": "Warhammer"
+          },
+          {
+            "id": "Great Sword",
+            "label": "Great Sword"
+          },
+          {
+            "id": "Knife Belt",
+            "label": "Knife Belt"
+          },
+          {
+            "id": "Knight's Weapon Kit",
+            "label": "Knight's Weapon Kit"
+          },
+          {
+            "id": "Quarter Staff and Wraps",
+            "label": "Quarter Staff and Wraps"
+          },
+          {
+            "id": "Exotic Weaponry",
+            "label": "Exotic Weaponry"
+          },
+          {
+            "id": "Maps",
+            "label": "Maps"
+          }
+        ]
+      },
+      {
+        "id": "derived",
+        "title": "Your hero",
+        "kind": "derived",
+        "items": [
+          {
+            "key": "max_hp",
+            "label": "HP",
+            "value": {
+              "calc": "mul",
+              "of": [
+                {
+                  "ref": "hearts"
+                },
+                {
+                  "lit": 10
+                }
+              ]
+            }
+          },
+          {
+            "key": "hp",
+            "label": "HP now",
+            "hidden": true,
+            "value": {
+              "ref": "max_hp"
+            }
+          },
+          {
+            "key": "hearts",
+            "label": "Hearts"
+          },
+          {
+            "key": "stats.STR",
+            "label": "STR",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "ref": "stats.STR"
+                },
+                {
+                  "ref": "stat_points.STR"
+                }
+              ]
+            }
+          },
+          {
+            "key": "stats.DEX",
+            "label": "DEX",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "ref": "stats.DEX"
+                },
+                {
+                  "ref": "stat_points.DEX"
+                }
+              ]
+            }
+          },
+          {
+            "key": "stats.CON",
+            "label": "CON",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "ref": "stats.CON"
+                },
+                {
+                  "ref": "stat_points.CON"
+                }
+              ]
+            }
+          },
+          {
+            "key": "stats.INT",
+            "label": "INT",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "ref": "stats.INT"
+                },
+                {
+                  "ref": "stat_points.INT"
+                }
+              ]
+            }
+          },
+          {
+            "key": "stats.WIS",
+            "label": "WIS",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "ref": "stats.WIS"
+                },
+                {
+                  "ref": "stat_points.WIS"
+                }
+              ]
+            }
+          },
+          {
+            "key": "stats.CHA",
+            "label": "CHA",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "ref": "stats.CHA"
+                },
+                {
+                  "ref": "stat_points.CHA"
+                }
+              ]
+            }
+          },
+          {
+            "key": "defense",
+            "label": "Defense",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "lit": 10
+                },
+                {
+                  "ref": "stats.CON"
+                },
+                {
+                  "ref": "armour"
+                }
+              ]
+            }
+          },
+          {
+            "key": "ac",
+            "label": "Defense in a fight",
+            "hidden": true,
+            "value": {
+              "ref": "defense"
+            }
+          },
+          {
+            "key": "effort_bonus.Basic",
+            "label": "Basic (d4)",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "ref": "effort_bonus.Basic"
+                },
+                {
+                  "ref": "effort_points.Basic"
+                }
+              ]
+            }
+          },
+          {
+            "key": "effort_bonus.Weapons",
+            "label": "Weapons (d6)",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "ref": "effort_bonus.Weapons"
+                },
+                {
+                  "ref": "effort_points.Weapons"
+                }
+              ]
+            }
+          },
+          {
+            "key": "effort_bonus.Guns",
+            "label": "Guns (d8)",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "ref": "effort_bonus.Guns"
+                },
+                {
+                  "ref": "effort_points.Guns"
+                }
+              ]
+            }
+          },
+          {
+            "key": "effort_bonus.Magic",
+            "label": "Magic (d10)",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "ref": "effort_bonus.Magic"
+                },
+                {
+                  "ref": "effort_points.Magic"
+                }
+              ]
+            }
+          },
+          {
+            "key": "effort_bonus.Ultimate",
+            "label": "Ultimate (d12)"
+          },
+          {
+            "key": "loot",
+            "label": "Loot",
+            "hidden": true,
+            "value": {
+              "lines": [
+                {
+                  "ref": "starting_loot"
+                },
+                {
+                  "ref": "basic_loot"
+                }
+              ]
+            }
+          },
+          {
+            "key": "features",
+            "label": "Features",
+            "hidden": true,
+            "value": {
+              "lines": [
+                {
+                  "text": [
+                    {
+                      "lit": "Starting ability: "
+                    },
+                    {
+                      "ref": "starting_ability"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "procedures": {
+    "version": 1,
+    "binding_version": 2,
+    "revision": "icrpg-1",
+    "resources": [
+      {
+        "id": "hp",
+        "label": "Hit points",
+        "min": 0,
+        "max": 999,
+        "initial": 10,
+        "owner": "personal",
+        "read": "linked",
+        "sheet": {
+          "entry": "hp"
+        }
+      },
+      {
+        "id": "defense",
+        "label": "Defense",
+        "min": 0,
+        "max": 99,
+        "initial": 10,
+        "owner": "personal",
+        "read": "execution",
+        "sheet": {
+          "entry": "ac"
+        }
+      },
+      {
+        "id": "target",
+        "label": "The room's target",
+        "min": 1,
+        "max": 40,
+        "initial": 12,
+        "owner": "shared"
+      },
+      {
+        "id": "str",
+        "label": "Strength",
+        "min": -20,
+        "max": 50,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "stats.STR"
+        }
+      },
+      {
+        "id": "dex",
+        "label": "Dexterity",
+        "min": -20,
+        "max": 50,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "stats.DEX"
+        }
+      },
+      {
+        "id": "con",
+        "label": "Constitution",
+        "min": -20,
+        "max": 50,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "stats.CON"
+        }
+      },
+      {
+        "id": "int",
+        "label": "Intellect",
+        "min": -20,
+        "max": 50,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "stats.INT"
+        }
+      },
+      {
+        "id": "wis",
+        "label": "Wisdom",
+        "min": -20,
+        "max": 50,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "stats.WIS"
+        }
+      },
+      {
+        "id": "cha",
+        "label": "Charisma",
+        "min": -20,
+        "max": 50,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "stats.CHA"
+        }
+      },
+      {
+        "id": "basic",
+        "label": "Basic effort",
+        "min": -20,
+        "max": 50,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "effort_bonus.Basic"
+        }
+      },
+      {
+        "id": "weapons",
+        "label": "Weapons effort",
+        "min": -20,
+        "max": 50,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "effort_bonus.Weapons"
+        }
+      },
+      {
+        "id": "guns",
+        "label": "Guns effort",
+        "min": -20,
+        "max": 50,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "effort_bonus.Guns"
+        }
+      },
+      {
+        "id": "magic",
+        "label": "Magic effort",
+        "min": -20,
+        "max": 50,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "effort_bonus.Magic"
+        }
+      },
+      {
+        "id": "ultimate",
+        "label": "Ultimate effort",
+        "min": -20,
+        "max": 50,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "effort_bonus.Ultimate"
+        }
+      },
+      {
+        "id": "to-hit",
+        "label": "To hit",
+        "min": -20,
+        "max": 99,
+        "initial": 0,
+        "owner": "personal",
+        "aside": true,
+        "read": "execution",
+        "sheet": {
+          "entry": "to_hit"
+        }
+      },
+      {
+        "id": "actions",
+        "label": "Attacks left this turn",
+        "min": 0,
+        "max": 1,
+        "initial": 1,
+        "owner": "personal"
+      }
+    ],
+    "procedures": [
+      {
+        "id": "attempt",
+        "label": "Attempt something",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "ultimate",
+            "type": "boolean"
+          }
+        ],
+        "player_action": true,
+        "available": {
+          "calc": "gte",
+          "of": [
+            {
+              "ref": "resource.hp"
+            },
+            {
+              "lit": 1
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "choice",
+            "as": "bonus",
+            "type": "number",
+            "prompt": "Which stat?",
+            "options": [
+              {
+                "id": "strength",
+                "label": "Strength",
+                "value": {
+                  "ref": "resource.str"
+                }
+              },
+              {
+                "id": "dexterity",
+                "label": "Dexterity",
+                "value": {
+                  "ref": "resource.dex"
+                }
+              },
+              {
+                "id": "constitution",
+                "label": "Constitution",
+                "value": {
+                  "ref": "resource.con"
+                }
+              },
+              {
+                "id": "intellect",
+                "label": "Intellect",
+                "value": {
+                  "ref": "resource.int"
+                }
+              },
+              {
+                "id": "wisdom",
+                "label": "Wisdom",
+                "value": {
+                  "ref": "resource.wis"
+                }
+              },
+              {
+                "id": "charisma",
+                "label": "Charisma",
+                "value": {
+                  "ref": "resource.cha"
+                }
+              }
+            ]
+          },
+          {
+            "op": "choice",
+            "as": "ease",
+            "type": "number",
+            "prompt": "How hard is it?",
+            "options": [
+              {
+                "id": "as-hard-as-the-room",
+                "label": "As hard as the room",
+                "value": 0
+              },
+              {
+                "id": "easy:-3-less-to-reach",
+                "label": "Easy: 3 less to reach",
+                "value": -3
+              },
+              {
+                "id": "hard:-3-more-to-reach",
+                "label": "Hard: 3 more to reach",
+                "value": 3
+              }
+            ]
+          },
+          {
+            "op": "roll",
+            "as": "die",
+            "count": {
+              "lit": 1
+            },
+            "sides": 20,
+            "mode": "sum",
+            "modifiers": [
+              {
+                "label": "Stat",
+                "value": {
+                  "ref": "bonus"
+                },
+                "source": "stat"
+              }
+            ],
+            "against": {
+              "calc": "add",
+              "of": [
+                {
+                  "ref": "resource.target"
+                },
+                {
+                  "ref": "ease"
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "natural",
+            "type": "number",
+            "value": {
+              "read": "die",
+              "reading": "highest"
+            }
+          },
+          {
+            "op": "set",
+            "name": "ultimate",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "natural"
+                },
+                {
+                  "lit": 20
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "any": [
+                {
+                  "ref": "ultimate"
+                },
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "read": "die",
+                      "reading": "margin"
+                    },
+                    {
+                      "lit": 0
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "work",
+        "label": "Roll effort",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "effort",
+            "type": "number"
+          }
+        ],
+        "player_action": true,
+        "available": {
+          "calc": "gte",
+          "of": [
+            {
+              "ref": "resource.hp"
+            },
+            {
+              "lit": 1
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "choice",
+            "as": "kind",
+            "type": "number",
+            "prompt": "What are you using?",
+            "options": [
+              {
+                "id": "basic",
+                "label": "Bare hands (d4)",
+                "value": 1
+              },
+              {
+                "id": "weapons",
+                "label": "A weapon (d6)",
+                "value": 2
+              },
+              {
+                "id": "guns",
+                "label": "A gun (d8)",
+                "value": 3
+              },
+              {
+                "id": "magic",
+                "label": "Magic (d10)",
+                "value": 4
+              }
+            ]
+          },
+          {
+            "op": "set",
+            "name": "ultimate",
+            "type": "boolean",
+            "value": {
+              "lit": false
+            }
+          },
+          {
+            "op": "set",
+            "name": "effort",
+            "type": "number",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "kind"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "roll",
+                "as": "basic-die",
+                "count": {
+                  "lit": 1
+                },
+                "sides": 4,
+                "mode": "sum",
+                "modifiers": [
+                  {
+                    "label": "Effort",
+                    "value": {
+                      "ref": "resource.basic"
+                    },
+                    "source": "effort"
+                  }
+                ]
+              },
+              {
+                "op": "set",
+                "name": "effort",
+                "type": "number",
+                "value": {
+                  "calc": "add",
+                  "of": [
+                    {
+                      "read": "basic-die",
+                      "reading": "sum"
+                    },
+                    {
+                      "ref": "resource.basic"
+                    }
+                  ]
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "kind"
+                },
+                {
+                  "lit": 2
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "roll",
+                "as": "weapons-die",
+                "count": {
+                  "lit": 1
+                },
+                "sides": 6,
+                "mode": "sum",
+                "modifiers": [
+                  {
+                    "label": "Effort",
+                    "value": {
+                      "ref": "resource.weapons"
+                    },
+                    "source": "effort"
+                  }
+                ]
+              },
+              {
+                "op": "set",
+                "name": "effort",
+                "type": "number",
+                "value": {
+                  "calc": "add",
+                  "of": [
+                    {
+                      "read": "weapons-die",
+                      "reading": "sum"
+                    },
+                    {
+                      "ref": "resource.weapons"
+                    }
+                  ]
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "kind"
+                },
+                {
+                  "lit": 3
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "roll",
+                "as": "guns-die",
+                "count": {
+                  "lit": 1
+                },
+                "sides": 8,
+                "mode": "sum",
+                "modifiers": [
+                  {
+                    "label": "Effort",
+                    "value": {
+                      "ref": "resource.guns"
+                    },
+                    "source": "effort"
+                  }
+                ]
+              },
+              {
+                "op": "set",
+                "name": "effort",
+                "type": "number",
+                "value": {
+                  "calc": "add",
+                  "of": [
+                    {
+                      "read": "guns-die",
+                      "reading": "sum"
+                    },
+                    {
+                      "ref": "resource.guns"
+                    }
+                  ]
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "kind"
+                },
+                {
+                  "lit": 4
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "roll",
+                "as": "magic-die",
+                "count": {
+                  "lit": 1
+                },
+                "sides": 10,
+                "mode": "sum",
+                "modifiers": [
+                  {
+                    "label": "Effort",
+                    "value": {
+                      "ref": "resource.magic"
+                    },
+                    "source": "effort"
+                  }
+                ]
+              },
+              {
+                "op": "set",
+                "name": "effort",
+                "type": "number",
+                "value": {
+                  "calc": "add",
+                  "of": [
+                    {
+                      "read": "magic-die",
+                      "reading": "sum"
+                    },
+                    {
+                      "ref": "resource.magic"
+                    }
+                  ]
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "ref": "ultimate"
+            },
+            "then": [
+              {
+                "op": "roll",
+                "as": "ultimate-die",
+                "count": {
+                  "lit": 1
+                },
+                "sides": 12,
+                "mode": "sum",
+                "modifiers": [
+                  {
+                    "label": "Ultimate",
+                    "value": {
+                      "ref": "resource.ultimate"
+                    },
+                    "source": "ultimate"
+                  }
+                ]
+              },
+              {
+                "op": "set",
+                "name": "effort",
+                "type": "number",
+                "value": {
+                  "calc": "add",
+                  "of": [
+                    {
+                      "ref": "effort"
+                    },
+                    {
+                      "read": "ultimate-die",
+                      "reading": "sum"
+                    },
+                    {
+                      "ref": "resource.ultimate"
+                    }
+                  ]
+                }
+              }
+            ],
+            "else": []
+          }
+        ]
+      },
+      {
+        "id": "strike",
+        "label": "Strike",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "effort",
+            "type": "number"
+          }
+        ],
+        "player_action": false,
+        "steps": [
+          {
+            "op": "choice",
+            "as": "bonus",
+            "type": "number",
+            "prompt": "Which stat?",
+            "options": [
+              {
+                "id": "strength",
+                "label": "Strength",
+                "value": {
+                  "ref": "resource.str"
+                }
+              },
+              {
+                "id": "dexterity",
+                "label": "Dexterity",
+                "value": {
+                  "ref": "resource.dex"
+                }
+              },
+              {
+                "id": "constitution",
+                "label": "Constitution",
+                "value": {
+                  "ref": "resource.con"
+                }
+              },
+              {
+                "id": "intellect",
+                "label": "Intellect",
+                "value": {
+                  "ref": "resource.int"
+                }
+              },
+              {
+                "id": "wisdom",
+                "label": "Wisdom",
+                "value": {
+                  "ref": "resource.wis"
+                }
+              },
+              {
+                "id": "charisma",
+                "label": "Charisma",
+                "value": {
+                  "ref": "resource.cha"
+                }
+              }
+            ]
+          },
+          {
+            "op": "choice",
+            "as": "kind",
+            "type": "number",
+            "prompt": "What are you using?",
+            "options": [
+              {
+                "id": "basic",
+                "label": "Bare hands (d4)",
+                "value": 1
+              },
+              {
+                "id": "weapons",
+                "label": "A weapon (d6)",
+                "value": 2
+              },
+              {
+                "id": "guns",
+                "label": "A gun (d8)",
+                "value": 3
+              },
+              {
+                "id": "magic",
+                "label": "Magic (d10)",
+                "value": 4
+              }
+            ]
+          },
+          {
+            "op": "roll",
+            "as": "die",
+            "count": {
+              "lit": 1
+            },
+            "sides": 20,
+            "mode": "sum",
+            "modifiers": [
+              {
+                "label": "Stat",
+                "value": {
+                  "ref": "bonus"
+                },
+                "source": "stat"
+              }
+            ],
+            "against": {
+              "ref": "aim.resource.defense"
+            }
+          },
+          {
+            "op": "set",
+            "name": "natural",
+            "type": "number",
+            "value": {
+              "read": "die",
+              "reading": "highest"
+            }
+          },
+          {
+            "op": "set",
+            "name": "ultimate",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "natural"
+                },
+                {
+                  "lit": 20
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "any": [
+                {
+                  "ref": "ultimate"
+                },
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "read": "die",
+                      "reading": "margin"
+                    },
+                    {
+                      "lit": 0
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "effort",
+            "type": "number",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "ref": "success"
+            },
+            "then": [
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "kind"
+                    },
+                    {
+                      "lit": 1
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "roll",
+                    "as": "basic-die",
+                    "count": {
+                      "lit": 1
+                    },
+                    "sides": 4,
+                    "mode": "sum",
+                    "modifiers": [
+                      {
+                        "label": "Effort",
+                        "value": {
+                          "ref": "resource.basic"
+                        },
+                        "source": "effort"
+                      }
+                    ]
+                  },
+                  {
+                    "op": "set",
+                    "name": "effort",
+                    "type": "number",
+                    "value": {
+                      "calc": "add",
+                      "of": [
+                        {
+                          "read": "basic-die",
+                          "reading": "sum"
+                        },
+                        {
+                          "ref": "resource.basic"
+                        }
+                      ]
+                    }
+                  }
+                ],
+                "else": []
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "kind"
+                    },
+                    {
+                      "lit": 2
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "roll",
+                    "as": "weapons-die",
+                    "count": {
+                      "lit": 1
+                    },
+                    "sides": 6,
+                    "mode": "sum",
+                    "modifiers": [
+                      {
+                        "label": "Effort",
+                        "value": {
+                          "ref": "resource.weapons"
+                        },
+                        "source": "effort"
+                      }
+                    ]
+                  },
+                  {
+                    "op": "set",
+                    "name": "effort",
+                    "type": "number",
+                    "value": {
+                      "calc": "add",
+                      "of": [
+                        {
+                          "read": "weapons-die",
+                          "reading": "sum"
+                        },
+                        {
+                          "ref": "resource.weapons"
+                        }
+                      ]
+                    }
+                  }
+                ],
+                "else": []
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "kind"
+                    },
+                    {
+                      "lit": 3
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "roll",
+                    "as": "guns-die",
+                    "count": {
+                      "lit": 1
+                    },
+                    "sides": 8,
+                    "mode": "sum",
+                    "modifiers": [
+                      {
+                        "label": "Effort",
+                        "value": {
+                          "ref": "resource.guns"
+                        },
+                        "source": "effort"
+                      }
+                    ]
+                  },
+                  {
+                    "op": "set",
+                    "name": "effort",
+                    "type": "number",
+                    "value": {
+                      "calc": "add",
+                      "of": [
+                        {
+                          "read": "guns-die",
+                          "reading": "sum"
+                        },
+                        {
+                          "ref": "resource.guns"
+                        }
+                      ]
+                    }
+                  }
+                ],
+                "else": []
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "calc": "eq",
+                  "of": [
+                    {
+                      "ref": "kind"
+                    },
+                    {
+                      "lit": 4
+                    }
+                  ]
+                },
+                "then": [
+                  {
+                    "op": "roll",
+                    "as": "magic-die",
+                    "count": {
+                      "lit": 1
+                    },
+                    "sides": 10,
+                    "mode": "sum",
+                    "modifiers": [
+                      {
+                        "label": "Effort",
+                        "value": {
+                          "ref": "resource.magic"
+                        },
+                        "source": "effort"
+                      }
+                    ]
+                  },
+                  {
+                    "op": "set",
+                    "name": "effort",
+                    "type": "number",
+                    "value": {
+                      "calc": "add",
+                      "of": [
+                        {
+                          "read": "magic-die",
+                          "reading": "sum"
+                        },
+                        {
+                          "ref": "resource.magic"
+                        }
+                      ]
+                    }
+                  }
+                ],
+                "else": []
+              },
+              {
+                "op": "branch",
+                "when": {
+                  "ref": "ultimate"
+                },
+                "then": [
+                  {
+                    "op": "roll",
+                    "as": "ultimate-die",
+                    "count": {
+                      "lit": 1
+                    },
+                    "sides": 12,
+                    "mode": "sum",
+                    "modifiers": [
+                      {
+                        "label": "Ultimate",
+                        "value": {
+                          "ref": "resource.ultimate"
+                        },
+                        "source": "ultimate"
+                      }
+                    ]
+                  },
+                  {
+                    "op": "set",
+                    "name": "effort",
+                    "type": "number",
+                    "value": {
+                      "calc": "add",
+                      "of": [
+                        {
+                          "ref": "effort"
+                        },
+                        {
+                          "read": "ultimate-die",
+                          "reading": "sum"
+                        },
+                        {
+                          "ref": "resource.ultimate"
+                        }
+                      ]
+                    }
+                  }
+                ],
+                "else": []
+              }
+            ],
+            "else": []
+          }
+        ]
+      },
+      {
+        "id": "claw",
+        "label": "Roll to hit",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          }
+        ],
+        "player_action": false,
+        "steps": [
+          {
+            "op": "roll",
+            "as": "die",
+            "count": {
+              "lit": 1
+            },
+            "sides": 20,
+            "mode": "sum",
+            "modifiers": [
+              {
+                "label": "To hit",
+                "value": {
+                  "ref": "resource.to-hit"
+                },
+                "source": "to-hit"
+              }
+            ],
+            "against": {
+              "ref": "aim.resource.defense"
+            }
+          },
+          {
+            "op": "set",
+            "name": "natural",
+            "type": "number",
+            "value": {
+              "read": "die",
+              "reading": "highest"
+            }
+          },
+          {
+            "op": "set",
+            "name": "ultimate",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "natural"
+                },
+                {
+                  "lit": 20
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "any": [
+                {
+                  "ref": "ultimate"
+                },
+                {
+                  "calc": "gte",
+                  "of": [
+                    {
+                      "read": "die",
+                      "reading": "margin"
+                    },
+                    {
+                      "lit": 0
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "journeys": {
+      "version": 1,
+      "beats": [
+        {
+          "id": "new-turn",
+          "label": "A new turn",
+          "turns": 1,
+          "gives": [
+            {
+              "do": "change",
+              "resource": "actions",
+              "by": 1
+            }
+          ]
+        }
+      ],
+      "fight": {
+        "attacks": [
+          {
+            "id": "strike",
+            "label": "Attack",
+            "needs": [
+              {
+                "is": "resource",
+                "resource": "hp",
+                "at_least": 1
+              }
+            ],
+            "cost": [
+              {
+                "resource": "actions",
+                "amount": 1
+              }
+            ],
+            "check": {
+              "uses": "strike"
+            },
+            "harm": {
+              "resource": "hp",
+              "amount": 0,
+              "from": "effort"
+            }
+          }
+        ],
+        "foes": [
+          {
+            "id": "enemy",
+            "label": "Any enemy",
+            "others": true,
+            "health": "hp",
+            "starts": {
+              "hp": 10,
+              "defense": 12,
+              "to-hit": 0
+            },
+            "reads": {
+              "hp": "hp",
+              "defense": "ac",
+              "to-hit": "to_hit"
+            },
+            "moves": [
+              {
+                "id": "strike",
+                "label": "Strikes",
+                "check": {
+                  "uses": "claw"
+                },
+                "harm": {
+                  "resource": "hp",
+                  "amount": 0,
+                  "own": true
+                }
+              }
+            ]
+          }
+        ],
+        "turn_label": "Let the enemy act",
+        "defeat": {
+          "resource": "hp",
+          "says": "Nobody is left standing."
+        }
+      }
+    }
+  }
+}

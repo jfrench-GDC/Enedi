@@ -10,7 +10,7 @@ from dmcore.engine import Engine, EngineError
 from dmcore.scenario import Scenario, load_scenario
 from tests._util import FakeRoller
 
-FIXTURE = Path(__file__).resolve().parents[1] / "scenarios" / "fixtures" / "storyteller_minimal.yaml"
+FIXTURE = Path(__file__).resolve().parent / "python_games" / "scenarios" / "fixtures" / "storyteller_minimal.yaml"
 
 
 class TestStorytellerPure(unittest.TestCase):

@@ -55,21 +55,25 @@ pub fn view(s: &Studio) -> CompilerView {
     let Some(book) = s.open_book_doc() else {
         return CompilerView::Unavailable;
     };
-    if book.family != "blank" || book.built_in || book.kernels.is_some() {
+    if !book.holds_its_rules() || book.built_in || book.kernels.is_some() {
         return CompilerView::Unavailable;
     }
     let mut procedures = s.mechanic("procedures").unwrap_or_else(|| json!({}));
     if let Some(object) = procedures.as_object_mut() {
         crate::procedure_ui::author::apply_sheet(s, object);
+    }
+    // A written action may read what the Play tab's rules bring, such as the foes near.
+    let whole = procedures.clone();
+    if let Some(object) = procedures.as_object_mut() {
         // The Play tab's rules have their own checks and become actions of their own.
         if object
             .remove("journeys")
             .is_some_and(|held| !held.is_null())
         {
-            return with_journeys(s, compile(book, procedures));
+            return with_journeys(s, compile(book, procedures, &whole));
         }
     }
-    compile(book, procedures)
+    compile(book, procedures, &whole)
 }
 
 fn with_journeys(s: &Studio, rest: CompilerView) -> CompilerView {
@@ -110,16 +114,18 @@ fn with_journeys(s: &Studio, rest: CompilerView) -> CompilerView {
     }
 }
 
-fn compile(book: &Book, procedures: Value) -> CompilerView {
+/// `whole` is the document with its journeys, which the checks of a written action read.
+fn compile(book: &Book, procedures: Value, whole: &Value) -> CompilerView {
     let source = authored_source(book, &procedures);
     let bundle = compile_bundle(&source);
     if bundle.get("ok").and_then(Value::as_bool) == Some(true) {
         if bundle.get("scope").and_then(Value::as_str) == Some("procedure_document") {
-            return procedure_ready(book, &procedures).unwrap_or_else(|| ready_bundle(&bundle));
+            return procedure_ready(book, &procedures, whole)
+                .unwrap_or_else(|| ready_bundle(&bundle));
         }
         return ready_bundle(&bundle);
     }
-    procedure_view(book, &procedures, &bundle).unwrap_or_else(|| ready_bundle(&bundle))
+    procedure_view(book, &procedures, whole, &bundle).unwrap_or_else(|| ready_bundle(&bundle))
 }
 
 /// Actions a seat can start. `None` when the compiler did not produce a plan.
@@ -267,7 +273,7 @@ fn layout_from_screens(screens: &crate::model::Screens) -> Option<Value> {
 
 /// A procedure document the pin runs is ready only when the procedure
 /// validator accepts it. Kit, world, and book faults still refuse the plan.
-fn procedure_ready(book: &Book, procedures: &Value) -> Option<CompilerView> {
+fn procedure_ready(book: &Book, procedures: &Value, whole: &Value) -> Option<CompilerView> {
     if procedures
         .get("procedures")
         .and_then(Value::as_array)
@@ -275,7 +281,7 @@ fn procedure_ready(book: &Book, procedures: &Value) -> Option<CompilerView> {
     {
         return None;
     }
-    let diagnosed = diagnose_procedures(procedures)?;
+    let diagnosed = diagnose_procedures(whole)?;
     if !diagnosed.is_empty() {
         return Some(CompilerView::Faults(diagnosed));
     }
@@ -298,7 +304,12 @@ fn procedure_ready(book: &Book, procedures: &Value) -> Option<CompilerView> {
 
 /// When the imported-check compiler is the only refusal, the procedure pin is
 /// the runtime. Kit, world, and book faults still refuse the plan.
-fn procedure_view(book: &Book, procedures: &Value, bundle: &Value) -> Option<CompilerView> {
+fn procedure_view(
+    book: &Book,
+    procedures: &Value,
+    whole: &Value,
+    bundle: &Value,
+) -> Option<CompilerView> {
     let rows = bundle.get("diagnostics").and_then(Value::as_array)?;
     if rows.is_empty() {
         return None;
@@ -314,7 +325,7 @@ fn procedure_view(book: &Book, procedures: &Value, bundle: &Value) -> Option<Com
     {
         return None;
     }
-    let diagnosed = diagnose_procedures(procedures)?;
+    let diagnosed = diagnose_procedures(whole)?;
     if !diagnosed.is_empty() {
         return Some(CompilerView::Faults(diagnosed));
     }
@@ -843,9 +854,12 @@ mod tests {
         studio.show_my_rules();
         studio.draft_name = TextEdit::new("Ember Compiler");
         studio.write_ruleset();
-        assert_ne!(studio.open_book_doc().expect("ember").family, "blank");
-        studio.set_mechanic("procedures", glance());
+        // A book from before books held their steps, which its family's game plays.
+        book_mut(&mut studio).family = "ember".into();
         assert!(matches!(view(&studio), CompilerView::Unavailable));
+        // With steps of its own it is checked like any other book.
+        studio.set_mechanic("procedures", glance());
+        assert!(matches!(view(&studio), CompilerView::Ready { .. }));
     }
 
     fn block(id: &str) -> ScreenBlock {

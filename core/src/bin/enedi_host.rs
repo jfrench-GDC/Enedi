@@ -79,7 +79,12 @@ fn main() {
     if env::var_os("ENEDI_HOST_OWNED").is_some() {
         end_with_owner();
     }
-    let campaign = seed_campaign(&seed, &scenario, &campaign_id);
+    let mut campaign = seed_campaign(&seed, &scenario, &campaign_id);
+    // A table asked for named dice throws the same ones each time it is begun.
+    let named = dice.as_deref().and_then(|dice| dice.parse::<i64>().ok());
+    if let Some(named) = named.filter(|_| campaign["seed"].is_null()) {
+        campaign["seed"] = json!(named);
+    }
     let host = NativeHost::open(&path, &campaign_id, campaign)
         .unwrap_or_else(|err| {
             eprintln!("{err}");

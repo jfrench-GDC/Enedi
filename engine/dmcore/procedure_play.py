@@ -56,6 +56,7 @@ class TableRunner(procedures.Runner):
 
     def ensure_actor(self, actor: str) -> None:
         """Seed each personal balance once, preserving stored values on reload."""
+        self._read_dice(actor)
         pending = {
             rid: meta for rid, meta in self.resources.items()
             if meta.get("sheet") is not None
@@ -68,6 +69,17 @@ class TableRunner(procedures.Runner):
         super().ensure_actor(actor)
         for rid in self.unread.get(actor, ()):
             self.values.pop((actor, rid), None)
+
+    def _read_dice(self, actor: str) -> None:
+        """A book may keep each character's own dice on their sheet."""
+        kept = _sheet_dice(self.doc)
+        entity = self.engine.campaign.entities.get(actor)
+        if kept and entity is not None:
+            self.dice[actor] = [
+                {"id": str(die.get("id") or f"die-{n}"), "cap": kept["cap"],
+                 "faces": [dict(face or {}) for face in die.get("faces") or []]}
+                for n, die in enumerate(entity.data.get(kept["sheet"]) or [], 1)
+            ]
 
     def _read_sheet(self, actor: str, pending: dict) -> None:
         if pending:
@@ -101,6 +113,16 @@ class TableRunner(procedures.Runner):
         return faces
 
 
+def _up(engine, row) -> bool:
+    """Whether someone is still up. A book may let health run lower than nought."""
+    doc = engine.procedure_doc if isinstance(engine.procedure_doc, dict) else {}
+    lowest = next((held["out_at"] for held in doc.get("resources") or []
+                   if "out_at" in held and (held.get("sheet") or {}).get("entry") == "hp"), 0)
+    if lowest == 0 or row.hp is None:
+        return bool(row.alive())
+    return row.hp > lowest and "dead" not in (row.conditions or [])
+
+
 def _journey(engine, doc):
     """The saved journey and who is here. Rust opens it, reads it and moves it on."""
     if not isinstance(doc, dict) or not doc.get("journeys"):
@@ -112,11 +134,14 @@ def _journey(engine, doc):
                                    else engine.campaign.id))
     journey["cast"] = {
         row.id: {
-            "kind": row.kind, "name": row.name, "alive": bool(row.alive()),
+            "kind": row.kind, "name": row.name, "alive": _up(engine, row),
             "location": (Engine._actor_here(engine, row) if row.kind == "pc"
                          else row.data.get("location") or ""),
             "template": str(row.data.get("template") or ""),
             "hidden": bool(row.data.get("hidden")),
+            "numbers": {key: value for key, value in row.data.items()
+                        if isinstance(value, int) and not isinstance(value, bool)},
+            "damage": str(row.data.get("damage") or ""),
         }
         for row in engine.campaign.entities.values() if row.kind in ("pc", "npc", "enemy")
     }
@@ -144,6 +169,10 @@ def _keep_journey(engine, state, receipt) -> None:
         engine.campaign.current_location = here.pop()
 
 
+def _sheet_dice(document) -> dict | None:
+    return next((row for row in (document or {}).get("dice") or [] if row.get("sheet")), None)
+
+
 def _keep_sheets(engine, state, source) -> None:
     """Write each balance that lives on a sheet back to it.
 
@@ -151,13 +180,19 @@ def _keep_sheets(engine, state, source) -> None:
     a character who falls is down and a finished foe counts as beaten.
     """
     document = engine.procedure_doc if isinstance(engine.procedure_doc, dict) else {}
+    kept = _sheet_dice(document)
+    for actor, dice in (state.get("dice") or {}).items() if kept else ():
+        if actor in engine.campaign.entities:
+            engine.campaign.entities[actor].data[kept["sheet"]] = [
+                {"id": die["id"], "faces": deepcopy(die["faces"])} for die in dice]
     linked = {row["id"]: row for row in document.get("resources") or [] if row.get("read") == "linked"}
     if not linked:
         return
     held: dict = {}
     for key, value in (state.get("values") or {}).items():
         actor, *_middle, name = json.loads(key) if isinstance(key, str) else key
-        if name in linked and actor in engine.campaign.entities:
+        table = str(name).partition(".")[0]
+        if (name in linked or (linked.get(table) or {}).get("each")) and actor in engine.campaign.entities:
             held.setdefault(actor, {})[name] = value
     for actor, values in held.items():
         row = engine.campaign.entities[actor]
@@ -215,6 +250,8 @@ def _resolve_sheet(entity, binding):
 
     if kind in ("field", "track"):
         return _sheet_number(entity, kind, str(name))
+    if kind == "entry":
+        return _sheet_entry(getattr(entity, "data", None) or {}, str(name))
     if kind == "modifier":
         return blank_play.acting_modifier(entity, str(name))
     if kind == "skill":
@@ -237,6 +274,15 @@ def _resolve_sheet(entity, binding):
         value = (getattr(entity, "data", None) or {}).get(kind)
         return value if isinstance(value, int) and not isinstance(value, bool) else None
     return None
+
+
+def _sheet_entry(data, path):
+    """The number at a path such as ``abilities.STR``, or None."""
+    head, dot, rest = path.partition(".")
+    if path not in data and dot and isinstance(data.get(head), dict):
+        return _sheet_entry(data[head], rest)
+    value = data.get(path)
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
 def _sheet_number(entity, kind, name):
@@ -273,7 +319,7 @@ def _other_seats(engine, actor):
         if (
             seat.id != actor
             and seat.kind == "pc"
-            and seat.alive()
+            and _up(engine, seat)
             and not seat.data.get("hidden")
             and Engine._actor_here(engine, seat) == here
         ):
@@ -433,7 +479,7 @@ def _blocked(engine, runner, actor, row):
     if engine.campaign.procedure_state.get("pending"):
         return _waiting(engine.campaign.procedure_state["pending"], actor)
     entity = engine.campaign.entities.get(actor)
-    if not entity or entity.kind != "pc" or not entity.alive() or runner.ended:
+    if not entity or entity.kind != "pc" or not _up(engine, entity) or runner.ended:
         return "Actor unavailable"
     try:
         runner.ensure_actor(actor)
@@ -549,6 +595,11 @@ def _options(pending, actor):
     if pause.get("participant") and not outstanding:
         return {}
     return {f'answer-{pending["decision"]}-{i}': item for i, item in enumerate(pause.get("options") or [])}
+
+
+def _writes(pending, actor) -> bool:
+    pause = (pending.get("session") or {}).get("pause") or {}
+    return pending.get("actor") == actor and isinstance(pause.get("write"), int)
 
 
 def panel(engine, pc):
@@ -759,12 +810,12 @@ def _offer_view(engine, runner, actor, pending) -> dict:
         "kind": getattr(entity, "kind", None),
         "location": Engine._actor_here(engine, entity) if entity else "",
         "seats": [
-            {"id": seat.id, "name": seat.name, "kind": seat.kind, "alive": bool(seat.alive()),
+            {"id": seat.id, "name": seat.name, "kind": seat.kind, "alive": _up(engine, seat),
              "location": Engine._actor_here(engine, seat), "hidden": bool(seat.data.get("hidden"))}
             for seat in engine.campaign.entities.values() if seat.kind in ("pc", "enemy")
         ],
         "scene_actors": [
-            {"id": other.id, "name": other.name, "kind": other.kind, "alive": other.alive(),
+            {"id": other.id, "name": other.name, "kind": other.kind, "alive": _up(engine, other),
              "location": (Engine._actor_here(engine, other) if other.kind == "pc"
                           else other.data.get("location") or ""),
              "hidden": bool(other.data.get("hidden")),
@@ -772,8 +823,8 @@ def _offer_view(engine, runner, actor, pending) -> dict:
             for other in engine.campaign.entities.values() if other.kind in ("pc", "npc", "enemy")
         ],
         "present": entity is not None,
-        "alive": bool(entity and entity.alive()),
-        "down": bool(entity and entity.hp is not None and entity.hp <= 0
+        "alive": bool(entity and _up(engine, entity)),
+        "down": bool(entity and entity.hp is not None and not _up(engine, entity)
                      and "dead" not in (entity.conditions or [])),
         "ended": bool(runner.ended),
         "pending": None if not pending else {
@@ -792,7 +843,7 @@ def _offer_view(engine, runner, actor, pending) -> dict:
         "pool": runner.pool,
         "blows": runner.blows,
         "wounds": runner.wounds,
-        "values": {json.dumps(list(key)): value for key, value in runner.values.items()},
+        "values": {json.dumps(list(key), ensure_ascii=False): value for key, value in runner.values.items()},
         "known_facts": sorted(
             fact.id for fact in engine.campaign.facts if actor in (fact.known_by or [])
         ),
@@ -1127,7 +1178,7 @@ def _cancel_row(pending, actor):
     return {"id": "cancel", "label": "Cancel", "target": "self", "cost": {}, "targets": [], "blocked": ""}
 
 
-def perform(engine, actor, name, command_id=None, target=None):
+def perform(engine, actor, name, command_id=None, target=None, text=None):
     from .engine import EngineError
 
     executor = ensure_executor(engine)
@@ -1152,6 +1203,8 @@ def perform(engine, actor, name, command_id=None, target=None):
         return _resume(engine, pending, {"option": "cancel"}, command_id=command_id)
     if pending and _reaction_choice(pending, actor, name):
         return _resume(engine, pending, {"reaction": name}, command_id=command_id)
+    if pending and name == f'answer-{pending.get("decision")}-write' and _writes(pending, actor):
+        return _resume(engine, pending, {"text": text}, command_id=command_id)
     if pending:
         item = _options(pending, actor).get(name) if isinstance(name, str) else None
         if not item:

@@ -1176,8 +1176,8 @@ class Scenario:
                 if isinstance(clocks, list) and clocks:
                     data["clocks"] = [dict(row) for row in clocks if isinstance(row, dict)]
                 c.entities[eid] = Entity(
-                    id=eid, kind="enemy", name=enemy.get("name", "enemy"),
-                    data=data,
+                    id=eid, kind="enemy", name=enemy.get("name", "enemy"),  # A written book names numbers of its own.
+                    data={**(enemy.get("numbers") or {}), **data} if runtime.get("kind") == "procedures" else data,
                 )
 
         # Quorum protocol state: Ledger / Frame / Pulse clock on a meta entity.

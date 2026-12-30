@@ -197,6 +197,18 @@ pub fn keep_before_new(
     })
 }
 
+/// Take a campaign out of a save, so that another may start under its name. Whoever
+/// asks has backed it up.
+pub fn make_room(database: &str, campaign: &str) -> Result<(), String> {
+    let mut store = Store::open(database)?;
+    let tx = store.connection_mut().transaction().map_err(sql)?;
+    tx.pragma_update(None, "defer_foreign_keys", "ON")
+        .map_err(sql)?;
+    let games = games_of(&tx, "main", campaign)?;
+    clear(&tx, "main", campaign, &games)?;
+    tx.commit().map_err(sql)
+}
+
 fn has_rows(file: &str, campaign: &str) -> Result<bool, String> {
     if !Path::new(file).exists() {
         return Ok(false);

@@ -598,11 +598,26 @@ fn scenario_command(state: &HostState, connection_id: &Value, command: &Value) -
             None,
         );
     }
-    let saved = match scenario_play::apply(campaign, command, by) {
-        Ok(saved) => saved,
+    let kind = [&command["op"], &command["type"]]
+        .into_iter()
+        .find_map(|word| word.as_str().filter(|word| !word.is_empty()))
+        .unwrap_or("");
+    let done = if !crate::gm_hand::is_op(kind) {
+        scenario_play::apply(campaign, command, by).map(|saved| (saved, Vec::new()))
+    } else if by == Authority::Gm {
+        crate::gm_hand::change(campaign, command).map(|done| (done.campaign, done.said))
+    } else {
+        Err("Only the GM can do that.".into())
+    };
+    let (saved, said) = match done {
+        Ok(done) => done,
         Err(message) => return refusal(state, "REFUSED", message, None),
     };
     let mut next = state.clone();
+    for line in said {
+        next.transcript
+            .push(json!({"connection_id": connection_id, "role": "gm", "text": line}));
+    }
     next.previous = Some(next.campaigns.clone());
     if next.fail_next_save {
         next.fail_next_save = false;
@@ -618,7 +633,7 @@ fn scenario_command(state: &HostState, connection_id: &Value, command: &Value) -
         .insert(campaign_id.to_string(), saved.clone());
     next.receipts.insert(
         id.to_string(),
-        json!({"kind": "scenario", "connection_id": connection_id, "command": command}),
+        json!({"kind": "scenario", "connection_id": connection_id, "seat": seat, "command": command}),
     );
     let view = project_campaign(&saved, &seat, &role);
     ok(
@@ -760,11 +775,20 @@ fn apply_attached(
     }
     // The rules start from the sheets and the scene, which the table knows and
     // a player's own request is never trusted for.
-    let session = match seat_view::session(campaign, session) {
+    let mut session = match seat_view::session(campaign, session) {
         Ok(session) => session,
         Err(err) => return refusal(state, "REFUSED", err, None),
     };
     let mut seen = command.clone();
+    if let Some(answer) = pressed_answer(campaign, &command) {
+        if role_for(state, connection_id, &Value::Null) != "gm" {
+            let seat = answer["actor"].as_str().unwrap_or("");
+            if let Err(body) = may_answer(state, campaign, seat) {
+                return body;
+            }
+        }
+        seen = answer;
+    }
     if matches!(seen["type"].as_str(), Some("play" | "answer")) {
         let actor = seen["actor"].as_str().unwrap_or("").to_string();
         let target = seen["target"].as_str().unwrap_or("").to_string();
@@ -773,7 +797,18 @@ fn apply_attached(
                 Ok(view) => seen["view"] = view,
                 Err(err) => return refusal(state, "REFUSED", err, None),
             }
+            // An action goes by what its own character knows, as its offer
+            // did. An answer goes on with what the action started from.
+            if seen["type"] == "play" {
+                session["facts"] = json!(seat_view::known_facts(campaign, &actor));
+            }
         }
+    }
+    if session["seed_state"]["fair"] != true {
+        // The first roll at this table. A campaign that names its own dice keeps
+        // them, so the same start gives the same game.
+        let seed = campaign["seed"].as_i64().or_else(drawn_seed).unwrap_or(1);
+        session["seed_state"] = crate::executor::fair_dice(seed);
     }
     let mut applied = match apply_command(&session.to_string(), &seen.to_string()) {
         Ok(body) => match serde_json::from_str::<Value>(&body) {
@@ -797,43 +832,13 @@ fn apply_attached(
     let mut next = state.clone();
     next.previous = Some(next.campaigns.clone());
     let mut saved = campaign.clone();
-    if let Some(object) = saved.as_object_mut() {
-        if let Some(session) = applied.get("session") {
-            let mut session = session.clone();
-            // The log goes on with the session, so the next command still knows
-            // this one.
-            if let Some(log) = applied.get("command_log") {
-                session["command_log"] = log.clone();
-            }
-            keep_party_session_seats(&mut session, campaign);
-            tidy_log(&mut session);
-            if let Some(pending) = pending_from_session(&session, &applied) {
-                object.insert("pending".into(), pending);
-            } else {
-                object.remove("pending");
-            }
-            object.insert("session".into(), session);
-        }
-    }
-    own_log_only(&mut applied, command.get("id").and_then(Value::as_str));
-    if let Err(err) = seat_view::write_sheets(&mut saved) {
+    if let Err(err) = keep_session(&mut saved, campaign, &applied) {
         return refusal(state, "REFUSED", err, None);
     }
-    seat_view::keep_journey(&mut saved);
-    scenario_play::settle_rule(&mut saved);
+    own_log_only(&mut applied, command.get("id").and_then(Value::as_str));
     if applied.get("status").and_then(Value::as_str) == Some("completed") {
         let learner = learner(campaign, &session, &command);
-        for fact in applied
-            .pointer("/receipt/grants")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-        {
-            if let Some(learner) = &learner {
-                scenario_play::learn(&mut saved, learner, fact);
-            }
-        }
+        keep_story(&mut saved, &applied, learner.as_deref());
     }
     if next.fail_next_save {
         next.fail_next_save = false;
@@ -898,6 +903,85 @@ fn apply_attached(
         }
     }
     body
+}
+
+/// Put what the rules made of the table back in the campaign.
+pub(crate) fn keep_session(
+    saved: &mut Value,
+    campaign: &Value,
+    applied: &Value,
+) -> Result<(), String> {
+    if let Some(object) = saved.as_object_mut() {
+        if let Some(session) = applied.get("session") {
+            let mut session = session.clone();
+            // The log goes on with the session, so the next command still knows
+            // this one.
+            if let Some(log) = applied.get("command_log") {
+                session["command_log"] = log.clone();
+            }
+            keep_party_session_seats(&mut session, campaign);
+            tidy_log(&mut session);
+            if let Some(pending) = pending_from_session(&session, applied) {
+                object.insert("pending".into(), pending);
+            } else {
+                object.remove("pending");
+            }
+            object.insert("session".into(), session);
+        }
+    }
+    keep_rolls(saved, campaign, applied);
+    seat_view::write_sheets(saved)?;
+    seat_view::keep_journey(saved);
+    scenario_play::settle_rule(saved);
+    Ok(())
+}
+
+/// The dice of the last command that threw any, for the desk to show.
+fn keep_rolls(saved: &mut Value, campaign: &Value, applied: &Value) {
+    let Some(rolls) = applied["rolled"].as_array().filter(|rows| !rows.is_empty()) else {
+        return;
+    };
+    let mut rolls = rolls.clone();
+    for roll in &mut rolls {
+        let rule = roll["procedure"].as_str().unwrap_or("");
+        if roll["visibility"] == "public"
+            && !crate::disclosure::open_dice(&campaign["document"], rule)
+        {
+            // The rule threw these because of something not everyone knows.
+            roll["visibility"] = json!("owner");
+        }
+    }
+    let number = campaign["last_rolls"]["number"].as_i64().unwrap_or(0) + 1;
+    saved["last_rolls"] = json!({"number": number, "rolls": rolls});
+}
+
+/// What a finished rule did to the story: what was learned, found, brought and sent.
+pub(crate) fn keep_story(saved: &mut Value, applied: &Value, learner: Option<&str>) {
+    for fact in applied
+        .pointer("/receipt/grants")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        if let Some(learner) = learner {
+            scenario_play::learn(saved, learner, fact);
+        }
+    }
+    for event in applied["events"].as_array().into_iter().flatten() {
+        let word = |key: &str| event["payload"][key].as_str().unwrap_or("");
+        match event["id"].as_str().filter(|_| event["for"] == "scenario") {
+            Some("aim") => scenario_play::set_aim(saved, word("aim"), word("status")),
+            Some("find") => {
+                if let Some(learner) = learner {
+                    scenario_play::find(saved, learner, word("feature"));
+                }
+            }
+            Some("bring") => scenario_play::bring(saved, word("fight"), word("place")),
+            Some("send") => scenario_play::send(saved, word("person"), word("place")),
+            _ => {}
+        }
+    }
 }
 
 fn prompt(state: &HostState, connection_id: &Value, seat: &Value, role: &Value) -> Value {
@@ -1703,6 +1787,20 @@ fn no_session(state: &HostState) -> Value {
     )
 }
 
+/// A seed nobody can foresee.
+#[cfg(not(target_arch = "wasm32"))]
+fn drawn_seed() -> Option<i64> {
+    let mut bytes = [0u8; 8];
+    getrandom::getrandom(&mut bytes).ok()?;
+    Some(i64::from_le_bytes(bytes))
+}
+
+/// No table is hosted in a browser.
+#[cfg(target_arch = "wasm32")]
+fn drawn_seed() -> Option<i64> {
+    None
+}
+
 fn refusal(state: &HostState, code: &str, message: String, field: Option<&str>) -> Value {
     let mut body = base(false, code, message, state, false);
     if let Some(field) = field {
@@ -1912,6 +2010,29 @@ fn learner(campaign: &Value, session: &Value, command: &Value) -> Option<String>
         .map(str::to_string)
 }
 
+/// Whose answer a paused rule waits for. A question put to several seats at
+/// once names nobody here, and the pause lists them.
+fn asked_seat(session: &Value) -> Value {
+    let pause = &session["pause"];
+    if pause["participants"]
+        .as_array()
+        .is_some_and(|seats| seats.len() > 1)
+    {
+        return json!("");
+    }
+    // The step can name its player, or only say that a player answers. The
+    // question is then for whoever is acting, innermost rule first.
+    let seats = session["seats"].as_array();
+    let frames = session["frames"].as_array().into_iter().flatten().rev();
+    let named = [&session["actor"], &pause["recipient"]]
+        .into_iter()
+        .chain(frames.map(|frame| &frame["actor"]))
+        .filter_map(Value::as_str)
+        .filter(|name| !matches!(*name, "" | "gm" | "player"))
+        .find(|name| seats.is_none_or(|seats| seats.iter().any(|seat| seat == name)));
+    json!(named.unwrap_or(""))
+}
+
 fn pending_from_session(session: &Value, applied: &Value) -> Option<Value> {
     let status = applied.get("status").and_then(Value::as_str).unwrap_or("");
     if !matches!(
@@ -1924,9 +2045,15 @@ fn pending_from_session(session: &Value, applied: &Value) -> Option<Value> {
     if let Some(session) = session.as_object_mut() {
         session.remove("command_log");
     }
+    let pause = &session["pause"];
+    let asked = pause["decision_id"]
+        .as_str()
+        .map_or("pending".into(), |id| {
+            format!("{id}.{}", pause["prompt_epoch"].as_i64().unwrap_or(0))
+        });
     Some(json!({
-        "decision": applied.get("decision").cloned().unwrap_or(json!("pending")),
-        "actor": session.get("actor").cloned().unwrap_or(json!("")),
+        "decision": applied.get("decision").cloned().unwrap_or(json!(asked)),
+        "actor": asked_seat(&session),
         "session": session,
         "status": status,
     }))
@@ -2305,33 +2432,68 @@ fn bind_command(
             bound["inputs"]["actor"] = json!(seat);
         }
         if matches!(kind.as_str(), "answer" | "cancel") {
-            if let Some(pause) = pending_pause(campaign) {
-                let participant = pause
-                    .get("participant")
-                    .and_then(Value::as_str)
-                    .unwrap_or("player");
-                if participant == "gm" {
-                    return Err(refusal(
-                        state,
-                        "GM_PAUSE",
-                        "a player cannot answer or cancel a GM pause".into(),
-                        None,
-                    ));
-                }
-                let actor = pending_actor(campaign).unwrap_or("");
-                if !actor.is_empty() && actor != seat {
-                    return Err(refusal(
-                        state,
-                        "ACTOR_MISMATCH",
-                        "this connection may only act as the seat it claimed".into(),
-                        Some("actor"),
-                    ));
-                }
-            }
+            may_answer(state, campaign, seat)?;
             bound["actor"] = json!(seat);
         }
     }
     Ok(bound)
+}
+
+/// A player answers only a question that was put to them.
+fn may_answer(state: &HostState, campaign: &Value, seat: &str) -> Result<(), Value> {
+    let Some(pause) = pending_pause(campaign) else {
+        return Ok(());
+    };
+    if pause["participant"] == "gm" {
+        return Err(refusal(
+            state,
+            "GM_PAUSE",
+            "a player cannot answer or cancel a GM pause".into(),
+            None,
+        ));
+    }
+    let actor = pending_actor(campaign).unwrap_or("");
+    if !actor.is_empty() && actor != seat {
+        return Err(refusal(
+            state,
+            "ACTOR_MISMATCH",
+            "this connection may only act as the seat it claimed".into(),
+            Some("actor"),
+        ));
+    }
+    Ok(())
+}
+
+/// The answers to an open question are offered beside the actions, so a press
+/// on one arrives as a play. This is the answer it stands for, if it is one.
+fn pressed_answer(campaign: &Value, command: &Value) -> Option<Value> {
+    let pressed = command["procedure"]
+        .as_str()
+        .filter(|_| command["type"] == "play")?;
+    let pause = pending_pause(campaign).filter(|pause| pause.is_object())?;
+    let mut answer = json!({"type": "answer", "actor": command["actor"]});
+    for field in ["schema", "id", "facts"] {
+        if let Some(value) = command.get(field) {
+            answer[field] = value.clone();
+        }
+    }
+    if pressed == "cancel" {
+        answer["type"] = json!("cancel");
+    } else if pause["kind"] == "waiting_reaction" {
+        answer["choice"] = json!({"reaction": pressed});
+    } else {
+        let (decision, index) = pressed.strip_prefix("answer-")?.rsplit_once('-')?;
+        if pending_record(campaign)?["decision"] != decision {
+            return None;
+        }
+        if index == "write" {
+            answer["choice"] = json!({"text": command["text"], "actor": command["actor"]});
+            return Some(answer);
+        }
+        let option = pause["options"].get(index.parse::<usize>().ok()?)?;
+        answer["choice"] = json!({"option": option["id"], "actor": command["actor"]});
+    }
+    Some(answer)
 }
 
 fn pending_pause(campaign: &Value) -> Option<&Value> {
@@ -2499,6 +2661,9 @@ fn visible_result(applied: &Value, campaign: &Value, seat: &str, role: &str) -> 
     let mut result = redact_value(applied, seat, &catalog);
     hide_gm_pause(&mut result);
     hide_piles(&mut result, campaign, seat);
+    if let Some(all) = result.as_object_mut() {
+        all.remove("rolled");
+    }
     result
 }
 
@@ -2600,7 +2765,7 @@ fn rebind_seat(state: &mut HostState, connection_id: &str, seat: &str, claim_id:
     }
 }
 
-fn project_campaign(campaign: &Value, seat: &str, role: &str) -> Value {
+pub(crate) fn project_campaign(campaign: &Value, seat: &str, role: &str) -> Value {
     // The command history belongs to the save. No desk shows it.
     let mut campaign = campaign.clone();
     if let Some(session) = campaign.get_mut("session").and_then(Value::as_object_mut) {
@@ -2608,6 +2773,10 @@ fn project_campaign(campaign: &Value, seat: &str, role: &str) -> Value {
     }
     if role == "gm" {
         return campaign;
+    }
+    // The desk shows the dice through `native_desk`, which leaves out what a seat may not see.
+    if let Some(all) = campaign.as_object_mut() {
+        all.remove("last_rolls");
     }
     let campaign = &campaign;
     let catalog = fact_catalog(campaign, campaign);
@@ -2650,8 +2819,47 @@ fn hide_piles(value: &mut Value, campaign: &Value, seat: &str) {
     hide_pile_maps(value, &doc, seat);
     let visible = visible_card_ids(value);
     let hidden = hidden_card_ids(campaign, &doc, seat);
-    let catalog = catalog_card_ids(&doc);
+    // A card made in play is on no list in the book, only in the save.
+    let written = catalog_card_ids(&doc);
+    let made = (campaign.pointer("/session/cards"))
+        .or_else(|| campaign.pointer("/procedure_state/cards"))
+        .map(|cards| catalog_card_ids(&json!({"cards": cards})))
+        .unwrap_or_default();
+    let secret: Vec<String> = (hidden.iter())
+        .filter(|id| !visible.contains(id))
+        .cloned()
+        .collect();
+    let asked_here = campaign.pointer("/pending/actor").and_then(Value::as_str) == Some(seat);
+    hide_card_words(value, &secret, &written, asked_here);
+    let catalog: Vec<String> = written.into_iter().chain(made).collect();
     hide_hidden_traffic(value, campaign, &doc, &visible, &hidden, &catalog, seat);
+}
+
+/// Take out the words of cards this seat cannot see: a card someone made in
+/// play, and the cards offered to another player.
+fn hide_card_words(value: &mut Value, secret: &[String], written: &[String], asked_here: bool) {
+    match value {
+        Value::Object(map) => {
+            for (key, child) in map.iter_mut() {
+                match (key.as_str(), child) {
+                    ("cards", Value::Array(rows)) => rows.retain(|row| {
+                        let id = crate::piles::card_id(row);
+                        !row.is_object() || !secret.contains(&id) || written.contains(&id)
+                    }),
+                    ("options", Value::Array(rows)) if !asked_here => {
+                        rows.retain(|row| !secret.contains(&crate::piles::card_id(row)))
+                    }
+                    (_, child) => hide_card_words(child, secret, written, asked_here),
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                hide_card_words(item, secret, written, asked_here);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn visible_card_ids(value: &Value) -> Vec<String> {
@@ -5229,6 +5437,26 @@ mod tests {
         assert!(zones.get("bo/hand").is_none(), "{label} {zones}");
         assert!(zones.get("ada/spent").is_none(), "{label} {zones}");
         assert!(zones.get("bo/spent").is_none(), "{label} {zones}");
+    }
+
+    #[test]
+    fn a_card_a_player_wrote_and_kept_is_not_shown_to_the_others() {
+        let mut campaign = lantern_campaign();
+        campaign["session"]["zones"]["ada/hand"] = json!(["lantern_notes", "made-1"]);
+        campaign["session"]["cards"] = json!([
+            {"id": "lantern_notes", "label": "Lantern Notes"},
+            {"id": "made-1", "label": "I know who did it"}
+        ]);
+        campaign["pending"] = json!({"actor": "ada", "pause": {"options": [
+            {"id": "made-1", "label": "I know who did it"}, {"id": "stop", "label": "Stop"}]}});
+        campaign["events"] = json!([{"id": "moved", "card": "made-1"}]);
+        let bo = project_campaign(&campaign, "bo", "player").to_string();
+        assert!(!bo.contains("I know who did it"), "{bo}");
+        assert!(!bo.contains("made-1"), "{bo}");
+        assert!(bo.contains("Stop"), "{bo}");
+        let ada = project_campaign(&campaign, "ada", "player");
+        assert_eq!(ada["session"]["cards"], campaign["session"]["cards"]);
+        assert_eq!(ada["pending"], campaign["pending"]);
     }
 
     #[test]

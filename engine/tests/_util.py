@@ -82,7 +82,7 @@ class BaseTest(unittest.TestCase):
         _drain()
 
 
-def make_campaign(scenario_path: str = "scenarios/ember_hollow.yaml",
+def make_campaign(scenario_path: str = "tests/python_games/scenarios/ember_hollow.yaml",
                   campaign_id: str = "test-camp",
                   db: str = ":memory:") -> tuple:
     """Load the default scenario, build a campaign, and return (scenario, engine, store)."""

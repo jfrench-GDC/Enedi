@@ -75,6 +75,15 @@ def wave3_document(family: str) -> dict:
     return _call(load, str(family))
 
 
+def creation_plan(command: str, plan: dict, sheet: dict | None = None):
+    """Run a rulebook's own creation section: ``check``, ``form`` or ``faults``."""
+    try:
+        from enedi_core import creation_rules as run
+    except ImportError as exc:
+        raise ProcedureError("COMPILER_UNAVAILABLE: install the Rust authoring module") from exc
+    return _call(run, command, json.dumps(plan), json.dumps(sheet or {}))
+
+
 def compile_authoring(document: dict) -> dict:
     """Compile a document in ``AUTHORING_FORMAT``.
 

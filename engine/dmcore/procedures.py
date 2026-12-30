@@ -25,7 +25,7 @@ from .resolution import can_afford, checked_add, margin as shared_margin
 
 VERSION = 1
 
-TYPES = ("number", "boolean", "entity", "collection", "roll", "card", "token", "condition")
+TYPES = ("number", "boolean", "entity", "collection", "roll", "card", "token", "condition", "text", "face")
 SCOPES = ("procedure", "parent", "turn", "encounter", "session", "campaign")
 LIFETIMES = ("temporary", "retained", "persistent")
 VISIBILITY = ("public", "owner", "selected", "gm")
@@ -77,9 +77,9 @@ _STEP_KEYS = {
     "read": _STEP_COMMON | {"roll", "reading", "at"},
     "compare": _STEP_COMMON | {"left", "right", "lower_wins"},
     "set": _STEP_COMMON | {"name", "value", "type"},
-    "adjust": _STEP_COMMON | {"resource", "track", "amount", "set", "target"},
+    "adjust": _STEP_COMMON | {"resource", "by", "track", "amount", "set", "target"},
     "condition": _STEP_COMMON | {"id", "target", "duration", "remove"},
-    "choice": _STEP_COMMON | {"options", "type", "participant", "participants", "prompt", "external"},
+    "choice": _STEP_COMMON | {"options", "type", "participant", "participants", "prompt", "external", "name_as", "write"},
     "wait": _STEP_COMMON | {"kind", "procedure", "optional", "prompt"},
     "call": _STEP_COMMON | {"procedure", "inputs", "max_depth"},
     "repeat": _STEP_COMMON | {"max", "steps", "stop_when", "over"},
@@ -89,10 +89,10 @@ _STEP_KEYS = {
     "draw": _STEP_COMMON | {"from", "to", "count", "reshuffle_from"},
     "shuffle": _STEP_COMMON | {"zone", "into"},
     "move": _STEP_COMMON | {"card", "from", "to"},
-    "place": _STEP_COMMON | {"card", "zone", "label", "text", "cites", "gap", "icons"},
-    "amend": _STEP_COMMON | {"card", "label", "text", "cites", "gap", "icons"},
-    "face": _STEP_COMMON | {"die", "index", "attribute", "resource"},
-    "pool": _STEP_COMMON,
+    "place": _STEP_COMMON | {"card", "new", "zone", "label", "text", "cites", "keep_cites", "gap", "icons"},
+    "amend": _STEP_COMMON | {"card", "label", "text", "cites", "keep_cites", "gap", "icons"},
+    "face": _STEP_COMMON | {"die", "index", "attribute", "resource", "picked", "clear", "new", "sides"},
+    "pool": _STEP_COMMON | {"gives"},
     "react": _STEP_COMMON | {"die", "blow", "attribute", "cost", "defence"},
     "strike": _STEP_COMMON | {"attribute", "damage", "ac", "sides", "cost", "auto_hit", "auto_miss", "penalty"},
     "reveal": _STEP_COMMON | {"card", "zone"},
@@ -205,6 +205,7 @@ def _unknown(row: dict, path: str, allowed: set, diags: list) -> None:
 
 _SHEET_NAMED = frozenset({
     "field", "track", "skill", "action", "investigative", "modifier", "stat", "attribute",
+    "entry",
 })
 _SHEET_FLAGS = frozenset({
     "fate_points", "stress", "retrieve_bonus", "hp", "max_hp", "surges", "hit_dice",
@@ -391,7 +392,7 @@ def diagnose(document: dict) -> list:
             continue
         _unknown(row, path, {
             "id", "label", "min", "max", "initial", "owner", "sheet", "other_write",
-            "type", "visibility", "missing", "read",
+            "type", "visibility", "missing", "read", "aside", "each", "out_at",
         }, diags)
         rid = _id(row.get("id"), path + ".id", diags)
         if rid in resources:
@@ -518,7 +519,7 @@ def diagnose(document: dict) -> list:
         if not isinstance(row, dict):
             diags.append(_diag(path, "a die needs an id, a cap, and faces"))
             continue
-        _unknown(row, path, {"id", "cap", "faces"}, diags)
+        _unknown(row, path, {"id", "cap", "faces", "sheet"}, diags)
         did = _id(row.get("id"), path + ".id", diags)
         if did in dice_ids:
             diags.append(_diag(path, "duplicate die"))
@@ -527,6 +528,8 @@ def diagnose(document: dict) -> list:
         if not _is_int(cap) or int(cap) < 1:
             diags.append(_diag(path + ".cap", "a die needs a positive cap"))
             cap = 0
+        if row.get("sheet"):
+            continue
         faces = row.get("faces")
         if not isinstance(faces, list) or not faces:
             diags.append(_diag(path + ".faces", "a die needs at least one face"))
@@ -632,6 +635,8 @@ def diagnose(document: dict) -> list:
                 }.get(row.get("type"), "number")
         for tid in tracks:
             env[f"track.{tid}"] = "number"
+        if (document.get("journeys") or {}).get("fight"):
+            env["fight.foes"] = "number"
         for zone in document.get("zones") or []:
             if isinstance(zone, dict) and zone.get("id"):
                 env[f"zone.{zone['id']}"] = "collection"
@@ -868,7 +873,7 @@ def _walk_steps(steps, env, assigned, calls, path, diags, resources, procedures=
                             at + ".external",
                             "an external decision names allowed results or a declared domain",
                         ))
-            elif not isinstance(step.get("options"), list) or not step["options"]:
+            elif "write" not in step and (not isinstance(step.get("options"), list) or not step["options"]):
                 diags.append(_diag(at + ".options", "a choice needs options"))
             kind = step.get("type") or "boolean"
             if kind not in TYPES:
@@ -876,12 +881,19 @@ def _walk_steps(steps, env, assigned, calls, path, diags, resources, procedures=
             if step.get("as"):
                 env[str(step["as"])] = kind
                 assigned.add(str(step["as"]))
+            if step.get("name_as"):
+                env[str(step["name_as"])] = "entity"
+                assigned.add(str(step["name_as"]))
             seats = step.get("participants")
             if seats is not None and (
                 not isinstance(seats, list) or len(seats) < 2
                 or any(not isinstance(seat, str) or not seat.strip() for seat in seats)
             ):
                 diags.append(_diag(at + ".participants", "a simultaneous choice names at least two seats"))
+        elif op == "place" and step.get("new") is True:
+            if step.get("as"):
+                env[str(step["as"])] = "card"
+                assigned.add(str(step["as"]))
         elif op == "call":
             callee = str(step.get("procedure") or "")
             calls.append((callee, bool(step.get("max_depth"))))
@@ -906,9 +918,11 @@ def _walk_steps(steps, env, assigned, calls, path, diags, resources, procedures=
                         ))
                 for out in callee_proc.get("outputs") or []:
                     if isinstance(out, dict) and out.get("name"):
-                        produced = str(out["name"])
-                        env[produced] = out.get("type") or "number"
-                        assigned.add(produced)
+                        # Two calls to one procedure are told apart by the call's own name.
+                        own = [f"{step['as']}.{out['name']}"] if step.get("as") else []
+                        for produced in (*own, str(out["name"])):
+                            env[produced] = out.get("type") or "number"
+                            assigned.add(produced)
                 if step.get("as"):
                     env[str(step["as"])] = "number"
                     assigned.add(str(step["as"]))
@@ -3651,7 +3665,7 @@ class Runner:
 
     def _snapshot_state(self) -> dict:
         return {
-            "values": {json.dumps(list(key)) if isinstance(key, tuple) else str(key): value
+            "values": {json.dumps(list(key), ensure_ascii=False) if isinstance(key, tuple) else str(key): value
                        for key, value in self.values.items()},
             "rng": self.rng.to_dict(),
         }
@@ -3676,7 +3690,7 @@ class Runner:
             "zones": self._result_zones(frame),
             "waiting": dict(self.pause) if self.pause else None,
             "session": self.to_dict(),
-            "values": {json.dumps(list(key)) if isinstance(key, tuple) else str(key): value
+            "values": {json.dumps(list(key), ensure_ascii=False) if isinstance(key, tuple) else str(key): value
                        for key, value in self.values.items()},
         }
         if self.settled is not None:
@@ -3712,7 +3726,7 @@ class Runner:
             "force": self.force,
             "queue": self.queue,
             "stepping": self.stepping,
-            "values": {json.dumps(list(key)): value for key, value in self.values.items()},
+            "values": {json.dumps(list(key), ensure_ascii=False): value for key, value in self.values.items()},
             "facts": list(self.facts),
             "zones": self.zones,
             **({"cards": copy.deepcopy(self.cards)} if self.cards != list(self.doc.get("cards") or []) else {}),

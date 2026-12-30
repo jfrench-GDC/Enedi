@@ -13,16 +13,17 @@ from dmcore.serve import App, _request_ctx, build_app
 from tests.test_seats import SeatHTTPCase, TOKEN
 
 HERE = os.path.dirname(__file__)
-SCENARIOS = os.path.join(HERE, "..", "scenarios")
+SCENARIOS = os.path.join(HERE, "python_games", "scenarios")
 
 
 class GmDeskCase(unittest.TestCase):
+    folder = SCENARIOS
     scenario = "nightmare_dicebound"
 
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.app = build_app(
-            os.path.join(SCENARIOS, f"{self.scenario}.yaml"),
+            os.path.join(self.folder, f"{self.scenario}.yaml"),
             db=os.path.join(self.tmp.name, "c.db"), campaign_id="gm-desk",
             provider=ScriptedProvider(["ok"]), token="t", reset=True, manual=True, seed=3,
         )
@@ -211,6 +212,10 @@ class TestPlayerScreen(GmDeskCase):
         sid = self.app.gm_desk().data["sets"][0]["id"]
         self.act(op="set_apply", id=sid)
         self.assertEqual(self.app.state_payload()["shown"]["show"]["title"], "Chapter Two")
+
+
+class TestSound(GmDeskCase):
+    folder = os.path.join(HERE, "..", "scenarios")  # The loops stay beside the shipped adventure.
 
     def test_sound_override_reaches_every_client(self) -> None:
         loop = self.world()["audio"][0]

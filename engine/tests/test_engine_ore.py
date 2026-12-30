@@ -140,7 +140,7 @@ class TestOreDispatch(unittest.TestCase):
 class TestOreFixture(unittest.TestCase):
     def test_minimal_fixture_validates_and_rolls(self):
         here = os.path.dirname(__file__)
-        path = os.path.join(here, "..", "scenarios", "fixtures", "ore_minimal.yaml")
+        path = os.path.join(here, "python_games", "scenarios", "fixtures", "ore_minimal.yaml")
         sc = load_scenario(path)
         self.assertEqual(sc.validate(), [])
         eng = Engine(sc.build_campaign("ore-fix"))

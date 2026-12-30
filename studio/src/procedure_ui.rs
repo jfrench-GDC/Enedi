@@ -102,7 +102,7 @@ pub fn pane(s: &Studio) -> String {
             return edit.text.clone();
         }
     }
-    if procedures(s).is_empty() && s.open_book_doc().is_some_and(|b| b.family != "blank") {
+    if procedures(s).is_empty() && s.open_book_doc().is_some_and(|b| !b.holds_its_rules()) {
         "starter".into()
     } else {
         "procedures".into()
@@ -734,6 +734,7 @@ pub fn inspector(s: &Studio, k: &Kit) -> El {
                             k,
                             &format!("pile-step-{}-{at}", pid(proc)),
                             &step.1,
+                            &wave3::earlier(s, k, proc, at),
                             move |s, field, value| {
                                 edit_selected(s, |row| {
                                     if value.is_null() {
@@ -1948,8 +1949,7 @@ fn cost_editor(s: &Studio, k: &Kit, proc: &Value) -> El {
             false,
             |studio| {
                 crate::find::remember(studio);
-                studio.show_engine_values();
-                studio.draft_mut("@engine.value").text = "reactions_per_round".into();
+                author::open_definitions(studio, "resources", "reaction");
             },
         ));
     }
@@ -2184,9 +2184,7 @@ fn cost_block(k: &Kit, proc: &Value) -> El {
             false,
             |studio| {
                 crate::find::remember(studio);
-                studio.show_engine_values();
-                remember(studio, "@engine.value_section", "");
-                studio.draft_mut("@engine.value").text = "reactions_per_round".into();
+                author::open_definitions(studio, "resources", "reaction");
             },
         ));
     }
@@ -3437,6 +3435,16 @@ pub(crate) fn step_sentence(step: &Value) -> String {
                 .and_then(Value::as_str)
                 .unwrap_or("a track")
         ),
+        "place" if step["new"] == true => "Make a new card".into(),
+        "place" => "Place a card".into(),
+        "amend" => "Change a card".into(),
+        "pool" => "Roll the character’s own dice".into(),
+        "face" if step["new"] == true => "Add a blank die".into(),
+        "face" if step["clear"] == true => "Rub the chosen face blank".into(),
+        "face" => format!(
+            "Add {} to a die face",
+            step["attribute"].as_str().unwrap_or("a mark")
+        ),
         "draw" => "Draw cards".into(),
         "shuffle" => "Shuffle a zone".into(),
         "move" => "Move a card".into(),
@@ -4317,36 +4325,10 @@ fn step_controls(s: &Studio, k: &Kit, at: usize, step: &Value) -> El {
             ));
         }
         "choice" => {
-            if step.get("participants").is_none() {
-                let kind = step
-                    .get("type")
-                    .and_then(Value::as_str)
-                    .unwrap_or("boolean");
-                panel = panel
-                    .child(press(
-                        k,
-                        "Yes or no",
-                        "engine-choice-boolean",
-                        kind == "boolean",
-                        |studio| {
-                            edit_selected(studio, |object| {
-                                object.insert("type".into(), json!("boolean"));
-                            });
-                        },
-                    ))
-                    .child(press(
-                        k,
-                        "A number",
-                        "engine-choice-number",
-                        kind == "number",
-                        |studio| {
-                            edit_selected(studio, |object| {
-                                object.insert("type".into(), json!("number"));
-                            });
-                        },
-                    ));
+            // A player who writes or picks from their own things answers alone.
+            if !matches!(step["type"].as_str(), Some("text" | "card" | "face")) {
+                panel = panel.child(choice_seats(s, k, at, step));
             }
-            panel = panel.child(choice_seats(s, k, at, step));
         }
         "commit" => {
             panel = panel.child(shell::prose(k, "Commit stores the changes made so far."));

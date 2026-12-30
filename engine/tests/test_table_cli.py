@@ -19,7 +19,8 @@ from dmcore.serve import build_app, native_host_bin
 
 ROOT = Path(__file__).resolve().parents[1]
 EMBER = ROOT / "scenarios" / "ember_hollow.yaml"
-MINSTER = ROOT / "scenarios" / "nightmare_dicebound.yaml"
+# The games as they were while Python played them, for what is compared with Python.
+OLDER = ROOT / "tests" / "python_games"
 
 
 @pytest.fixture(autouse=True)
@@ -27,15 +28,17 @@ def host():
     assert native_host_bin(), "build enedi_host before this test"
 
 
-def cli(*args, scenario=EMBER, module="dmcore.cli") -> subprocess.CompletedProcess:
+def cli(*args, scenario=EMBER, module="dmcore.cli", content=None) -> subprocess.CompletedProcess:
     env = os.environ | {"PYTHONPATH": str(ROOT)}
+    if content:
+        env["DM_CONTENT"] = str(content)
     return subprocess.run(
         [sys.executable, "-m", module, "--scenario", str(scenario), *map(str, args)],
         cwd=ROOT, env=env, capture_output=True, text=True, timeout=60)
 
 
-def _reported(scenario: Path) -> list[str]:
-    done = cli("--validate", scenario=scenario)
+def _reported(scenario: Path, content=None) -> list[str]:
+    done = cli("--validate", scenario=scenario, content=content)
     assert done.returncode == 0, done.stderr
     return sorted(line[4:] for line in done.stdout.splitlines() if line.startswith("  - "))
 
@@ -56,13 +59,14 @@ BREAKS = {
 
 @pytest.mark.parametrize("broken", BREAKS)
 def test_validate_reports_what_the_python_check_did(tmp_path, broken):
-    document = deepcopy(yaml.safe_load(EMBER.read_text(encoding="utf-8")))
+    source = OLDER / "scenarios" / "ember_hollow.yaml"
+    document = deepcopy(yaml.safe_load(source.read_text(encoding="utf-8")))
     BREAKS[broken](document)
     path = tmp_path / "ember.yaml"
     path.write_text(yaml.safe_dump(document), encoding="utf-8")
     expected = sorted(load_scenario(str(path)).validate())
     assert expected
-    assert _reported(path) == expected
+    assert _reported(path, OLDER) == expected
 
 
 @pytest.mark.parametrize("change", [
@@ -81,7 +85,15 @@ def test_every_shipped_scenario_is_play_ready():
                if "starting_location" in path.read_text(encoding="utf-8")]
     assert len(shipped) > 5
     for path in shipped:
-        assert sorted(load_scenario(str(path)).validate()) == _reported(path) == []
+        assert _reported(path) == [], path.name
+
+
+def test_validate_reads_the_rules_a_table_plays(tmp_path):
+    document = yaml.safe_load(EMBER.read_text(encoding="utf-8"))
+    document["play"]["topics"][0]["gives"] = [{"do": "learn", "fact": "nobody-wrote-this"}]
+    path = tmp_path / "ember.yaml"
+    path.write_text(yaml.safe_dump(document), encoding="utf-8")
+    assert any("nobody-wrote-this" in line or "fact" in line for line in _reported(path))
 
 
 def test_import_refuses_a_file_that_is_no_scenario(tmp_path):
@@ -96,10 +108,13 @@ def test_import_refuses_a_file_that_is_no_scenario(tmp_path):
 def test_the_demo_shows_a_refused_action_and_leaves_no_files(tmp_path):
     done = cli("--demo", "--seed", 1)
     assert done.returncode == 0, done.stderr
-    assert "ring: pc → halven." in done.stdout
-    # The model asks for the ring again, and the engine refuses.
-    model = done.stdout.split("A model runs the table")[1]
-    assert "You do not have 'ring'." in model
+    person, model = done.stdout.split("A model runs the table")
+    assert "Halven turns the ring over." in person
+    # It is offered once, and the rules say why the second time is refused.
+    assert person.count("[refused]") == 1
+    assert "The path climbs into a cold that has a shape." in model
+    # The model walks somewhere no way leads to, and the table does not follow.
+    assert "[refused] The GM described a move this table does not allow." in model
     assert not list((ROOT / "data").glob("demo*"))
 
 
@@ -115,8 +130,8 @@ def test_a_printed_state_resumes_and_an_unknown_table_is_refused(tmp_path):
 
 
 def test_a_game_saved_before_the_native_host_goes_on(tmp_path):
-    db = tmp_path / "phone.sqlite"
-    app = build_app(str(MINSTER), db=str(db), campaign_id="solo", seed=23, reset=True)
+    db, minster = tmp_path / "phone.sqlite", OLDER / "scenarios" / "nightmare_dicebound.yaml"
+    app = build_app(str(minster), db=str(db), campaign_id="solo", seed=23, reset=True)
     saved = app.engine.campaign.id
     try:
         from dmcore.serve import App
@@ -125,14 +140,14 @@ def test_a_game_saved_before_the_native_host_goes_on(tmp_path):
         assert ok, err
     finally:
         app.store.close()
-    done = cli("--print-state", "--resume", "solo", "--db", db, scenario=MINSTER)
+    done = cli("--print-state", "--resume", "solo", "--db", db, scenario=minster, content=OLDER)
     assert done.returncode == 0, done.stderr
     state = json.loads(done.stdout)
     assert state["campaign_id"] == saved
     assert "You take the Dock Lantern." in [row["text"] for row in state["transcript"]]
     # A second start opens the same copy and does not copy again.
     later = json.loads(cli("--print-state", "--resume", "solo", "--db", db,
-                           scenario=MINSTER).stdout)
+                           scenario=minster, content=OLDER).stdout)
     assert later["campaign_id"] == saved
 
 

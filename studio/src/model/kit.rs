@@ -92,7 +92,7 @@ impl Studio {
         match editor.as_str() {
             "enemies" => {
                 row["hp"] = 8.into();
-                if book.family == "storyteller" {
+                if book.older_family() == "storyteller" {
                     row["pool"] = 4.into();
                     row["soak"] = 1.into();
                 } else {

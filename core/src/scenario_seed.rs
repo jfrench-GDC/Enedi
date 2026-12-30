@@ -38,7 +38,9 @@ pub fn campaign_from_parts(
         .unwrap_or(campaign_id);
     let seats = party_seats(source);
     // Before the stamp, which would make a player action of a helper that does not say.
-    let mut document = input_sources::lower(procedure_document(path, source, beside))?;
+    let document = procedure_document(path, source, beside);
+    let document = crate::journeys::bring(&document, source)?;
+    let mut document = input_sources::lower(document)?;
     stamp_player_actions(&mut document);
     let mut campaign = json!({
         "id": campaign_id,
@@ -54,6 +56,14 @@ pub fn campaign_from_parts(
         "document": document,
         "secret": beside.get("secret").cloned(),
     });
+    let making = source
+        .get("ruleset")
+        .and_then(Value::as_str)
+        .and_then(|ruleset| ruleset_book(path, ruleset))
+        .map_or(Value::Null, |book| crate::own_creation::seed(&book));
+    if !making.is_null() {
+        campaign["making"] = making;
+    }
     if let Some(scenario) = scenario {
         campaign["scenario_revision"] = json!(Store::content_revision(&scenario)?);
         campaign["progress"] = scenario_play::start(&scenario, &seats);
@@ -144,11 +154,10 @@ fn ruleset_procedures(scenario: &Path, source: &Value, ruleset: &str) -> Option<
             continue;
         };
         let Some(procedures) = book.get("procedures").filter(|rows| !rows.is_null()) else {
-            if let Some(mut document) = kernel_document::compile(&book) {
-                kernel_document::deal(&mut document, &book, source);
-                return Some(document);
-            }
-            continue;
+            // The first copy of a rulebook is the one in play, whatever a later folder holds.
+            let mut document = kernel_document::compile(&book)?;
+            kernel_document::deal(&mut document, &book, source);
+            return Some(document);
         };
         if procedures
             .get("procedures")
@@ -157,11 +166,23 @@ fn ruleset_procedures(scenario: &Path, source: &Value, ruleset: &str) -> Option<
         {
             return Some(procedures.clone());
         }
-        if let Some(rows) = procedures.as_array().filter(|rows| !rows.is_empty()) {
-            return Some(json!({"procedures": rows}));
-        }
+        return procedures
+            .as_array()
+            .filter(|rows| !rows.is_empty())
+            .map(|rows| json!({"procedures": rows}));
     }
     None
+}
+
+/// The scenario's rulebook, from the first place that has one.
+fn ruleset_book(scenario: &Path, ruleset: &str) -> Option<Value> {
+    if ruleset.is_empty() || ruleset.contains('/') || ruleset.contains('\\') {
+        return None;
+    }
+    ruleset_candidates(scenario, ruleset)
+        .iter()
+        .filter_map(|path| std::fs::read_to_string(path).ok())
+        .find_map(|text| serde_json::from_str(&text).ok())
 }
 
 fn ruleset_candidates(scenario: &Path, ruleset: &str) -> Vec<PathBuf> {
@@ -174,12 +195,15 @@ fn ruleset_candidates(scenario: &Path, ruleset: &str) -> Vec<PathBuf> {
         );
         paths.push(dir.join("rulesets").join(format!("{ruleset}.json")));
     }
-    if let Ok(root) = std::env::var("DM_CONTENT") {
-        paths.push(
-            PathBuf::from(root)
-                .join("rulesets")
-                .join(format!("{ruleset}.json")),
-        );
+    // The folder a table was told to play from is the only shelf it reads.
+    let named = ["ENEDI_TABLE_CONTENT", "DM_CONTENT"]
+        .iter()
+        .find_map(|name| std::env::var(name).ok().filter(|path| !path.is_empty()));
+    if let Some(shelf) = named.map(|root| PathBuf::from(root).join("rulesets")) {
+        paths.push(shelf.join(format!("{ruleset}.json")));
+        if shelf.is_dir() {
+            return paths;
+        }
     }
     if let Ok(root) = std::env::var("DM_ENGINE_DIR") {
         paths.push(
@@ -222,10 +246,26 @@ mod tests {
     #[test]
     fn a_catalog_scenario_has_no_procedure_list() {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../engine/scenarios/nightmare_dicebound.yaml");
+            .join("../engine/tests/python_games/scenarios/nightmare_dicebound.yaml");
         assert!(scenario_is_catalog(&path).unwrap());
         let campaign = campaign_from_scenario(&path, "minster-requiem").unwrap();
         assert_eq!(campaign["seats"], json!(["pc"]));
+    }
+
+    #[test]
+    fn every_shipped_scenario_plays_from_its_own_rulebook() {
+        let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../engine/scenarios");
+        let mut games = 0;
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            // The journal beside an adventure names no game.
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            if text.lines().any(|line| line.starts_with("ruleset:")) {
+                assert!(!scenario_is_catalog(&path).unwrap(), "{}", path.display());
+                games += 1;
+            }
+        }
+        assert!(games >= 5, "{games}");
     }
 
     #[test]

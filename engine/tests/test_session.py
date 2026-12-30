@@ -165,7 +165,7 @@ class TestSaveResume(BaseTest):
             store2.close()
 
 
-DOCK = "scenarios/nightmare_dicebound.yaml"
+DOCK = "tests/python_games/scenarios/nightmare_dicebound.yaml"
 
 
 class TestDiceboundRoundPreamble(BaseTest):

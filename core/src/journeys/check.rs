@@ -2,7 +2,9 @@
 //! and what to do about it.
 use super::chains::{endless_alarm, endless_arrival};
 use super::expand::{aims_at_target, expand};
-use super::{Boost, Check, Deed, Dice, Effect, Harm, Journeys, Need, Who, VERSION};
+use super::{
+    Boost, Check, Deed, Dice, Effect, Harm, Journeys, Need, Sharper, Who, AIM_STATUSES, VERSION,
+};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -55,6 +57,11 @@ impl Report<'_> {
             "tables" => ("roll table", "Name one under World"),
             "tokens" => ("token", "Name one under World"),
             "rewards" => ("reward", "Name one under Growth"),
+            "aims" => ("aim", "Add one to the adventure"),
+            "foes" => ("foe", "Name one under Fights"),
+            "features" => ("thing to find", "Add one to a place in the adventure"),
+            "people" => ("character", "Add one to the adventure"),
+            "encounters" => ("encounter", "Add one to the adventure"),
             _ => ("entry", "Add it first"),
         };
         if id.trim().is_empty() {
@@ -199,7 +206,12 @@ impl Report<'_> {
                     }
                 }
                 Effect::Go { place } => self.known(&path, "places", place),
-                Effect::Climate { climate } => self.known(&path, "climates", climate),
+                Effect::Climate { climate, place } => {
+                    self.known(&path, "climates", climate);
+                    if !place.is_empty() {
+                        self.known(&path, "places", place);
+                    }
+                }
                 Effect::Gain { item, .. } | Effect::Lose { item, .. } => {
                     self.known(&path, "items", item)
                 }
@@ -218,6 +230,40 @@ impl Report<'_> {
                     }
                 }
                 Effect::Table { table } => self.known(&path, "tables", table),
+                Effect::Aim { aim, status } => {
+                    self.known(&path, "aims", aim);
+                    if !AIM_STATUSES.contains(&status.as_str()) {
+                        self.say(
+                            &path,
+                            "This does not say what becomes of the aim.",
+                            "Choose complete, failed or another status.",
+                        );
+                    }
+                }
+                Effect::Find { feature } => self.known(&path, "features", feature),
+                Effect::Bring { fight, place } => {
+                    self.known(&path, "encounters", fight);
+                    if !place.is_empty() {
+                        self.known(&path, "places", place);
+                    }
+                }
+                Effect::Send { person, place } => {
+                    self.known(&path, "people", person);
+                    if !place.is_empty() {
+                        self.known(&path, "places", place);
+                    }
+                }
+                Effect::Calm { foe } if foe.is_empty() => {}
+                Effect::Calm { foe } => self.known(&path, "foes", foe),
+                Effect::End { outcome } => {
+                    if outcome.trim().is_empty() {
+                        self.say(
+                            &path,
+                            "This does not say how the game ends.",
+                            "Choose won or lost, or write another outcome.",
+                        );
+                    }
+                }
             }
         }
     }
@@ -240,6 +286,16 @@ impl Report<'_> {
                     rows.iter()
                         .any(|row| row.get("name").and_then(Value::as_str) == Some("success"))
                 });
+            for (name, answer) in &check.settled {
+                let asked = row.is_some_and(|row| asks(&row["steps"], name, answer));
+                if row.is_some() && !asked {
+                    self.say(
+                        &path,
+                        "The check no longer asks what this settles, or has no such answer.",
+                        "Choose the answer again, or let the player choose.",
+                    );
+                }
+            }
             if row.is_some() && !decides {
                 self.say(
                     &path,
@@ -356,12 +412,55 @@ impl Report<'_> {
         }
     }
 
-    fn harm(&mut self, path: &str, harm: &Harm) {
+    /// The results of one kind an authored action ends with.
+    fn results(&self, action: &str, kind: &str) -> Vec<&str> {
+        let rows = self.doc["procedures"].as_array().into_iter().flatten();
+        rows.filter(|row| row["id"] == action)
+            .flat_map(|row| row["outputs"].as_array().into_iter().flatten())
+            .filter(|row| row["type"] == kind)
+            .filter_map(|row| row["name"].as_str())
+            .collect()
+    }
+
+    fn harm(&mut self, path: &str, harm: &Harm, check: Option<&Check>) {
+        let uses = check.and_then(|check| check.uses.as_deref()).unwrap_or("");
+        if !harm.twice.is_empty() && !self.results(uses, "boolean").contains(&harm.twice.as_str()) {
+            self.say(
+                path,
+                "The check does not end with the result that doubles this.",
+                "Use a check that gives it, or let the harm stay as it is.",
+            );
+        }
+        if !harm.times.is_empty() && !self.results(uses, "number").contains(&harm.times.as_str()) {
+            self.say(
+                path,
+                "The check does not end with the number that multiplies this.",
+                "Use a check that gives it, or let the harm stay as it is.",
+            );
+        }
+        if harm.sharper != Sharper::All && harm.twice.is_empty() && harm.times.is_empty() {
+            self.say(
+                path,
+                "Nothing makes this blow harder.",
+                "Say when it is doubled, or take this setting out.",
+            );
+        }
+        if !harm.from.is_empty() && !self.results(uses, "number").contains(&harm.from.as_str()) {
+            self.say(
+                path,
+                "The check does not end with the number this harm is.",
+                "Use a check that gives it, or set an amount or dice here.",
+            );
+        }
         self.known(path, "resources", &harm.resource);
         self.personal(path, &harm.resource);
+        if !harm.less.is_empty() {
+            self.known(path, "resources", &harm.less);
+            self.personal(path, &harm.less);
+        }
         if let Some(dice) = &harm.dice {
             self.dice(path, dice);
-        } else if harm.amount < 1 {
+        } else if harm.amount < 1 && !harm.own && harm.from.is_empty() {
             self.say(path, "This does no harm.", "Set an amount or dice.");
         }
     }
@@ -406,6 +505,9 @@ pub(super) fn each_effect(book: &Journeys, see: &mut dyn FnMut(&str, &Effect)) {
     }
     for row in &book.topics {
         deed("topics", &row.deed, see);
+    }
+    for row in &book.doings {
+        deed("doings", &row.deed, see);
     }
     for row in &book.climates {
         list("climates", &row.each_turn, see);
@@ -544,6 +646,18 @@ pub fn diagnose(doc: &Value) -> Vec<Problem> {
     known.insert("tables", own(&mut book.tables.iter().map(|row| &row.id)));
     known.insert("tokens", own(&mut book.tokens.iter().map(|row| &row.id)));
     known.insert("rewards", own(&mut book.rewards.iter().map(|row| &row.id)));
+    known.insert("aims", own(&mut book.aims.iter()));
+    known.insert(
+        "features",
+        own(&mut book.features.iter().map(|row| &row.id)),
+    );
+    known.insert("people", own(&mut book.people.iter().map(|row| &row.id)));
+    known.insert(
+        "encounters",
+        own(&mut book.encounters.iter().map(|row| &row.id)),
+    );
+    let foes = book.fight.iter().flat_map(|fight| &fight.foes);
+    known.insert("foes", own(&mut foes.map(|row| &row.id)));
     let mut report = Report {
         known,
         doc,
@@ -619,6 +733,13 @@ pub fn diagnose(doc: &Value) -> Vec<Problem> {
             );
         }
         report.deed(&at, &topic.deed, true, false);
+    }
+    for (index, doing) in book.doings.iter().enumerate() {
+        let at = format!("doings.{index}");
+        if !doing.place.is_empty() {
+            report.known(&at, "places", &doing.place);
+        }
+        report.deed(&at, &doing.deed, false, false);
     }
     let untended = (book.alarms.iter().enumerate())
         .map(|(index, row)| (format!("alarms.{index}"), &row.gives))
@@ -735,7 +856,7 @@ pub fn diagnose(doc: &Value) -> Vec<Problem> {
             report.need(&format!("{at}.needs.{need}"), rule, false);
         }
         report.effects(&format!("{at}.gives"), &row.gives, Site::Automatic);
-        if row.gives.is_empty() {
+        if row.gives.is_empty() && row.says.trim().is_empty() {
             report.say(
                 &at,
                 "Nothing happens on this schedule.",
@@ -846,13 +967,16 @@ pub fn diagnose(doc: &Value) -> Vec<Problem> {
                     );
                 }
             }
-            report.harm(&format!("{at}.harm"), &row.harm);
+            report.harm(&format!("{at}.harm"), &row.harm, row.deed.check.as_ref());
             report.deed(&at, &row.deed, true, false);
         }
         for (index, row) in fight.defences.iter().enumerate() {
             let at = format!("fight.defences.{index}");
             report.deed(&at, &row.deed, true, false);
-            if row.lessens < 1 && !row.avoids {
+            if let Some(harm) = &row.harm {
+                report.harm(&format!("{at}.harm"), harm, row.deed.check.as_ref());
+            }
+            if row.lessens < 1 && !row.avoids && row.harm.is_none() {
                 report.say(&at, "This defence stops nothing.", "Set what it stops.");
             }
         }
@@ -861,14 +985,14 @@ pub fn diagnose(doc: &Value) -> Vec<Problem> {
             let at = format!("fight.foes.{index}");
             report.known(&format!("{at}.health"), "resources", &foe.health);
             report.personal(&format!("{at}.health"), &foe.health);
-            if !foe.starts.contains_key(&foe.health) {
+            if !foe.starts.contains_key(&foe.health) && !foe.reads.contains_key(&foe.health) {
                 report.say(
                     &format!("{at}.starts"),
                     "This foe starts with no health of its own.",
                     "Set how much it starts with.",
                 );
             }
-            for id in foe.starts.keys() {
+            for id in foe.starts.keys().chain(foe.reads.keys()) {
                 report.known(&format!("{at}.starts"), "resources", id);
                 report.personal(&format!("{at}.starts"), id);
             }
@@ -911,8 +1035,18 @@ pub fn diagnose(doc: &Value) -> Vec<Problem> {
                 if one.harm.is_none() && one.gives.is_empty() {
                     report.say(&at, "This move does nothing.", "Add what it does.");
                 }
+                if let Some(check) = &one.check {
+                    report.check(&at, check, true);
+                    if check.uses.is_some() && (check.opposed.is_some() || !check.plus.is_empty()) {
+                        report.say(
+                            &format!("{at}.check"),
+                            "A check from the Engine page brings its own numbers, so these are not read.",
+                            "Remove the numbers here, or roll dice here instead.",
+                        );
+                    }
+                }
                 if let Some(harm) = &one.harm {
-                    report.harm(&at, harm);
+                    report.harm(&at, harm, one.check.as_ref());
                 }
                 report.effects(&at, &one.gives, Site::Chosen { target: true });
                 if one.answers.iter().any(|id| !defences.contains(id)) {
@@ -924,6 +1058,10 @@ pub fn diagnose(doc: &Value) -> Vec<Problem> {
                 }
             }
             report.effects(&format!("{at}.falls"), &foe.falls, Site::Automatic);
+        }
+        if let Some(lost) = &fight.defeat {
+            report.known("fight.defeat", "resources", &lost.resource);
+            report.personal("fight.defeat", &lost.resource);
         }
     }
     cards(&book, doc, &mut report);
@@ -970,6 +1108,13 @@ pub fn diagnose(doc: &Value) -> Vec<Problem> {
     }
     if let Some(fight) = &book.fight {
         report.unique("fight.foes", fight.foes.iter().map(|r| r.id.clone()));
+        if fight.foes.iter().filter(|foe| foe.others).count() > 1 {
+            report.say(
+                "fight.foes",
+                "Two foes stand for every other enemy, so only the first is used.",
+                "Turn it off on one of them.",
+            );
+        }
         report.unique(
             "fight.defences",
             fight.defences.iter().map(|r| r.deed.id.clone()),
@@ -1163,4 +1308,18 @@ fn cards(book: &Journeys, doc: &Value, report: &mut Report) {
             );
         }
     }
+}
+/// Whether some step asks for `name` and could take `answer`. A choice made from
+/// a character's own numbers is only known at the table.
+fn asks(steps: &Value, name: &str, answer: &str) -> bool {
+    steps.as_array().into_iter().flatten().any(|step| {
+        let here = step["op"] == "choice"
+            && step["as"] == *name
+            && step["options"].as_array().into_iter().flatten().any(|row| {
+                !row["each"].is_null() || row["id"] == *answer || row["label"] == *answer
+            });
+        here || ["then", "else", "steps"]
+            .iter()
+            .any(|key| asks(&step[*key], name, answer))
+    })
 }

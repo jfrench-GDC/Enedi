@@ -1,0 +1,33 @@
+# Minimal Amber Diceless scenario — one room, one ranked PC, one contest.
+id: amber-minimal
+title: Amber Minimal
+ruleset: amber
+
+description: >
+  A short rank contest in a shadowed corridor. No dice — compare Warfare.
+
+starting_location: corridor
+
+setup: >
+  Torchlight crawls along the stone. Someone waits ahead who also knows the Pattern.
+
+locations:
+  - id: corridor
+    name: Shadowed Corridor
+    description: A narrow stretch of corridor between mirrors and night.
+
+objectives:
+  - name: Win the contest
+    description: Outrank the rival in Warfare, or change the footing.
+
+party:
+  - id: corwin
+    name: Corwin
+    ranks:
+      Psyche: 3
+      Strength: 4
+      Endurance: 2
+      Warfare: 1
+    powers:
+      - Pattern
+    stuff: 2

@@ -10,7 +10,7 @@ from dmcore.scenario import Scenario, load_scenario
 from tests._util import FakeRoller
 
 HERE = os.path.dirname(__file__)
-FIXTURE = os.path.join(HERE, "..", "scenarios", "fixtures", "fifth_minimal.yaml")
+FIXTURE = os.path.join(HERE, "python_games", "scenarios", "fixtures", "fifth_minimal.yaml")
 
 
 class TestFifthPure(unittest.TestCase):

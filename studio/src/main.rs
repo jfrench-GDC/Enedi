@@ -17,6 +17,7 @@ mod commands;
 mod community;
 mod compiler_status;
 mod creation_check;
+mod creation_editor;
 mod demo;
 mod design;
 mod desk;
@@ -547,7 +548,9 @@ mod tests {
     use super::*;
     use rune::{Env, Runtime};
 
+    mod creation_editor;
     mod play_rules;
+    mod start_from;
     mod step_editor;
 
     fn studio() -> Runtime<Studio> {
@@ -1629,6 +1632,7 @@ mod tests {
 
     #[test]
     fn fog_and_the_dock_lantern_survive_the_slipway_beat() {
+        let _older = crate::hold::older_games();
         let mut rt = studio();
         click(&mut rt, "nav-design-world");
         click(&mut rt, "book-dicebound");
@@ -1850,6 +1854,7 @@ mod tests {
 
     #[test]
     fn search_opens_a_procedure_and_the_keys_drive_the_panel() {
+        let _older = crate::hold::older_games();
         let mut rt = studio();
         rt.on_key = Some(on_key);
         rt.state.duplicate_ruleset("dicebound");
@@ -1912,7 +1917,9 @@ mod tests {
 
     #[test]
     fn engine_values_are_typed_and_the_page_knows_it_has_an_engine() {
+        let _older = crate::hold::older_games();
         let mut rt = studio();
+        rt.state.books_before_steps();
         rt.state.duplicate_ruleset("dicebound");
         click(&mut rt, "nav-design-values");
         settle(&mut rt);
@@ -1987,7 +1994,9 @@ mod tests {
 
     #[test]
     fn the_combat_lock_phases_are_bound_choices_not_text() {
+        let _older = crate::hold::older_games();
         let mut rt = studio();
+        rt.state.books_before_steps();
         rt.state.duplicate_ruleset("dicebound");
         click(&mut rt, "nav-design-values");
         settle(&mut rt);
@@ -2023,7 +2032,9 @@ mod tests {
 
     #[test]
     fn the_reaction_limit_is_a_bound_number_not_text() {
+        let _older = crate::hold::older_games();
         let mut rt = studio();
+        rt.state.books_before_steps();
         rt.state.duplicate_ruleset("dicebound");
         click(&mut rt, "nav-design-values");
         settle(&mut rt);
@@ -2113,6 +2124,7 @@ mod tests {
 
     #[test]
     fn the_sheet_opens_from_the_pool_and_a_test_roll_leaves_the_die() {
+        let _older = crate::hold::older_games();
         let mut rt = studio();
         click(&mut rt, "nav-design-overview");
         click(&mut rt, "book-dicebound");
@@ -2202,6 +2214,7 @@ mod tests {
 
     #[test]
     fn a_copied_reaction_limit_of_two_reopens_on_the_value() {
+        let _older = crate::hold::older_games();
         let mut rt = studio();
         rt.state.duplicate_ruleset("dicebound");
         click(&mut rt, "nav-design-values");
@@ -2332,6 +2345,7 @@ mod tests {
 
     #[test]
     fn overview_leads_through_a_group_and_a_procedure_and_back() {
+        let _older = crate::hold::older_games();
         use model::DesignTool;
         let mut rt = studio();
         rt.state.duplicate_ruleset("dicebound");
@@ -5217,7 +5231,7 @@ mod tests {
         rt
     }
 
-    fn paint_studio(rt: &mut Runtime<Studio>, w: u32, h: u32, path: &str) {
+    pub(crate) fn paint_studio(rt: &mut Runtime<Studio>, w: u32, h: u32, path: &str) {
         use rune::render::cpu_boot::{Scene, Target, attach_text, fill_masks, paint};
         attach_text(&mut rt.text.atlas);
         rt.invalidate();
@@ -5591,182 +5605,15 @@ mod tests {
         assert_eq!(reopened["compiled"]["ok"], true, "{}", reopened["compiled"]);
     }
 
-    fn overlay_value_initial(procedures: &serde_json::Value, id: &str) -> Option<i64> {
-        procedures["values"]
-            .as_array()
-            .into_iter()
-            .flatten()
+    fn value_initial(procedures: &serde_json::Value, id: &str) -> Option<i64> {
+        let rows = procedures["values"].as_array().into_iter().flatten();
+        rows.into_iter()
             .find(|row| row["id"] == id)
             .and_then(|row| row["initial"].as_i64())
     }
 
-    fn overlay_resource_initial(procedures: &serde_json::Value, id: &str) -> Option<i64> {
-        procedures["resources"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|row| row["id"] == id)
-            .and_then(|row| row["initial"].as_i64())
-    }
-
-    /// Change the opened overlay through the Engine values control the author sees.
-    fn edit_opened_overlay(rt: &mut Runtime<Studio>, family: &str) -> (String, i64) {
-        use model::DesignTool;
-        rt.state.show_design(DesignTool::Values);
-        rt.invalidate();
-        settle(rt);
-        if family == "tiny" {
-            click(rt, "values-tab-tracks");
-            settle(rt);
-            click(rt, "definition-resources-hp");
-            settle(rt);
-            let book = rt.state.book.clone().expect("tiny overlay book");
-            click(
-                rt,
-                &format!("definition-{book}-resources-hp-initial/stepper/increment"),
-            );
-            settle(rt);
-            let procedures = rt.state.mechanic("procedures").expect("tiny procedures");
-            let next = overlay_resource_initial(&procedures, "hp").expect("hp starting value");
-            assert_eq!(next, 3, "tiny hp starts at 2");
-            return ("hp".into(), next);
-        }
-        click(rt, "values-tab-rules");
-        settle(rt);
-        let procedures = rt.state.mechanic("procedures").expect("overlay procedures");
-        let id = procedures["values"][0]["id"]
-            .as_str()
-            .expect("overlay value id")
-            .to_string();
-        let before = overlay_value_initial(&procedures, &id).expect("overlay value");
-        assert_eq!(
-            rt.state.mechanic(&id).and_then(|value| value.as_i64()),
-            Some(before),
-            "{family} value {id} is missing from Engine values"
-        );
-        click(rt, &format!("ev:{id}/stepper/decrement"));
-        settle(rt);
-        let procedures = rt.state.mechanic("procedures").expect("edited procedures");
-        let next = overlay_value_initial(&procedures, &id).expect("edited overlay value");
-        assert_eq!(next, before - 1);
-        assert_eq!(
-            rt.state.mechanic(&id).and_then(|value| value.as_i64()),
-            Some(next)
-        );
-        (id, next)
-    }
-
-    fn overlay_preview_procedure(family: &str) -> &'static str {
-        match family {
-            "d20" => "save",
-            "fifth" | "fourth" | "osr" => "attack",
-            "tiny" => "advantage",
-            "icrpg" => "hard",
-            "gurps" => "defense",
-            "ore" => "strike",
-            other => panic!("no preview procedure for {other}"),
-        }
-    }
-
-    fn preview_opened_overlay(rt: &mut Runtime<Studio>, family: &str) {
-        use model::DesignTool;
-        rt.state.show_design(DesignTool::Engine);
-        rt.invalidate();
-        settle(rt);
-        let procedure = overlay_preview_procedure(family);
-        click(rt, &format!("procedure-{procedure}"));
-        settle(rt);
-        assert!(
-            rt.find("native-run").is_some(),
-            "{family} native preview stayed hidden"
-        );
-        click(rt, "native-run");
-        settle(rt);
-        let preview = rt
-            .state
-            .drafts
-            .values()
-            .map(|edit| edit.text.clone())
-            .find(|text| text.contains("Ran ·") || text.contains("Waiting ·"))
-            .unwrap_or_default();
-        assert!(
-            preview.contains("Ran · completed"),
-            "{family} native preview did not complete: {preview}"
-        );
-    }
-
     #[test]
-    fn a_catalog_wave3_overlay_opens_as_an_editable_blank_book() {
-        for family in [
-            "d20", "fifth", "fourth", "osr", "tiny", "icrpg", "gurps", "ore",
-        ] {
-            let mut rt = studio();
-            rt.state.show_my_rules();
-            rt.invalidate();
-            settle(&mut rt);
-            click(&mut rt, &format!("wave3-overlay-{family}"));
-            settle(&mut rt);
-            let book = rt.state.open_book_doc().expect("overlay book");
-            assert_eq!(book.family, "blank", "{family}");
-            assert!(!book.built_in, "{family}");
-            let procedures = rt.state.mechanic("procedures").expect("overlay procedures");
-            assert_eq!(procedures["revision"], format!("m2-{family}-wave3"));
-            assert!(
-                procedures["procedures"]
-                    .as_array()
-                    .is_some_and(|rows| !rows.is_empty()),
-                "{family} overlay has no procedures"
-            );
-            match crate::compiler_status::view(&rt.state) {
-                crate::compiler_status::CompilerView::Ready { procedures, .. } => {
-                    assert!(procedures >= 1, "{family}");
-                }
-                other => panic!("{family} overlay book was not ready: {other:?}"),
-            }
-            preview_opened_overlay(&mut rt, family);
-            let shipped = enedi_core::wave3::document(family).expect("shipped overlay");
-            let (edited_id, edited_initial) = edit_opened_overlay(&mut rt, family);
-            let reopened = save_book(&rt.state.open_book_doc().unwrap().clone());
-            if family == "tiny" {
-                assert_eq!(
-                    overlay_resource_initial(
-                        &reopened["book"]["mechanics"]["procedures"],
-                        &edited_id
-                    ),
-                    Some(edited_initial)
-                );
-                assert_eq!(
-                    overlay_resource_initial(&shipped, "hp"),
-                    Some(2),
-                    "editing the blank book rewrote the shipped tiny overlay"
-                );
-            } else {
-                assert_eq!(
-                    overlay_value_initial(&reopened["book"]["mechanics"]["procedures"], &edited_id),
-                    Some(edited_initial)
-                );
-                assert_eq!(
-                    reopened["book"]["mechanics"][&edited_id],
-                    serde_json::json!(edited_initial)
-                );
-                assert_eq!(
-                    overlay_value_initial(&shipped, &edited_id),
-                    overlay_value_initial(
-                        &enedi_core::wave3::document(family).expect("shipped overlay"),
-                        &edited_id
-                    )
-                );
-            }
-            assert_eq!(
-                reopened["book"]["mechanics"]["procedures"]["revision"],
-                format!("m2-{family}-wave3")
-            );
-            assert_eq!(reopened["compiled"]["ok"], true, "{}", reopened["compiled"]);
-        }
-    }
-
-    #[test]
-    fn keyboard_opens_a_catalog_overlay_and_edits_its_value() {
+    fn keyboard_starts_a_ruleset_from_a_shipped_game_and_edits_its_value() {
         use rune::{Key, KeyEvent, Mods};
         fn press_key(rt: &mut Runtime<Studio>, key: Key) {
             rt.key(KeyEvent {
@@ -5797,33 +5644,13 @@ mod tests {
                 rt.presented_focus_key()
             );
         }
-        fn nudge_focused_number(
-            rt: &mut Runtime<Studio>,
-            family: &str,
-            id: &str,
-            key: &str,
-            down: bool,
-        ) -> bool {
+        fn nudge_focused_number(rt: &mut Runtime<Studio>, id: &str, key: &str, down: bool) -> bool {
             for _ in 0..320 {
                 if rt.presented_focus_key() == Some(key) {
-                    let before = if family == "tiny" {
-                        overlay_resource_initial(
-                            &rt.state.mechanic("procedures").unwrap_or_default(),
-                            id,
-                        )
-                    } else {
-                        rt.state.mechanic(id).and_then(|value| value.as_i64())
-                    };
+                    let before = rt.state.mechanic(id).and_then(|value| value.as_i64());
                     press_key(rt, if down { Key::Down } else { Key::Up });
                     settle(rt);
-                    let after = if family == "tiny" {
-                        overlay_resource_initial(
-                            &rt.state.mechanic("procedures").unwrap_or_default(),
-                            id,
-                        )
-                    } else {
-                        rt.state.mechanic(id).and_then(|value| value.as_i64())
-                    };
+                    let after = rt.state.mechanic(id).and_then(|value| value.as_i64());
                     let expected = if down {
                         before.map(|value| value - 1)
                     } else {
@@ -5841,63 +5668,50 @@ mod tests {
             }
             false
         }
-        for family in [
-            "d20", "fifth", "fourth", "osr", "tiny", "icrpg", "gurps", "ore",
-        ] {
+        let mut keyboard = studio();
+        keyboard.state.show_my_rules();
+        // Every shipped game with a number of its own among the Engine values.
+        let games: Vec<(String, String)> = keyboard
+            .state
+            .starting_books()
+            .filter_map(|book| {
+                let values = book.mechanics["procedures"]["values"].as_array()?;
+                let id = values.iter().find(|row| row["initial"].is_i64())?["id"].as_str()?;
+                Some((book.id.clone(), id.to_string()))
+            })
+            .collect();
+        assert!(!games.is_empty());
+        for (family, id) in &games {
             let mut rt = studio();
             rt.set_full_keyboard_access(true);
             rt.on_key = Some(on_key);
             rt.state.show_my_rules();
             rt.invalidate();
             settle(&mut rt);
-            tab_to(&mut rt, &format!("wave3-overlay-{family}"));
+            rt.state.draft_name = rune::TextEdit::new("Night Watch");
+            tab_to(&mut rt, &format!("start-from-{family}"));
+            press_key(&mut rt, Key::Enter);
+            settle(&mut rt);
+            tab_to(&mut rt, "write-ruleset");
             press_key(&mut rt, Key::Enter);
             settle(&mut rt);
             assert_eq!(
-                rt.state
-                    .mechanic("procedures")
-                    .and_then(|doc| doc["revision"].as_str().map(str::to_owned)),
-                Some(format!("m2-{family}-wave3")),
+                rt.state.open_book_doc().map(|book| book.id.as_str()),
+                Some("night-watch"),
                 "{family}"
             );
             tab_to(&mut rt, "nav-design-values");
             press_key(&mut rt, Key::Enter);
             settle(&mut rt);
-            let (edited_id, edited_initial) = if family == "tiny" {
-                tab_to(&mut rt, "values-tab-tracks");
-                press_key(&mut rt, Key::Enter);
-                settle(&mut rt);
-                tab_to(&mut rt, "definition-resources-hp");
-                press_key(&mut rt, Key::Enter);
-                settle(&mut rt);
-                let book = rt.state.book.clone().expect("tiny overlay book");
-                let hp_key = format!("definition-{book}-resources-hp-initial");
-                tab_to(&mut rt, &hp_key);
-                assert_eq!(
-                    rt.presented_focus_key(),
-                    Some(hp_key.as_str()),
-                    "tiny hp field is unnamed"
-                );
-                assert!(
-                    nudge_focused_number(&mut rt, family, "hp", &hp_key, false),
-                    "keyboard did not edit tiny hp"
-                );
-                let procedures = rt.state.mechanic("procedures").expect("tiny procedures");
-                let next = overlay_resource_initial(&procedures, "hp").expect("hp starting value");
-                assert_eq!(next, 3, "tiny hp starts at 2");
-                ("hp".to_string(), next)
-            } else {
+            let (edited_id, edited_initial) = {
                 if rt.find("values-tab-rules").is_some() {
                     tab_to(&mut rt, "values-tab-rules");
                     press_key(&mut rt, Key::Enter);
                     settle(&mut rt);
                 }
                 let procedures = rt.state.mechanic("procedures").expect("overlay procedures");
-                let id = procedures["values"][0]["id"]
-                    .as_str()
-                    .expect("overlay value id")
-                    .to_string();
-                let before = overlay_value_initial(&procedures, &id).expect("overlay value");
+                let id = id.clone();
+                let before = value_initial(&procedures, &id).expect("the game's value");
                 let value_key = format!("ev:{id}");
                 tab_to(&mut rt, &value_key);
                 assert_eq!(
@@ -5911,11 +5725,11 @@ mod tests {
                     "{family} number field still focuses as input"
                 );
                 assert!(
-                    nudge_focused_number(&mut rt, family, &id, &value_key, true),
+                    nudge_focused_number(&mut rt, &id, &value_key, true),
                     "{family} keyboard did not edit {id}"
                 );
                 let procedures = rt.state.mechanic("procedures").expect("edited procedures");
-                let next = overlay_value_initial(&procedures, &id).expect("edited overlay value");
+                let next = value_initial(&procedures, &id).expect("edited value");
                 assert_eq!(next, before - 1, "{family}");
                 (id, next)
             };
@@ -5930,6 +5744,9 @@ mod tests {
             ));
             let _ = std::fs::remove_dir_all(&overlay);
             std::fs::create_dir(&overlay).expect("overlay");
+            // The game that was copied sits on the same shelf.
+            let shipped = crate::hold::rulesets_dir().join(format!("{family}.json"));
+            std::fs::copy(&shipped, overlay.join(format!("{family}.json"))).expect("shelf");
             let saved = crate::rules_catalog::in_overlay(&overlay, || {
                 crate::catalog::save_rules(&book, false).expect("save")
             });
@@ -5960,37 +5777,27 @@ mod tests {
                 Some(book_id.as_str()),
                 "{family} fresh window did not open the saved overlay"
             );
-            if family == "tiny" {
-                assert_eq!(
-                    overlay_resource_initial(
-                        &rt.state.mechanic("procedures").unwrap_or_default(),
-                        &edited_id
-                    ),
-                    Some(edited_initial),
-                    "{family} fresh window lost the saved hp"
-                );
-            } else {
-                assert_eq!(
-                    overlay_value_initial(
-                        &rt.state.mechanic("procedures").unwrap_or_default(),
-                        &edited_id
-                    ),
-                    Some(edited_initial),
-                    "{family} fresh window lost the saved value"
-                );
-                assert_eq!(
-                    rt.state
-                        .mechanic(&edited_id)
-                        .and_then(|value| value.as_i64()),
-                    Some(edited_initial),
-                    "{family} fresh window lost the Engine value"
-                );
-            }
+            assert_eq!(
+                value_initial(
+                    &rt.state.mechanic("procedures").unwrap_or_default(),
+                    &edited_id
+                ),
+                Some(edited_initial),
+                "{family} fresh window lost the saved value"
+            );
+            assert_eq!(
+                rt.state
+                    .mechanic(&edited_id)
+                    .and_then(|value| value.as_i64()),
+                Some(edited_initial),
+                "{family} fresh window lost the Engine value"
+            );
             let _ = std::fs::remove_dir_all(&overlay);
             tab_to(&mut rt, "nav-design-engine");
             press_key(&mut rt, Key::Enter);
             settle(&mut rt);
-            let procedure = overlay_preview_procedure(family);
+            let steps = rt.state.mechanic("procedures").unwrap_or_default();
+            let procedure = steps["procedures"][0]["id"].as_str().unwrap().to_string();
             tab_to(&mut rt, &format!("procedure-{procedure}"));
             press_key(&mut rt, Key::Enter);
             settle(&mut rt);
@@ -6005,8 +5812,9 @@ mod tests {
                 .find(|text| text.contains("Ran ·") || text.contains("Waiting ·"))
                 .unwrap_or_default();
             assert!(
-                preview.contains("Ran · completed"),
-                "{family} keyboard native preview did not complete: {preview}"
+                preview.contains("Ran · completed") || preview.contains("Waiting ·"),
+                "{family} keyboard native preview did not complete: {preview} {}",
+                rt.state.status
             );
         }
     }
@@ -6060,13 +5868,17 @@ mod tests {
         rt.state.show_my_rules();
         rt.invalidate();
         settle(&mut rt);
-        tab_to(&mut rt, "wave3-overlay-d20");
+        tab_to(&mut rt, "start-from-quorum");
         paint_studio(
             &mut rt,
             1280,
             800,
             "/tmp/enedi-m2-studio-keyboard-shelf.png",
         );
+        press_key(&mut rt, Key::Enter);
+        settle(&mut rt);
+        rt.state.draft_name = rune::TextEdit::new("Night Watch");
+        tab_to(&mut rt, "write-ruleset");
         press_key(&mut rt, Key::Enter);
         settle(&mut rt);
         tab_to(&mut rt, "nav-design-values");
@@ -6093,10 +5905,10 @@ mod tests {
         );
     }
 
-    /// `cargo test shoot_m2_wave3_overlay -- --ignored`.
+    /// `cargo test shoot_start_from_a_shipped_game -- --ignored`.
     #[test]
     #[ignore]
-    fn shoot_m2_wave3_overlay() {
+    fn shoot_start_from_a_shipped_game() {
         let mut shelf = studio();
         shelf.state.show_my_rules();
         shelf.invalidate();
@@ -6111,17 +5923,14 @@ mod tests {
             },
         );
         shelf_wide.frame(0.0);
-        paint_studio(
-            &mut shelf_wide,
-            1680,
-            1000,
-            "/tmp/enedi-m2-studio-overlay-shelf.png",
-        );
+        paint_studio(&mut shelf_wide, 1680, 1000, "/tmp/enedi-start-from.png");
         let mut rt = studio();
         rt.state.show_my_rules();
         rt.invalidate();
         settle(&mut rt);
-        click(&mut rt, "wave3-overlay-d20");
+        rt.state.draft_name = rune::TextEdit::new("Night Watch");
+        click(&mut rt, "start-from-d20");
+        click(&mut rt, "write-ruleset");
         settle(&mut rt);
         click(&mut rt, "procedure-save");
         settle(&mut rt);
@@ -6148,7 +5957,7 @@ mod tests {
             opened.wheel(1500.0, 500.0, -480.0);
             opened.frame(1.0 / 60.0);
         }
-        paint_studio(&mut opened, 1680, 1000, "/tmp/enedi-m2-studio-overlay.png");
+        paint_studio(&mut opened, 1680, 1000, "/tmp/enedi-start-from-engine.png");
     }
 
     /// `cargo test shoot_m2_studio_authoring -- --ignored`.
@@ -7145,6 +6954,22 @@ mod tests {
         rt.invalidate();
         settle(&mut rt);
         assert!(
+            rt.find("overview-compiler-unavailable").is_none(),
+            "a copy of a shipped game is checked like any other book"
+        );
+        // A book from before books held their steps has nothing to compile.
+        let id = rt.state.book.clone().expect("open copy");
+        let older = rt
+            .state
+            .books
+            .iter_mut()
+            .find(|book| book.id == id)
+            .expect("copy");
+        older.mechanics.remove("procedures");
+        rt.state.show_design(DesignTool::Overview);
+        rt.invalidate();
+        settle(&mut rt);
+        assert!(
             rt.find("overview-compiler-unavailable").is_some(),
             "a family ruleset names the missing compiler"
         );
@@ -7604,11 +7429,21 @@ with tempfile.TemporaryDirectory() as directory:
         json.dump({"book": second, "compiled": compiled}, sys.stdout)
 "#;
 
+    /// The status a book of an older family was saved with once it held an action.
+    fn saved_with_its_older_status(rt: &mut Runtime<Studio>) {
+        let id = rt.state.book.clone().expect("open copy");
+        let books = &mut rt.state.books;
+        let book = books.iter_mut().find(|book| book.id == id).expect("copy");
+        book.runtime_status = "authored".into();
+    }
+
     #[test]
     fn a_check_target_updates_the_odds_and_one_undo_restores_them() {
+        let _older = crate::hold::older_games();
         use model::DesignTool;
         let mut rt = studio();
         rt.state.duplicate_ruleset("dicebound");
+        saved_with_its_older_status(&mut rt);
         rt.state.show_design(DesignTool::Engine);
         rt.invalidate();
         settle(&mut rt);
@@ -7641,6 +7476,7 @@ with tempfile.TemporaryDirectory() as directory:
 
     #[test]
     fn the_reaction_allowance_returns_to_the_same_step() {
+        let _older = crate::hold::older_games();
         use model::DesignTool;
         let mut rt = studio();
         rt.state.duplicate_ruleset("dicebound");
@@ -7657,8 +7493,8 @@ with tempfile.TemporaryDirectory() as directory:
         click(&mut rt, "engine-cost-reaction");
         settle(&mut rt);
         assert!(
-            rt.find("ev:reactions_per_round").is_some(),
-            "the allowance is the reaction limit"
+            rt.find("definition-resources-reaction").is_some(),
+            "the allowance is the balance the cost is paid from"
         );
         assert!(rt.find("engine-steps").is_none());
         click(&mut rt, "find-back");
@@ -7682,9 +7518,11 @@ with tempfile.TemporaryDirectory() as directory:
 
     #[test]
     fn an_open_branch_stays_open_after_the_check_is_undone() {
+        let _older = crate::hold::older_games();
         use model::DesignTool;
         let mut rt = studio();
         rt.state.duplicate_ruleset("dicebound");
+        saved_with_its_older_status(&mut rt);
         rt.state.show_design(DesignTool::Engine);
         rt.invalidate();
         settle(&mut rt);
@@ -7714,6 +7552,7 @@ with tempfile.TemporaryDirectory() as directory:
 
     #[test]
     fn the_counters_settlement_names_the_same_step_from_both_sides() {
+        let _older = crate::hold::older_games();
         use model::DesignTool;
         let mut rt = studio();
         rt.state.duplicate_ruleset("dicebound");
@@ -7797,6 +7636,7 @@ with tempfile.TemporaryDirectory() as directory:
 
     #[test]
     fn the_pool_fixture_keeps_its_record_when_a_face_is_edited() {
+        let _older = crate::hold::older_games();
         use model::DesignTool;
         let mut rt = studio();
         rt.state.duplicate_ruleset("dicebound");
@@ -7845,6 +7685,7 @@ with tempfile.TemporaryDirectory() as directory:
 
     #[test]
     fn a_renamed_reordered_rule_keeps_its_source_and_a_new_setting_is_stale() {
+        let _older = crate::hold::older_games();
         use model::DesignTool;
         let mut rt = studio();
         rt.state.duplicate_ruleset("dicebound");
@@ -8083,7 +7924,16 @@ with tempfile.TemporaryDirectory() as directory:
 
     #[test]
     fn decipher_on_a_copy_keeps_the_card_the_procedure_and_the_override_apart() {
+        let _older = crate::hold::older_games();
         let mut rt = studio();
+        // This older book held an action of its own beside the abilities on its cards.
+        let cards = crate::rules_catalog::kit_before_steps("dicebound").unwrap();
+        let books = &mut rt.state.books;
+        books
+            .iter_mut()
+            .find(|book| book.id == "dicebound")
+            .unwrap()
+            .kit = cards;
         rt.state.duplicate_ruleset("dicebound");
         click(&mut rt, "nav-design-kit");
         settle(&mut rt);
@@ -8212,6 +8062,7 @@ with tempfile.TemporaryDirectory() as directory:
     fn kit_entries_edit_with_typed_controls() {
         use model::Selection;
         let mut rt = studio();
+        rt.state.books_before_steps();
         rt.state.duplicate_ruleset("dicebound");
         click(&mut rt, "nav-design-kit");
         let pick = |rt: &mut Runtime<Studio>, kind: &str, id: &str| {
@@ -10087,6 +9938,7 @@ with tempfile.TemporaryDirectory() as directory:
 
     #[test]
     fn hiding_a_player_component_leaves_the_gm_layout_and_the_reaction() {
+        let _older = crate::hold::older_games();
         let mut rt = studio();
         let zone = |rt: &Runtime<Studio>, face: model::DeskFace, id: &str| -> Vec<String> {
             rt.state

@@ -735,7 +735,6 @@ fn placeholder(bind: &str) -> &'static str {
         "ac" => "14",
         "damage" => "1d6",
         "to_hit" => "+3",
-        "force_ability" => "Brawn",
         _ => "—",
     }
 }

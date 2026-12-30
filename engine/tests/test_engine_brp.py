@@ -108,7 +108,7 @@ class TestEnginePaths(unittest.TestCase):
 
     def test_fixture_validates_and_rolls(self):
         path = os.path.join(
-            os.path.dirname(__file__), "..", "scenarios", "fixtures", "brp_minimal.yaml",
+            os.path.dirname(__file__), "python_games", "scenarios", "fixtures", "brp_minimal.yaml",
         )
         sc = load_scenario(path)
         self.assertEqual(sc.validate(), [])

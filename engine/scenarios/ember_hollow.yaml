@@ -24,6 +24,7 @@ npcs:
   - id: maren
     template_id: maren
     name: Old Maren
+    location: the-square
     personality: "wary, grieving, keeps the old rites"
     motivations: "wants the fires rekindled; fears what the Hollow has become"
     knowledge:
@@ -36,6 +37,7 @@ npcs:
   - id: halven
     template_id: halven
     name: Guard Halven
+    location: the-bridge
     personality: "duty-bound, suspicious of outsiders, hardened by loss"
     motivations: "keep the bridge closed; protect the village; find his sister Wren"
     knowledge:
@@ -44,14 +46,12 @@ npcs:
     relationships:
       - "brother of Wren"
       - "warms to anyone who has helped Wren"
-    # The DM should check the 'rescued_wren' fact before acting. This is the
-    # "NPCs that pay attention" idea: Halven's attitude depends on a relationship
-    # the engine/state can hold.
     reacts_to: rescued_wren
 
   - id: wren
     template_id: wren
     name: Wren
+    location: the-cottage
     personality: "frightened, sharp, knows the truth"
     motivations: "escape the Hollow; tell someone what the guardian is"
     knowledge:
@@ -76,6 +76,10 @@ locations:
     name: The Cold Bridge
     description: "A low stone bridge over a dry channel, guarded by Halven."
     exits: [the-square, the-hollow]
+    exit_locks:
+      the-hollow:
+        requires_fact: passage
+        hint: "Halven bars the way across."
 
   - id: the-hollow
     name: The Hollow
@@ -96,6 +100,11 @@ items:
     kind: consumable
     effect: { heal: 3 }
 
+  - id: warm-stone
+    template_id: warm-stone
+    name: Warm Hearthstone
+    kind: clue
+
   - id: lantern
     template_id: lantern
     name: Hollow Lantern
@@ -107,6 +116,7 @@ party:
   - id: pc
     name: Vessa
     hp: 12
+    max_hp: 12
     ac: 12
     to_hit: 2
     damage: 1d6+2
@@ -117,7 +127,7 @@ party:
 encounters:
   - id: bridge-guard
     name: The Bridge Guard
-    trigger: "the party tries to pass the bridge"
+    trigger: "Guard Halven steps into the way, spear levelled."
     location: the-bridge
     enemies:
       - name: Guard Halven
@@ -126,17 +136,12 @@ encounters:
         ac: 13
         to_hit: 1
         damage: 1d6
-    note: >
-      This is primarily a negotiation: Halven can be persuaded, bribed, or
-      reminded of the party's help to Wren. Combat is the fallback, not the
-      point. The 'give the guard the ring and ask for passage' line maps to an
-      item transfer + a check.
     reward:
       - "passage to the Hollow"
 
   - id: the-guardian
     name: The Guardian of the Hollow
-    trigger: "the party enters the Hollow"
+    trigger: "The cold gathers itself into a shape and turns to face you."
     location: the-hollow
     enemies:
       - name: Ashward
@@ -145,9 +150,6 @@ encounters:
         ac: 14
         to_hit: 2
         damage: 1d8
-    note: >
-      The consequential combat encounter. A hearth-stone brought warm can end
-      it without a fight — an alternative the DM should keep available.
     reward:
       - "the cold recedes from the Hollow"
 
@@ -170,10 +172,120 @@ facts:
   - id: guardian-true
     kind: gm_secret
     text: "The guardian Ashward feeds on the cold and can be driven back by a warm hearth-stone."
-    known_by: []   # GM-only; not yet known to any character
+    known_by: []
 
   - id: rescued_wren
     kind: world
     text: "The party rescued Wren from a collapsing tunnel two days ago."
-    known_by: [halven]
-    # If this fact is present, Halven (reacts_to: rescued_wren) warms to the party.
+    known_by: [pc, halven]
+
+  - id: passage
+    kind: world
+    text: "The way over the Cold Bridge is open to the party."
+    known_by: []
+
+# --- what can be done here ----------------------------------------------
+# The rulebook brings the dice, the blows and the wounds. This is what only
+# this adventure has: things to say, things to use, and what its foes mean.
+play:
+  topics:
+    - id: ask-maren
+      person: maren
+      label: Ask why the fires died
+      limit: 1
+      gives:
+        - { do: learn, fact: cold-began }
+      says: >
+        "Three nights now," Maren says. "It came out of the Hollow. Wren was in
+        there. Ask her, she is by my hearth."
+
+    - id: ask-wren
+      person: wren
+      label: Ask what waits in the Hollow
+      limit: 1
+      gives:
+        - { do: learn, fact: guardian-true }
+        - { do: aim, aim: Learn why the fires died, status: complete }
+      says: >
+        "It eats the cold and makes more," Wren whispers. "But it could not
+        bear the stones. Bring it one that is still warm."
+
+    - id: ask-for-a-stone
+      person: maren
+      label: Ask for a hearthstone that is still warm
+      limit: 1
+      needs:
+        - { is: fact, fact: guardian-true }
+      gives:
+        - { do: gain, item: warm-stone }
+      says: >
+        Maren takes the last warm stone from her hearth and folds your hands
+        around it.
+
+    - id: offer-the-ring
+      person: halven
+      label: Give him the signet ring and ask to pass
+      needs: &halven-in-the-way
+        - { is: fact, fact: passage, not: true }
+        - { is: item, item: ring }
+      gives:
+        - { do: lose, item: ring }
+        - &let-through { do: learn, fact: passage }
+        - &stand-aside { do: calm, foe: guard-halven }
+        - &reached { do: aim, aim: Reach the Hollow, status: complete }
+      says: >
+        Halven turns the ring over. "The Hollow's own seal. Then it is your
+        business, not mine." He grounds his spear and steps aside.
+
+    - id: speak-of-wren
+      person: halven
+      label: Remind him who pulled Wren out of the tunnel
+      limit: 1
+      needs:
+        - { is: fact, fact: passage, not: true }
+        - { is: fact, fact: rescued_wren }
+      check: { dice: { count: 1, sides: 20 }, plus: [cha], against: 10 }
+      success: [*let-through, *stand-aside, *reached]
+      says: >
+        He looks away first. "That was you." The spear comes down.
+
+    - id: talk-him-round
+      person: halven
+      label: Talk him into letting you pass
+      limit: 1
+      needs:
+        - { is: fact, fact: passage, not: true }
+      check: { dice: { count: 1, sides: 20 }, plus: [cha], against: 15 }
+      success: [*let-through, *stand-aside, *reached]
+      says: >
+        "On your own heads," Halven says, and lets you by.
+
+  items:
+    - id: ring
+    - id: hearth-charm
+      used:
+        label: Hold the Hearth Charm close
+        gives:
+          - { do: change, resource: hp, by: 3 }
+          - { do: lose, item: hearth-charm }
+        says: Its warmth goes into you, and the charm is only a trinket now.
+    - id: warm-stone
+      used:
+        label: Hold out the warm hearthstone
+        needs:
+          - { is: place, place: the-hollow }
+        gives:
+          - { do: lose, item: warm-stone }
+          - { do: calm, foe: ashward }
+          - &cold-ends { do: aim, aim: End the cold, status: complete }
+          - &won { do: end, outcome: won }
+        says: >
+          The shape leans toward the warmth, shudders, and comes apart into
+          mist. Behind you, one by one, the fires of Ember Hollow catch.
+
+  fight:
+    foes:
+      - id: guard-halven
+        falls: [*let-through, *reached]
+      - id: ashward
+        falls: [*cold-ends, *won]

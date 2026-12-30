@@ -11,7 +11,7 @@ from dmcore.systems import profile_for
 from tests._util import FakeRoller
 
 FIXTURE = os.path.join(
-    os.path.dirname(__file__), "..", "scenarios", "fixtures", "gumshoe_minimal.yaml",
+    os.path.dirname(__file__), "python_games", "scenarios", "fixtures", "gumshoe_minimal.yaml",
 )
 
 

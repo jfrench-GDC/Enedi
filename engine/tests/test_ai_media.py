@@ -33,7 +33,7 @@ from tests._util import make_campaign, signature
 
 from ._util import copy_scenario
 
-DOCK = os.path.join(os.path.dirname(__file__), "..", "scenarios", "nightmare_dicebound.yaml")
+DOCK = os.path.join(os.path.dirname(__file__), "python_games", "scenarios", "nightmare_dicebound.yaml")
 
 
 class _FailingProvider(Provider):

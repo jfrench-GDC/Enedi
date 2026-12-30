@@ -27,6 +27,7 @@ live-transcript.json
 *.yaml.write.lock
 *.yml.write.lock
 engine/rulesets/.write.lock
+engine/tests/python_games/rulesets/.write.lock
 
 # OS / editor
 .DS_Store

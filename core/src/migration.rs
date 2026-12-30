@@ -162,7 +162,7 @@ pub(crate) fn sheet_binding(sheet: &Value, path: &str) -> Result<SheetBinding, S
     let (kind, value) = map.iter().next().unwrap();
     match kind.as_str() {
         "field" | "track" | "skill" | "action" | "investigative" | "modifier" | "stat"
-        | "attribute" => {
+        | "attribute" | "entry" => {
             let name = value
                 .as_str()
                 .map(str::trim)
@@ -207,6 +207,9 @@ fn balance(
             "visibility",
             "missing",
             "read",
+            "aside",
+            "each",
+            "out_at",
         ]
     } else {
         &[
@@ -314,6 +317,24 @@ fn balance(
     {
         return Err(format!("{path}/read: {}", crate::sheet::NOT_WRITABLE));
     }
+    let aside = match row.get("aside") {
+        None => None,
+        Some(Value::Bool(aside)) => Some(*aside),
+        Some(_) => return Err(format!("{path}/aside: expected true or false")),
+    };
+    let each = match row.get("each") {
+        None => None,
+        Some(Value::Bool(each)) => Some(*each),
+        Some(_) => return Err(format!("{path}/each: expected true or false")),
+    };
+    if each == Some(true) && sheet.as_ref().is_some_and(|from| from.source != "entry") {
+        return Err(format!(
+            "{path}/sheet: choose the part of the sheet that holds these numbers"
+        ));
+    }
+    let out_at = (row.get("out_at"))
+        .map(|at| whole(at, &format!("{path}/out_at")))
+        .transpose()?;
     let owner = if shared { "table" } else { "actor" };
     let key = format!("{owner}.{kind}.{id}");
     if bag.insert(key.clone(), other_write == Some(true)).is_some() {
@@ -326,6 +347,9 @@ fn balance(
         visibility,
         missing,
         read,
+        aside,
+        each,
+        out_at,
         owner: owner.into(),
         id: id.into(),
         min,

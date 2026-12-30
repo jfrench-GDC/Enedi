@@ -2078,9 +2078,17 @@ fn rail(s: &Studio, k: &Kit) -> El {
     // Ways out stay pinned. A scrolling body under the dice well collapsed to
     // nothing once Look harder and the pool filled the rail.
     let mut pinned_notes: Option<El> = None;
+    // Tables that play from a rulebook offer everything in one page: pinned, the ways
+    // out would leave no room for the actions.
+    let mut notes_after: Option<El> = None;
     if play_page {
         if let Some(state) = state {
-            pinned_notes = play_notes(k, state, reach);
+            let notes = play_notes(k, state, reach);
+            if authored.is_some() {
+                notes_after = notes;
+            } else {
+                pinned_notes = notes;
+            }
         }
     }
     if blocks.is_empty() {
@@ -2107,6 +2115,9 @@ fn rail(s: &Studio, k: &Kit) -> El {
                 body = body.child(standard_answer(s, k, state));
             }
         }
+    }
+    if let Some(notes) = notes_after {
+        body = body.child(notes);
     }
     let pool = authored.is_none()
         && state.is_some_and(|state| truth(state.get("system").unwrap_or(&Value::Null), "pool"));
@@ -2147,6 +2158,11 @@ fn rail(s: &Studio, k: &Kit) -> El {
                 .child(well.px(12.0).pt(10.0));
             last = Some(on);
         }
+    } else if let Some(rolled) = authored
+        .filter(|_| play_page)
+        .and_then(|authored| authored_rolls(s, k, authored))
+    {
+        last = Some(rolled);
     } else if pin_tray {
         if let Some(state) = state {
             let seated = state
@@ -2883,7 +2899,7 @@ fn placed_component(
             }
         }
         "authored_actions" if campaign_ending(state).is_none() => {
-            authored_actions(k, state, authored_panel(state)?, preview)
+            authored_actions(s, k, state, authored_panel(state)?, preview)
         }
         "dice_pool"
             if state.pointer("/system/id").and_then(Value::as_str) == Some("dicebound")
@@ -3475,24 +3491,64 @@ fn authored_label(row: &Value, key: &str) -> String {
     }
 }
 
+/// A rulebook writes a limit this high for a number that has none, and a bar
+/// that is always almost empty says nothing.
+const NO_LIMIT: i64 = 99;
+
+fn count(k: &Kit, label: &str, now: i64, most: i64) -> El {
+    let shown = if most < NO_LIMIT {
+        format!("{now}/{most}")
+    } else {
+        now.to_string()
+    };
+    row()
+        .gap(8.0)
+        .px(10.0)
+        .py(6.0)
+        .radius(6.0)
+        .items_center()
+        .fill(shell::color("#2a2622"))
+        .child(
+            text(label.to_owned())
+                .font(k.ty.small)
+                .color(shell::muted()),
+        )
+        .child(
+            text(shown)
+                .font(TextStyle {
+                    weight: 700.0,
+                    size: 15.0,
+                    ..k.ty.small
+                })
+                .color(shell::cream()),
+        )
+}
+
 fn authored_resources(k: &Kit, authored: &Value) -> El {
     let mut column = col()
         .w_full()
         .gap(8.0)
         .key("authored-resources")
         .child(shell::kicker(k, "Resources"));
-    for resource in array(authored, "resources") {
-        let label = authored_label(&resource, "label");
-        column = column.child(
-            meter(
-                k,
-                &label,
-                int_of(&resource, "current"),
-                int_of(&resource, "maximum"),
-                "#C6A15A",
-            )
-            .key(format!("authored-resource-{}", string(&resource, "id"))),
-        );
+    // A few numbers with limits are bars. A long sheet of them is a page of bars that
+    // hides the actions, so there each number is a small plate.
+    let resources = array(authored, "resources");
+    let bars = resources.len() <= 4;
+    let mut plates = row().w_full().gap(6.0).flex_wrap().key("authored-numbers");
+    let mut any = false;
+    for resource in &resources {
+        let label = authored_label(resource, "label");
+        let key = format!("authored-resource-{}", string(resource, "id"));
+        let (now, most) = (int_of(resource, "current"), int_of(resource, "maximum"));
+        if bars && most < NO_LIMIT {
+            column = column.child(meter(k, &label, now, most, "#C6A15A").key(key));
+        } else {
+            any = true;
+            plates = plates.child(count(k, &label, now, most).key(key));
+        }
+    }
+    if any {
+        column = column.child(plates);
     }
     let tracks = array(authored, "tracks");
     if !tracks.is_empty() {
@@ -3546,11 +3602,7 @@ fn authored_cost(action: &Value, resources: &[Value]) -> String {
             format!("{amount} {label}")
         })
         .collect();
-    if costs.is_empty() {
-        "Free".into()
-    } else {
-        costs.join(" · ")
-    }
+    costs.join(" · ")
 }
 
 fn authored_request(action: &str, target: Option<&str>) -> Value {
@@ -3662,7 +3714,122 @@ pub(crate) fn roll_modal(s: &Studio, k: &Kit, window: (f32, f32)) -> Option<El> 
     )
 }
 
-fn authored_actions(k: &Kit, state: &Value, authored: &Value, preview: bool) -> El {
+/// Each pile this seat may see, by name: its cards where they lie open, else a count.
+fn authored_pile(zone: &Value) -> String {
+    let cards: Vec<String> = array(zone, "cards")
+        .iter()
+        .map(|card| {
+            let name = authored_label(card, "label");
+            let cites = array_strings(card.get("cites"));
+            match (cites.is_empty(), truth(card, "gap")) {
+                (false, _) => format!("{name} (backed by {})", cites.join(", ")),
+                (true, true) => format!("{name} (nothing backs it yet)"),
+                _ => name,
+            }
+        })
+        .collect();
+    let held = match (cards.is_empty(), int_of(zone, "count")) {
+        (false, _) => cards.join(", "),
+        (true, 0) => "empty".into(),
+        (true, 1) => "1 card".into(),
+        (true, count) => format!("{count} cards"),
+    };
+    format!("{}: {held}", authored_label(zone, "label"))
+}
+
+/// Where this character stands, what they carry, what is upon them and who is
+/// against them.
+fn authored_journey(k: &Kit, authored: &Value) -> Option<El> {
+    let journey = authored.get("journey").filter(|row| row.is_object())?;
+    let name = |row: &Value| {
+        let name = string(row, "name");
+        if name.is_empty() {
+            authored_label(row, "label")
+        } else {
+            name
+        }
+    };
+    let place: Vec<String> = (["place", "climate"].iter())
+        .filter_map(|key| journey.get(*key).filter(|row| row.is_object()))
+        .map(name)
+        .collect();
+    let items: Vec<String> = (array(journey, "items").iter())
+        .map(|row| {
+            let mut line = name(row);
+            if truth(row, "worn") {
+                line.push_str(" (equipped)");
+            }
+            if let Some(left) = row.get("charges").and_then(Value::as_i64) {
+                line.push_str(&format!(" · {left} left"));
+            }
+            line
+        })
+        .collect();
+    let mut upon = array_strings(journey.get("statuses"));
+    for row in array(journey, "tokens") {
+        upon.push(format!("{} {}", name(&row), int_of(&row, "count")));
+    }
+    let foes: Vec<String> = (array(journey, "foes").iter())
+        .map(|row| {
+            let health = &row["health"];
+            if truth(row, "down") {
+                format!("{} · down", name(row))
+            } else if health.is_object() {
+                format!("{} · {} {}", name(row), name(health), health["current"])
+            } else {
+                name(row)
+            }
+        })
+        .collect();
+    let mut column = col().w_full().gap(4.0).key("authored-journey");
+    for (title, lines) in [
+        ("Where you are", place),
+        ("Carrying", items),
+        ("On you", upon),
+        ("Foes here", foes),
+    ] {
+        if !lines.is_empty() {
+            column = column.child(shell::kicker(k, title));
+        }
+        for line in lines {
+            column = column.child(shell::prose(k, &line));
+        }
+    }
+    Some(column)
+}
+
+/// The box a player writes an answer in. What they type stays theirs until sent.
+fn authored_words(s: &Studio, k: &Kit, action: &Value, key: &str) -> El {
+    let blank = rune::TextEdit::new("");
+    let line = s.drafts.get(key).unwrap_or(&blank);
+    let most = int_of(action, "write");
+    let left = most - line.text.trim().chars().count() as i64;
+    let help = if left < 0 {
+        format!("{} letters too long", -left)
+    } else {
+        format!("{left} letters left")
+    };
+    let edit = key.to_string();
+    let line = Field::new()
+        .label("Your words")
+        .control(
+            TextInput::new(line)
+                .label("Your words")
+                .width(None)
+                .on_edit(move |s: &mut Studio| s.draft_mut(&edit))
+                .on_change(|_: &mut Studio, _| {})
+                .build(k)
+                .key(format!("{key}-box")),
+        )
+        .build(k);
+    col()
+        .w_full()
+        .gap(4.0)
+        .child(line)
+        .child(shell::prose(k, &help))
+}
+
+fn authored_actions(s: &Studio, k: &Kit, state: &Value, authored: &Value, preview: bool) -> El {
     let mut column = col().w_full().gap(8.0).key("authored-actions");
     let pending = preview || crate::table::busy() || truth(state, "turn_pending");
     if let Some(waiting) = authored["waiting"]
@@ -3671,15 +3838,21 @@ fn authored_actions(k: &Kit, state: &Value, authored: &Value, preview: bool) -> 
     {
         column = column.child(shell::prose(k, waiting));
     }
-    for zone in array(authored, "zones") {
-        column = column.child(shell::prose(
-            k,
-            &format!(
-                "{} · {} cards",
-                zone["id"].as_str().unwrap_or("Zone"),
-                zone["count"]
-            ),
-        ));
+    // A player's own dice stay in view below the page.
+    if s.desk_face != DeskFace::Player {
+        if let Some(rolled) = authored_rolls(s, k, authored) {
+            column = column.child(rolled);
+        }
+    }
+    if let Some(journey) = authored_journey(k, authored) {
+        column = column.child(journey);
+    }
+    let zones = array(authored, "zones");
+    if !zones.is_empty() {
+        column = column.child(shell::kicker(k, "Cards"));
+    }
+    for zone in zones {
+        column = column.child(shell::prose(k, &authored_pile(&zone)));
     }
     let resources = array(authored, "resources");
     let actions = array(authored, "actions");
@@ -3737,13 +3910,19 @@ fn authored_actions(k: &Kit, state: &Value, authored: &Value, preview: bool) -> 
         column = column.child(cards);
     }
     column = column.child(shell::kicker(k, "Actions"));
+    // What needs no more words than its name is one button beside the others.
+    let mut short = row().w_full().gap(6.0).flex_wrap().key("authored-short");
+    let mut any_short = false;
+    let mut long = Vec::new();
     for action in &actions {
         let id = string(action, "id");
         if id.is_empty() {
             continue;
         }
         let label = authored_label(action, "label");
-        let targeted = action.get("target").and_then(Value::as_str) == Some("actor");
+        // An action on someone else names each person it may be aimed at.
+        let aimed = action.get("target").and_then(Value::as_str);
+        let targeted = matches!(aimed, Some("actor" | "other"));
         let targets = if targeted {
             array(action, "targets")
         } else {
@@ -3757,12 +3936,24 @@ fn authored_actions(k: &Kit, state: &Value, authored: &Value, preview: bool) -> 
             reason = "No available target".into();
         }
         let disabled = pending || !reason.is_empty();
-        let mut card = col()
-            .w_full()
-            .gap(4.0)
-            .key(format!("authored-action-{id}"))
-            .child(shell::kicker(k, &label))
-            .child(shell::prose(k, &authored_cost(action, &resources)));
+        let bare = action.get("write").is_none()
+            && action.get("card").is_none()
+            && authored_roll(action).is_none()
+            && authored_cost(action, &resources).is_empty();
+        if aimed == Some("self") && reason.is_empty() && bare {
+            any_short = true;
+            short = short.child(authored_button(k, label, &id, None, disabled, preview));
+            continue;
+        }
+        let mut card = col().w_full().gap(4.0).key(format!("authored-action-{id}"));
+        // The button names an action on yourself.
+        if aimed != Some("self") || action.get("write").is_some() {
+            card = card.child(shell::kicker(k, &label));
+        }
+        let cost = authored_cost(action, &resources);
+        if !cost.is_empty() {
+            card = card.child(shell::prose(k, &cost));
+        }
         if let Some(card_id) = action.get("card").and_then(Value::as_str) {
             let icon = string(action, "icon");
             card = card.child(shell::prose(
@@ -3781,11 +3972,22 @@ fn authored_actions(k: &Kit, state: &Value, authored: &Value, preview: bool) -> 
         if !reason.is_empty() {
             card = card.child(shell::prose(k, &reason));
         }
-        match action.get("target").and_then(Value::as_str) {
+        if action.get("write").is_some() {
+            let key = format!("@authored-words:{id}");
+            card = card.child(authored_words(s, k, action, &key));
+            let empty = s
+                .drafts
+                .get(&key)
+                .is_none_or(|line| line.text.trim().is_empty());
+            let button = authored_button(k, "Send".into(), &id, None, disabled || empty, preview);
+            long.push(card.child(button));
+            continue;
+        }
+        match aimed {
             Some("self") => {
                 card = card.child(authored_button(k, label, &id, None, disabled, preview))
             }
-            Some("actor") => {
+            Some("actor" | "other") => {
                 for target in targets {
                     let target_id = string(&target, "id");
                     if !target_id.is_empty() {
@@ -3809,9 +4011,78 @@ fn authored_actions(k: &Kit, state: &Value, authored: &Value, preview: bool) -> 
             }
             _ => {}
         }
+        long.push(card);
+    }
+    if any_short {
+        column = column.child(short);
+    }
+    for card in long {
         column = column.child(card);
     }
     column
+}
+
+/// The newest dice at a table that plays from a rulebook, and which throw they are.
+fn authored_throw(state: &Value) -> Option<(String, &Value)> {
+    let rolled = state.get("authored")?.get("rolled")?;
+    let number = rolled.get("number").and_then(Value::as_i64)?;
+    Some((format!("rolled-{number}"), rolled))
+}
+
+fn authored_dice(roll: &Value) -> Vec<TheaterDie> {
+    array(roll, "dice")
+        .iter()
+        .take(12)
+        .map(|die| {
+            let shown = match die.get("shows").and_then(Value::as_object) {
+                Some(symbols) => symbols
+                    .iter()
+                    .flat_map(|(name, count)| {
+                        let first = name.chars().next().unwrap_or('·').to_string();
+                        std::iter::repeat_n(first, count.as_i64().unwrap_or(0).clamp(0, 3) as usize)
+                    })
+                    .collect::<String>(),
+                None => value_text(die.get("face").unwrap_or(&Value::Null)),
+            };
+            TheaterDie {
+                sides: int_of(die, "sides").clamp(3, 20) as usize,
+                shown: if shown.is_empty() { "·".into() } else { shown },
+                tone: DieTone::Plain,
+                frames: D6_FRAMES,
+            }
+        })
+        .collect()
+}
+
+/// The dice of the last action, whose they were, and what they came to.
+fn authored_rolls(s: &Studio, k: &Kit, authored: &Value) -> Option<El> {
+    let rolls = array(authored.get("rolled")?, "rolls");
+    let mut tray = col().w_full().gap(8.0).key("authored-rolled");
+    for (at, roll) in rolls.iter().enumerate() {
+        let who = [string(roll, "by"), string(roll, "label")];
+        let who: Vec<String> = who.into_iter().filter(|word| !word.is_empty()).collect();
+        let dice = authored_dice(roll);
+        let thrown = array(roll, "dice");
+        let tile = if dice.len() > 4 { 38.0 } else { 48.0 };
+        let mut plates = row().gap(8.0).items_center().flex_wrap().w_full();
+        for (index, die) in dice.iter().enumerate() {
+            let aside = truth(&thrown[index], "aside");
+            plates = plates.child(
+                theater_die_plate(k, die, s.theater_dice_until, index, tile)
+                    .opacity(if aside { 0.45 } else { 1.0 })
+                    .key(format!("rolled-die-{at}-{index}")),
+            );
+        }
+        tray = tray.child(
+            col()
+                .w_full()
+                .gap(4.0)
+                .child(shell::kicker(k, &who.join(" · ")))
+                .child(plates)
+                .child(shell::prose(k, &string(roll, "says"))),
+        );
+    }
+    Some(tray)
 }
 
 fn authored_button(
@@ -3837,7 +4108,13 @@ fn authored_button(
                 })
             {
                 s.status.clear();
-                s.desk_act("/api/act", body.clone());
+                let mut body = body.clone();
+                let action = body["action"].as_str().unwrap_or_default();
+                // An answer in the player's own words goes with the press, once.
+                if let Some(line) = s.drafts.remove(&format!("@authored-words:{action}")) {
+                    body["text"] = serde_json::json!(line.text.trim());
+                }
+                s.desk_act("/api/act", body);
             }
         });
     }
@@ -8694,7 +8971,7 @@ fn authored_desk_uses_kernel_ids_and_optional_target() {
     let actions = array(panel, "actions");
     assert!(!creation_open(&state));
     assert!(authored_panel(&serde_json::json!({"authored": null})).is_none());
-    assert_eq!(authored_cost(&actions[0], &resources), "Free");
+    assert_eq!(authored_cost(&actions[0], &resources), "");
     assert_eq!(authored_cost(&actions[1], &resources), "2 Stamina");
     let rest = authored_request(&string(&actions[0], "id"), None);
     assert_eq!(
@@ -8737,6 +9014,57 @@ fn authored_desk_uses_kernel_ids_and_optional_target() {
     ] {
         assert!(rt.find(key).is_none(), "unexpected {key}");
     }
+}
+
+#[test]
+fn a_player_writes_an_answer_reads_the_piles_and_aims_at_someone() {
+    let state = serde_json::json!({
+        "seated": true,
+        "system": {"rail": {"play": "Play"}, "layout": {"player": {"play": ["authored_actions"]}}},
+        "pc": {"id": "ada", "name": "Ada"},
+        "authored": {
+            "journey": {"place": {"id": "quay", "name": "The quay"}, "statuses": ["Soaked"],
+                        "items": [{"id": "1", "label": "Boat hook", "worn": true}],
+                        "foes": [{"id": "eel", "name": "Eel", "down": true, "health": null}]},
+            "zones": [{"id": "wall", "label": "The wall", "count": 1,
+                       "cards": [{"id": "made-1", "label": "It turns", "cites": ["A torn map"]}]}],
+            "actions": [
+                {"id": "answer-9-write", "label": "What do you say?", "target": "self",
+                 "targets": [], "blocked": "", "cost": {}, "write": 12},
+                {"id": "shove", "label": "Shove", "target": "other", "cost": {}, "blocked": "",
+                 "targets": [{"id": "bo", "name": "Bo"}]}
+            ]
+        }
+    });
+    assert_eq!(
+        authored_pile(&state["authored"]["zones"][0]),
+        "The wall: It turns (backed by A torn map)"
+    );
+    let mut studio = Studio::sample();
+    studio.surface = crate::model::Surface::Desk;
+    studio.desk_face = DeskFace::Player;
+    studio.table_state = Some(state);
+    let mut rt = rune::Runtime::new(studio, crate::view, (1200.0, 760.0), rune::Env::default());
+    rt.frame(0.0);
+    let words = "@authored-words:answer-9-write";
+    for key in [
+        "authored-journey",
+        "authored-send-shove-bo",
+        &format!("{words}-box"),
+    ] {
+        assert!(rt.find(key).is_some(), "missing {key}");
+    }
+    let (x, y) = rt.find(&format!("{words}-box")).unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    for ch in "It holds".chars() {
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Text(ch.to_string()),
+            mods: rune::Mods::default(),
+        });
+    }
+    rt.frame(0.1);
+    assert_eq!(rt.state.drafts[words].text, "It holds");
 }
 
 #[test]
@@ -10523,6 +10851,12 @@ pub fn dice_hit_schedule(index: usize, kind: DiceSfxKind) -> Vec<(u64, f32)> {
 
 /// Hits well or story theater roll waiting on the player desk.
 pub fn pending_theater_roll(s: &Studio) -> Option<(String, usize)> {
+    if let Some((key, rolled)) = s.table_state.as_ref().and_then(authored_throw) {
+        let rolls = array(rolled, "rolls");
+        let dice = rolls.iter().map(|roll| array(roll, "dice").len());
+        return (s.desk_face == DeskFace::Player)
+            .then(|| (key, dice.max().unwrap_or(1).clamp(1, 12)));
+    }
     if let Some((result, key)) = pending_hits_well(s) {
         let n = array(result, "dice")
             .iter()
@@ -10563,7 +10897,8 @@ pub fn pending_theater_roll(s: &Studio) -> Option<(String, usize)> {
 }
 
 pub fn pending_theater_sfx_kind(s: &Studio) -> DiceSfxKind {
-    if pending_hits_well(s).is_some() {
+    let authored = s.table_state.as_ref().and_then(authored_throw);
+    if authored.is_some() || pending_hits_well(s).is_some() {
         DiceSfxKind::Hits
     } else {
         DiceSfxKind::D20

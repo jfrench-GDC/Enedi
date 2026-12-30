@@ -148,6 +148,15 @@ pub struct Balance {
     /// Whether the sheet seeds once, is read at execution, or keeps the number itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub read: Option<ReadWhen>,
+    /// Kept off the play panel, because only the rules use it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aside: Option<bool>,
+    /// One number for every name in a table on the sheet, such as each skill.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub each: Option<bool>,
+    /// Counts as run out here. Absent means at its minimum.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub out_at: Option<i64>,
 }
 record!(Die {id:String,owner:String,faces:Vec<Face>});
 record!(Face {
