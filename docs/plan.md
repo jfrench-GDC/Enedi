@@ -587,6 +587,7 @@ This is the dedicated Rules editor pass.
 - [ ] Illustrated paper workspace.
 - [ ] Dark navigation and contextual inspector.
 - [ ] Consistent typography and spacing.
+- [ ] Replace the retired navy fills left on the GM desk (`#101720`, `#0E141C` and `#3A5068` in `studio/src/gm.rs`) with the shared Studio tokens.
 - [ ] Clear icons, medals and status treatments.
 - [ ] Reusable components.
 - [ ] Context-sensitive editing.
