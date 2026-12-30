@@ -330,7 +330,7 @@ fn add_slot_picker(
     let labels: Vec<String> = available.iter().map(|(_, label)| label.clone()).collect();
     let ids: Vec<&'static str> = available.iter().map(|(id, _)| *id).collect();
     let pick_labels = labels.clone();
-    Select::new(&menu, &labels)
+    let select = Select::new(&menu, &labels)
         .appearance(SelectAppearance::Field)
         .fill()
         .label("Add slot")
@@ -359,8 +359,8 @@ fn add_slot_picker(
                 s.add_card_slot(id);
             }
         })
-        .build(k, layer)
-        .key("card-add-slot")
+        .build(k, layer);
+    pickers::keyed("card-add-slot", select)
 }
 
 fn bind_picker(

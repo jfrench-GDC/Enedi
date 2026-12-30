@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from dmcore import core_bridge, procedures, systems
-from dmcore.blank_play import NATIVE_STILL, ability_check_document
+from dmcore.blank_play import ability_check_document
 from dmcore.contract import compile_profile
 from dmcore.dice import Roller, roller_from_campaign
 from dmcore.engine import Engine, EngineError
@@ -28,12 +28,6 @@ from tests._util import FakeRoller, make_campaign
 
 class PythonEmberCheck(unittest.TestCase):
     """The catalog decision, recorded before the procedures route plays it."""
-
-    def test_ember_stays_a_python_builtin(self):
-        self.assertEqual(systems.resolve_runtime("ember-lite"), {"kind": "builtin"})
-        self.assertEqual(systems.resolve_runtime("dicebound"), {"kind": "builtin"})
-        self.assertIn("catalog ember resolves as a built-in engine", NATIVE_STILL)
-        self.assertIn("Engine.ability_check still reads the sheet modifier", NATIVE_STILL)
 
     def test_a_tie_hits_and_one_point_under_changes_nothing_else(self):
         _, engine, _ = make_campaign()

@@ -1,0 +1,599 @@
+{
+ "location": {
+  "id": "knott-office",
+  "name": "Mr. Knott's Office",
+  "description": "A small office on the fourth floor of a chandler's building; rain has turned the gas lamp to a wet glare and the room smells of wet wool and old smoke. On the desk lie a brass key, a slip of paper with an address, and twenty dollars in worn bills. Mr. Knott sits behind the desk and will not meet your eye.",
+  "target": null,
+  "modifies": {},
+  "environment": "",
+  "effective_environment": "dim",
+  "weather": [],
+  "light": 0,
+  "light_reading": {
+   "status": "",
+   "weather": [],
+   "base": null,
+   "place": null,
+   "sources": [],
+   "source": null,
+   "added": 0,
+   "parts": [],
+   "light": null,
+   "level": ""
+  },
+  "exits": [
+   {
+    "id": "the-globe",
+    "known": false,
+    "name": "Unknown"
+   },
+   {
+    "id": "central-library",
+    "known": false,
+    "name": "Unknown"
+   },
+   {
+    "id": "the-neighborhood",
+    "known": false,
+    "name": "Unknown"
+   }
+  ],
+  "ambience": "",
+  "ambience_file": "",
+  "ambience_gain": 0.82,
+  "ambience_layers": [],
+  "music": "",
+  "music_file": "",
+  "music_gain": 0.55,
+  "surface": "wood",
+  "footsteps": ""
+ },
+ "present": [
+  {
+   "id": "knott",
+   "name": "Mr. Steven Knott",
+   "portrait": ""
+  }
+ ],
+ "pc": {
+  "id": "grad-student",
+  "name": "Dr. Eleanor Vance",
+  "hp": 11,
+  "max_hp": 11,
+  "sanity": 50,
+  "max_sanity": 50,
+  "luck": 55,
+  "age": 34,
+  "magic_points": 10,
+  "max_magic_points": 10,
+  "mov": 8,
+  "build": 0,
+  "damage_bonus": "None",
+  "stuff": null,
+  "fate_points": null,
+  "refresh": null,
+  "attention": null,
+  "refresh_attention": null,
+  "stress": null,
+  "max_stress": null,
+  "trauma": null,
+  "harm": null,
+  "fp": null,
+  "physical_stress": null,
+  "mental_stress": null,
+  "to_hit": 0,
+  "damage": null,
+  "surges": null,
+  "max_surges": null,
+  "class": null,
+  "species": null,
+  "bab": null,
+  "saves": {},
+  "thief_skills": {},
+  "locations": {},
+  "willpower": null,
+  "blood": null,
+  "humanity": null,
+  "pending_attack": null,
+  "ac": 10,
+  "sex": "Woman",
+  "residence": "Arkham, Massachusetts",
+  "birthplace": "Boston, Massachusetts",
+  "spending_level": "Wealthy ($50/day)",
+  "cash": "$250",
+  "assets": "$25,000",
+  "heritage": "",
+  "weapon_group": "",
+  "background": "",
+  "look": "",
+  "role": "",
+  "sheet_source": "premade:eleanor-vance",
+  "ailments": [],
+  "occupation_skills": [
+   "First Aid",
+   "Language (Latin)",
+   "Medicine",
+   "Psychology",
+   "Science (Biology)",
+   "Science (Pharmacy)",
+   "Spot Hidden",
+   "Library Use"
+  ],
+  "weapons": [
+   {
+    "name": "Unarmed",
+    "skill": "Fighting (Brawl)",
+    "damage": "1D3",
+    "range": "—",
+    "attacks": "1",
+    "ammo": "—",
+    "malf": "—"
+   }
+  ],
+  "gear": [
+   "Doctor's bag (scalpels, morphine, sutures)",
+   "Stethoscope",
+   "Fountain pen and casebook",
+   "1924 Packard sedan"
+  ],
+  "conditions": [],
+  "dice": [],
+  "reactions": [],
+  "aspects": [],
+  "stunts": [],
+  "traits": [],
+  "stance": [],
+  "loot": [],
+  "characteristics": {
+   "STR": 40,
+   "CON": 55,
+   "SIZ": 55,
+   "DEX": 55,
+   "APP": 50,
+   "INT": 75,
+   "POW": 50,
+   "EDU": 80
+  },
+  "skills": {
+   "Accounting": 5,
+   "Anthropology": 1,
+   "Appraise": 5,
+   "Archaeology": 1,
+   "Art/Craft (Photography)": 5,
+   "Art/Craft (Acting)": 5,
+   "Art/Craft (Literature)": 5,
+   "Charm": 15,
+   "Climb": 20,
+   "Credit Rating": 50,
+   "Cthulhu Mythos": 0,
+   "Disguise": 5,
+   "Dodge": 47,
+   "Drive Auto": 35,
+   "Electrical Repair": 10,
+   "Fast Talk": 5,
+   "Fighting (Brawl)": 25,
+   "Firearms (Handgun)": 20,
+   "Firearms (Rifle/Shotgun)": 25,
+   "First Aid": 60,
+   "History": 5,
+   "Intimidate": 15,
+   "Jump": 20,
+   "Language (Latin)": 40,
+   "Language (Own)": 80,
+   "Law": 5,
+   "Library Use": 30,
+   "Listen": 45,
+   "Locksmith": 1,
+   "Mechanical Repair": 10,
+   "Medicine": 66,
+   "Natural World": 10,
+   "Navigate": 10,
+   "Occult": 5,
+   "Operate Heavy Machinery": 1,
+   "Persuade": 40,
+   "Pilot (Aircraft)": 1,
+   "Psychoanalysis": 31,
+   "Psychology": 50,
+   "Ride": 5,
+   "Science (Biology)": 50,
+   "Science (Chemistry)": 1,
+   "Science (Pharmacy)": 30,
+   "Sleight of Hand": 10,
+   "Spot Hidden": 33,
+   "Stealth": 20,
+   "Survival": 10,
+   "Swim": 20,
+   "Throw": 20,
+   "Track": 10,
+   "Language (French)": 31
+  },
+  "modifiers": {},
+  "backstory": {
+   "description": "Tall, composed, ink on her cuffs; reading glasses pushed into greying hair.",
+   "ideology": "Every illness has a cause; she has not yet met one that didn't.",
+   "significant_people": "Her late mentor at St. Mary's, whose last notes she still cannot read.",
+   "meaningful_locations": "The St. Mary's Hospital morgue at night.",
+   "treasured_possessions": "Her father's silver pocket watch.",
+   "traits": "Calm under pressure; insufferably precise."
+  },
+  "stats": {},
+  "proficiency": {},
+  "actions": {},
+  "attributes": {},
+  "fields": {},
+  "effort": {},
+  "ranks": {},
+  "pools": {},
+  "investigative": {},
+  "general": {},
+  "consequences": {},
+  "sheet": "percentile",
+  "level": 1,
+  "face_points": 0,
+  "dice_unlocked": 4,
+  "vitals_chosen": true,
+  "dice_chosen": true,
+  "sheet_chosen": true,
+  "vitals_budget": null,
+  "vitals_per_level": 5,
+  "occupation": "Doctor of Medicine",
+  "abilities": {},
+  "powers": [],
+  "dead": false,
+  "portrait": "",
+  "hands": [],
+  "round": 0,
+  "details": {
+   "method": "points"
+  },
+  "pool": {
+   "Brawn": 0,
+   "Finesse": 0,
+   "Vision": 0,
+   "Insight": 0
+  },
+  "pool_at_roll": {
+   "Brawn": 0,
+   "Finesse": 0,
+   "Vision": 0,
+   "Insight": 0
+  },
+  "in_combat": false,
+  "phase": null,
+  "combat_round": 0,
+  "role_label": ""
+ },
+ "scene": {
+  "threat": false,
+  "needs_glance": false,
+  "exit_locked": false,
+  "revealed": [],
+  "sight": "all",
+  "captain": null,
+  "ask_knife": false,
+  "force_knife": false,
+  "knife": {
+   "present": false,
+   "on_belt": false,
+   "force_reason": null,
+   "mentioned": true,
+   "needs_mention": false,
+   "mention_topic": "",
+   "closed": false,
+   "reason": null,
+   "ask": false,
+   "force": false,
+   "refused": false,
+   "ask_route": {
+    "ability": "Insight",
+    "dc": 12,
+    "cost": {}
+   },
+   "force_route": {
+    "ability": "Finesse",
+    "dc": 12,
+    "cost": {},
+    "needs_refusal": false
+   }
+  },
+  "ask_wait": false,
+  "study_mark": false,
+  "recall_mark": false
+ },
+ "tracked": [],
+ "places": [],
+ "ground": [],
+ "improvised": [],
+ "hand": [],
+ "enemies": [],
+ "objectives": [
+  {
+   "name": "Research the house's history",
+   "status": "open",
+   "description": "Use the Globe, the Library, and the records to learn what happened at the Corbitt House."
+  },
+  {
+   "name": "Reach and clear the Corbitt House",
+   "status": "open",
+   "description": "Get into the house and deal with whatever haunts it."
+  },
+  {
+   "name": "Dispose of Walter Corbitt",
+   "status": "open",
+   "description": "Confront and destroy what Corbitt has become, so the house can rest."
+  }
+ ],
+ "facts": [],
+ "ok": true,
+ "campaign_id": "t",
+ "status": "active",
+ "scenario": "The Haunting",
+ "scenario_revision": "f952297bcc8dfecfdab22648290a57599a49c6b003967f6688f7b97710918b2b",
+ "scenario_id": "the-haunting",
+ "scenario_description": "1920, Boston. A landlord named Mr. Knott has hired a small team of professional and amateur investigators to examine the Corbitt House in central Boston — an old, unsaleable house with a terrible reputation, where the Macario family met their end. The owner wants the mystery cleared and the house's name restored. The investigators must learn the house's history and face whatever haunts it.",
+ "ruleset": "coc7",
+ "seat": "grad-student",
+ "seated": true,
+ "party": [
+  {
+   "id": "grad-student",
+   "name": "Dr. Eleanor Vance",
+   "open": false,
+   "filled": true,
+   "hp": 11,
+   "max_hp": 11,
+   "conditions": [],
+   "portrait": ""
+  },
+  {
+   "id": "author",
+   "name": "Occultist Author",
+   "open": true,
+   "filled": false,
+   "hp": 5,
+   "max_hp": 5,
+   "conditions": [],
+   "portrait": ""
+  },
+  {
+   "id": "academic",
+   "name": "Open-minded Academic",
+   "open": true,
+   "filled": false,
+   "hp": 6,
+   "max_hp": 6,
+   "conditions": [],
+   "portrait": ""
+  },
+  {
+   "id": "pc",
+   "name": "Private Detective",
+   "open": true,
+   "filled": false,
+   "hp": 6,
+   "max_hp": 6,
+   "conditions": [],
+   "portrait": ""
+  }
+ ],
+ "system": {
+  "pool": false,
+  "hands": false,
+  "improvised": false,
+  "reactions": false,
+  "sanity": true,
+  "conditions": true,
+  "attributes": [
+   "STR",
+   "CON",
+   "SIZ",
+   "DEX",
+   "APP",
+   "INT",
+   "POW",
+   "EDU"
+  ],
+  "labels": {
+   "sanity": "Sanity",
+   "luck": "Luck",
+   "look": "Search"
+  },
+  "voice": "",
+  "art": "",
+  "wait": {
+   "idle": "The moment holds.",
+   "scene": "You hold still.",
+   "look": "You look around, inspecting everything in sight.",
+   "move": "You move on.",
+   "talk": "You speak, waiting on an answer.",
+   "take": "You reach for it.",
+   "examine": "You lean closer, reading what remains.",
+   "strike": "You wind up for the blow.",
+   "equip": "You settle the grip.",
+   "stow": "You stow it from hand.",
+   "cure": "You steady yourself.",
+   "resolve": "You take the blow.",
+   "use": "You set yourself to it.",
+   "react": "You answer the blow.",
+   "improvise": "You force the moment.",
+   "steal": "Quick hands.",
+   "listen": "You wait, listening."
+  },
+  "notes": "",
+  "journal": [
+   "scenario",
+   "locations",
+   "evidence",
+   "enemies",
+   "gear",
+   "help"
+  ],
+  "check_program": "digits",
+  "action_programs": {
+   "defence": "brp_defence",
+   "damage_bonus": "brp_damage_bonus",
+   "insanity": "brp_insanity",
+   "skill_tick": "brp_skill_tick",
+   "chase": "brp_chase"
+  },
+  "id": "coc7",
+  "name": "Call of Cthulhu",
+  "family": "brp",
+  "sheet": "percentile",
+  "rail": {
+   "play": "Play",
+   "you": "Investigator",
+   "pack": "Kit",
+   "journal": "Notes",
+   "hands": null
+  },
+  "engine": true,
+  "runtime_status": "builtin",
+  "rules": {
+   "hard_divisor": 2,
+   "extreme_divisor": 5,
+   "critical_roll": 1,
+   "fumble_roll": 100,
+   "fumble_from": 96,
+   "fumble_below": 50,
+   "damage_bonus": [
+    [
+     2,
+     64,
+     "-2",
+     -2
+    ],
+    [
+     65,
+     84,
+     "-1",
+     -1
+    ],
+    [
+     85,
+     124,
+     "0",
+     0
+    ],
+    [
+     125,
+     164,
+     "1d4",
+     1
+    ],
+    [
+     165,
+     204,
+     "1d6",
+     2
+    ],
+    [
+     205,
+     284,
+     "2d6",
+     3
+    ],
+    [
+     285,
+     364,
+     "3d6",
+     4
+    ],
+    [
+     365,
+     444,
+     "4d6",
+     5
+    ]
+   ],
+   "sanity": true,
+   "conditions": true,
+   "labels": {
+    "sanity": "Sanity",
+    "luck": "Luck",
+    "look": "Search"
+   }
+  },
+  "layout": {
+   "player": {
+    "play": [
+     "scene",
+     "seen",
+     "actions"
+    ],
+    "hero": [
+     "sheet",
+     "conditions"
+    ],
+    "pack": [
+     "pack"
+    ],
+    "journal": [
+     "journal"
+    ],
+    "hands": [],
+    "off": [
+     "portrait",
+     "character_name"
+    ]
+   },
+   "gm": {
+    "scene": [
+     "narration",
+     "advance"
+    ],
+    "table": [
+     "sheet",
+     "readouts",
+     "combatants"
+    ],
+    "off": [
+     "portrait",
+     "character_name"
+    ]
+   }
+  },
+  "procedures_origin": "generated",
+  "procedures_revision": "brp-full-1",
+  "mechanic_catalogue": []
+ },
+ "authored": null,
+ "waiting": "",
+ "roll_continue": false,
+ "provider": "human",
+ "gm_mode": "human",
+ "character_choice": null,
+ "intro": "Rain on the window of a small office above the chandlers', and Mr. Knott will not look at you. He lays a brass key on the desk, then a slip with an address in the heart of the city, then twenty dollars in bills worn thin. He has inherited the house at that address and cannot sell it — the last families to live in it are gone — and he wants the matter closed and his name back on the deed. Outside, Boston of 1920 is already at its lamps and its shut doors. Knott watches you close the key in your fist the way a man watches a door. He will not say what waits at that address. Only that the Corbitt House has stood empty a long while now, and that its windows have not been opened since.",
+ "transcript": [
+  {
+   "role": "system",
+   "text": "Campaign t at Mr. Knott's Office. GM: human."
+  },
+  {
+   "role": "system",
+   "text": "You take up Dr. Eleanor Vance.",
+   "meta": {
+    "kind": "character_chosen",
+    "actor": "grad-student",
+    "name": "Dr. Eleanor Vance",
+    "source": "premade:eleanor-vance",
+    "ok": true
+   }
+  }
+ ],
+ "callout": null,
+ "quorum": null,
+ "shown": {
+  "curtain": false
+ },
+ "last_gate": null,
+ "last_theater": null,
+ "last_incoming": null,
+ "last_omen": null,
+ "last_shown": null,
+ "last_check": null,
+ "last_attack": null,
+ "last_turn_ms": null,
+ "turn_pending": false,
+ "access": "guest"
+}

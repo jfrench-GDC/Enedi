@@ -393,7 +393,18 @@ struct Job {
     action: Option<(String, String)>,
     /// 0 keeps the table. 1 loads the editor. 2 saves the editor, then refreshes state.
     editor: u8,
+    /// The player pressed this action, so a roll it stops on is thrown at once.
+    throws: bool,
 }
+
+impl Job {
+    /// `state` stopped on the roll this press asked for.
+    fn holds_own_roll(&self, state: &Value) -> bool {
+        self.throws && state["roll_continue"] == Value::Bool(true)
+    }
+}
+
+const THROW: &str = r#"{"type":"continue_roll"}"#;
 
 struct Inbox {
     queue: Mutex<Vec<Job>>,
@@ -490,6 +501,7 @@ pub fn fetch_editor(port: u16, token: &str, gm: bool) {
             gm,
             action: None,
             editor: 1,
+            throws: false,
         });
     start_worker();
 }
@@ -507,6 +519,7 @@ pub fn save_editor(port: u16, token: &str, gm: bool, body: Value) {
             gm,
             action: Some(("/api/scenario".into(), body.to_string())),
             editor: 2,
+            throws: false,
         });
     start_worker();
 }
@@ -521,7 +534,15 @@ pub fn take_editor() -> Option<EditorNote> {
 
 /// Queue a state read, or an action followed by a state read.
 /// A later plain read replaces one already waiting, so switching faces still fetches.
-pub fn kick(port: u16, token: &str, gm: bool, action: Option<(String, Value)>) -> bool {
+/// `throws` marks a player's own press: the table holds each roll for its seat,
+/// and that press already asked for the dice.
+pub fn kick(
+    port: u16,
+    token: &str,
+    gm: bool,
+    action: Option<(String, Value)>,
+    throws: bool,
+) -> bool {
     let box_ = inbox();
     let mut queue = box_.queue.lock().unwrap_or_else(|err| err.into_inner());
     if action.is_none() {
@@ -570,6 +591,7 @@ pub fn kick(port: u16, token: &str, gm: bool, action: Option<(String, Value)>) -
         gm,
         action: action.map(|(path, body)| (path, body.to_string())),
         editor: 0,
+        throws,
     });
     drop(queue);
     start_worker();
@@ -703,14 +725,18 @@ async fn run_job(job: &Job) -> DeskNote {
                     && value.get("system").is_some()
                     && value.get("transcript").is_some()
                 {
-                    return with_world(
-                        job,
-                        DeskNote {
-                            state: Some(value),
-                            ..DeskNote::default()
-                        },
-                    )
-                    .await;
+                    let mut note = DeskNote::default();
+                    if job.holds_own_roll(&value) {
+                        let act = Some(THROW);
+                        match call(job.port, &job.token, job.gm, "POST", "/api/act", act).await {
+                            Ok(thrown) => note.state = Some(thrown),
+                            Err(error) => note.error = Some(error),
+                        }
+                    }
+                    if note.state.is_none() {
+                        note.state = Some(value);
+                    }
+                    return with_world(job, note).await;
                 }
                 message = value
                     .get("message")
@@ -831,10 +857,31 @@ fn native_job(job: &Job) -> DeskNote {
                 path,
                 Some(&parsed),
             ) {
-                Ok(state) if state.get("system").is_some() || state.get("pc").is_some() => {
+                // New game answers with the GM's view, so the player's screen reads its own.
+                Ok(state)
+                    if (state.get("system").is_some() || state.get("pc").is_some())
+                        && (job.gm || state.get("party_sheets").is_none()) =>
+                {
+                    let mut state = state;
+                    let mut error = None;
+                    if job.holds_own_roll(&state) {
+                        let act = serde_json::from_str(THROW).ok();
+                        match crate::native_table::desk_http(
+                            job.port,
+                            &job.token,
+                            job.gm,
+                            "POST",
+                            "/api/act",
+                            act.as_ref(),
+                        ) {
+                            Ok(thrown) => state = thrown,
+                            Err(refused) => error = Some(refused),
+                        }
+                    }
                     return DeskNote {
                         state: Some(state.clone()),
                         gm: job.gm.then_some(state),
+                        error,
                         ..DeskNote::default()
                     };
                 }
@@ -1365,6 +1412,16 @@ mod live_tests {
     }
 
     #[test]
+    fn a_solo_player_makes_a_character_and_finishes_a_roll_after_a_restart() {
+        crate::native_table::tests::a_solo_player_makes_a_character_and_finishes_a_roll_after_a_restart();
+    }
+
+    #[test]
+    fn a_solo_player_opens_a_written_game() {
+        crate::native_table::tests::a_solo_player_opens_a_written_game();
+    }
+
+    #[test]
     fn studio_starts_the_native_host_for_a_catalog_table() {
         crate::native_table::tests::studio_starts_the_native_host_for_a_catalog_table();
     }
@@ -1560,6 +1617,7 @@ mod live_tests {
             gm: true,
             action: None,
             editor: 1,
+            throws: false,
         };
         let opened = native_editor(&job);
         assert_eq!(opened.error, None);

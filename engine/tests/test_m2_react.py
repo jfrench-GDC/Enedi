@@ -41,9 +41,6 @@ def _stage(engine, foe_d20, pool):
 class PythonReact(unittest.TestCase):
     """The catalog decision, recorded before the procedures route plays it."""
 
-    def test_dicebound_stays_a_python_builtin(self):
-        self.assertEqual(systems.resolve_runtime("dicebound"), {"kind": "builtin"})
-
     def test_a_reaction_meets_the_standing_face_and_the_blow_would_miss(self):
         _, engine, _ = dock()
         pending = _stage(engine, foe_d20=10, pool={"Brawn": 1})

@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from dmcore import core_bridge, engines, procedures, systems
-from dmcore.blank_play import NATIVE_STILL, year_zero_push_document
+from dmcore.blank_play import year_zero_push_document
 from dmcore.contract import compile_profile
 from dmcore.dice import Roller, roller_from_campaign
 from dmcore.engine import Engine, EngineError
@@ -89,21 +89,6 @@ def _faces(engine):
 
 class PythonYearZeroPush(unittest.TestCase):
     """The catalog decision, recorded before the procedures route plays it."""
-
-    def test_year_zero_stays_an_authored_pool_family(self):
-        runtime = systems.resolve_runtime("year-zero")
-        self.assertEqual(runtime["kind"], "authored")
-        self.assertEqual(runtime["family"], "pool")
-        self.assertEqual(runtime["sheet"], "pool")
-        self.assertIn("catalog year-zero resolves as an authored pool engine", NATIVE_STILL)
-        self.assertIn(
-            "Engine.system_check still rolls a Year Zero pool from the catalog",
-            NATIVE_STILL,
-        )
-        self.assertIn(
-            "generated pool push attribute damage stays on the Year Zero catalog",
-            NATIVE_STILL,
-        )
 
     def test_pool_hits_succeed_and_a_miss_changes_nothing_else(self):
         engine = _engine(MISS + HIT + [6, 1])

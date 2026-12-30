@@ -14,92 +14,136 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Three machines share the work, so a pull request waits for the slowest and not for the sum.
 jobs:
-  test-and-package:
+  engine:
     runs-on: macos-latest
-    # Tests take about 75 minutes on a cold cache, and packaging builds release after them.
-    timeout-minutes: 150
-    env:
-      HAS_RUNE_TOKEN: ${{ secrets.RUNE_TOKEN != '' }}
-      HAS_CERT: ${{ secrets.MACOS_CERT_P12 != '' }}
-      HAS_NOTARY: ${{ secrets.NOTARY_APPLE_ID != '' }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
+      # test_field_consumers.py compares the acceptance register with main.
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Python dependencies
+        run: |
+          brew install ffmpeg librsvg
+          python -m pip install -r engine/requirements.txt pytest pytest-xdist jsonschema "maturin>=1.7,<2"
+          rustup show
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: mac-engine
+          workspaces: |
+            core
+            web
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: ./.github/actions/wasm-bindgen
+      - name: Browser Wasm for the desks
+        run: bash web/build.sh
+      - name: Engine tests
+        run: |
+          set -o pipefail
+          python tools/agent_ci.py --engine | tee "$RUNNER_TEMP/rules-pytest.txt"
+      - name: Replay the reference tapes in Python and in Rust
+        run: |
+          set -o pipefail
+          python tools/agent_ci.py --tapes | tee "$RUNNER_TEMP/rules-tapes.txt"
+      - name: Publish the rules-core review
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python .github/scripts/rules_core_artifact.py --pytest "$RUNNER_TEMP/rules-pytest.txt" --tapes "$RUNNER_TEMP/rules-tapes.txt" --sha "${{ github.event.pull_request.head.sha }}" --pr "${{ github.event.pull_request.number }}" --runner macos-latest
 
+  studio:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      HAS_RUNE_TOKEN: ${{ secrets.RUNE_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@v4
       # Rune is a git dependency. Set RUNE_TOKEN if that repository is private.
       - name: Git access for Rune
         if: env.HAS_RUNE_TOKEN == 'true'
         run: git config --global url."https://x-access-token:${{ secrets.RUNE_TOKEN }}@github.com/".insteadOf "https://github.com/"
-
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-
       - name: Python dependencies
         run: |
-          brew install ffmpeg librsvg
-          python -m pip install --upgrade pip
-          python -m pip install -r engine/requirements.txt pytest jsonschema "maturin>=1.7,<2"
-
-      - name: Rust toolchain
-        run: |
-          channel=$(python -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
-          rustup toolchain install "$channel" --profile minimal --component clippy,rustfmt
-          cargo --version
-
-      - uses: actions/cache@v4
+          brew install ffmpeg
+          python -m pip install -r engine/requirements.txt pytest pytest-xdist jsonschema "maturin>=1.7,<2"
+          rustup show
+      - uses: Swatinem/rust-cache@v2
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            studio/target
-            core/target
-          key: studio-${{ runner.os }}-${{ hashFiles('studio/Cargo.lock', 'core/Cargo.lock') }}
-
-      # The engine suite also executes the browser evidence for requirement 22.
+          shared-key: mac-studio
+          workspaces: |
+            core
+            studio
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Studio format
+        working-directory: studio
+        run: cargo fmt --check
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Install browser evidence
+      - name: Browser for the join link test
         working-directory: e2e
         run: |
           npm ci
           npx playwright install chromium
-      - name: Browser Wasm for the desks
-        run: |
-          rustup target add wasm32-unknown-unknown
-          cargo install wasm-bindgen-cli --version 0.2.130 --locked
-          bash web/build.sh
-      - name: Engine tests
-        run: python tools/agent_ci.py --engine
-
-      # The live desk test starts a table, which needs the wheel built above.
-      - name: Verify desk command retries
-        working-directory: e2e
-        run: npx playwright test --project=desks --reporter=line
-
-      - name: Studio format
-        working-directory: studio
-        run: cargo fmt --check
-
+      - uses: ./.github/actions/wasm-bindgen
       # The join link test opens this build in a browser.
       - name: Studio for browsers
         working-directory: studio
         run: |
           # Apple clang cannot compile sqlite-wasm-rs for wasm32-unknown-unknown.
           source ./web/ensure-wasm-clang.sh
-          rustup target add wasm32-unknown-unknown
-          version=$(python3 -c 'import tomllib; print(next(p["version"] for p in tomllib.load(open("Cargo.lock","rb"))["package"] if p["name"]=="wasm-bindgen"))')
-          cargo install wasm-bindgen-cli --version "$version" --locked
           cargo metadata --locked --format-version 1 > /dev/null
           bash web/build.sh
-
       - name: Studio tests
         run: python tools/agent_ci.py --studio
+
+  package:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      HAS_RUNE_TOKEN: ${{ secrets.RUNE_TOKEN != '' }}
+      HAS_CERT: ${{ secrets.MACOS_CERT_P12 != '' }}
+      HAS_NOTARY: ${{ secrets.NOTARY_APPLE_ID != '' }}
+    steps:
+      # The build number is the count of commits, so the package needs them all.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Git access for Rune
+        if: env.HAS_RUNE_TOKEN == 'true'
+        run: git config --global url."https://x-access-token:${{ secrets.RUNE_TOKEN }}@github.com/".insteadOf "https://github.com/"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Packaging tools
+        run: |
+          brew install librsvg
+          rustup show
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: mac-package
+          workspaces: |
+            core
+            studio
+            web
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: ./.github/actions/wasm-bindgen
+      # The app carries the older desks' pages too, with this in them.
+      - name: Browser Wasm for the desks
+        run: bash web/build.sh
 
       - name: Import signing certificate
         if: env.HAS_CERT == 'true'
