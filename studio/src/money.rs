@@ -17,8 +17,6 @@ use web_time::Instant;
 use crate::account::Account;
 use crate::model::Studio;
 use crate::platform::{self, Apply};
-#[cfg(target_arch = "wasm32")]
-use crate::ureq;
 
 /// Frankfurter blends the rates central banks publish. It is free for commercial
 /// use and needs no account, and the request says nothing about who is asking.
