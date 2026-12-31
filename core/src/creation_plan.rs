@@ -6,6 +6,7 @@
 //! Nothing here knows a game. [`form`] is what a builder draws, [`check`] reads
 //! a draft, and [`faults`] tells an author what to repair.
 
+use crate::diagnostic::{Diagnostic, INVALID};
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{json, Map, Value};
@@ -26,13 +27,6 @@ const SUMS: [&str; 14] = [
 const DICE: [&str; 5] = ["count", "sides", "plus", "times", "tries"];
 /// No sheet holds a number past this, so sums of them stay whole.
 const MOST: i64 = 1_000_000_000;
-
-/// A place in the section an author has to repair.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Fault {
-    pub path: String,
-    pub message: String,
-}
 
 fn rows<'a>(node: &'a Value, key: &str) -> &'a [Value] {
     node[key].as_array().map_or(&[], Vec::as_slice)
@@ -1222,13 +1216,10 @@ pub fn tables(plan: &Value) -> Vec<(String, String)> {
 }
 
 /// What an author has to repair before anyone can make a character.
-pub fn faults(plan: &Value) -> Vec<Fault> {
+pub fn faults(plan: &Value) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     let mut fault = |path: &str, message: &str| {
-        out.push(Fault {
-            path: path.into(),
-            message: message.into(),
-        });
+        out.push(Diagnostic::error(path, INVALID, message));
     };
     if plan["version"] != VERSION {
         fault("creation.version", "version 1 is required");

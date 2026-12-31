@@ -115,6 +115,7 @@ mod disk {
     static SAVING: Mutex<()> = Mutex::new(());
 
     pub fn read(path: &Path) -> Result<Source, String> {
+        let _timed = crate::measure::span(crate::measure::Work::LoadFile);
         let text = fs::read_to_string(path).map_err(|err| err.to_string())?;
         let journal = journal_name(&text)
             .filter(|name| content::sibling_file_name(name))
@@ -128,6 +129,7 @@ mod disk {
     /// Save `next` and give back its revision. A refusal leaves both files as
     /// they were. A journal that `next` leaves out keeps its text on disk.
     pub fn write(path: &Path, next: &Source, expect: Expect) -> Result<String, String> {
+        let _timed = crate::measure::span(crate::measure::Work::SaveFile);
         let _turn = SAVING.lock().unwrap_or_else(|err| err.into_inner());
         let mut next = next.clone();
         let named = journal_name(&next.text);

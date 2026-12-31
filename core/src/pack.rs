@@ -8,7 +8,7 @@
 //! Native Studio scan, commit, and blank-scenario create live in
 //! [`crate::pack_launch`].
 
-use crate::compiler::Diagnostic;
+use crate::diagnostic::Diagnostic;
 use serde_json::json;
 use std::path::Path;
 
@@ -222,11 +222,7 @@ pub fn classify_path(rel: &str) -> String {
 }
 
 fn diagnostic(path: &str, code: &'static str, message: impl Into<String>) -> Diagnostic {
-    Diagnostic {
-        path: path.to_string(),
-        code,
-        message: message.into(),
-    }
+    Diagnostic::error(path, code, message)
 }
 
 fn refused(diagnostics: Vec<Diagnostic>) -> String {

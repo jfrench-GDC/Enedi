@@ -9,6 +9,7 @@
 | `cargo test` | `core/` on macOS and Windows; `studio/` and `web/` on the Tests workflow (Linux) and the Studio workflow (macOS), all via `cargo enedi gate` |
 | pytest | Engine suite from `engine/`, in the `engine` job of the Tests and Studio workflows (`--engine`), and on Windows (`--rules`). The tests talk to `enedi_host` and `test_table`, which they build |
 | Golden procedure tapes | `cargo test --locked --manifest-path core/Cargo.toml --test executor_tapes`, which `--core` runs with the rest |
+| Time limits on compiling, loading, saving, previewing and playing | `core/tests/measurements.rs`, which `--core` runs with the rest. See [measurements.md](./measurements.md) |
 | Acceptance, contrast, screenshot diff, Playwright, axe fixture | `.github/workflows/quality.yml` |
 | Shop and social-sync function tests | Quality workflow `platform-functions` (`npm test` in each function folder). Rust service logic is `cargo test --locked --manifest-path core/Cargo.toml --lib platform`. Native join, LAN and stream are `cargo test --locked --manifest-path core/Cargo.toml --lib table_host` and `--lib host_http` |
 | Design-system token check and lab fixtures | Quality workflow `design-system` (`cargo enedi-assets design --check`, `cargo test` in `tools/enedi-assets`) |

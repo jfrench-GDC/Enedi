@@ -552,6 +552,8 @@ fn main() {
     .on_close_request(on_close_request)
     .on_quit_request(on_quit_request)
     .run();
+    #[cfg(not(target_arch = "wasm32"))]
+    enedi_core::measure::finish();
 }
 
 #[cfg(test)]

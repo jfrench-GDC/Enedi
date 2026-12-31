@@ -31,12 +31,20 @@ None of these is part of playing, and the app does not carry a Python. [M6](plan
 | Building and checking the Mac app | `packaging/macos` | M7 |
 | The website's own checks | `site` | M7 |
 
-## Libraries outside Rust
+## Optional features
 
-| Library | Used for | Without it |
-|---|---|---|
-| `ffmpeg` | Turning a recorded clip into sound that speech to text can read, in `core/src/voice.rs` | Dictation says that it cannot run. Play goes on |
-| A model server, when the author chooses one | An AI GM, in `core/src/provider.rs` | A person runs the table |
+None of these is needed to make, install or play a game. `installed_app --providers` tries the ones that belong to the table in the finished Mac and Windows apps, and in every core test run on the same layout. The rest belong to Studio's window.
+
+| Feature | What it needs | Without it | Proof |
+|---|---|---|---|
+| An AI GM on this computer, `core/src/provider.rs` | A model server that speaks Ollama's form | The line is kept, and a person runs the table | `installed_app --providers` with a stand-in. With `DM_PROVIDER` and the other settings in its environment it also plays two lines with that real model |
+| An AI GM from a service, `core/src/provider.rs` | An address, a model name and a key, in the form OpenAI uses | The player is told that it did not answer, the line is kept and the buttons work | The same, with a stand-in. The key goes to that service alone, and is in no page, prompt or file |
+| Dictation, `core/src/desk_voice.rs` | The Parakeet model, a download of about 500 MB that the host of the table starts | A player is told that the model is missing | `installed_app --providers --download` fetches it with the app and has it hear a spoken line |
+| Dictation from a chosen M4A, Ogg, WebM, FLAC or MP3 file, `core/src/voice.rs` | `ffmpeg`. The microphone and WAV files do not need it | That file is refused | Core tests |
+| Prices in the reader's currency, `studio/src/money.rs` | The Frankfurter exchange rates | The seller's own price is shown alone | Studio tests, and `live_rates` against the service |
+| News and posts, `studio/src/platform.rs` | The Enedi service | The page says that it cannot reach Enedi | Studio tests, and `live_feed` against the service |
+| Google sign-in, `studio/src/google.rs` | A Google client id and secret in the build | The button is off and says why, and email works | Studio tests of the parts. Nobody has signed in with it, because no build has an id yet |
+| Import from Google Drive, `studio/src/catalog.rs` | A Google Drive token | Files are imported from this computer | Studio tests of the parts, not a real Drive |
 
 ## Related
 

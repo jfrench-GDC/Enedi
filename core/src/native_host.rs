@@ -610,7 +610,11 @@ impl NativeHost {
             if asked_on.is_some_and(|state| table.moved_from(state)) {
                 return refused(MOVED_ON);
             }
-            let question = match table.request(&body, &replies)? {
+            let answer = {
+                let _timed = crate::measure::span(crate::measure::Work::Play);
+                table.request(&body, &replies)?
+            };
+            let question = match answer {
                 Answer::Done(status, view) => return Ok((status, view)),
                 Answer::Ask { question, on } => {
                     asked_on = Some(on);
@@ -782,6 +786,7 @@ impl NativeHost {
     }
 
     fn apply(&self, body: Value, client: bool) -> Result<Value, String> {
+        let _timed = crate::measure::span(crate::measure::Work::Play);
         let mut request = body;
         let mut state = locked(&self.state);
         if client {

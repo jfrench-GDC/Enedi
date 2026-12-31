@@ -261,7 +261,8 @@ Limits of this run: it did not build the Mac app. GitHub's Mac machines built an
 - **A fault that the journey found.** Moving a campaign to a newer version of its scenario moved the rules and left the old places, people and text at the table. `packages::upgrade_campaign` now moves both.
 - **Windows.** `core/examples/package_windows.rs` lays out one folder with both programs, the browser pages and the shipped games, and refuses a program that needs a C runtime Windows does not bring. It is a folder to unzip, not an installer. It is not signed, its icon is the plain Windows one, and the Release workflow does not publish it.
 - **Requirements.** Every row that the register calls complete is ticked below, after its named evidence was run. P0-A and P0-B are complete with them. 01 and 30 wait for M7. 31 to 49, 51, 52 and 54 have no evidence yet.
-- **Still to do.** The clean builds with no Python or Node, optional provider features, and the independent acceptance.
+- **Optional features.** `installed_app --providers` tries both packages with an AI GM on the computer, one behind a key, one that is slow, one that stops answering and none at all, then with dictation before and after its model is downloaded. [Optional features](native-dependencies.md#optional-features) names each feature, what happens without it and its proof. With the same table host on Linux, a real model in Ollama played two lines and the real speech model heard the spoken one. Not yet tried: a paid service with a real key, Google sign-in and a real Google Drive, which need the owner's accounts.
+- **Still to do.** The clean builds with no Python or Node, and the independent acceptance.
 - **To decide.** The shop and social functions hold their decisions in Rust, but Neon runs them on Node. The rule that no first-party service may depend on Node needs another host or an approved exception.
 
 ---
@@ -349,7 +350,7 @@ Refactor in tested increments alongside M0–M7. Item 26 is an intermediate chec
 - [x] **28** — Consolidate saving, loading, importing, migration and version handling.
 - [x] **29** — Remove duplicated indexing, compilation, availability and status calculations. The supported command path reads Rust once. A legacy Python pin still projects on the host, which R4 requires.
 - [ ] **30** — Remove obsolete code, redundant adapters, disconnected controls and unused flags.
-- [ ] **31** — Standardise diagnostics, instrumentation and performance measurements.
+- [x] **31** — Standardise diagnostics, instrumentation and performance measurements. Every check names a problem as one `Diagnostic`, and Studio, the table host and `enedi_measure` time the same work and give one report. [Measurements](quality/measurements.md) says how to read it. The product owner has not signed this off.
 
 ### Specific cleanup objectives
 
@@ -362,7 +363,7 @@ Refactor in tested increments alongside M0–M7. Item 26 is an intermediate chec
 - Preserve historical campaigns and regression fixtures.
 - Prevent state leaking between documents.
 - Establish consistent module boundaries and naming conventions.
-- Measure compilation, loading, saving and preview performance.
+- Measure compilation, loading, saving and preview performance. `core/tests/measurements.rs` holds them to `core/data/performance-limits.json`.
 
 **Exit requirement:** Every supported gameplay command follows one authoritative execution path, with no duplicated interpretation in Studio or the host.
 

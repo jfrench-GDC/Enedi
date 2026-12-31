@@ -861,7 +861,7 @@ fn content_svg(body: &Model, text: &str, ink: &str, opacity: f64, fam: &str) -> 
     let room = inradius(face, c);
     let attrs = format!("class=\"face\" opacity=\"{opacity}\"");
     let size = clamp(room * 1.5 * reading_scale(fam), 8.0, 44.0)
-        / (1.0 + 0.32 * (text.len() as f64 - 1.0).max(0.0));
+        / (1.0 + 0.32 * (text.chars().count() as f64 - 1.0).max(0.0));
     format!(
         "<text {attrs} x=\"{}\" y=\"{}\" text-anchor=\"middle\" dominant-baseline=\"central\" fill=\"{ink}\" font-size=\"{}\" font-weight=\"750\" font-family=\"var(--font-sans, Outfit, sans-serif)\" data-final=\"{}\">{}</text>",
         round2(c[0]),
@@ -908,9 +908,29 @@ impl Default for Draw {
     }
 }
 
+/// The solid without what is printed on it, and where its reading face sits. A
+/// die in flight redraws this each frame and keeps the text it already has.
+pub fn shape(o: &Draw) -> (String, P2) {
+    let body = model(family(o.sides), o.plant);
+    let reading = body.reading;
+    (shape_svg(o, &body), reading)
+}
+
 pub fn svg(o: &Draw) -> String {
     let fam = family(o.sides);
     let body = model(fam, o.plant);
+    let shape = shape_svg(o, &body);
+    let content = o
+        .content
+        .as_ref()
+        .map(|c| content_svg(&body, c, &o.ink, o.opacity, fam))
+        .unwrap_or_default();
+    format!(
+        "<svg class=\"dsolid-body\" viewBox=\"0 0 100 100\" aria-hidden=\"true\" focusable=\"false\"><g class=\"dsolid-shape\">{shape}</g>{content}</svg>"
+    )
+}
+
+fn shape_svg(o: &Draw, body: &Model) -> String {
     let fill = parse_color(&o.fill);
     let stroke = parse_color(&o.rim);
     let rim_width = if o.rim_width > 0.0 { o.rim_width } else { 1.75 };
@@ -1041,14 +1061,7 @@ pub fn svg(o: &Draw) -> String {
         _ => {}
     }
     out.push_str(&line(&body.outline, true, rim_width, &stroke_css));
-    let content = o
-        .content
-        .as_ref()
-        .map(|c| content_svg(&body, c, &o.ink, o.opacity, fam))
-        .unwrap_or_default();
-    format!(
-        "<svg class=\"dsolid-body\" viewBox=\"0 0 100 100\" aria-hidden=\"true\" focusable=\"false\"><g class=\"dsolid-shape\">{out}</g>{content}</svg>"
-    )
+    out
 }
 
 #[cfg(test)]

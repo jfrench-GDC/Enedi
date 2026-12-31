@@ -23,6 +23,7 @@ pub mod content;
 pub mod creation_plan;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod desk_voice;
+pub mod diagnostic;
 pub mod disclosure;
 pub mod document;
 pub mod evidence_walk;
@@ -47,6 +48,7 @@ pub mod kernel;
 pub mod kernel_document;
 pub mod knowledge;
 pub mod library;
+pub mod measure;
 pub mod media;
 pub mod migration;
 pub mod model;
@@ -145,7 +147,7 @@ pub fn schema() -> Value {
 }
 
 /// Missing or non-`authoring_v2` format is a compile diagnostic. Other parse
-/// failures stay serde errors. The diagnostic object is `{path, code, message}`.
+/// failures stay serde errors. The diagnostic object is a [`diagnostic::Diagnostic`].
 fn unknown_format(value: &Value) -> Option<Report> {
     if value.get("format").and_then(Value::as_str) == Some(AUTHORING_FORMAT) {
         return None;
@@ -155,15 +157,16 @@ fn unknown_format(value: &Value) -> Option<Report> {
         Some(found) => format!("unknown format {found}; expected {AUTHORING_FORMAT}"),
     };
     let mut report = Report::default();
-    report.diagnostics.push(compiler::Diagnostic {
-        path: "/format".into(),
-        code: "UNKNOWN_FORMAT",
+    report.diagnostics.push(diagnostic::Diagnostic::error(
+        "/format",
+        "UNKNOWN_FORMAT",
         message,
-    });
+    ));
     Some(report)
 }
 
 pub fn compile_json(source: &str) -> Result<String, serde_json::Error> {
+    let _timed = crate::measure::span(crate::measure::Work::Compile);
     let value: Value = serde_json::from_str(source)?;
     if let Some(report) = unknown_format(&value) {
         return serde_json::to_string(&report);
