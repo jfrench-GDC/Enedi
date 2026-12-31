@@ -2,7 +2,7 @@
 
 The standing stone is the mark. Latin **Enedi** is what people read. The line is **Human-authored. System-driven. Player-shaped.** The founding statement is in the repository `README.md`. Colour, type, and which drawing belongs on bone or ink are in `design/DESIGN.md`.
 
-The site serves the same drawings from `site/assets/enedi/`. `icon.svg` is the favicon source. `python3 site/sync_vendor.py` copies it to `site/assets/enedi/brand/icon.svg`.
+The site serves the same drawings from `site/assets/enedi/`. `icon.svg` is the favicon source. `cargo enedi-assets vendor` copies it to `site/assets/enedi/brand/icon.svg`.
 
 ## Colour
 

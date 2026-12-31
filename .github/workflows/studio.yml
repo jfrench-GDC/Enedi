@@ -26,7 +26,6 @@ jobs:
           python-version: "3.13"
       - name: Python dependencies
         run: |
-          brew install librsvg
           python -m pip install pytest pytest-xdist PyYAML
           rustup show
       - uses: Swatinem/rust-cache@v2
@@ -112,7 +111,6 @@ jobs:
           python-version: "3.13"
       - name: Packaging tools
         run: |
-          brew install librsvg
           rustup show
       - uses: Swatinem/rust-cache@v2
         with:

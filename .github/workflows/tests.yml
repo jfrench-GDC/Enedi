@@ -39,7 +39,6 @@ jobs:
           browsers: none
       - name: What only the engine tests need
         run: |
-          sudo apt-get install -y --no-install-recommends librsvg2-bin
           python -m pip install pytest-xdist
       - name: Engine tests
         run: |

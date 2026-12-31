@@ -11,7 +11,7 @@
 | Golden procedure tapes | `cargo test --locked --manifest-path core/Cargo.toml --test executor_tapes`, which `--core` runs with the rest |
 | Acceptance, contrast, screenshot diff, Playwright, axe fixture | `.github/workflows/quality.yml` |
 | Shop and social-sync function tests | Quality workflow `platform-functions` (`npm test` in each function folder). Rust service logic is `cargo test --locked --manifest-path core/Cargo.toml --lib platform`. Native join, LAN and stream are `cargo test --locked --manifest-path core/Cargo.toml --lib table_host` and `--lib host_http` |
-| Design-system token check and lab fixtures | Quality workflow `design-system` (`design/system/build.py --check`, `node --test design/system/lab.test.js`) |
+| Design-system token check and lab fixtures | Quality workflow `design-system` (`cargo enedi-assets design --check`, `cargo test` in `tools/enedi-assets`) |
 
 ## Use locally, not a required check yet
 

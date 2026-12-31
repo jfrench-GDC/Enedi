@@ -1,13 +1,7 @@
-"""Editorial source. Each pattern ends in an observable interface check.""",
-def records(keys, rows):
-    result=[]
-    for line in rows.strip().splitlines():
-        values=line.split('|')
-        assert len(values)==len(keys.split()),line
-        result.append(dict(zip(keys.split(),values)))
-    return result
+# The guide's words. One entry a line, its fields apart by a bar, in the order the heading names.
+# Each pattern ends in a check somebody can watch on the screen.
 
-chapters=records('title intro a b c art',"""
+[chapters] title intro a b c art
 A rule you can play|Make your own tabletop RPG and play it with friends.|A designer writes what happens when someone studies a seal. A GM hides a clue in the wax. A player sees a sigil and remembers an old case. Each person meets the same rule in a different form.|Use the designer’s words throughout. A rule named Look harder should keep that name in the Book, the editor, the test trace and the table history.|Separate the ruleset, the scenario and the campaign in copy. The first defines what can happen. The second places the clue. The third remembers who found it.|hero-woodcut
 Voice at the table|Start with the thing a person wants to do.|For the designer, say “Choose the value this check reads.” For the GM, say “Place a clue on the barrel.” For the player, say “Study the wax.”|Write consequences before commitment. “Spend 1 Vision to study the wax. A miss still costs 1 Vision.” Give the decision a short label such as “Spend 1 Vision”.|Explain a refusal where the action would be. “Charles has no Vision left. Choose another approach.” Keep the action discoverable and the player’s place intact.|spoken-door
 The illustrated page|Let the picture establish the place. Let the text carry the decision.|Use the standing stones for arrival, the cloister for making and the church for play. Give a woodcut room to keep its broken edges. Keep the moon and silhouette in frame.|Set type beside the drawing. A wide crop may sit behind a title if a solid ink area protects every letter. Keep grain away from small numerals, focus rings and form fields.|Describe a meaningful image once, for example “Two standing stones beneath a red moon.” Hide ornamental repeats from assistive technology. Pair action icons with verbs.|studio-cloister
@@ -15,9 +9,8 @@ Public pages|Show a decision a visitor could make in a game.|Open on bone with t
 Enedi Studio|Keep the author’s work on the page and the tools at its edges.|A designer arriving from the Book should find the linked procedure selected, with its name and source visible. Returning restores the passage and insertion point.|Keep one inspector tied to the current selection. A dirty field must survive a drawer closing or present an explicit decision before losing work.|Use a blank project as the first test. Name a ruleset, add a value, create a procedure, connect a passage and run it. Reopen the saved draft and verify the link.|resolved-book
 Play and the GM desk|Tell each person what they can do and what has changed.|Frame the scene in ink. Present the subject, cost and available choices close together. Give a roll a stable textual result even if the animation is skipped.|A GM can inspect a hidden clue. A player sees only authorised knowledge. Remove secrets from player payloads, accessible names, logs and history as well as the screen.|Reconnect after a spend. The player should recover the same result and balance. The designer’s test run must leave the live campaign untouched.|table-church
 Library and marketplace|Help people recognise their work and understand what they will acquire.|In a library, lead with title, kind, creator and last change. Separate opening a campaign from editing its ruleset. Show a useful first action when the shelf is empty.|For a future listing, include authorship, edition, dependencies, licence and compatibility before the action. Distinguish an owned edition from an available update.|This is a proposed pattern. Only expose a transaction when purchasing, entitlement and recovery work. Preserve the previous installed edition on failure.|recorded-letter
-""")
 
-components=records('family name anatomy behavior check',"""
+[components] family name anatomy behavior check
 Navigation|Workspace rail|Group label, icon, destination, current marker|Use four groups in v1.3 order. On ink, mark the selection with a raised plate, a leading rule and current semantics.|Collapse to Menu. Choose Book, reopen and check the same item is current.
 Navigation|Project bar|Project, location, save state, action|Keep the draft name readable. Move secondary commands to overflow before the main action wraps.|Use a long ruleset name at 360px. Save and Try It remain reachable.
 Navigation|Inspector|Selection, labelled fields, close action|Show one object on ink. On narrow screens open a labelled modal drawer with an explicit close control.|Close with Escape. Focus returns to the exact row and its edit survives.
@@ -42,8 +35,8 @@ Tabletop|Spend choice|Resource, cost, balance, consequence|Write the cost before
 Tabletop|Roll result|Die, modifier, target, outcome|Use lining figures with a text equation. Keep the final result readable when motion is off.|Skip animation and check the equation, outcome and history agree.
 Tabletop|Knowledge entry|Subject, discovery, audience, source|Record what this character knows. Protect hidden detail in previews and accessible descriptions.|Compare two player views before and after a reveal. Only the intended audience gains the clue.
 Tabletop|Scene object|Name, state, available actions|Lead with what can be attempted. Keep discovery distinct from a physical change to the object.|Study the wax. The journal can change while the barrel remains sealed.
-""")
-screens=records('id name intent action proof',"""
+
+[screens] id name intent action proof
 overview|Overview|Where can I begin?|Name the draft in the inspector. Give each count a clear noun and lead with the five starting tasks.|A blank project can create its first procedure. Returning updates the count and preserves the project.
 engine|Engine|What can this ruleset do?|Group procedures by purpose. Show the number with operations separately from the whole catalogue.|Search by a human title and open the same object after a rename. Filtered counts must match the list.
 procedure|Look harder|Which decision changes the result?|Select Compare in the ordered steps. Show its source, target and branches in the inspector.|A change to the referenced difficulty affects the next run. A local override is clearly labelled.
@@ -58,4 +51,3 @@ scenario|Scenario|What is true at the outset?|Place the sealed barrel and its cl
 gm-desk|GM desk|What can I reveal now?|Separate private context from the player preview. Name the audience and consequence before revealing.|Inspect the player view and its history before and after the reveal. No hidden detail travels early.
 try-it|Try It|What happens with these inputs?|Choose a runnable procedure. Show the fixture, cost, comparison and resulting changes in order.|Run twice from the same fixture. Results agree and no live campaign resources change.
 review|Review|What still needs attention?|Group findings by consequence. Link each one to its exact object and provide a route back.|Repair a missing input, rerun review and remove only the resolved finding.
-""")
