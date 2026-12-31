@@ -321,17 +321,6 @@ files = [
 ]
 
 [[group]]
-name = "Website scripts that no page loads"
-leaves = "M7"
-why = "The Rust build in web/ took their place, and the pages load only boot.js and the demo's data."
-owner = "web"
-files = [
-  "site/minster.js",
-  "site/sections.js",
-  "site/waitlist.js",
-]
-
-[[group]]
 name = "Workflows"
 leaves = "stays"
 why = "GitHub reads workflows only as YAML."
