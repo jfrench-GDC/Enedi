@@ -153,7 +153,103 @@ jobs:
           NOTARY_PROFILE: ${{ env.HAS_NOTARY == 'true' && 'enedi-notary' || '' }}
         run: packaging/macos/build-app.sh
 
+      - name: Play the finished app from a blank library to a reopened game
+        run: |
+          cargo run --locked --manifest-path core/Cargo.toml --example installed_app -- \
+            dist/Enedi.app --report dist/installed-app.json
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: installed-app
+          path: dist/installed-app.json
+          if-no-files-found: warn
+
       - uses: actions/upload-artifact@v4
         with:
           name: Enedi-macOS
           path: dist/*.dmg
+
+  # The browser files are the same on every system, so Windows takes them from here.
+  pages:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      HAS_RUNE_TOKEN: ${{ secrets.RUNE_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Git access for Rune
+        if: env.HAS_RUNE_TOKEN == 'true'
+        run: git config --global url."https://x-access-token:${{ secrets.RUNE_TOKEN }}@github.com/".insteadOf "https://github.com/"
+      - uses: ./.github/actions/wasm-bindgen
+      - name: Studio for browsers
+        run: bash studio/web/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-web
+          path: studio/target/web
+          retention-days: 1
+
+  windows-package:
+    needs: pages
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      HAS_RUNE_TOKEN: ${{ secrets.RUNE_TOKEN != '' }}
+      # Puts the C runtime in the programs. A new Windows machine does not have it.
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v4
+      - name: Git access for Rune
+        if: env.HAS_RUNE_TOKEN == 'true'
+        shell: bash
+        run: git config --global url."https://x-access-token:${{ secrets.RUNE_TOKEN }}@github.com/".insteadOf "https://github.com/"
+      - run: rustup show
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-package
+          workspaces: |
+            core
+            studio
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
+      - name: Studio
+        working-directory: studio
+        run: cargo build --release --locked
+      - name: Native table host
+        run: cargo build --release --locked --manifest-path core/Cargo.toml --bin enedi_host --features dictation
+      - uses: actions/download-artifact@v4
+        with:
+          name: studio-web
+          path: dist/web
+      - name: Package
+        run: cargo run --locked --manifest-path core/Cargo.toml --example package_windows -- studio/target/release/studio.exe core/target/release/enedi_host.exe dist/web dist/Enedi
+      - name: Play the finished app from a blank library to a reopened game
+        run: cargo run --locked --manifest-path core/Cargo.toml --example installed_app -- dist/Enedi --report dist/installed-app.json
+      - name: Open the app's window
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          $app = Start-Process dist/Enedi/Enedi.exe -PassThru
+          foreach ($second in 1..60) {
+            Start-Sleep 1
+            $app.Refresh()
+            if ($app.HasExited) { throw "Enedi closed by itself with code $($app.ExitCode)" }
+            if ($app.MainWindowTitle -eq "Enedi") { break }
+          }
+          $title = $app.MainWindowTitle
+          Start-Sleep 5
+          if ($app.HasExited) { throw "Enedi closed soon after it opened" }
+          Stop-Process $app
+          if ($title -ne "Enedi") { throw "No window named Enedi opened, only '$title'" }
+          "Enedi opened its window and stayed open"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: installed-app-windows
+          path: dist/installed-app.json
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Enedi-Windows
+          path: dist/Enedi

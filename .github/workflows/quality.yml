@@ -107,6 +107,17 @@ jobs:
           ENEDI_CI_PR_HEAD: ${{ github.event.pull_request.head.sha }}
           ENEDI_CI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: cargo run --locked --manifest-path tools/enedi-check/Cargo.toml -- ci
+      # Every file in another language that can run, with why it stays or when it goes.
+      - name: Files that are not Rust
+        run: |
+          mkdir -p build
+          cargo run --locked --manifest-path tools/enedi-check/Cargo.toml -- inventory --json build/non-rust-files.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: non-rust-files
+          path: build/non-rust-files.json
+          if-no-files-found: warn
 
   dependency-audit:
     runs-on: ubuntu-latest

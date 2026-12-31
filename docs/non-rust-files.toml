@@ -1,0 +1,388 @@
+# Every tracked file that can run and is not Rust, and why it is still here.
+#
+# `enedi-check` fails when a file that can run is missing from this list, when a
+# line's file is gone, and when a file starts Python, Node or another interpreter
+# that its group does not name. Take a file's line out in the change that deletes it.
+#
+# `leaves` is the milestone that takes the group out, or "stays". A group that
+# stays may start no interpreter. `enedi-check inventory --complete` fails while
+# any group still has to leave, and M8 needs it to pass.
+
+[data]
+# Kinds of file that hold no program, by their ending. A page or a drawing with a
+# script in it, and anything Git marks as a program, has to be listed below.
+rs = "Rust"
+md = "Documents"
+mdc = "Instructions for coding agents"
+txt = "Licences, notes and the list of shipped content"
+LICENSE = "Licence"
+CODEOWNERS = "Who reviews which files"
+json = "Rulebooks, recorded results, design tokens and settings"
+yaml = "Scenarios, design tokens and the acceptance register"
+toml = "Cargo manifests and settings"
+lock = "Pinned Rust packages"
+tsv = "The mechanics inventory"
+plist = "What macOS asks of an app"
+sql = "The store's schema and its test accounts"
+xz = "Recorded results of the Python rules"
+zip = "Recorded table rules"
+css = "Styles"
+html = "Pages without a script"
+svg = "Drawings without a script"
+png = "Pictures"
+jpg = "Pictures"
+webp = "Pictures"
+img = "Pictures of the news page"
+mp3 = "Sound"
+ogg = "Sound"
+mp4 = "Video"
+ttf = "Fonts"
+gitignore = "What Git leaves out"
+gitkeep = "Keeps an empty folder"
+example = "Example settings"
+
+[[group]]
+name = "Engine tests"
+leaves = "M7"
+why = "They start the Rust host and play at it as a person would. Python holds no rules."
+owner = "core"
+runs = ["python"]
+files = [
+  "engine/tests/__init__.py",
+  "engine/tests/_m2_clauses.py",
+  "engine/tests/_m2_projects.py",
+  "engine/tests/_m2_regression_books.py",
+  "engine/tests/blank_books.py",
+  "engine/tests/conftest.py",
+  "engine/tests/host.py",
+  "engine/tests/native_table.py",
+  "engine/tests/older_table.py",
+  "engine/tests/python_rules.py",
+  "engine/tests/rust_table.py",
+  "engine/tests/steps.py",
+  "engine/tests/test_authoring_roundtrip.py",
+  "engine/tests/test_automation_modes.py",
+  "engine/tests/test_command_path.py",
+  "engine/tests/test_executable_play.py",
+  "engine/tests/test_gm_hand.py",
+  "engine/tests/test_gm_screen.py",
+  "engine/tests/test_installed_compile.py",
+  "engine/tests/test_live_dice.py",
+  "engine/tests/test_m2_advantage.py",
+  "engine/tests/test_m2_amber_compare.py",
+  "engine/tests/test_m2_amber_footing.py",
+  "engine/tests/test_m2_amber_power.py",
+  "engine/tests/test_m2_bonus_die.py",
+  "engine/tests/test_m2_change_face.py",
+  "engine/tests/test_m2_d20_take10.py",
+  "engine/tests/test_m2_ember_check.py",
+  "engine/tests/test_m2_equip.py",
+  "engine/tests/test_m2_fate_invoke.py",
+  "engine/tests/test_m2_fitd_action.py",
+  "engine/tests/test_m2_fitd_fortune.py",
+  "engine/tests/test_m2_fitd_resist.py",
+  "engine/tests/test_m2_fitd_stress.py",
+  "engine/tests/test_m2_fitd_zero.py",
+  "engine/tests/test_m2_fourth_skill.py",
+  "engine/tests/test_m2_gumshoe_clue.py",
+  "engine/tests/test_m2_gumshoe_spend.py",
+  "engine/tests/test_m2_gurps_success.py",
+  "engine/tests/test_m2_icrpg_attempt.py",
+  "engine/tests/test_m2_journeys.py",
+  "engine/tests/test_m2_lantern_card.py",
+  "engine/tests/test_m2_lantern_icons.py",
+  "engine/tests/test_m2_live_offers.py",
+  "engine/tests/test_m2_named_rules.py",
+  "engine/tests/test_m2_neutrality.py",
+  "engine/tests/test_m2_number_sources.py",
+  "engine/tests/test_m2_open_pool.py",
+  "engine/tests/test_m2_opposed.py",
+  "engine/tests/test_m2_ore_resolve.py",
+  "engine/tests/test_m2_osr_save.py",
+  "engine/tests/test_m2_quorum_drift.py",
+  "engine/tests/test_m2_quorum_retrieve.py",
+  "engine/tests/test_m2_quorum_seal.py",
+  "engine/tests/test_m2_quorum_win.py",
+  "engine/tests/test_m2_react.py",
+  "engine/tests/test_m2_recall_mark.py",
+  "engine/tests/test_m2_requirements_16_17_19_20.py",
+  "engine/tests/test_m2_sheet_and_offers.py",
+  "engine/tests/test_m2_storyteller_explode.py",
+  "engine/tests/test_m2_storyteller_roll.py",
+  "engine/tests/test_m2_storyteller_soak.py",
+  "engine/tests/test_m2_storyteller_willpower.py",
+  "engine/tests/test_m2_strike.py",
+  "engine/tests/test_m2_studio_journeys.py",
+  "engine/tests/test_m2_study_seal.py",
+  "engine/tests/test_m2_tiny_test.py",
+  "engine/tests/test_m2_wave4_remaining.py",
+  "engine/tests/test_m2_wave5_live.py",
+  "engine/tests/test_m2_year_zero_push.py",
+  "engine/tests/test_m2_year_zero_retain.py",
+  "engine/tests/test_m5_requirements.py",
+  "engine/tests/test_macos_app_icon.py",
+  "engine/tests/test_nested_procedures.py",
+  "engine/tests/test_nothing_left_over.py",
+  "engine/tests/test_older_rulebooks.py",
+  "engine/tests/test_older_rulebooks_restart.py",
+  "engine/tests/test_ownership_ledger.py",
+  "engine/tests/test_rebuilt_creation.py",
+  "engine/tests/test_rebuilt_ember.py",
+  "engine/tests/test_rebuilt_games.py",
+  "engine/tests/test_rebuilt_live.py",
+  "engine/tests/test_requirement_13_procedures.py",
+  "engine/tests/test_requirement_14_resources.py",
+  "engine/tests/test_requirement_15_timing.py",
+  "engine/tests/test_requirement_18_dice.py",
+  "engine/tests/test_requirement_50_regression.py",
+  "engine/tests/test_shipped_adventures.py",
+  "engine/tests/test_shipped_matrix.py",
+  "engine/tests/test_sum_roll_rule.py",
+  "engine/tests/test_table_authority.py",
+  "engine/tests/test_table_cli.py",
+  "engine/tests/test_table_desk.py",
+  "engine/tests/test_table_seats.py",
+  "engine/tests/test_table_studio.py",
+]
+
+[[group]]
+name = "Quality checks and the test runner"
+leaves = "M7"
+why = "The acceptance register, contrast, picture comparison, evidence and the milestone gate."
+owner = "tools/enedi-check"
+runs = ["python"]
+files = [
+  ".github/scripts/rules_core_artifact.py",
+  "tools/__init__.py",
+  "tools/agent_ci.py",
+  "tools/quality/__init__.py",
+  "tools/quality/acceptance.py",
+  "tools/quality/commands.py",
+  "tools/quality/contrast.py",
+  "tools/quality/evidence.py",
+  "tools/quality/test_acceptance.py",
+  "tools/quality/test_commands.py",
+  "tools/quality/test_contrast.py",
+  "tools/quality/test_evidence.py",
+  "tools/quality/test_visual_diff.py",
+  "tools/quality/visual_diff.py",
+]
+
+[[group]]
+name = "What starts the quality checks"
+leaves = "M7"
+why = "The recipes, the checker and its settings name the Python commands above."
+owner = "tools/enedi-check"
+runs = ["python"]
+files = [
+  "justfile",
+  "quality.toml",
+  "tools/enedi-check/src/main.rs",
+]
+
+[[group]]
+name = "Design system generators"
+leaves = "M7"
+why = "They make tokens, the pattern guide and its pictures from system.json."
+owner = "design"
+runs = ["python"]
+files = [
+  "design/system/build.py",
+  "design/system/catalogue.py",
+  "design/system/manual.py",
+]
+
+[[group]]
+name = "Website checks and generators"
+leaves = "M7"
+why = "They make and check the website's pictures, vendor files and demo data."
+owner = "web"
+runs = ["python"]
+files = [
+  "site/check_assets.py",
+  "site/check_banner_focus.py",
+  "site/check_demo_drift.py",
+  "site/make_assets.py",
+  "site/make_studio_poster.py",
+  "site/sync_vendor.py",
+]
+
+[[group]]
+name = "Browser tests"
+leaves = "M7"
+why = "Playwright opens the desks, Studio's pages and the website in three browsers."
+owner = "e2e"
+runs = ["node"]
+files = [
+  "core/tests/desk_press.mjs",
+  "core/tests/join_overlay.mjs",
+  "core/tests/native_browser_reconnect.mjs",
+  "core/tests/native_catalog_reconnect.mjs",
+  "e2e/package.json",
+  "e2e/playwright.config.ts",
+  "e2e/playwright.studio.config.ts",
+  "e2e/tables.config.ts",
+  "e2e/tables/ids.spec.ts",
+  "e2e/tables/stop.spec.ts",
+  "e2e/tables/tables.spec.ts",
+  "e2e/tests/axe.spec.ts",
+  "e2e/tests/marketing-light.spec.ts",
+  "e2e/tests/site-demo.spec.ts",
+  "e2e/tests/studio-pages.spec.ts",
+]
+
+[[group]]
+name = "Studio's tests that ask another program"
+leaves = "M7"
+why = "Tests only: one opens a join link in a browser, others check Studio's work with the engine tests' helpers. The app starts neither."
+owner = "studio"
+runs = ["node", "python"]
+files = [
+  "studio/src/native_table.rs",
+]
+
+[[group]]
+name = "Shop and social feed functions"
+leaves = "M7"
+why = "The code that Neon hosts. Rust makes every decision, and these carry the request, the database, the file store and the sign-in check."
+owner = "platform"
+runs = ["node"]
+files = [
+  "core/src/bin/check_shop.rs",
+  "platform/functions/shop/adapter.test.mjs",
+  "platform/functions/shop/checks.mjs",
+  "platform/functions/shop/checks.test.mjs",
+  "platform/functions/shop/ensure-wasm.mjs",
+  "platform/functions/shop/fingerprint-catalog.mjs",
+  "platform/functions/shop/index.mjs",
+  "platform/functions/shop/package.json",
+  "platform/functions/shop/rust.mjs",
+  "platform/functions/shop/serve.mjs",
+  "platform/functions/shop/wasm.test.mjs",
+  "platform/functions/socialsync/adapter.mjs",
+  "platform/functions/socialsync/adapter.test.mjs",
+  "platform/functions/socialsync/ensure-wasm.mjs",
+  "platform/functions/socialsync/index.mjs",
+  "platform/functions/socialsync/package.json",
+  "platform/functions/socialsync/rust.mjs",
+  "platform/functions/socialsync/sources.mjs",
+  "platform/functions/socialsync/sources.test.mjs",
+  "platform/functions/socialsync/wasm.test.mjs",
+]
+
+[[group]]
+name = "Shop check"
+leaves = "M7"
+why = "It tries the shop on a temporary copy of the live store."
+owner = "platform"
+runs = ["node", "python"]
+files = [
+  "tools/check-shop.sh",
+]
+
+[[group]]
+name = "Workflows that still set up Python or Node"
+leaves = "M7"
+why = "GitHub reads workflows only as YAML. They stay, and the Python and Node steps leave."
+owner = "tools/enedi-check"
+runs = ["node", "python"]
+files = [
+  ".github/actions/setup-acceptance/action.yml",
+  ".github/workflows/core.yml",
+  ".github/workflows/quality.yml",
+  ".github/workflows/studio.yml",
+  ".github/workflows/tests.yml",
+]
+
+[[group]]
+name = "Build scripts that still call Python"
+leaves = "M7"
+why = "They build the Mac app, its icon and the browser build of Studio."
+owner = "packaging"
+runs = ["python"]
+files = [
+  "packaging/macos/build-app.sh",
+  "packaging/macos/rasterize-app-icon.sh",
+  "studio/web/build.sh",
+]
+
+[[group]]
+name = "Design lab scripts"
+leaves = "M7"
+why = "The pattern guide's own page, its lab and the lab's test."
+owner = "design"
+runs = ["node"]
+files = [
+  "design/system/guide.html.in",
+  "design/system/guide.js",
+  "design/system/lab.js",
+  "design/system/lab.test.js",
+]
+
+[[group]]
+name = "Website scripts that no page loads"
+leaves = "M7"
+why = "The Rust build in web/ took their place, and the pages load only boot.js and the demo's data."
+owner = "web"
+files = [
+  "site/minster.js",
+  "site/sections.js",
+  "site/waitlist.js",
+]
+
+[[group]]
+name = "Workflows"
+leaves = "stays"
+why = "GitHub reads workflows only as YAML."
+owner = "tools/enedi-check"
+files = [
+  ".github/actions/wasm-bindgen/action.yml",
+  ".github/workflows/release.yml",
+]
+
+[[group]]
+name = "Git hooks and their launchers"
+leaves = "stays"
+why = "Git starts a hook as a program. Each one builds and starts enedi-check."
+owner = "tools/enedi-check"
+files = [
+  ".githooks/commit-msg",
+  ".githooks/pre-commit",
+  ".githooks/pre-push",
+  "tools/enedi-check/ci-base.sh",
+  "tools/enedi-check/run.sh",
+  "tools/enedi-check/setup.sh",
+]
+
+[[group]]
+name = "Build launchers"
+leaves = "stays"
+why = "They call cargo, wasm-bindgen or a compiler, or start the finished host once."
+owner = "packaging"
+files = [
+  "packaging/check-table.sh",
+  "platform/services/build-wasm.sh",
+  "studio/web/ensure-wasm-clang.sh",
+  "web/build.sh",
+]
+
+[[group]]
+name = "Pages that load the Rust build"
+leaves = "stays"
+why = "A browser starts WebAssembly from a script. Studio's page also shows a crash and holds Firefox's events while a request waits."
+owner = "studio and web"
+files = [
+  "site/boot.js",
+  "site/index.html",
+  "site/minster-data.js",
+  "studio/web/index.html",
+]
+
+[[group]]
+name = "The v1.3 design reference"
+leaves = "stays"
+why = "A picture of the design to compare with. Nothing builds, ships or opens it."
+owner = "design"
+files = [
+  "design/references/workbench-v1.3/index.html",
+]
