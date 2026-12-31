@@ -257,9 +257,45 @@ pub fn upgrade_campaign(saved: &Value, next: &Value, pin: &Pin) -> Result<Value,
             runtime.insert("document".into(), document.clone());
         }
     }
+    // Which controls each screen shows and how a character is made are the book's to say.
+    for key in ["layout", "making"] {
+        match next.get(key) {
+            Some(value) => out.insert(key.into(), value.clone()),
+            None => out.remove(key),
+        };
+    }
     out.insert("package".into(), json!(pin));
-    Ok(Value::Object(out.clone()))
+    let mut out = Value::Object(out.clone());
+    // The table reads its places, people and words from the scenario it holds. They
+    // move as they do when the scenario of a running game is edited.
+    #[cfg(not(target_arch = "wasm32"))]
+    if saved["scenario"].is_object() && next.contains_key("scenario") {
+        let old = crate::scenario_seed::begun(&saved["scenario"], &saved["document"])?;
+        let moved = crate::scenario_edit::follow(saved, &old, &Value::Object(next.clone()))?;
+        for key in FOLLOWED {
+            match moved.get(key) {
+                Some(value) => out[key] = value.clone(),
+                None => {
+                    out.as_object_mut().map(|out| out.remove(key));
+                }
+            }
+        }
+    }
+    Ok(out)
 }
+
+/// What `scenario_edit::follow` moves.
+#[cfg(not(target_arch = "wasm32"))]
+const FOLLOWED: [&str; 8] = [
+    "title",
+    "locations",
+    "facts",
+    "seats",
+    "turn_order",
+    "progress",
+    "scenario",
+    "scenario_revision",
+];
 
 fn names(value: Option<&Value>) -> Vec<String> {
     value
@@ -562,6 +598,47 @@ mod tests {
         assert_eq!(moved["document"]["procedures"][0]["id"], "haul");
         assert_eq!(campaign_pin(&moved).unwrap().scenario.version, 2);
         assert_eq!(campaign_pin(&saved).unwrap().scenario.version, 1);
+    }
+
+    /// The table reads its places from the scenario, so an upgrade that moves only the
+    /// rules would go on telling the old words.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn an_upgrade_moves_the_scenario_the_table_reads() {
+        let edition = |boards: &str, spare: bool| {
+            let mut scenario = json!({
+                "id": "dock", "title": "Dock", "ruleset": "tidewater",
+                "starting_location": "pier",
+                "locations": [
+                    {"id": "pier", "name": "Pier", "description": boards, "exits": ["loft"]},
+                    {"id": "loft", "name": "Loft", "exits": ["pier"]}
+                ],
+                "party": [{"id": "ada", "name": "Ada"}]
+            });
+            if spare {
+                let places = scenario["locations"].as_array_mut().unwrap();
+                places.push(json!({"id": "cellar", "name": "Cellar"}));
+            }
+            let mut next =
+                crate::scenario_seed::begun(&scenario, &json!({"procedures": []})).unwrap();
+            next["id"] = json!("dock");
+            next
+        };
+        let mut saved = edition("Dry boards.", false);
+        saved["current_location"] = json!("loft");
+        saved["layout"] = json!({"old": true});
+        let next = edition("New boards.", true);
+        let (_, pin) = campaign(2);
+        let moved = upgrade_campaign(&saved, &next, &pin).unwrap();
+        let places = &moved["scenario"]["locations"];
+        assert_eq!(places[0]["description"], "New boards.");
+        assert_eq!(places[2]["id"], "cellar");
+        assert_eq!(moved["scenario_revision"], next["scenario_revision"]);
+        assert_eq!(moved["current_location"], "loft");
+        assert_eq!(moved.get("layout"), None);
+        let back = edition("Dry boards.", false);
+        let back = upgrade_campaign(&moved, &back, &pin).unwrap();
+        assert_eq!(back["scenario"], saved["scenario"]);
     }
 
     #[test]

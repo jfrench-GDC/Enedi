@@ -122,6 +122,12 @@ pub fn describe(doc: &Value, need: &Need) -> String {
                 format!("Needs {at_least} {name}")
             }
         }
+        Need::Foe { not } => if *not {
+            "Not while a foe is on you"
+        } else {
+            "Only while a foe is on you"
+        }
+        .into(),
     }
 }
 
