@@ -1,0 +1,172 @@
+{
+  "about": "Roll a skill pool, keep the hits, then push by re-rolling only the rest. ``test`` rolls ``value.dice`` d6 and stores hits at ``value.success_on`` in personal ``kept``. Meeting ``value.need`` marks the pass. ``push`` is offered only after that test. It raises attribute damage by one, re-rolls ``dice - kept`` dice when any remain, and adds the new hits to the retained total. A miss still keeps the damage and the retained hits. Healing stays on the catalog. The other seat is not read.",
+  "defaults": {"dice": 4, "success_on": 6, "need": 1},
+  "book": {
+    "version": 1,
+    "revision": "m2-year-zero-retain",
+    "procedures": [
+      {
+        "id": "test",
+        "label": "Skill test",
+        "actor": "self",
+        "steps": [
+          {"op": "roll", "as": "die", "count": {"ref": "value.dice"}, "sides": 6, "mode": "sum"},
+          {
+            "op": "set",
+            "name": "hits",
+            "type": "number",
+            "value": {"read": "die", "reading": "count", "at": {"ref": "value.success_on"}}
+          },
+          {"op": "adjust", "resource": "kept", "amount": {"ref": "hits"}},
+          {"op": "adjust", "resource": "rolled", "amount": {"lit": 1}},
+          {
+            "op": "compare",
+            "as": "margin",
+            "left": {"ref": "hits"},
+            "right": {"ref": "value.need"}
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {"calc": "gte", "of": [{"ref": "margin"}, {"lit": 0}]}
+          },
+          {
+            "op": "branch",
+            "when": {"ref": "success"},
+            "then": [{"op": "adjust", "resource": "mark", "amount": {"lit": 1}}]
+          },
+          {"op": "set", "name": "kept", "type": "number", "value": {"ref": "resource.kept"}},
+          {"op": "set", "name": "mark", "type": "number", "value": {"ref": "resource.mark"}},
+          {"op": "commit"}
+        ],
+        "inputs": [],
+        "outputs": [
+          {"name": "hits", "type": "number"},
+          {"name": "success", "type": "boolean"},
+          {"name": "kept", "type": "number"},
+          {"name": "mark", "type": "number"}
+        ],
+        "available": {"calc": "eq", "of": [{"ref": "resource.rolled"}, {"lit": 0}]},
+        "player_action": true
+      },
+      {
+        "id": "push",
+        "label": "Push and keep hits",
+        "actor": "self",
+        "steps": [
+          {"op": "adjust", "resource": "attribute_damage", "amount": {"lit": 1}},
+          {
+            "op": "set",
+            "name": "remaining",
+            "type": "number",
+            "value": {
+              "calc": "max",
+              "of": [
+                {"lit": 0},
+                {"calc": "sub", "of": [{"ref": "value.dice"}, {"ref": "resource.kept"}]}
+              ]
+            }
+          },
+          {
+            "op": "branch",
+            "when": {"calc": "gte", "of": [{"ref": "remaining"}, {"lit": 1}]},
+            "then": [
+              {
+                "op": "roll",
+                "as": "die",
+                "count": {"ref": "remaining"},
+                "sides": 6,
+                "mode": "sum"
+              },
+              {
+                "op": "set",
+                "name": "fresh",
+                "type": "number",
+                "value": {"read": "die", "reading": "count", "at": {"ref": "value.success_on"}}
+              }
+            ],
+            "else": [{"op": "set", "name": "fresh", "type": "number", "value": {"lit": 0}}]
+          },
+          {"op": "adjust", "resource": "kept", "amount": {"ref": "fresh"}},
+          {"op": "set", "name": "hits", "type": "number", "value": {"ref": "resource.kept"}},
+          {
+            "op": "compare",
+            "as": "margin",
+            "left": {"ref": "hits"},
+            "right": {"ref": "value.need"}
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {"calc": "gte", "of": [{"ref": "margin"}, {"lit": 0}]}
+          },
+          {
+            "op": "branch",
+            "when": {"ref": "success"},
+            "then": [{"op": "adjust", "resource": "mark", "amount": {"lit": 1}}]
+          },
+          {"op": "set", "name": "kept", "type": "number", "value": {"ref": "resource.kept"}},
+          {"op": "set", "name": "mark", "type": "number", "value": {"ref": "resource.mark"}},
+          {
+            "op": "set",
+            "name": "attribute_damage",
+            "type": "number",
+            "value": {"ref": "resource.attribute_damage"}
+          },
+          {"op": "commit"}
+        ],
+        "inputs": [],
+        "outputs": [
+          {"name": "hits", "type": "number"},
+          {"name": "fresh", "type": "number"},
+          {"name": "success", "type": "boolean"},
+          {"name": "kept", "type": "number"},
+          {"name": "mark", "type": "number"},
+          {"name": "attribute_damage", "type": "number"}
+        ],
+        "available": {
+          "all": [
+            {"calc": "gte", "of": [{"ref": "resource.rolled"}, {"lit": 1}]},
+            {"calc": "eq", "of": [{"ref": "resource.attribute_damage"}, {"lit": 0}]}
+          ]
+        },
+        "player_action": true
+      }
+    ],
+    "resources": [
+      {
+        "id": "kept",
+        "label": "Retained hits",
+        "min": 0,
+        "max": 20,
+        "initial": 0,
+        "owner": "personal"
+      },
+      {"id": "rolled", "label": "Rolled", "min": 0, "max": 1, "initial": 0, "owner": "personal"},
+      {
+        "id": "attribute_damage",
+        "label": "Attribute damage",
+        "min": 0,
+        "max": 5,
+        "initial": 0,
+        "owner": "personal"
+      },
+      {"id": "mark", "label": "Mark", "min": 0, "max": 9, "initial": 0, "owner": "personal"},
+      {
+        "id": "hp",
+        "label": "Hit points",
+        "min": 0,
+        "max": 99,
+        "initial": 4,
+        "owner": "personal"
+      }
+    ],
+    "values": [
+      {"id": "dice", "label": "Pool", "type": "number", "initial": {"$": "dice"}},
+      {"id": "success_on", "label": "Hit on", "type": "number", "initial": {"$": "success_on"}},
+      {"id": "need", "label": "Hits needed", "type": "number", "initial": {"$": "need"}}
+    ]
+  }
+}

@@ -23,7 +23,7 @@ use std::thread;
 use serde::{Deserialize, Deserializer};
 use sha2::{Digest, Sha256};
 
-use super::evidence::{self, collect_identities, identities_overlap, looks_like_test, Kind};
+use super::evidence::{self, collect_identities, identities_overlap, looks_like_test};
 
 const FILES: [&str; 3] = [
     "docs/acceptance/requirements.yaml",
@@ -275,20 +275,18 @@ fn evidence_file(root: &Path, file: &str) -> Option<PathBuf> {
 }
 
 fn evidence_error(id: &str, category: &str, spec: &str, root: &Path) -> Option<String> {
-    let named = evidence::split(spec);
-    if !looks_like_test(named.kind, named.file) {
+    let named = evidence::split(spec).filter(|named| looks_like_test(named.file));
+    let Some(named) = named else {
         return Some(format!(
             "{id}: {category} must be a test file that names {id}"
         ));
-    }
-    if named.kind == Kind::Cargo {
-        let parts = evidence::parts(named.file);
-        let has_crate = parts
-            .first()
-            .is_some_and(|folder| root.join(folder).join("Cargo.toml").is_file());
-        if named.test.is_none() || !has_crate {
-            return Some(format!("{id}: {category} needs a crate test name"));
-        }
+    };
+    let parts = evidence::parts(named.file);
+    let has_crate = parts
+        .first()
+        .is_some_and(|folder| root.join(folder).join("Cargo.toml").is_file());
+    if named.test.is_none() || !has_crate {
+        return Some(format!("{id}: {category} needs a crate test name"));
     }
     let Some(found) = evidence_file(root, named.file) else {
         return Some(format!("{id}: marked complete without {category}"));
@@ -359,10 +357,10 @@ fn run_named_evidence(complete: &[Named], root: &Path, run: Runner, errors: &mut
     }
     // Two requirements may name one test. It is the same run for both.
     let once: BTreeSet<&String> = wanted.iter().map(|(_, _, spec)| *spec).collect();
-    let (browser, others): (Vec<String>, Vec<String>) = once
-        .into_iter()
-        .cloned()
-        .partition(|spec| evidence::split(spec).file.starts_with("e2e/"));
+    let (browser, others): (Vec<String>, Vec<String>) =
+        once.into_iter().cloned().partition(|spec| {
+            evidence::split(spec).is_some_and(|named| named.file.starts_with("e2e/"))
+        });
     let mut results: BTreeMap<String, evidence::Verdict> = BTreeMap::new();
     let judged = side_by_side(&others, &|spec| run(root, spec));
     results.extend(others.into_iter().zip(judged));

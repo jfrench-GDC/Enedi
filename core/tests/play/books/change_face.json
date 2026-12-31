@@ -1,0 +1,43 @@
+{
+  "about": "Spend one face point to write Brawn on the blank face of iron. Face 1 already shows Brawn, so that seat's proficiency starts at one. The blank face takes the point and the proficiency becomes two. A face that is already full is refused before the point is spent. The other seat keeps the die it started with.",
+  "book": {
+    "version": 1,
+    "revision": "m2-change-face",
+    "procedures": [
+      {
+        "id": "change_face",
+        "label": "Change a face",
+        "actor": "self",
+        "steps": [{"op": "face", "resource": "brawn", "die": "iron", "index": 0, "attribute": "Brawn"}],
+        "inputs": [],
+        "outputs": [],
+        "cost": [{"resource": "face_points", "amount": 1}],
+        "available": {"calc": "gte", "of": [{"ref": "resource.face_points"}, {"lit": 1}]},
+        "player_action": true
+      },
+      {
+        "id": "raise_full",
+        "label": "Raise a full face",
+        "actor": "self",
+        "steps": [{"op": "face", "resource": "brawn", "die": "iron", "index": 1, "attribute": "Brawn"}],
+        "inputs": [],
+        "outputs": [],
+        "cost": [{"resource": "face_points", "amount": 1}],
+        "available": {"calc": "gte", "of": [{"ref": "resource.face_points"}, {"lit": 1}]},
+        "player_action": true
+      }
+    ],
+    "resources": [
+      {
+        "id": "face_points",
+        "label": "Face points",
+        "min": 0,
+        "max": 9,
+        "initial": 1,
+        "owner": "personal"
+      },
+      {"id": "brawn", "label": "Brawn", "min": 0, "max": 9, "initial": 1, "owner": "personal"}
+    ],
+    "dice": [{"id": "iron", "cap": 1, "faces": [{}, {"Brawn": 1}, {}, {}]}]
+  }
+}

@@ -10,9 +10,6 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: actions/setup-python@v5
-      with:
-        python-version: "3.13"
     - name: Install the pinned Rust toolchain
       shell: bash
       run: |
@@ -36,9 +33,6 @@ runs:
       run: |
         sudo apt-get update
         sudo apt-get install -y libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libfontconfig1-dev
-    - name: Install the Python test runner
-      shell: bash
-      run: python -m pip install pytest PyYAML
     - name: Install WebKit and its driver
       if: contains(inputs.browsers, 'webkit')
       shell: bash

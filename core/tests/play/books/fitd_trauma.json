@@ -1,0 +1,54 @@
+{
+  "about": "Fill trauma when stress meets the track max. Personal trauma rises by one and stress returns to zero. A trauma track already at ``value.max_trauma`` is refused. The other seat is not read.",
+  "defaults": {"stress": 9, "trauma": 0},
+  "book": {
+    "version": 1,
+    "revision": "m2-fitd-trauma",
+    "procedures": [
+      {
+        "id": "trauma",
+        "label": "Take trauma",
+        "actor": "self",
+        "steps": [
+          {"op": "adjust", "resource": "trauma", "amount": {"lit": 1}},
+          {
+            "op": "adjust",
+            "resource": "stress",
+            "amount": {"calc": "sub", "of": [{"lit": 0}, {"ref": "resource.stress"}]}
+          },
+          {"op": "set", "name": "trauma", "type": "number", "value": {"ref": "resource.trauma"}},
+          {"op": "set", "name": "stress", "type": "number", "value": {"ref": "resource.stress"}},
+          {"op": "commit"}
+        ],
+        "inputs": [],
+        "outputs": [{"name": "trauma", "type": "number"}, {"name": "stress", "type": "number"}],
+        "available": {
+          "all": [
+            {"calc": "gte", "of": [{"ref": "resource.stress"}, {"lit": 9}]},
+            {"calc": "lt", "of": [{"ref": "resource.trauma"}, {"ref": "value.max_trauma"}]}
+          ]
+        },
+        "player_action": true
+      }
+    ],
+    "resources": [
+      {
+        "id": "stress",
+        "label": "Stress",
+        "min": 0,
+        "max": 9,
+        "initial": {"$": "stress"},
+        "owner": "personal"
+      },
+      {
+        "id": "trauma",
+        "label": "Trauma",
+        "min": 0,
+        "max": 4,
+        "initial": {"$": "trauma"},
+        "owner": "personal"
+      }
+    ],
+    "values": [{"id": "max_trauma", "label": "Trauma max", "type": "number", "initial": 4}]
+  }
+}

@@ -1,0 +1,94 @@
+{
+  "about": "Spend one Vision to study the wax seal. The die is summed, then proficiency is added, then that total is compared with ``value.target``. A tie marks the sigil for the acting seat and grants one face point. A miss still spends the Vision. The barrel is not opened, and Insight is not spent. A seat that already holds the sigil is not offered the action, so a second study does not spend.",
+  "defaults": {"vision": 1, "proficiency": 0, "target": 12},
+  "book": {
+    "version": 1,
+    "revision": "m2-study-seal",
+    "procedures": [
+      {
+        "id": "study_seal",
+        "label": "Study the seal",
+        "actor": "self",
+        "steps": [
+          {"op": "roll", "as": "die", "count": {"lit": 1}, "sides": 20, "mode": "sum"},
+          {
+            "op": "set",
+            "name": "total",
+            "type": "number",
+            "value": {
+              "calc": "add",
+              "of": [{"read": "die", "reading": "sum"}, {"ref": "resource.proficiency"}]
+            }
+          },
+          {
+            "op": "compare",
+            "as": "margin",
+            "left": {"ref": "total"},
+            "right": {"ref": "value.target"}
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {"calc": "gte", "of": [{"ref": "margin"}, {"lit": 0}]}
+          },
+          {
+            "op": "branch",
+            "when": {"ref": "success"},
+            "then": [
+              {"op": "adjust", "resource": "sigil", "amount": {"lit": 1}},
+              {"op": "adjust", "resource": "face_points", "amount": {"lit": 1}}
+            ]
+          },
+          {"op": "set", "name": "sigil", "type": "number", "value": {"ref": "resource.sigil"}},
+          {"op": "commit"}
+        ],
+        "inputs": [],
+        "outputs": [
+          {"name": "total", "type": "number"},
+          {"name": "success", "type": "boolean"},
+          {"name": "sigil", "type": "number"}
+        ],
+        "cost": [{"resource": "vision", "amount": 1}],
+        "available": {"calc": "eq", "of": [{"ref": "resource.sigil"}, {"lit": 0}]},
+        "player_action": true
+      }
+    ],
+    "resources": [
+      {
+        "id": "vision",
+        "label": "Vision",
+        "min": 0,
+        "max": 9,
+        "initial": {"$": "vision"},
+        "owner": "personal"
+      },
+      {
+        "id": "proficiency",
+        "label": "Proficiency",
+        "min": 0,
+        "max": 20,
+        "initial": {"$": "proficiency"},
+        "owner": "personal"
+      },
+      {"id": "sigil", "label": "Sigil", "min": 0, "max": 1, "initial": 0, "owner": "personal"},
+      {
+        "id": "face_points",
+        "label": "Face points",
+        "min": 0,
+        "max": 9,
+        "initial": 0,
+        "owner": "personal"
+      },
+      {
+        "id": "insight",
+        "label": "Insight",
+        "min": 0,
+        "max": 9,
+        "initial": 1,
+        "owner": "personal"
+      }
+    ],
+    "values": [{"id": "target", "label": "Difficulty", "type": "number", "initial": {"$": "target"}}]
+  }
+}

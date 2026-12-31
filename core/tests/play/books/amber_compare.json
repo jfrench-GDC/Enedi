@@ -1,0 +1,65 @@
+{
+  "about": "Compare this seat's Warfare rank with an authored opponent rank. No die. That seat's own Warfare is copied into ``resource.rank``. The opponent is ``value.target`` only — the other seat's sheet is not read. Lower number wins, so ``lower_wins`` marks the pass when this seat's rank is at or under the target, including a tie. An outranked seat leaves the mark at zero. Footing overrides, powers, the creation auction, and stuff stay on the catalog. Unranked zero on the catalog still loses to a positive rank there.",
+  "defaults": {"target": 2, "rank": 0},
+  "book": {
+    "version": 1,
+    "revision": "m2-amber-compare",
+    "procedures": [
+      {
+        "id": "compare",
+        "label": "Rank compare",
+        "actor": "self",
+        "steps": [
+          {
+            "op": "compare",
+            "as": "margin",
+            "left": {"ref": "resource.rank"},
+            "right": {"ref": "value.target"},
+            "lower_wins": true
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {"calc": "gte", "of": [{"ref": "margin"}, {"lit": 0}]}
+          },
+          {
+            "op": "branch",
+            "when": {"ref": "success"},
+            "then": [{"op": "adjust", "resource": "mark", "amount": {"lit": 1}}]
+          },
+          {"op": "set", "name": "mark", "type": "number", "value": {"ref": "resource.mark"}},
+          {"op": "commit"}
+        ],
+        "inputs": [],
+        "outputs": [
+          {"name": "margin", "type": "number"},
+          {"name": "success", "type": "boolean"},
+          {"name": "mark", "type": "number"}
+        ],
+        "player_action": true
+      }
+    ],
+    "resources": [
+      {
+        "id": "rank",
+        "label": "Warfare",
+        "min": 0,
+        "max": 99,
+        "initial": {"$": "rank"},
+        "owner": "personal",
+        "sheet": {"attribute": "Warfare"}
+      },
+      {"id": "mark", "label": "Mark", "min": 0, "max": 9, "initial": 0, "owner": "personal"},
+      {
+        "id": "hp",
+        "label": "Hit points",
+        "min": 0,
+        "max": 99,
+        "initial": 10,
+        "owner": "personal"
+      }
+    ],
+    "values": [{"id": "target", "label": "Opponent rank", "type": "number", "initial": {"$": "target"}}]
+  }
+}

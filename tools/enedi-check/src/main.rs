@@ -2110,6 +2110,7 @@ fn cargo_check(root: &Path, label: &str, args: &[&str], clock: &Clock, report: &
         return;
     }
     let mut command = Command::new("cargo");
+    process::without_cargo_env(&mut command);
     command.args(args).current_dir(root);
     match run_command(&mut command, clock.left()) {
         Exec::Ok(output) if output.status.success() => {
@@ -2154,6 +2155,7 @@ fn check_lockfile(root: &Path, path: &str, report: &mut Report) {
         return;
     }
     let mut command = Command::new("cargo");
+    process::without_cargo_env(&mut command);
     command
         .args([
             "metadata",

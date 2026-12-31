@@ -42,129 +42,6 @@ gitkeep = "Keeps an empty folder"
 example = "Example settings"
 
 [[group]]
-name = "Engine tests"
-leaves = "M7"
-why = "They start the Rust host and play at it as a person would. Python holds no rules."
-owner = "core"
-runs = ["python"]
-files = [
-  "engine/tests/__init__.py",
-  "engine/tests/_m2_clauses.py",
-  "engine/tests/_m2_projects.py",
-  "engine/tests/_m2_regression_books.py",
-  "engine/tests/blank_books.py",
-  "engine/tests/conftest.py",
-  "engine/tests/host.py",
-  "engine/tests/native_table.py",
-  "engine/tests/older_table.py",
-  "engine/tests/python_rules.py",
-  "engine/tests/rust_table.py",
-  "engine/tests/steps.py",
-  "engine/tests/test_authoring_roundtrip.py",
-  "engine/tests/test_automation_modes.py",
-  "engine/tests/test_command_path.py",
-  "engine/tests/test_executable_play.py",
-  "engine/tests/test_gm_hand.py",
-  "engine/tests/test_gm_screen.py",
-  "engine/tests/test_installed_compile.py",
-  "engine/tests/test_live_dice.py",
-  "engine/tests/test_m2_advantage.py",
-  "engine/tests/test_m2_amber_compare.py",
-  "engine/tests/test_m2_amber_footing.py",
-  "engine/tests/test_m2_amber_power.py",
-  "engine/tests/test_m2_bonus_die.py",
-  "engine/tests/test_m2_change_face.py",
-  "engine/tests/test_m2_d20_take10.py",
-  "engine/tests/test_m2_ember_check.py",
-  "engine/tests/test_m2_equip.py",
-  "engine/tests/test_m2_fate_invoke.py",
-  "engine/tests/test_m2_fitd_action.py",
-  "engine/tests/test_m2_fitd_fortune.py",
-  "engine/tests/test_m2_fitd_resist.py",
-  "engine/tests/test_m2_fitd_stress.py",
-  "engine/tests/test_m2_fitd_zero.py",
-  "engine/tests/test_m2_fourth_skill.py",
-  "engine/tests/test_m2_gumshoe_clue.py",
-  "engine/tests/test_m2_gumshoe_spend.py",
-  "engine/tests/test_m2_gurps_success.py",
-  "engine/tests/test_m2_icrpg_attempt.py",
-  "engine/tests/test_m2_journeys.py",
-  "engine/tests/test_m2_lantern_card.py",
-  "engine/tests/test_m2_lantern_icons.py",
-  "engine/tests/test_m2_live_offers.py",
-  "engine/tests/test_m2_named_rules.py",
-  "engine/tests/test_m2_neutrality.py",
-  "engine/tests/test_m2_number_sources.py",
-  "engine/tests/test_m2_open_pool.py",
-  "engine/tests/test_m2_opposed.py",
-  "engine/tests/test_m2_ore_resolve.py",
-  "engine/tests/test_m2_osr_save.py",
-  "engine/tests/test_m2_quorum_drift.py",
-  "engine/tests/test_m2_quorum_retrieve.py",
-  "engine/tests/test_m2_quorum_seal.py",
-  "engine/tests/test_m2_quorum_win.py",
-  "engine/tests/test_m2_react.py",
-  "engine/tests/test_m2_recall_mark.py",
-  "engine/tests/test_m2_requirements_16_17_19_20.py",
-  "engine/tests/test_m2_sheet_and_offers.py",
-  "engine/tests/test_m2_storyteller_explode.py",
-  "engine/tests/test_m2_storyteller_roll.py",
-  "engine/tests/test_m2_storyteller_soak.py",
-  "engine/tests/test_m2_storyteller_willpower.py",
-  "engine/tests/test_m2_strike.py",
-  "engine/tests/test_m2_studio_journeys.py",
-  "engine/tests/test_m2_study_seal.py",
-  "engine/tests/test_m2_tiny_test.py",
-  "engine/tests/test_m2_wave4_remaining.py",
-  "engine/tests/test_m2_wave5_live.py",
-  "engine/tests/test_m2_year_zero_push.py",
-  "engine/tests/test_m2_year_zero_retain.py",
-  "engine/tests/test_m5_requirements.py",
-  "engine/tests/test_nested_procedures.py",
-  "engine/tests/test_nothing_left_over.py",
-  "engine/tests/test_older_rulebooks.py",
-  "engine/tests/test_older_rulebooks_restart.py",
-  "engine/tests/test_ownership_ledger.py",
-  "engine/tests/test_rebuilt_creation.py",
-  "engine/tests/test_rebuilt_ember.py",
-  "engine/tests/test_rebuilt_games.py",
-  "engine/tests/test_rebuilt_live.py",
-  "engine/tests/test_requirement_13_procedures.py",
-  "engine/tests/test_requirement_14_resources.py",
-  "engine/tests/test_requirement_15_timing.py",
-  "engine/tests/test_requirement_18_dice.py",
-  "engine/tests/test_requirement_50_regression.py",
-  "engine/tests/test_shipped_adventures.py",
-  "engine/tests/test_shipped_matrix.py",
-  "engine/tests/test_sum_roll_rule.py",
-  "engine/tests/test_table_authority.py",
-  "engine/tests/test_table_cli.py",
-  "engine/tests/test_table_desk.py",
-  "engine/tests/test_table_seats.py",
-  "engine/tests/test_table_studio.py",
-]
-
-[[group]]
-name = "What starts the quality checks"
-leaves = "M7"
-why = "The gate starts the engine's Python tests until they are Rust."
-owner = "tools/enedi-check"
-runs = ["python"]
-files = [
-  "tools/enedi-check/src/quality/mod.rs",
-]
-
-[[group]]
-name = "Studio's tests that ask another program"
-leaves = "M7"
-why = "Tests only: they check Studio's work with the engine tests' helpers. The app starts none."
-owner = "studio"
-runs = ["python"]
-files = [
-  "studio/src/native_table.rs",
-]
-
-[[group]]
 name = "Shop and social feed functions"
 leaves = "M7"
 why = "The code that Neon hosts. Rust makes every decision, and these carry the request, the database, the file store and the sign-in check."
@@ -204,17 +81,13 @@ files = [
 ]
 
 [[group]]
-name = "Workflows that still set up Python or Node"
+name = "Workflow that still sets up Node"
 leaves = "M7"
-why = "GitHub reads workflows only as YAML. They stay, and the Python and Node steps leave."
+why = "GitHub reads workflows only as YAML. It stays, and its Node steps leave with the shop's Node tests."
 owner = "tools/enedi-check"
-runs = ["node", "python"]
+runs = ["node"]
 files = [
-  ".github/actions/setup-acceptance/action.yml",
-  ".github/workflows/core.yml",
   ".github/workflows/quality.yml",
-  ".github/workflows/studio.yml",
-  ".github/workflows/tests.yml",
 ]
 
 [[group]]
@@ -253,8 +126,12 @@ leaves = "stays"
 why = "GitHub reads workflows only as YAML."
 owner = "tools/enedi-check"
 files = [
+  ".github/actions/setup-acceptance/action.yml",
   ".github/actions/wasm-bindgen/action.yml",
+  ".github/workflows/core.yml",
   ".github/workflows/release.yml",
+  ".github/workflows/studio.yml",
+  ".github/workflows/tests.yml",
 ]
 
 [[group]]

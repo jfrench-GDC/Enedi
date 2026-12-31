@@ -1,0 +1,169 @@
+{
+  "about": "Roll under this seat's rating with one bonus die. The seat rolls the units die and two tens dice. A face of 10 is the zero digit, and the lower tens digit is the one that helps. The percentile is that digit times ten, plus the units digit. Zero and zero read as 100. At or under the acting seat's Spot Hidden grants one found mark. A miss does not. The other seat's rating is not read. ``penalty_die`` keeps the higher tens digit instead, which is the same roll with the opposite choice.",
+  "defaults": {"spot": 25},
+  "book": {
+    "version": 1,
+    "revision": "m2-bonus-die",
+    "procedures": [
+      {
+        "id": "bonus_die",
+        "label": "Bonus die",
+        "actor": "self",
+        "steps": [
+          {
+            "op": "roll",
+            "as": "tens",
+            "count": {"lit": 2},
+            "sides": 10,
+            "mode": "sum",
+            "keep": "lowest",
+            "keep_n": 1,
+            "zero": 10
+          },
+          {
+            "op": "roll",
+            "as": "units",
+            "count": {"lit": 1},
+            "sides": 10,
+            "mode": "sum",
+            "zero": 10
+          },
+          {
+            "op": "set",
+            "name": "scaled",
+            "type": "number",
+            "value": {"calc": "mul", "of": [{"read": "tens", "reading": "sum"}, {"lit": 10}]}
+          },
+          {
+            "op": "set",
+            "name": "summed",
+            "type": "number",
+            "value": {"calc": "add", "of": [{"ref": "scaled"}, {"read": "units", "reading": "sum"}]}
+          },
+          {
+            "op": "set",
+            "name": "blank",
+            "type": "boolean",
+            "value": {"calc": "eq", "of": [{"ref": "summed"}, {"lit": 0}]}
+          },
+          {
+            "op": "branch",
+            "when": {"ref": "blank"},
+            "then": [{"op": "set", "name": "summed", "type": "number", "value": {"lit": 100}}]
+          },
+          {"op": "set", "name": "total", "type": "number", "value": {"ref": "summed"}},
+          {"op": "adjust", "resource": "shown", "set": {"ref": "total"}},
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {"calc": "lte", "of": [{"ref": "total"}, {"ref": "resource.spot"}]}
+          },
+          {
+            "op": "branch",
+            "when": {"ref": "success"},
+            "then": [{"op": "adjust", "resource": "found", "amount": {"lit": 1}}]
+          },
+          {"op": "set", "name": "found", "type": "number", "value": {"ref": "resource.found"}},
+          {"op": "commit"}
+        ],
+        "inputs": [],
+        "outputs": [
+          {"name": "total", "type": "number"},
+          {"name": "success", "type": "boolean"},
+          {"name": "found", "type": "number"}
+        ],
+        "player_action": true
+      },
+      {
+        "id": "penalty_die",
+        "label": "Penalty die",
+        "actor": "self",
+        "steps": [
+          {
+            "op": "roll",
+            "as": "tens",
+            "count": {"lit": 2},
+            "sides": 10,
+            "mode": "sum",
+            "keep": "highest",
+            "keep_n": 1,
+            "zero": 10
+          },
+          {
+            "op": "roll",
+            "as": "units",
+            "count": {"lit": 1},
+            "sides": 10,
+            "mode": "sum",
+            "zero": 10
+          },
+          {
+            "op": "set",
+            "name": "scaled",
+            "type": "number",
+            "value": {"calc": "mul", "of": [{"read": "tens", "reading": "sum"}, {"lit": 10}]}
+          },
+          {
+            "op": "set",
+            "name": "summed",
+            "type": "number",
+            "value": {"calc": "add", "of": [{"ref": "scaled"}, {"read": "units", "reading": "sum"}]}
+          },
+          {
+            "op": "set",
+            "name": "blank",
+            "type": "boolean",
+            "value": {"calc": "eq", "of": [{"ref": "summed"}, {"lit": 0}]}
+          },
+          {
+            "op": "branch",
+            "when": {"ref": "blank"},
+            "then": [{"op": "set", "name": "summed", "type": "number", "value": {"lit": 100}}]
+          },
+          {"op": "set", "name": "total", "type": "number", "value": {"ref": "summed"}},
+          {"op": "adjust", "resource": "shown", "set": {"ref": "total"}},
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {"calc": "lte", "of": [{"ref": "total"}, {"ref": "resource.spot"}]}
+          },
+          {
+            "op": "branch",
+            "when": {"ref": "success"},
+            "then": [{"op": "adjust", "resource": "found", "amount": {"lit": 1}}]
+          },
+          {"op": "set", "name": "found", "type": "number", "value": {"ref": "resource.found"}},
+          {"op": "commit"}
+        ],
+        "inputs": [],
+        "outputs": [
+          {"name": "total", "type": "number"},
+          {"name": "success", "type": "boolean"},
+          {"name": "found", "type": "number"}
+        ],
+        "player_action": true
+      }
+    ],
+    "resources": [
+      {
+        "id": "spot",
+        "label": "Spot Hidden",
+        "min": 0,
+        "max": 100,
+        "initial": {"$": "spot"},
+        "owner": "personal"
+      },
+      {
+        "id": "shown",
+        "label": "Shown roll",
+        "min": 0,
+        "max": 100,
+        "initial": 0,
+        "owner": "personal"
+      },
+      {"id": "found", "label": "Found", "min": 0, "max": 9, "initial": 0, "owner": "personal"}
+    ]
+  }
+}

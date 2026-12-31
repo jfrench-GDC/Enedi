@@ -1,0 +1,86 @@
+{
+  "about": "Recount shared drift from the live Frame and the authored peek flag. Ungrounded warrants are those with no cites and not gap. A peeked Frame adds two. The total is written to shared ``drift``. At or over ``value.max_drift`` raises ``failed``; under it raises ``drift_mark``. A max_drift of zero, an already failed seat, or a seat that already resolved drift is refused. Catalog ``recount_drift`` still runs on a builtin Frame. No die.",
+  "defaults": {"max_drift": 3},
+  "book": {
+    "version": 1,
+    "revision": "m2-quorum-drift",
+    "procedures": [
+      {
+        "id": "drift",
+        "label": "Recount drift",
+        "actor": "self",
+        "steps": [
+          {
+            "op": "adjust",
+            "resource": "drift",
+            "set": {"ref": "zone.frame", "reading": "ungrounded"}
+          },
+          {
+            "op": "compare",
+            "as": "margin",
+            "left": {"ref": "resource.drift"},
+            "right": {"ref": "value.max_drift"}
+          },
+          {
+            "op": "set",
+            "name": "over",
+            "type": "boolean",
+            "value": {"calc": "gte", "of": [{"ref": "margin"}, {"lit": 0}]}
+          },
+          {
+            "op": "branch",
+            "when": {"ref": "over"},
+            "then": [{"op": "adjust", "resource": "failed", "amount": {"lit": 1}}],
+            "else": [{"op": "adjust", "resource": "drift_mark", "amount": {"lit": 1}}]
+          }
+        ],
+        "inputs": [],
+        "outputs": [],
+        "available": {
+          "all": [
+            {"calc": "gte", "of": [{"ref": "value.max_drift"}, {"lit": 1}]},
+            {"calc": "eq", "of": [{"ref": "resource.failed"}, {"lit": 0}]},
+            {"calc": "eq", "of": [{"ref": "resource.drift_mark"}, {"lit": 0}]}
+          ]
+        },
+        "player_action": true
+      }
+    ],
+    "resources": [
+      {"id": "drift", "label": "Drift", "min": 0, "max": 99, "initial": 0, "owner": "shared"},
+      {
+        "id": "drift_mark",
+        "label": "Drift mark",
+        "min": 0,
+        "max": 9,
+        "initial": 0,
+        "owner": "personal"
+      },
+      {"id": "failed", "label": "Failed", "min": 0, "max": 9, "initial": 0, "owner": "personal"},
+      {
+        "id": "hp",
+        "label": "Hit points",
+        "min": 0,
+        "max": 99,
+        "initial": 10,
+        "owner": "personal"
+      }
+    ],
+    "zones": [{"id": "frame", "initial": ["carrier"], "visibility": "public"}],
+    "cards": [
+      {
+        "id": "carrier",
+        "label": "Carrier",
+        "text": "Carrier holds",
+        "cites": ["seed-carrier"],
+        "gap": false
+      }
+    ],
+    "values": [
+      {"id": "ungrounded", "label": "Ungrounded", "type": "number", "initial": 0},
+      {"id": "max_drift", "label": "Max drift", "type": "number", "initial": {"$": "max_drift"}},
+      {"id": "peeked", "label": "Peeked", "type": "number", "initial": 0},
+      {"id": "total", "label": "Total", "type": "number", "initial": 0}
+    ]
+  }
+}

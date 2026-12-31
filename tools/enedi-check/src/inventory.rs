@@ -33,6 +33,7 @@ const NAMED: &[&str] = &["justfile", "Makefile", "package.json"];
 const NAMES_ONLY: &[&str] = &[
     "core/examples/installed_app.rs",
     "core/tests/installed_app.rs",
+    "core/tests/play/trap.rs",
     "docs/non-rust-files.toml",
     "tools/enedi-check/src/inventory.rs",
 ];

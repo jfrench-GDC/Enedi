@@ -1,0 +1,70 @@
+{
+  "about": "Spend from a general pool, roll 1d6, and meet the difficulty.",
+  "defaults": {"rating": 4, "difficulty": 4},
+  "book": {
+    "version": 1,
+    "revision": "m2-gumshoe-test",
+    "procedures": [
+      {
+        "id": "test",
+        "label": "General test",
+        "actor": "self",
+        "steps": [
+          {
+            "op": "adjust",
+            "resource": "rating",
+            "amount": {"calc": "sub", "of": [{"lit": 0}, {"ref": "value.spend"}]}
+          },
+          {"op": "roll", "as": "die", "count": {"lit": 1}, "sides": 6, "mode": "sum"},
+          {
+            "op": "set",
+            "name": "total",
+            "type": "number",
+            "value": {"calc": "add", "of": [{"read": "die", "reading": "sum"}, {"ref": "value.spend"}]}
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {"calc": "gte", "of": [{"ref": "total"}, {"ref": "value.difficulty"}]}
+          },
+          {
+            "op": "branch",
+            "when": {"ref": "success"},
+            "then": [{"op": "adjust", "resource": "mark", "amount": {"lit": 1}}]
+          },
+          {"op": "set", "name": "mark", "type": "number", "value": {"ref": "resource.mark"}},
+          {"op": "commit"}
+        ],
+        "inputs": [],
+        "outputs": [
+          {"name": "total", "type": "number"},
+          {"name": "success", "type": "boolean"},
+          {"name": "mark", "type": "number"}
+        ],
+        "available": {"calc": "gte", "of": [{"ref": "resource.rating"}, {"ref": "value.spend"}]},
+        "player_action": true
+      }
+    ],
+    "resources": [
+      {
+        "id": "rating",
+        "label": "Athletics",
+        "min": 0,
+        "max": 20,
+        "initial": {"$": "rating"},
+        "owner": "personal"
+      },
+      {"id": "mark", "label": "Mark", "min": 0, "max": 9, "initial": 0, "owner": "personal"}
+    ],
+    "values": [
+      {"id": "spend", "label": "Spend", "type": "number", "initial": 1},
+      {
+        "id": "difficulty",
+        "label": "Difficulty",
+        "type": "number",
+        "initial": {"$": "difficulty"}
+      }
+    ]
+  }
+}

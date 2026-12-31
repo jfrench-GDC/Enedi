@@ -2,61 +2,47 @@
 //!
 //! A file that exists is not evidence. The runner has to collect the named test
 //! and pass it. A skip, an empty file, a missing id, or a failure rejects the
-//! category. Pytest paths and `cargo:crate/tests/file.rs::test_name` are the
-//! supported identities. The browser tests are Rust tests of the crate `e2e`.
+//! category. The supported identities are these:
 //!
-//! Two categories that collect the same test are not independent. A Rust identity
-//! is one integration-test target and one exact test name.
+//! - `cargo:crate/tests/file.rs::test_name`, one exact test.
+//! - `cargo:crate/tests/target/file.rs::test_name`, the same in a target of several
+//!   files. The file is a module of `crate/tests/target/main.rs`.
+//! - `cargo:crate/tests/target/file.rs::start*`, every test of that file whose name
+//!   starts so. There has to be one at least.
+//!
+//! Two categories that collect the same test are not independent.
 
 use std::collections::BTreeSet;
 use std::ffi::OsString;
-use std::path::{Component, Path, PathBuf};
-use std::process::Command;
+use std::path::{Component, Path};
+use std::process::{Command, Output};
 use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::python;
-
 /// `Err` says why the evidence does not count.
 pub type Verdict = Result<(), String>;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
-    Pytest,
-    Cargo,
-}
-
-/// The runner, the file, and the test inside the file when the spec names one.
+/// The file, and the test inside the file when the spec names one.
 pub struct Spec<'a> {
-    pub kind: Kind,
     pub file: &'a str,
     pub test: Option<&'a str>,
 }
 
-pub fn split(spec: &str) -> Spec<'_> {
-    let (kind, body) = if let Some(rest) = spec.strip_prefix("cargo:") {
-        (Kind::Cargo, rest)
-    } else {
-        (Kind::Pytest, spec)
-    };
+/// `None` when nothing here can run what the spec names.
+pub fn split(spec: &str) -> Option<Spec<'_>> {
+    let body = spec.strip_prefix("cargo:")?;
     let (file, test) = match body.split_once("::") {
         Some((file, test)) => (file, Some(test).filter(|name| !name.is_empty())),
         None => (body, None),
     };
-    Spec { kind, file, test }
+    Some(Spec { file, test })
 }
 
-pub fn looks_like_test(kind: Kind, file: &str) -> bool {
+pub fn looks_like_test(file: &str) -> bool {
     let folded = file.replace('\\', "/");
     let name = folded.rsplit('/').next().unwrap_or("").to_lowercase();
-    match kind {
-        Kind::Pytest => name.ends_with(".py") && name.contains("test"),
-        Kind::Cargo => {
-            name.ends_with(".rs")
-                && (name.contains("test") || format!("/{folded}").contains("/tests/"))
-        }
-    }
+    name.ends_with(".rs") && (name.contains("test") || format!("/{folded}").contains("/tests/"))
 }
 
 /// The names in a path, without `.`.
@@ -68,133 +54,108 @@ pub fn parts(file: &str) -> Vec<String> {
         .collect()
 }
 
-fn integration_target(parts: &[String]) -> Option<&str> {
+/// The test target that a file belongs to, and the module it is there.
+fn target_and_module(parts: &[String]) -> Option<(&str, Option<&str>)> {
     match parts {
-        [_, tests, file] if tests == "tests" => file.strip_suffix(".rs"),
-        [_, tests, folder, file] if tests == "tests" && file == "main.rs" => Some(folder),
+        [_, tests, file] if tests == "tests" => Some((file.strip_suffix(".rs")?, None)),
+        [_, tests, folder, file] if tests == "tests" => {
+            let module = file.strip_suffix(".rs")?;
+            Some((folder, Some(module).filter(|name| *name != "main")))
+        }
         _ => None,
     }
 }
 
-fn words(items: &[&str]) -> Vec<OsString> {
-    items.iter().map(OsString::from).collect()
+/// The one test target that a spec names, and which of its tests.
+struct Wanted {
+    folder: String,
+    target: String,
+    /// The test's whole name, or how the names start when `many` is set.
+    test: String,
+    many: bool,
 }
 
-/// The command and the folder it starts in. `None` when the spec names no one test target.
-pub fn command_for(root: &Path, spec: &str) -> Option<(Vec<OsString>, PathBuf)> {
-    let Spec { kind, file, test } = split(spec);
-    match kind {
-        Kind::Pytest => {
-            let rootdir = format!("--rootdir={}", root.display());
-            let command = words(&[
-                &python(),
-                "-m",
-                "pytest",
-                "-q",
-                "--tb=line",
-                "-p",
-                "no:cacheprovider",
-                &rootdir,
-                spec,
-            ]);
-            Some((command, root.to_path_buf()))
-        }
-        Kind::Cargo => {
-            let parts = parts(file);
-            let (target, name) = (integration_target(&parts)?, test?);
-            let manifest = root.join(&parts[0]).join("Cargo.toml");
-            let mut command = words(&["cargo", "test", "--locked", "--manifest-path"]);
-            command.push(manifest.into_os_string());
-            command.extend(words(&["--test", target, name, "--", "--exact"]));
-            Some((command, root.to_path_buf()))
-        }
-    }
-}
-
-/// Tests this spec would run, as stable ids.
-///
-/// Pytest ids come from collection. Rust ids are the integration target and
-/// the exact test name.
-pub fn collect_identities(root: &Path, spec: &str) -> BTreeSet<String> {
-    let Spec { kind, file, test } = split(spec);
+fn wanted(spec: &str) -> Option<Wanted> {
+    let Spec { file, test } = split(spec)?;
     let parts = parts(file);
-    match kind {
-        Kind::Pytest => collect_pytest(root, spec),
-        Kind::Cargo => match (integration_target(&parts), test) {
-            (Some(target), Some(name)) => {
-                BTreeSet::from([format!("{}::{target}::{name}", parts[0])])
-            }
-            _ => BTreeSet::new(),
-        },
+    let (target, module) = target_and_module(&parts)?;
+    let (test, many) = match test?.strip_suffix('*') {
+        Some(start) => (start, true),
+        None => (test?, false),
+    };
+    Some(Wanted {
+        folder: parts[0].clone(),
+        target: target.to_string(),
+        test: module.map_or_else(|| test.to_string(), |module| format!("{module}::{test}")),
+        many,
+    })
+}
+
+impl Wanted {
+    fn command(&self, root: &Path, names: &[String], more: &[&str]) -> Vec<OsString> {
+        let words = |items: &[&str]| items.iter().map(OsString::from).collect::<Vec<_>>();
+        let mut command = words(&["cargo", "test", "--locked", "--manifest-path"]);
+        command.push(root.join(&self.folder).join("Cargo.toml").into_os_string());
+        command.extend(words(&["--test", &self.target, "--"]));
+        command.extend(words(more));
+        command.extend(names.iter().map(OsString::from));
+        command
     }
+
+    fn exactly(&self, root: &Path, names: &[String]) -> Vec<OsString> {
+        self.command(root, names, &["--exact"])
+    }
+
+    /// The tests by their whole names. One exact name is not looked up: whether there
+    /// is such a test shows when it runs.
+    fn names(&self, root: &Path) -> Result<Vec<String>, String> {
+        if !self.many {
+            return Ok(vec![self.test.clone()]);
+        }
+        let listed = output(root, &self.command(root, &[], &["--list"]))?;
+        let said = String::from_utf8_lossy(&listed.stdout).into_owned();
+        if !listed.status.success() {
+            eprintln!("{said}\n{}", String::from_utf8_lossy(&listed.stderr));
+            return Err("failed".to_string());
+        }
+        let names = said.lines().filter_map(|line| line.strip_suffix(": test"));
+        let names: Vec<String> = names
+            .filter(|name| name.starts_with(&self.test))
+            .map(str::to_string)
+            .collect();
+        if names.is_empty() {
+            return Err("was not collected".to_string());
+        }
+        Ok(names)
+    }
+}
+
+fn output(root: &Path, argv: &[OsString]) -> Result<Output, String> {
+    let mut command = Command::new(&argv[0]);
+    command.args(&argv[1..]).current_dir(root);
+    crate::process::without_cargo_env(&mut command);
+    command.output().map_err(|_| "failed".to_string())
+}
+
+/// Tests this spec would run, as stable ids: the test target and the exact name.
+pub fn collect_identities(root: &Path, spec: &str) -> BTreeSet<String> {
+    let Some(wanted) = wanted(spec) else {
+        return BTreeSet::new();
+    };
+    let names = wanted.names(root).unwrap_or_default().into_iter();
+    names
+        .map(|name| format!("{}::{}::{name}", wanted.folder, wanted.target))
+        .collect()
 }
 
 pub fn identities_overlap(left: &BTreeSet<String>, right: &BTreeSet<String>) -> bool {
     !left.is_disjoint(right)
 }
 
-fn collect_pytest(root: &Path, spec: &str) -> BTreeSet<String> {
-    let mut command = Command::new(python());
-    command.args([
-        "-m",
-        "pytest",
-        "--collect-only",
-        "-q",
-        "--tb=no",
-        "-p",
-        "no:cacheprovider",
-    ]);
-    command
-        .arg(format!("--rootdir={}", root.display()))
-        .arg(spec)
-        .current_dir(root);
-    pytest_environment(&mut command, root);
-    let Ok(output) = command.output() else {
-        return BTreeSet::new();
-    };
-    let whole = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
-    let prefix = format!("{}/", whole.display().to_string().replace('\\', "/"));
-    let file = split(spec).file;
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .filter_map(|line| {
-            let node = line.trim().replace('\\', "/");
-            let node = node.strip_prefix(&prefix).unwrap_or(&node);
-            if node.contains(" collected") {
-                None
-            } else if node.starts_with("::") {
-                Some(format!("{file}{node}"))
-            } else if node.contains(".py::") {
-                Some(node.to_string())
-            } else {
-                None
-            }
-        })
-        .collect()
-}
-
-fn pytest_environment(command: &mut Command, root: &Path) {
-    let mut paths = vec![root.join("engine")];
-    if let Some(more) = std::env::var_os("PYTHONPATH") {
-        paths.extend(std::env::split_paths(&more));
-    }
-    command.env("PYTEST_ADDOPTS", "");
-    if let Ok(joined) = std::env::join_paths(paths) {
-        command.env("PYTHONPATH", joined);
-    }
-}
-
 fn pattern(text: &str) -> Regex {
     Regex::new(text).expect("a fixed pattern")
 }
 
-static COUNT: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r"(\d+) (passed|failed|skipped|errors?|xfailed|xpassed)"));
-static TIME: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r" in \d+(?:\.\d+)?(?:ms|s|m|h)|\(\d+(?:\.\d+)?(?:ms|s|m|h)\)"));
-static ONLY_COUNTS: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(r"^(?:\d+ (?:passed|failed|skipped|errors?|xfailed|xpassed)(?:, )?)+$")
-});
 static CARGO: LazyLock<Regex> = LazyLock::new(|| {
     pattern(
         r"test result: (\w+)\. (\d+) passed; (\d+) failed; (\d+) ignored; \d+ measured; (\d+) filtered out",
@@ -205,48 +166,6 @@ static CARGO_CASE: LazyLock<Regex> =
 
 fn no(detail: &str) -> Verdict {
     Err(detail.to_string())
-}
-
-pub fn judge(kind: Kind, code: i32, output: &str, expected: Option<&str>) -> Verdict {
-    match (kind, expected) {
-        (Kind::Cargo, Some(name)) => judge_cargo(code, output, name),
-        (Kind::Cargo, None) => cargo_summary(code, output),
-        _ => judge_counted(code, output),
-    }
-}
-
-fn judge_counted(code: i32, output: &str) -> Verdict {
-    if code == 4 {
-        return no("was not collected");
-    }
-    if code == 5 || output.contains("no tests ran") || output.contains("No tests found") {
-        return no("collected no tests");
-    }
-    let (mut passed, mut failed, mut skipped) = (0u64, 0u64, 0u64);
-    for line in output.lines().map(str::trim) {
-        if !TIME.is_match(line) && !ONLY_COUNTS.is_match(line) {
-            continue;
-        }
-        for found in COUNT.captures_iter(line) {
-            let number: u64 = found[1].parse().unwrap_or(u64::from(u32::MAX));
-            match &found[2] {
-                "passed" | "xpassed" => passed += number,
-                "skipped" => skipped += number,
-                _ => failed += number,
-            }
-        }
-    }
-    if failed > 0 {
-        no("failed")
-    } else if skipped > 0 {
-        no("skipped")
-    } else if code != 0 {
-        no("failed")
-    } else if passed == 0 {
-        no("collected no tests")
-    } else {
-        Ok(())
-    }
 }
 
 fn cargo_summary(code: i32, output: &str) -> Verdict {
@@ -280,56 +199,73 @@ fn cargo_summary(code: i32, output: &str) -> Verdict {
     }
 }
 
-fn judge_cargo(code: i32, output: &str, expected: &str) -> Verdict {
-    let mut named = Vec::new();
-    let mut others = false;
+/// Whether each expected test passed, and nothing else ran.
+fn judge(code: i32, output: &str, expected: &[String]) -> Verdict {
+    let mut seen: Vec<(&str, &str)> = Vec::new();
     for found in CARGO_CASE.captures_iter(output) {
-        let status = found.get(2).map_or("", |status| status.as_str());
-        if &found[1] == expected {
-            named.push(status);
-        } else {
-            others = true;
-        }
+        let part = |at: usize| found.get(at).map_or("", |part| part.as_str());
+        seen.push((part(1), part(2)));
     }
-    if named.contains(&"FAILED") {
+    let others = seen
+        .iter()
+        .any(|(name, _)| !expected.iter().any(|one| one == name));
+    let said = |status: &str| {
+        let named =
+            |(name, told): &(&str, &str)| *told == status && expected.iter().any(|one| one == name);
+        seen.iter().filter(|row| named(row)).count()
+    };
+    let passed = said("ok");
+    if said("FAILED") > 0 {
         no("failed")
-    } else if others && named.contains(&"ok") {
+    } else if others && passed > 0 {
         no("matched a different test")
-    } else if named.contains(&"ignored") && (others || !named.contains(&"ok")) {
+    } else if said("ignored") > 0 {
         no("skipped")
     } else if others {
         no("was not collected")
     } else {
-        cargo_summary(code, output)
+        cargo_summary(code, output)?;
+        if passed < expected.len() {
+            return no("was not collected");
+        }
+        Ok(())
     }
 }
 
 pub fn run(root: &Path, spec: &str) -> Verdict {
-    let Some((argv, folder)) = command_for(root, spec) else {
+    let Some(wanted) = wanted(spec) else {
         return no("was not collected");
     };
-    let Spec { kind, test, .. } = split(spec);
-    let mut command = Command::new(&argv[0]);
-    command.args(&argv[1..]).current_dir(folder);
-    if kind == Kind::Pytest {
-        pytest_environment(&mut command, root);
-    }
-    let Ok(output) = command.output() else {
-        return no("failed");
-    };
+    let names = wanted.names(root)?;
+    let output = output(root, &wanted.exactly(root, &names))?;
     let text = format!(
         "{}\n{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    let expected = test.filter(|_| kind != Kind::Pytest);
-    let verdict = judge(kind, output.status.code().unwrap_or(1), &text, expected);
+    let verdict = judge(output.status.code().unwrap_or(1), &text, &names);
     if verdict.is_err() {
         // The register's own line stays short. This says what the test printed.
         let from = text.char_indices().rev().nth(3999).map_or(0, |(at, _)| at);
         eprintln!("{spec}\n{}", &text[from..]);
     }
     verdict
+}
+
+/// A small crate with one file of tests, which cargo can run without the network.
+#[cfg(test)]
+pub fn fixture_crate(folder: &Path) {
+    std::fs::create_dir_all(folder.join("tests")).unwrap();
+    std::fs::write(
+        folder.join("Cargo.toml"),
+        "[package]\nname = 'fixture'\nversion = '0.0.0'\nedition = '2021'\n[workspace]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        folder.join("Cargo.lock"),
+        "version = 4\n\n[[package]]\nname = \"fixture\"\nversion = \"0.0.0\"\n",
+    )
+    .unwrap();
 }
 
 #[cfg(test)]
@@ -342,32 +278,12 @@ mod tests {
         verdict.err().unwrap_or_default()
     }
 
-    fn plain(root: &Path, spec: &str) -> Option<(Vec<String>, PathBuf)> {
-        command_for(root, spec).map(|(argv, folder)| {
-            let argv = argv
-                .into_iter()
-                .map(|part| part.into_string().unwrap())
-                .collect();
-            (argv, folder)
-        })
-    }
-
-    #[test]
-    fn pytest_summaries_match_a_real_run() {
-        let judged = |code, output| detail(judge(Kind::Pytest, code, output, None));
-        assert_eq!(judged(0, ". [100%]\n1 passed in 0.00s"), "");
-        assert_eq!(judged(0, "s [100%]\n1 skipped in 0.00s"), "skipped");
-        assert_eq!(judged(1, "F [100%]\n1 failed in 0.00s"), "failed");
-        assert_eq!(judged(0, "1 passed, 1 xfailed in 0.00s"), "failed");
-        assert_eq!(judged(1, "1 passed, 1 error in 0.00s"), "failed");
-        assert_eq!(judged(5, "\nno tests ran in 0.00s\n"), "collected no tests");
-        assert_eq!(
-            judged(
-                4,
-                "ERROR: not found: test_node.py::test_absent\n\nno tests ran in 0.00s\n"
-            ),
-            "was not collected"
-        );
+    fn plain(root: &Path, spec: &str) -> Option<Vec<String>> {
+        let wanted = wanted(spec)?;
+        let words = wanted
+            .exactly(root, std::slice::from_ref(&wanted.test))
+            .into_iter();
+        Some(words.map(|part| part.into_string().unwrap()).collect())
     }
 
     #[test]
@@ -378,7 +294,7 @@ mod tests {
                  {filtered} filtered out; finished in 0.01s"
             )
         };
-        let judged = |code, output: &str| detail(judge(Kind::Cargo, code, output, None));
+        let judged = |code, output: &str| detail(cargo_summary(code, output));
         assert_eq!(judged(0, &line(1, 0, 0)), "");
         assert_eq!(judged(0, &line(0, 0, 4)), "was not collected");
         assert_eq!(judged(0, &line(0, 1, 0)), "skipped");
@@ -389,8 +305,7 @@ mod tests {
     #[test]
     fn cargo_commands_name_the_exact_test() {
         let root = Path::new("/tmp/enedi");
-        let (cargo, folder) = plain(root, "cargo:core/tests/saves.rs::saves").unwrap();
-        assert_eq!(folder, root);
+        let cargo = plain(root, "cargo:core/tests/saves.rs::saves").unwrap();
         let manifest = root.join("core").join("Cargo.toml").display().to_string();
         assert_eq!(
             cargo,
@@ -402,37 +317,69 @@ mod tests {
                 &manifest,
                 "--test",
                 "saves",
-                "saves",
                 "--",
-                "--exact"
+                "--exact",
+                "saves"
             ]
         );
         assert!(plain(root, "cargo:core/tests/saves.rs").is_none());
         assert!(plain(root, "cargo:core/src/lib.rs::saves").is_none());
-        // A target of several files is named by its folder.
-        let (browser, _) = plain(root, "cargo:e2e/tests/tables/main.rs::chromium::joins").unwrap();
-        assert_eq!(browser[5..8], ["--test", "tables", "chromium::joins"]);
-        // The browser tests once ran in Playwright, and nothing can run them so now.
-        let gone = split("playwright:e2e/tables/ids.spec.ts::joins");
-        assert!(!looks_like_test(gone.kind, gone.file));
+        // A target of several files is named by its folder, and each file by its module.
+        let browser = plain(root, "cargo:e2e/tests/tables/main.rs::chromium::joins").unwrap();
+        assert_eq!(
+            browser[5..],
+            ["--test", "tables", "--", "--exact", "chromium::joins"]
+        );
+        let play = plain(root, "cargo:core/tests/play/dice.rs::rolls").unwrap();
+        assert_eq!(
+            play[5..],
+            ["--test", "play", "--", "--exact", "dice::rolls"]
+        );
+        // The older tests ran in Playwright and pytest, and nothing can run them so now.
+        assert!(split("playwright:e2e/tables/ids.spec.ts::joins").is_none());
+        assert!(split("engine/tests/test_live_dice.py").is_none());
+    }
+
+    #[test]
+    fn a_file_of_a_larger_target_is_run_whole_or_in_part() {
+        let dir = TempDir::new("evidence").unwrap();
+        let root = dir.path();
+        fixture_crate(&root.join("fixture"));
+        let play = root.join("fixture/tests/play");
+        fs::create_dir(&play).unwrap();
+        fs::write(play.join("main.rs"), "mod dice;\nmod cards;\n").unwrap();
+        fs::write(
+            play.join("dice.rs"),
+            "#[test]\nfn one_a() {}\n#[test]\nfn one_b() {}\n#[test]\nfn two_a() {}\n\
+             #[test]\nfn two_b() { panic!() }\n#[test]\nfn three_a() {}\n\
+             #[test]\n#[ignore]\nfn three_b() {}\n",
+        )
+        .unwrap();
+        fs::write(play.join("cards.rs"), "#[test]\nfn one_a() { panic!() }\n").unwrap();
+        let spec = |test: &str| format!("cargo:fixture/tests/play/dice.rs::{test}");
+        let result = |test: &str| detail(run(root, &spec(test)));
+        assert_eq!(
+            result("one_*"),
+            "",
+            "the other file's failure is not this one's"
+        );
+        assert_eq!(result("two_*"), "failed");
+        assert_eq!(result("three_*"), "skipped");
+        assert_eq!(result("four_*"), "was not collected");
+        assert_eq!(result("one_a"), "");
+        assert_eq!(result("one_"), "was not collected");
+        let ids = |test: &str| collect_identities(root, &spec(test));
+        assert_eq!(ids("one_*").len(), 2);
+        assert!(identities_overlap(&ids("one_*"), &ids("one_b")));
+        assert!(!identities_overlap(&ids("one_*"), &ids("two_*")));
     }
 
     #[test]
     fn cargo_rejects_an_ignored_or_missing_test_when_a_similar_name_passes() {
         let dir = TempDir::new("evidence").unwrap();
         let root = dir.path();
+        fixture_crate(&root.join("fixture"));
         let tests = root.join("fixture/tests");
-        fs::create_dir_all(&tests).unwrap();
-        fs::write(
-            root.join("fixture/Cargo.toml"),
-            "[package]\nname = 'fixture'\nversion = '0.0.0'\nedition = '2021'\n[workspace]\n",
-        )
-        .unwrap();
-        fs::write(
-            root.join("fixture/Cargo.lock"),
-            "version = 4\n\n[[package]]\nname = \"fixture\"\nversion = \"0.0.0\"\n",
-        )
-        .unwrap();
         fs::write(
             tests.join("saves.rs"),
             "#[test]\n#[ignore]\nfn saves() {}\n\n#[test]\nfn saves_other() {}\n\
@@ -458,7 +405,7 @@ mod tests {
                 "running tests\n{cases}\ntest result: ok. 1 passed; 0 failed; 0 ignored; \
                  0 measured; 0 filtered out; finished in 0.00s\n"
             );
-            detail(judge(Kind::Cargo, 0, &output, Some("saves")))
+            detail(judge(0, &output, &["saves".to_string()]))
         };
         assert_eq!(judged("test saves ... ok\n"), "");
         assert_eq!(judged("test saves_other ... ok\n"), "was not collected");

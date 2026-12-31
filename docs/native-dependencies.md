@@ -26,10 +26,7 @@ None of these is part of playing, and the app does not carry a Python. [M6](plan
 
 | Use | Where | Removed in |
 |---|---|---|
-| Tests that start `enedi_host` or `test_table` and talk to it as a player would | `engine/tests` | M7 |
-| Quality checks, the acceptance register and the test runner | `tools` | M7 |
-| Building and checking the Mac app | `packaging/macos` | M7 |
-| The website's own checks | `site` | M7 |
+| Checking the shop on a copy of the live store | `tools/check-shop.sh` | M7 |
 
 ## Libraries outside Rust
 

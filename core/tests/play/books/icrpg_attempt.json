@@ -1,0 +1,90 @@
+{
+  "about": "Roll a d20, add this seat's own DEX, and compare it with the room target. The total is the natural face plus that seat's own stat. A tie or a higher total marks the pass. A natural 20 always succeeds, even when the total is still under the target. A miss leaves the mark and hit points where they started. The other seat's stat is not read. Hard and easy target shifts, effort dice, wear, dying, and timers stay on the catalog.",
+  "defaults": {"target": 12, "stat": 0},
+  "book": {
+    "version": 1,
+    "revision": "m2-icrpg-attempt",
+    "procedures": [
+      {
+        "id": "attempt",
+        "label": "Attempt",
+        "actor": "self",
+        "steps": [
+          {"op": "roll", "as": "die", "count": {"lit": 1}, "sides": 20, "mode": "sum"},
+          {
+            "op": "set",
+            "name": "total",
+            "type": "number",
+            "value": {"calc": "add", "of": [{"read": "die", "reading": "sum"}, {"ref": "resource.stat"}]}
+          },
+          {
+            "op": "compare",
+            "as": "margin",
+            "left": {"ref": "total"},
+            "right": {"ref": "value.target"}
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {"calc": "gte", "of": [{"ref": "margin"}, {"lit": 0}]}
+          },
+          {
+            "op": "set",
+            "name": "critical",
+            "type": "boolean",
+            "value": {"calc": "eq", "of": [{"read": "die", "reading": "sum"}, {"lit": 20}]}
+          },
+          {
+            "op": "branch",
+            "when": {"ref": "critical"},
+            "then": [
+              {
+                "op": "set",
+                "name": "success",
+                "type": "boolean",
+                "value": {"lit": true, "type": "boolean"}
+              }
+            ]
+          },
+          {
+            "op": "branch",
+            "when": {"ref": "success"},
+            "then": [{"op": "adjust", "resource": "mark", "amount": {"lit": 1}}]
+          },
+          {"op": "set", "name": "mark", "type": "number", "value": {"ref": "resource.mark"}},
+          {"op": "commit"}
+        ],
+        "inputs": [],
+        "outputs": [
+          {"name": "total", "type": "number"},
+          {"name": "margin", "type": "number"},
+          {"name": "success", "type": "boolean"},
+          {"name": "mark", "type": "number"}
+        ],
+        "player_action": true
+      }
+    ],
+    "resources": [
+      {
+        "id": "stat",
+        "label": "DEX",
+        "min": -5,
+        "max": 20,
+        "initial": {"$": "stat"},
+        "owner": "personal",
+        "sheet": {"stat": "DEX"}
+      },
+      {"id": "mark", "label": "Mark", "min": 0, "max": 9, "initial": 0, "owner": "personal"},
+      {
+        "id": "hp",
+        "label": "Hit points",
+        "min": 0,
+        "max": 99,
+        "initial": 10,
+        "owner": "personal"
+      }
+    ],
+    "values": [{"id": "target", "label": "Room target", "type": "number", "initial": {"$": "target"}}]
+  }
+}

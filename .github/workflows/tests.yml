@@ -20,12 +20,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Four machines share the engine suite. Part 1 also runs what goes with it.
+  # The tables that people play, and the website's tests.
   engine:
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [1, 2, 3, 4]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -37,18 +33,15 @@ jobs:
         with:
           cache: linux-engine
           browsers: none
-      - name: What only the engine tests need
-        run: |
-          python -m pip install pytest-xdist
       - name: Engine tests
         run: |
           set -o pipefail
-          cargo enedi gate --engine --part ${{ matrix.part }}/4 | tee "$RUNNER_TEMP/rules-pytest.txt"
+          cargo enedi gate --engine | tee "$RUNNER_TEMP/tables.txt"
       - name: Publish the rules-core review
-        if: matrix.part == 1 && github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: cargo enedi review-note --log "$RUNNER_TEMP/rules-pytest.txt" --sha "${{ github.event.pull_request.head.sha }}" --pr "${{ github.event.pull_request.number }}" --runner ubuntu-latest
+        run: cargo enedi review-note --log "$RUNNER_TEMP/tables.txt" --sha "${{ github.event.pull_request.head.sha }}" --pr "${{ github.event.pull_request.number }}" --runner ubuntu-latest
 
   studio:
     runs-on: ubuntu-latest
@@ -66,10 +59,17 @@ jobs:
           cache: linux-studio
           browsers: chromium
       - name: What only the Studio tests need
+        env:
+          # One program from a package on PyPI, which is a zip file. Ubuntu's own ffmpeg
+          # brings many large packages, and they took over ten minutes on a slow day.
+          FFMPEG: https://files.pythonhosted.org/packages/a0/2d/43c8522a2038e9d0e7dbdf3a61195ecc31ca576fb1527a528c877e87d973/imageio_ffmpeg-0.6.0-py3-none-manylinux2014_x86_64.whl
+          FFMPEG_SHA256: c7e46fcec401dd990405049d2e2f475e2b397779df2519b544b8aab515195282
         run: |
-          # Ubuntu's ffmpeg brings many large packages, which took over ten minutes on a slow day.
-          python -m pip install imageio-ffmpeg==0.6.0
-          sudo ln -s "$(python -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')" /usr/local/bin/ffmpeg
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --retry 3 --output ffmpeg.zip "$FFMPEG"
+          echo "$FFMPEG_SHA256  ffmpeg.zip" | sha256sum --check
+          unzip -p ffmpeg.zip 'imageio_ffmpeg/binaries/ffmpeg-linux-*' > ffmpeg
+          sudo install -m 755 ffmpeg /usr/local/bin/ffmpeg
           ffmpeg -version
       - name: Studio format
         working-directory: studio

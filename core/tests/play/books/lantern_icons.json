@@ -1,0 +1,68 @@
+{
+  "about": "Commit lantern notes, cancel opposition icons, and mark a win. Strength is the authored play icon count on the committed card. Opposition is the sum of matching icons on the hidden opposition pile. Win when strength is greater, otherwise the mark stays zero. Opposition icons defend passively and are not consumed. A missing card is refused before the compare. Changing the authored icon counts changes the outcome. The other seat's mark stays zero.",
+  "defaults": {"strength": 2, "opposition": 1},
+  "book": {
+    "version": 1,
+    "revision": "m2-lantern-icons",
+    "procedures": [
+      {
+        "id": "interpret",
+        "label": "Interpret the mark",
+        "actor": "self",
+        "steps": [
+          {"op": "move", "card": "lantern_notes", "from": "hand", "to": "spent"},
+          {
+            "op": "compare",
+            "as": "margin",
+            "left": {"ref": "card.lantern_notes", "reading": "icons", "at": {"lit": "scroll"}},
+            "right": {"ref": "zone.opposition", "reading": "icons", "at": {"lit": "scroll"}}
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {"calc": "gt", "of": [{"ref": "margin"}, {"lit": 0}]}
+          },
+          {
+            "op": "branch",
+            "when": {"ref": "success"},
+            "then": [{"op": "adjust", "resource": "mark", "amount": {"lit": 1}}]
+          },
+          {"op": "set", "name": "mark", "type": "number", "value": {"ref": "resource.mark"}},
+          {"op": "commit"}
+        ],
+        "inputs": [],
+        "outputs": [
+          {"name": "margin", "type": "number"},
+          {"name": "success", "type": "boolean"},
+          {"name": "mark", "type": "number"}
+        ],
+        "available": {"calc": "eq", "of": [{"ref": "resource.mark"}, {"lit": 0}]},
+        "player_action": true
+      }
+    ],
+    "resources": [{"id": "mark", "label": "Mark", "min": 0, "max": 9, "initial": 0, "owner": "personal"}],
+    "zones": [
+      {"id": "hand", "initial": ["lantern_notes"], "owner": "personal", "visibility": "owner"},
+      {"id": "spent", "initial": [], "owner": "personal", "visibility": "owner"},
+      {
+        "id": "opposition",
+        "initial": ["tangled_mark"],
+        "owner": "opposition",
+        "visibility": "owner"
+      }
+    ],
+    "cards": [
+      {
+        "id": "lantern_notes",
+        "label": "Lantern Notes",
+        "icons": {"scroll": {"$": "strength"}, "tentacle": 1}
+      },
+      {
+        "id": "tangled_mark",
+        "label": "Tangled Mark",
+        "icons": {"scroll": {"$": "opposition"}, "tentacle": 2}
+      }
+    ]
+  }
+}

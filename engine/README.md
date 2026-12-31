@@ -1,13 +1,13 @@
-# Shipped games and table tests
+# Shipped games
 
-The games that come with Enedi, and the tests that play them. The rules, the table host and the saves are in [`core/`](../core/README.md), in Rust.
+The games that come with Enedi. The rules, the table host, the saves and the tests that play these games are in [`core/`](../core/README.md), in Rust.
 
 | Folder | What it holds |
 | --- | --- |
 | `rulesets/` | The shipped rulebooks, each written in the same editable steps as a book made in Studio |
 | `scenarios/` | The shipped adventures, with their art, sound and maps |
 | `data/` | Sample shop data, and where a run from the checkout keeps its saves |
-| `tests/` | Python tests that play tables on the Rust rules |
+| `tests/` | What the retired Python rules answered, kept as fixed values that the tests read |
 
 ## Play a shipped adventure from the checkout
 
@@ -22,8 +22,7 @@ Studio starts the same host when you press Play.
 ## Run the tests
 
 ```sh
-cd engine
-python -m pytest -q
+cargo enedi gate --engine
 ```
 
-The tests need `pytest` and `PyYAML`, and Cargo to build the two programs that they start. [What replaced each older Python test](../docs/python-test-retirement.md) lists the tests that left with the Python rules.
+The tests are in [`core/tests/play`](../core/tests/play). [What replaced each older Python test](../docs/python-test-retirement.md) lists where every earlier test went.

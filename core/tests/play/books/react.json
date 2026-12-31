@@ -1,0 +1,66 @@
+{
+  "about": "Spend one Brawn and roll iron against a blow that is already standing. The enemy face is 1 and the armour is 1, so the blow would hit. The reaction costs one Brawn and its defence is 2. Meeting that face raises the defence, and the blow would miss. A cost of two is refused before anything is spent. A blow that was never staged is refused the same way. The die itself does not change.",
+  "book": {
+    "version": 1,
+    "revision": "m2-react",
+    "procedures": [
+      {
+        "id": "react",
+        "label": "React",
+        "actor": "self",
+        "steps": [
+          {
+            "op": "react",
+            "die": "iron",
+            "blow": "incoming",
+            "attribute": "Brawn",
+            "cost": 1,
+            "defence": 2
+          }
+        ],
+        "inputs": [],
+        "outputs": [],
+        "player_action": true
+      },
+      {
+        "id": "react_short",
+        "label": "React short",
+        "actor": "self",
+        "steps": [
+          {
+            "op": "react",
+            "die": "iron",
+            "blow": "incoming",
+            "attribute": "Brawn",
+            "cost": 2,
+            "defence": 2
+          }
+        ],
+        "inputs": [],
+        "outputs": [],
+        "player_action": true
+      },
+      {
+        "id": "react_idle",
+        "label": "React with nothing incoming",
+        "actor": "self",
+        "steps": [
+          {
+            "op": "react",
+            "die": "iron",
+            "blow": "quiet",
+            "attribute": "Brawn",
+            "cost": 1,
+            "defence": 2
+          }
+        ],
+        "inputs": [],
+        "outputs": [],
+        "player_action": true
+      }
+    ],
+    "dice": [{"id": "iron", "cap": 1, "faces": [{}, {}, {}, {}]}],
+    "pools": {"Brawn": 1},
+    "blows": [{"id": "incoming", "face": 1, "ac": 1, "to_hit": 0}]
+  }
+}

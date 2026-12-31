@@ -7,7 +7,7 @@
 | rustfmt | `cargo enedi gate --core` (`cargo fmt --check` on `core/`); `cargo fmt --check` on `studio/` in the Tests and Studio workflows |
 | Clippy, warnings denied | same script, `--all-targets -- -D warnings` |
 | `cargo test` | `core/` on macOS and Windows; `studio/` and `web/` on the Tests workflow (Linux) and the Studio workflow (macOS), all via `cargo enedi gate` |
-| pytest | Engine suite from `engine/`, in the `engine` job of the Tests and Studio workflows (`--engine`), and on Windows (`--rules`). The tests talk to `enedi_host` and `test_table`, which they build |
+| Table tests | `core/tests/play`, in the `engine` job of the Tests and Studio workflows (`cargo enedi gate --engine`), and on Windows (`--rules`). They play tables in their own process and through `enedi_host` |
 | Golden procedure tapes | `cargo test --locked --manifest-path core/Cargo.toml --test executor_tapes`, which `--core` runs with the rest |
 | Acceptance, contrast, screenshot diff, browser tests, axe fixture | `.github/workflows/quality.yml` |
 | Shop and social-sync function tests | Quality workflow `platform-functions` (`npm test` in each function folder). Rust service logic is `cargo test --locked --manifest-path core/Cargo.toml --lib platform`. Native join, LAN and stream are `cargo test --locked --manifest-path core/Cargo.toml --lib table_host` and `--lib host_http` |

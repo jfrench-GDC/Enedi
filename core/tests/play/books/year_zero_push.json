@@ -1,0 +1,90 @@
+{
+  "about": "Spend one attribute damage, re-roll a fixed d6 pool, and count hits. The push costs the body first: that seat's personal ``attribute_damage`` rises by one before the dice land. Faces at or over ``value.success_on`` are hits. Meeting ``value.need`` marks the pass. A miss leaves the mark where it started and still keeps the damage. The other seat is not read. Skill tests, retained hits from a prior roll, and healing attribute damage stay on ``year_zero_retain_document`` or the Year Zero catalog. The family stays authored there.",
+  "defaults": {"dice": 4, "success_on": 6, "need": 1},
+  "book": {
+    "version": 1,
+    "revision": "m2-year-zero-push",
+    "procedures": [
+      {
+        "id": "push",
+        "label": "Push",
+        "actor": "self",
+        "steps": [
+          {"op": "adjust", "resource": "attribute_damage", "amount": {"lit": 1}},
+          {
+            "op": "roll",
+            "as": "die",
+            "count": {"lit": {"$": "dice"}},
+            "sides": 6,
+            "mode": "sum"
+          },
+          {
+            "op": "set",
+            "name": "hits",
+            "type": "number",
+            "value": {"read": "die", "reading": "count", "at": {"ref": "value.success_on"}}
+          },
+          {"op": "set", "name": "total", "type": "number", "value": {"ref": "hits"}},
+          {
+            "op": "compare",
+            "as": "margin",
+            "left": {"ref": "hits"},
+            "right": {"ref": "value.need"}
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {"calc": "gte", "of": [{"ref": "margin"}, {"lit": 0}]}
+          },
+          {
+            "op": "branch",
+            "when": {"ref": "success"},
+            "then": [{"op": "adjust", "resource": "mark", "amount": {"lit": 1}}]
+          },
+          {"op": "set", "name": "mark", "type": "number", "value": {"ref": "resource.mark"}},
+          {
+            "op": "set",
+            "name": "attribute_damage",
+            "type": "number",
+            "value": {"ref": "resource.attribute_damage"}
+          },
+          {"op": "commit"}
+        ],
+        "inputs": [],
+        "outputs": [
+          {"name": "hits", "type": "number"},
+          {"name": "total", "type": "number"},
+          {"name": "margin", "type": "number"},
+          {"name": "success", "type": "boolean"},
+          {"name": "mark", "type": "number"},
+          {"name": "attribute_damage", "type": "number"}
+        ],
+        "player_action": true
+      }
+    ],
+    "resources": [
+      {
+        "id": "attribute_damage",
+        "label": "Attribute damage",
+        "min": 0,
+        "max": 5,
+        "initial": 0,
+        "owner": "personal"
+      },
+      {"id": "mark", "label": "Mark", "min": 0, "max": 9, "initial": 0, "owner": "personal"},
+      {
+        "id": "hp",
+        "label": "Hit points",
+        "min": 0,
+        "max": 99,
+        "initial": 4,
+        "owner": "personal"
+      }
+    ],
+    "values": [
+      {"id": "success_on", "label": "Hit on", "type": "number", "initial": {"$": "success_on"}},
+      {"id": "need", "label": "Hits needed", "type": "number", "initial": {"$": "need"}}
+    ]
+  }
+}

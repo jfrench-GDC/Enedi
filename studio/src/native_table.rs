@@ -136,72 +136,6 @@ pub fn host_binary() -> Result<PathBuf, String> {
     Err("The native host binary is missing. Build enedi_host before starting a table.".into())
 }
 
-/// The interpreter some tests check Studio's work with: an explicit `DM_PYTHON`,
-/// the usual install locations, then `PATH`.
-#[cfg(test)]
-pub(crate) fn test_python() -> String {
-    static PROGRAM: OnceLock<String> = OnceLock::new();
-    PROGRAM.get_or_init(find_python).clone()
-}
-
-#[cfg(test)]
-fn python_candidates() -> Vec<String> {
-    let mut out = Vec::new();
-    if let Ok(path) = std::env::var("DM_PYTHON") {
-        out.push(path);
-    }
-    if cfg!(windows) {
-        out.extend(["py", "python", "python3"].map(String::from));
-    } else {
-        for path in [
-            "/opt/homebrew/bin/python3",
-            "/usr/local/bin/python3",
-            "/Library/Frameworks/Python.framework/Versions/Current/bin/python3",
-        ] {
-            if Path::new(path).is_file() {
-                out.push(path.into());
-            }
-        }
-        out.extend(["python3", "python"].map(String::from));
-    }
-    out
-}
-
-#[cfg(test)]
-fn python_runs(program: &str, check: &str) -> bool {
-    Command::new(program)
-        .args(["-c", check])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
-}
-
-/// The first Python 3 that can load the engine's dependencies, else the first Python 3 at all.
-#[cfg(test)]
-fn find_python() -> String {
-    let candidates = python_candidates();
-    let ready = "import sys, yaml; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)";
-    if let Some(found) = candidates
-        .iter()
-        .find(|program| python_runs(program, ready))
-    {
-        return found.clone();
-    }
-    let any = "import sys; raise SystemExit(0 if sys.version_info[0] >= 3 else 1)";
-    candidates
-        .iter()
-        .find(|program| python_runs(program, any))
-        .cloned()
-        .unwrap_or_else(|| {
-            candidates
-                .last()
-                .cloned()
-                .unwrap_or_else(|| "python3".into())
-        })
-}
-
 /// The chosen GM, in the settings the host reads. A blank field
 /// leaves the usual choice. The key goes this way because arguments are visible
 /// to every program on the computer.
@@ -1200,7 +1134,13 @@ pub mod tests {
         let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let debug = manifest.join("../core/target/debug/enedi_host");
         if !debug.is_file() {
-            let status = std::process::Command::new("cargo")
+            let mut cargo = std::process::Command::new("cargo");
+            for (name, _) in std::env::vars().filter(|(name, _)| name.starts_with("CARGO_PKG_")) {
+                // Cargo sets these for Studio's test, and they name the wrong package.
+                cargo.env_remove(name);
+            }
+            let status = cargo
+                .env_remove("CARGO_MANIFEST_DIR")
                 .args([
                     "build",
                     "--locked",
