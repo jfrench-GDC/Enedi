@@ -2543,7 +2543,9 @@
     </section>
   </main>
   <dialog id="waitlist" aria-labelledby="wl-dialog-title">
-    <form id="wl-form" novalidate>
+    <!-- data-endpoint: the address that takes the answers as JSON, from another origin (CORS).
+         While it is empty nothing is sent, and the form says so. web/src/waitlist.rs has the shape. -->
+    <form id="wl-form" data-endpoint="" novalidate>
       <header class="wl-head">
         <div>
           <p class="wl-brand" id="wl-dialog-title">Join the Enedi waitlist</p>
