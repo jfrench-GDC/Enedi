@@ -11,6 +11,11 @@
 //!
 //! The shop is the hosted service's code in this process, so no account is needed.
 //! The window of the app is not pressed here.
+//!
+//!   installed_app <the same> --providers [--download] [--report FILE]
+//!
+//! It tries what the app can do with a model or a download instead: see
+//! `installed_app/providers.rs`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -29,8 +34,11 @@ use enedi_core::scenario_seed::campaign_from_scenario;
 use enedi_core::{scenario_file, stats, store::Store};
 use serde_json::{json, Value};
 
+#[path = "installed_app/providers.rs"]
+mod providers;
 #[path = "../tests/support/mod.rs"]
 mod shop;
+pub use providers::providers;
 use shop::{Shop, BUYER, SELLER};
 
 const GM: &str = "the-gm-key";
@@ -252,6 +260,8 @@ struct Home<'a> {
     app: &'a App,
     traps: &'a Traps,
     folder: PathBuf,
+    /// The settings Studio passes on for a model. With none, a person is the GM.
+    model: Vec<(&'static str, String)>,
 }
 
 impl Home<'_> {
@@ -273,10 +283,13 @@ impl Home<'_> {
             .env("DM_ENGINE_DIR", &self.app.engine)
             .env("DM_CONTENT", content)
             .env("DM_STUDIO_WEB", &self.app.web)
-            .env("DM_TABLE_MANUAL", "1")
             .env("ENEDI_HOST_TOKEN", GM)
             .env("ENEDI_GUEST_TOKEN", GUEST)
             .current_dir(&self.folder);
+        if self.model.is_empty() {
+            command.env("DM_TABLE_MANUAL", "1");
+        }
+        command.envs(self.model.iter().map(|(name, value)| (name, value)));
         // Windows gives a program no sockets without this one.
         if let Some(root) = std::env::var_os("SystemRoot") {
             command.env("SystemRoot", root);
@@ -343,20 +356,32 @@ impl Browser {
     }
 
     fn send(&mut self, table: &Table, method: &str, path: &str, body: &str) -> (u16, String) {
+        self.sends(table, method, path, "application/json", body.as_bytes())
+    }
+
+    fn sends(
+        &mut self,
+        table: &Table,
+        method: &str,
+        path: &str,
+        kind: &str,
+        body: &[u8],
+    ) -> (u16, String) {
         let mut stream = TcpStream::connect(&table.address).unwrap();
         stream
-            .set_read_timeout(Some(Duration::from_secs(30)))
+            .set_read_timeout(Some(Duration::from_secs(180)))
             .unwrap();
         let jar: Vec<String> = self.jar.iter().map(|(k, v)| format!("{k}={v}")).collect();
         write!(
             stream,
             "{method} {path} HTTP/1.1\r\nHost: {}\r\nCookie: {}\r\n\
-             Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+             Content-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             table.address,
             jar.join("; "),
             body.len()
         )
         .unwrap();
+        stream.write_all(body).unwrap();
         let mut reply = Vec::new();
         stream.read_to_end(&mut reply).unwrap();
         let reply = String::from_utf8_lossy(&reply);
@@ -457,6 +482,7 @@ pub fn journey(app: &App, root: &Path) -> Vec<Value> {
             app,
             traps: &traps,
             folder: root.join(name),
+            model: Vec::new(),
         };
         // Studio copies the app's content to the person's own folder at its first start.
         for part in ["scenarios", "rulesets"] {
@@ -949,12 +975,14 @@ fn same(was: &Value, is: &Value, after: &str) {
 fn main() {
     let mut folder = None;
     let mut report = None;
+    let (mut models, mut download) = (false, false);
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
-        if arg == "--report" {
-            report = args.next();
-        } else {
-            folder = Some(PathBuf::from(arg));
+        match arg.as_str() {
+            "--report" => report = args.next(),
+            "--providers" => models = true,
+            "--download" => download = true,
+            _ => folder = Some(PathBuf::from(arg)),
         }
     }
     let folder = folder
@@ -970,7 +998,12 @@ fn main() {
     std::fs::create_dir_all(&root).unwrap();
     // Named in full, because a host is started from another folder.
     let root = root.canonicalize().unwrap();
-    let steps = journey(&App::at(&folder), &root);
+    let app = App::at(&folder);
+    let steps = if models {
+        providers(&app, &root, true, download)
+    } else {
+        journey(&app, &root)
+    };
     if let Some(file) = report {
         let told = json!({
             "system": std::env::consts::OS, "processor": std::env::consts::ARCH,
