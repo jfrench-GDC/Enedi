@@ -153,6 +153,18 @@ jobs:
           NOTARY_PROFILE: ${{ env.HAS_NOTARY == 'true' && 'enedi-notary' || '' }}
         run: packaging/macos/build-app.sh
 
+      - name: Play the finished app from a blank library to a reopened game
+        run: |
+          cargo run --locked --manifest-path core/Cargo.toml --example installed_app -- \
+            dist/Enedi.app --report dist/installed-app.json
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: installed-app
+          path: dist/installed-app.json
+          if-no-files-found: warn
+
       - uses: actions/upload-artifact@v4
         with:
           name: Enedi-macOS
