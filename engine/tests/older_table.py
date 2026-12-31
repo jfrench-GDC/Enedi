@@ -113,9 +113,11 @@ class Model:
         self.may.set()
 
     def answer(self, question: dict) -> dict | None:
+        # Taken before the wait, so that a stopped question cannot take the next one's.
+        reply = self.replies.pop(0) if self.replies else {"narration": "", "actions": []}
         self.asked.append(question)
         self.may.wait(20)
-        return self.replies.pop(0) if self.replies else {"narration": "", "actions": []}
+        return reply
 
 
 @contextmanager
