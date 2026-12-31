@@ -33,7 +33,7 @@
 //! PDF extraction and pack conversion write a scenario, then this reader
 //! decides whether that scenario can be imported.
 
-use crate::compiler::Diagnostic;
+use crate::diagnostic::Diagnostic;
 use crate::model::{Presentation, Rules, Version, AUTHORING_FORMAT};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -674,11 +674,7 @@ fn unknown_field_name(text: &str) -> Option<&str> {
 }
 
 fn diagnostic(path: &str, code: &'static str, message: impl Into<String>) -> Diagnostic {
-    Diagnostic {
-        path: path.to_string(),
-        code,
-        message: message.into(),
-    }
+    Diagnostic::error(path, code, message)
 }
 
 fn refused(diagnostics: Vec<Diagnostic>) -> String {
@@ -1262,6 +1258,7 @@ pub fn import_table_file(
     path: &str,
     lifted: &[&str],
 ) -> Result<(Option<Value>, Map<String, Value>), String> {
+    let _timed = crate::measure::span(crate::measure::Work::LoadFile);
     let text = std::fs::read_to_string(path).map_err(|err| format!("{path}: {err}"))?;
     table_parts(&text, lifted, beside_file(path))
 }
@@ -3112,7 +3109,7 @@ fn optional_text(object: &Map<String, Value>, key: &str, path: &str) -> Option<D
 
 fn at_path(path: &str, problem: Diagnostic) -> Diagnostic {
     let key = problem.path.trim_start_matches('/');
-    diagnostic(&format!("{path}/{key}"), problem.code, problem.message)
+    Diagnostic::error(format!("{path}/{key}"), problem.code, problem.message)
 }
 
 fn optional_bool(object: &Map<String, Value>, key: &str) -> Option<Diagnostic> {

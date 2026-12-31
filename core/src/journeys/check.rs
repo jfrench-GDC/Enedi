@@ -5,21 +5,14 @@ use super::expand::{aims_at_target, expand};
 use super::{
     Boost, Check, Deed, Dice, Effect, Harm, Journeys, Need, Sharper, Who, AIM_STATUSES, VERSION,
 };
-use serde::Serialize;
+use crate::diagnostic::{Diagnostic, Repair, INVALID};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct Problem {
-    pub path: String,
-    pub message: String,
-    pub repair: String,
-}
 
 struct Report<'a> {
     known: BTreeMap<&'static str, BTreeSet<String>>,
     doc: &'a Value,
-    found: Vec<Problem>,
+    found: Vec<Diagnostic>,
 }
 
 /// Where a list of effects runs decides what it may ask for.
@@ -33,11 +26,10 @@ enum Site {
 
 impl Report<'_> {
     fn say(&mut self, path: &str, message: impl Into<String>, repair: impl Into<String>) {
-        self.found.push(Problem {
-            path: format!("journeys.{path}"),
-            message: message.into(),
-            repair: repair.into(),
-        });
+        self.found.push(
+            Diagnostic::error(format!("journeys.{path}"), INVALID, message)
+                .repaired_by(Repair::Advice(repair.into())),
+        );
     }
 
     fn known(&mut self, path: &str, kind: &'static str, id: &str) {
@@ -607,16 +599,14 @@ fn ids(doc: &Value, list: &str) -> BTreeSet<String> {
 }
 
 /// Checks a gathered document. An empty list means every journey can be played.
-pub fn diagnose(doc: &Value) -> Vec<Problem> {
+pub fn diagnose(doc: &Value) -> Vec<Diagnostic> {
     let book = match Journeys::of(doc) {
         Ok(Some(book)) => book,
         Ok(None) => return Vec::new(),
         Err(message) => {
-            return vec![Problem {
-                path: "journeys".into(),
-                message,
-                repair: "Remove the entry that was changed outside the Studio.".into(),
-            }]
+            return vec![Diagnostic::error("journeys", INVALID, message).repaired_by(
+                Repair::Advice("Remove the entry that was changed outside the Studio.".into()),
+            )]
         }
     };
     let own = |rows: &mut dyn Iterator<Item = &String>| rows.cloned().collect::<BTreeSet<_>>();

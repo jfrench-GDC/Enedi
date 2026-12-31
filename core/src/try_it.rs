@@ -3,6 +3,7 @@
 //! Studio Try It sends the open document, the procedure, and any forced faces.
 //! The executor plays that procedure. A refused try leaves no campaign behind.
 
+use crate::diagnostic::{Diagnostic, INVALID};
 use serde_json::{json, Value};
 
 use crate::executor::apply_command;
@@ -34,6 +35,7 @@ fn template(name: &str) -> Value {
 }
 
 fn sample(payload: &Value) -> Value {
+    let _timed = crate::measure::span(crate::measure::Work::Preview);
     let mut document = payload.get("document").cloned().unwrap_or(Value::Null);
     let mut procedures = document
         .get("procedures")
@@ -42,7 +44,7 @@ fn sample(payload: &Value) -> Value {
         .unwrap_or_default();
     if procedures.is_empty() {
         return json!({
-            "diagnostics": [{"path": "procedures", "message": "a try needs a procedure document", "severity": "error"}],
+            "diagnostics": [Diagnostic::error("procedures", "MISSING_FIELD", "a try needs a procedure document")],
             "result": Value::Null,
             "procedure": payload.get("procedure").cloned().unwrap_or(json!("")),
         });
@@ -62,14 +64,10 @@ fn sample(payload: &Value) -> Value {
         .unwrap_or_default();
     if document.get("binding_version").is_some() {
         document = input_sources::only(document, &procedure);
-        let found: Vec<Value> = procedure_diagnose::input_sources(&document)
-            .into_iter()
-            .map(|row| json!({"path": row.path, "message": row.message, "severity": "error"}))
-            .collect();
+        let found = procedure_diagnose::input_sources(&document);
         let bound = if found.is_empty() {
-            input_sources::lower(document).map_err(|message| {
-                vec![json!({"path": "procedures", "message": message, "severity": "error"})]
-            })
+            input_sources::lower(document)
+                .map_err(|message| vec![Diagnostic::error("procedures", INVALID, message)])
         } else {
             Err(found)
         };
@@ -133,7 +131,7 @@ fn sample(payload: &Value) -> Value {
         Ok(text) => serde_json::from_str(&text).unwrap_or(json!({})),
         Err(error) => {
             return json!({
-                "diagnostics": [{"path": procedure, "message": error, "severity": "error"}],
+                "diagnostics": [Diagnostic::error(procedure.as_str(), "REFUSED", error)],
                 "result": Value::Null,
                 "procedure": procedure,
             });
@@ -144,7 +142,7 @@ fn sample(payload: &Value) -> Value {
             Ok(answered) => body = answered,
             Err(error) => {
                 return json!({
-                    "diagnostics": [{"path": procedure, "message": error, "severity": "error"}],
+                    "diagnostics": [Diagnostic::error(procedure.as_str(), "REFUSED", error)],
                     "result": Value::Null,
                     "procedure": procedure,
                 });

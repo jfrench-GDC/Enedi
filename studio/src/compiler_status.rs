@@ -9,6 +9,7 @@
 //! A written procedure document the pin runs is compiled as that document.
 //! This page asks the Rust procedure diagnose before it calls the book ready.
 
+use enedi_core::diagnostic::{Diagnostic, INVALID};
 use enedi_core::document::compile_bundle;
 use rune::{El, col};
 use rune_kit::Kit;
@@ -47,6 +48,20 @@ pub struct Fault {
     /// Dotted field path. Empty when the importer reported a document error.
     pub path: String,
     pub message: String,
+}
+
+impl From<Diagnostic> for Fault {
+    fn from(row: Diagnostic) -> Self {
+        Self {
+            message: if row.path.is_empty() {
+                row.message
+            } else {
+                format!("{} {}", row.path, row.message)
+            },
+            code: row.code.into(),
+            path: row.path,
+        }
+    }
 }
 
 /// What the open ruleset can tell the in-process compiler.
@@ -313,7 +328,7 @@ fn procedure_view(
     if rows.is_empty() {
         return None;
     }
-    let faults = faults_from(rows);
+    let faults = faults_from(&bundle["diagnostics"]);
     if faults.iter().any(|fault| !procedure_import_fault(fault)) {
         return None;
     }
@@ -352,34 +367,17 @@ fn procedure_import_fault(fault: &Fault) -> bool {
         || fault.path.starts_with("procedures.")
 }
 
-fn faults_from(rows: &[Value]) -> Vec<Fault> {
-    rows.iter()
-        .map(|row| {
-            let code = row
-                .get("code")
-                .and_then(Value::as_str)
-                .unwrap_or("error")
-                .to_string();
-            let path = row
-                .get("path")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let text = row
-                .get("message")
-                .and_then(Value::as_str)
-                .unwrap_or("The compiler refused this document.");
-            Fault {
-                code,
-                path: path.clone(),
-                message: if path.is_empty() {
-                    text.to_string()
-                } else {
-                    format!("{path} {text}")
-                },
-            }
-        })
-        .collect()
+/// The compiler's own words, or a plain refusal when it gave none.
+fn faults_from(rows: &Value) -> Vec<Fault> {
+    let mut found: Vec<Fault> = Diagnostic::rows(rows)
+        .into_iter()
+        .map(Fault::from)
+        .collect();
+    if found.is_empty() {
+        let message = "The compiler refused this document.";
+        found.push(Diagnostic::error("", INVALID, message).into());
+    }
+    found
 }
 
 fn player_rows(procedures: &Value) -> Vec<(String, String)> {
@@ -456,53 +454,13 @@ fn diagnose_procedures(document: &Value) -> Option<Vec<Fault>> {
 fn validate_procedures(document: &Value) -> Vec<Fault> {
     enedi_core::procedure_diagnose::diagnose(document)
         .into_iter()
-        .map(|row| Fault {
-            code: "INVALID".into(),
-            path: row.path.clone(),
-            message: if row.path.is_empty() {
-                row.message
-            } else {
-                format!("{} {}", row.path, row.message)
-            },
-        })
+        .map(Fault::from)
         .collect()
 }
 
 fn ready_bundle(bundle: &Value) -> CompilerView {
     if bundle.get("ok").and_then(Value::as_bool) != Some(true) {
-        let rows = bundle
-            .get("diagnostics")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        let faults = rows
-            .iter()
-            .map(|row| {
-                let code = row
-                    .get("code")
-                    .and_then(Value::as_str)
-                    .unwrap_or("error")
-                    .to_string();
-                let path = row
-                    .get("path")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string();
-                let text = row
-                    .get("message")
-                    .and_then(Value::as_str)
-                    .unwrap_or("The compiler refused this document.");
-                Fault {
-                    code,
-                    path: path.clone(),
-                    message: if path.is_empty() {
-                        text.to_string()
-                    } else {
-                        format!("{path} {text}")
-                    },
-                }
-            })
-            .collect();
+        let faults = faults_from(&bundle["diagnostics"]);
         return CompilerView::Faults(faults);
     }
     let procedures = bundle

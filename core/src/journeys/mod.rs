@@ -16,7 +16,7 @@ mod words;
 
 pub(crate) use bring::carries;
 pub use bring::{bring, misshapen};
-pub use check::{diagnose, Problem};
+pub use check::diagnose;
 pub use expand::{expand, granted_procedures};
 pub use gather::gather;
 pub(crate) use state::card;

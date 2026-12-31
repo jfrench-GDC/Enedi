@@ -1,0 +1,9 @@
+{
+  "compile": {"median_ms": 50, "p95_ms": 250},
+  "preview": {"median_ms": 50, "p95_ms": 250},
+  "load.file": {"median_ms": 50, "p95_ms": 250},
+  "load.campaign": {"median_ms": 100, "p95_ms": 500},
+  "save.file": {"median_ms": 100, "p95_ms": 1000},
+  "save.campaign": {"median_ms": 150, "p95_ms": 1000},
+  "play": {"median_ms": 250, "p95_ms": 1000}
+}

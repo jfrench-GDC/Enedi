@@ -6,8 +6,9 @@
 use super::*;
 use crate::model::{Book, Scenario, Section, Surface, Threat};
 use crate::{paper, pickers};
+use enedi_core::diagnostic::Diagnostic;
 use enedi_core::journeys::{
-    self, Problem,
+    self,
     desk::{Desk, Person},
 };
 use rune::TextEdit;
@@ -2000,7 +2001,7 @@ fn kinds(
     }
 }
 
-fn problems(s: &Studio) -> Vec<Problem> {
+fn problems(s: &Studio) -> Vec<Diagnostic> {
     let doc = document(s);
     if doc["journeys"].is_null() {
         return Vec::new();
@@ -2009,7 +2010,7 @@ fn problems(s: &Studio) -> Vec<Problem> {
 }
 
 /// What the compiler page says about this section: its faults, or its actions.
-pub(crate) fn compiled(s: &Studio) -> Result<Vec<(String, String)>, Vec<Problem>> {
+pub(crate) fn compiled(s: &Studio) -> Result<Vec<(String, String)>, Vec<Diagnostic>> {
     let found = problems(s);
     if !found.is_empty() {
         return Err(found);
@@ -2100,7 +2101,7 @@ fn problem_list(s: &Studio, k: &Kit) -> El {
             format!("play-problem-{index}"),
             "!",
             &format!("{name}: {}", problem.message),
-            &problem.repair,
+            &problem.repair.to_string(),
             "Show",
             false,
             move |s| {

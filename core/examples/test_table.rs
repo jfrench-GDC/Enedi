@@ -115,7 +115,7 @@ fn call(name: &str, args: &Value) -> Result<Value, String> {
     use enedi_core as core;
     let word = |at: usize| args[at].as_str().unwrap_or("");
     let json = |at: usize| args[at].to_string();
-    let list = |value: Vec<core::procedure_diagnose::Diagnostic>| {
+    let list = |value: Vec<core::diagnostic::Diagnostic>| {
         let rows = value
             .iter()
             .map(|row| json!({"path": row.path, "message": row.message}));
