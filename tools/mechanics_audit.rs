@@ -21,7 +21,7 @@ fn scope(p: &str) -> &'static str {
         "core"
     } else if p.starts_with("studio/") {
         "studio"
-    } else if p.starts_with("engine/dmcore/web/") {
+    } else if p.starts_with("web/") {
         "browser"
     } else if p.starts_with("engine/") {
         "host"

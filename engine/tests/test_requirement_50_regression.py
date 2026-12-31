@@ -1,29 +1,24 @@
 """Requirement 50. CP-01 to CP-09 on installed projects.
 
-Three original books (a dice game, a deck game and a joint crossing) and the
-shipped Dicebound dock. Every table runs with Python gameplay off.
+Three original books (a dice game, a deck game and a joint crossing), every
+shipped rulebook with a difficulty to choose, and the shipped Dicebound dock.
 """
 
+import json
+import shutil
 import unittest
 from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
-from tempfile import TemporaryDirectory
-from unittest.mock import patch
 
 import yaml
 
-from dmcore import core_bridge, dicebound_play, systems
-from dmcore.dice import normalise_face, proficiency_from_dice
-from dmcore.engine import Engine, EngineError, ReactionError, UnaffordableError
-from dmcore.scenario import Scenario, load_scenario
-from dmcore.session import execute_action
-from dmcore.state import StateStore
-from dmcore.wave3_play import DOCUMENTS
+from tests import rust_table
 from tests._m2_projects import published, refused_publication, seed_for
 from tests._m2_regression_books import PARTS, SCENE, SECRET, project
-from tests._util import FakeRoller, signature
-from tests.test_dicebound import townsman_here, warp
+from tests.rust_table import Refused
+from tests.test_m2_journeys import Seated
+from tests.test_shipped_matrix import FIRST, PLAYED
 
 
 def cases(*choices):
@@ -31,7 +26,6 @@ def cases(*choices):
     return [(name, PARTS[name], choice) for name in PARTS for choice in choices or ({},)]
 
 
-@unittest.skipUnless(core_bridge.rust_available(), "the Rust core is not built")
 class Requirement50(unittest.TestCase):
     @contextmanager
     def table(self, name, choice, seed=1):
@@ -176,371 +170,249 @@ class Requirement50(unittest.TestCase):
                 self.assertEqual(table.balance(n["clue"]), 0)
 
 
-# Each shipped ruleset beside Dicebound: an easy and a hard try on the same dice, and what
-# the ruleset itself calls harder. ``None`` has no checks. Its cards cost points instead.
-D20 = ({"dc": 12}, {"dc": 19}, [5])
-STORYTELLER = ({"dc": 5}, {"dc": 8}, [6] * 30)
-LADDER = ({"dc": 2}, {"dc": 6}, [5] * 30)
-PERCENT = ({"difficulty": "regular"}, {"difficulty": "extreme"}, [1] * 3)
+ROOT = Path(__file__).resolve().parents[1]
+
+
+# An easy and a hard answer to the question of how hard a try is, in each shipped book.
+LADDER, TARGET, HELP = "How hard is it?", ("Easy (10)", "Hard (20)"), "Does anything help or get in the way?"
+STORY = (LADDER, "Easy (3)", "Nearly impossible (10)")
+RATING = (LADDER, "Regular: your rating or less", "Extreme: a fifth of your rating or less")
 SHIPPED = {
-    "amber": ({"target_rank": 30}, {"target_rank": 1}, []),
-    "brp": PERCENT, "coc7": PERCENT,
-    "contextbound": ({"dc": 12}, {"dc": 19}, [3] * 4), "fate": ({"dc": 12}, {"dc": 19}, [3] * 4),
-    "d20": D20, "ember-lite": D20, "fifth": D20, "fourth": D20, "icrpg": D20,
-    "fitd": ({"effect": "great"}, {"effect": "limited"}, [5] * 11),
-    "gumshoe": LADDER, "ore": LADDER, "osr": LADDER, "quorum": LADDER, "relay-compact": LADDER,
-    "gurps": ({}, {"penalty": 1}, [4, 4, 3]),
-    "storyteller": STORYTELLER, "vampire-masquerade": STORYTELLER, "world-of-darkness": STORYTELLER,
-    "tiny": ({}, {"penalty": 1}, [1, 6]),
-    "year-zero": ({}, {"penalty": 3}, [1] * 9 + [6] * 20),
-    "ash-ledger": None, "lantern-struggle": None,
+    "amber": ("How good are they at it?", "Human", "The best there is (100)"),
+    "brp": RATING, "coc7": RATING,
+    "contextbound": (LADDER, "Mediocre (+0)", "Superb (+5)"), "fate": (LADDER, "Mediocre (+0)", "Superb (+5)"),
+    "d20": (LADDER, "Easy (5)", "Heroic (30)"),
+    "dicebound": (LADDER, "Simple (8)", "Desperate (17)"),
+    "fifth": (LADDER, "Easy (10)", "Very hard (25)"),
+    "fitd": ("How much can this do?", "Great effect", "Limited effect"),
+    "fourth": (LADDER, "Easy (8)", "Very hard (25)"),
+    "gumshoe": (LADDER, "Trivial (2)", "Hard (6)"),
+    "gurps": (LADDER, "Easy (+4)", "Very hard (−6)"),
+    "icrpg": (LADDER, "Easy: 3 less to reach", "Hard: 3 more to reach"),
+    "ore": ("How high must the set be?", "Any set", "At least 9"),
+    "osr": ("How likely?", "2 in 6", "1 in 6"),
+    "quorum": (LADDER, *TARGET), "relay-compact": (LADDER, *TARGET),
+    "storyteller": STORY, "vampire-masquerade": STORY, "world-of-darkness": STORY,
+    "tiny": ("How do the odds stand?", "Advantage: three dice", "Disadvantage: one die"),
+    "year-zero": (HELP, "Everything is on your side (+2 dice)", "Very hard (−2 dice)"),
 }
+# One tries against the rulebook's own number, and two spend cards or points in its place.
+NO_CHOICE = {"ember-lite", "ash-ledger", "lantern-struggle"}
 
 
-@unittest.skipUnless(core_bridge.rust_available(), "the Rust core is not built")
-class ShippedRulesets(unittest.TestCase):
-    def table(self, ruleset, store):
-        scene = {
-            "id": ruleset + "-hall", "title": "Hall", "ruleset": ruleset, "starting_location": "hall",
-            "locations": [{"id": "hall", "name": "Hall"}],
-            "party": [{"id": "ada", "name": "Ada", "hp": 10, "skills": {"Guns": 11},
-                       "abilities": {"Guns": 11}}],
-        }
-        built = Scenario.from_dict(scene).build_campaign(scene["id"], seed=7)
-        store.create_campaign(built)
-        return Engine(built, store=store, roller=FakeRoller())
+class ShippedBooks(Seated):
+    def attempt(self, game, sheet, seed, answer):
+        """The book's own try, with this answer and the first button for every other question."""
+        table = rust_table.Table(rust_table.shelf(), {
+            "id": "hall", "title": "Hall", "ruleset": game, "starting_location": "hall",
+            "locations": [{"id": "hall", "name": "Hall"}], "party": [{**sheet, "id": "ada", "name": "Ada"}],
+        }, seed=seed)
+        for action in (*FIRST.get(game, ()), PLAYED[game]):
+            if table.offer("ada", action)["blocked"]:
+                return None  # these dice pay for nothing
+            table.play("ada", action)
+            asked = False
+            while table.session.get("pause"):
+                labels = [row["label"] for row in table.panel("ada")["actions"] if row["id"].startswith("answer-")]
+                pick = answer if answer in labels else labels[0]
+                asked = asked or pick == answer
+                table.play("ada", next(row["id"] for row in table.panel("ada")["actions"] if row["label"] == pick))
+        self.assertTrue(asked, (game, answer))
+        told = table.told(PLAYED[game])["outputs"]
+        table.close()
+        return told
 
     def test_requirement_50_cp01_every_shipped_ruleset_has_a_harder_try(self):
-        """The same dice succeed, or do more, when the try is easy. A reload keeps the answer."""
-        playable = set()
-        for ruleset in [row["id"] for row in systems.list_profiles()]:
-            store = StateStore(enable_mirror=False)
-            self.addCleanup(store.close)
-            try:
-                self.table(ruleset, store)
-            except ValueError:
-                continue  # A book with no rules of its own cannot start a table.
-            playable.add(ruleset)
-            if SHIPPED.get(ruleset) is None:
-                continue
-            easy, hard, faces = SHIPPED[ruleset]
-            results = []
-            for try_ in (easy, hard):
-                with self.subTest(ruleset=ruleset, **try_), core_bridge.python_gameplay_disabled():
-                    fresh = StateStore(enable_mirror=False)
-                    self.addCleanup(fresh.close)
-                    engine = self.table(ruleset, fresh)
-                    engine.roller = FakeRoller(faces=list(faces))
-                    spec = {"type": "check", "actor": "ada", "ability": "Guns",
-                            "command_id": "try", **try_}
-                    results.append(execute_action(dict(spec), engine)["result"])
-                    again = Engine(fresh.load_campaign(engine.campaign.id), store=fresh)
-                    kept = execute_action(dict(spec), again)
-                    self.assertTrue(kept["duplicate"])
-                    self.assertEqual(kept["result"], results[-1])
-            with self.subTest(ruleset=ruleset):
-                if ruleset == "fitd":
-                    # Position and effect never turn a hit into a miss. They set how much it does.
-                    self.assertEqual([row["clock_ticks"] for row in results], [3, 1])
+        """The same dice succeed, or do more, when the try is easy."""
+        self.assertEqual(set(SHIPPED) | NO_CHOICE, set(PLAYED))
+        books = Path(rust_table.shelf()) / "rulesets"
+        books.mkdir()
+        for game, (_, easy, hard) in SHIPPED.items():
+            shutil.copy(ROOT / "rulesets" / f"{game}.json", books)
+            with self.subTest(game):
+                for seed in range(1, 40):
+                    first, second = (self.attempt(game, rust_table.cast(game)[0]["draft"], seed, answer) for answer in (easy, hard))
+                    if first and first["success"] and (game == "fitd" or not second["success"]):
+                        break
                 else:
-                    self.assertEqual([row["success"] for row in results], [True, False])
-        self.assertEqual(playable, set(SHIPPED) | {"dicebound"})
-
-    def test_requirement_50_cp01_shipped_difficulty_changes_the_wound_and_the_next_action(self):
-        """The first die is 11 and Ada adds 4. One more point of armour saves Bo's last hit point."""
-        for family, name in (("d20", "ac"), ("fifth", "ac"), ("fourth", "defence"),
-                             ("osr", "attack_target")):
-            for difficulty in (15, 16):
-                authored = {"id": f"{family}-{difficulty}", "name": family, "family": "blank",
-                            "procedures_intent": "replace",
-                            "procedures": DOCUMENTS[family](**{name: difficulty})}
-                party = [{"id": "ada", "name": "Ada", "hp": 10, "abilities": {"STR": 4, "WIS": 4}},
-                         {"id": "bo", "name": "Bo", "hp": 1}]
-                with self.subTest(family=family, difficulty=difficulty), published(
-                    authored, seed=seed_for(11, sides=20), party=party,
-                ) as table:
-                    self.assertIn("attack", table.offers())
-                    table.play("attack", target="bo")
-                    hit = difficulty == 15
-                    self.assertEqual((table.balance("mark"), table.balance("hp", "bo")),
-                                     (int(hit), int(not hit)))
-                    # Nobody is left to attack once Bo is down.
-                    self.assertEqual("attack" in table.offers(), not hit)
-                    if hit:
-                        table.refuse("attack", target="bo")
-                    table.proof()
+                    self.fail("no dice tell the easy try from the hard one")
+                self.assertNotEqual(first, second)
 
 
-DOCK = Path(__file__).resolve().parent / "python_games" / "scenarios" / "nightmare_dicebound.yaml"
+class Dock(Seated):
+    """The shipped dock with one authored choice changed, for Charles and a second seat."""
 
+    def dock(self, scene=None, book=None):
+        doc = yaml.safe_load((ROOT / "scenarios" / "nightmare_dicebound.yaml").read_text(encoding="utf-8"))
+        doc["party"].append({**deepcopy(doc["party"][0]), "id": "bo", "name": "Bo"})
+        rules = json.loads((ROOT / "rulesets" / "dicebound.json").read_text(encoding="utf-8"))
+        for change, whole in ((scene, doc), (book, rules)):
+            if change:
+                change(whole)
+        folder = Path(rust_table.shelf())
+        rust_table.save_book(folder, rules)
+        (folder / "scenarios").mkdir(exist_ok=True)
+        shutil.copy(ROOT / "scenarios" / doc["journal_file"], folder / "scenarios")
+        self.table = rust_table.Table(folder, doc, rolls=[])
+        return self.table
 
-def mark(scene, name="barrel"):
-    dock = next(row for row in scene["locations"] if row["id"] == "the-dock")
-    return next(row for row in dock["features"] if row["id"] == name)["mark"]
+    def play(self, action, *answers, dice=(), who="pc", **more):
+        """One press on known dice, then the table is opened again from its file."""
+        self.table.dice.queue = list(dice)
+        told = self.table.play(who, action, *answers, **more)
+        self.assertEqual(self.table.dice.queue, [], "every die was asked for")
+        self.table.reload()
+        return told
 
+    def round(self, *dice):
+        self.table.play("pc", "end-turn")
+        self.play("round", dice=dice)
 
-class Dock:
-    """The shipped dock on its Rust pin, stored in a file."""
+    def held(self, name, who="pc"):
+        return self.table.value(who, name)
 
-    def __init__(self, folder, scene):
-        path = Path(folder) / "dock.yaml"
-        path.write_text(yaml.safe_dump(scene, sort_keys=False), encoding="utf-8")
-        (Path(folder) / scene["journal_file"]).write_bytes((DOCK.parent / scene["journal_file"]).read_bytes())
-        self.path, self.sent = str(Path(folder) / "dock.sqlite"), []
-        self.store = StateStore(self.path, enable_mirror=False)
-        campaign = load_scenario(str(path)).build_campaign("installed-dock")
-        self.store.create_campaign(campaign)
-        self.engine = Engine(campaign, store=self.store, roller=FakeRoller())
-        assert dicebound_play.pinned(self.engine) is not None
+    def open(self, action, who="pc"):
+        """Whether the seat may press this now."""
+        row = self.table.offer(who, action)
+        return row is not None and not row["blocked"]
 
-    @property
-    def pc(self):
-        return self.engine._resolve("pc")
+    def blow(self, wound=1):
+        """What Charles may do about an enemy's blow that would land. He takes it."""
+        self.table.dice.queue = [19, wound]
+        self.table.play("pc", "foe-turn")
+        open_ = {row["label"]: row["id"] for row in self.table.panel("pc")["actions"] if not row["blocked"]}
+        if "Take it" in open_:
+            self.table.play("pc", open_["Take it"])
+        return set(open_)
 
-    def play(self, kind, *faces, **extra):
-        """One command on known dice, then a reload and the same command again."""
-        self.engine.roller = FakeRoller(faces=list(faces))
-        spec = {"type": kind, "actor": "pc", "command_id": f"d{len(self.sent)}", **extra}
-        self.sent.append(spec)
-        result = execute_action(deepcopy(spec), self.engine)
-        self.store.close()
-        self.store = StateStore(self.path, enable_mirror=False)
-        self.engine = Engine(self.store.load_campaign("installed-dock"), store=self.store, roller=FakeRoller())
-        held = signature(self.engine.campaign)
-        assert execute_action(deepcopy(spec), self.engine).get("duplicate") is True
-        assert signature(self.engine.campaign) == held
-        return result
+    def refuse(self, action, who="pc", **more):
+        with self.refused(self.table):
+            self.table.play(who, action, **more)
 
-    def refuse(self, kind, error=EngineError, **extra):
-        held = signature(self.engine.campaign)
-        with unittest.TestCase().assertRaises(error):
-            execute_action({"type": kind, "actor": "pc", **extra}, self.engine)
-        assert signature(self.engine.campaign) == held, "a refusal changed the dock"
-
-
-@contextmanager
-def dock(change=None, *, rules=None):
-    """The shipped scenario with one authored choice changed."""
-    scene = yaml.safe_load(DOCK.read_text(encoding="utf-8"))
-    if change:
-        change(scene)
-    whole = systems.profile_for
-
-    def tuned(name=None, **kwargs):
-        profile = deepcopy(whole(name, **kwargs))
-        profile.setdefault("rules", {}).update(rules or {})
-        return profile
-
-    with TemporaryDirectory() as folder, patch.object(
-        systems, "profile_for", tuned
-    ), core_bridge.python_gameplay_disabled():
-        table = Dock(folder, scene)
-        try:
-            yield table
-        finally:
-            table.store.close()
-
-
-@unittest.skipUnless(core_bridge.rust_available(), "the Rust core is not built")
-class ShippedDicebound(unittest.TestCase):
-    def test_requirement_50_cp01_dock_difficulty_changes_the_look_and_the_recall(self):
-        for dc, seen in ((9, True), (19, False)):
-            with self.subTest(dc=dc), dock(lambda scene, dc=dc: mark(scene)["check"].update(dc=dc)) as table:
-                table.engine.glance("pc")
-                table.pc.data["pool"] = {"Vision": 1, "Insight": 1}
-                points = int(table.pc.data.get("face_points") or 0)
-                result = table.play("study", 10, feature="barrel")
-                self.assertEqual(bool(result.get("revealed")), seen)
-                self.assertEqual(int(table.pc.data.get("face_points") or 0) - points, int(seen))
-                if seen:
-                    table.play("recall", feature="barrel")
-                    self.assertIn("dock-barrel", {row["id"] for row in table.engine.journal_for("pc")})
-                else:
-                    table.refuse("recall", feature="barrel")
+    def test_requirement_50_cp01_dock_difficulty_changes_the_look_and_the_next_one(self):
+        for target, seen in (("Simple (8)", True), ("Fair (11)", True), ("Hard (14)", False)):
+            def wax(scene, target=target):
+                row = next(row for row in scene["play"]["doings"] if row["id"] == "read-the-wax")
+                row["check"]["settled"]["target"] = target
+            with self.subTest(target=target):
+                self.dock(wax)
+                self.play("round", dice=(1, 2, 1, 1))
+                sanity = self.held("sanity")
+                told = self.play("do-read-the-wax", "No more", dice=[9])
+                self.assertEqual(told["outputs"]["success"], seen)
+                self.assertEqual(self.held("sanity") - sanity, 1 if seen else -1)
+                self.replayed(self.table)
+                # A round after a fright throws one die more, for what the fright does.
+                self.round(*([] if seen else [16]), 1, 2, 1, 1)
+                self.assertEqual(self.open("do-read-the-wax"), not seen, "a mark is read once")
 
     def test_requirement_50_cp02_dock_an_edited_face_changes_proficiency_and_spending(self):
         for edited in (True, False):
-            with self.subTest(edited=edited), dock() as table:
-                glass = next(die for die in table.pc.data["dice"] if die["id"] == "glass")
-                blank = next(i for i, face in enumerate(glass["faces"]) if not normalise_face(face))
-                before = proficiency_from_dice(table.pc.data["dice"]).get("Vision", 0)
+            with self.subTest(edited=edited):
+                self.dock(book=lambda book: change_row(book, "resources", "face_points", initial=1))
+                before = self.held("vision-faces")
                 if edited:
-                    table.pc.data["face_points"] = 1
-                    table.play("spend_face", die="glass", face=blank, attribute="Vision")
-                after = proficiency_from_dice(table.pc.data["dice"]).get("Vision", 0)
-                self.assertEqual(after - before, int(edited))
-                # Only the edited face shows. Every other die lands on a blank or another symbol.
-                table.engine.glance("pc")
-                others = {die["id"]: next(i for i, face in enumerate(die["faces"]) if "Vision" not in normalise_face(face))
-                          for die in table.pc.data["dice"]}
-                faces = [blank + 1 if die["id"] == "glass" else others[die["id"]] + 1 for die in table.pc.data["dice"]]
-                table.play("roll_round", *faces, tick_clock=False)
-                self.assertEqual(table.pc.data["pool"].get("Vision", 0), int(edited))
+                    self.play("improve", "Vision", "Iron, face 4: blank")
+                self.assertEqual(self.held("vision-faces") - before, int(edited))
+                self.play("round", dice=(4, 4, 4, 4))
+                self.assertEqual(self.held("vision"), int(edited))
                 if edited:
-                    table.play("study", 20, feature="barrel")
+                    self.play("do-read-the-wax", "No more", dice=[20])
                 else:
-                    table.refuse("study", UnaffordableError, feature="barrel")
+                    self.refuse("do-read-the-wax")
+                self.assertEqual(self.table.value("bo", "vision-faces"), before)
 
     def test_requirement_50_cp03_dock_reaction_allowance_changes_the_responses(self):
         for allowance in (1, 2):
-            with self.subTest(allowance=allowance), dock(rules={"reactions_per_round": allowance}) as table:
-                townsman_here(table.engine)
-                table.engine._ensure_fight(table.pc)
-                table.play("roll_round", 1, 1, 1, 1, 17, 2, tick_clock=False)
-                offered = [row["id"] for row in table.pc.data["pending_attack"]["reactions"]]
-                self.assertGreaterEqual(len(offered), 2)
-                table.pc.data["pool"] = {"Brawn": 2, "Finesse": 2, "Vision": 2, "Insight": 2}
-                table.play("react", 20, 1, 1, 1, reaction=offered[0])
-                if allowance == 1:
-                    table.refuse("react", ReactionError, reaction=offered[1])
-                else:
-                    table.play("react", 20, 1, 1, 1, reaction=offered[1])
-                self.assertEqual(int(table.pc.data["reactions_used"]), allowance)
+            def allow(book, allowance=allowance):
+                change_row(book, "resources", "reactions", initial=allowance, max=allowance)
+            with self.subTest(allowance=allowance):
+                self.dock(lambda scene: meet(scene, 2), allow)
+                # Two of Finesse pay for two dodges. There are two enemies to dodge.
+                self.play("round", dice=(3, 1, 1, 1))
+                self.play("foe-turn", "Dodge, with Finesse", dice=[19, 20])
+                self.assertEqual(self.held("finesse"), 1)
+                self.assertEqual("Dodge, with Finesse" in self.blow(), allowance == 2)
 
     def test_requirement_50_cp04_dock_a_lantern_in_hand_holds_back_the_fog(self):
+        def fog(scene):
+            scene["party"][0]["inventory"].append("lantern")
+            next(row for row in scene["play"]["beats"] if row["id"] == "red-fog")["turns"] = 1
         for lit in (True, False):
-            with self.subTest(lit=lit), dock() as table:
-                give(table.engine, "lantern")
-                warp(table.engine, "the-causeway")
+            with self.subTest(lit=lit):
+                self.dock(fog)
                 if lit:
-                    table.play("equip", item="lantern")
-                sanity = table.pc.data["sanity"]
-                table.play("roll_round", 1, 1, 1, 1)
-                self.assertEqual(table.pc.data["sanity"] < sanity, not lit)
+                    self.play("equip-lantern")
+                self.round(1, 2, 1, 1)
+                self.assertEqual(self.table.panel("pc")["journey"]["climate"]["label"], "Red fog")
+                self.assertEqual(self.play("do-read-the-wax", "No more", dice=[9])["outputs"]["success"], lit)
 
     def test_requirement_50_cp05_dock_rounds_move_the_captain_and_a_delay_holds_him(self):
-        for waited in (False, True):
-            with self.subTest(waited=waited), dock() as table:
-                give(table.engine, "lantern")
-                table.play("equip", item="lantern")
-                if waited:
-                    table.pc.data["pool"] = {"Insight": 1}
-                    table.engine.roller = FakeRoller(faces=[20])
-                    table.engine.talk("pc", "wait")
-                for _ in range(3):
-                    self.assertEqual(table.engine.captain_state("pc"), "here")
-                    table.play("roll_round", 1, 1, 1, 1)
-                self.assertEqual(table.engine.captain_state("pc"), "here" if waited else "left")
+        for turns in (2, 5):
+            def cast_off(scene, turns=turns):
+                next(row for row in scene["play"]["beats"] if row["id"] == "cast-off")["turns"] = turns
+            with self.subTest(turns=turns):
+                self.dock(cast_off)
+                for done in range(1, 4):
+                    self.table.play("pc", "end-turn")
+                    self.table.reload()
+                    self.assertEqual(self.open("talk-send-him-away"), done < turns)
 
     def test_requirement_50_cp06_dock_an_injury_stops_a_hand_and_a_cure_returns_it(self):
-        with dock() as table:
-            give(table.engine, "knife")
-            table.play("equip", item="knife")
-            townsman_here(table.engine)
-            table.engine.roller = FakeRoller(faces=[2])
-            table.engine.apply_damage("pc", 1, source="test")
-            card = table.pc.data["ailments"][0]
-            swing = {"item": "knife", "ability": "quick_slash", "target": "red townsman"}
-            table.pc.data["pool"] = {"Finesse": 1, "Brawn": 2}
-            table.refuse("use_ability", **swing)
-            table.engine.cure_ailment("pc", card["id"])
-            self.assertEqual((table.pc.data.get("ailments") or [], table.pc.data["pool"]), ([], {"Finesse": 1}))
-            self.assertTrue(table.play("use_ability", 2, **swing)["ok"])
-            self.assertEqual(table.engine._resolve("enemy-Red Townsman").hp, 4)
+        self.dock(meet)
+        self.play("round", dice=(1, 1, 1, 1))
+        self.assertIn("Block, with Brawn", self.blow(4))
+        # The wound costs an arm, and one arm is too few to block with.
+        self.round(1, 1, 2, 1, 1)
+        self.assertEqual(self.held("hands"), 1)
+        self.assertNotIn("Block, with Brawn", self.blow(4))
+        self.play("set-arm")
+        self.assertEqual(self.held("hands"), 2)
+        self.round(16, 1, 2, 1, 1)
+        self.assertIn("Block, with Brawn", self.blow(4))
 
-    def test_requirement_50_cp07_dock_a_recall_reaches_only_the_seat_that_paid(self):
-        def second_seat(scene):
-            scene["party"].append({**deepcopy(scene["party"][0]), "id": "bo", "name": "Bo"})
+    def test_requirement_50_cp07_dock_what_one_seat_reads_reaches_only_that_seat(self):
+        self.dock()
+        self.play("round", dice=(1, 2, 1, 1))
+        self.play("do-read-the-wax", "No more", dice=[20])
+        fact = next(row for row in self.table.campaign["facts"] if row["id"] == "sigil-true")
+        self.assertEqual(fact["known_by"], ["pc"])
+        self.play("round", dice=(1, 2, 1, 1), who="bo")
+        self.assertIn("already know", self.table.offer("pc", "do-read-the-wax")["blocked"])
+        self.assertTrue(self.open("do-read-the-wax", "bo"))
+        self.assertNotEqual(*(str(self.table.ask(seat, "/api/state")["journal"]) for seat in ("pc", "bo")))
 
-        with dock(second_seat) as table:
-            table.engine.glance("pc")
-            table.pc.data["pool"] = {"Vision": 1, "Insight": 1}
-            table.play("study", 20, feature="barrel")
-            table.play("recall", feature="barrel")
-            for seat, knows in (("pc", True), ("bo", False)):
-                self.assertEqual("dock-barrel" in {row["id"] for row in table.engine.journal_for(seat)}, knows)
-            knowers = {who for fact in table.engine.campaign.facts if fact.id == "dock-barrel"
-                       for who in fact.known_by}
-            self.assertNotIn("bo", knowers)
+    def test_requirement_50_cp08_dock_one_attempt_serves_tools_symbols_and_both_seats(self):
+        self.dock(lambda scene: scene["party"][0]["inventory"].append("knife"))
+        for seat in ("pc", "bo"):
+            self.play("round", dice=(3, 2, 1, 1), who=seat)
+        # The knife opens the crate and a trained eye reads the wax, by the one procedure.
+        self.play("do-open-the-crate", "No more", dice=[20])
+        self.play("do-read-the-wax", "No more", dice=[20])
+        self.assertEqual((self.held("finesse"), self.held("vision")), (0, 0))
+        self.assertIn("crowbar", {row["item"] for row in self.table.panel("pc")["journey"]["items"]})
+        self.refuse("do-open-the-crate", who="bo")
+        self.play("do-read-the-wax", "No more", dice=[20], who="bo")
+        self.assertEqual((self.held("finesse", "bo"), self.held("vision", "bo")), (1, 0))
 
-    def test_requirement_50_cp08_dock_one_pool_pays_for_tools_symbols_and_fists(self):
-        with dock() as table:
-            give(table.engine, "knife")
-            townsman_here(table.engine)
-            table.pc.data["pool"] = {"Brawn": 1, "Finesse": 1, "Vision": 1}
-            # A knife in the pack is not a weapon yet.
-            table.engine._ensure_fight(table.pc)
-            table.refuse("use_ability", item="knife", ability="quick_slash", target="red townsman")
-            table.pc.data["scenes"]["the-dock"].pop("threat", None)
-            table.play("equip", item="knife")
-            table.play("use_ability", 2, item="knife", ability="quick_slash", target="red townsman")
-            self.assertEqual(table.pc.data["pool"], {"Brawn": 1, "Vision": 1})
-            table.play("strike", 15, target="red townsman", attribute="Brawn")
-            self.assertEqual(table.pc.data["pool"], {"Vision": 1})
-            values = table.engine.campaign.procedure_state["values"]
-            self.assertEqual([values[f'["pc", "{name}"]'] for name in ("Brawn", "Finesse", "Vision")], [0, 0, 1])
-
-    def test_requirement_50_one_evening_on_the_dock_from_a_new_face_to_an_answered_blow(self):
-        """One seat plays the whole loop on what its own dice show. ``play`` reloads and retries each step."""
-        def second_seat(scene):
-            scene["party"].append({**deepcopy(scene["party"][0]), "id": "bo", "name": "Bo"})
-
-        def face(die, *wanted):
-            shown = [normalise_face(face) for face in die["faces"]]
-            return next((i + 1 for want in wanted for i, face in enumerate(shown) if want in face), 1)
-
-        with dock(second_seat) as table:
-            other = deepcopy(table.engine._resolve("bo").data["dice"])
-            # The knife and lantern are found, but nothing is in hand yet.
-            for item in ("knife", "lantern"):
-                give(table.engine, item)
-            table.engine.glance("pc")
-            glass = next(die for die in table.pc.data["dice"] if die["id"] == "glass")
-            blank = next(i for i, face in enumerate(glass["faces"]) if not normalise_face(face))
-            table.pc.data["face_points"] = 1
-            table.play("spend_face", die="glass", face=blank, attribute="Insight")
-
-            def throw(*wanted, after=()):
-                dice = table.pc.data["dice"]
-                return table.play("roll_round", *(face(die, *wanted) for die in dice), *after, tick_clock=False)
-
-            # The new face and the old ones pay for a look at the seal, then for the memory of it.
-            throw("Vision", "Insight")
-            self.assertGreaterEqual(table.pc.data["pool"].get("Vision", 0), 1)
-            self.assertTrue(table.play("study", 20, feature="barrel")["revealed"])
-            throw("Insight")
-            self.assertGreaterEqual(table.pc.data["pool"].get("Insight", 0), 1)
-            table.play("recall", feature="barrel")
-            for seat, knows in (("pc", True), ("bo", False)):
-                self.assertEqual("dock-barrel" in {row["id"] for row in table.engine.journal_for(seat)}, knows)
-            # Knowing the mark does not open the barrel.
-            self.assertNotIn("barrel", table.engine.scene("pc").get("examined") or [])
-
-            table.play("equip", item="knife")
-            townsman_here(table.engine)
-            table.engine._ensure_fight(table.pc)
-            throw("Brawn", "Finesse", after=(10, 2))
-            table.play("react", 20, 1, 1, 1, reaction=table.pc.data["pending_attack"]["reactions"][0]["id"])
-            if table.pc.data.get("pending_attack"):
-                table.play("resolve", 1, 1)
-            before = table.engine._resolve("enemy-Red Townsman").hp
-            throw("Finesse", after=(2, 1))
-            if table.pc.data.get("pending_attack"):
-                table.play("resolve", 1, 1)
-            self.assertTrue(table.play(
-                "use_ability", 2, item="knife", ability="quick_slash", target="red townsman")["ok"])
-            self.assertLess(table.engine._resolve("enemy-Red Townsman").hp, before)
-            self.assertEqual(table.engine._resolve("bo").data["dice"], other)
-
-    def test_requirement_50_cp09_dock_a_pin_without_its_procedure_refuses(self):
-        with dock() as table:
-            townsman_here(table.engine)
-            table.pc.data["pool"] = {"Brawn": 1}
-            held = table.engine.campaign.runtime["dicebound"]["document"]
-            held["procedures"] = [row for row in held["procedures"] if row["id"] != "strike_brawn"]
-            table.refuse("strike", target="red townsman", attribute="Brawn")
+    def test_requirement_50_cp09_dock_a_book_without_its_procedure_is_never_published(self):
+        for part, gone in (("procedures", "fist-brawn"), ("resources", "brawn")):
+            def drop(book, part=part, gone=gone):
+                book["procedures"][part] = [row for row in book["procedures"][part] if row["id"] != gone]
+            with self.subTest(gone=gone), self.assertRaises(Refused) as caught:
+                self.dock(book=drop)
+            self.assertTrue(caught.exception.said)
 
 
-def give(engine, item):
-    """Put a dock tool in the pack, as if it had been found and stowed."""
-    if item == "knife":
-        engine.add_item("pc", "knife")
-        blade = engine._world_item("knife")
-        blade.data["at"], blade.data["held_by"] = None, "pc"
-        return
-    engine._scene(engine._resolve("pc"), create=True)["revealed"] = [item]
-    engine.take("pc", item)
-    engine.unequip("pc", item)
+def change_row(book, part, name, **values):
+    next(row for row in book["procedures"][part] if row["id"] == name).update(values)
+
+
+def meet(scene, number=1):
+    """Red Townsmen are on the dock from the first round, and take some killing."""
+    fight = next(row for row in scene["encounters"] if row["id"] == "red-procession")
+    fight["location"] = "the-dock"
+    fight["enemies"] = [{**fight["enemies"][0], "id": f"townsman-{at}", "hp": 40} for at in range(number)]
 
 
 if __name__ == "__main__":

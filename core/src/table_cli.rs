@@ -93,7 +93,7 @@ pub fn demo(scenario: &str, seed: Option<&str>, out: &mut dyn Write) -> Result<(
         let campaign = campaign_from_scenario(path, "demo")?;
         let host = NativeHost::open(&database, "demo", campaign)?.with_ai(ai);
         if scenario_is_catalog(path)? {
-            host.start_catalog(scenario, reset, seed, &[])?;
+            host.start_catalog(scenario, reset, seed)?;
         }
         host.request(json!({
             "op": "tokens",

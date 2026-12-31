@@ -3,9 +3,8 @@
 //! A blank ruleset is compiled with `enedi_core::document::compile_bundle`. The
 //! input is the whole editable book: procedures, characters, kit, world, engine
 //! values, and book advice. A gap or a prose cost is a diagnostic. A book with
-//! no procedures still publishes the other definitions. A family ruleset is
-//! compiled by the Python profile compiler, which this process cannot call.
-//! Those pages say so. They do not invent a second compiler.
+//! no procedures still publishes the other definitions. A book saved before books
+//! held their steps has nothing to compile, and its pages say so.
 //!
 //! A written procedure document the pin runs is compiled as that document.
 //! This page asks the Rust procedure diagnose before it calls the book ready.
@@ -23,7 +22,7 @@ thread_local! {
     static PROCEDURE_FAULTS: RefCell<Option<(String, Vec<Fault>)>> = const { RefCell::new(None) };
 }
 
-pub const UNAVAILABLE: &str = "This ruleset is compiled by the Python profile compiler. Studio cannot call that compiler from here, so these counts, Runs badges, and offered actions are not taken from a second compiler.";
+pub const UNAVAILABLE: &str = "This older rulebook runs on rules built into Enedi, not on steps written in the book, so Studio cannot count its parts or list its actions here.";
 
 #[derive(Debug)]
 pub enum CompilerView {
@@ -38,7 +37,7 @@ pub enum CompilerView {
     },
     /// The in-process compiler or its importer refused the document.
     Faults(Vec<Fault>),
-    /// Only the Python profile compiler knows this ruleset.
+    /// The book was saved before books held their steps.
     Unavailable,
 }
 
@@ -55,7 +54,7 @@ pub fn view(s: &Studio) -> CompilerView {
     let Some(book) = s.open_book_doc() else {
         return CompilerView::Unavailable;
     };
-    if !book.holds_its_rules() || book.built_in || book.kernels.is_some() {
+    if !book.holds_its_rules() || book.kernels.is_some() {
         return CompilerView::Unavailable;
     }
     let mut procedures = s.mechanic("procedures").unwrap_or_else(|| json!({}));
@@ -841,10 +840,13 @@ mod tests {
     }
 
     #[test]
-    fn compiler_leaves_builtin_and_family_rulesets_unavailable() {
+    fn compiler_reads_a_shipped_book_and_says_what_it_cannot_read() {
         let mut studio = Studio::sample();
         studio.open_rules_book("dicebound");
-        assert!(matches!(view(&studio), CompilerView::Unavailable));
+        let CompilerView::Ready { actions, .. } = view(&studio) else {
+            panic!("a shipped book is written in steps: {:?}", view(&studio));
+        };
+        assert!(!actions.is_empty());
 
         let mut studio = open_blank("Compiler Kernel");
         book_mut(&mut studio).kernels = Some(json!({}));

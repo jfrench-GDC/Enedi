@@ -31,7 +31,7 @@ web-time = "1"
 [features]
 default = ["native"]
 # What only a desktop build can do: the OS keychain, audio devices, blocking HTTP,
-# native file dialogs, and running the engine's Python next to the app.
+# and native file dialogs.
 native = ["dep:cpal", "dep:keyring", "dep:ureq", "rune/native-file-dialog"]
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
@@ -43,7 +43,7 @@ base64 = "0.22"
 web-sys = { version = "0.3", features = ["Window", "Location", "Storage", "Headers", "Request", "RequestInit", "RequestMode", "RequestCredentials", "Response", "XmlHttpRequest", "XmlHttpRequestResponseType", "Document", "Element", "Node", "HtmlElement", "Navigator", "MediaDevices", "MediaStream", "MediaStreamConstraints", "MediaStreamTrack", "BaseAudioContext", "AudioContext", "AudioNode", "AudioDestinationNode", "MediaStreamAudioSourceNode", "ScriptProcessorNode", "AudioProcessingEvent", "AudioBuffer", "DomException", "Blob", "Url", "HtmlAnchorElement"] }
 
 [build-dependencies]
-flate2 = "1"
+serde_json = "1"
 
 # Cargo does not inherit patches from a git dependency. Keep this list and rev
 # aligned with Rune's workspace Cargo.toml when the pin moves.

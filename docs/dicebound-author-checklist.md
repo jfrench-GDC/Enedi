@@ -1,6 +1,6 @@
 # Dicebound author checklist (D-028 / U5)
 
-Human gate for Studio: **Check → Save → Launch → Play → Close → Resume** on Nightmare Dock. Automated spine: `test_studio_author.py`, `test_design_mode.py` Dicebound edit/bind/roll/resume, `cargo test dicebound_transport_switch_and_resume -- --ignored`.
+Human gate for Studio: **Check → Save → Launch → Play → Close → Resume** on Nightmare Dock. Automated spine: `test_table_desk.py`, `test_shipped_adventures.py`, `cargo test dicebound_transport_switch_and_resume -- --ignored`.
 
 ## Happy path
 

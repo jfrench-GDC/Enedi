@@ -9,6 +9,8 @@ import urllib.request
 from contextlib import contextmanager
 from pathlib import Path
 
+from tests import rust_table
+
 ROOT = Path(__file__).resolve().parents[1]
 HOST = ROOT.parent / "core" / "target" / "debug" / "enedi_host"
 HOST = Path(os.environ.get("CARGO_TARGET_DIR", HOST.parents[1])) / "debug" / "enedi_host"
@@ -92,10 +94,9 @@ def test_a_player_builds_a_character_by_the_books_own_form_and_plays_it(tmp_path
         assert status == 400 and state["error"] == shown["result"]["issues"][0]
         assert state["state"]["character_choice"], "still open"
 
-        from dmcore import creation
-        whole = {k: v for k, v in creation.catalog_drafts("tiny")[0].items() if k != "id"}
-        whole["name"] = "Isa"
-        checked = creation.check("tiny", whole)["sheet"]
+        whole = {**rust_table.cast("tiny")[0]["draft"], "name": "Isa"}
+        plan = json.loads((ROOT / "rulesets" / "tiny.json").read_text(encoding="utf-8"))["creation"]
+        checked = rust_table.call("creation", "check", plan, whole)["sheet"]
         status, state = ada.ask("/api/character/choose", {"mode": "build", "sheet": whole, "command_id": "pick"})
         assert status == 200, state
         assert not state.get("character_choice")

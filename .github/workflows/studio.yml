@@ -20,17 +20,14 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
-      # test_field_consumers.py compares the acceptance register with main.
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
       - name: Python dependencies
         run: |
-          brew install ffmpeg librsvg
-          python -m pip install -r engine/requirements.txt pytest pytest-xdist jsonschema "maturin>=1.7,<2"
+          brew install librsvg
+          python -m pip install pytest pytest-xdist PyYAML
           rustup show
       - uses: Swatinem/rust-cache@v2
         with:
@@ -41,13 +38,8 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
           # Compiled code is good even when a test then fails.
           cache-on-failure: true
-      - uses: ./.github/actions/wasm-bindgen
-      - name: Browser Wasm for the desks
-        run: bash web/build.sh
       - name: Engine tests
         run: python tools/agent_ci.py --engine
-      - name: Replay the reference tapes in Python and in Rust
-        run: python tools/agent_ci.py --tapes
 
   studio:
     runs-on: macos-latest
@@ -66,7 +58,7 @@ jobs:
       - name: Python dependencies
         run: |
           brew install ffmpeg
-          python -m pip install -r engine/requirements.txt pytest pytest-xdist jsonschema "maturin>=1.7,<2"
+          python -m pip install pytest PyYAML
           rustup show
       - uses: Swatinem/rust-cache@v2
         with:
@@ -128,14 +120,10 @@ jobs:
           workspaces: |
             core
             studio
-            web
           save-if: ${{ github.ref == 'refs/heads/main' }}
           # Compiled code is good even when a test then fails.
           cache-on-failure: true
       - uses: ./.github/actions/wasm-bindgen
-      # The app carries the older desks' pages too, with this in them.
-      - name: Browser Wasm for the desks
-        run: bash web/build.sh
 
       - name: Import signing certificate
         if: env.HAS_CERT == 'true'

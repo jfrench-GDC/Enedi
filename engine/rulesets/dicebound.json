@@ -2488,7 +2488,7 @@
               "of": [
                 {
                   "read": "die",
-                  "reading": "margin"
+                  "reading": "successes"
                 },
                 {
                   "read": "die",

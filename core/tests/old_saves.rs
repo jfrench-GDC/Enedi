@@ -63,7 +63,6 @@ fn open(database: &str, fresh: bool) -> Result<(), String> {
         table: TABLE,
         fresh,
         seed: Some("5"),
-        options: &[],
         ai: None,
     });
     table.map(drop).map_err(String::from)
@@ -110,6 +109,7 @@ fn refused_and_kept_as(name: &str, why: &str, change: impl FnOnce(&str)) {
     open(&database, false).unwrap();
 }
 
+/// R4 and R6. A legacy pin is refused before anything is shown.
 #[test]
 fn requirement_r6_a_save_pinned_to_python_is_refused_and_left_alone() {
     refused_and_kept("pinned", |campaign| {
@@ -172,7 +172,6 @@ fn a_round_that_waits_in_a_game_with_no_dice_pool_is_let_go() {
         table: TABLE,
         fresh: false,
         seed: Some("5"),
-        options: &[],
         ai: None,
     });
     let mut table = table.map_err(String::from).unwrap();
@@ -236,6 +235,7 @@ fn what_is_still_in_the_log_is_read_too() {
     );
 }
 
+/// 03. The pin stays as it is.
 #[test]
 fn an_unknown_pin_is_refused() {
     refused_and_kept_as("unknown", UNKNOWN_SAVE, |database| {

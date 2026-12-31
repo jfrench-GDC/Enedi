@@ -133,7 +133,10 @@ def command_for(root: Path, spec: str) -> tuple[list[str], Path] | None:
         relative = Path(file)
         if relative.parts and relative.parts[0] == "e2e":
             relative = Path(*relative.parts[1:])
-        command = ["npx", "playwright", "test", str(relative), "--reporter=line"]
+        command = ["npx", "playwright", "test", relative.as_posix(), "--reporter=line"]
+        if relative.parts[:1] == ("tables",):
+            # These start their own host, so they have a configuration of their own.
+            command.extend(["--config", "tables.config.ts", "--project", "chromium"])
         if separator and selector:
             # Playwright matches the project, the file, and the title. The title is the end.
             command.extend(["-g", f"{re.escape(selector)}$"])

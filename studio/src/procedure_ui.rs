@@ -2873,29 +2873,6 @@ fn sources(s: &Studio, k: &Kit, proc: &Value) -> El {
             false,
             read_source,
         ));
-    if let Some(cited) = proc.get("sources").and_then(Value::as_array) {
-        for (index, source) in cited.iter().enumerate() {
-            let file = source.get("file").and_then(Value::as_str).unwrap_or("");
-            let symbol = source.get("symbol").and_then(Value::as_str).unwrap_or("");
-            let line = source.get("line").and_then(Value::as_i64).unwrap_or(0);
-            if file.is_empty() && symbol.is_empty() {
-                continue;
-            }
-            page = page.child(
-                shell::prose(k, &format!("{symbol} · {file}:{line}"))
-                    .key(format!("engine-cite-{index}")),
-            );
-        }
-    }
-    if let Some(boundary) = proc
-        .get("native_boundary")
-        .and_then(Value::as_str)
-        .filter(|text| !text.is_empty())
-    {
-        page = page
-            .child(shell::kicker(k, "Still native"))
-            .child(shell::prose(k, boundary));
-    }
     if let Some(hit) = &s.source_hit {
         if hit.id == pid(proc) {
             page = page
@@ -3103,17 +3080,13 @@ pub fn when_text(row: &Value) -> String {
 }
 
 pub(crate) fn procedures(s: &Studio) -> Vec<Value> {
-    let runnable = s
+    let written = s
         .mechanic("procedures")
         .and_then(|doc| doc.get("procedures")?.as_array().cloned())
         .unwrap_or_default();
-    let catalogue = s
-        .mechanic("catalogue")
-        .and_then(|doc| doc.as_array().cloned())
-        .unwrap_or_default();
     let mut rows = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
-    for row in catalogue.into_iter().chain(runnable) {
+    for row in written {
         let Some(id) = row
             .get("id")
             .and_then(Value::as_str)

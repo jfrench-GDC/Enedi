@@ -767,6 +767,19 @@ fn desk_command(state: &HostState, connection_id: &Value, command: &Value) -> Va
     answer("APPLIED", &next, &done["out"], true)
 }
 
+/// The facts that somebody at the table knows.
+fn table_knows(campaign: &Value) -> Vec<Value> {
+    let mut known: Vec<Value> = Vec::new();
+    for seat in scenario_play::seats(campaign) {
+        for fact in seat_view::known_facts(campaign, &seat) {
+            if !known.contains(&fact) {
+                known.push(fact);
+            }
+        }
+    }
+    known
+}
+
 fn apply_attached(
     state: &HostState,
     connection_id: &str,
@@ -841,6 +854,11 @@ fn apply_attached(
                 session["facts"] = json!(seat_view::known_facts(campaign, &actor));
             }
         }
+    }
+    if seen["type"] == "end_turn" && campaign["scenario"].is_object() {
+        // A turn ends for the whole table, so what comes with it goes by what
+        // anyone there knows, also before the first action of a game.
+        session["facts"] = json!(table_knows(campaign));
     }
     if session["seed_state"]["fair"] != true {
         // The first roll at this table. A campaign that names its own dice keeps

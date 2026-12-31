@@ -10,6 +10,7 @@ use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::Command;
 
+#[cfg(target_arch = "wasm32")]
 use serde::Deserialize;
 use serde_yaml::Value;
 
@@ -18,14 +19,6 @@ use crate::model::{
     KernelPreview, KernelSpec, Layer, Person, Place, Prose, QuorumKernel, QuorumPreview, Scenario,
     Sheet, SheetField, Sound, Threat,
 };
-
-#[derive(Deserialize)]
-struct RulesFile {
-    families: Vec<Family>,
-    books: Vec<Book>,
-    #[serde(default)]
-    kernel_catalog: KernelCatalog,
-}
 
 /// The browser reads the host's scenario folder through the table that served the page.
 #[cfg(target_arch = "wasm32")]
@@ -95,12 +88,7 @@ fn shelved(mut scenarios: Vec<Scenario>) -> Vec<Scenario> {
 }
 
 pub fn rules() -> (Vec<Family>, Vec<Book>, KernelCatalog) {
-    crate::rules_catalog::load().unwrap_or_else(|_| {
-        let file: RulesFile =
-            serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/rules.json")))
-                .expect("rules catalog");
-        (file.families, file.books, file.kernel_catalog)
-    })
+    crate::rules_catalog::load()
 }
 
 pub fn save_rules(book: &Book, as_owner: bool) -> Result<Book, String> {

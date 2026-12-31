@@ -17,7 +17,6 @@ Copy names the author's work, the rules that decide outcomes, and what players d
 | `site/index.html` `body.press`, `site/sections.css`, `site/page.css` | Canonical public light surface |
 | `site/assets/enedi/` | Canonical marks, woodcuts, dice, and illustrated controls |
 | `studio/src/shell.rs` and `studio/src/paper.rs` | Canonical native tokens. Dark chrome, paper reading column |
-| `engine/dmcore/web/DESIGN.md` | Retired player theme (navy, brass, Fraunces, Outfit). Do not extend it |
 | `brand/enedi/` | Current mark kit: stone, wordmark, lockup. Same drawings as `site/assets/enedi/` |
 | `studio/assets/icons/compact/enedi-mark.svg` | The stone Studio paints beside the name |
 | `design/system/` | Pattern catalogue and generated tokens. Identity stays in this file. Behaviour stays in `docs/acceptance/requirements.yaml`. Entries under `tokens.proposal` are not shipped requirements |

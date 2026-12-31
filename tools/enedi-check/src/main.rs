@@ -212,7 +212,7 @@ impl Default for ArchitectureCfg {
     fn default() -> Self {
         Self {
             mode: "warn".to_string(),
-            paths: vec!["engine/dmcore/web/".to_string(), "studio/src/".to_string()],
+            paths: vec!["studio/src/".to_string()],
         }
     }
 }
@@ -243,28 +243,36 @@ impl Default for Generated {
 impl Default for PushCfg {
     fn default() -> Self {
         Self {
-            tape_cwd: "engine".to_string(),
-            tape_command: ["python", "tools/record_procedure_tapes.py", "--check", "--executor", "rust"]
-                .into_iter()
-                .map(str::to_string)
-                .collect(),
+            tape_cwd: ".".to_string(),
+            tape_command: [
+                "cargo",
+                "test",
+                "--locked",
+                "--manifest-path",
+                "core/Cargo.toml",
+                "--test",
+                "executor_tapes",
+            ]
+            .into_iter()
+            .map(str::to_string)
+            .collect(),
             tape_triggers: vec![
                 "core/src/executor.rs".to_string(),
                 "engine/tests/golden/".to_string(),
             ],
             persistence_files: vec![
-                "engine/dmcore/state.py".to_string(),
-                "engine/dmcore/engine.py".to_string(),
+                "core/src/store.rs".to_string(),
+                "core/src/host_store.rs".to_string(),
             ],
-            persistence_cwd: "engine".to_string(),
+            persistence_cwd: ".".to_string(),
             persistence_command: [
-                "python",
-                "-m",
-                "pytest",
-                "-q",
-                "-p",
-                "no:cacheprovider",
-                "tests/test_procedure_play.py::ProcedurePlay::test_no_partial_writes_on_store_failure",
+                "cargo",
+                "test",
+                "--locked",
+                "--manifest-path",
+                "core/Cargo.toml",
+                "--lib",
+                "host_store::tests",
             ]
             .into_iter()
             .map(str::to_string)
@@ -1884,7 +1892,7 @@ fn push_tree(
         if clock.left() < Duration::from_secs(5) {
             report.skip(
                 "persistence",
-                "not run, pre-push budget elapsed before the failed-save pytest node",
+                "not run, pre-push budget elapsed before the crash tests of the store",
             );
         } else {
             let cwd = root.join(&quality.push.persistence_cwd);
@@ -1898,10 +1906,6 @@ fn push_tree(
                 &mut report,
             );
         }
-        report.note(
-            "persistence",
-            "RustAuthority::test_a_failed_save_is_absent_from_replay_until_the_retry is not this hook; it needs the installed wheel and stays on python tools/agent_ci.py",
-        );
     }
     let tapes = files.iter().any(|path| {
         quality.push.tape_triggers.iter().any(|trigger| {

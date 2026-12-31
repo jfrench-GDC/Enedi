@@ -11,7 +11,7 @@ use super::lines::line;
 use super::speech::sentences;
 use super::table::{new_id, now, refuse, Refusal, Table};
 use super::value::*;
-use crate::{graph_mirror, provider};
+use crate::{evidence_walk, provider};
 
 /// The words of a letter or a page, apart from the line about finding it.
 fn page_of(object: &Value) -> String {
@@ -60,7 +60,7 @@ impl Table {
     pub(super) fn grounded(&self, said: &str) -> String {
         let mut reached: Option<BTreeSet<String>> = None;
         for pc in self.ids_of("pc") {
-            let theirs = graph_mirror::evidence_of_campaign(&self.campaign, &pc);
+            let theirs = evidence_walk::evidence_of_campaign(&self.campaign, &pc);
             let theirs: BTreeSet<String> = theirs.into_iter().collect();
             reached = Some(match reached {
                 Some(reached) => reached.intersection(&theirs).cloned().collect(),
@@ -145,7 +145,7 @@ impl Table {
             .collect();
         let reached: BTreeSet<String> = speakers
             .iter()
-            .flat_map(|who| graph_mirror::evidence_of_campaign(&self.campaign, who))
+            .flat_map(|who| evidence_walk::evidence_of_campaign(&self.campaign, who))
             .collect();
         let found: Vec<(String, Vec<String>)> = self
             .entities()

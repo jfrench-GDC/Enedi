@@ -1,5 +1,7 @@
 # Player panel completeness (RHSP)
 
+> The Python files named here were removed in M6. [The ownership ledger](ownership.md) says which Rust code does each job now.
+
 Close the live desk gaps left after D-022 engines + guides: every profile must
 render family-true **Play / You / Pack / Journal / Hands** content, not only
 rail labels.

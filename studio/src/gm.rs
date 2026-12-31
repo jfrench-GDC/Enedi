@@ -463,7 +463,9 @@ fn browser(s: &Studio, k: &Kit, world: &Value) -> El {
                 for value in options {
                     decision = decision.child(act(
                         k,
-                        &value.to_string(),
+                        &value
+                            .as_str()
+                            .map_or_else(|| value.to_string(), str::to_string),
                         format!("{key}-{value}"),
                         json!({"op":"procedure_answer","decision":token,"value":value}),
                     ));

@@ -462,7 +462,7 @@ fn voice_slot() -> &'static Mutex<Option<String>> {
     VOICE.get_or_init(|| Mutex::new(None))
 }
 
-/// Dictation status, checked once on a worker thread so the Account page never waits on Python.
+/// Dictation status, checked once on a worker thread so the Account page never waits.
 fn voice_status() -> String {
     static ASKED: std::sync::Once = std::sync::Once::new();
     if cfg!(test) {

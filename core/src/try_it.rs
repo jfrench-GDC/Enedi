@@ -1,4 +1,4 @@
-//! Try a procedure document without starting the Python runner.
+//! Try a procedure document without starting a table.
 //!
 //! Studio Try It sends the open document, the procedure, and any forced faces.
 //! The executor plays that procedure. A refused try leaves no campaign behind.
@@ -177,7 +177,7 @@ fn sample(payload: &Value) -> Value {
 
 /// The place an isolated try happens in: the actor, the chosen target, and
 /// anyone else the document deals starting cards to. Only the procedure being
-/// tried is offered, as in the Python bench.
+/// tried is offered.
 fn scene(document: &Value, procedure: &str, actor: &str, target: &str) -> Value {
     let rows = |key: &str| {
         document

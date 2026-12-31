@@ -58,13 +58,24 @@ class EvidenceJudgement(unittest.TestCase):
         missing = judge_output("playwright", 1, "Error: No tests found")
         self.assertEqual(missing.detail, "collected no tests")
 
+    def test_a_table_in_a_browser_runs_with_its_own_configuration(self):
+        """Requirement 22: these tests start their own host, and the site's configuration skips them."""
+        root = Path("somewhere")
+        spec = "playwright:e2e/tables/ids.spec.ts::the browser reuses an id"
+        command, folder = command_for(root, spec)
+        self.assertEqual(folder, root / "e2e")
+        self.assertEqual(command[:4], ["npx", "playwright", "test", "tables/ids.spec.ts"])
+        self.assertIn("tables.config.ts", command)
+        site, _ = command_for(root, "playwright:e2e/tests/axe.spec.ts::a name")
+        self.assertNotIn("--config", site)
+
     def test_a_playwright_minute_duration_still_counts_a_pass(self):
         """Requirement 22: a passed desk run whose summary is in minutes is evidence."""
         title = "the browser reuses a player id, a GM id, and every outstanding id"
         summary = "  1 passed (1.2m)\n"
         self.assertTrue(judge_output("playwright", 0, summary).ok)
         line = (
-            "[1/1] [desks] › tests/desks.spec.ts:16:1 › "
+            "[1/1] [chromium] › tables/ids.spec.ts:38:5 › "
             f"{title} (1.2m)\n"
             f"{summary}"
             "[WebServer] campaign server stopped\n"
@@ -73,7 +84,7 @@ class EvidenceJudgement(unittest.TestCase):
         failed = judge_output("playwright", 1, "  1 failed (1.2m)\n")
         self.assertEqual(failed.detail, "failed")
         other = (
-            "[1/1] [desks] › tests/desks.spec.ts:16:1 › a different desk check\n"
+            "[1/1] [chromium] › tables/ids.spec.ts:38:5 › a different desk check\n"
             "  1 passed (1.2m)\n"
         )
         missed = judge_output("playwright", 0, other, expected=title)
@@ -237,7 +248,7 @@ class EvidenceJudgement(unittest.TestCase):
         )
         self.assertTrue(judge_output("playwright", 0, exact, expected="joins").ok)
         line = (
-            "[1/1] [desks] › tests/desks.spec.ts:16:1 › "
+            "[1/1] [chromium] › tables/ids.spec.ts:38:5 › "
             "the browser reuses a player id, a GM id, and every outstanding id\n"
             "  1 passed (750ms)\n"
         )
@@ -250,7 +261,7 @@ class EvidenceJudgement(unittest.TestCase):
             ).ok
         )
         minute = (
-            "[1/1] [desks] › tests/desks.spec.ts:16:1 › "
+            "[1/1] [chromium] › tables/ids.spec.ts:38:5 › "
             "the browser reuses a player id, a GM id, and every outstanding id\n"
             "  1 passed (1.2m)\n"
         )

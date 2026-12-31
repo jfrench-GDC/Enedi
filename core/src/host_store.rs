@@ -6,7 +6,7 @@
 
 use crate::past_commands::{Past, Row};
 use crate::store::Store;
-use rusqlite::{params_from_iter, Connection, OptionalExtension, Transaction};
+use rusqlite::{Connection, OptionalExtension, Transaction};
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -403,10 +403,6 @@ impl Store {
         load_snapshot(&self.conn, campaign_id, &self.path)
     }
 
-    pub fn load_metadata(&self, campaign_id: &str) -> Result<Value, String> {
-        load_metadata(&self.conn, campaign_id, &self.path)
-    }
-
     pub fn campaign_head(&self, slot: &str, scenario_id: &str) -> Result<Option<String>, String> {
         self.conn
             .query_row(
@@ -651,31 +647,6 @@ impl Store {
         })
     }
 
-    pub fn list_scenario_versions(&self, scenario_id: &str) -> Result<Vec<Value>, String> {
-        let mut stmt = self
-            .conn
-            .prepare(
-                "SELECT revision, scenario_id, captured_at, source
-                 FROM scenario_versions WHERE scenario_id=?1 ORDER BY captured_at DESC",
-            )
-            .map_err(|err| err.to_string())?;
-        let rows = stmt
-            .query_map([scenario_id], |row| {
-                Ok(json!({
-                    "revision": row.get::<_, String>(0)?,
-                    "scenario_id": row.get::<_, String>(1)?,
-                    "captured_at": row.get::<_, String>(2)?,
-                    "source": row.get::<_, String>(3)?,
-                }))
-            })
-            .map_err(|err| err.to_string())?;
-        let mut out = Vec::new();
-        for row in rows {
-            out.push(row.map_err(|err| err.to_string())?);
-        }
-        Ok(out)
-    }
-
     pub fn append_host_action(&mut self, action: HostAction<'_>) -> Result<i64, String> {
         self.with_write(|conn| append_host_action(conn, action))
     }
@@ -687,44 +658,6 @@ impl Store {
         crash_after: Option<&str>,
     ) -> Result<i64, String> {
         self.with_write(|conn| {
-            let seq = append_host_action(conn, action)?;
-            if crash_after == Some("receipt") {
-                hold_crash_if_asked("receipt");
-                return Err("crash after receipt write".into());
-            }
-            if let Some(identity) = identity {
-                remember_seated_on(conn, identity)?;
-            }
-            if crash_after == Some("identity") {
-                hold_crash_if_asked("identity");
-                return Err("crash after identity write".into());
-            }
-            Ok(seq)
-        })
-    }
-
-    pub fn commit_host_outcome(
-        &mut self,
-        campaign: &Value,
-        action: HostAction<'_>,
-    ) -> Result<i64, String> {
-        self.commit_host_outcome_with_identity(campaign, action, None, None)
-    }
-
-    pub fn commit_host_outcome_with_identity(
-        &mut self,
-        campaign: &Value,
-        action: HostAction<'_>,
-        identity: Option<SeatedIdentity<'_>>,
-        crash_after: Option<&str>,
-    ) -> Result<i64, String> {
-        let updated = iso_now(&self.conn)?;
-        self.with_write(|conn| {
-            write_snapshot(conn, campaign, None, &updated)?;
-            if crash_after == Some("campaign") {
-                hold_crash_if_asked("campaign");
-                return Err("crash after campaign write".into());
-            }
             let seq = append_host_action(conn, action)?;
             if crash_after == Some("receipt") {
                 hold_crash_if_asked("receipt");
@@ -770,68 +703,6 @@ impl Store {
             out.push(row.map_err(|err| err.to_string())?);
         }
         Ok(out)
-    }
-
-    pub fn backup_to(&self, dest_path: &str) -> Result<i32, String> {
-        if self.path == ":memory:" {
-            return Err("Cannot file-backup an in-memory store".into());
-        }
-        let mut dest = Connection::open(dest_path).map_err(|err| err.to_string())?;
-        dest.busy_timeout(Duration::from_millis(250))
-            .map_err(|err| err.to_string())?;
-        if self.conn.is_autocommit() {
-            let backup = rusqlite::backup::Backup::new(&self.conn, &mut dest)
-                .map_err(|err| err.to_string())?;
-            backup
-                .run_to_completion(5, Duration::from_millis(50), None)
-                .map_err(|err| err.to_string())?;
-        } else {
-            // An open write must stay uncommitted. A reader copies the last
-            // committed snapshot without taking the live writer's lock.
-            let reader =
-                Connection::open_with_flags(&self.path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-                    .map_err(|err| err.to_string())?;
-            reader
-                .busy_timeout(Duration::from_millis(250))
-                .map_err(|err| err.to_string())?;
-            let backup =
-                rusqlite::backup::Backup::new(&reader, &mut dest).map_err(|err| err.to_string())?;
-            backup
-                .run_to_completion(5, Duration::from_millis(50), None)
-                .map_err(|err| err.to_string())?;
-        }
-        drop(dest);
-        let (integrity, version) = probe_sqlite_file(dest_path)?;
-        if integrity != "ok" {
-            return Err(format!("Backup integrity check failed: {integrity}"));
-        }
-        Ok(version)
-    }
-
-    pub fn execute_sql(&self, sql: &str, params: &[Value]) -> Result<Value, String> {
-        execute_sql(&self.conn, sql, params)
-    }
-
-    pub fn execute_script(&self, sql: &str) -> Result<(), String> {
-        let _ = sql;
-        Err("Python SQL cannot write a live campaign".into())
-    }
-
-    pub fn rewrite_action_state(
-        &mut self,
-        campaign_id: &str,
-        seq: i64,
-        state: &Value,
-    ) -> Result<(), String> {
-        let payload = json_text(state)?;
-        self.with_write(|conn| {
-            conn.execute(
-                "UPDATE action_log SET state=?1 WHERE campaign_id=?2 AND seq=?3",
-                rusqlite::params![payload, campaign_id, seq],
-            )
-            .map_err(|err| err.to_string())?;
-            Ok(())
-        })
     }
 
     /// Replace a waiting_roll log row with the finished command, then store its id.
@@ -891,180 +762,6 @@ impl Store {
             }
             Ok(())
         })
-    }
-
-    pub fn install_abort_trigger(&mut self, table: &str, message: &str) -> Result<(), String> {
-        if table.is_empty()
-            || !table
-                .chars()
-                .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
-        {
-            return Err("trigger table is not a simple name".into());
-        }
-        let trigger = format!("reject_{table}");
-        let sql = format!(
-            "CREATE TRIGGER {trigger} BEFORE INSERT ON {table}
-             BEGIN SELECT RAISE(ABORT, {}); END",
-            sql_quote(message)
-        );
-        self.with_write(|conn| conn.execute_batch(&sql).map_err(|err| err.to_string()))
-    }
-
-    pub fn import_campaign(&mut self, campaign: &Value) -> Result<String, String> {
-        self.save_snapshot(campaign)
-    }
-
-    pub fn pin_plan(&mut self, published: &Value, scenario_digest: &str) -> Result<(), String> {
-        self.with_write(|conn| pin_plan(conn, published, scenario_digest))
-    }
-
-    pub fn commit_campaign_segment(
-        &mut self,
-        campaign_id: &str,
-        session_row: &Value,
-        command_row: &Value,
-        events: &[Value],
-        crash: bool,
-    ) -> Result<String, String> {
-        self.with_write(|conn| {
-            commit_campaign_segment(conn, campaign_id, session_row, command_row, events, crash)
-        })
-    }
-
-    pub fn archive_put_plan(&mut self, published: &Value) -> Result<(), String> {
-        self.pin_plan(published, "")
-    }
-
-    pub fn archive_plan_document(&self, digest: &str) -> Result<Option<Value>, String> {
-        crate::archive::plan_document_conn(&self.conn, digest)
-    }
-
-    pub fn archive_note_command(
-        &mut self,
-        campaign_id: &str,
-        command_row: &Value,
-    ) -> Result<(), String> {
-        self.with_write(|conn| note_host_command(conn, campaign_id, command_row))
-    }
-
-    pub fn archive_command(
-        &self,
-        campaign_id: &str,
-        command_id: &str,
-    ) -> Result<Option<Value>, String> {
-        host_command(&self.conn, campaign_id, command_id)
-    }
-
-    pub fn archive_seed_session(
-        &mut self,
-        campaign_id: &str,
-        digest: &str,
-        executor: &str,
-        budgets: &Value,
-    ) -> Result<(), String> {
-        self.with_write(|conn| {
-            conn.execute(
-                "INSERT INTO procedure_sessions
-                 (campaign_id, digest, sequence, phase, session, random_state, budgets, executor)
-                 VALUES (?1, ?2, 1, 'completed', '{}', '{}', ?3, ?4)",
-                rusqlite::params![campaign_id, digest, json_text(budgets)?, executor],
-            )
-            .map_err(|err| err.to_string())?;
-            Ok(())
-        })
-    }
-
-    pub fn archive_put_session(
-        &mut self,
-        campaign_id: &str,
-        session_row: &Value,
-    ) -> Result<(), String> {
-        self.with_write(|conn| crate::archive::put_session(conn, campaign_id, session_row))
-    }
-
-    pub fn archive_session(&self, campaign_id: &str) -> Result<Option<Value>, String> {
-        host_session(&self.conn, campaign_id)
-    }
-
-    pub fn archive_events(&self, campaign_id: &str, seq: i64) -> Result<Vec<Value>, String> {
-        crate::archive::events_conn(&self.conn, campaign_id, seq)
-    }
-
-    pub fn archive_commands_of_kind(
-        &self,
-        campaign_id: &str,
-        kind: &str,
-    ) -> Result<Vec<Value>, String> {
-        crate::archive::commands_of_kind_conn(&self.conn, campaign_id, kind)
-    }
-
-    pub fn campaign_seed(&self, campaign_id: &str) -> Result<Option<i64>, String> {
-        self.conn
-            .query_row(
-                "SELECT seed FROM campaigns WHERE id = ?1",
-                [campaign_id],
-                |row| row.get::<_, Option<i64>>(0),
-            )
-            .optional()
-            .map_err(|err| err.to_string())
-            .map(|value| value.flatten())
-    }
-
-    pub fn archive_commit_turn(
-        &mut self,
-        campaign_id: &str,
-        session_row: &Value,
-        command_row: &Value,
-        events: &[Value],
-        pending: Option<&Value>,
-        crash: bool,
-    ) -> Result<(), String> {
-        self.with_write(|conn| {
-            host_commit_turn(
-                conn,
-                campaign_id,
-                session_row,
-                command_row,
-                events,
-                pending,
-                crash,
-            )
-        })
-    }
-
-    pub fn archive_acknowledge(&mut self, event_id: &str, sink: &str) -> Result<String, String> {
-        self.with_write(|conn| {
-            conn.execute(
-                "UPDATE procedure_outbox SET state = 'acked' WHERE event_id = ?1 AND sink = ?2",
-                [event_id, sink],
-            )
-            .map_err(|err| err.to_string())?;
-            conn.query_row(
-                "SELECT state FROM procedure_outbox WHERE event_id = ?1 AND sink = ?2",
-                [event_id, sink],
-                |row| row.get(0),
-            )
-            .optional()
-            .map_err(|err| err.to_string())
-            .map(|value| value.unwrap_or_default())
-        })
-    }
-
-    pub fn archive_counts(&self) -> Result<Value, String> {
-        let count = |table: &str| -> Result<i64, String> {
-            self.conn
-                .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
-                    row.get(0)
-                })
-                .map_err(|err| err.to_string())
-        };
-        Ok(json!({
-            "plans": count("procedure_plans")?,
-            "sessions": count("procedure_sessions")?,
-            "commands": count("procedure_commands")?,
-            "events": count("procedure_events")?,
-            "outbox": count("procedure_outbox")?,
-        }))
     }
 }
 
@@ -1826,38 +1523,6 @@ fn append_host_action(conn: &Connection, action: HostAction<'_>) -> Result<i64, 
     Ok(seq)
 }
 
-fn pin_plan(conn: &Connection, published: &Value, scenario_digest: &str) -> Result<(), String> {
-    let plan = published
-        .get("plan")
-        .ok_or_else(|| "published plan missing".to_string())?;
-    let digest = published
-        .get("digest")
-        .and_then(Value::as_str)
-        .ok_or_else(|| "published digest missing".to_string())?;
-    let compiler = plan.get("compiler").and_then(Value::as_i64).unwrap_or(0);
-    let catalogue = match plan.get("catalogue_digest") {
-        Some(Value::String(text)) => text.clone(),
-        Some(other) => json_text(other)?,
-        None => String::new(),
-    };
-    conn.execute(
-        "INSERT OR IGNORE INTO procedure_plans
-         (digest, compiler, catalogue, document, source, operations, scenario_digest)
-         VALUES (?1,?2,?3,?4,?5,?6,?7)",
-        rusqlite::params![
-            digest,
-            compiler,
-            catalogue,
-            json_text(plan.get("document").unwrap_or(&Value::Null))?,
-            json_text(plan.get("source").unwrap_or(&Value::Null))?,
-            json_text(plan.get("operations").unwrap_or(&Value::Null))?,
-            scenario_digest,
-        ],
-    )
-    .map_err(|err| err.to_string())?;
-    Ok(())
-}
-
 fn remember_seated_on(conn: &Connection, identity: SeatedIdentity<'_>) -> Result<(), String> {
     let payload = json_text(identity.result)?;
     conn.execute(
@@ -1875,380 +1540,6 @@ fn remember_seated_on(conn: &Connection, identity: SeatedIdentity<'_>) -> Result
     )
     .map_err(|err| err.to_string())?;
     Ok(())
-}
-
-fn note_host_command(
-    conn: &Connection,
-    campaign_id: &str,
-    command_row: &Value,
-) -> Result<(), String> {
-    conn.execute(
-        "INSERT INTO procedure_commands
-         (campaign_id, command_id, kind, request_digest, result, receipt)
-         VALUES (?1,?2,?3,?4,?5,?6)",
-        rusqlite::params![
-            campaign_id,
-            as_str(command_row, "command_id"),
-            as_str(command_row, "kind"),
-            as_str(command_row, "request"),
-            json_text(command_row.get("stored").unwrap_or(&Value::Null))?,
-            as_str(command_row, "receipt"),
-        ],
-    )
-    .map_err(|err| err.to_string())?;
-    Ok(())
-}
-
-fn host_command(
-    conn: &Connection,
-    campaign_id: &str,
-    command_id: &str,
-) -> Result<Option<Value>, String> {
-    conn.query_row(
-        "SELECT request_digest, result, receipt FROM procedure_commands
-         WHERE campaign_id=?1 AND command_id=?2",
-        [campaign_id, command_id],
-        |row| {
-            Ok(json!({
-                "request": row.get::<_, String>(0)?,
-                "result": parse_json(Some(row.get::<_, String>(1)?), "null").unwrap_or(Value::Null),
-                "receipt": row.get::<_, String>(2)?,
-            }))
-        },
-    )
-    .optional()
-    .map_err(|err| err.to_string())
-}
-
-fn host_session(conn: &Connection, campaign_id: &str) -> Result<Option<Value>, String> {
-    conn.query_row(
-        "SELECT digest, sequence, phase, session, random_state, budgets, executor
-         FROM procedure_sessions WHERE campaign_id=?1",
-        [campaign_id],
-        |row| {
-            Ok(json!({
-                "digest": row.get::<_, String>(0)?,
-                "sequence": row.get::<_, i64>(1)?,
-                "phase": row.get::<_, String>(2)?,
-                "session": parse_json(Some(row.get::<_, String>(3)?), "{}").unwrap_or_else(|_| json!({})),
-                "random_state": parse_json(Some(row.get::<_, String>(4)?), "{}").unwrap_or_else(|_| json!({})),
-                "budgets": parse_json(Some(row.get::<_, String>(5)?), "{}").unwrap_or_else(|_| json!({})),
-                "executor": row.get::<_, Option<String>>(6)?.unwrap_or_else(|| "python".into()),
-            }))
-        },
-    )
-    .optional()
-    .map_err(|err| err.to_string())
-}
-
-fn host_commit_turn(
-    conn: &Connection,
-    campaign_id: &str,
-    session_row: &Value,
-    command_row: &Value,
-    events: &[Value],
-    pending: Option<&Value>,
-    crash: bool,
-) -> Result<(), String> {
-    note_host_command(conn, campaign_id, command_row)?;
-    let sequence = session_row
-        .get("sequence")
-        .and_then(Value::as_i64)
-        .ok_or_else(|| "session sequence missing".to_string())?;
-    conn.execute(
-        "INSERT INTO procedure_sessions
-         (campaign_id, digest, sequence, phase, session, random_state, budgets, executor)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8)
-         ON CONFLICT(campaign_id) DO UPDATE SET
-           sequence=excluded.sequence, phase=excluded.phase, session=excluded.session,
-           random_state=excluded.random_state, budgets=excluded.budgets, executor=excluded.executor",
-        rusqlite::params![
-            campaign_id,
-            as_str(session_row, "digest"),
-            sequence,
-            as_str(session_row, "phase"),
-            json_text(session_row.get("session").unwrap_or(&Value::Null))?,
-            json_text(session_row.get("random_state").unwrap_or(&Value::Null))?,
-            json_text(session_row.get("budgets").unwrap_or(&Value::Null))?,
-            session_row
-                .get("executor")
-                .and_then(Value::as_str)
-                .unwrap_or("python"),
-        ],
-    )
-    .map_err(|err| err.to_string())?;
-    for (ordinal, event) in events.iter().enumerate() {
-        let event_id = format!("{campaign_id}:{sequence}:{ordinal}");
-        conn.execute(
-            "INSERT INTO procedure_events (campaign_id, seq, ordinal, visibility, body)
-             VALUES (?1,?2,?3,?4,?5)",
-            rusqlite::params![
-                campaign_id,
-                sequence,
-                ordinal as i64,
-                event
-                    .get("visibility")
-                    .and_then(Value::as_str)
-                    .unwrap_or("public"),
-                json_text(event)?,
-            ],
-        )
-        .map_err(|err| err.to_string())?;
-        conn.execute(
-            "INSERT INTO procedure_outbox (event_id, sink, state) VALUES (?1, 'table', 'pending')",
-            [event_id],
-        )
-        .map_err(|err| err.to_string())?;
-    }
-    write_pending_conn(conn, campaign_id, pending)?;
-    if crash {
-        return Err("crash".into());
-    }
-    Ok(())
-}
-
-fn write_pending_conn(
-    conn: &Connection,
-    campaign_id: &str,
-    pending: Option<&Value>,
-) -> Result<(), String> {
-    let Some(pending) = pending else {
-        return Ok(());
-    };
-    if let Some(entity) = pending.get("entity").and_then(Value::as_array) {
-        if entity.len() >= 2 {
-            conn.execute(
-                "UPDATE entities SET data=?1 WHERE campaign_id=?2 AND id=?3",
-                rusqlite::params![
-                    json_text(&entity[1])?,
-                    campaign_id,
-                    entity[0].as_str().unwrap_or(""),
-                ],
-            )
-            .map_err(|err| err.to_string())?;
-        }
-    }
-    if let Some(edge) = pending.get("edge").and_then(Value::as_array) {
-        if edge.len() >= 3 {
-            conn.execute(
-                "INSERT INTO edges (campaign_id, src, dst, relation, data)
-                 VALUES (?1,?2,?3,?4,'{}')",
-                rusqlite::params![
-                    campaign_id,
-                    edge[0].as_str().unwrap_or(""),
-                    edge[1].as_str().unwrap_or(""),
-                    edge[2].as_str().unwrap_or(""),
-                ],
-            )
-            .map_err(|err| err.to_string())?;
-        }
-    }
-    Ok(())
-}
-
-fn commit_campaign_segment(
-    conn: &Connection,
-    campaign_id: &str,
-    session_row: &Value,
-    command_row: &Value,
-    events: &[Value],
-    crash: bool,
-) -> Result<String, String> {
-    let sequence = session_row
-        .get("sequence")
-        .and_then(Value::as_i64)
-        .ok_or_else(|| "session sequence missing".to_string())?;
-    let receipt = as_str(command_row, "receipt").to_string();
-    conn.execute(
-        "INSERT INTO procedure_commands (
-            campaign_id, command_id, seat, kind, request_digest,
-            base_version, outcome_version, input, result, receipt
-         ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
-        rusqlite::params![
-            campaign_id,
-            as_str(command_row, "command_id"),
-            command_row
-                .get("seat")
-                .and_then(Value::as_str)
-                .unwrap_or(""),
-            as_str(command_row, "kind"),
-            as_str(command_row, "request"),
-            command_row
-                .get("base_version")
-                .and_then(Value::as_i64)
-                .unwrap_or(sequence),
-            command_row
-                .get("outcome_version")
-                .and_then(Value::as_i64)
-                .unwrap_or(sequence),
-            json_text(command_row.get("input").unwrap_or(&json!({})))?,
-            json_text(command_row.get("stored").unwrap_or(&Value::Null))?,
-            receipt,
-        ],
-    )
-    .map_err(|err| err.to_string())?;
-    conn.execute(
-        "INSERT INTO procedure_sessions (
-            campaign_id, digest, sequence, phase, session, random_state,
-            budgets, claims, effects, epochs, executor
-         ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)
-         ON CONFLICT(campaign_id) DO UPDATE SET
-            sequence=excluded.sequence, phase=excluded.phase, session=excluded.session,
-            random_state=excluded.random_state, budgets=excluded.budgets,
-            claims=excluded.claims, effects=excluded.effects, epochs=excluded.epochs,
-            executor=excluded.executor",
-        rusqlite::params![
-            campaign_id,
-            as_str(session_row, "digest"),
-            sequence,
-            as_str(session_row, "phase"),
-            json_text(session_row.get("session").unwrap_or(&Value::Null))?,
-            json_text(session_row.get("random_state").unwrap_or(&Value::Null))?,
-            json_text(session_row.get("budgets").unwrap_or(&Value::Null))?,
-            json_text(session_row.get("claims").unwrap_or(&json!({})))?,
-            json_text(session_row.get("effects").unwrap_or(&json!([])))?,
-            json_text(session_row.get("epochs").unwrap_or(&json!({})))?,
-            session_row
-                .get("executor")
-                .and_then(Value::as_str)
-                .unwrap_or("python"),
-        ],
-    )
-    .map_err(|err| err.to_string())?;
-    for (ordinal, event) in events.iter().enumerate() {
-        let event_id = format!("{campaign_id}:{sequence}:{ordinal}");
-        conn.execute(
-            "INSERT INTO procedure_events (
-                campaign_id, seq, ordinal, visibility, event_type, lineage,
-                causation, source_path, before_delta, after_delta, tape, body
-             ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
-            rusqlite::params![
-                campaign_id,
-                sequence,
-                ordinal as i64,
-                event
-                    .get("visibility")
-                    .and_then(Value::as_str)
-                    .unwrap_or("public"),
-                event.get("type").and_then(Value::as_str).unwrap_or(""),
-                event.get("lineage").and_then(Value::as_str).unwrap_or(""),
-                event
-                    .get("causation")
-                    .and_then(Value::as_str)
-                    .unwrap_or(as_str(command_row, "command_id")),
-                event.get("source").and_then(Value::as_str).unwrap_or(""),
-                json_text(event.get("before").unwrap_or(&json!({})))?,
-                json_text(event.get("after").unwrap_or(&json!({})))?,
-                event.get("tape").and_then(Value::as_str).unwrap_or(""),
-                json_text(event)?,
-            ],
-        )
-        .map_err(|err| err.to_string())?;
-        conn.execute(
-            "INSERT OR IGNORE INTO procedure_outbox (event_id, sink, state, sequence, retry)
-             VALUES (?1, 'table', 'pending', ?2, 0)",
-            rusqlite::params![event_id, sequence],
-        )
-        .map_err(|err| err.to_string())?;
-        conn.execute(
-            "INSERT INTO event_log (id, campaign_id, ts, type, payload)
-             VALUES (?1,?2,?3,'procedure',?4)",
-            rusqlite::params![
-                event_id,
-                campaign_id,
-                receipt,
-                json_text(&json!({"receipt": receipt}))?,
-            ],
-        )
-        .map_err(|err| err.to_string())?;
-    }
-    if crash {
-        return Err("crash".into());
-    }
-    Ok(receipt)
-}
-
-pub fn execute_archive_sql(
-    conn: &Connection,
-    sql: &str,
-    params: &[Value],
-) -> Result<Value, String> {
-    execute_sql(conn, sql, params)
-}
-
-fn sql_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "''"))
-}
-
-pub fn refuse_archive_script(sql: &str) -> Result<(), String> {
-    let _ = sql;
-    Err("Python SQL cannot write a live campaign".into())
-}
-
-fn refuse_sql_write(sql: &str) -> Result<(), String> {
-    let trimmed = sql.trim().trim_end_matches(';').trim();
-    if trimmed.contains(';') {
-        return Err("Python SQL cannot write a live campaign".into());
-    }
-    let upper = trimmed.to_ascii_uppercase();
-    if upper.starts_with("SELECT")
-        || upper.starts_with("WITH")
-        || upper.starts_with("EXPLAIN")
-        || (upper.starts_with("PRAGMA") && !upper.contains('='))
-    {
-        return Ok(());
-    }
-    Err("Python SQL cannot write a live campaign".into())
-}
-
-fn execute_sql(conn: &Connection, sql: &str, params: &[Value]) -> Result<Value, String> {
-    let trimmed = sql.trim();
-    let upper = trimmed.to_ascii_uppercase();
-    refuse_sql_write(trimmed)?;
-    let bound: Vec<rusqlite::types::Value> = params.iter().map(json_to_sql).collect();
-    let mut stmt = conn.prepare(sql).map_err(|err| err.to_string())?;
-    if !stmt.readonly() {
-        return Err("Python SQL cannot write a live campaign".into());
-    }
-    let columns: Vec<String> = stmt.column_names().map(str::to_string).collect();
-    if stmt.readonly()
-        || upper.starts_with("SELECT")
-        || upper.starts_with("PRAGMA")
-        || upper.starts_with("WITH")
-    {
-        let mut rows = stmt
-            .query(params_from_iter(bound.iter()))
-            .map_err(|err| err.to_string())?;
-        let mut out = Vec::new();
-        while let Some(row) = rows.next().map_err(|err| err.to_string())? {
-            let mut values = Vec::new();
-            let mut object = Map::new();
-            for (index, name) in columns.iter().enumerate() {
-                let value = sql_to_json(row.get_ref(index).map_err(|err| err.to_string())?);
-                object.insert(name.clone(), value.clone());
-                values.push(value);
-            }
-            out.push(json!({"values": values, "map": object}));
-        }
-        return Ok(json!({"columns": columns, "rows": out, "rowcount": out.len()}));
-    }
-    Err("Python SQL cannot write a live campaign".into())
-}
-
-fn json_to_sql(value: &Value) -> rusqlite::types::Value {
-    match value {
-        Value::Null => rusqlite::types::Value::Null,
-        Value::Bool(flag) => rusqlite::types::Value::Integer(if *flag { 1 } else { 0 }),
-        Value::Number(number) => {
-            if let Some(int) = number.as_i64() {
-                rusqlite::types::Value::Integer(int)
-            } else {
-                rusqlite::types::Value::Real(number.as_f64().unwrap_or(0.0))
-            }
-        }
-        Value::String(text) => rusqlite::types::Value::Text(text.clone()),
-        other => rusqlite::types::Value::Text(other.to_string()),
-    }
 }
 
 /// Record that a native write transaction has started. Tests set
@@ -2282,8 +1573,7 @@ fn hold_crash_if_asked(boundary: &str) {
     }
 }
 
-/// Read a closed SQLite file without migrating it. Backup and restore use this
-/// probe so the host does not open a second Python connection.
+/// Read a closed SQLite file without migrating it. Backup and restore use this.
 pub fn probe_sqlite_file(path: &str) -> Result<(String, i32), String> {
     if path.is_empty() || path == ":memory:" {
         return Err("Cannot probe an in-memory store".into());
@@ -2314,16 +1604,6 @@ pub fn probe_sqlite_file(path: &str) -> Result<(String, i32), String> {
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .map_err(|err| err.to_string())?;
     Ok((integrity, version))
-}
-
-fn sql_to_json(value: rusqlite::types::ValueRef<'_>) -> Value {
-    match value {
-        rusqlite::types::ValueRef::Null => Value::Null,
-        rusqlite::types::ValueRef::Integer(int) => json!(int),
-        rusqlite::types::ValueRef::Real(real) => json!(real),
-        rusqlite::types::ValueRef::Text(text) => json!(String::from_utf8_lossy(text).into_owned()),
-        rusqlite::types::ValueRef::Blob(bytes) => json!(bytes),
-    }
 }
 
 #[cfg(test)]
@@ -2429,6 +1709,28 @@ mod tests {
         })
     }
 
+    /// Save a turn as the live table does: the campaign, then its receipt, in one hold.
+    fn play(
+        store: &mut Store,
+        campaign: &serde_json::Value,
+        action: HostAction<'_>,
+        identity: Option<SeatedIdentity<'_>>,
+        crash_after: Option<&str>,
+    ) -> Result<i64, String> {
+        store.begin_immediate()?;
+        let saved = store.save_snapshot(campaign).and_then(|_| {
+            if crash_after == Some("campaign") {
+                return Err("crash after campaign write".into());
+            }
+            store.commit_receipt_and_identity(action, identity, crash_after)
+        });
+        match saved {
+            Ok(_) => store.commit_hold()?,
+            Err(_) => store.rollback_hold()?,
+        }
+        saved
+    }
+
     #[test]
     fn a_crash_at_each_write_boundary_leaves_the_previous_campaign() {
         let path = temp_db("crash-boundary");
@@ -2454,14 +1756,14 @@ mod tests {
             receipt: Some(&receipt),
         };
 
-        let err = store
-            .commit_host_outcome_with_identity(
-                &played_campaign(9),
-                action,
-                Some(identity),
-                Some("campaign"),
-            )
-            .unwrap_err();
+        let err = play(
+            &mut store,
+            &played_campaign(9),
+            action,
+            Some(identity),
+            Some("campaign"),
+        )
+        .unwrap_err();
         assert!(err.contains("crash after campaign write"));
         assert_eq!(
             store.load_snapshot("played").unwrap()["entities"]["pc"]["data"]["hp"],
@@ -2486,14 +1788,14 @@ mod tests {
             state: None,
             receipt: Some(&receipt),
         };
-        let err = store
-            .commit_host_outcome_with_identity(
-                &played_campaign(9),
-                action,
-                Some(identity),
-                Some("receipt"),
-            )
-            .unwrap_err();
+        let err = play(
+            &mut store,
+            &played_campaign(9),
+            action,
+            Some(identity),
+            Some("receipt"),
+        )
+        .unwrap_err();
         assert!(err.contains("crash after receipt write"));
         assert_eq!(
             store.load_snapshot("played").unwrap()["entities"]["pc"]["data"]["hp"],
@@ -2518,14 +1820,14 @@ mod tests {
             state: None,
             receipt: Some(&receipt),
         };
-        let err = store
-            .commit_host_outcome_with_identity(
-                &played_campaign(9),
-                action,
-                Some(identity),
-                Some("identity"),
-            )
-            .unwrap_err();
+        let err = play(
+            &mut store,
+            &played_campaign(9),
+            action,
+            Some(identity),
+            Some("identity"),
+        )
+        .unwrap_err();
         assert!(err.contains("crash after identity write"));
         assert_eq!(
             store.load_snapshot("played").unwrap()["entities"]["pc"]["data"]["hp"],
@@ -2550,9 +1852,14 @@ mod tests {
             state: None,
             receipt: Some(&receipt),
         };
-        store
-            .commit_host_outcome_with_identity(&played_campaign(9), action, Some(identity), None)
-            .unwrap();
+        play(
+            &mut store,
+            &played_campaign(9),
+            action,
+            Some(identity),
+            None,
+        )
+        .unwrap();
         assert_eq!(
             store.load_snapshot("played").unwrap()["entities"]["pc"]["data"]["hp"],
             9

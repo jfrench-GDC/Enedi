@@ -174,9 +174,6 @@ pub fn run_batch(s: &mut Studio) {
         "--step-cap".into(),
         "40".into(),
     ]);
-    if !s.stats_use_llm {
-        args.push("--no-llm".into());
-    }
     match stats_jobs::start_job(args, s.stats_jobs.wake.clone()) {
         Ok(receiver) => {
             s.stats_jobs.batches.remove(&cohort.scenario);
@@ -1595,26 +1592,6 @@ fn batch_controls(s: &Studio, k: &Kit) -> El {
                             },
                             "live",
                         ))
-                        .build(k)
-                        .grow(1.0)
-                        .min_w(0.0),
-                )
-                .child(
-                    Field::new()
-                        .label("Chooser")
-                        .control(
-                            Button::new(if s.stats_use_llm {
-                                "LLM on"
-                            } else {
-                                "Heuristic"
-                            })
-                            .variant(ButtonVariant::Ghost)
-                            .on_press(|studio: &mut Studio| {
-                                studio.stats_use_llm = !studio.stats_use_llm;
-                            })
-                            .build(k)
-                            .key("stats-llm-toggle"),
-                        )
                         .build(k)
                         .grow(1.0)
                         .min_w(0.0),

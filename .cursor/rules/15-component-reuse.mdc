@@ -3,7 +3,6 @@ description: Reuse shared controls instead of one-off widgets
 globs:
   - "studio/src/**/*.rs"
   - "site/**/*.css"
-  - "engine/dmcore/web/**/*.css"
 alwaysApply: false
 ---
 

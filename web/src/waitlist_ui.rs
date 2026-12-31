@@ -987,7 +987,6 @@ fn restore() {
 }
 
 fn respondent_id() -> String {
-    use crate::commands::CommandStore;
     STATE.with(|state| {
         let mut state = state.borrow_mut();
         if state.respondent.is_empty() {
@@ -996,7 +995,7 @@ fn respondent_id() -> String {
             }
         }
         if state.respondent.is_empty() {
-            state.respondent = bind::BrowserStore.mint();
+            state.respondent = bind::mint_id();
             bind::session_set("enedi.waitlist.respondent.v1", &state.respondent);
         }
         state.respondent.clone()

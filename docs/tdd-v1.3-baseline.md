@@ -1,5 +1,7 @@
 # TDD v1.3 baseline
 
+> The Python files named here were removed in M6. [The ownership ledger](ownership.md) says which Rust code does each job now.
+
 Recorded for T0.1 on 15 December 2026, on `enedi/dicebound-engine-studio-pass` after `2dc54f0`.
 
 ## What this commit adds

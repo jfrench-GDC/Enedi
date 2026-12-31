@@ -3,7 +3,6 @@ description: Editor measurements and the layouts that must stay usable
 globs:
   - "studio/src/**/*.rs"
   - "site/**/*.css"
-  - "engine/dmcore/web/**/*.css"
 alwaysApply: false
 ---
 

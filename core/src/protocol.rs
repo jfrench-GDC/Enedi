@@ -11,9 +11,6 @@ use crate::executor::COMMAND_SCHEMA;
 /// Browser and host client protocol. Bump only with a recorded compatibility note.
 pub const CLIENT_PROTOCOL: u32 = 1;
 
-/// Header the browser sends on every table request.
-pub const CLIENT_HEADER: &str = "X-Enedi-Client";
-
 /// What `GET /api/protocol` returns.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProtocolHello {

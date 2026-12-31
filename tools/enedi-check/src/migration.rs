@@ -40,7 +40,6 @@ pub fn new_python_without_ownership(
 }
 
 /// Backtick names on lines that say a dependency was removed.
-/// The current ledger does not use that wording; an empty list means this scan found nothing to enforce.
 pub fn removed_dependency_names(ownership: &str) -> Vec<String> {
     let mut names = Vec::new();
     for line in ownership.lines() {
@@ -147,7 +146,7 @@ mod tests {
     use std::fs;
 
     fn roots() -> Vec<String> {
-        vec!["engine/dmcore/".to_string(), "studio/".to_string()]
+        vec!["engine/".to_string(), "studio/".to_string()]
     }
 
     fn exempt() -> Vec<String> {
@@ -156,7 +155,7 @@ mod tests {
 
     #[test]
     fn new_engine_python_without_ownership_is_flagged() {
-        let added = vec!["engine/dmcore/fresh.py".to_string()];
+        let added = vec!["engine/fresh.py".to_string()];
         let hits = new_python_without_ownership(&added, &roots(), &exempt(), false, false);
         assert_eq!(hits.len(), 1);
         assert!(hits[0].contains("docs/ownership.md"));
@@ -168,7 +167,7 @@ mod tests {
             &exempt()
         ));
         assert!(!is_new_python_implementation(
-            "engine/dmcore/test_fresh.py",
+            "engine/test_fresh.py",
             &roots(),
             &exempt()
         ));

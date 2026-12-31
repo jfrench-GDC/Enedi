@@ -1,7 +1,7 @@
 """Publish the rules-core check as a pull request artifact.
 
-The body is the pytest and tape output from this run. It does not restate
-counts that those logs do not contain.
+The body is the pytest output from this run. It does not restate
+counts that the log does not contain.
 """
 
 from __future__ import annotations
@@ -21,26 +21,20 @@ def _tail(path: Path, limit: int = 30) -> str:
     return "\n".join(lines[-limit:]) or "(no output captured)"
 
 
-def build_body(pytest_log: Path, tapes_log: Path, sha: str, runner: str) -> str:
+def build_body(pytest_log: Path, sha: str, runner: str) -> str:
     short = sha[:12]
     return "\n".join([
         "# Rules core",
         "",
-        f"Installed Rust bridge on `{runner}`, commit `{short}`.",
+        f"Rust rules on `{runner}`, commit `{short}`.",
         "",
-        "## Seated procedures",
+        "## Tables",
         "",
         "```",
         _tail(pytest_log),
         "```",
         "",
-        "## Reference tapes",
-        "",
-        "```",
-        _tail(tapes_log),
-        "```",
-        "",
-        "Windows runs the same checks. This note is the Linux run that built the wheel.",
+        "The Rules core workflow runs the core tests, with the reference tapes, on Windows. This note is the Linux run.",
         "",
     ])
 
@@ -83,7 +77,6 @@ def publish(repo: str, number: str, name: str, body: str, sha: str) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--pytest", type=Path, required=True)
-    parser.add_argument("--tapes", type=Path, required=True)
     parser.add_argument("--sha", required=True)
     parser.add_argument("--runner", default="ubuntu-latest")
     parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""))
@@ -91,7 +84,7 @@ def main() -> None:
     parser.add_argument("--name", default="Rules core")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
-    body = build_body(args.pytest, args.tapes, args.sha, args.runner)
+    body = build_body(args.pytest, args.sha, args.runner)
     if args.dry_run or not args.pr:
         sys.stdout.write(body)
         return

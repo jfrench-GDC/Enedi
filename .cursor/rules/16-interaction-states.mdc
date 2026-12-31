@@ -3,7 +3,6 @@ description: Interactive controls define the states a person can actually reach
 globs:
   - "studio/src/**/*.rs"
   - "site/**/*.html"
-  - "engine/dmcore/web/**/*.html"
 alwaysApply: false
 ---
 

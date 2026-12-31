@@ -221,11 +221,6 @@ pub fn classify_path(rel: &str) -> String {
     .to_string()
 }
 
-/// Write a scenario only when the Rust reader accepts it.
-pub fn accept_scenario(text: &str) -> String {
-    crate::content::import_scenario(text)
-}
-
 fn diagnostic(path: &str, code: &'static str, message: impl Into<String>) -> Diagnostic {
     Diagnostic {
         path: path.to_string(),

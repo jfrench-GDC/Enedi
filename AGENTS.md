@@ -40,28 +40,28 @@ A feature is done when the user can find it, configure it, save it, have the eng
 
 ## Ownership
 
-Follow [the full Rust platform plan](docs/plan.md). All first-party implementation, including the host, storage, services, application logic and tools, is moving to Rust. Use Rust for new implementation. Limit changes in legacy languages to compatibility, tests and migration work. Keep current behaviour until the replacement passes its gates.
+Follow [the full Rust platform plan](docs/plan.md). All first-party implementation, including the host, storage, services, application logic and tools, is moving to Rust. Use Rust for new implementation. Limit changes in legacy languages to tests and migration work. Keep current behaviour until the replacement passes its gates.
 
-- Rust (`core/`) owns executable gameplay semantics for migrated systems. New supported procedure campaigns pin `executor: rust`. `apply_command` is the supported mutation path.
-- During migration Python (`engine/`) hosts persistence, transport and integration for the tests that compare with the Python rules. No table runs on it: a save pinned to Python is refused with a plain message, and its file is left unchanged.
-- Studio consumes authoritative engine results. Rehearsal and live play must produce the same mechanical outcome for a migrated mechanic.
+- Rust (`core/`) owns executable gameplay, persistence and transport for every campaign. A campaign pins `executor: rust`. `apply_command` is the supported mutation path.
+- `engine/` holds the shipped rulebooks and scenarios, and the Python tests that play tables on the Rust rules. No Python runs in the app. A save that a Python table made is refused with a plain message, and its file is left unchanged.
+- Studio consumes authoritative engine results. Rehearsal and live play must produce the same mechanical outcome for every mechanic.
 - A refused action leaves gameplay state unchanged.
 - Every executable field has an identifiable runtime consumer. Every supported mechanic has a structured authoring route.
 
-The ledger is `docs/ownership.md`. Do not delete a Python caller until that row’s removal criteria are met.
+The ledger is `docs/ownership.md`. It names what each removed Python part was replaced with.
 
 ## Design
 
-Follow `design/DESIGN.md`. The marketing site’s light press (bone `#F5E8D0`, ink `#181511`, oxblood `#851F1B`, standing-stone assets in `site/assets/enedi/` and `brand/enedi/`) is the public identity. Studio chrome is the same palette on ink. The navy, brass, Fraunces, and Outfit write-up in `engine/dmcore/web/DESIGN.md` is retired. Do not extend it.
+Follow `design/DESIGN.md`. The marketing site’s light press (bone `#F5E8D0`, ink `#181511`, oxblood `#851F1B`, standing-stone assets in `site/assets/enedi/` and `brand/enedi/`) is the public identity. Studio chrome is the same palette on ink. The earlier navy, brass, Fraunces, and Outfit theme is retired. Do not bring it back.
 
 Shared patterns and the token generator live in `design/system/`. Read that catalogue before inventing a control. A check there reviews the interface. It does not change an acceptance requirement. Leave `tokens.rs` and `tokens.css` unimported until a product surface adopts them. Spacing, motion, touch size, and marketplace notes are proposals.
 
 ## Verification you already have
 
-The agent gate is `python tools/agent_ci.py` from the repository root. `--all` is the default. Run that before you call a result green. A narrower pytest path does not count as green. An open pytest from the repository root is not the Studio suite: that suite runs with working directory `engine/`. A skipped Studio `cargo test`, and pytest against an already-installed `enedi-core` wheel, are not this gate. The script runs the commands below, with the working directories and flags in `.github/workflows/tests.yml`, `.github/workflows/studio.yml` and `.github/workflows/core.yml`. With `pytest-xdist` installed it runs one test worker for each processor. Without it the same tests run one after another.
+The agent gate is `python tools/agent_ci.py` from the repository root. `--all` is the default. Run that before you call a result green. A narrower pytest path does not count as green. An open pytest from the repository root is not the Studio suite: that suite runs with working directory `engine/`. A skipped Studio `cargo test` is not this gate. The script runs the commands below, with the working directories and flags in `.github/workflows/tests.yml`, `.github/workflows/studio.yml` and `.github/workflows/core.yml`. With `pytest-xdist` installed it runs one test worker for each processor. Without it the same tests run one after another.
 
 - Rust core: `cargo test --locked --manifest-path core/Cargo.toml`
-- Golden tapes: `python engine/tools/record_procedure_tapes.py --check` and `--executor rust`
+- Golden tapes: `cargo test --locked --manifest-path core/Cargo.toml --test executor_tapes`
 - Engine and Studio tests: see `core/README.md` and `.github/workflows/`
 - Native screenshots: ignored `shoot_*` tests in `studio/src/main.rs` (see `design/baselines/README.md`)
 - Acceptance register: `python -m tools.quality.acceptance`. It compares locks with `origin/main` and runs evidence for requirements marked complete. P1A-12 is complete only when every executable field changes play, an unrelated consumer stays put, and save/reload keeps the result.
@@ -92,7 +92,7 @@ Protected paths are the golden procedure tapes (`engine/tests/golden/`, includin
 
 Commit messages that are empty, a single word, or only `Fix tests` / `Update code` / `Address review` are rejected. `Acceptance-Change:`, `Compatibility-Change:`, `Fixture-Update:`, `Testing-Change:`, `Migration-Change:`, and `Design-Change:` need a sentence after the tag. One or two sentences on why, which is the existing log style, pass.
 
-Pre-push reads the local and remote commit ids Git writes to the hook. It checks that commit, including a branch that is not the one checked out. It does not run `cargo clippy` (it can exceed two minutes) and does not run procedure tapes unless `core/src/executor.rs` or `engine/tests/golden/` changed. A required check that does not start, times out, or is skipped fails the process. The network vulnerability audit is advisory in the hook. The `dependency-audit` workflow runs `cargo audit` on the Rust lockfiles. Clippy, the full tape pair, and the engine suite stay on `python tools/agent_ci.py`.
+Pre-push reads the local and remote commit ids Git writes to the hook. It checks that commit, including a branch that is not the one checked out. It does not run `cargo clippy` (it can exceed two minutes) and does not run procedure tapes unless `core/src/executor.rs` or `engine/tests/golden/` changed. A required check that does not start, times out, or is skipped fails the process. The network vulnerability audit is advisory in the hook. The `dependency-audit` workflow runs `cargo audit` on the Rust lockfiles. Clippy and the engine suite stay on `python tools/agent_ci.py`.
 
 The Quality workflow's `enedi-check` job runs this checker on Linux. It reads the acceptance record of every commit, and the `standards` job runs the evidence tests once. A pull request is `origin/<base>` to the pull request head, not the merge commit. A direct push is the previous tip to the pushed commit. A push to the default branch keeps that previous tip as `origin/<default>` so acceptance is not compared with the commit under test. Hooks can still be bypassed, so that job is the check a local `--no-verify` cannot skip. Never claim a required check passed when it was skipped. Say that it was not run, and why.
 
@@ -108,7 +108,7 @@ Use what is already in CI before adding a new gate.
 | Next | `cargo-mutants` and property tests on `core/`, axe on the web surfaces, PR evidence filled in |
 | Later | Shared native components against `design/system/`, performance budgets, design-to-implementation diff |
 
-Rustfmt and Clippy already gate `core/` through `python tools/agent_ci.py --core` (`cargo fmt --manifest-path core/Cargo.toml --check`, `cargo clippy --locked --manifest-path core/Cargo.toml --all-targets --features python -- -D warnings`). Do not turn those off to get a change through.
+Rustfmt and Clippy already gate `core/` through `python tools/agent_ci.py --core` (`cargo fmt --manifest-path core/Cargo.toml --check`, `cargo clippy --locked --manifest-path core/Cargo.toml --all-targets -- -D warnings`). Do not turn those off to get a change through.
 
 ## Specialist review
 

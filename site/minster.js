@@ -159,7 +159,7 @@
 
   // ---------------------------------------------------------------------------------
   // The run: the Slipway to the Red Townsman. Every outcome below was settled by the
-  // engine (see minster_run.py); this code picks a d20 face and replays what it found.
+  // game itself; this code picks a d20 face and replays what it found.
   //
   // The page is one layout in every state. Top: progress and sound. Upper: the picture
   // (or, in the fight, the Townsman's card). Middle: what is happening. Lower: what Charles
@@ -244,7 +244,7 @@
   const place = minster.places["the-dock"];
   const WHO = "You are Charles Mayhew, an investigative journalist summoned to Minster-on-Sea by a letter from Inspector Jamerson.";
   const skiffmanLine = byId("skiffman-line").textContent;
-  // The campaign objective (the engine's opening wording for the aim; see minster_run._objective_line).
+  // The campaign objective, in the words the game opens with.
   byId("objective").textContent = curly(run.objective.line);
   // What Charles is doing right now, from the dock's own clock: the skiffman leaves on roll `run.gone`.
   const taskNow = n => S.ended ? "" : n.f !== undefined ? `Fight off the ${run.foe.name}.`

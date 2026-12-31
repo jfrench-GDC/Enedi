@@ -109,3 +109,45 @@ approvals:
       Approved as written on 29 December 2026, with the text shown in
       full. Every shipped, edited or copied game runs on Rust. Before-and-
       after play against the Python rules is kept as recorded results.
+  - id: "05"
+    acceptance_sha256: 0aaabfff6646bf310828f88879d68200360a603c63e06ee35f24f6e077ea7d51
+    approver: jfrench-GDC
+    reason: >
+      Approved as written on 30 December 2026, with the text shown in
+      full. The four modes run on the Rust table, not on an installed
+      Python bridge.
+  - id: R3
+    acceptance_sha256: eca209b09c46c7a9d9a1ae2a271089a4cd11f9acc7e11355910d6520a29f64dc
+    approver: jfrench-GDC
+    reason: >
+      Approved as written on 30 December 2026, with the text shown in
+      full. Rust alone decides every campaign, and the repository holds
+      no other rules engine.
+  - id: R4
+    acceptance_sha256: 1523a3f9f3b5a4882df62f79cfedc7a15f162c364c3bbf94a423da763eb2c5e5
+    approver: jfrench-GDC
+    reason: >
+      Approved as written on 30 December 2026, with the text shown in
+      full. The host contains the Rust core, so no table opens without
+      it.
+  - id: R5
+    acceptance_sha256: 1f79b6f6bcbcd7773df73eb4747c2727f5e0a79492c22e8b5a167fc6e5abaae0
+    approver: jfrench-GDC
+    reason: >
+      Approved as written on 30 December 2026, with the text shown in
+      full. Replay passes in Rust alone. The gate is the same local run,
+      without a wheel.
+  - id: "10"
+    acceptance_sha256: 3a7a21446254e863314be730cfa4f239181bb9efb6b80306655104a18ae8d4db
+    approver: jfrench-GDC
+    reason: >
+      Approved as written on 30 December 2026, with the text shown in
+      full. Table layouts are played as seats, and the Studio report and
+      the host plan are compared.
+  - id: "22"
+    acceptance_sha256: c4dd4793f962eeeb3688577627244fab3783a46ea68433db28eb150bf6cd68af
+    approver: jfrench-GDC
+    reason: >
+      Approved as written on 30 December 2026, with the text shown in
+      full. The same suite is the same local run, without an installed
+      extension.

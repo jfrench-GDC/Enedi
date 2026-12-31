@@ -74,11 +74,9 @@ pub fn asset_key(scenario_file: &str, name: &str) -> String {
     format!("{scenario_file}|{name}")
 }
 
-/// `DM_ENGINE_DIR`, or `DM_PROTOTYPE`, the name it had before the folder was renamed.
+/// Where `DM_ENGINE_DIR` says the shipped files are.
 fn engine_dir_override() -> Option<String> {
-    std::env::var("DM_ENGINE_DIR")
-        .or_else(|_| std::env::var("DM_PROTOTYPE"))
-        .ok()
+    std::env::var("DM_ENGINE_DIR").ok()
 }
 
 /// Source tree or packaged Resources folder that holds scenarios, rules, and audio.

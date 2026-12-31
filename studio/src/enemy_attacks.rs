@@ -1,7 +1,7 @@
 //! Multi-attack enemies: several named attacks and a die that picks which one a blow uses.
 //!
 //! The authored shape (kit templates and scenario encounter rows, JSON in Studio, YAML on
-//! disk; identical to what `engine/dmcore/attacks.py` reads)::
+//! disk)::
 //!
 //! ```yaml
 //! attacks:

@@ -1,5 +1,7 @@
 # Design: Composable Rules Kernels (TTS-without-Lua)
 
+> The Python files named here were removed in M6. [The ownership ledger](ownership.md) says which Rust code does each job now.
+
 **Status:** design + tech plan (accepted direction — see [D-025](decision-log.md))  
 **Scope:** make ruleset overlays *runnable* by composing declarative kernels instead of freeform Lua/scripts  
 **Context today:** overlays are non-runnable books ([D-021](decision-log.md) / [D-022](decision-log.md)); only ids in `systems.PROFILES` execute. Quorum is the first AI-native **protocol** family ([D-024](decision-log.md)). Authors want CoC LCG–like card/icon struggle systems authored in the Rules editor.  
@@ -213,10 +215,10 @@ Stopship: any path that executes unknown verbs, marks a book-only overlay as `en
 | Engine completeness contract | [engine-completeness.md](./engine-completeness.md) |
 | Decisions (book, engines, Quorum, this direction) | [decision-log.md](./decision-log.md) (D-021–D-025) |
 | Open: interpreter vs modules; LCG vocab | [open-questions.md](./open-questions.md) (O-020, O-023) |
-| Profiles / overlays | [`engine/dmcore/systems.py`](../engine/dmcore/systems.py) |
-| Book compose / entry kinds | [`engine/dmcore/book.py`](../engine/dmcore/book.py) |
-| Native engines | [`engine/dmcore/engines/`](../engine/dmcore/engines/) |
-| Quorum module | [`engine/dmcore/engines/quorum.py`](../engine/dmcore/engines/quorum.py) |
+| Profiles / overlays | `engine/dmcore/systems.py` |
+| Book compose / entry kinds | `engine/dmcore/book.py` |
+| Native engines | `engine/dmcore/engines/` |
+| Quorum module | `engine/dmcore/engines/quorum.py` |
 | Rules editor | [`studio/src/rules.rs`](../studio/src/rules.rs) |
 | AI authoring (patches into kernels) | [design-ai-authoring.md](./design-ai-authoring.md) |
 | Graph memory (procedures / events) | [design-graph-memory.md](./design-graph-memory.md) |

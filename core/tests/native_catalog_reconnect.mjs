@@ -10,7 +10,6 @@ import { press, pressFor, pressToSend } from "./desk_press.mjs";
 const hostBin = process.env.ENEDI_HOST;
 const web = process.env.DM_STUDIO_WEB;
 const scenario = process.env.ENEDI_CATALOG_SCENARIO;
-const python = process.env.DM_PYTHON || "python3";
 const engine = process.env.DM_ENGINE_DIR;
 const port = Number(process.env.ENEDI_HOST_PORT || "18766");
 if (!hostBin || !web || !scenario || !engine) {
@@ -37,7 +36,6 @@ function startHost(reset) {
       ENEDI_HOST_TOKEN: "host-token",
       ENEDI_GUEST_TOKEN: "guest-token",
       ENEDI_CATALOG_SEED: "23",
-      DM_PYTHON: python,
       DM_ENGINE_DIR: engine,
       DM_STUDIO_WEB: web,
     },

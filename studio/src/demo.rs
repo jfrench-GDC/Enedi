@@ -268,11 +268,7 @@ pub fn fight(s: &mut Studio) {
     sign_in(s, false);
     s.enter_surface(Surface::Desk);
     s.desk_face = crate::model::DeskFace::Player;
-    let dumped = std::env::var("DM_DEMO_STATE")
-        .ok()
-        .and_then(|path| std::fs::read_to_string(path).ok())
-        .and_then(|text| serde_json::from_str(&text).ok());
-    s.table_state = Some(dumped.unwrap_or_else(fight_state));
+    s.table_state = Some(fight_state());
 }
 
 /// A new Call of Cthulhu run, before the first scene: "who are you".
@@ -280,14 +276,10 @@ pub fn chargen(s: &mut Studio) {
     sign_in(s, false);
     s.enter_surface(Surface::Desk);
     s.desk_face = crate::model::DeskFace::Player;
-    let dumped = std::env::var("DM_DEMO_STATE")
-        .ok()
-        .and_then(|path| std::fs::read_to_string(path).ok())
-        .and_then(|text| serde_json::from_str(&text).ok());
-    s.table_state = Some(dumped.unwrap_or_else(|| {
+    s.table_state = Some(
         serde_json::from_str(include_str!("../assets/demo/chargen-coc7.json"))
-            .expect("chargen fixture")
-    }));
+            .expect("chargen fixture"),
+    );
     crate::chargen::sync(s);
     s.inspector.set_open(true);
 }
