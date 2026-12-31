@@ -69,6 +69,9 @@ pub struct Acquaintance {
     pub name: String,
     /// What the two are to each other, in the author's words. It may be empty.
     pub tie: String,
+    /// What each is to the other, where both of their authored notes say it:
+    /// "Halven is brother of Wren, and Wren is sister of Halven".
+    pub both: String,
     /// How the one who knows them feels about them.
     pub feels: String,
     /// Where they live, when the one who knows them knows that place.
@@ -120,6 +123,17 @@ fn person_named<'a>(doc: &'a Value, line: &str) -> Vec<&'a str> {
         }
     }
     out
+}
+
+/// What a note says that its owner is to `other`: "brother" in "brother of
+/// Wren". A note that says anything more is not read this way.
+pub(crate) fn role_of<'a>(note: &'a str, other: &str) -> Option<&'a str> {
+    let (role, who) = note.trim().trim_end_matches('.').rsplit_once(" of ")?;
+    let who = who.trim();
+    let last = other.split_whitespace().last().unwrap_or(other);
+    let theirs = who.eq_ignore_ascii_case(other) || who.eq_ignore_ascii_case(last);
+    let role = role.trim();
+    (theirs && !role.is_empty() && role.split_whitespace().count() < 3).then_some(role)
 }
 
 /// The links that lie in a person's loose notes on their ties, and not yet on
@@ -309,7 +323,27 @@ fn acquainted(campaign: &Value, person: &Value) -> Vec<(&'static str, String, Va
     });
     let people = people.into_iter().map(|(id, tie)| {
         let feels = sheet("knows", "person", &id, "feels");
-        ("knows_person", id, json!({"tie": tie, "feels": feels}))
+        // Small models read one side alone the wrong way round.
+        let other = rows(doc, "npcs").find(|row| row["id"] == id.as_str());
+        let both = other.and_then(|other| {
+            let (mine, theirs) = (text(person, "name"), text(other, "name"));
+            let role = |row: &Value, name: &str| {
+                let notes = notes(&row["relationships"]);
+                notes
+                    .iter()
+                    .find_map(|note| role_of(note, name).map(str::to_string))
+            };
+            let (i_am, they_are) = (role(person, theirs)?, role(other, mine)?);
+            Some(format!(
+                "{theirs} is {they_are} of {mine}, and {mine} is {i_am} of {theirs}"
+            ))
+        });
+        let both = both.unwrap_or_default();
+        (
+            "knows_person",
+            id,
+            json!({"tie": tie, "both": both, "feels": feels}),
+        )
     });
     let kept = rows(person, "hidden_things").enumerate().map(|(at, row)| {
         let id = match text(row, "item") {
@@ -662,6 +696,7 @@ impl SceneGraph {
                     name: self.name(id).to_string(),
                     feels: text(data, "feels").to_string(),
                     tie: text(data, "tie").to_string(),
+                    both: text(data, "both").to_string(),
                     home: if known { self.name(home) } else { "" }.to_string(),
                 }
             })
@@ -822,12 +857,17 @@ impl SceneGraph {
             .map(|id| self.name(id))
             .filter(|name| !name.is_empty())
             .collect();
+        let speaker = person.map(|person| self.name(person));
         let already = plain(read);
         let read: Vec<String> = sentences(read).iter().map(|row| plain(row)).collect();
         let lines: Vec<String> = words
             .lines()
             .filter(|line| !silent.iter().any(|name| speaks(line, name)))
             .map(|line| {
+                // A small model may write a speech with a name and a colon, and
+                // no quotation marks. All of it is said then, and none is told.
+                let bare = !line.contains(['"', '“', '”'])
+                    && speaker.is_some_and(|name| speaks(line, name));
                 let mut quoted = false;
                 let mut kept = String::new();
                 // Whether a speech is still open in what is kept so far.
@@ -835,7 +875,10 @@ impl SceneGraph {
                 for sentence in &sentences(line) {
                     let before = quoted;
                     let stays = {
-                        let (narrated, speech) = parted(sentence, &mut quoted);
+                        let (narrated, speech) = match bare {
+                            true => (String::new(), sentence.clone()),
+                            false => parted(sentence, &mut quoted),
+                        };
                         let speech = plain(&speech);
                         let words = plain(sentence);
                         // One word alone, such as "Yes", may be said again.
@@ -846,7 +889,7 @@ impl SceneGraph {
                             && !secrets
                                 .iter()
                                 .any(|span| phrase_in_sentence(sentence, span))
-                            && !invents_a_name(sentence, &told)
+                            && unheard(sentence, &told).is_empty()
                     };
                     if !stays {
                         continue;
@@ -870,7 +913,6 @@ impl SceneGraph {
                 closed(kept.trim())
             })
             .collect();
-        let speaker = person.map(|person| self.name(person));
         let mut out = lines
             .iter()
             .map(|line| speaker.map_or(line.as_str(), |name| unquoted(line, name)))
@@ -955,8 +997,24 @@ fn unquoted<'a>(line: &'a str, name: &str) -> &'a str {
 /// waits", but not "Maren's cottage".
 fn is_shown(narrated: &str, name: &str) -> bool {
     let last = name.split_whitespace().last().unwrap_or(name);
-    // "Halven is not here" shows nobody.
-    let away = ["not here", "isn't here", "nowhere", "elsewhere"];
+    // "Halven is not here" shows nobody, and neither does "you do not see Halven".
+    let away = [
+        "not here",
+        "n't here",
+        "nowhere",
+        "elsewhere",
+        "not see",
+        "n't see",
+        "cannot see",
+        "cannot tell",
+        "can't tell",
+        "not know where",
+        "n't know where",
+        "no sign of",
+        // What a player knows of someone is told, not shown.
+        "you know",
+    ];
+    let narrated = &narrated.replace('’', "'");
     if away.iter().any(|words| narrated.contains(words)) {
         return false;
     }
@@ -1007,30 +1065,28 @@ fn spans(line: &str) -> Vec<String> {
         .collect()
 }
 
-/// Whether a sentence names someone or something that `told` does not. The first
-/// word of a sentence has a capital for no reason of its own, so it is not read.
-fn invents_a_name(sentence: &str, told: &str) -> bool {
+/// The names in a sentence that `told` does not hold. The first word of a
+/// sentence has a capital for no reason of its own, so it is not read.
+pub(crate) fn unheard(sentence: &str, told: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
     let mut opening = true;
     // "the Drift—just one mark" is five words, not four.
     let sentence = sentence.replace('—', " — ");
     for word in sentence.split_whitespace() {
         let quoted = word.starts_with(['"', '“', '‘', '\'', '(']);
         let bare = word.trim_matches(|c: char| !c.is_alphanumeric());
-        let base = bare
-            .split(['\'', '’'])
-            .next()
-            .unwrap_or(bare)
-            .to_lowercase();
+        let bare = bare.split(['\'', '’']).next().unwrap_or(bare);
+        let base = bare.to_lowercase();
         let name = bare.chars().next().is_some_and(char::is_uppercase)
             && base.chars().count() > 2
             && !opening
             && !quoted;
-        if name && !told.contains(&base) {
-            return true;
+        if name && !told.contains(&base) && !out.iter().any(|had| had == bare) {
+            out.push(bare.to_string());
         }
         opening = word.ends_with(['.', '!', '?', ':', '…', '—', '"', '”']);
     }
-    false
+    out
 }
 
 #[cfg(test)]
@@ -1116,14 +1172,28 @@ mod tests {
             said("\"Three nights now,\" she repeats.", "Three nights now."),
             ""
         );
-        assert!(!invents_a_name(
-            "You feel the Drift—just one mark.",
-            "drift 1 of 6"
-        ));
+        assert!(unheard("You feel the Drift—just one mark.", "drift 1 of 6").is_empty());
         assert_eq!(
             sentences("Mr. Knott nods. \"Go... now!\" He sits."),
             ["Mr. Knott nods.", " \"Go...", " now!\"", " He sits."]
         );
+    }
+
+    #[test]
+    fn a_note_says_what_its_owner_is_to_another_only_when_it_says_no_more() {
+        assert_eq!(
+            role_of("sister of Guard Halven", "Guard Halven"),
+            Some("sister")
+        );
+        assert_eq!(role_of("Brother of Wren.", "Wren"), Some("Brother"));
+        for more in [
+            "sister of Maren",
+            "warms to anyone who has helped Wren",
+            "has been afraid for years of Wren",
+            "of Wren",
+        ] {
+            assert_eq!(role_of(more, "Wren"), None, "{more}");
+        }
     }
 
     #[test]
@@ -1141,6 +1211,28 @@ mod tests {
         assert_eq!(
             said("Wren is not here, and you cannot see her."),
             "Wren is not here, and you cannot see her."
+        );
+        for told in [
+            "You do not see Wren, and you cannot tell from here how Wren is now.",
+            "You don’t know where Wren went.",
+            "The only thing you know is that the party rescued Wren.",
+        ] {
+            assert_eq!(graph.grounded(told, None, "maren wren", ""), told);
+        }
+    }
+
+    #[test]
+    fn a_speech_without_quotation_marks_may_name_someone_elsewhere() {
+        let graph = SceneGraph::of(&village());
+        let said = |words: &str| graph.grounded(words, Some("maren"), "maren wren", "");
+        for speech in ["Maren: Wren is my friend.", "Old Maren: Go. Wren keeps it."] {
+            assert_eq!(said(speech), speech);
+        }
+        // Telling still shows nobody from elsewhere, and a secret stays one.
+        assert_eq!(said("Wren steps closer."), "");
+        assert_eq!(
+            said("Maren: Go. A warm stone can drive the guardian back."),
+            "Maren: Go."
         );
     }
 

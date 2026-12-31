@@ -92,7 +92,10 @@ fn the_prompt_holds_the_live_table_and_only_what_every_seat_may_hear() {
     let words = format!("{scene}{spoken_to}");
     // Mara lives one open step from the vault. The players have not been there.
     assert!(!scene.contains("The Vault"), "{scene}");
-    assert!(spoken_to.contains("The Vault: one step"), "{spoken_to}");
+    assert!(
+        spoken_to.contains("The Vault: the next place along"),
+        "{spoken_to}"
+    );
     for hidden in [
         "The tide turns at nine",
         "runs the smugglers",
@@ -303,9 +306,9 @@ fn someone_who_lives_there_knows_the_way_about_and_who_is_who() {
     );
     let words = json!(sent.messages).to_string();
     for known in [
-        "Guard Halven, usually found at The Cold Bridge",
-        "Wren, usually found at Maren's Cottage",
-        "The Cold Bridge: one step from there",
+        "Guard Halven, at The Cold Bridge most days",
+        "Wren, at Maren's Cottage most days",
+        "The Cold Bridge: the next place along",
         "they know Wren, Guard Halven",
     ] {
         assert!(words.contains(known), "missing {known}: {words}");
@@ -333,41 +336,85 @@ fn a_person_knows_whom_they_are_tied_to_wherever_the_other_is() {
     let sent = prompt_to(&table, &[], "pc", line, Some("wren"), Some(&outcome));
     let wren = json!(sent.messages).to_string();
     assert!(
-        wren.contains("Guard Halven, usually found at The Cold Bridge. True of Wren, who never denies it: sister of Guard Halven"),
+        wren.contains("Guard Halven, at The Cold Bridge most days. Guard Halven is brother of Wren, and Wren is sister of Guard Halven. Wren never denies it"),
         "{wren}"
     );
     table["current_location"] = json!("the-bridge");
     let sent = prompt_to(&table, &[], "pc", "Hello.", Some("halven"), Some(&outcome));
     let halven = json!(sent.messages).to_string();
     assert!(
-        halven.contains("Wren, usually found at Maren's Cottage. True of Guard Halven, who never denies it: brother of Wren;"),
+        halven.contains("Wren, at Maren's Cottage most days. Wren is sister of Guard Halven, and Guard Halven is brother of Wren. Guard Halven never denies it"),
         "{halven}"
     );
 }
 
 /// A player may ask after a daughter that nobody ever had.
 #[test]
-fn a_person_is_told_not_to_go_along_with_a_made_up_relative() {
-    let table = ember_hollow();
-    let line = "Maren, how is your daughter Elise?";
-    let sent = prompt_to(
-        &table,
-        &[],
-        "pc",
-        line,
-        Some("maren"),
-        Some(&Outcome::default()),
-    );
-    let last = sent.messages.last().unwrap()["content"].as_str().unwrap();
+fn a_person_is_told_who_they_never_heard_of_and_whom_they_are_tied_to() {
+    let mut bridge = ember_hollow();
+    bridge["current_location"] = json!("the-bridge");
+    let square = ember_hollow();
+    let last = |line: &str, person: Option<&str>| {
+        let table = match person {
+            Some("halven") => &bridge,
+            _ => &square,
+        };
+        let sent = prompt_to(table, &[], "pc", line, person, Some(&Outcome::default()));
+        let last = sent.messages.last().unwrap()["content"].clone();
+        last.as_str().unwrap().to_string()
+    };
+    let maren = last("Maren, how is your daughter Elise?", Some("maren"));
+    let never = "Old Maren has never heard the name Elise before now";
+    assert!(maren.contains(never), "{maren}");
+    assert!(!maren.contains("truly tied"), "{maren}");
+    let halven = last("Halven, where is your wife Elise?", Some("halven"));
     assert!(
-        last.contains("Maren has never heard of a person, a thing or a deed that is not listed"),
-        "{last}"
+        halven.contains("Guard Halven is truly tied to Wren (Wren is sister of Guard Halven"),
+        "{halven}"
     );
+    // A name that is known needs no such note, and neither does a line with none.
+    for line in ["Halven, is Wren your sister?", "Do you have a brother?"] {
+        let halven = last(line, Some("halven"));
+        assert!(!halven.contains("never heard the name"), "{halven}");
+    }
+    let nobody = last("Tell me about Elise.", None);
     assert!(
-        last.contains("not even one the player calls family of Old Maren"),
-        "{last}"
+        nobody.contains("The player knows nothing of Elise."),
+        "{nobody}"
     );
-    assert_eq!(last.matches("Elise").count(), 1, "{last}");
+    // The players have not met Halven, who is real and elsewhere.
+    let halven = last("So how hurt is Halven?", None);
+    assert!(
+        halven.contains("say only that Halven is not here"),
+        "{halven}"
+    );
+    assert!(!halven.contains("knows nothing of"), "{halven}");
+    // Maren and Wren have no tie in the author's words, so she claims none.
+    let sent = prompt_to(&square, &[], "pc", "Who is Wren?", Some("maren"), None);
+    let maren = json!(sent.messages).to_string();
+    let bare = "Wren, at Maren's Cottage most days. They know each other, and Old Maren adds";
+    assert!(maren.contains(bare), "{maren}");
+}
+
+/// A fact that is theirs to tell may be told in its own words, and no other.
+#[test]
+fn a_person_may_say_their_own_fact_word_for_word() {
+    let mut table = table();
+    let facts = table["facts"].as_array_mut().unwrap();
+    facts.push(
+        json!({"id": "cold", "text": "The cold began three nights ago.", "known_by": ["mara"]}),
+    );
+    facts.push(
+        json!({"id": "oath", "text": "The guard swore an oath at the shrine.", "known_by": []}),
+    );
+    let line = "Mara, why did the fires die?";
+    let sent = prompt(&table, &[], "ada", line);
+    let said = |reply: &str, person| grounded(&table, &[], line, reply, person, &sent, &[]);
+    let own = "Mara: \"The cold began three nights ago.\"";
+    assert_eq!(said(own, Some("mara")), own);
+    assert_eq!(said("The cold began three nights ago.", None), "");
+    let secret = "Mara: \"The guard swore an oath at the shrine.\"";
+    assert_eq!(said(secret, Some("mara")), "");
 }
 
 /// With nobody spoken to, a question about someone elsewhere has a plain answer.
@@ -388,12 +435,12 @@ fn asking_after_someone_elsewhere_says_that_they_are_not_here() {
     // Wren may know more of her brother, so she answers for herself.
     let wren = json!(asked(line, Some("wren")).messages).to_string();
     assert!(
-        wren.contains("Not here, and not able to hear or answer: Halven."),
+        wren.contains("Halven is somewhere else, and cannot hear or answer."),
         "{wren}"
     );
     assert!(!wren.contains(plain), "{wren}");
     let look = json!(asked("I look about.", None).messages).to_string();
-    assert!(!look.contains("Not here, and"), "{look}");
+    assert!(!look.contains("cannot hear or answer"), "{look}");
     table["current_location"] = json!("the-bridge");
     let there = prompt_to(&table, &[], "pc", line, None, Some(&Outcome::default()));
     assert!(!json!(there.messages).to_string().contains(plain));
@@ -543,13 +590,13 @@ fn a_person_is_played_from_their_character_sheet() {
     let words = told(&table);
     for part in [
         "voice: Low and fast.",
-        "habits: Looks at the fire",
+        "Wren has these habits: Looks at the fire",
         "fears: The cold finding her",
         "Shut the door. It gets in.",
         "the guardian cannot leave its clearing",
         "they know nothing of this: who gave the guard his orders",
-        "True of Wren, who never denies it: her brother",
-        "Wren feels: angry that he stayed",
+        "Said of Wren, not of Guard Halven, and Wren never denies it: her brother",
+        "Wren feels this, and shows it rather than says it: angry that he stayed",
         "The Hollow: known well. Wren thinks: terrified of it",
         "Frost on the window: it is spreading",
         "Warm Hearthstone: on them, out of sight. still warm",
@@ -561,10 +608,35 @@ fn a_person_is_played_from_their_character_sheet() {
     for part in ["left a friend", "stole the ember", "The Square: "] {
         assert!(!words.contains(part), "leaked {part}: {words}");
     }
+    // Habits come on every third line, or every reply shows them.
+    let later = [
+        json!({"text": "Hello."}),
+        json!({"role": "gm", "text": "Wren nods."}),
+    ];
+    let sent = prompt_to(&table, &later, "pc", "And you?", Some("wren"), None);
+    assert!(!json!(sent.messages).to_string().contains("these habits"));
     // One secret waits for a fact, and the other for nothing that can come.
     table["facts"] = facts(json!(["pc"]));
     let words = told(&table);
-    assert!(words.contains("she left a friend behind"), "{words}");
+    let now =
+        "the player has found this out, and Wren admits it if asked: she left a friend behind";
+    let asked = Some(Outcome::default());
+    let sent = prompt_to(
+        &table,
+        &[],
+        "pc",
+        "What did you take?",
+        Some("wren"),
+        asked.as_ref(),
+    );
+    let last = sent.messages.last().unwrap()["content"].to_string();
+    assert!(last.contains(now), "{last}");
+    assert!(
+        words.contains("Wren no longer hides this: she left a friend behind"),
+        "{words}"
+    );
+    // A word about the other secret would give away that there is one.
+    assert!(!words.contains("keeping something back"), "{words}");
     assert!(!words.contains("stole the ember"), "{words}");
 }
 
