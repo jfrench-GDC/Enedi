@@ -1756,3 +1756,114 @@ fn explain(run: &Run, choice: &Choice) -> String {
     };
     format!("{intro}{}.", parts.join(". "))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run() -> Run {
+        let page = include_str!("../../site/minster-data.js");
+        let (from, to) = (page.find('{').unwrap(), page.rfind('}').unwrap());
+        Run::read(&serde_json::from_str(&page[from..=to]).unwrap()).unwrap()
+    }
+
+    /// Make a choice and let it come out as `code`.
+    fn play(game: &mut Game, run: &Run, id: &str, code: Option<char>) {
+        let choice = game.ready(run, id).expect(id).clone();
+        let face = roll_face(&choice, code, 0.0);
+        game.finish(run, &choice, face);
+        if let (Some(code), Some(last)) = (code, game.last()) {
+            assert_eq!(last.code, code, "{id}");
+        }
+    }
+
+    /// Press the first button each turn, with every roll coming out as `luck` says.
+    fn to_the_end(run: &Run, luck: f64) -> Game {
+        let mut game = Game::new(run);
+        for _ in 0..200 {
+            let Some(row) = game.rows(run).into_iter().next() else {
+                return game;
+            };
+            match row.press {
+                Press::Close => assert!(game.close()),
+                Press::Go(view) => assert!(game.go(view)),
+                Press::Verb(id) if is_free(&id) => assert!(game.read(run, &id)),
+                Press::Verb(id) => {
+                    let choice = game.ready(run, &id).expect(&id).clone();
+                    let face = roll_face(&choice, None, luck);
+                    game.finish(run, &choice, face);
+                }
+            }
+        }
+        panic!("the demo never ends");
+    }
+
+    #[test]
+    fn good_rolls_win_the_demo_and_bad_ones_lose_it() {
+        let run = run();
+        let won = to_the_end(&run, 0.999);
+        assert_eq!(won.ended(), Some(Ending::Won));
+        assert!(won.closed() && won.body() > 0);
+        let lost = to_the_end(&run, 0.0);
+        assert_eq!(lost.ended(), Some(Ending::Dead));
+        assert_eq!(lost.body(), 0);
+    }
+
+    #[test]
+    fn the_knife_comes_up_only_once_the_skiffman_has_been_asked() {
+        let run = run();
+        let mut game = Game::new(&run);
+        assert!(!game.allowed(&run, "knife"));
+        assert!(game.read(&run, "ask"));
+        assert!(!game.read(&run, "ask"), "he is questioned once");
+        assert_eq!(game.mode(&run), Mode::Ask);
+        assert!(game.allowed(&run, "knife"));
+        let offered = game.rows(&run);
+        assert!(offered.iter().any(|row| row.text == "Ask for his knife"));
+        assert!(offered.iter().any(|row| row.text == "Back to the Slipway"));
+    }
+
+    #[test]
+    fn taking_a_roll_back_restores_what_it_changed() {
+        let run = run();
+        let mut game = Game::new(&run);
+        let start = game.report();
+        play(&mut game, &run, "study", Some('s'));
+        assert_ne!(game.report(), start);
+        assert_eq!(game.undo('s'), None, "it already came out that way");
+        assert_eq!(game.undo('f').as_deref(), Some("study"));
+        assert_eq!(game.report(), start);
+    }
+
+    #[test]
+    fn a_foe_shuts_out_what_the_engine_shuts_out() {
+        let run = run();
+        let mut game = Game::new(&run);
+        while !game.fighting(&run) {
+            assert_eq!(game.shut_out(&run), "");
+            let id = if game.ready(&run, "wait").is_some() {
+                "wait"
+            } else {
+                "end"
+            };
+            play(&mut game, &run, id, None);
+        }
+        assert!(!game.allowed(&run, "ask"));
+        assert!(!game.read(&run, "ask"));
+        assert!(!game.shut_out(&run).is_empty());
+    }
+
+    #[test]
+    fn a_wanted_outcome_gets_a_face_inside_its_band() {
+        let run = run();
+        let checks = run.nodes.iter().flat_map(|node| &node.choices);
+        for choice in checks.filter(|choice| !choice.spec.is_empty()) {
+            for (code, from, to) in bands(&choice.spec) {
+                assert_eq!(roll_face(choice, Some(code), 0.0), from);
+                assert_eq!(roll_face(choice, Some(code), 0.999), to);
+                assert_eq!(code_of(&choice.spec, from), code);
+                assert_eq!(code_of(&choice.spec, to), code);
+            }
+        }
+    }
+}

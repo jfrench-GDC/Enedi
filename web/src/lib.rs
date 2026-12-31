@@ -8,6 +8,7 @@ pub mod dice;
 pub mod html;
 pub mod preview;
 pub mod waitlist;
+pub mod waitlist_questions;
 
 #[cfg(target_arch = "wasm32")]
 mod bind;

@@ -38,15 +38,23 @@ pub fn session() -> Option<Storage> {
     window().session_storage().ok().flatten()
 }
 
-/// A new id for this browser session.
+/// A property of a browser object, if this browser has it.
+fn member(of: &JsValue, name: &str) -> Option<JsValue> {
+    js_sys::Reflect::get(of, &name.into())
+        .ok()
+        .filter(|value| !value.is_undefined() && !value.is_null())
+}
+
+/// A new random id. A page that is not served securely has no `randomUUID`.
 pub fn mint_id() -> String {
     if let Ok(crypto) = window().crypto() {
-        let id = crypto.random_uuid();
-        if !id.is_empty() {
-            return id;
+        if member(&crypto, "randomUUID").is_some() {
+            return crypto.random_uuid();
         }
     }
-    format!("id-{:x}", js_sys::Date::now() as u64)
+    (0..32)
+        .map(|_| format!("{:x}", (js_sys::Math::random() * 16.0) as u8))
+        .collect()
 }
 
 pub fn show_dialog(id: &str) {
@@ -85,9 +93,6 @@ pub fn session_set(key: &str, value: &str) {
 
 pub fn control_value(el: &Element) -> String {
     if let Ok(input) = el.clone().dyn_into::<HtmlInputElement>() {
-        if input.type_() == "checkbox" {
-            return if input.checked() { "true" } else { "false" }.into();
-        }
         return input.value();
     }
     if let Ok(area) = el.clone().dyn_into::<HtmlTextAreaElement>() {
@@ -101,11 +106,7 @@ pub fn control_value(el: &Element) -> String {
 
 pub fn set_control(el: &Element, value: &str) {
     if let Ok(input) = el.clone().dyn_into::<HtmlInputElement>() {
-        if input.type_() == "checkbox" {
-            input.set_checked(value == "true" || value == "on");
-        } else {
-            input.set_value(value);
-        }
+        input.set_value(value);
         return;
     }
     if let Ok(area) = el.clone().dyn_into::<HtmlTextAreaElement>() {
@@ -325,4 +326,97 @@ pub fn settle(promise: Result<js_sys::Promise, JsValue>) {
         let _ = promise.catch(&quiet);
         quiet.forget();
     }
+}
+
+/// Run one of the two once the promise ends.
+fn when_settled(
+    promise: &js_sys::Promise,
+    kept: impl FnOnce(JsValue) + 'static,
+    broken: impl FnOnce(JsValue) + 'static,
+) {
+    // Taken by hand: only one of the two ever runs, and the browser drops both.
+    let kept = Closure::once_into_js(kept);
+    let broken = Closure::once_into_js(broken);
+    if let Some(then) = member(promise, "then") {
+        if let Ok(then) = then.dyn_into::<js_sys::Function>() {
+            let _ = then.call2(promise, &kept, &broken);
+        }
+    }
+}
+
+/// Copy to the clipboard and say whether the browser allowed it.
+pub fn copy_text(text: &str, done: impl Fn(bool) + Clone + 'static) {
+    let navigator = window().navigator();
+    if member(&navigator, "clipboard").is_none() {
+        return done(false);
+    }
+    let refused = done.clone();
+    when_settled(
+        &navigator.clipboard().write_text(text),
+        move |_| done(true),
+        move |_| refused(false),
+    );
+}
+
+/// Hand the visitor a file made in the page.
+pub fn save_file(name: &str, kind: &str, text: &str) -> Result<(), JsValue> {
+    let options = web_sys::BlobPropertyBag::new();
+    options.set_type(kind);
+    let parts = js_sys::Array::of1(&text.into());
+    let blob = web_sys::Blob::new_with_str_sequence_and_options(&parts, &options)?;
+    let url = web_sys::Url::create_object_url_with_blob(&blob)?;
+    let link: web_sys::HtmlAnchorElement = document().create_element("a")?.dyn_into()?;
+    link.set_href(&url);
+    link.set_download(name);
+    if let Some(body) = document().body() {
+        body.append_child(&link)?;
+    }
+    link.click();
+    link.remove();
+    after(1000, move || {
+        let _ = web_sys::Url::revoke_object_url(&url);
+    });
+    Ok(())
+}
+
+/// Post a JSON document with no cookies and no referrer. `done` hears nothing more than whether
+/// the server took it, or the name of what went wrong ("AbortError" after `timeout_ms`).
+pub fn post_json(
+    url: &str,
+    body: &str,
+    timeout_ms: i32,
+    done: impl FnOnce(Result<(), String>) + 'static,
+) {
+    let init = web_sys::RequestInit::new();
+    init.set_method("POST");
+    init.set_body(&body.into());
+    init.set_credentials(web_sys::RequestCredentials::Omit);
+    init.set_referrer_policy(web_sys::ReferrerPolicy::NoReferrer);
+    let headers = js_sys::Object::new();
+    let _ = js_sys::Reflect::set(&headers, &"Content-Type".into(), &"application/json".into());
+    init.set_headers(&headers);
+    let mut timer = 0;
+    if let Ok(stop) = web_sys::AbortController::new() {
+        init.set_signal(Some(&stop.signal()));
+        timer = after(timeout_ms, move || stop.abort());
+    }
+    let done = std::rc::Rc::new(std::cell::Cell::new(Some(done)));
+    let finish = move |answer| {
+        window().clear_timeout_with_handle(timer);
+        if let Some(done) = done.take() {
+            done(answer);
+        }
+    };
+    let failed = finish.clone();
+    when_settled(
+        &window().fetch_with_str_and_init(url, &init),
+        move |response| {
+            let ok = member(&response, "ok").is_some_and(|ok| ok.is_truthy());
+            finish(if ok { Ok(()) } else { Err("refused".into()) });
+        },
+        move |error| {
+            let name = member(&error, "name").and_then(|name| name.as_string());
+            failed(Err(name.unwrap_or_default()));
+        },
+    );
 }

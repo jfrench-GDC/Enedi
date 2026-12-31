@@ -1,1493 +1,633 @@
-//! Full waitlist questionnaire. Markup classes stay in the page stylesheet.
+//! Draws the waitlist dialog and listens to it. What it decides is in `waitlist`. Markup classes
+//! stay in the page stylesheet.
 
 #![cfg(target_arch = "wasm32")]
 
+use std::cell::RefCell;
+
 use serde_json::{json, Map, Value};
-use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
-use web_sys::{Event, HtmlElement};
+use web_sys::{Event, HtmlElement, HtmlInputElement};
 
-use crate::bind::{self, by_id, query_all, set_html, set_text};
+use crate::bind::{self, by_id, flag_attr, set_attr, set_html, set_text};
 use crate::html::esc;
-use crate::waitlist::{
-    open_view, research_payload, signup_payload, signup_problem, submit_action, SubmitAction,
-    CONSENT_ID,
-};
+use crate::waitlist::{self, pounds, Answers, Experiment, Sender, SubmitAction};
+use crate::waitlist_questions::{Opt, Question, Step, STEPS};
 
+const EXPERIMENT_KEY: &str = "enedi.waitlist.experiment.v1";
+const RESPONDENT_KEY: &str = "enedi.waitlist.respondent.v1";
 const PROGRESS_KEY: &str = "enedi.waitlist.progress.v2";
+const SEND_TIMEOUT_MS: i32 = 15_000;
 const PRICE_NOTE: &str =
     "Illustrative pricing for market research. Nothing is on sale and nothing here is a commitment.";
-const PROPOSITION_TAGLINE: &str = "Play for free. Create with Studio.";
-const PROPOSITION: &str = "Enedi Play will be free for everyone, including local AI-powered adventures. Enedi Studio gives creators the tools to design, publish and sell their own tabletop RPGs.";
 const PRIVACY_TEXT: &str = "We use your answers to shape Enedi and email you about access. You can ask us to remove your details at any time.";
+/// Leave this out once there is a privacy page and a way to ask for removal.
 const PRIVACY_PENDING: &str =
     "There isn't a privacy page or a removal form yet. Both will be in place before launch.";
 
 thread_local! {
-    static STATE: std::cell::RefCell<Form> = std::cell::RefCell::new(Form::default());
+    static STATE: RefCell<Form> = RefCell::new(Form::default());
 }
 
-#[derive(Default)]
+/// `phase` is signup (step 1), invite (signed up, offered the research), research (steps 2 to 4)
+/// or done. `signup` and `research` hold how each was sent: "" (not yet), sent, preview (the page
+/// has no address to send to) or skipped.
 struct Form {
-    answers: Map<String, Value>,
+    answers: Answers,
     current: String,
     phase: String,
     signup: String,
     research: String,
     via: String,
     seen: Vec<String>,
+    /// The field that no person sees was filled in: look finished and send nothing.
+    bot: bool,
+    sending: bool,
+    failed: bool,
+    /// Kept here too, for a browser that blocks storage.
     respondent: String,
+    experiment: String,
 }
 
-#[derive(Clone, Copy)]
-enum When {
-    Always,
-    Player,
-    Gm,
-    Designer,
-    Sells,
-}
-
-struct Opt {
-    v: &'static str,
-    label: &'static str,
-}
-
-struct Question {
-    id: &'static str,
-    kind: &'static str,
-    label: &'static str,
-    hint: &'static str,
-    when: When,
-    required: bool,
-    options: &'static [Opt],
-    layout: &'static str,
-}
-
-struct Step {
-    id: &'static str,
-    kicker: &'static str,
-    title: &'static str,
-    tagline: &'static str,
-    lead: &'static str,
-    note: &'static str,
-    prices: bool,
-    honeypot: bool,
-    questions: &'static [Question],
-}
-
-const ROLES: &[Opt] = &[
-    Opt {
-        v: "player",
-        label: "Player",
-    },
-    Opt {
-        v: "gm",
-        label: "Game Master",
-    },
-    Opt {
-        v: "designer",
-        label: "Designer or publisher",
-    },
-];
-const YES: &[Opt] = &[
-    Opt {
-        v: "yes",
-        label: "Yes",
-    },
-    Opt {
-        v: "maybe",
-        label: "Maybe",
-    },
-    Opt {
-        v: "no",
-        label: "No",
-    },
-];
-const YES_NS: &[Opt] = &[
-    Opt {
-        v: "yes",
-        label: "Yes",
-    },
-    Opt {
-        v: "maybe",
-        label: "Maybe",
-    },
-    Opt {
-        v: "no",
-        label: "No",
-    },
-    Opt {
-        v: "not_sure",
-        label: "Not sure",
-    },
-];
-
-const JOIN: &[Question] = &[
-    Question { id: "email", kind: "email", label: "Email address", hint: "", when: When::Always, required: true, options: &[], layout: "" },
-    Question { id: "roles", kind: "checkbox", label: "Which of these describe you?", hint: "Choose all that apply.", when: When::Always, required: true, options: ROLES, layout: "" },
-    Question { id: "consent_email", kind: "check", label: "Email me about access to Enedi.", hint: "We use your email only to tell you about access to Enedi and, if you choose to help with the research, to follow up on it.", when: When::Always, required: true, options: &[], layout: "" },
-    Question { id: "privacy", kind: "privacy", label: "", hint: "", when: When::Always, required: false, options: &[], layout: "" },
-];
-
-const SHAPE: &[Question] = &[
-    Question {
-        id: "use_for",
-        kind: "checkbox",
-        label: "What would you most want to use Enedi for?",
-        hint: "Choose any.",
-        when: When::Always,
-        required: false,
-        options: &[
-            Opt {
-                v: "play_friends",
-                label: "Playing with friends",
-            },
-            Opt {
-                v: "run_games",
-                label: "Running games as a Game Master",
-            },
-            Opt {
-                v: "ai_gm",
-                label: "Playing with an AI Game Master",
-            },
-            Opt {
-                v: "design",
-                label: "Designing my own games or adventures",
-            },
-            Opt {
-                v: "publish",
-                label: "Publishing what I make",
-            },
-            Opt {
-                v: "exploring",
-                label: "Just exploring",
-            },
-        ],
-        layout: "",
-    },
-    Question {
-        id: "h_player",
-        kind: "heading",
-        label: "For players",
-        hint: "",
-        when: When::Player,
-        required: false,
-        options: &[],
-        layout: "",
-    },
-    Question {
-        id: "player_purchase_frequency",
-        kind: "radio",
-        label: "How often do you buy tabletop RPG content?",
-        hint: "",
-        when: When::Player,
-        required: false,
-        options: &[
-            Opt {
-                v: "never",
-                label: "Never",
-            },
-            Opt {
-                v: "few_per_year",
-                label: "A few times a year",
-            },
-            Opt {
-                v: "monthly",
-                label: "Monthly",
-            },
-            Opt {
-                v: "weekly_plus",
-                label: "Weekly or more",
-            },
-        ],
-        layout: "",
-    },
-    Question {
-        id: "player_buy_community",
-        kind: "radio",
-        label: "Would you buy content made by the community?",
-        hint: "",
-        when: When::Player,
-        required: false,
-        options: YES,
-        layout: "",
-    },
-    Question {
-        id: "player_create_adventures",
-        kind: "radio",
-        label: "Would you consider creating your own adventures?",
-        hint: "",
-        when: When::Player,
-        required: false,
-        options: YES,
-        layout: "",
-    },
-    Question {
-        id: "h_gm",
-        kind: "heading",
-        label: "For Game Masters",
-        hint: "",
-        when: When::Gm,
-        required: false,
-        options: &[],
-        layout: "",
-    },
-    Question {
-        id: "gm_sell",
-        kind: "radio",
-        label: "Would you sell adventures you've created?",
-        hint: "",
-        when: When::Gm,
-        required: false,
-        options: YES,
-        layout: "",
-    },
-    Question {
-        id: "h_designer",
-        kind: "heading",
-        label: "For designers and publishers",
-        hint: "",
-        when: When::Designer,
-        required: false,
-        options: &[],
-        layout: "",
-    },
-    Question {
-        id: "designer_create",
-        kind: "checkbox",
-        label: "What would you make with Studio?",
-        hint: "Choose any.",
-        when: When::Designer,
-        required: false,
-        options: &[
-            Opt {
-                v: "rpg",
-                label: "A complete RPG",
-            },
-            Opt {
-                v: "adventures",
-                label: "Adventures",
-            },
-            Opt {
-                v: "campaigns",
-                label: "Campaigns",
-            },
-            Opt {
-                v: "packs",
-                label: "Art, music or sound packs",
-            },
-            Opt {
-                v: "not_sure",
-                label: "Not sure yet",
-            },
-        ],
-        layout: "",
-    },
-];
-
-const PRICE_RPG: &[Opt] = &[
-    Opt {
-        v: "wouldnt_buy",
-        label: "I wouldn't buy this",
-    },
-    Opt {
-        v: "lt_5",
-        label: "Under £5",
-    },
-    Opt {
-        v: "5_10",
-        label: "£5 to £9.99",
-    },
-    Opt {
-        v: "10_20",
-        label: "£10 to £19.99",
-    },
-    Opt {
-        v: "20_35",
-        label: "£20 to £34.99",
-    },
-    Opt {
-        v: "gte_35",
-        label: "£35 or more",
-    },
-    Opt {
-        v: "not_sure",
-        label: "Not sure",
-    },
-    Opt {
-        v: "prefer_not_to_say",
-        label: "Prefer not to say",
-    },
-];
-const PRICE_ADV: &[Opt] = &[
-    Opt {
-        v: "wouldnt_buy",
-        label: "I wouldn't buy this",
-    },
-    Opt {
-        v: "lt_2",
-        label: "Under £2",
-    },
-    Opt {
-        v: "2_5",
-        label: "£2 to £4.99",
-    },
-    Opt {
-        v: "5_10",
-        label: "£5 to £9.99",
-    },
-    Opt {
-        v: "10_20",
-        label: "£10 to £19.99",
-    },
-    Opt {
-        v: "gte_20",
-        label: "£20 or more",
-    },
-    Opt {
-        v: "not_sure",
-        label: "Not sure",
-    },
-    Opt {
-        v: "prefer_not_to_say",
-        label: "Prefer not to say",
-    },
-];
-const PRICE_CAMP: &[Opt] = &[
-    Opt {
-        v: "wouldnt_buy",
-        label: "I wouldn't buy this",
-    },
-    Opt {
-        v: "lt_10",
-        label: "Under £10",
-    },
-    Opt {
-        v: "10_20",
-        label: "£10 to £19.99",
-    },
-    Opt {
-        v: "20_35",
-        label: "£20 to £34.99",
-    },
-    Opt {
-        v: "35_60",
-        label: "£35 to £59.99",
-    },
-    Opt {
-        v: "gte_60",
-        label: "£60 or more",
-    },
-    Opt {
-        v: "not_sure",
-        label: "Not sure",
-    },
-    Opt {
-        v: "prefer_not_to_say",
-        label: "Prefer not to say",
-    },
-];
-const PRICE_SUB: &[Opt] = &[
-    Opt {
-        v: "none",
-        label: "None. I wouldn't subscribe",
-    },
-    Opt {
-        v: "lt_5",
-        label: "Under £5",
-    },
-    Opt {
-        v: "5_10",
-        label: "£5 to £9.99",
-    },
-    Opt {
-        v: "10_15",
-        label: "£10 to £14.99",
-    },
-    Opt {
-        v: "15_25",
-        label: "£15 to £24.99",
-    },
-    Opt {
-        v: "gte_25",
-        label: "£25 or more",
-    },
-    Opt {
-        v: "not_sure",
-        label: "Not sure",
-    },
-    Opt {
-        v: "prefer_not_to_say",
-        label: "Prefer not to say",
-    },
-];
-const PRICE_PACK: &[Opt] = PRICE_ADV;
-const PRICE_SFX: &[Opt] = &[
-    Opt {
-        v: "wouldnt_buy",
-        label: "I wouldn't buy this",
-    },
-    Opt {
-        v: "lt_1",
-        label: "Under £1",
-    },
-    Opt {
-        v: "1_3",
-        label: "£1 to £2.99",
-    },
-    Opt {
-        v: "3_5",
-        label: "£3 to £4.99",
-    },
-    Opt {
-        v: "5_10",
-        label: "£5 to £9.99",
-    },
-    Opt {
-        v: "gte_10",
-        label: "£10 or more",
-    },
-    Opt {
-        v: "not_sure",
-        label: "Not sure",
-    },
-    Opt {
-        v: "prefer_not_to_say",
-        label: "Prefer not to say",
-    },
-];
-const PRICE_SCEN: &[Opt] = &[
-    Opt {
-        v: "wouldnt_buy",
-        label: "I wouldn't buy this",
-    },
-    Opt {
-        v: "lt_5",
-        label: "Under £5",
-    },
-    Opt {
-        v: "5_10",
-        label: "£5 to £9.99",
-    },
-    Opt {
-        v: "10_20",
-        label: "£10 to £19.99",
-    },
-    Opt {
-        v: "20_40",
-        label: "£20 to £39.99",
-    },
-    Opt {
-        v: "gte_40",
-        label: "£40 or more",
-    },
-    Opt {
-        v: "not_sure",
-        label: "Not sure",
-    },
-    Opt {
-        v: "prefer_not_to_say",
-        label: "Prefer not to say",
-    },
-];
-const PRICE_AUTH: &[Opt] = &[
-    Opt {
-        v: "none",
-        label: "None",
-    },
-    Opt {
-        v: "lt_5",
-        label: "Under £5",
-    },
-    Opt {
-        v: "5_10",
-        label: "£5 to £9.99",
-    },
-    Opt {
-        v: "10_25",
-        label: "£10 to £24.99",
-    },
-    Opt {
-        v: "25_50",
-        label: "£25 to £49.99",
-    },
-    Opt {
-        v: "50_100",
-        label: "£50 to £99.99",
-    },
-    Opt {
-        v: "gte_100",
-        label: "£100 or more",
-    },
-    Opt {
-        v: "not_sure",
-        label: "Not sure",
-    },
-    Opt {
-        v: "prefer_not_to_say",
-        label: "Prefer not to say",
-    },
-];
-const PRICE_SELL_RPG: &[Opt] = &[
-    Opt {
-        v: "lt_5",
-        label: "Under £5",
-    },
-    Opt {
-        v: "5_10",
-        label: "£5 to £9.99",
-    },
-    Opt {
-        v: "10_20",
-        label: "£10 to £19.99",
-    },
-    Opt {
-        v: "20_35",
-        label: "£20 to £34.99",
-    },
-    Opt {
-        v: "35_60",
-        label: "£35 to £59.99",
-    },
-    Opt {
-        v: "gte_60",
-        label: "£60 or more",
-    },
-    Opt {
-        v: "not_sure",
-        label: "Not sure",
-    },
-    Opt {
-        v: "prefer_not_to_say",
-        label: "Prefer not to say",
-    },
-];
-const COMMISSION: &[Opt] = &[
-    Opt {
-        v: "10",
-        label: "10%",
-    },
-    Opt {
-        v: "15",
-        label: "15%",
-    },
-    Opt {
-        v: "20",
-        label: "20%",
-    },
-    Opt {
-        v: "25",
-        label: "25%",
-    },
-    Opt {
-        v: "30",
-        label: "30%",
-    },
-    Opt {
-        v: "none_acceptable",
-        label: "None is acceptable",
-    },
-    Opt {
-        v: "not_sure",
-        label: "Not sure",
-    },
-    Opt {
-        v: "prefer_not_to_say",
-        label: "Prefer not to say",
-    },
-];
-
-const PRICING: &[Question] = &[
-    Question { id: "market_categories", kind: "checkbox", label: "What would you most want to find in a marketplace?", hint: "Choose any.", when: When::Always, required: false, options: &[
-        Opt { v: "rpgs", label: "Complete RPGs" },
-        Opt { v: "adventures", label: "Adventures" },
-        Opt { v: "campaigns", label: "Campaigns" },
-        Opt { v: "artwork", label: "Artwork packs" },
-        Opt { v: "music", label: "Music packs" },
-        Opt { v: "sound_effects", label: "Sound effects packs" },
-        Opt { v: "scenarios", label: "Scenario packs" },
-    ], layout: "" },
-    Question { id: "h_player_price", kind: "heading", label: "For players", hint: "", when: When::Player, required: false, options: &[], layout: "" },
-    Question { id: "player_price_rpg", kind: "select", label: "What would you pay for a complete playable RPG?", hint: "", when: When::Player, required: false, options: PRICE_RPG, layout: "" },
-    Question { id: "player_price_adventure", kind: "select", label: "What would you pay for an adventure?", hint: "", when: When::Player, required: false, options: PRICE_ADV, layout: "" },
-    Question { id: "player_price_campaign", kind: "select", label: "What would you pay for a full campaign?", hint: "", when: When::Player, required: false, options: PRICE_CAMP, layout: "" },
-    Question { id: "h_gm_price", kind: "heading", label: "For Game Masters", hint: "", when: When::Gm, required: false, options: &[], layout: "" },
-    Question { id: "gm_subscribe", kind: "radio", label: "Would you subscribe to create your own campaigns?", hint: "", when: When::Gm, required: false, options: YES_NS, layout: "" },
-    Question { id: "gm_subscription_price", kind: "select", label: "What monthly subscription would you consider reasonable?", hint: "", when: When::Gm, required: false, options: PRICE_SUB, layout: "" },
-    Question { id: "gm_subscription_mode", kind: "radio", label: "Would you subscribe continuously, or only while you prepare adventures?", hint: "", when: When::Gm, required: false, options: &[
-        Opt { v: "continuous", label: "Continuously" },
-        Opt { v: "while_preparing", label: "Only while preparing adventures" },
-        Opt { v: "not_sure", label: "Not sure" },
-    ], layout: "" },
-    Question { id: "gm_pack_intro", kind: "info", label: "What would you pay for one pack of each kind?", hint: "", when: When::Gm, required: false, options: &[], layout: "" },
-    Question { id: "gm_price_artwork", kind: "select", label: "Artwork pack", hint: "", when: When::Gm, required: false, options: PRICE_PACK, layout: "" },
-    Question { id: "gm_price_music", kind: "select", label: "Music pack", hint: "", when: When::Gm, required: false, options: PRICE_PACK, layout: "" },
-    Question { id: "gm_price_sound_effects", kind: "select", label: "Sound effects pack", hint: "", when: When::Gm, required: false, options: PRICE_SFX, layout: "" },
-    Question { id: "gm_price_scenario", kind: "select", label: "Scenario pack", hint: "", when: When::Gm, required: false, options: PRICE_SCEN, layout: "" },
-    Question { id: "h_designer_price", kind: "heading", label: "For designers and publishers", hint: "", when: When::Designer, required: false, options: &[], layout: "" },
-    Question { id: "designer_authoring_price", kind: "select", label: "What would you pay monthly for unrestricted authoring?", hint: "", when: When::Designer, required: false, options: PRICE_AUTH, layout: "" },
-    Question { id: "designer_expected_price_rpg", kind: "select", label: "What price would you expect to charge for a complete RPG?", hint: "", when: When::Designer, required: false, options: PRICE_SELL_RPG, layout: "" },
-    Question { id: "designer_expected_price_adventure", kind: "select", label: "What price would you expect to charge for an adventure?", hint: "", when: When::Designer, required: false, options: PRICE_ADV, layout: "" },
-    Question { id: "designer_higher_sub_lower_commission", kind: "radio", label: "Would you pay a higher subscription for a lower commission?", hint: "", when: When::Designer, required: false, options: YES_NS, layout: "" },
-    Question { id: "h_selling", kind: "heading", label: "If you sell content on Enedi", hint: "", when: When::Sells, required: false, options: &[], layout: "" },
-    Question { id: "commission_structure", kind: "radio", label: "Which commission structure would you prefer?", hint: "", when: When::Sells, required: false, options: &[
-        Opt { v: "subscription_only", label: "A monthly plan, and I keep my sales" },
-        Opt { v: "commission_only", label: "Commission on sales, no monthly plan" },
-        Opt { v: "both", label: "A lower plan price plus a lower commission" },
-        Opt { v: "not_sure", label: "Not sure" },
-        Opt { v: "prefer_not_to_say", label: "Prefer not to say" },
-    ], layout: "" },
-    Question { id: "commission_accepted", kind: "radio", label: "What commission would you accept without a subscription?", hint: "", when: When::Sells, required: false, options: COMMISSION, layout: "grid" },
-    Question { id: "pricing_plan", kind: "plans", label: "Imagine you sell £250 of content through Enedi each month. Which plan would you choose?", hint: "Different people see different prices and commissions, so your answer helps us compare them.", when: When::Sells, required: false, options: &[
-        Opt { v: "none", label: "None of these" },
-        Opt { v: "wouldnt_sell", label: "I wouldn't sell content" },
-        Opt { v: "not_sure", label: "Not sure" },
-        Opt { v: "prefer_not_to_say", label: "Prefer not to say" },
-    ], layout: "" },
-];
-
-const BACKGROUND: &[Question] = &[
-    Question {
-        id: "h_designer_bg",
-        kind: "heading",
-        label: "For designers and publishers",
-        hint: "",
-        when: When::Designer,
-        required: false,
-        options: &[],
-        layout: "",
-    },
-    Question {
-        id: "designer_publishing_activity",
-        kind: "checkbox",
-        label: "What do you publish today?",
-        hint: "Choose any.",
-        when: When::Designer,
-        required: false,
-        options: &[
-            Opt {
-                v: "nothing_yet",
-                label: "Nothing yet",
-            },
-            Opt {
-                v: "free_pdf",
-                label: "Free PDFs",
-            },
-            Opt {
-                v: "paid_pdf",
-                label: "Paid PDFs",
-            },
-            Opt {
-                v: "print",
-                label: "Printed books",
-            },
-            Opt {
-                v: "vtt",
-                label: "Virtual tabletop modules",
-            },
-            Opt {
-                v: "prefer_not_to_say",
-                label: "Prefer not to say",
-            },
-        ],
-        layout: "",
-    },
-    Question {
-        id: "designer_monthly_revenue",
-        kind: "select",
-        label: "What is your current monthly revenue from tabletop products?",
-        hint: "",
-        when: When::Designer,
-        required: false,
-        options: &[
-            Opt {
-                v: "none_yet",
-                label: "None yet",
-            },
-            Opt {
-                v: "lt_100",
-                label: "Under £100",
-            },
-            Opt {
-                v: "100_500",
-                label: "£100 to £499",
-            },
-            Opt {
-                v: "500_2000",
-                label: "£500 to £1,999",
-            },
-            Opt {
-                v: "2000_10000",
-                label: "£2,000 to £9,999",
-            },
-            Opt {
-                v: "gte_10000",
-                label: "£10,000 or more",
-            },
-            Opt {
-                v: "prefer_not_to_say",
-                label: "Prefer not to say",
-            },
-        ],
-        layout: "",
-    },
-    Question {
-        id: "designer_products_per_year",
-        kind: "radio",
-        label: "How many products do you publish each year?",
-        hint: "",
-        when: When::Designer,
-        required: false,
-        options: &[
-            Opt {
-                v: "0",
-                label: "None",
-            },
-            Opt {
-                v: "1_2",
-                label: "1 to 2",
-            },
-            Opt {
-                v: "3_5",
-                label: "3 to 5",
-            },
-            Opt {
-                v: "6_plus",
-                label: "6 or more",
-            },
-            Opt {
-                v: "prefer_not_to_say",
-                label: "Prefer not to say",
-            },
-        ],
-        layout: "grid",
-    },
-    Question {
-        id: "designer_exclusivity",
-        kind: "radio",
-        label: "Would you publish exclusively through Enedi, or alongside existing marketplaces?",
-        hint: "",
-        when: When::Designer,
-        required: false,
-        options: &[
-            Opt {
-                v: "exclusive",
-                label: "Exclusively through Enedi",
-            },
-            Opt {
-                v: "alongside",
-                label: "Alongside existing marketplaces",
-            },
-            Opt {
-                v: "not_sure",
-                label: "Not sure",
-            },
-        ],
-        layout: "",
-    },
-    Question {
-        id: "h_everyone",
-        kind: "heading",
-        label: "For everyone",
-        hint: "",
-        when: When::Designer,
-        required: false,
-        options: &[],
-        layout: "",
-    },
-    Question {
-        id: "existing_tools",
-        kind: "checkbox",
-        label: "Which tools do you use for tabletop games today?",
-        hint: "Choose any.",
-        when: When::Always,
-        required: false,
-        options: &[
-            Opt {
-                v: "virtual_tabletop",
-                label: "A virtual tabletop (Roll20, Foundry and so on)",
-            },
-            Opt {
-                v: "marketplace",
-                label: "A content marketplace (DriveThruRPG, itch.io and so on)",
-            },
-            Opt {
-                v: "documents",
-                label: "Documents, wikis or notes apps",
-            },
-            Opt {
-                v: "layout",
-                label: "Layout software",
-            },
-            Opt {
-                v: "paper",
-                label: "Paper and pencil",
-            },
-            Opt {
-                v: "none",
-                label: "None",
-            },
-        ],
-        layout: "",
-    },
-    Question {
-        id: "anything_else",
-        kind: "text",
-        label: "Anything else you'd like to tell us?",
-        hint: "",
-        when: When::Always,
-        required: false,
-        options: &[],
-        layout: "",
-    },
-    Question {
-        id: "contact_research",
-        kind: "check",
-        label: "You may contact me about this research.",
-        hint: "",
-        when: When::Always,
-        required: false,
-        options: &[],
-        layout: "",
-    },
-];
-
-const STEPS: &[Step] = &[
-    Step { id: "join", kicker: "Step 1 · Your place on the list", title: "Join the waitlist", tagline: "", lead: "Tell us where to send access and which of these you are. That saves your place.", note: "", prices: false, honeypot: true, questions: JOIN },
-    Step { id: "shape", kicker: "Step 2 of 4 · Optional", title: "Help shape Enedi", tagline: PROPOSITION_TAGLINE, lead: PROPOSITION, note: "Every question is optional. “Skip the rest” sends what you have answered so far and finishes. Closing this window sends nothing more.", prices: false, honeypot: false, questions: SHAPE },
-    Step { id: "pricing", kicker: "Step 3 of 4 · Optional", title: "Pricing research", tagline: "", lead: "", note: "Leave blank anything you'd rather not answer. “Not sure” and “Prefer not to say” are always fine.", prices: true, honeypot: false, questions: PRICING },
-    Step { id: "background", kicker: "Step 4 of 4 · Optional", title: "A little about you", tagline: "", lead: "", note: "This helps us weight the answers. Leave out anything you'd rather not share.", prices: false, honeypot: false, questions: BACKGROUND },
-];
-
-fn roles() -> Vec<String> {
-    STATE.with(|state| {
-        state
-            .borrow()
-            .answers
-            .get("roles")
-            .and_then(|v| v.as_array())
-            .map(|rows| {
-                rows.iter()
-                    .filter_map(|row| row.as_str().map(str::to_string))
-                    .collect()
-            })
-            .unwrap_or_default()
-    })
-}
-
-fn has_role(role: &str) -> bool {
-    roles().iter().any(|have| have == role)
-}
-
-fn shown(when: When) -> bool {
-    match when {
-        When::Always => true,
-        When::Player => has_role("player"),
-        When::Gm => has_role("gm"),
-        When::Designer => has_role("designer"),
-        When::Sells => {
-            has_role("designer")
-                || (has_role("gm")
-                    && matches!(
-                        STATE
-                            .with(|state| {
-                                state
-                                    .borrow()
-                                    .answers
-                                    .get("gm_sell")
-                                    .and_then(|v| v.as_str())
-                                    .unwrap_or("")
-                                    .to_string()
-                            })
-                            .as_str(),
-                        "yes" | "maybe"
-                    ))
+impl Default for Form {
+    fn default() -> Self {
+        Self {
+            answers: Map::from_iter([("roles".to_string(), json!([]))]),
+            current: "join".into(),
+            phase: "signup".into(),
+            signup: String::new(),
+            research: String::new(),
+            via: "signup".into(),
+            seen: Vec::new(),
+            bot: false,
+            sending: false,
+            failed: false,
+            respondent: String::new(),
+            experiment: String::new(),
         }
     }
+}
+
+fn read<T>(look: impl FnOnce(&Form) -> T) -> T {
+    STATE.with(|state| look(&state.borrow()))
+}
+
+fn change<T>(act: impl FnOnce(&mut Form) -> T) -> T {
+    STATE.with(|state| act(&mut state.borrow_mut()))
 }
 
 fn step_index() -> usize {
-    let current = STATE.with(|state| state.borrow().current.clone());
-    STEPS
-        .iter()
-        .position(|step| step.id == current)
-        .unwrap_or(0)
-}
-
-fn persist() {
-    STATE.with(|state| {
-        let state = state.borrow();
-        let saved = json!({
-            "answers": state.answers,
-            "current": state.current,
-            "phase": state.phase,
-            "signup": state.signup,
-            "research": state.research,
-            "via": state.via,
-            "seen": state.seen,
-        });
-        bind::session_set(PROGRESS_KEY, &saved.to_string());
-    });
-}
-
-fn restore() {
-    let Some(raw) = bind::session_get(PROGRESS_KEY) else {
-        return;
-    };
-    let Ok(saved) = serde_json::from_str::<Value>(&raw) else {
-        return;
-    };
-    STATE.with(|state| {
-        let mut state = state.borrow_mut();
-        if let Some(answers) = saved.get("answers").and_then(|v| v.as_object()) {
-            state.answers = answers.clone();
-        }
-        if let Some(phase) = saved.get("phase").and_then(|v| v.as_str()) {
-            if ["signup", "invite", "research", "done"].contains(&phase) {
-                state.phase = phase.to_string();
-            }
-        }
-        if let Some(current) = saved.get("current").and_then(|v| v.as_str()) {
-            if STEPS.iter().any(|step| step.id == current) {
-                state.current = current.to_string();
-            }
-        }
-        state.signup = saved
-            .get("signup")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .into();
-        state.research = saved
-            .get("research")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .into();
-        state.via = saved
-            .get("via")
-            .and_then(|v| v.as_str())
-            .unwrap_or("signup")
-            .into();
-        if let Some(seen) = saved.get("seen").and_then(|v| v.as_array()) {
-            state.seen = seen
-                .iter()
-                .filter_map(|row| row.as_str().map(str::to_string))
-                .collect();
-        }
-        if state.phase == "research" && state.current == "join" {
-            state.current = "shape".into();
-        }
-        if state.phase == "signup" || state.phase.is_empty() {
-            state.current = "join".into();
-            if state.phase.is_empty() {
-                state.phase = "signup".into();
-            }
-        }
-    });
-}
-
-fn respondent_id() -> String {
-    STATE.with(|state| {
-        let mut state = state.borrow_mut();
-        if state.respondent.is_empty() {
-            if let Some(saved) = bind::session_get("enedi.waitlist.respondent.v1") {
-                state.respondent = saved;
-            }
-        }
-        if state.respondent.is_empty() {
-            state.respondent = bind::mint_id();
-            bind::session_set("enedi.waitlist.respondent.v1", &state.respondent);
-        }
-        state.respondent.clone()
+    read(|form| {
+        STEPS
+            .iter()
+            .position(|step| step.id == form.current)
+            .unwrap_or(0)
     })
 }
 
-pub fn start() {
-    if by_id("waitlist").is_none() {
-        return;
-    }
-    restore();
-    if STATE.with(|state| state.borrow().phase.is_empty()) {
-        STATE.with(|state| {
-            let mut state = state.borrow_mut();
-            state.phase = "signup".into();
-            state.current = "join".into();
-            state.via = "signup".into();
-        });
-    }
-    for trigger in query_all("[data-waitlist]") {
-        let handler = Closure::wrap(Box::new(move |event: Event| {
-            event.prevent_default();
-            open();
-        }) as Box<dyn FnMut(Event)>);
-        let _ = trigger.add_event_listener_with_callback("click", handler.as_ref().unchecked_ref());
-        handler.forget();
-    }
-    if let Some(close) = bind::document()
-        .query_selector("[data-wl-close]")
-        .ok()
-        .flatten()
-    {
-        let handler = Closure::wrap(Box::new(move |_event: Event| {
-            bind::close_dialog("waitlist");
-        }) as Box<dyn FnMut(Event)>);
-        let _ = close.add_event_listener_with_callback("click", handler.as_ref().unchecked_ref());
-        handler.forget();
-    }
-    if let Some(form) = by_id("wl-form") {
-        let handler = Closure::wrap(Box::new(move |event: Event| {
-            event.prevent_default();
-            submit();
-        }) as Box<dyn FnMut(Event)>);
-        let _ = form.add_event_listener_with_callback("submit", handler.as_ref().unchecked_ref());
-        handler.forget();
-    }
-    bind_nav();
+fn persist() {
+    let saved = read(|form| {
+        json!({
+            "answers": form.answers,
+            "current": form.current,
+            "phase": form.phase,
+            "signup": form.signup,
+            "research": form.research,
+            "via": form.via,
+            "seen": form.seen,
+            "bot": form.bot,
+        })
+    });
+    bind::session_set(PROGRESS_KEY, &saved.to_string());
 }
 
-fn bind_nav() {
-    if let Some(back) = by_id("wl-back") {
-        let handler = Closure::wrap(Box::new(move |_event: Event| {
-            collect();
-            go(-1);
-        }) as Box<dyn FnMut(Event)>);
-        let _ = back.add_event_listener_with_callback("click", handler.as_ref().unchecked_ref());
-        handler.forget();
+fn restore() {
+    let Some(saved) =
+        bind::session_get(PROGRESS_KEY).and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+    else {
+        return;
+    };
+    let Some(answers) = saved["answers"].as_object() else {
+        return;
+    };
+    let word = |key: &str| saved[key].as_str().unwrap_or("").to_string();
+    change(|form| {
+        form.answers.extend(answers.clone());
+        if !form.answers["roles"].is_array() {
+            form.answers.insert("roles".into(), json!([]));
+        }
+        if ["signup", "invite", "research", "done"].contains(&word("phase").as_str()) {
+            form.phase = word("phase");
+        }
+        if STEPS.iter().any(|step| step.id == word("current")) {
+            form.current = word("current");
+        }
+        form.signup = word("signup");
+        form.research = word("research");
+        if !word("via").is_empty() {
+            form.via = word("via");
+        }
+        form.seen = saved["seen"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter(|id| STEPS.iter().any(|step| step.id == *id))
+            .map(String::from)
+            .collect();
+        form.bot = saved["bot"] == true;
+        if form.phase == "research" && form.current == "join" {
+            form.current = "shape".into();
+        }
+        if form.phase == "signup" {
+            form.current = "join".into();
+        }
+    });
+}
+
+/// The random id that joins this person's two documents.
+fn respondent_id() -> String {
+    let id = bind::session_get(RESPONDENT_KEY)
+        .filter(|id| !id.is_empty())
+        .unwrap_or_else(|| read(|form| form.respondent.clone()));
+    if !id.is_empty() {
+        return id;
     }
-    if let Some(skip) = by_id("wl-skip") {
-        let handler = Closure::wrap(Box::new(move |_event: Event| {
-            collect();
-            go(1);
-        }) as Box<dyn FnMut(Event)>);
-        let _ = skip.add_event_listener_with_callback("click", handler.as_ref().unchecked_ref());
-        handler.forget();
+    let id = bind::mint_id();
+    change(|form| form.respondent = id.clone());
+    bind::session_set(RESPONDENT_KEY, &id);
+    id
+}
+
+/// The prices this person sees. Drawn once, so a reload or Back does not change them.
+fn experiment() -> Experiment {
+    let saved = bind::session_get(EXPERIMENT_KEY)
+        .and_then(|saved| Experiment::read(&saved))
+        .or_else(|| read(|form| Experiment::read(&form.experiment)));
+    if let Some(saved) = saved {
+        return saved;
     }
-    if let Some(rest) = by_id("wl-rest") {
-        let handler = Closure::wrap(Box::new(move |_event: Event| {
-            collect();
-            finish_research("skip_rest");
-        }) as Box<dyn FnMut(Event)>);
-        let _ = rest.add_event_listener_with_callback("click", handler.as_ref().unchecked_ref());
-        handler.forget();
+    let drawn =
+        Experiment::draw(|max| ((js_sys::Math::random() * max as f64) as usize).min(max - 1));
+    let saved = drawn.save();
+    bind::session_set(EXPERIMENT_KEY, &saved);
+    change(|form| form.experiment = saved);
+    drawn
+}
+
+pub fn start() {
+    let Some(body) = by_id("wl-body") else {
+        return;
+    };
+    restore();
+    for trigger in bind::query_all("[data-waitlist]") {
+        bind::on(&trigger, "click", |event| {
+            event.prevent_default();
+            open();
+        });
     }
-    if let Some(body) = by_id("wl-body") {
-        let handler = Closure::wrap(Box::new(move |_event: Event| {
-            collect();
-            sync_visibility();
-        }) as Box<dyn FnMut(Event)>);
-        let _ = body.add_event_listener_with_callback("input", handler.as_ref().unchecked_ref());
-        let handler = Closure::wrap(Box::new(move |_event: Event| {
-            collect();
-            sync_visibility();
-        }) as Box<dyn FnMut(Event)>);
-        let _ = body.add_event_listener_with_callback("change", handler.as_ref().unchecked_ref());
-        handler.forget();
-        let click = Closure::wrap(Box::new(move |event: Event| {
-            let Some(target) = event
-                .target()
-                .and_then(|node| node.dyn_into::<HtmlElement>().ok())
-            else {
-                return;
-            };
-            let button = target
-                .closest("button, a")
-                .ok()
-                .flatten()
-                .unwrap_or_else(|| target.clone().into());
-            match button.id().as_str() {
-                "wl-research" | "wl-resume" => {
-                    STATE.with(|state| {
-                        let mut state = state.borrow_mut();
-                        state.phase = "research".into();
-                        state.research.clear();
-                        state.current = "shape".into();
-                    });
-                    persist();
-                    render_step();
+    if let Some(close) = bind::find("#waitlist [data-wl-close]") {
+        bind::on(&close, "click", |_| bind::close_dialog("waitlist"));
+    }
+    if let Some(form) = by_id("wl-form") {
+        bind::on(&form, "submit", |event| {
+            event.prevent_default();
+            submit();
+        });
+    }
+    let steps: [(&str, fn()); 3] = [
+        ("wl-back", || go(-1)),
+        ("wl-skip", || go(1)),
+        ("wl-rest", || finish_research("skip_rest")),
+    ];
+    for (id, act) in steps {
+        if let Some(button) = by_id(id) {
+            bind::on(&button, "click", move |_| {
+                if read(|form| form.phase == "research" && !form.sending) {
+                    collect();
+                    act();
                 }
-                "wl-decline" => {
-                    STATE.with(|state| {
-                        let mut state = state.borrow_mut();
-                        state.research = "skipped".into();
-                        state.phase = "done".into();
-                    });
-                    persist();
-                    render_done();
-                }
-                "wl-edit-signup" => {
-                    STATE.with(|state| {
-                        let mut state = state.borrow_mut();
-                        state.phase = "signup".into();
-                        state.current = "join".into();
-                    });
-                    persist();
-                    render_step();
-                }
-                "wl-edit-research" => {
-                    STATE.with(|state| {
-                        let mut state = state.borrow_mut();
-                        state.phase = "research".into();
-                        state.research.clear();
-                        state.current = "background".into();
-                    });
-                    persist();
-                    render_step();
-                }
-                "wl-film" => {
-                    bind::close_dialog("waitlist");
-                    if let Some(trigger) = bind::document()
-                        .query_selector("#begin [data-film]")
-                        .ok()
-                        .flatten()
-                    {
-                        if let Ok(el) = trigger.dyn_into::<HtmlElement>() {
-                            el.click();
-                        }
-                    }
-                }
-                "wl-copy" => copy_answers(),
-                "wl-download" => download_answers(),
-                _ => {}
+            });
+        }
+    }
+    bind::on(&body, "input", answer_changed);
+    bind::on(&body, "change", answer_changed);
+    bind::on(&body, "click", pressed);
+}
+
+fn pressed(event: Event) {
+    let Some(button) = bind::hit(&event, "button, a") else {
+        return;
+    };
+    match button.id().as_str() {
+        "wl-research" | "wl-resume" => turn_to("research", "shape"),
+        "wl-edit-research" => turn_to("research", STEPS[STEPS.len() - 1].id),
+        "wl-edit-signup" => turn_to("signup", "join"),
+        "wl-decline" => {
+            change(|form| {
+                form.research = "skipped".into();
+                form.phase = "done".into();
+            });
+            persist();
+            render_done();
+        }
+        "wl-film" => {
+            bind::close_dialog("waitlist");
+            if let Some(film) = bind::find("#begin [data-film]") {
+                film.click();
             }
-        }) as Box<dyn FnMut(Event)>);
-        let _ = body.add_event_listener_with_callback("click", click.as_ref().unchecked_ref());
-        click.forget();
+        }
+        "wl-copy" => copy_answers(),
+        "wl-download" => download_answers(),
+        _ => {}
     }
+}
+
+fn turn_to(phase: &str, step: &str) {
+    change(|form| {
+        form.phase = phase.into();
+        form.current = step.into();
+        if phase == "research" {
+            form.research.clear();
+        }
+    });
+    persist();
+    render_step();
 }
 
 fn open() {
     bind::show_dialog("waitlist");
-    match open_view(&STATE.with(|state| state.borrow().phase.clone())) {
+    change(|form| form.failed = false);
+    match waitlist::open_view(&read(|form| form.phase.clone())) {
         "invite" => render_invite(),
-        "research" => render_step(),
         "done" => render_done(),
-        _ => render_step(),
+        _ => {
+            let started = read(|form| {
+                form.answers.keys().any(|key| key != "roles")
+                    || !waitlist::roles(&form.answers).is_empty()
+            });
+            render_step();
+            say(
+                if started {
+                    "Your earlier answers are still here."
+                } else {
+                    ""
+                },
+                false,
+            );
+        }
     }
+}
+
+fn say(message: &str, wrong: bool) {
+    set_text("wl-status", message);
+    if let Some(line) = by_id("wl-status") {
+        let _ = line.class_list().toggle_with_force("is-error", wrong);
+    }
+}
+
+/// Fill the dialog, from the top, and put the reader on its heading.
+fn draw(html: &str) {
+    set_html("wl-body", html);
+    set_attr("wl-body", "aria-labelledby", "wl-step-title");
+    if let Some(body) = by_id("wl-body") {
+        body.set_scroll_top(0);
+    }
+}
+
+fn focus_heading() {
+    if let Some(heading) = bind::html_by_id("wl-step-title") {
+        bind::focus_still(&heading);
+    }
+}
+
+fn title(kicker: &str, title: &str) -> String {
+    format!(
+        "<p class=\"wl-kicker\">{}</p><h3 class=\"wl-title\" id=\"wl-step-title\" tabindex=\"-1\">{}</h3>",
+        esc(kicker),
+        esc(title)
+    )
+}
+
+fn paragraph(class: &str, text: &str) -> String {
+    if text.is_empty() {
+        return String::new();
+    }
+    format!("<p class=\"{class}\">{}</p>", esc(text))
 }
 
 fn render_step() {
-    let index = step_index();
-    let step = &STEPS[index];
-    STATE.with(|state| {
-        let mut state = state.borrow_mut();
-        if !state.seen.iter().any(|id| id == step.id) {
-            state.seen.push(step.id.to_string());
-        }
-    });
-    persist();
-    let mut html = format!(
-        "<p class=\"wl-kicker\">{}</p><h3 class=\"wl-title\" id=\"wl-step-title\" tabindex=\"-1\">{}</h3>",
-        esc(step.kicker),
-        esc(step.title)
-    );
-    if !step.tagline.is_empty() {
-        html.push_str(&format!(
-            "<p class=\"wl-tagline\">{}</p>",
-            esc(step.tagline)
-        ));
+    let step = &STEPS[step_index()];
+    if !read(|form| form.seen.iter().any(|id| id == step.id)) {
+        change(|form| form.seen.push(step.id.into()));
+        persist();
     }
-    if !step.lead.is_empty() {
-        html.push_str(&format!("<p class=\"wl-lead\">{}</p>", esc(step.lead)));
-    }
-    if !step.note.is_empty() {
-        html.push_str(&format!("<p class=\"wl-note\">{}</p>", esc(step.note)));
-    }
+    let mut html = title(step.kicker, step.title);
+    html.push_str(&paragraph("wl-tagline", step.tagline));
+    html.push_str(&paragraph("wl-lead", step.lead));
+    html.push_str(&paragraph("wl-note", step.note));
     if step.prices {
-        html.push_str(&format!(
-            "<p class=\"wl-price-note\">{}</p>",
-            esc(PRICE_NOTE)
-        ));
+        html.push_str(&paragraph("wl-price-note", PRICE_NOTE));
     }
+    let answers = read(|form| form.answers.clone());
     for question in step.questions {
-        html.push_str(&question_html(question));
+        html.push_str(&question_html(question, &answers));
     }
     if step.honeypot {
+        // People never see or reach this field; a program tends to fill in every one.
         html.push_str("<div class=\"wl-hp\" aria-hidden=\"true\"><label>Leave this field empty<input type=\"text\" name=\"company_website\" tabindex=\"-1\" autocomplete=\"off\"></label></div>");
     }
-    set_html("wl-body", &html);
-    restore_answers(step);
+    draw(&html);
+    restore_answers(step, &answers);
     update_chrome();
+    focus_heading();
 }
 
-fn question_html(question: &Question) -> String {
-    let hidden = if shown(question.when) { "" } else { " hidden" };
-    let hint = if question.hint.is_empty() {
-        String::new()
+fn option_html(question: &Question, opt: &Opt, kind: &str) -> String {
+    let (id, value) = (question.id, esc(opt.v));
+    format!(
+        "<label class=\"wl-opt\" data-opt=\"{value}\"><input type=\"{kind}\" name=\"{id}\" value=\"{value}\" data-q=\"{id}\"><span class=\"wl-opt-text\">{}</span></label>",
+        esc(opt.label)
+    )
+}
+
+fn options_html(question: &Question, kind: &str) -> String {
+    question
+        .options
+        .iter()
+        .map(|opt| option_html(question, opt, kind))
+        .collect()
+}
+
+fn plan_cards() -> String {
+    experiment()
+        .cards()
+        .iter()
+        .map(|plan| {
+            format!(
+                "<label class=\"wl-plan\" data-plan=\"{id}\"><input type=\"radio\" name=\"pricing_plan\" value=\"{id}\" data-q=\"pricing_plan\"><span class=\"wl-plan-body\"><span class=\"wl-plan-name\">{name}</span><span class=\"wl-plan-row\"><span>Monthly price</span><b>{price}</b></span><span class=\"wl-plan-row\"><span>Commission</span><b>{commission}%</b></span><span class=\"wl-plan-row wl-plan-earn\"><span>Your monthly earnings</span><b data-earnings=\"{id}\">{earnings}</b></span><small>{sales} sold, less {taken} commission, less {price} for the plan.</small></span></label>",
+                id = plan.id,
+                name = esc(plan.name),
+                price = pounds(plan.price),
+                commission = plan.commission,
+                earnings = pounds(plan.earnings),
+                sales = pounds(waitlist::MONTHLY_SALES_PENCE),
+                taken = pounds(plan.commission_pence),
+            )
+        })
+        .collect()
+}
+
+fn question_html(question: &Question, answers: &Answers) -> String {
+    let id = question.id;
+    let label = esc(question.label);
+    let hidden = if waitlist::shown(question.when, answers) {
+        ""
     } else {
-        format!("<p class=\"wl-hint\">{}</p>", esc(question.hint))
+        " hidden"
     };
-    let err = format!(
-        "<p class=\"wl-err\" id=\"wl-{}-err\" hidden></p>",
-        question.id
-    );
+    let wrap = format!("data-q-wrap=\"{id}\"{hidden}");
+    let (hint, hint_id) = if question.hint.is_empty() {
+        (String::new(), String::new())
+    } else {
+        (
+            format!(
+                "<p class=\"wl-hint\" id=\"wl-{id}-hint\">{}</p>",
+                esc(question.hint)
+            ),
+            format!("wl-{id}-hint "),
+        )
+    };
+    let err = format!("<p class=\"wl-err\" id=\"wl-{id}-err\" hidden></p>");
+    let described = format!("aria-describedby=\"{hint_id}wl-{id}-err\"");
+    let control = format!("id=\"wl-{id}\" name=\"{id}\" data-q=\"{id}\" {described}");
+    let required = if question.required {
+        " aria-required=\"true\""
+    } else {
+        ""
+    };
+    let field = |inner: String| {
+        format!("<div class=\"wl-q\" {wrap}><label class=\"wl-label\" for=\"wl-{id}\">{label}</label>{hint}{inner}{err}</div>")
+    };
     match question.kind {
-        "info" => format!("<p class=\"wl-info wl-q\" data-q-wrap=\"{}\"{hidden}>{}</p>", question.id, esc(question.label)),
-        "heading" => format!("<h4 class=\"wl-group wl-q\" data-q-wrap=\"{}\"{hidden}>{}</h4>", question.id, esc(question.label)),
+        "info" => format!("<p class=\"wl-info wl-q\" {wrap}>{label}</p>"),
+        "heading" => format!("<h4 class=\"wl-group wl-q\" {wrap}>{label}</h4>"),
         "privacy" => format!(
-            "<p class=\"wl-privacy wl-q\" data-q-wrap=\"{}\"{hidden}>{} {}</p>",
-            question.id,
+            "<p class=\"wl-privacy wl-q\" {wrap}>{} {}</p>",
             esc(PRIVACY_TEXT),
             esc(PRIVACY_PENDING)
         ),
-        "email" => format!(
-            "<div class=\"wl-q\" data-q-wrap=\"{}\"{hidden}><label class=\"wl-label\" for=\"wl-email\">{}</label>{hint}<input type=\"email\" id=\"wl-email\" name=\"email\" data-q=\"email\" autocomplete=\"email\" maxlength=\"254\">{err}</div>",
-            question.id,
-            esc(question.label)
-        ),
-        "text" => format!(
-            "<div class=\"wl-q\" data-q-wrap=\"{}\"{hidden}><label class=\"wl-label\" for=\"wl-{}\">{}</label>{hint}<textarea id=\"wl-{}\" name=\"{}\" data-q=\"{}\" rows=\"3\" maxlength=\"1000\"></textarea>{err}</div>",
-            question.id, question.id, esc(question.label), question.id, question.id, question.id
-        ),
-        "check" => format!(
-            "<div class=\"wl-q\" data-q-wrap=\"{}\"{hidden}><label class=\"wl-opt\"><input type=\"checkbox\" name=\"{}\" id=\"wl-{}\" data-q=\"{}\"><span class=\"wl-opt-text\">{}</span></label>{hint}{err}</div>",
-            question.id, question.id, question.id, question.id, esc(question.label)
-        ),
+        "email" => field(format!(
+            "<input type=\"email\" {control} autocomplete=\"email\" inputmode=\"email\" maxlength=\"254\" spellcheck=\"false\"{required} value=\"{}\">",
+            esc(waitlist::text(answers, id))
+        )),
+        "text" => field(format!(
+            "<textarea {control} rows=\"3\" maxlength=\"1000\"></textarea>"
+        )),
         "select" => {
-            let options = question
+            let options: String = question
                 .options
                 .iter()
                 .map(|opt| format!("<option value=\"{}\">{}</option>", esc(opt.v), esc(opt.label)))
-                .collect::<String>();
-            format!(
-                "<div class=\"wl-q\" data-q-wrap=\"{}\"{hidden}><label class=\"wl-label\" for=\"wl-{}\">{}</label>{hint}<select id=\"wl-{}\" name=\"{}\" data-q=\"{}\"><option value=\"\">Choose one (optional)</option>{options}</select>{err}</div>",
-                question.id, question.id, esc(question.label), question.id, question.id, question.id
-            )
+                .collect();
+            field(format!(
+                "<select {control}><option value=\"\">Choose one (optional)</option>{options}</select>"
+            ))
         }
-        "plans" => {
-            let cards = [
-                ("studio", "Studio", "£9.99", "25%", "£177.51"),
-                ("studio_pro", "Studio Pro", "£24.99", "15%", "£187.51"),
-                ("publisher", "Publisher", "£49.99", "8%", "£180.01"),
-            ]
-            .into_iter()
-            .map(|(id, name, price, commission, earn)| {
-                format!(
-                    "<label class=\"wl-plan\" data-plan=\"{id}\"><input type=\"radio\" name=\"pricing_plan\" value=\"{id}\" data-q=\"pricing_plan\"><span class=\"wl-plan-body\"><span class=\"wl-plan-name\">{name}</span><span class=\"wl-plan-row\"><span>Monthly price</span><b>{price}</b></span><span class=\"wl-plan-row\"><span>Commission</span><b>{commission}</b></span><span class=\"wl-plan-row wl-plan-earn\"><span>Your monthly earnings</span><b>{earn}</b></span></span></label>"
-                )
-            })
-            .collect::<String>();
-            let extras = question
-                .options
-                .iter()
-                .map(|opt| {
-                    format!(
-                        "<label class=\"wl-opt\" data-opt=\"{}\"><input type=\"radio\" name=\"pricing_plan\" value=\"{}\" data-q=\"pricing_plan\"><span class=\"wl-opt-text\">{}</span></label>",
-                        esc(opt.v), esc(opt.v), esc(opt.label)
-                    )
-                })
-                .collect::<String>();
-            format!(
-                "<fieldset class=\"wl-q wl-plans-q\" data-q-wrap=\"{}\"{hidden}><legend>{}</legend>{hint}<div class=\"wl-plans\">{cards}</div><div class=\"wl-opts wl-extras\">{extras}</div>{err}</fieldset>",
-                question.id,
-                esc(question.label)
-            )
-        }
-        "radio" | "checkbox" => {
-            let multi = question.kind == "checkbox";
-            let options = question
-                .options
-                .iter()
-                .map(|opt| {
-                    format!(
-                        "<label class=\"wl-opt\" data-opt=\"{}\"><input type=\"{}\" name=\"{}\" value=\"{}\" data-q=\"{}\"><span class=\"wl-opt-text\">{}</span></label>",
-                        esc(opt.v),
-                        if multi { "checkbox" } else { "radio" },
-                        question.id,
-                        esc(opt.v),
-                        question.id,
-                        esc(opt.label)
-                    )
-                })
-                .collect::<String>();
-            format!(
-                "<fieldset class=\"wl-q\" data-q-wrap=\"{}\"{hidden}><legend>{}</legend>{hint}<div class=\"wl-opts{}\">{options}</div>{err}</fieldset>",
-                question.id,
-                esc(question.label),
-                if question.layout == "grid" { " is-grid" } else { "" }
-            )
-        }
-        _ => String::new(),
+        "check" => format!(
+            "<div class=\"wl-q\" {wrap}><label class=\"wl-opt\"><input type=\"checkbox\" {control}{required}><span class=\"wl-opt-text\">{label}</span></label>{hint}{err}</div>"
+        ),
+        "plans" => format!(
+            "<fieldset class=\"wl-plans-q wl-q\" {wrap} {described}><legend>{label}</legend>{hint}<div class=\"wl-plans\">{}</div><div class=\"wl-opts wl-extras\">{}</div>{err}</fieldset>",
+            plan_cards(),
+            options_html(question, "radio")
+        ),
+        kind => format!(
+            "<fieldset class=\"wl-q\" {wrap} {described}><legend>{label}</legend>{hint}<div class=\"wl-opts{}\">{}</div>{err}</fieldset>",
+            if question.layout == "grid" { " is-grid" } else { "" },
+            options_html(question, kind)
+        ),
     }
 }
 
-fn restore_answers(step: &Step) {
-    STATE.with(|state| {
-        let answers = state.borrow().answers.clone();
-        for question in step.questions {
-            let Some(value) = answers.get(question.id) else {
-                continue;
-            };
-            match question.kind {
-                "checkbox" => {
-                    if let Some(rows) = value.as_array() {
-                        for row in rows {
-                            if let Some(v) = row.as_str() {
-                                if let Some(input) = bind::document()
-                                    .query_selector(&format!(
-                                        "input[name=\"{}\"][value=\"{}\"]",
-                                        question.id, v
-                                    ))
-                                    .ok()
-                                    .flatten()
-                                {
-                                    bind::set_control(&input, "true");
-                                }
-                            }
-                        }
-                    }
-                }
-                "check" => {
-                    if value.as_bool() == Some(true) {
-                        if let Some(input) = by_id(&format!("wl-{}", question.id)) {
-                            bind::set_control(&input, "true");
-                        }
-                    }
-                }
-                "radio" | "plans" => {
-                    if let Some(v) = value.as_str() {
-                        if let Some(input) = bind::document()
-                            .query_selector(&format!(
-                                "input[name=\"{}\"][value=\"{}\"]",
-                                question.id, v
-                            ))
-                            .ok()
-                            .flatten()
-                        {
-                            bind::set_control(&input, "true");
-                        }
-                    }
-                }
-                _ => {
-                    if let Some(el) = by_id(&format!("wl-{}", question.id)).or_else(|| {
-                        bind::document()
-                            .query_selector(&format!("[name=\"{}\"]", question.id))
-                            .ok()
-                            .flatten()
-                    }) {
-                        bind::set_control(&el, value.as_str().unwrap_or(""));
-                    }
-                }
-            }
-        }
-    });
+/// The question's controls: one, or one for each option.
+fn inputs(question: &Question) -> Vec<HtmlElement> {
+    bind::all(&format!("#wl-form [name=\"{}\"]", question.id))
 }
 
-fn collect() {
-    let index = step_index();
-    let step = &STEPS[index];
-    STATE.with(|state| {
-        let mut state = state.borrow_mut();
-        for question in step.questions {
-            match question.kind {
-                "info" | "heading" | "privacy" => {}
-                "checkbox" => {
-                    let mut values = Vec::new();
-                    for input in query_all(&format!("input[name=\"{}\"]:checked", question.id)) {
-                        if let Ok(box_el) = input.dyn_into::<web_sys::HtmlInputElement>() {
-                            values.push(json!(box_el.value()));
-                        }
-                    }
-                    state.answers.insert(question.id.into(), json!(values));
-                }
-                "check" => {
-                    let on = by_id(&format!("wl-{}", question.id))
-                        .map(|el| bind::checked(&el))
-                        .unwrap_or(false);
-                    state.answers.insert(question.id.into(), json!(on));
-                }
-                "radio" | "plans" => {
-                    let picked = bind::document()
-                        .query_selector(&format!("input[name=\"{}\"]:checked", question.id))
-                        .ok()
-                        .flatten()
-                        .and_then(|el| el.dyn_into::<web_sys::HtmlInputElement>().ok())
-                        .map(|el| el.value())
-                        .unwrap_or_default();
-                    state.answers.insert(question.id.into(), json!(picked));
-                }
-                _ => {
-                    let value = by_id(&format!("wl-{}", question.id))
-                        .map(|el| bind::control_value(&el))
-                        .unwrap_or_default();
-                    state.answers.insert(question.id.into(), json!(value));
-                }
+fn as_input(el: &HtmlElement) -> Option<&HtmlInputElement> {
+    el.dyn_ref()
+}
+
+fn restore_answers(step: &Step, answers: &Answers) {
+    for question in step.questions {
+        let Some(value) = answers.get(question.id) else {
+            continue;
+        };
+        for control in inputs(question) {
+            match (question.kind, as_input(&control)) {
+                ("checkbox", Some(input)) => input
+                    .set_checked(waitlist::list(answers, question.id).contains(&&*input.value())),
+                ("check", Some(input)) => input.set_checked(value == true),
+                ("radio" | "plans", Some(input)) => input.set_checked(*value == *input.value()),
+                _ => bind::set_control(&control, value.as_str().unwrap_or("")),
             }
         }
-    });
+    }
+}
+
+/// What the page holds for a question now, or nothing if the question takes no answer.
+fn read_answer(question: &Question) -> Option<Value> {
+    let controls = inputs(question);
+    let picked = || {
+        controls
+            .iter()
+            .filter_map(as_input)
+            .filter(|input| input.checked())
+            .map(HtmlInputElement::value)
+    };
+    let first = controls.first()?;
+    Some(match question.kind {
+        "checkbox" => json!(picked().collect::<Vec<_>>()),
+        "check" => json!(bind::checked(first)),
+        "radio" | "plans" => json!(picked().next().unwrap_or_default()),
+        _ => json!(bind::control_value(first)),
+    })
+}
+
+/// Take in the whole step. A browser that fills in a form may not report each field.
+fn collect() {
+    for question in STEPS[step_index()].questions {
+        if let Some(value) = read_answer(question) {
+            change(|form| form.answers.insert(question.id.into(), value));
+        }
+    }
     persist();
 }
 
-fn sync_visibility() {
+fn answer_changed(event: Event) {
+    let Some(control) = bind::hit(&event, "[data-q]") else {
+        return;
+    };
+    let id = control.get_attribute("data-q").unwrap_or_default();
     let step = &STEPS[step_index()];
+    let Some(question) = step.questions.iter().find(|question| question.id == id) else {
+        return;
+    };
+    let Some(value) = read_answer(question) else {
+        return;
+    };
+    change(|form| {
+        form.answers.insert(id.clone(), value);
+        form.failed = false;
+    });
+    mark(question, None);
+    let answers = read(|form| form.answers.clone());
     for question in step.questions {
-        if let Some(el) = bind::document()
-            .query_selector(&format!("[data-q-wrap=\"{}\"]", question.id))
-            .ok()
-            .flatten()
-        {
-            if shown(question.when) {
-                let _ = el.remove_attribute("hidden");
-            } else {
-                let _ = el.set_attribute("hidden", "");
-            }
+        if let Some(wrap) = wrap_of(question) {
+            flag_attr(&wrap, "hidden", !waitlist::shown(question.when, &answers));
+        }
+    }
+    persist();
+    update_chrome();
+    say("", false);
+}
+
+fn wrap_of(question: &Question) -> Option<HtmlElement> {
+    bind::find(&format!("#wl-body [data-q-wrap=\"{}\"]", question.id))
+}
+
+/// Show or take away what is wrong with an answer.
+fn mark(question: &Question, message: Option<&str>) {
+    let Some(wrap) = wrap_of(question) else {
+        return;
+    };
+    let _ = wrap
+        .class_list()
+        .toggle_with_force("is-invalid", message.is_some());
+    if let Some(err) = bind::find_in(&wrap, ".wl-err") {
+        err.set_text_content(Some(message.unwrap_or("")));
+        flag_attr(&err, "hidden", message.is_none());
+    }
+    // A group of boxes has no single control to blame.
+    if question.kind == "checkbox" {
+        return;
+    }
+    if let Some(control) = inputs(question).first() {
+        if message.is_some() {
+            let _ = control.set_attribute("aria-invalid", "true");
+        } else {
+            let _ = control.remove_attribute("aria-invalid");
         }
     }
 }
 
+/// Point out every missing answer and go to the first.
+fn step_is_complete() -> bool {
+    let answers = read(|form| form.answers.clone());
+    let wrong: Vec<_> = STEPS[step_index()]
+        .questions
+        .iter()
+        .filter(|question| waitlist::shown(question.when, &answers))
+        .filter_map(|question| Some((question, waitlist::problem(question, &answers)?)))
+        .collect();
+    for (question, message) in &wrong {
+        mark(question, Some(message));
+    }
+    let Some((first, _)) = wrong.first() else {
+        return true;
+    };
+    if let Some(control) = inputs(first).first() {
+        bind::focus_still(control);
+    }
+    if let Some(wrap) = wrap_of(first) {
+        let options = web_sys::ScrollIntoViewOptions::new();
+        options.set_block(web_sys::ScrollLogicalPosition::Nearest);
+        wrap.scroll_into_view_with_scroll_into_view_options(&options);
+    }
+    say(
+        &if wrong.len() == 1 {
+            "One answer is needed before you continue.".to_string()
+        } else {
+            format!("{} answers are needed before you continue.", wrong.len())
+        },
+        true,
+    );
+    false
+}
+
+/// The progress line, the bar and the buttons.
 fn update_chrome() {
-    let (phase, signup) = STATE.with(|state| {
-        let state = state.borrow();
-        (state.phase.clone(), state.signup.clone())
-    });
     let index = step_index();
     let last = index + 1 == STEPS.len();
-    if phase == "done" {
-        set_text(
-            "wl-progress",
-            if signup == "preview" {
-                "Finished, not sent"
-            } else {
-                "Finished"
-            },
-        );
-    } else if phase == "invite" {
-        set_text(
-            "wl-progress",
-            if signup == "preview" {
-                "Step 1 of 4 · not sent"
-            } else {
-                "Step 1 of 4 · done, you're on the list"
-            },
-        );
-    } else if phase == "signup" {
-        set_text("wl-progress", "Step 1 of 4 · Join the waitlist");
-    } else {
-        set_text(
-            "wl-progress",
-            &format!("Step {} of 4 · optional", index + 1),
-        );
+    let (phase, preview, sending, failed) = read(|form| {
+        (
+            form.phase.clone(),
+            form.signup == "preview",
+            form.sending,
+            form.failed,
+        )
+    });
+    let optional = format!("Step {} of {} · optional", index + 1, STEPS.len());
+    let (progress, reached) = match (phase.as_str(), preview) {
+        ("done", true) => ("Finished, not sent", STEPS.len()),
+        ("done", false) => ("Finished", STEPS.len()),
+        ("invite", true) => ("Step 1 of 4 · not sent", 1),
+        ("invite", false) => ("Step 1 of 4 · done, you're on the list", 1),
+        ("signup", _) => ("Step 1 of 4 · Join the waitlist", 1),
+        _ => (optional.as_str(), index + 1),
+    };
+    set_text("wl-progress", progress);
+    if let Some(bar) = bind::html_by_id("wl-bar-fill") {
+        bind::style(&bar, "width", &format!("{}%", reached * 100 / STEPS.len()));
     }
-    if let Some(bar) = by_id("wl-bar-fill") {
-        let width = if phase == "done" {
-            100
-        } else {
-            ((index + 1) * 100) / STEPS.len()
-        };
-        if let Ok(el) = bar.dyn_into::<HtmlElement>() {
-            let _ = el.style().set_property("width", &format!("{width}%"));
-        }
+    let research = phase == "research";
+    if let Some(foot) = bind::find("#wl-form .wl-foot") {
+        flag_attr(&foot, "hidden", !research && phase != "signup");
     }
-    let in_steps = phase == "signup" || phase == "research";
-    if let Some(foot) = bind::document().query_selector(".wl-foot").ok().flatten() {
-        if in_steps {
-            let _ = foot.remove_attribute("hidden");
-        } else {
-            let _ = foot.set_attribute("hidden", "");
-        }
-    }
-    set_hidden_id("wl-back", phase != "research");
-    set_hidden_id("wl-skips", phase != "research");
-    set_hidden_id("wl-skip", last);
+    bind::show("wl-back", research);
+    bind::show("wl-skips", research);
+    bind::show("wl-skip", !last);
     set_text(
         "wl-rest",
         if last {
@@ -1496,33 +636,58 @@ fn update_chrome() {
             "Skip the rest"
         },
     );
-    let label = if phase == "signup" {
-        "Join the waitlist"
-    } else if last {
-        "Finish"
-    } else {
-        "Next →"
-    };
-    set_text("wl-next", label);
-}
-
-fn set_hidden_id(id: &str, hidden: bool) {
-    if let Some(el) = by_id(id) {
-        if hidden {
-            let _ = el.set_attribute("hidden", "");
-        } else {
-            let _ = el.remove_attribute("hidden");
+    set_text(
+        "wl-next",
+        match phase.as_str() {
+            _ if sending => "Sending…",
+            "signup" if failed => "Try again",
+            "signup" => "Join the waitlist",
+            _ if last && failed => "Try again",
+            _ if last => "Finish",
+            _ => "Next →",
+        },
+    );
+    for id in ["wl-next", "wl-back", "wl-skip", "wl-rest"] {
+        if let Some(button) = by_id(id) {
+            flag_attr(&button, "disabled", sending);
         }
     }
+    set_attr("wl-next", "aria-busy", bind::yes(sending));
+}
+
+fn go(delta: i32) {
+    change(|form| form.failed = false);
+    say("", false);
+    let target = step_index() as i32 + delta;
+    if target < 1 {
+        // The signup is done, so Back from the first optional step shows the invitation again.
+        change(|form| {
+            form.phase = "invite".into();
+            form.current = "join".into();
+        });
+        persist();
+        render_invite();
+        return;
+    }
+    let index = (target as usize).min(STEPS.len() - 1);
+    change(|form| form.current = STEPS[index].id.into());
+    persist();
+    render_step();
 }
 
 fn submit() {
+    let action = waitlist::submit_action(
+        &read(|form| form.phase.clone()),
+        step_index() + 1 == STEPS.len(),
+    );
+    if action == SubmitAction::Ignore || read(|form| form.sending) {
+        return;
+    }
     collect();
-    let (phase, last) = STATE.with(|state| {
-        let state = state.borrow();
-        (state.phase.clone(), step_index() + 1 == STEPS.len())
-    });
-    match submit_action(&phase, last) {
+    if !step_is_complete() {
+        return;
+    }
+    match action {
         SubmitAction::Ignore => {}
         SubmitAction::Signup => submit_signup(),
         SubmitAction::ResearchNext => go(1),
@@ -1531,129 +696,115 @@ fn submit() {
 }
 
 fn submit_signup() {
-    let email = STATE.with(|state| {
-        state
-            .borrow()
-            .answers
-            .get("email")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string()
-    });
-    let roles = roles();
-    let consent = STATE.with(|state| {
-        state
-            .borrow()
-            .answers
-            .get("consent_email")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false)
-    });
-    if let Some(problem) = signup_problem(&email, &roles, consent) {
-        set_text("wl-status", problem);
-        return;
+    let filled = bind::find("#wl-form [name=\"company_website\"]")
+        .is_some_and(|field| !bind::control_value(&field).is_empty());
+    if filled {
+        change(|form| form.bot = true);
     }
-    let _ = signup_payload(
-        &respondent_id(),
-        &email,
-        &roles,
-        &bind::window()
-            .location()
-            .pathname()
-            .unwrap_or_else(|_| "/".into()),
-        &js_sys::Date::new_0()
-            .to_iso_string()
-            .as_string()
-            .unwrap_or_default(),
-    );
-    STATE.with(|state| {
-        let mut state = state.borrow_mut();
-        state.signup = "preview".into();
-        state.phase = "invite".into();
-    });
-    persist();
-    render_invite();
-}
-
-fn go(delta: i32) {
-    let target = step_index() as i32 + delta;
-    if target < 1 {
-        STATE.with(|state| {
-            let mut state = state.borrow_mut();
-            state.phase = "invite".into();
-            state.current = "join".into();
+    send("signup", |outcome| {
+        change(|form| {
+            form.signup = outcome.into();
+            form.phase = "invite".into();
         });
         persist();
-        render_invite();
-        return;
-    }
-    let index = (target as usize).min(STEPS.len() - 1);
-    STATE.with(|state| state.borrow_mut().current = STEPS[index].id.to_string());
-    persist();
-    render_step();
+        if dialog_open() {
+            render_invite();
+        }
+    });
 }
 
 fn finish_research(via: &str) {
-    collect();
-    let (email, roles, followup, seen) = STATE.with(|state| {
-        let state = state.borrow();
-        (
-            state
-                .answers
-                .get("email")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string(),
-            roles(),
-            state
-                .answers
-                .get("contact_research")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false),
-            state.seen.clone(),
+    change(|form| form.via = via.into());
+    let done = |outcome: &str| {
+        change(|form| {
+            form.research = outcome.into();
+            form.phase = "done".into();
+        });
+        persist();
+        if dialog_open() {
+            render_done();
+        }
+    };
+    if read(|form| waitlist::has_research(&form.answers)) {
+        send("research", done);
+    } else {
+        done("skipped");
+    }
+}
+
+fn dialog_open() -> bool {
+    by_id("waitlist").is_some_and(|dialog| dialog.has_attribute("open"))
+}
+
+fn payload(stage: &str) -> Value {
+    let respondent = respondent_id();
+    let page = bind::window().location().pathname().unwrap_or_default();
+    let now = String::from(js_sys::Date::new_0().to_iso_string());
+    let sender = Sender {
+        respondent_id: &respondent,
+        page: &page,
+        submitted_at: &now,
+    };
+    if stage == "signup" {
+        return read(|form| waitlist::signup_payload(&sender, &form.answers));
+    }
+    let experiment = experiment();
+    read(|form| {
+        waitlist::research_payload(
+            &sender,
+            &form.answers,
+            &form.seen,
+            &form.current,
+            &form.via,
+            &experiment,
         )
+    })
+}
+
+/// Post one document to the address in the form's `data-endpoint`. `done` hears "sent", or
+/// "preview" while the page has no address. After a failure everything stays as it was typed.
+fn send(stage: &'static str, done: impl FnOnce(&str) + 'static) {
+    let endpoint = by_id("wl-form")
+        .and_then(|form| form.get_attribute("data-endpoint"))
+        .unwrap_or_default();
+    if read(|form| form.bot) {
+        return done("sent");
+    }
+    if endpoint.is_empty() {
+        return done("preview");
+    }
+    change(|form| {
+        form.sending = true;
+        form.failed = false;
     });
-    let mut answers = Map::new();
-    STATE.with(|state| {
-        for (key, value) in &state.borrow().answers {
-            if ["email", "roles", "consent_email", "contact_research"].contains(&key.as_str()) {
-                continue;
-            }
-            let answered = match value {
-                Value::Array(rows) => !rows.is_empty(),
-                Value::String(text) => !text.trim().is_empty(),
-                Value::Bool(flag) => *flag,
-                _ => false,
-            };
-            if answered {
-                answers.insert(key.clone(), value.clone());
-            }
+    say("Sending…", false);
+    update_chrome();
+    let body = payload(stage).to_string();
+    bind::post_json(&endpoint, &body, SEND_TIMEOUT_MS, move |answer| {
+        change(|form| form.sending = false);
+        let Err(failure) = answer else {
+            return done("sent");
+        };
+        change(|form| form.failed = true);
+        if !dialog_open() {
+            return;
+        }
+        let what = if stage == "signup" {
+            "We couldn't save your place"
+        } else {
+            "We couldn't send your answers"
+        };
+        let why = if failure == "AbortError" {
+            " (it took too long)"
+        } else {
+            ""
+        };
+        say(&format!("{what}{why}. Everything you typed is still here. Check your connection and try again."), true);
+        update_chrome();
+        if let Some(next) = bind::html_by_id("wl-next") {
+            let _ = next.focus();
         }
     });
-    let _ = research_payload(
-        &respondent_id(),
-        &email,
-        &roles,
-        "/",
-        "",
-        &answers,
-        followup,
-        &seen,
-        via,
-        &STATE.with(|state| state.borrow().current.clone()),
-    );
-    STATE.with(|state| {
-        let mut state = state.borrow_mut();
-        state.via = via.to_string();
-        state.research = if answers.is_empty() && !followup {
-            "skipped".into()
-        } else {
-            "preview".into()
-        };
-        state.phase = "done".into();
-    });
-    persist();
-    render_done();
 }
 
 fn preview_actions(edit_id: &str) -> String {
@@ -1662,74 +813,92 @@ fn preview_actions(edit_id: &str) -> String {
     )
 }
 
-fn render_invite() {
-    let html = format!(
-        "<p class=\"wl-kicker\">Preview only</p><h3 class=\"wl-title\" id=\"wl-step-title\" tabindex=\"-1\">Sign-ups aren't connected yet in this preview</h3><p class=\"wl-lead\">Nothing was sent and nothing was stored. Your sign-up is only in this page. Copy or download it so it isn't lost.</p>{}<div class=\"wl-invite\"><h4 class=\"wl-group\">Help shape Enedi (about 3 minutes, optional)</h4><p>Three short steps: what you'd use Enedi for, some pricing research, and a little background. Skip anything you like.</p><p class=\"wl-actions\"><button type=\"button\" class=\"btn btn-primary\" id=\"wl-research\">Help shape Enedi →</button><button type=\"button\" class=\"btn btn-line\" id=\"wl-decline\">No thanks, I'm done</button></p></div>",
-        preview_actions("wl-edit-signup")
-    );
-    set_html("wl-body", &html);
-    set_text("wl-status", "");
+fn show_screen(html: &str) {
+    draw(html);
+    say("", false);
     update_chrome();
+    focus_heading();
+}
+
+fn render_invite() {
+    let mut html = if read(|form| form.signup == "sent") {
+        title("Step 1 done", "You're on the list.")
+            + &paragraph("wl-lead", "Your place is secured. We'll email you about access to Enedi. Nothing more is needed from you.")
+    } else {
+        title("Preview only", "Sign-ups aren't connected yet in this preview")
+            + &paragraph("wl-lead", "Nothing was sent and nothing was stored. Your sign-up is only in this page. Copy or download it so it isn't lost.")
+            + &preview_actions("wl-edit-signup")
+    };
+    html.push_str("<div class=\"wl-invite\"><h4 class=\"wl-group\">Help shape Enedi (about 3 minutes, optional)</h4><p>Three short steps: what you'd use Enedi for, some pricing research, and a little background. Skip anything you like.</p><p class=\"wl-actions\"><button type=\"button\" class=\"btn btn-primary\" id=\"wl-research\">Help shape Enedi →</button><button type=\"button\" class=\"btn btn-line\" id=\"wl-decline\">No thanks, I'm done</button></p></div>");
+    show_screen(&html);
 }
 
 fn render_done() {
-    let html = format!(
-        "<p class=\"wl-kicker\">Preview only</p><h3 class=\"wl-title\" id=\"wl-step-title\" tabindex=\"-1\">Finished, but nothing was sent</h3><p class=\"wl-lead\">Sign-ups aren't connected yet in this preview. Nothing was sent and nothing was stored. Your answers are only in this page. Copy or download them so they aren't lost.</p>{}<p class=\"wl-links\"><a class=\"link-go\" href=\"slipway-starter.yaml\" download>Download the Slipway starter ↓</a> <button type=\"button\" class=\"link-go\" id=\"wl-film\">Watch the walkthrough →</button></p>",
-        preview_actions("wl-edit-research")
-    );
-    set_html("wl-body", &html);
-    set_text("wl-status", "");
-    update_chrome();
+    let (signed_up, answered) = read(|form| (form.signup == "sent", form.research == "sent"));
+    let mut html = if signed_up {
+        let mut html = title("All done", "Thank you.")
+            + &paragraph("wl-lead", "Your place on the waitlist was secured when you joined, at step 1. We'll email you about access to Enedi.");
+        if answered {
+            html.push_str(&paragraph("wl-note", "Your research answers are in too, and they will help shape what we build. If you ticked the box, we may follow up."));
+        } else {
+            html.push_str(&paragraph(
+                "wl-note",
+                "You skipped the research, which is fine. It changes nothing about your place.",
+            ));
+            html.push_str("<p class=\"wl-actions\"><button type=\"button\" class=\"link-go\" id=\"wl-resume\">Help shape Enedi after all →</button></p>");
+        }
+        html + &paragraph("wl-lead", "Until then, you can try what is already here.")
+    } else {
+        title("Preview only", "Finished, but nothing was sent")
+            + &paragraph("wl-lead", "Sign-ups aren't connected yet in this preview. Nothing was sent and nothing was stored. Your answers are only in this page. Copy or download them so they aren't lost.")
+            + &preview_actions("wl-edit-research")
+    };
+    html.push_str("<p class=\"wl-links\"><a class=\"link-go\" href=\"slipway-starter.yaml\" download>Download the Slipway starter ↓</a><button type=\"button\" class=\"link-go\" id=\"wl-film\">Watch the walkthrough →</button></p>");
+    show_screen(&html);
 }
 
 fn answers_json() -> String {
-    let (email, roles) = STATE.with(|state| {
-        let state = state.borrow();
-        (
-            state
-                .answers
-                .get("email")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string(),
-            roles(),
-        )
-    });
-    let research = STATE.with(|state| state.borrow().research == "preview");
-    if research {
-        let mut answers = Map::new();
-        STATE.with(|state| {
-            answers = state.borrow().answers.clone();
-        });
-        research_payload(
-            &respondent_id(),
-            &email,
-            &roles,
-            "/",
-            "",
-            &answers,
-            false,
-            &STATE.with(|state| state.borrow().seen.clone()),
-            "finish",
-            "background",
-        )
-        .to_string()
+    let stage = if read(|form| form.research == "preview") {
+        "research"
     } else {
-        signup_payload(&respondent_id(), &email, &roles, "/", "").to_string()
-    }
+        "signup"
+    };
+    serde_json::to_string_pretty(&payload(stage)).unwrap_or_default()
 }
 
 fn copy_answers() {
-    let text = answers_json();
-    let clipboard = bind::window().navigator().clipboard();
-    let _ = clipboard.write_text(&text);
-    set_text("wl-status", "Answers copied to the clipboard.");
+    bind::copy_text(&answers_json(), |copied| {
+        let Some(area) = by_id("wl-copy-area") else {
+            return;
+        };
+        if copied {
+            area.set_inner_html("");
+            return say("Answers copied to the clipboard.", false);
+        }
+        area.set_inner_html(&format!(
+            "<textarea class=\"wl-copy-box\" readonly rows=\"8\" aria-label=\"Your answers as JSON\">{}</textarea>",
+            esc(&answers_json())
+        ));
+        if let Some(text) = bind::find_in(&area, "textarea") {
+            let _ = text.focus();
+            if let Some(text) = text.dyn_ref::<web_sys::HtmlTextAreaElement>() {
+                text.select();
+            }
+        }
+        say(
+            "Your browser wouldn't copy automatically. Your answers are selected below.",
+            false,
+        );
+    });
 }
 
 fn download_answers() {
-    set_text(
-        "wl-status",
-        "Answers downloaded as enedi-waitlist-answers.json.",
+    let saved = bind::save_file(
+        "enedi-waitlist-answers.json",
+        "application/json",
+        &answers_json(),
     );
-    let _ = CONSENT_ID;
+    if saved.is_ok() {
+        say("Answers downloaded as enedi-waitlist-answers.json.", false);
+    }
 }

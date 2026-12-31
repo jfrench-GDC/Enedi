@@ -680,7 +680,7 @@ body.press .colophon { margin: var(--sp-4) 0 0; padding-top: var(--sp-3); border
 
 /* ---- Phone condensing pass ------------------------------------------------------------
    Same words, same controls; a shorter scroll on a phone (700px and below). The desktop layout above is untouched.
-   Detail that is not the point of a section folds into a `details.mfold` (open in the markup, folded by sections.js on a
+   Detail that is not the point of a section folds into a `details.mfold` (open in the markup, folded by web/src/sections.rs on a
    phone), so it stays in the page for search and screen readers. Rows of cards become sideways strips. */
 @media (min-width: 701px) { details.mfold > summary { display: none; } }
 .pane-cap > p { margin: 0; }
@@ -927,7 +927,7 @@ body.press .colophon { margin: var(--sp-4) 0 0; padding-top: var(--sp-3); border
   .model h3 { margin-bottom: .3rem; }
 }
 
-/* The engine's four stages follow the visitor's own turn in the demo (see minster.js drawEngine). The boxes keep one
+/* The engine's four stages follow the visitor's own turn in the demo (see web/src/minster.rs). The boxes keep one
    minimum height whatever is written in them, so the section does not move when a turn replaces the example. */
 .turn-label { margin: 0 0 var(--sp-3); font: 1.05rem/1.4 var(--serif); color: #C4AA88; }
 .turn-label a { padding-block: .78rem; color: var(--paper); text-decoration-color: #C4AA88; text-underline-offset: .22em; } /* an inline link, with a 44px target */
