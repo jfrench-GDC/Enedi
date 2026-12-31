@@ -826,6 +826,7 @@ fn an_adventure_adds_things_to_do_and_settles_what_a_check_asks() {
     let lift = "play-journeys-doings-0";
     a.click(&format!("{lift}-place-gate"));
     a.click(&format!("{lift}-quiet"));
+    a.click(&format!("{lift}-needs-add-foe"));
     a.click(&format!("{lift}-check"));
     a.click(&format!("{lift}-check-uses-try"));
     assert!(
@@ -845,6 +846,7 @@ fn an_adventure_adds_things_to_do_and_settles_what_a_check_asks() {
     let fog = json!([{"do": "climate", "climate": "fog", "place": "gate"}]);
     assert_eq!(made["beats"][0]["gives"], fog, "{made}");
     let deed = &made["doings"][0];
+    assert_eq!(deed["needs"], json!([{"is": "foe", "not": true}]));
     assert_eq!(
         (&deed["place"], &deed["quiet"]),
         (&json!("gate"), &json!(true))

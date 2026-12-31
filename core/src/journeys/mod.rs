@@ -229,6 +229,11 @@ pub enum Need {
         #[serde(default, skip_serializing_if = "is_false")]
         not: bool,
     },
+    /// A foe still stands beside whoever acts.
+    Foe {
+        #[serde(default, skip_serializing_if = "is_false")]
+        not: bool,
+    },
 }
 
 /// The number of foes still standing beside whoever acts, so a rule can tell a

@@ -1523,6 +1523,7 @@ play:
     - id: question-the-skiffman
       person: the-captain
       label: Ask the skiffman what he saw (1 Insight)
+      needs: [&no-foe { is: foe, not: true }]
       limit: 1
       cost: [{ resource: insight, amount: 1 }]
       says: >
@@ -1532,7 +1533,7 @@ play:
     - id: ask-for-the-knife
       person: the-captain
       label: Speak to the fear in him and ask for the knife
-      needs: [&no-knife { is: item, item: knife, not: true }]
+      needs: [*no-foe, &no-knife { is: item, item: knife, not: true }]
       check: { uses: attempt, settled: { paid: Insight, target: Fair (11) } }
       success: [{ do: gain, item: knife }]
       failure: [{ do: learn, fact: knife-refused }]
@@ -1543,7 +1544,7 @@ play:
       person: the-captain
       label: Tear the knife off his belt
       quiet: true
-      needs: [*no-knife, { is: fact, fact: knife-refused }]
+      needs: [*no-foe, *no-knife, { is: fact, fact: knife-refused }]
       check: { uses: attempt, settled: { paid: Brawn, target: Fair (11) } }
       success: [{ do: gain, item: knife }, { do: change, resource: sanity, by: -1 }, *skiff-leaves, *skiff-gone]
       says: >
@@ -1552,6 +1553,7 @@ play:
     - id: send-him-away
       person: the-captain
       label: Tell him to go
+      needs: [*no-foe]
       gives: [*skiff-leaves, *skiff-gone]
       says: >
         He does not argue. When the skiff is gone the dock is quieter, and then it is
@@ -1559,6 +1561,7 @@ play:
     - id: ask-craddock
       person: the-inn-keeper
       label: Ask Craddock about the inspector
+      needs: [*no-foe]
       limit: 1
       gives: [&trail { do: learn, fact: lodging-trail }, &address { do: learn, fact: lodging-address }]
       says: >
@@ -1567,6 +1570,7 @@ play:
     - id: press-craddock
       person: the-inn-keeper
       label: Ask what is on his hands
+      needs: [*no-foe]
       limit: 1
       gives: [{ do: learn, fact: craddock-decline }, { do: change, resource: sanity, by: -1 }]
       says: >
@@ -1575,6 +1579,7 @@ play:
     - id: ask-hale
       person: the-warehouse-night-watchman
       label: Ask Hale about the crates with the red seal
+      needs: [*no-foe]
       limit: 1
       gives: [{ do: learn, fact: hale-seal }]
       says: >
@@ -1583,7 +1588,7 @@ play:
     - id: challenge-ainsley
       person: the-abbey-minister
       label: Tell Ainsley that what he preaches is a sickness
-      needs: [{ is: fact, fact: ainsley-pact, not: true }]
+      needs: [*no-foe, { is: fact, fact: ainsley-pact, not: true }]
       check: { uses: attempt, settled: { paid: Insight, target: Hard (14) } }
       success: [{ do: learn, fact: ainsley-pact }]
       failure: [{ do: change, resource: sanity, by: -1 }]
@@ -1593,6 +1598,7 @@ play:
     - id: hear-quilp
       person: the-curio-shop-keeper
       label: Ask Quilp what he is selling
+      needs: [*no-foe]
       limit: 1
       gives: [{ do: learn, fact: quilp-bargain }]
       says: >
@@ -1603,7 +1609,7 @@ play:
       person: the-curio-shop-keeper
       label: Give Quilp the scrap of red wax
       quiet: true
-      needs: [{ is: fact, fact: quilp-bargain }, { is: item, item: red-seal-scrap }]
+      needs: [*no-foe, { is: fact, fact: quilp-bargain }, { is: item, item: red-seal-scrap }]
       gives:
         - { do: lose, item: red-seal-scrap }
         - { do: learn, fact: quilp-third-die }
@@ -1624,7 +1630,7 @@ play:
     - id: read-the-wax
       place: the-dock
       label: Study the mark in the barrel's wax
-      needs: [{ is: fact, fact: sigil-true, not: true }]
+      needs: [*no-foe, { is: fact, fact: sigil-true, not: true }]
       check: { uses: attempt, settled: { paid: Vision, target: Fair (11) } }
       success: [{ do: learn, fact: sigil-true }, { do: change, resource: sanity, by: 1 }]
       failure: [{ do: change, resource: sanity, by: -1 }]
@@ -1757,19 +1763,19 @@ play:
     - id: lodging-receipt
       used:
         label: Follow the lodging receipt
-        needs: [{ is: fact, fact: lodging-address, not: true }]
+        needs: [*no-foe, { is: fact, fact: lodging-address, not: true }]
         gives: [*trail, *address]
         says: Room 3, upper floor, the Harbour Inn. He paid a week.
     - id: inn-matchbook
       used:
         label: Think about where the matchbook came from
-        needs: [{ is: fact, fact: lodging-trail, not: true }]
+        needs: [*no-foe, { is: fact, fact: lodging-trail, not: true }]
         gives: [*trail]
         says: The Harbour Inn. He wrote that it was quiet enough to work there.
     - id: jamerson-notes
       used:
         label: Piece Jamerson's working notes together
-        needs: [{ is: fact, fact: notes-deciphered, not: true }]
+        needs: [*no-foe, { is: fact, fact: notes-deciphered, not: true }]
         gives:
           - { do: learn, fact: lodging-found }
           - { do: aim, aim: Find Jamerson's Lodgings, status: complete }
@@ -1784,19 +1790,19 @@ play:
     - id: jamerson-page-3
       used:
         label: Set the shipment note against what you know
-        needs: [{ is: fact, fact: evidence-warehouse, not: true }]
+        needs: [*no-foe, { is: fact, fact: evidence-warehouse, not: true }]
         gives: [{ do: learn, fact: evidence-warehouse }, *one-proof]
         says: The same seal, from the same city. This was sent here on purpose.
     - id: jamerson-page-8
       used:
         label: Set the page on Ainsley against what you know
-        needs: [{ is: fact, fact: evidence-chapel, not: true }]
+        needs: [*no-foe, { is: fact, fact: evidence-chapel, not: true }]
         gives: [{ do: learn, fact: evidence-chapel }, *one-proof]
         says: He is not warning them about the plague. He is thanking it.
     - id: jamersons-journal
       used:
         label: Read Jamerson's last entry beside him
-        needs: [{ is: fact, fact: jamerson-found, not: true }]
+        needs: [*no-foe, { is: fact, fact: jamerson-found, not: true }]
         gives:
           - { do: learn, fact: jamerson-found }
           - { do: learn, fact: notes-deciphered }
