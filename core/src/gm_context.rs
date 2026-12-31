@@ -405,19 +405,8 @@ fn recalled(
     )
 }
 
-/// Whether a sentence says no to something.
-fn denies(sentence: &str) -> bool {
-    let words = sentence.to_lowercase().replace('’', "'");
-    words
-        .split(|c: char| !c.is_alphanumeric() && c != '\'')
-        .any(|word| {
-            matches!(word, "no" | "not" | "never" | "nothing" | "none") || word.ends_with("n't")
-        })
-}
-
 /// What was said and done since the party came here. Whoever they spoke to
-/// before is somewhere else now. Once a player has found out what someone kept
-/// back, what was denied before is left out: a small model says it again.
+/// before is somewhere else now.
 fn history(
     campaign: &Value,
     transcript: &[Value],
@@ -425,8 +414,6 @@ fn history(
     person: Option<(&SceneGraph, &str)>,
 ) -> Vec<Value> {
     let hidden = hidden(campaign, transcript, line, person);
-    let found_out =
-        person.is_some_and(|(graph, person)| !graph.notes_of(person, "ready_to_tell").is_empty());
     let at = |entry: &Value| entry["at"].as_u64().unwrap_or(0) as usize;
     let arrived = table_facts::lately(campaign)
         .rfind(|entry| entry["moved"] == true)
@@ -445,15 +432,7 @@ fn history(
         let words = text(row, "text");
         match text(row, "role") {
             "gm" | "npc" => {
-                let mut words = ground_speech(words, &hidden);
-                if found_out {
-                    words = words
-                        .lines()
-                        .map(|line| scene_graph::keeping(line, |sentence, _, _| !denies(sentence)))
-                        .filter(|line| !line.is_empty())
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                }
+                let words = ground_speech(words, &hidden);
                 if !words.is_empty() {
                     out.push(json!({"role": "assistant", "content": words}));
                 }
