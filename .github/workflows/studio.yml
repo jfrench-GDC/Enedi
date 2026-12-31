@@ -226,18 +226,28 @@ jobs:
         run: cargo run --locked --manifest-path core/Cargo.toml --example package_windows -- studio/target/release/studio.exe core/target/release/enedi_host.exe dist/web dist/Enedi
       - name: Play the finished app from a blank library to a reopened game
         run: cargo run --locked --manifest-path core/Cargo.toml --example installed_app -- dist/Enedi --report dist/installed-app.json
-      - name: Draw the app's first page
-        shell: bash
+      - name: Open the app's window
+        timeout-minutes: 5
+        shell: pwsh
         run: |
-          dist/Enedi/Enedi.exe --snap dist/home.png --scene home
-          test -s dist/home.png
+          $app = Start-Process dist/Enedi/Enedi.exe -PassThru
+          foreach ($second in 1..60) {
+            Start-Sleep 1
+            $app.Refresh()
+            if ($app.HasExited) { throw "Enedi closed by itself with code $($app.ExitCode)" }
+            if ($app.MainWindowTitle -eq "Enedi") { break }
+          }
+          $title = $app.MainWindowTitle
+          Start-Sleep 5
+          if ($app.HasExited) { throw "Enedi closed soon after it opened" }
+          Stop-Process $app
+          if ($title -ne "Enedi") { throw "No window named Enedi opened, only '$title'" }
+          "Enedi opened its window and stayed open"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: installed-app-windows
-          path: |
-            dist/installed-app.json
-            dist/home.png
+          path: dist/installed-app.json
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         with:
