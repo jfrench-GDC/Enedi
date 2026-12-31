@@ -3,8 +3,10 @@
 //! Semantic markup and stylesheets stay in the HTML pages. DOM and storage live
 //! in [`bind`].
 
+pub mod demo;
 pub mod dice;
 pub mod html;
+pub mod preview;
 pub mod waitlist;
 
 #[cfg(target_arch = "wasm32")]
@@ -12,7 +14,11 @@ mod bind;
 #[cfg(target_arch = "wasm32")]
 mod minster;
 #[cfg(target_arch = "wasm32")]
+mod sections;
+#[cfg(target_arch = "wasm32")]
 mod site;
+#[cfg(target_arch = "wasm32")]
+mod sound;
 #[cfg(target_arch = "wasm32")]
 mod waitlist_ui;
 
