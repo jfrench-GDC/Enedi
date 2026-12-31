@@ -376,6 +376,12 @@ fn start_from(
     if let Some(web) = studio_web_dir() {
         command.env("DM_STUDIO_WEB", web);
     }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // No console window opens for the host.
+        command.creation_flags(0x0800_0000);
+    }
     let mut child = command
         .spawn()
         .map_err(|err| format!("The native host did not start: {err}"))?;

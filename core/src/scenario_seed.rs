@@ -37,26 +37,13 @@ pub fn campaign_from_parts(
         .get("title")
         .and_then(Value::as_str)
         .unwrap_or(campaign_id);
-    let seats = party_seats(source);
     // Before the stamp, which would make a player action of a helper that does not say.
     let document = procedure_document(path, source, beside);
     let document = crate::journeys::bring(&document, source)?;
     let mut document = input_sources::lower(document)?;
     stamp_player_actions(&mut document);
-    let mut campaign = json!({
-        "id": campaign_id,
-        "scenario_id": campaign_id,
-        "title": title,
-        "status": "active",
-        "ruleset": source.get("ruleset").and_then(Value::as_str),
-        "current_location": source.get("starting_location").and_then(Value::as_str),
-        "locations": source.get("locations").cloned().unwrap_or(json!([])),
-        "facts": live_facts(source),
-        "seats": seats,
-        "turn_order": seats,
-        "document": document,
-        "secret": beside.get("secret").cloned(),
-    });
+    let mut campaign = authored(source, campaign_id, title, document);
+    campaign["secret"] = json!(beside.get("secret"));
     let book = source
         .get("ruleset")
         .and_then(Value::as_str)
@@ -71,12 +58,43 @@ pub fn campaign_from_parts(
         campaign["layout"] = layout;
     }
     if let Some(scenario) = scenario {
-        campaign["scenario_revision"] = json!(Store::content_revision(&scenario)?);
-        campaign["progress"] = scenario_play::start(&scenario, &seats);
-        campaign["scenario"] = scenario;
-        scenario_play::begin(&mut campaign);
+        begin(&mut campaign, scenario)?;
     }
     Ok(campaign)
+}
+
+/// The start of a scenario that a saved campaign holds, on rules already in hand.
+pub(crate) fn begun(scenario: &Value, document: &Value) -> Result<Value, String> {
+    let title = scenario["title"].as_str().unwrap_or("");
+    let mut campaign = authored(scenario, "", title, document.clone());
+    begin(&mut campaign, scenario.clone())?;
+    Ok(campaign)
+}
+
+/// What a campaign begins with, before anybody has played.
+fn authored(source: &Value, id: &str, title: &str, document: Value) -> Value {
+    let seats = party_seats(source);
+    json!({
+        "id": id,
+        "scenario_id": id,
+        "title": title,
+        "status": "active",
+        "ruleset": source.get("ruleset").and_then(Value::as_str),
+        "current_location": source.get("starting_location").and_then(Value::as_str),
+        "locations": source.get("locations").cloned().unwrap_or(json!([])),
+        "facts": live_facts(source),
+        "seats": seats,
+        "turn_order": seats,
+        "document": document,
+    })
+}
+
+fn begin(campaign: &mut Value, scenario: Value) -> Result<(), String> {
+    campaign["scenario_revision"] = json!(Store::content_revision(&scenario)?);
+    campaign["progress"] = scenario_play::start(&scenario, &party_seats(&scenario));
+    campaign["scenario"] = scenario;
+    scenario_play::begin(campaign);
+    Ok(())
 }
 
 pub fn scenario_is_catalog(path: &Path) -> Result<bool, String> {

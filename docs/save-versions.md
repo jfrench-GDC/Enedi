@@ -32,6 +32,9 @@ The name is in `procedure_state.executor`.
 | `python` | Refused as an older game |
 | Anything else | Refused as a game from a version that this one does not know |
 
+A save of form 2 or 3 has no live table to go on with. When it is opened with its
+scenario, the game begins again where the scenario does.
+
 `procedure_sessions.executor` repeats the name for tables that the Python host
 ran. An empty value there means `python`. The campaign's own name decides.
 

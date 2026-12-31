@@ -3,6 +3,9 @@
 //! `cargo run` opens the window. `cargo test` drives it headless.
 //! `-- --snap home.png --scene home` renders one surface to a PNG.
 
+// The Windows app opens its own window and no console beside it.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod account;
 mod assets;
 mod audio;

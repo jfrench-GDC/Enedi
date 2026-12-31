@@ -95,3 +95,7 @@ design_token_files = [
   "design/system/tokens.css",
   "design/system/tokens.rs",
 ]
+
+[inventory]
+# Every tracked file that can run and is not Rust, with the milestone that takes it out.
+ledger = "docs/non-rust-files.toml"

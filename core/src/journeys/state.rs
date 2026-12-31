@@ -454,6 +454,7 @@ pub(crate) fn met(
             at_least,
             not,
         } => (tokens(state, actor, token) >= *at_least, *not),
+        Need::Foe { not } => (foes_near(book, state, actor) > 0, *not),
     };
     found != not
 }

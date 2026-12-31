@@ -5,7 +5,7 @@ from contextlib import contextmanager
 import pytest
 
 from tests.test_rebuilt_live import Desk, _held
-from tests.test_shipped_adventures import Seat, adventure
+from tests.test_shipped_adventures import GIFTED, Mayhew, Seat, adventure
 
 
 class Gm(Desk):
@@ -145,6 +145,23 @@ def test_conditions_are_the_books_own(tmp_path):
         assert gm.does("condition", target="pc", remove=named["label"]) == ""
         assert gm.row("party", "pc")["conditions"] == []
         assert named["label"] in gm.does("condition", target="pc", add="on a boat")
+
+
+def test_nobody_talks_or_studies_with_a_foe_on_them(tmp_path):
+    held = ("talk-question-the-skiffman", "talk-ask-for-the-knife", "talk-send-him-away", "do-read-the-wax")
+    with adventure(tmp_path, "nightmare_dicebound", change=GIFTED) as base:
+        gm, me = Gm(base), Mayhew(base)
+        assert me.does("round") == ""
+        assert [me.offer(id_)["blocked"] for id_ in held] == [""] * 4
+        assert gm.does("start_fight", encounter="red-procession") == ""
+        me.look()
+        assert [me.offer(id_)["blocked"] for id_ in held] == ["Not while a foe is on you"] * 4
+        assert "Not while a foe is on you" in me.press("talk-send-him-away")
+        assert me.offer("talk-send-him-away"), "he is still here"
+        me.fight("attack-fist-brawn")
+        assert [me.offer(id_)["blocked"] for id_ in held[2:]] == [""] * 2
+        assert me.does("talk-send-him-away") == ""
+        assert not me.offer("talk-send-him-away")
 
 
 def test_clocks_and_climates_are_the_books_own(tmp_path):

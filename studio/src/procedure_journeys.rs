@@ -437,6 +437,14 @@ const NEEDS: &[Kind] = &[
         ],
         rolls: false,
     },
+    Kind {
+        tag: "foe",
+        title: "A foe here",
+        needs: None,
+        blank: |_| json!({"is": "foe", "not": true}),
+        fields: &[Flag("not", "Must be clear of foes")],
+        rolls: false,
+    },
 ];
 
 const COST: &[Field] = &[

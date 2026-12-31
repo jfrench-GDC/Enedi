@@ -8,6 +8,7 @@ mod architecture;
 mod dependencies;
 mod design;
 mod gitops;
+mod inventory;
 mod migration;
 mod process;
 mod quality;
@@ -43,6 +44,7 @@ struct Quality {
     generated: Generated,
     size_allowance: SizeAllowance,
     push: PushCfg,
+    inventory: inventory::Settings,
 }
 
 /// The register runs every requirement's test and compiles Studio for some of them.
@@ -381,7 +383,65 @@ fn run() -> Result<i32, String> {
             }
             Ok(scan_range(&root, &quality, base, head))
         }
+        "inventory" => list_inventory(&root, &quality, &positionals[1..]),
         other => Err(format!("unknown command {other}")),
+    }
+}
+
+/// The non-Rust files of HEAD against their list. `--complete` also fails while
+/// any of them still has to leave, and `--json` writes the inventory down.
+fn list_inventory(root: &Path, quality: &Quality, args: &[String]) -> Result<i32, String> {
+    let mut complete = false;
+    let mut out = None;
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--complete" => complete = true,
+            "--json" => out = Some(args.next().ok_or("--json needs a file")?),
+            other => return Err(format!("inventory does not know {other}")),
+        }
+    }
+    let ledger = &quality.inventory.ledger;
+    let ledger = inventory::parse(&git_show(root, "HEAD", ledger)?)?;
+    let files = inventory::tracked(root, "HEAD")?;
+    let mut report = Report::new();
+    record_group(&mut report, "inventory", inventory::faults(&ledger, &files));
+    for left in inventory::unfinished(&ledger) {
+        if complete {
+            report.fail("complete", left);
+        } else {
+            report.note("complete", left);
+        }
+    }
+    if let Some(path) = out {
+        let commit = git_text(root, &["rev-parse", "HEAD"])?;
+        let body = inventory::report(&ledger, &files, commit.trim());
+        let text = serde_json::to_string_pretty(&body).map_err(|err| err.to_string())?;
+        fs::write(path, text).map_err(|err| format!("write {path}: {err}"))?;
+    }
+    Ok(report.finish())
+}
+
+/// The staged files against their list. On GitHub the `inventory` command reads the
+/// checked-out commit once. A range does not, because a merge that GitHub makes of two
+/// branches could then never be put right.
+fn run_inventory(root: &Path, quality: &Quality, view: &View, report: &mut Report) {
+    let path = &quality.inventory.ledger;
+    if path.is_empty() || !matches!(view, View::Index | View::Worktree) {
+        return;
+    }
+    let found = git_show(root, "", path)
+        .and_then(|text| inventory::parse(&text))
+        .and_then(|ledger| {
+            let files = inventory::tracked(root, "")?;
+            Ok(inventory::faults(&ledger, &files))
+        });
+    match found {
+        Ok(hits) => {
+            let hits = hits.into_iter().map(|hit| format!("{hit}; see {path}"));
+            record_group(report, "inventory", hits.collect());
+        }
+        Err(err) => report.fail("inventory", format!("{path}: {err}")),
     }
 }
 
@@ -393,6 +453,7 @@ fn print_usage() {
   quality [NAME]
   acceptance [--index|--revision COMMIT] [--record-only]
   contrast
+  inventory [--complete] [--json FILE]
   visual-diff BEFORE AFTER [MAX] [--report FILE]
   review-note --log FILE --sha COMMIT --pr NUMBER [--runner NAME] [--dry-run]"
     );
@@ -890,6 +951,7 @@ fn run_pre_commit_family(
         report,
     );
     run_denylist(root, quality, view, changes, report);
+    run_inventory(root, quality, view, report);
     if clock.over() {
         report.skip(
             "rustfmt",
