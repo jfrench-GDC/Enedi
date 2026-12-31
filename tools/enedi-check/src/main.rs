@@ -1836,7 +1836,6 @@ fn push_tree(
     update: &RefUpdate,
     files: &[String],
 ) -> i32 {
-    let clock = Clock::new(Duration::from_millis(quality.budgets.pre_push_ms));
     let mut report = Report::new();
     report.note(
         "pre-push",
@@ -1861,6 +1860,8 @@ fn push_tree(
             &mut report,
         );
     }
+    // The register has a limit of its own, so the time it takes is not taken from the checks below.
+    let clock = Clock::new(Duration::from_millis(quality.budgets.pre_push_ms));
     let tokens_changed = files.iter().any(|path| {
         quality
             .push
