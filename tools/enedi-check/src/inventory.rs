@@ -29,8 +29,10 @@ const RUNNABLE: &[&str] = &[
 /// setting in TOML can hold a command.
 const NAMED: &[&str] = &["justfile", "Makefile", "package.json"];
 
-/// These name the interpreters in order to find them, and start none.
+/// These name the interpreters in order to find, trap or refuse them, and start none.
 const NAMES_ONLY: &[&str] = &[
+    "core/examples/installed_app.rs",
+    "core/tests/installed_app.rs",
     "docs/non-rust-files.toml",
     "tools/enedi-check/src/inventory.rs",
 ];
