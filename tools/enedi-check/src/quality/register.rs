@@ -298,6 +298,25 @@ fn evidence_error(id: &str, category: &str, spec: &str, root: &Path) -> Option<S
     None
 }
 
+/// An earlier commit may name a pytest, the evidence of its day. Nothing here can run
+/// one, so this reads only that the file was there in that commit and names the
+/// requirement. `None` when the spec is no pytest.
+fn older_evidence(
+    root: &Path,
+    commit: &str,
+    id: &str,
+    category: &str,
+    spec: &str,
+) -> Option<Option<String>> {
+    let file = spec.split("::").next().unwrap_or(spec);
+    let name = file.rsplit('/').next().unwrap_or(file);
+    if spec.starts_with("cargo:") || !name.ends_with(".py") || !name.contains("test") {
+        return None;
+    }
+    let held = git_show(root, &format!("{commit}:{file}")).is_ok_and(|text| text.contains(id));
+    Some((!held).then(|| format!("{id}: {category} does not name {id}")))
+}
+
 pub type Runner<'a> = &'a (dyn Fn(&Path, &str) -> evidence::Verdict + Sync);
 
 /// `work` for each item, several side by side, with the results in the same order.
@@ -375,12 +394,14 @@ fn run_named_evidence(complete: &[Named], root: &Path, run: Runner, errors: &mut
     }
 }
 
-/// Every problem with a register. `run` is `None` to leave the evidence tests to another run.
-pub fn validate(
+/// Every problem with a register. `run` is `None` to leave the evidence tests to another
+/// run, and `earlier` is the commit of the register when later commits follow it.
+fn validate_at(
     now: &Register,
     base: Option<&Register>,
     root: &Path,
     run: Option<Runner>,
+    earlier: Option<&str>,
 ) -> Vec<String> {
     let mut errors = Vec::new();
     let usable = usable_approvals(&now.approvals, &mut errors);
@@ -436,7 +457,10 @@ pub fn validate(
                 errors.push(format!(
                     "{id}: {category} reuses evidence already used for another category"
                 ));
-            } else if let Some(problem) = evidence_error(id, category, spec, root) {
+            } else if let Some(problem) = earlier
+                .and_then(|commit| older_evidence(root, commit, id, category, spec))
+                .unwrap_or_else(|| evidence_error(id, category, spec, root))
+            {
                 errors.push(problem);
             } else {
                 named.push((category.clone(), spec.clone()));
@@ -484,6 +508,16 @@ fn read(source: &dyn Fn(&str) -> Result<String, String>) -> Result<Register, Str
         locks: held,
         approvals: granted.unwrap_or_default().approvals,
     })
+}
+
+fn git_text(root: &Path, args: &[&str]) -> Option<String> {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .output()
+        .ok()?;
+    let said = String::from_utf8(output.stdout).ok()?;
+    output.status.success().then(|| said.trim().to_string())
 }
 
 fn git_show(root: &Path, object: &str) -> Result<String, String> {
@@ -600,7 +634,18 @@ fn check_with(
     } else {
         Some(&evidence::run)
     };
-    validate(&now, Some(&base), root, run)
+    // What is checked out has to name evidence that runs today.
+    let commit = |rev: &str| {
+        git_text(
+            root,
+            &["rev-parse", "--verify", &format!("{rev}^{{commit}}")],
+        )
+    };
+    let earlier = match source {
+        Source::Revision(rev) if record_only && commit(rev) != commit("HEAD") => Some(rev.as_str()),
+        _ => None,
+    };
+    validate_at(&now, Some(&base), root, run, earlier)
 }
 
 /// `[--index | --revision COMMIT] [--record-only]`

@@ -18,6 +18,15 @@ pub fn repo() -> PathBuf {
         .to_path_buf()
 }
 
+fn validate(
+    now: &Register,
+    base: Option<&Register>,
+    root: &Path,
+    run: Option<Runner>,
+) -> Vec<String> {
+    validate_at(now, base, root, run, None)
+}
+
 fn committed() -> Register {
     load(&repo(), &Source::Worktree).unwrap()
 }
@@ -685,4 +694,56 @@ fn acceptance_and_the_checker_require_the_product_owner() {
             "{path}"
         );
     }
+}
+
+/// A repository whose first commit after the base names a pytest, with its file, and whose
+/// tip has neither the file nor another name for the evidence.
+fn with_an_older_pytest(text: &str) -> (Fixture, String) {
+    let fixture = Fixture::new(ONE, &[]);
+    let wording = ["The original sentence"];
+    let item = json!({
+        "id": "P1A-09", "title": "fixture", "acceptance": wording,
+        "required_evidence": ONE, "status": "complete",
+        "evidence": { "behavioural_test": "engine/tests/test_dice.py::Dice::test_rolls" },
+    });
+    let lock = json!({
+        "acceptance_sha256": acceptance_sha(&list(&wording)), "required_evidence": ONE,
+    });
+    fixture.write(&json!([item]), &json!({ "P1A-09": lock }), &[]);
+    let file = fixture.root().join("engine/tests/test_dice.py");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, text).unwrap();
+    git(fixture.root(), &["add", "engine"]);
+    fixture.commit();
+    let older = git_text(fixture.root(), &["rev-parse", "HEAD"]).unwrap();
+    git(fixture.root(), &["rm", "-q", "engine/tests/test_dice.py"]);
+    git(fixture.root(), &["commit", "-qm", "the file goes"]);
+    (fixture, older)
+}
+
+#[test]
+fn an_earlier_commit_may_name_the_pytest_it_held() {
+    let (fixture, older) = with_an_older_pytest("# P1A-09");
+    let read = |rev: &str, record_only: bool| {
+        let source = Source::Revision(rev.to_string());
+        check_with(fixture.root(), &source, record_only, &|_| None)
+    };
+    assert_eq!(read(&older, true), Vec::<String>::new());
+    // Nothing can run it, so a run of the evidence and the tip both refuse it.
+    let refused = "behavioural_test must be a test file that names P1A-09";
+    assert!(has(&read(&older, false), refused));
+    assert!(has(&read("HEAD", true), refused));
+    let tip = git_text(fixture.root(), &["rev-parse", "HEAD"]).unwrap();
+    assert!(has(&read(&tip, true), refused));
+    assert!(has(
+        &check_with(fixture.root(), &Source::Worktree, true, &|_| None),
+        refused
+    ));
+}
+
+#[test]
+fn an_earlier_pytest_that_does_not_name_the_requirement_is_rejected() {
+    let (fixture, older) = with_an_older_pytest("# another requirement");
+    let errors = check_with(fixture.root(), &Source::Revision(older), true, &|_| None);
+    assert!(has(&errors, "behavioural_test does not name P1A-09"));
 }
