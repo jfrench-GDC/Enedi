@@ -169,7 +169,13 @@ fn offered(page: &Page) -> Value {
 /// Plays the demo with dice that always fall high or always low. Always the first thing the page offers.
 fn plays_to_its_end(kind: Kind, luck: f64, button: &str) -> Page {
     let page = homepage(kind);
-    page.eval("Math.random = () => arguments[0]", json!([luck]));
+    // Firefox runs a driver's script beside the page, not in it, so the page gets a script of its own.
+    page.eval(
+        "const script = document.createElement('script');
+         script.textContent = `Math.random = () => ${arguments[0]}`;
+         document.head.append(script)",
+        json!([luck]),
+    );
     page.wait(15, &Query::css("#theater"));
     page.press_for(
         &Query::role_like("button", "Question the skiffman"),
