@@ -101,7 +101,10 @@ of the graph is being built in Rust, in work of its own.
 | `test_graph_quorum_memory.py`, `test_pack_provenance.py` | `core/tests/recorded_tables.rs` plays Quorum through a scripted GM and a restart. Gone: the older Quorum's own warrant rows in the graph. |
 | `test_speech_grounding.py` | `ground_speech_drops_a_forbidden_name` in `core/src/provider.rs`, and `a_reply_cannot_name_what_is_still_hidden` in `core/tests/gm_context.rs` |
 
-## Not carried over
+## Carried over later
 
 - **The combat lock (D-033).** The older Dicebound refused to talk, read or study
-  while a foe was on you. The rebuilt rulebook offers them during a fight.
+  while a foe was on you. The rebuilt adventure first offered them during a fight.
+  Since 2026-12-31 it asks for a quiet moment, and
+  `test_nobody_talks_or_studies_with_a_foe_on_them` in `engine/tests/test_gm_hand.py`
+  checks it.

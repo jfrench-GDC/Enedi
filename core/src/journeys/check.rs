@@ -136,6 +136,7 @@ impl Report<'_> {
             Need::Tag { tag, .. } => self.known(path, "tags", tag),
             Need::Reward { reward, .. } => self.known(path, "rewards", reward),
             Need::Token { token, .. } => self.known(path, "tokens", token),
+            Need::Foe { .. } => {}
         }
     }
 
