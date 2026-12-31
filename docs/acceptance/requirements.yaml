@@ -92,12 +92,12 @@ requirements:
   acceptance:
   - Cross-platform builds, CI and installed Rust verification. Rules core at 3fc9fdf was green on macOS
     and Windows. The installed wheel ran the bridge tests, and 461 reference tapes matched. The gate
-    for this requirement is a local run of `python tools/agent_ci.py` on this Mac. A queued GitHub
+    for this requirement is a local run of `cargo enedi gate` on this Mac. A queued GitHub
     macOS or Windows job is not required.
   required_evidence:
   - behavioural_test
   status: partial
-  notes: The installed-wheel gate is a local run of python tools/agent_ci.py on this Mac. The register stays partial until a test file names this id.
+  notes: The installed-wheel gate is a local run of cargo enedi gate on this Mac. The register stays partial until a test file names this id.
 - id: '02'
   title: Live seated Rust execution and resumption
   acceptance:
@@ -245,8 +245,8 @@ requirements:
   acceptance:
   - 'Replay of the supported lifecycle passes in Rust alone. Rust builds the fingerprint and returns the verdict.
     A rolled-back save is not a replay step, and a stale decision ticket is rejected again on replay. The host
-    still walks the action log so the saved roller stream stays intact. The gate is a local run of `python
-    tools/agent_ci.py` on this Mac. A queued GitHub macOS or Windows job is not required.'
+    still walks the action log so the saved roller stream stays intact. The gate is a local run of `cargo
+    enedi gate` on this Mac. A queued GitHub macOS or Windows job is not required.'
   required_evidence:
   - behavioural_test
   evidence:
@@ -293,7 +293,7 @@ requirements:
     outstanding id. A save that fails restores the campaign and leaves no replay entry, so the retry is the
     only step replay runs. A stale decision ticket is rejected on replay. Two seats keep their own ids across
     a reconnect. A command that arrives with no id is a separate submission and is not idempotent. The same
-    suite is a local run of `python tools/agent_ci.py` on this Mac. A queued GitHub job is not required for
+    suite is a local run of `cargo enedi gate` on this Mac. A queued GitHub job is not required for
     that clause. Desks, outstanding browser ids, a failed save, a stale ticket, two seats, and a command with
     no id stay open until a test asserts them.'
   required_evidence:

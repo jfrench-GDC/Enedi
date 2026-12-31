@@ -39,7 +39,7 @@ jobs:
           # Compiled code is good even when a test then fails.
           cache-on-failure: true
       - name: Engine tests
-        run: python tools/agent_ci.py --engine
+        run: cargo enedi gate --engine
 
   studio:
     runs-on: macos-latest
@@ -90,7 +90,7 @@ jobs:
           cargo metadata --locked --format-version 1 > /dev/null
           bash web/build.sh
       - name: Studio tests
-        run: python tools/agent_ci.py --studio
+        run: cargo enedi gate --studio
 
   package:
     runs-on: macos-latest

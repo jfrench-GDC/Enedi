@@ -38,7 +38,7 @@ jobs:
           cache-on-failure: true
       - name: Rust core
         shell: bash
-        run: python tools/agent_ci.py --core
+        run: cargo enedi gate --core
 
   # The Tests workflow runs the same tests on Linux, and the Studio workflow on macOS.
   windows-rules:
@@ -61,7 +61,7 @@ jobs:
       - run: python -m pip install pytest pytest-xdist PyYAML
       - name: Play tables on the rules
         shell: bash
-        run: python tools/agent_ci.py --rules
+        run: cargo enedi gate --rules
 
   # Studio is compiled on Windows only here.
   windows-studio-book:
@@ -86,4 +86,4 @@ jobs:
       - run: python -m pip install pytest PyYAML
       - name: Play the book that Studio writes
         shell: bash
-        run: python tools/agent_ci.py --studio-book
+        run: cargo enedi gate --studio-book

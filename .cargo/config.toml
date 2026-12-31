@@ -1,0 +1,3 @@
+# `cargo enedi <command>` from the repository root runs the checker in tools/enedi-check.
+[alias]
+enedi = "run --quiet --locked --manifest-path tools/enedi-check/Cargo.toml --"

@@ -410,21 +410,16 @@ requirements:
         "\
 [acceptance]
 directory = \"docs/acceptance/\"
-command = [\"python3\", \"-m\", \"tools.quality.acceptance\"]
 ",
     )
     .unwrap();
-    let pythonpath = source_root();
     let output = hook_commit(
         &dir,
         "Rewrite a locked acceptance line and restore the worktree.",
-        &[
-            (
-                "ENEDI_CHANGE_REASON",
-                "The acceptance line was edited in the index.",
-            ),
-            ("PYTHONPATH", pythonpath.to_str().unwrap()),
-        ],
+        &[(
+            "ENEDI_CHANGE_REASON",
+            "The acceptance line was edited in the index.",
+        )],
     );
     let text = output_text(&output);
     assert!(!output.status.success(), "{text}");
@@ -1186,15 +1181,10 @@ requirements:
         "\
 [acceptance]
 directory = \"docs/acceptance/\"
-command = [\"python3\", \"-m\", \"tools.quality.acceptance\"]
 ",
     )
     .unwrap();
-    let rewritten = stripped(
-        &dir,
-        &["--root", root, "diff", &parent, "HEAD"],
-        &[("PYTHONPATH", source_root().to_str().unwrap())],
-    );
+    let rewritten = stripped(&dir, &["--root", root, "diff", &parent, "HEAD"], &[]);
     let rewritten_text = output_text(&rewritten);
     assert!(!rewritten.status.success(), "{rewritten_text}");
     assert!(rewritten_text.contains("trusted base"), "{rewritten_text}");

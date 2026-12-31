@@ -58,22 +58,22 @@ Shared patterns and the token generator live in `design/system/`. Read that cata
 
 ## Verification you already have
 
-The agent gate is `python tools/agent_ci.py` from the repository root. `--all` is the default. Run that before you call a result green. A narrower pytest path does not count as green. An open pytest from the repository root is not the Studio suite: that suite runs with working directory `engine/`. A skipped Studio `cargo test` is not this gate. The script runs the commands below, with the working directories and flags in `.github/workflows/tests.yml`, `.github/workflows/studio.yml` and `.github/workflows/core.yml`. With `pytest-xdist` installed it runs one test worker for each processor. Without it the same tests run one after another.
+The agent gate is `cargo enedi gate` from the repository root. `--all` is the default. Run that before you call a result green. A narrower pytest path does not count as green. An open pytest from the repository root is not the Studio suite: that suite runs with working directory `engine/`. A skipped Studio `cargo test` is not this gate. The script runs the commands below, with the working directories and flags in `.github/workflows/tests.yml`, `.github/workflows/studio.yml` and `.github/workflows/core.yml`. With `pytest-xdist` installed it runs one test worker for each processor. Without it the same tests run one after another.
 
 - Rust core: `cargo test --locked --manifest-path core/Cargo.toml`
 - Golden tapes: `cargo test --locked --manifest-path core/Cargo.toml --test executor_tapes`
 - Engine and Studio tests: see `core/README.md` and `.github/workflows/`
 - Native screenshots: ignored `shoot_*` tests in `studio/src/main.rs` (see `design/baselines/README.md`)
-- Acceptance register: `python -m tools.quality.acceptance`. It compares locks with `origin/main` and runs evidence for requirements marked complete. P1A-12 is complete only when every executable field changes play, an unrelated consumer stays put, and save/reload keeps the result.
-- Contrast: `python -m tools.quality.contrast`
-- Screenshot diff: `python -m tools.quality.visual_diff before.png after.png`
+- Acceptance register: `cargo enedi acceptance`. It compares locks with `origin/main` and runs evidence for requirements marked complete. P1A-12 is complete only when every executable field changes play, an unrelated consumer stays put, and save/reload keeps the result.
+- Contrast: `cargo enedi contrast`
+- Screenshot diff: `cargo enedi visual-diff before.png after.png`
 - Browser journeys and axe: `e2e/`. The Quality workflow runs them.
 
 ## Development quality enforcement
 
 `enedi-check` (`tools/enedi-check`) is the fast local gate for git hooks, `just check*`, and the Linux `enedi-check` job. It does not replace milestone verification.
 
-`python tools/agent_ci.py` remains the milestone gate until a Rust replacement of that script exists. `just verify-milestone` runs it. A green `just check` or a green hook is not that gate, and it is not `just verify`. Do not claim the milestone passed because the hook passed.
+`cargo enedi gate` is the milestone gate. `just verify-milestone` runs it. A green `just check` or a green hook is not that gate, and it is not `just verify`. Do not claim the milestone passed because the hook passed.
 
 Hooks call `tools/enedi-check/run.sh`, which rebuilds `tools/enedi-check/target/debug/enedi-check` when a source file, `Cargo.toml`, or `Cargo.lock` under `tools/enedi-check/` is newer than the binary. `just setup` (`tools/enedi-check/setup.sh`) sets `core.hooksPath` to `.githooks` in a normal clone and checks that the hook scripts are executable. Run it once after a fresh clone. A linked worktree, including a Cursor worktree, shares that local config with the main checkout, so setup refuses to write it. Run setup in the main checkout; the worktree then uses the same hooks and setup only checks them.
 
@@ -84,15 +84,15 @@ Hooks call `tools/enedi-check/run.sh`, which rebuilds `tools/enedi-check/target/
 | `just check-staged` | The same checks on the index, including rustfmt and acceptance. |
 | `just check-push` | Commits HEAD is ahead of its upstream. This is not the hook's stdin, so a non-interactive run still checks those commits. |
 | `just check-migration` | New Python implementation safeguard. |
-| `just verify` | `python -m tools.quality.commands verify`. Acceptance, contrast, Rust core tests, and the browser suite. |
-| `just verify-milestone` | `python tools/agent_ci.py`. |
+| `just verify` | `cargo enedi quality verify`. Acceptance, contrast, Rust core tests, and the browser suite. |
+| `just verify-milestone` | `cargo enedi gate`. |
 | `just verify-release` | The in-tree release gate. It is not an independent macOS and Windows packaging run. |
 
 Protected paths are the golden procedure tapes (`engine/tests/golden/`, including `procedure_tapes.json`), `docs/acceptance/locks.json`, and `docs/acceptance/requirements.yaml`. Pre-commit fails those diffs unless `ENEDI_CHANGE_REASON` is a sentence: at least two words and 12 characters. Example: `ENEDI_CHANGE_REASON="The tape records the new refusal." git commit`. The commit message also needs `Fixture-Update: The tape records the new refusal.` so the same exception is in the commit CI reads. A rename is judged on the old path and the new path. `procedure_tapes.json` may exceed the 1 MiB file limit up to the ceiling in `quality.toml` because that fixture already exists; the reason and the trailer are still required. `ENEDI_CHANGE_REASON` does not exempt other checks. Use `ENEDI_CHANGE_TESTING` with a `Testing-Change:` trailer for an assertion deletion, `ENEDI_CHANGE_MIGRATION` with `Migration-Change:` for a new Python implementation file, and `ENEDI_CHANGE_DESIGN` with `Design-Change:` for a new off-token hex. Each trailer applies only to its own commit and its own category. A merge commit does not repeat them: CI checks that commit only for a conflict resolution, and a resolution that neither parent contains still needs its own trailer. A squash merge is a new commit, so the trailer has to be in the squash message. None of those override secrets, conflict markers, parse failures, rustfmt, or acceptance integrity. `Acceptance-Change:` does not replace an approval.
 
 Commit messages that are empty, a single word, or only `Fix tests` / `Update code` / `Address review` are rejected. `Acceptance-Change:`, `Compatibility-Change:`, `Fixture-Update:`, `Testing-Change:`, `Migration-Change:`, and `Design-Change:` need a sentence after the tag. One or two sentences on why, which is the existing log style, pass.
 
-Pre-push reads the local and remote commit ids Git writes to the hook. It checks that commit, including a branch that is not the one checked out. It does not run `cargo clippy` (it can exceed two minutes) and does not run procedure tapes unless `core/src/executor.rs` or `engine/tests/golden/` changed. A required check that does not start, times out, or is skipped fails the process. The network vulnerability audit is advisory in the hook. The `dependency-audit` workflow runs `cargo audit` on the Rust lockfiles. Clippy and the engine suite stay on `python tools/agent_ci.py`.
+Pre-push reads the local and remote commit ids Git writes to the hook. It checks that commit, including a branch that is not the one checked out. It does not run `cargo clippy` (it can exceed two minutes) and does not run procedure tapes unless `core/src/executor.rs` or `engine/tests/golden/` changed. A required check that does not start, times out, or is skipped fails the process. The network vulnerability audit is advisory in the hook. The `dependency-audit` workflow runs `cargo audit` on the Rust lockfiles. Clippy and the engine suite stay on `cargo enedi gate`.
 
 The Quality workflow's `enedi-check` job runs this checker on Linux. It reads the acceptance record of every commit, and the `standards` job runs the evidence tests once. A pull request is `origin/<base>` to the pull request head, not the merge commit. A direct push is the previous tip to the pushed commit. A push to the default branch keeps that previous tip as `origin/<default>` so acceptance is not compared with the commit under test. Hooks can still be bypassed, so that job is the check a local `--no-verify` cannot skip. Never claim a required check passed when it was skipped. Say that it was not run, and why.
 
@@ -108,7 +108,7 @@ Use what is already in CI before adding a new gate.
 | Next | `cargo-mutants` and property tests on `core/`, axe on the web surfaces, PR evidence filled in |
 | Later | Shared native components against `design/system/`, performance budgets, design-to-implementation diff |
 
-Rustfmt and Clippy already gate `core/` through `python tools/agent_ci.py --core` (`cargo fmt --manifest-path core/Cargo.toml --check`, `cargo clippy --locked --manifest-path core/Cargo.toml --all-targets -- -D warnings`). Do not turn those off to get a change through.
+Rustfmt and Clippy already gate `core/` through `cargo enedi gate --core` (`cargo fmt --manifest-path core/Cargo.toml --check`, `cargo clippy --locked --manifest-path core/Cargo.toml --all-targets -- -D warnings`). Do not turn those off to get a change through.
 
 ## Specialist review
 

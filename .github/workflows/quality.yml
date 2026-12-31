@@ -38,9 +38,9 @@ jobs:
       - name: Studio for browsers
         run: bash studio/web/build.sh
       - name: Acceptance record
-        run: python -m tools.quality.commands verify-acceptance
+        run: cargo enedi quality verify-acceptance
       - name: Browser journeys
-        run: python -m tools.quality.commands verify-browser
+        run: cargo enedi quality verify-browser
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -95,9 +95,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - name: Install what the acceptance record is read with
+      - name: Install the pinned Rust toolchain, and pytest for the checker's own tests
         run: |
-          python -m pip install PyYAML
+          python -m pip install pytest
           rustup show
       - name: Test the checker
         run: cargo test --locked --manifest-path tools/enedi-check/Cargo.toml

@@ -32,7 +32,7 @@ Regenerate `core/ruleset.schema.json` with `cargo run --locked --manifest-path c
 
 ## Checks
 
-`python tools/agent_ci.py` from the repository root is the agent gate. For this crate it runs:
+`cargo enedi gate` from the repository root is the agent gate. For this crate it runs:
 
 ```sh
 cargo fmt --manifest-path core/Cargo.toml --check

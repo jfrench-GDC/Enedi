@@ -30,8 +30,7 @@ reason_env = "ENEDI_CHANGE_REASON"
 
 [acceptance]
 directory = "docs/acceptance/"
-# Run from the repository root when a staged path is under that directory.
-command = ["python", "-m", "tools.quality.acceptance"]
+# `enedi-check acceptance` runs when a changed path is under that directory.
 
 [python_implementation]
 # First-party implementation. Tests, the quality tools, and browser journeys stay exempt.
@@ -77,7 +76,7 @@ suffixes = [".dmg"]
 [push]
 # Procedure tapes run only when one of these paths change, and only when the
 # pre-push budget still has time. Clippy is not run here; it can exceed two
-# minutes. `python tools/agent_ci.py` remains the milestone gate.
+# minutes. `cargo enedi gate` remains the milestone gate.
 tape_cwd = "."
 tape_command = ["cargo", "test", "--locked", "--manifest-path", "core/Cargo.toml", "--test", "executor_tapes"]
 tape_triggers = [
@@ -96,4 +95,3 @@ design_token_files = [
   "design/system/tokens.css",
   "design/system/tokens.rs",
 ]
-contrast_command = ["python", "-m", "tools.quality.contrast"]
