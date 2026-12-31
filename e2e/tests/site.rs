@@ -11,6 +11,7 @@ in_every_browser!(
     finishing_the_research_does_not_ask_for_the_email_again,
     the_walkthrough_film_opens_from_the_keyboard,
     the_headings_come_into_view_and_the_demo_plays_to_its_end,
+    charles_can_lose_and_try_again,
     the_waitlist_says_what_is_missing_beside_each_question,
     the_waitlist_keeps_a_radio_answer_and_hands_over_the_answers_as_a_file,
     a_signup_that_fails_to_send_keeps_what_was_typed_and_can_be_tried_again,
@@ -158,23 +159,46 @@ fn the_walkthrough_film_opens_from_the_keyboard(kind: Kind) {
     );
 }
 
-fn the_headings_come_into_view_and_the_demo_plays_to_its_end(kind: Kind) {
+fn offered(page: &Page) -> Value {
+    page.eval(
+        "return document.querySelector('#actions').innerHTML",
+        json!([]),
+    )
+}
+
+/// Plays the demo with dice that always fall high or always low. Always the first thing the page offers.
+fn plays_to_its_end(kind: Kind, luck: f64, button: &str) -> Page {
     let page = homepage(kind);
+    page.eval("Math.random = () => arguments[0]", json!([luck]));
     page.wait(15, &Query::css("#theater"));
     page.press_for(
         &Query::role_like("button", "Question the skiffman"),
         &Query::role_like("button", "Ask for his knife"),
     );
-    // Always the first thing the page offers. Every run ends, well or badly.
-    let again = Query::role_like("button", "^Play again");
+    let again = Query::role_like("button", button);
     let mut turns = 0;
     until(100, "the demo never ends", || {
         if !page.has(&again) && turns < 80 {
+            let before = offered(&page);
             page.press(&Query::css("#actions .act").nth(0));
             turns += 1;
+            // The last press takes the choices away, so look again only once this one has been taken in.
+            until(5, "a press changes nothing", || {
+                (offered(&page) != before).then_some(())
+            });
         }
         page.has(&again).then_some(())
     });
+    page
+}
+
+fn charles_can_lose_and_try_again(kind: Kind) {
+    let page = plays_to_its_end(kind, 0.0, "^Try again");
+    assert_eq!(page.errors(), Vec::<String>::new());
+}
+
+fn the_headings_come_into_view_and_the_demo_plays_to_its_end(kind: Kind) {
+    let page = plays_to_its_end(kind, 0.99, "^Play again");
     let headings = page.eval(
         "return document.querySelectorAll('.reveal').length",
         json!([]),
