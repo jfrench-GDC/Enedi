@@ -543,6 +543,7 @@ impl LiveTable {
             self.memory = memory;
             return Ok(());
         }
+        let _timed = crate::measure::span(crate::measure::Work::SaveCampaign);
         self.store.begin_immediate()?;
         let store = &mut self.store;
         let kept = (|| {

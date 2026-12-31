@@ -1,4 +1,4 @@
-// One recorded run of Nightmare Dicebound. site/minster.js plays it back.
+// One recorded run of Nightmare Dicebound. web/src/minster.rs plays it back.
 const minster = {
   "title": "The Bell's Red Requiem",
   "player": "Charles Mayhew",

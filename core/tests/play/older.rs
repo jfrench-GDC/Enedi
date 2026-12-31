@@ -163,16 +163,16 @@ impl Model {
 
     fn answer(&self, question: Value) -> Option<Value> {
         let mut mind = self.mind.0.lock().expect("the model");
+        // Taken before the wait, so that a stopped question cannot take the next one's.
+        let reply = mind.replies.pop_front();
         mind.asked.push(question);
         let wait = Duration::from_secs(20);
-        let (mut mind, _) = self
+        let _held = self
             .mind
             .1
             .wait_timeout_while(mind, wait, |mind| mind.held_back)
             .expect("the model");
-        mind.replies
-            .pop_front()
-            .unwrap_or_else(|| tells("", json!([])))
+        reply.unwrap_or_else(|| tells("", json!([])))
     }
 
     fn serve(&self, caller: TcpStream) {

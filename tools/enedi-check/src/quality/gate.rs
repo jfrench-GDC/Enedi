@@ -161,11 +161,13 @@ fn plan(chosen: &Options) -> Vec<Step> {
             "--check",
         ]));
         steps.push(cargo("test", &[]));
-        // The two files of tests that an ordinary run leaves out are named here.
-        let every = ["--all-targets", "--test", "play", "--test", "proofs"];
+        steps.push(cargo("clippy", &["--all-targets", "--", "-D", "warnings"]));
+        // An ordinary run leaves these two files of tests out. Named beside --all-targets
+        // they are left out too, without a word, so they have a run of their own.
+        let named = ["--test", "play", "--test", "proofs"];
         steps.push(cargo(
             "clippy",
-            &[&every[..], &["--", "-D", "warnings"]].concat(),
+            &[&named[..], &["--", "-D", "warnings"]].concat(),
         ));
     }
     if chosen.all || chosen.studio || chosen.studio_book {
@@ -288,11 +290,12 @@ mod tests {
         assert!(whole
             .iter()
             .any(|line| line.starts_with("$ (working-directory: studio) ")));
-        assert!(whole.contains(
-            &"$ cargo clippy --locked --manifest-path core/Cargo.toml --all-targets --test play \
-               --test proofs -- -D warnings"
-                .to_string()
-        ));
+        for targets in ["--all-targets", "--test play --test proofs"] {
+            let clippy = format!(
+                "$ cargo clippy --locked --manifest-path core/Cargo.toml {targets} -- -D warnings"
+            );
+            assert!(whole.contains(&clippy), "{clippy}");
+        }
     }
 
     /// A file that starts the table program and is not left out would run on Windows,

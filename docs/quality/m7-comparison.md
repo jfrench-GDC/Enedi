@@ -48,7 +48,9 @@ Compared on `6d4d62f`, on Linux. The old tests ran in Playwright with Node, and 
 | `site/check_demo_drift.py` and `e2e/tests/drift.rs`, on the homepage of 24 December | Pass, 29 presses on a desktop and on a phone | Pass, 29 presses on both |
 | The same two, on the homepage as committed | Passes after 60 presses of one button that does nothing | Fails, because the game never ends |
 
-The last four rows show a fault in the homepage, not in the tests. Its demo has been cut down and hidden since `be03828` of 25 December. `banner.rs` and `drift.rs` join CI once it is repaired.
+The last four rows show a fault in the homepage, not in the tests. Its demo has been cut down and hidden since `be03828` of 25 December. On the homepage as repaired in `a4345f2`, both new tests pass at every size, route and start, and they run in CI.
+
+The repair brought four more Playwright tests of the demo and the waitlist. They are in `e2e/tests/site.rs` too, and all ten pass in the three browsers.
 
 ## Table tests, 31 December 2026
 

@@ -69,3 +69,19 @@ fn a_package_that_holds_another_language_is_refused() {
     }
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// Every optional feature with a stand-in, and the app without any of them. The packages
+/// are also tried with the real speech model.
+#[test]
+fn the_installed_app_uses_a_model_when_it_has_one_and_plays_on_without() {
+    let root = std::env::temp_dir().join(format!("enedi-models-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let app = root.join("app");
+    lay_out(&app);
+    let speech = enedi_core::desk_voice::INSTALLED;
+    let steps = installed_app::providers(&installed_app::App::at(&app), &root, speech, false);
+    assert!(steps.len() >= 8, "{steps:?}");
+    std::fs::remove_dir_all(&root).unwrap();
+}

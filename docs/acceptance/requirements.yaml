@@ -398,18 +398,21 @@ requirements:
   - behavioural_test
   evidence:
     behavioural_test: cargo:core/tests/play/nothing_left_over.rs::requirement_30_nothing_is_kept_that_nobody_uses
-  status: partial
+  status: complete
   notes: 'M6 removed the Python rules, their connector, the older browser desks, and the start options, settings and
     Studio controls that no longer did anything. The named test asks every start option, setting, build option
     and Studio request for its other end, and finds one for each. It does the same for every command, program and script
-    of the tools. This requirement stays partial until the three unused scripts of the older homepage demo are gone.'
+    of the tools.'
 - id: '31'
   title: Standardise diagnostics, instrumentation and performance measurements
   acceptance:
   - Standardise diagnostics, instrumentation and performance measurements.
   required_evidence:
   - behavioural_test
-  status: open
+  evidence:
+    behavioural_test: cargo:core/tests/measurements.rs::requirement_31_problems_and_times_have_one_form_everywhere
+  status: complete
+  notes: The named test breaks a rulebook, a scenario, a character form, a Play rule, a Try It run and a book plan, and reads every problem back in one form. It plays the Ember Hollow demo and reads the times the table host kept, with nothing of the story in them. It then measures compiling, previewing, loading, saving and playing on the shipped games against the limits in core/data/performance-limits.json, and checks that a passed limit fails. Studio's own page loads and drawing are not timed, and a browser build has no times. The product owner has not signed this off.
 - id: '13'
   title: Procedures and expressions
   acceptance:

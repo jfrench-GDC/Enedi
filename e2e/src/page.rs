@@ -315,26 +315,35 @@ impl Page {
 
     pub fn press_within(&self, query: &Query, seconds: u64) {
         self.wait(seconds, query);
+        // The page may move under a control that was already in view, so each look scrolls again where it must.
         // Scrolling a control that already shows would part Studio's drawing from the controls that mirror it.
-        self.eval(
-            "const [el] = find(arguments[0]);
-             if (!el) return;
-             const b = el.getBoundingClientRect(), x = b.x + b.width / 2, y = b.y + b.height / 2;
-             const shows = (at) => {
-               if (!at || at === document.documentElement) return x >= 0 && y >= 0 && x < innerWidth && y < innerHeight;
-               const c = at.getBoundingClientRect();
-               const cut = getComputedStyle(at).overflow !== 'visible';
-               return (!cut || (x >= c.left && x < c.right && y >= c.top && y < c.bottom)) && shows(at.parentElement);
-             };
-             if (!shows(el.parentElement)) el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });",
-            json!([query.0]),
-        );
+        let bring = || {
+            self.eval(
+                "const [el] = find(arguments[0]);
+                 if (!el) return false;
+                 const b = el.getBoundingClientRect(), x = b.x + b.width / 2, y = b.y + b.height / 2;
+                 const shows = (at) => {
+                   if (!at || at === document.documentElement) return x >= 0 && y >= 0 && x < innerWidth && y < innerHeight;
+                   const c = at.getBoundingClientRect();
+                   const cut = getComputedStyle(at).overflow !== 'visible';
+                   return (!cut || (x >= c.left && x < c.right && y >= c.top && y < c.bottom)) && shows(at.parentElement);
+                 };
+                 if (shows(el.parentElement)) return true;
+                 el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+                 return false;",
+                json!([query.0]),
+            )
+        };
+        // A control that no scrolling can show is pressed where it is, so this only counts a few tries.
+        let mut tries = 0;
         let mut before = None;
         let [x, y, w, h] = until(
             seconds,
             &format!("{query:?} is greyed out or still moving"),
             || {
-                let place = self.place(query).filter(|_| self.enabled(query));
+                let there = tries > 20 || bring() == true;
+                tries += 1;
+                let place = self.place(query).filter(|_| there && self.enabled(query));
                 let still = place.is_some() && place == before;
                 before = place;
                 place.filter(|_| still)

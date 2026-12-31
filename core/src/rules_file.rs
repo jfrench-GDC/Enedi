@@ -40,6 +40,7 @@ pub fn shelf(root: &Path) -> Value {
 /// Save `text` as ruleset `id`. Without a `revision` the ruleset must have no
 /// file yet.
 pub fn save(root: &Path, body: &Value) -> Result<Value, String> {
+    let _timed = crate::measure::span(crate::measure::Work::SaveFile);
     let _turn = SAVING.lock().unwrap_or_else(|err| err.into_inner());
     let path = unchanged(root, body)?;
     let text = body["text"].as_str().unwrap_or("");

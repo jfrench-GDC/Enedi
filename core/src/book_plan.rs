@@ -5,6 +5,7 @@
 //! not there is not published, and the diagnostic names the missing id and the
 //! field that cites it. Nothing here repairs or rewrites the book.
 
+use crate::diagnostic::{Diagnostic, Link, Repair, Severity, INVALID};
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{json, Map, Value};
@@ -56,7 +57,7 @@ struct Record {
     role: &'static str,
     title: String,
     text: String,
-    diagnostics: Vec<Value>,
+    diagnostics: Vec<Diagnostic>,
     /// Each id this entry needs, and the field that names it.
     requires: Vec<(String, String)>,
     resources: Vec<Value>,
@@ -73,22 +74,19 @@ struct Record {
 
 impl Record {
     fn error(&mut self, path: impl Into<String>, message: impl Into<String>) {
-        self.note("error", path.into(), message.into());
+        self.diagnostics
+            .push(Diagnostic::error(path, INVALID, message));
     }
 
     fn warn(&mut self, path: impl Into<String>, message: impl Into<String>) {
-        self.note("warning", path.into(), message.into());
-    }
-
-    fn note(&mut self, severity: &str, path: String, message: String) {
         self.diagnostics
-            .push(json!({"path": path, "message": message, "severity": severity}));
+            .push(Diagnostic::warning(path, INVALID, message));
     }
 
     fn faulty(&self) -> bool {
         self.diagnostics
             .iter()
-            .any(|row| row["severity"] == "error")
+            .any(|row| row.severity == Severity::Error)
     }
 
     fn broken(&self) -> bool {
@@ -100,12 +98,15 @@ impl Record {
     }
 
     fn missing(&mut self, field: &str, id: &str) {
-        self.diagnostics.push(json!({
-            "path": field,
-            "message": format!("missing step {id} referenced by {field}"),
-            "severity": "error",
-            "repair": {"field": field, "missing": id},
-        }));
+        let message = format!("missing step {id} referenced by {field}");
+        self.diagnostics.push(
+            Diagnostic::error(field, "UNKNOWN_REFERENCE", message).repaired_by(Repair::Link(
+                Box::new(Link {
+                    field: field.into(),
+                    missing: id.into(),
+                }),
+            )),
+        );
     }
 
     fn name(&self) -> String {
@@ -128,6 +129,7 @@ impl Record {
 /// `document` may hold no procedures. `complete` is true only when it checks
 /// clean and a supported path runs.
 pub fn compile(book: &Value, owners: &BTreeSet<String>, revision: &str) -> Value {
+    let _timed = crate::measure::span(crate::measure::Work::Compile);
     let mut chapters: Vec<(&String, &Value)> = book.as_object().into_iter().flatten().collect();
     chapters.sort_by_key(|(chapter, _)| {
         let known = CHAPTERS.iter().position(|id| id == chapter);
@@ -198,7 +200,7 @@ pub fn compile(book: &Value, owners: &BTreeSet<String>, revision: &str) -> Value
             }
         }
     }
-    let diagnostics: Vec<Value> = records
+    let diagnostics: Vec<Diagnostic> = records
         .iter()
         .flat_map(|record| record.diagnostics.iter().cloned())
         .collect();
@@ -294,9 +296,9 @@ pub fn lift(entry: &Value, chapter: &str, document: &Value) -> Result<(Value, Va
     if let Some(fault) = record
         .diagnostics
         .iter()
-        .find(|row| row["severity"] == "error")
+        .find(|row| row.severity == Severity::Error)
     {
-        return Err(fault["message"].as_str().unwrap_or_default().into());
+        return Err(fault.message.clone());
     }
     if record.procedures.is_empty() {
         return Err("Nothing in this entry runs yet.".into());
@@ -581,14 +583,11 @@ fn procedure(id: &str, label: &str, steps: Vec<Value>, outputs: Value) -> Value 
     })
 }
 
-fn faults(document: &Value) -> Vec<Value> {
+fn faults(document: &Value) -> Vec<Diagnostic> {
     if rows(document, "procedures").next().is_none() {
         return Vec::new();
     }
     diagnose(document)
-        .into_iter()
-        .map(|row| json!({"path": row.path, "message": row.message, "severity": "error"}))
-        .collect()
 }
 
 fn prepare(chapter: &str, raw: &Value) -> Record {

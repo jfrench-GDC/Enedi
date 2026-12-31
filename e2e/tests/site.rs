@@ -1,7 +1,7 @@
 //! The website, which is the light-mode reference for the brand. It needs `bash web/build.sh` first.
 
 use enedi_browser::{in_every_browser, keys, pause, root, until, Kind, Page, Query, Relay};
-use serde_json::json;
+use serde_json::{json, Value};
 
 in_every_browser!(
     the_homepage_is_the_light_press,
@@ -10,6 +10,10 @@ in_every_browser!(
     reopening_the_waitlist_keeps_the_preview_invite,
     finishing_the_research_does_not_ask_for_the_email_again,
     the_walkthrough_film_opens_from_the_keyboard,
+    the_headings_come_into_view_and_the_demo_plays_to_its_end,
+    the_waitlist_says_what_is_missing_beside_each_question,
+    the_waitlist_keeps_a_radio_answer_and_hands_over_the_answers_as_a_file,
+    a_signup_that_fails_to_send_keeps_what_was_typed_and_can_be_tried_again,
 );
 
 fn homepage(kind: Kind) -> Page {
@@ -107,23 +111,23 @@ fn the_waitlist_opens_from_the_keyboard(kind: Kind) {
     shown(&page, &Query::css("#wl-email"));
 }
 
-fn sign_up(page: &Page) {
+fn tick(page: &Page, css: &str) {
+    page.press(&Query::css(css));
+    page.wait(5, &Query::css(&format!("{css}:checked")));
+}
+
+fn sign_up(page: &Page, role: &str) {
     page.press_for(&Query::css("#waitlist-open"), &Query::css("#wl-email"));
     page.press(&Query::css("#wl-email"));
     page.type_text("ada@example.com");
-    for box_ in [
-        "input[name=roles][value=player]",
-        "input[name=consent_email]",
-    ] {
-        page.press(&Query::css(box_));
-        page.wait(5, &Query::css(&format!("{box_}:checked")));
-    }
+    tick(page, &format!("input[name=roles][value={role}]"));
+    tick(page, "input[name=consent_email]");
     page.press(&Query::css("#wl-next"));
 }
 
 fn reopening_the_waitlist_keeps_the_preview_invite(kind: Kind) {
     let page = homepage(kind);
-    sign_up(&page);
+    sign_up(&page, "player");
     says(&page, "#wl-step-title", "Sign-ups aren't connected yet");
     page.press(&Query::css("[data-wl-close]"));
     page.press(&Query::css("#waitlist-open"));
@@ -133,7 +137,7 @@ fn reopening_the_waitlist_keeps_the_preview_invite(kind: Kind) {
 
 fn finishing_the_research_does_not_ask_for_the_email_again(kind: Kind) {
     let page = homepage(kind);
-    sign_up(&page);
+    sign_up(&page, "player");
     page.press(&Query::css("#wl-research"));
     until(5, "the next step has no Next or Finish", || {
         let words = page.value(&Query::css("#wl-next"))?;
@@ -152,4 +156,110 @@ fn the_walkthrough_film_opens_from_the_keyboard(kind: Kind) {
         &Query::css("button.film-open[data-film]"),
         &Query::css("#walkthrough"),
     );
+}
+
+fn the_headings_come_into_view_and_the_demo_plays_to_its_end(kind: Kind) {
+    let page = homepage(kind);
+    page.wait(15, &Query::css("#theater"));
+    page.press_for(
+        &Query::role_like("button", "Question the skiffman"),
+        &Query::role_like("button", "Ask for his knife"),
+    );
+    // Always the first thing the page offers. Every run ends, well or badly.
+    let again = Query::role_like("button", "^Play again");
+    let mut turns = 0;
+    until(100, "the demo never ends", || {
+        if !page.has(&again) && turns < 80 {
+            page.press(&Query::css("#actions .act").nth(0));
+            turns += 1;
+        }
+        page.has(&again).then_some(())
+    });
+    let headings = page.eval(
+        "return document.querySelectorAll('.reveal').length",
+        json!([]),
+    );
+    let headings = headings.as_u64().unwrap_or(0);
+    assert!(headings > 0);
+    for at in 0..headings {
+        until(5, &format!("heading {at} stays hidden"), || {
+            let seen = page.eval(
+                "const heading = document.querySelectorAll('.reveal')[arguments[0]];
+                 heading.scrollIntoView({ block: 'center', behavior: 'instant' });
+                 return getComputedStyle(heading).opacity",
+                json!([at]),
+            );
+            (seen == "1").then_some(())
+        });
+    }
+    assert_eq!(page.errors(), Vec::<String>::new());
+}
+
+fn has_focus(page: &Page, id: &str) {
+    until(5, &format!("{id} never has the focus"), || {
+        let at = page.eval("return document.activeElement.id", json!([]));
+        (at == id).then_some(())
+    });
+}
+
+fn the_waitlist_says_what_is_missing_beside_each_question(kind: Kind) {
+    let page = homepage(kind);
+    page.press_for(&Query::css("#waitlist-open"), &Query::css("#wl-email"));
+    has_focus(&page, "wl-step-title");
+    page.press(&Query::css("#wl-next"));
+    says(&page, "#wl-email-err", "Enter your email address.");
+    says(&page, "#wl-roles-err", "Choose at least one.");
+    says(
+        &page,
+        "#wl-status",
+        "3 answers are needed before you continue.",
+    );
+    has_focus(&page, "wl-email");
+    assert!(page.has(&Query::css("#wl-email[aria-invalid=true]")));
+    page.type_text("ada@example.com");
+    until(5, "the answered question still complains", || {
+        let [_, _, w, h] = page.place(&Query::css("#wl-email-err")).unwrap_or_default();
+        (w * h == 0.0).then_some(())
+    });
+}
+
+fn the_waitlist_keeps_a_radio_answer_and_hands_over_the_answers_as_a_file(kind: Kind) {
+    let page = homepage(kind);
+    let maybe = "input[name=gm_sell][value=maybe]";
+    sign_up(&page, "gm");
+    page.press(&Query::css("#wl-research"));
+    tick(&page, maybe);
+    page.press(&Query::css("#wl-next"));
+    until(5, "the three earnings are not on the page", || {
+        let shown = page.eval(
+            "return document.querySelectorAll('[data-earnings]').length",
+            json!([]),
+        );
+        (shown == 3).then_some(())
+    });
+    page.press(&Query::css("#wl-back"));
+    page.wait(5, &Query::css(&format!("{maybe}:checked")));
+    page.press(&Query::css("#wl-rest"));
+    page.press(&Query::css("#wl-download"));
+    let (_, saved) = until(5, "no file is handed over", || page.downloads().pop());
+    let saved: Value = serde_json::from_str(&saved).expect("a JSON file");
+    assert_eq!(saved["answers"], json!({ "gm_sell": "maybe" }));
+    assert_eq!(saved["pricing_experiment"]["shown"], true);
+}
+
+fn a_signup_that_fails_to_send_keeps_what_was_typed_and_can_be_tried_again(kind: Kind) {
+    let page = homepage(kind);
+    page.relay.answer_posts("/collect", [500, 200]);
+    page.eval(
+        "document.querySelector('#wl-form').setAttribute('data-endpoint', '/collect')",
+        json!([]),
+    );
+    sign_up(&page, "player");
+    says(&page, "#wl-status", "We couldn't save your place");
+    let typed = page.value(&Query::css("#wl-email"));
+    assert_eq!(typed.as_deref(), Some("ada@example.com"));
+    says(&page, "#wl-next", "Try again");
+    page.press(&Query::css("#wl-next"));
+    says(&page, "#wl-step-title", "You're on the list.");
+    assert_eq!(page.relay.sent("/collect").len(), 2);
 }

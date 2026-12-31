@@ -24,7 +24,7 @@
 
 1. Give it a structured field on the authoring model, not a string the UI will parse later.
 2. Name the runtime consumer (procedure step, offer, receipt, character state).
-3. Refuse unsupported shapes with a diagnostic that names the path and what to change.
+3. Refuse unsupported shapes with a `diagnostic::Diagnostic` that names the path and what to change.
 4. Cover a pass, a miss, a boundary, a refusal that leaves state unchanged, and a save/reload or replay where the mechanic persists.
 5. Replay golden tapes when procedure resolution changes: `cargo test --locked --manifest-path core/Cargo.toml --test executor_tapes`.
 
@@ -36,7 +36,8 @@ Regenerate `core/ruleset.schema.json` with `cargo run --locked --manifest-path c
 
 ```sh
 cargo fmt --manifest-path core/Cargo.toml --check
-cargo clippy --locked --manifest-path core/Cargo.toml --all-targets --test play --test proofs -- -D warnings
+cargo clippy --locked --manifest-path core/Cargo.toml --all-targets -- -D warnings
+cargo clippy --locked --manifest-path core/Cargo.toml --test play --test proofs -- -D warnings
 cargo test --locked --manifest-path core/Cargo.toml
 ```
 

@@ -356,6 +356,7 @@ impl Store {
         work: impl FnOnce(&Connection) -> Result<T, String>,
     ) -> Result<T, String> {
         let nested = self.tx_hold > 0;
+        let _timed = (!nested).then(|| crate::measure::span(crate::measure::Work::SaveCampaign));
         if !nested {
             self.conn
                 .execute_batch("BEGIN IMMEDIATE")
@@ -400,6 +401,7 @@ impl Store {
     }
 
     pub fn load_snapshot(&self, campaign_id: &str) -> Result<Value, String> {
+        let _timed = crate::measure::span(crate::measure::Work::LoadCampaign);
         load_snapshot(&self.conn, campaign_id, &self.path)
     }
 
@@ -447,6 +449,7 @@ impl Store {
     }
 
     pub fn load_session_host(&self, campaign_id: &str) -> Result<Option<String>, String> {
+        let _timed = crate::measure::span(crate::measure::Work::LoadCampaign);
         let state: Option<String> = self
             .conn
             .query_row(

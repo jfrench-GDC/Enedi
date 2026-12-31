@@ -77,7 +77,9 @@ fn step(root: &Path, name: &str) -> Result<Command, String> {
         "browser" => {
             let manifest = "e2e/Cargo.toml";
             let mut words = vec!["cargo", "test", "--locked", "--manifest-path", manifest];
-            words.extend(["--test", "site", "--test", "axe"]);
+            for tests in ["site", "axe", "banner", "drift"] {
+                words.extend(["--test", tests]);
+            }
             words.into_iter().map(OsString::from).collect()
         }
         crate_tests => {
@@ -257,7 +259,9 @@ mod tests {
         assert_eq!(record["ok"], true);
         assert_eq!(steps.len(), 5);
         assert!(steps[3].ends_with("cargo test --locked --manifest-path core/Cargo.toml"));
-        assert!(steps[4].ends_with("e2e/Cargo.toml --test site --test axe"));
+        assert!(
+            steps[4].ends_with("e2e/Cargo.toml --test site --test axe --test banner --test drift")
+        );
         assert_eq!(status(&record, "engine"), "passed");
         for (name, _) in UNBUILT {
             assert_eq!(status(&record, name), "unbuilt");

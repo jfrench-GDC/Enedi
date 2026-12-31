@@ -243,18 +243,18 @@ Limits of this run: it did not build the Mac app. GitHub's Mac machines built an
 ## M7 — Port the tools that build and verify Enedi
 
 - [x] Port engine scripts, core and host integration tests, tape recording and replay, Studio catalogue generation, design-system generation, site builds, asset checks and vendor synchronisation to Rust. Preserve existing examples, artwork, generated formats and licences.
-- [ ] Replace Python quality checks, acceptance and lock validation, evidence collection, visual comparison and CI artifact generation. Port first-party browser test logic and remaining Node application scripts. Workflow YAML may invoke Rust commands directly.
+- [x] Replace Python quality checks, acceptance and lock validation, evidence collection, visual comparison and CI artifact generation. Port first-party browser test logic and remaining Node application scripts. Workflow YAML may invoke Rust commands directly.
 - [x] Compare both toolchains on passing and deliberately failing fixtures. Prove missing IDs, skipped tests, reused evidence, altered requirements and broken outputs still fail. Preserve all 461 reference cases and expand the suite. Do not delete a test because its implementation language changed.
 - [x] Replace each wheel-era gate with equivalent native and packaged checks through the acceptance process. Archive the last passing comparison before removing the old toolchain. Audit direct, transitive, build-time and packaged dependencies.
 
-**Progress on 31 December 2026.** One thing is left: three scripts of the older homepage demo, `site/minster.js`, `site/sections.js` and `site/waitlist.js`. No page loads them, and they go when the demo is back in Rust.
+**Progress on 31 December 2026.** Everything above is done and waits for the product owner's sign-off.
 
 - **Tools.** `cargo enedi` checks quality, acceptance, contrast and pictures, and runs the gate. `cargo enedi-assets` makes the design guide, website art, app icon and packaged content. No Python is left in the repository, and no workflow sets it up.
 - **Tests.** `core/tests/play` plays the tables that the pytest files played, and [python-test-retirement.md](python-test-retirement.md) names what checks each retired file now. `e2e/` drives Chromium, Firefox and WebKit from Rust. All 461 reference tapes match in `core/tests/executor_tapes.rs`.
 - **Comparison.** [m7-comparison.md](quality/m7-comparison.md) keeps the last run of old and new side by side, on good inputs and on broken ones. It also found three faults that no test noticed, and `core/tests/play/limits.rs` now catches them.
 - **Dependencies.** [native-dependencies.md](native-dependencies.md) holds the audit of all seven lock files. No package brings or starts Python or Node.
 - **Still JavaScript.** The shop and social functions, because Neon runs only JavaScript. That is M8's open choice.
-- **Requirements.** The test of 30 now also covers every tool, program and script, and finds a use for each. 30 stays partial until the three homepage scripts are. 01 stays partial, because its text asks for a gate run on the product owner's Mac.
+- **Requirements.** The test of 30 now also covers every tool, program and script, and finds a use for each. The three scripts of the older homepage demo went with its repair, and 30 is complete. 01 stays partial, because its text asks for a gate run on the product owner's Mac.
 
 **M7 gate run, 31 Dec 2026.** On Linux, `cargo enedi gate` from the repository root exited 0 on `a79dfc909eb9f11503875ef8db46b4f3d247d5b1` after 24 minutes. `rustc 1.99.1 (58cf8f9c3 2026-10-13)`. No step uses Python. The tests of the shop and sync functions start Node, as Neon does. Website: 6 passed. Tables: 574 passed, 2 ignored, which play a book that Studio's own tests send to them and ran inside those. Core: 718 passed. Studio: 506 passed, 28 ignored, which draw pictures for a person to look at or ask the live services. Proofs of M5: 4 passed. None failed. The tests of `limits.rs` and the wider test of 30 were added afterwards and passed on their own.
 
@@ -273,8 +273,9 @@ Limits of this run: it did not run on a Mac or on Windows, and it did not build 
 - **Installed app.** `core/examples/installed_app.rs` takes a finished `Enedi.app` or the Windows folder, lists its files with their digests, and refuses scripts, interpreters and other programs. It then plays the journey above with the app's own table host, no environment of the checkout, and a trap for every interpreter name. The Studio workflow runs it on the Mac and Windows packages it built and publishes the reports, and `core/tests/installed_app.rs` runs it on the same layout in every core test run. It does not press the app's native window, and GitHub's machines do have developer tools.
 - **A fault that the journey found.** Moving a campaign to a newer version of its scenario moved the rules and left the old places, people and text at the table. `packages::upgrade_campaign` now moves both.
 - **Windows.** `core/examples/package_windows.rs` lays out one folder with both programs, the browser pages and the shipped games, and refuses a program that needs a C runtime Windows does not bring. It is a folder to unzip, not an installer. It is not signed, its icon is the plain Windows one, and the Release workflow does not publish it.
-- **Requirements.** Every row that the register calls complete is ticked below, after its named evidence was run. P0-A and P0-B are complete with them. 01 and 30 wait for the end of M7. 31 to 49, 51, 52 and 54 have no evidence yet.
-- **Still to do.** The clean builds with no Python or Node, optional provider features, and the independent acceptance.
+- **Requirements.** Every row that the register calls complete is ticked below, after its named evidence was run. P0-A and P0-B are complete with them. 01 waits for a gate run on a Mac. 32 to 49, 51, 52 and 54 have no evidence yet.
+- **Optional features.** `installed_app --providers` tries both packages with an AI GM on the computer, one behind a key, one that is slow, one that stops answering and none at all, then with dictation before and after its model is downloaded. [Optional features](native-dependencies.md#optional-features) names each feature, what happens without it and its proof. With the same table host on Linux, a real model in Ollama played two lines and the real speech model heard the spoken one. Not yet tried: a paid service with a real key, Google sign-in and a real Google Drive, which need the owner's accounts.
+- **Still to do.** The clean builds with no Python or Node, and the independent acceptance.
 - **To decide.** The shop and social functions hold their decisions in Rust, but Neon runs them on Node. The rule that no first-party service may depend on Node needs another host or an approved exception.
 
 ---
@@ -361,8 +362,8 @@ Refactor in tested increments alongside M0–M7. Item 26 is an intermediate chec
 - [x] **27** — Break up Studio's large application model into focused modules.
 - [x] **28** — Consolidate saving, loading, importing, migration and version handling.
 - [x] **29** — Remove duplicated indexing, compilation, availability and status calculations. The supported command path reads Rust once. A legacy Python pin still projects on the host, which R4 requires.
-- [ ] **30** — Remove obsolete code, redundant adapters, disconnected controls and unused flags.
-- [ ] **31** — Standardise diagnostics, instrumentation and performance measurements.
+- [x] **30** — Remove obsolete code, redundant adapters, disconnected controls and unused flags.
+- [x] **31** — Standardise diagnostics, instrumentation and performance measurements. Every check names a problem as one `Diagnostic`, and Studio, the table host and `enedi_measure` time the same work and give one report. [Measurements](quality/measurements.md) says how to read it. The product owner has not signed this off.
 
 ### Specific cleanup objectives
 
@@ -375,7 +376,7 @@ Refactor in tested increments alongside M0–M7. Item 26 is an intermediate chec
 - Preserve historical campaigns and regression fixtures.
 - Prevent state leaking between documents.
 - Establish consistent module boundaries and naming conventions.
-- Measure compilation, loading, saving and preview performance.
+- Measure compilation, loading, saving and preview performance. `core/tests/measurements.rs` holds them to `core/data/performance-limits.json`.
 
 **Exit requirement:** Every supported gameplay command follows one authoritative execution path, with no duplicated interpretation in Studio or the host.
 
@@ -734,7 +735,7 @@ Apply these throughout the migration and subsequent product work.
 11. Preserve existing campaigns throughout migration.
 12. Complete the dedicated visual overhaul after the underlying architecture stabilises.
 
-**Next change.** Finish M7 and M8. M0 to M6 stay signed off. Keep production changes separate from evidence registration. For each PR record the milestone, original IDs, source caller, Rust replacement, retained legacy paths, test commands, results, remaining gaps and rollback route. Update the ownership ledger with each transfer. Never claim a full port from passing procedure tapes or a successful wheel alone.
+**Next change.** Finish M8. M0 to M6 stay signed off. Keep production changes separate from evidence registration. For each PR record the milestone, original IDs, source caller, Rust replacement, retained legacy paths, test commands, results, remaining gaps and rollback route. Update the ownership ledger with each transfer. Never claim a full port from passing procedure tapes or a successful wheel alone.
 
 ## Development quality enforcement
 

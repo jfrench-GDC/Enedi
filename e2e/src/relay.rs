@@ -2,6 +2,7 @@
 //! script to each page.
 
 use serde_json::Value;
+use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -48,6 +49,8 @@ struct Shared {
     source: Mutex<Source>,
     log: Mutex<Vec<Exchange>>,
     lose: Mutex<Option<Lose>>,
+    /// Statuses to give to posts to a path, one after another.
+    replies: Mutex<Option<(String, VecDeque<u16>)>>,
     closing: AtomicBool,
 }
 
@@ -78,6 +81,7 @@ impl Relay {
             source: Mutex::new(source),
             log: Mutex::default(),
             lose: Mutex::default(),
+            replies: Mutex::default(),
             closing: AtomicBool::new(false),
         });
         let serving = shared.clone();
@@ -116,6 +120,11 @@ impl Relay {
             .collect()
     }
 
+    /// Takes posts to this path itself, and answers them with these statuses in turn. A later one is not found.
+    pub fn answer_posts(&self, path: &str, statuses: impl IntoIterator<Item = u16>) {
+        *hold(&self.shared.replies) = Some((path.into(), statuses.into_iter().collect()));
+    }
+
     /// Requests that this picks out never reach the table, and the page sees a failed connection.
     pub fn lose(&self, pick: impl FnMut(&Exchange) -> bool + Send + 'static) {
         *hold(&self.shared.lose) = Some(Box::new(pick));
@@ -132,7 +141,10 @@ impl Drop for Relay {
 /// Keeps what a page would show or save, so a test can read it, and hands a page the files a person would pick.
 const PAGE_SCRIPT: &str = r#"<script>(() => {
 const seen = window.__test = { files: null, downloads: [], errors: [] };
-addEventListener('error', (e) => seen.errors.push(String(e.message)));
+// A size watcher that needs another frame is a notice of the browser's, not a fault.
+addEventListener('error', (e) => {
+  if (!String(e.message).startsWith('ResizeObserver loop')) seen.errors.push(String(e.message));
+});
 addEventListener('unhandledrejection', (e) => seen.errors.push(String(e.reason)));
 const say = console.error.bind(console);
 console.error = (...parts) => {
@@ -233,10 +245,27 @@ fn answer(shared: &Shared, stream: TcpStream) -> std::io::Result<()> {
         write!(stream, "HTTP/1.1 307 -\r\nLocation: http://127.0.0.1:1/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")?;
         return stream.shutdown(Shutdown::Write);
     }
+    let given = match hold(&shared.replies).as_mut() {
+        Some((at, statuses)) if method == "POST" && *at == exchange.path => {
+            Some(statuses.pop_front().unwrap_or(404))
+        }
+        _ => None,
+    };
+    if let Some(status) = given {
+        hold(&shared.log)[place].status = Some(status);
+        write!(
+            stream,
+            "HTTP/1.1 {status} -\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        )?;
+        return stream.shutdown(Shutdown::Write);
+    }
     let upstream = match &*hold(&shared.source) {
         Source::Table(address) => address.clone(),
         Source::Folder(folder) => {
-            let (status, kind, bytes) = file(folder, &exchange.path);
+            let (status, kind, mut bytes) = file(folder, &exchange.path);
+            if kind.starts_with("text/html") {
+                bytes = with_script(&String::from_utf8_lossy(&bytes)).into_bytes();
+            }
             hold(&shared.log)[place].status = Some(status);
             write!(
                 stream,
@@ -272,7 +301,7 @@ fn answer(shared: &Shared, stream: TcpStream) -> std::io::Result<()> {
     if page {
         let mut html = String::new();
         from.read_to_string(&mut html)?;
-        let whole = html.replacen("<title>", &format!("{PAGE_SCRIPT}<title>"), 1);
+        let whole = with_script(&html);
         let kept: String = head
             .split_inclusive('\n')
             .filter(|l| !l.to_ascii_lowercase().starts_with("content-length:"))
@@ -302,6 +331,10 @@ fn answer(shared: &Shared, stream: TcpStream) -> std::io::Result<()> {
     log[place].reply = String::from_utf8_lossy(&kept).into_owned();
     log[place].done = true;
     Ok(())
+}
+
+fn with_script(html: &str) -> String {
+    html.replacen("<title>", &format!("{PAGE_SCRIPT}<title>"), 1)
 }
 
 fn file(folder: &Path, path: &str) -> (u16, &'static str, Vec<u8>) {

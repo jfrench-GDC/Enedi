@@ -5,10 +5,11 @@
 | Tool | Where |
 | --- | --- |
 | rustfmt | `cargo enedi gate --core` (`cargo fmt --check` on `core/`); `cargo fmt --check` on `studio/` in the Tests and Studio workflows |
-| Clippy, warnings denied | same script, `--all-targets -- -D warnings` |
+| Clippy, warnings denied | same script, `--all-targets`, then `--test play --test proofs`, which the first leaves out |
 | `cargo test` | `core/` on macOS and Windows; `studio/` and `web/` on the Tests workflow (Linux) and the Studio workflow (macOS), all via `cargo enedi gate` |
 | Table tests | `core/tests/play`, in the `engine` job of the Tests and Studio workflows (`cargo enedi gate --engine`), and on Windows (`--rules`). They play tables in their own process and through `enedi_host` |
 | Golden procedure tapes | `cargo test --locked --manifest-path core/Cargo.toml --test executor_tapes`, which `--core` runs with the rest |
+| Time limits on compiling, loading, saving, previewing and playing | `core/tests/measurements.rs`, which `--core` runs with the rest. See [measurements.md](./measurements.md) |
 | Acceptance, contrast, screenshot diff, browser tests, axe fixture | `.github/workflows/quality.yml` |
 | Shop and social-sync tests | Quality workflow `platform-functions` (`platform/services`: the decisions, and the module that the functions load) and `shop-database` (`core/tests/check_shop.rs`: both functions as Neon runs them, on a real Postgres). Native join, LAN and stream are `cargo test --locked --manifest-path core/Cargo.toml --lib table_host` and `--lib host_http` |
 | Design-system token check and lab fixtures | Quality workflow `design-system` (`cargo enedi-assets design --check`, `cargo test` in `tools/enedi-assets`) |
@@ -18,7 +19,7 @@
 | Tool | What it is for |
 | --- | --- |
 | Ignored `shoot_*` tests | Look at native Studio after a UI change |
-| Browser tests (`e2e/`) | Light marketing page, the site demo, Studio's pages and live tables in three browsers, axe fixture. The Quality workflow runs them. `banner.rs` and `drift.rs` wait for the homepage's demo to be repaired |
+| Browser tests (`e2e/`) | Light marketing page, the site demo, Studio's pages and live tables in three browsers, axe fixture. The Quality workflow runs them. |
 | axe-core | `e2e/tests/axe.rs` fails a nameless button. Full desk pages are not gated yet |
 | `cargo-mutants` | Tests that still pass when the behaviour is broken |
 | `proptest` | Combinations of rules state the examples miss |
