@@ -97,3 +97,7 @@ design_token_files = [
   "design/system/tokens.rs",
 ]
 contrast_command = ["python", "-m", "tools.quality.contrast"]
+
+[inventory]
+# Every tracked file that can run and is not Rust, with the milestone that takes it out.
+ledger = "docs/non-rust-files.toml"
