@@ -343,13 +343,12 @@ requirements:
   - behavioural_test
   evidence:
     behavioural_test: engine/tests/test_table_desk.py::test_requirement_26_an_attached_rules_table_plays_saves_and_restarts_without_python
-  status: partial
+  status: complete
   notes: 'A table with attached rules plays, saves and restarts on the native host with no Python. The named test puts
     a trap where the interpreter would be, and nothing touches the trap, also when a save on the Python rules
     is refused. Rust also decides the GM desk for both kinds of table. test_shipped_matrix.py plays every
     shipped book there, and test_older_rulebooks.py the rulebooks people made before books held their own
-    steps. M6 removed the Python rules and the connector. This requirement stays partial until that removal is
-    on main with its checks green.'
+    steps. M6 removed the Python rules and the connector in #87.'
 
 - id: '27'
   title: Break up Studio's large application model into focused modules
