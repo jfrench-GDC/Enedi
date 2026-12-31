@@ -4,7 +4,7 @@ The rules, the table host and the saves of every game, and the compiler for the 
 
 ## Run the checks
 
-The agent gate is `python tools/agent_ci.py` from the repository root. It runs the cargo commands below, and the tests that play whole tables.
+The agent gate is `cargo enedi gate` from the repository root. It runs the cargo commands below, and the tests that play whole tables.
 
 From the repository root, the Rust checks are:
 

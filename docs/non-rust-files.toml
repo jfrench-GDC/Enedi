@@ -121,7 +121,6 @@ files = [
   "engine/tests/test_m2_year_zero_push.py",
   "engine/tests/test_m2_year_zero_retain.py",
   "engine/tests/test_m5_requirements.py",
-  "engine/tests/test_macos_app_icon.py",
   "engine/tests/test_nested_procedures.py",
   "engine/tests/test_nothing_left_over.py",
   "engine/tests/test_older_rulebooks.py",
@@ -147,50 +146,13 @@ files = [
 ]
 
 [[group]]
-name = "Quality checks and the test runner"
-leaves = "M7"
-why = "The acceptance register, contrast, picture comparison, evidence and the milestone gate."
-owner = "tools/enedi-check"
-runs = ["python"]
-files = [
-  ".github/scripts/rules_core_artifact.py",
-  "tools/__init__.py",
-  "tools/agent_ci.py",
-  "tools/quality/__init__.py",
-  "tools/quality/acceptance.py",
-  "tools/quality/commands.py",
-  "tools/quality/contrast.py",
-  "tools/quality/evidence.py",
-  "tools/quality/test_acceptance.py",
-  "tools/quality/test_commands.py",
-  "tools/quality/test_contrast.py",
-  "tools/quality/test_evidence.py",
-  "tools/quality/test_visual_diff.py",
-  "tools/quality/visual_diff.py",
-]
-
-[[group]]
 name = "What starts the quality checks"
 leaves = "M7"
-why = "The recipes, the checker and its settings name the Python commands above."
+why = "The gate starts the engine's Python tests until they are Rust."
 owner = "tools/enedi-check"
 runs = ["python"]
 files = [
-  "justfile",
-  "quality.toml",
-  "tools/enedi-check/src/main.rs",
-]
-
-[[group]]
-name = "Design system generators"
-leaves = "M7"
-why = "They make tokens, the pattern guide and its pictures from system.json."
-owner = "design"
-runs = ["python"]
-files = [
-  "design/system/build.py",
-  "design/system/catalogue.py",
-  "design/system/manual.py",
+  "tools/enedi-check/src/quality/mod.rs",
 ]
 
 [[group]]
@@ -200,12 +162,8 @@ why = "They make and check the website's pictures, vendor files and demo data."
 owner = "web"
 runs = ["python"]
 files = [
-  "site/check_assets.py",
   "site/check_banner_focus.py",
   "site/check_demo_drift.py",
-  "site/make_assets.py",
-  "site/make_studio_poster.py",
-  "site/sync_vendor.py",
 ]
 
 [[group]]
@@ -303,21 +261,26 @@ owner = "packaging"
 runs = ["python"]
 files = [
   "packaging/macos/build-app.sh",
-  "packaging/macos/rasterize-app-icon.sh",
   "studio/web/build.sh",
 ]
 
 [[group]]
 name = "Design lab scripts"
 leaves = "M7"
-why = "The pattern guide's own page, its lab and the lab's test."
+why = "The pattern guide's own page and its lab."
 owner = "design"
-runs = ["node"]
 files = [
   "design/system/guide.html.in",
   "design/system/guide.js",
-  "design/system/lab.js",
-  "design/system/lab.test.js",
+]
+
+[[group]]
+name = "Recipes"
+leaves = "stays"
+why = "Short names for the Cargo commands, read only by just."
+owner = "tools/enedi-check"
+files = [
+  "justfile",
 ]
 
 [[group]]

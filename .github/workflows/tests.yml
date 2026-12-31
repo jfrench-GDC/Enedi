@@ -39,17 +39,16 @@ jobs:
           browsers: none
       - name: What only the engine tests need
         run: |
-          sudo apt-get install -y --no-install-recommends librsvg2-bin
           python -m pip install pytest-xdist
       - name: Engine tests
         run: |
           set -o pipefail
-          python tools/agent_ci.py --engine --part ${{ matrix.part }}/4 | tee "$RUNNER_TEMP/rules-pytest.txt"
+          cargo enedi gate --engine --part ${{ matrix.part }}/4 | tee "$RUNNER_TEMP/rules-pytest.txt"
       - name: Publish the rules-core review
         if: matrix.part == 1 && github.event_name == 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python .github/scripts/rules_core_artifact.py --pytest "$RUNNER_TEMP/rules-pytest.txt" --sha "${{ github.event.pull_request.head.sha }}" --pr "${{ github.event.pull_request.number }}" --runner ubuntu-latest
+        run: cargo enedi review-note --log "$RUNNER_TEMP/rules-pytest.txt" --sha "${{ github.event.pull_request.head.sha }}" --pr "${{ github.event.pull_request.number }}" --runner ubuntu-latest
 
   studio:
     runs-on: ubuntu-latest
@@ -79,4 +78,4 @@ jobs:
       - name: Studio for browsers
         run: bash studio/web/build.sh
       - name: Studio tests
-        run: python tools/agent_ci.py --studio
+        run: cargo enedi gate --studio

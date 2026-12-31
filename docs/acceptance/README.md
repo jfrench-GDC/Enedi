@@ -19,8 +19,8 @@ That approval file is not an independent review. `.github/CODEOWNERS` asks the p
 P1A-12 is complete when every executable field changes play, an unrelated consumer stays put, and save/reload keeps the result. A compiler digest, an index, or `README.md` does not close it. The rest of the roadmap is registered from `docs/plan.md`. A ticked checkbox stays `partial` until a test file names that id.
 
 ```sh
-python -m tools.quality.acceptance
-python -m pytest -q tools/quality
+cargo enedi acceptance
+cargo test --locked --manifest-path tools/enedi-check/Cargo.toml
 ```
 
 The checker fails if a requirement disappears, if its evidence categories change, if acceptance text or a lock drifts from the trusted base without a new approval, or if a completed requirement's tests are skipped, empty, missing, or failing.

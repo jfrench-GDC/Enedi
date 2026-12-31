@@ -1,0 +1,5 @@
+# `cargo enedi <command>` from the repository root runs the checker in tools/enedi-check,
+# and `cargo enedi-assets <command>` makes the design guide, website art and packaged files.
+[alias]
+enedi-assets = "run --quiet --locked --manifest-path tools/enedi-assets/Cargo.toml --"
+enedi = "run --quiet --locked --manifest-path tools/enedi-check/Cargo.toml --"

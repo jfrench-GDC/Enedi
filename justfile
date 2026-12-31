@@ -34,45 +34,45 @@ check-migration:
     exec "$root/tools/enedi-check/run.sh" "$root" migration
 
 verify:
-    python -m tools.quality.commands verify
+    cargo enedi quality verify
 
 verify-milestone:
-    python tools/agent_ci.py
+    cargo enedi gate
 
 verify-release:
     #!/usr/bin/env sh
     set -eu
     echo "Release verification is an independent macOS and Windows install, including packaging and cross-platform regression tests."
-    echo "This recipe runs python -m tools.quality.commands verify-release."
+    echo "This recipe runs cargo enedi quality verify-release."
     echo "That gate fails while a stage is unbuilt. A zero exit is not a packaging run, and this recipe does not skip the gate."
-    exec python -m tools.quality.commands verify-release
+    exec cargo enedi quality verify-release
 
 verify-acceptance:
-    python -m tools.quality.commands verify-acceptance
+    cargo enedi quality verify-acceptance
 
 verify-engine:
-    python -m tools.quality.commands verify-engine
+    cargo enedi quality verify-engine
 
 verify-browser:
-    python -m tools.quality.commands verify-browser
+    cargo enedi quality verify-browser
 
 verify-studio:
-    python -m tools.quality.commands verify-studio
+    cargo enedi quality verify-studio
 
 verify-visual:
-    python -m tools.quality.commands verify-visual
+    cargo enedi quality verify-visual
 
 verify-accessibility:
-    python -m tools.quality.commands verify-accessibility
+    cargo enedi quality verify-accessibility
 
 verify-architecture:
-    python -m tools.quality.commands verify-architecture
+    cargo enedi quality verify-architecture
 
 capture-studio:
-    python -m tools.quality.commands capture-studio
+    cargo enedi quality capture-studio
 
 compare-reference:
-    python -m tools.quality.commands compare-reference
+    cargo enedi quality compare-reference
 
 review:
-    python -m tools.quality.commands review
+    cargo enedi quality review

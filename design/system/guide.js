@@ -393,7 +393,7 @@ function lab() {
   function run() {
     const d = +$("dc").value,
       v = +$("vision").value,
-      r = study(d, v);
+      r = D.lab[d - 1][v];
     $("result").innerHTML =
       tag("03　 /　 Try It") +
       "<h2>" +
@@ -457,7 +457,7 @@ function go(i) {
     () =>
       put(
         title(7, "From design to review") +
-          '<div class="grid"><div><h3>Choose the source</h3><p>Use the light press site for identity and v1.3 for authoring layout. Read the acceptance requirements for behaviour. Current Studio supplies the regression baseline.</p></div><div><h3>Build with shared parts</h3><p>Read design/system/system.json. Look for an existing Studio shell or site control. Keep one definition for every value and show its readers. The exported Rust and CSS files are available for integration.</p></div><div><h3>Bring evidence</h3><p>Capture before and after at phone, tablet and desktop widths. Test focus, failure, long labels and reload. Show the changed outcome and a protected control. Describe any remaining gap.</p></div></div><section><h3>Release check</h3><code>python3 design/system/build.py --check<br>node --test design/system/lab.test.js</code><p>Keep source, tokens, examples and acceptance evidence in the same change. These checks cover the reference package only.</p></section>',
+          '<div class="grid"><div><h3>Choose the source</h3><p>Use the light press site for identity and v1.3 for authoring layout. Read the acceptance requirements for behaviour. Current Studio supplies the regression baseline.</p></div><div><h3>Build with shared parts</h3><p>Read design/system/system.json. Look for an existing Studio shell or site control. Keep one definition for every value and show its readers. The exported Rust and CSS files are available for integration.</p></div><div><h3>Bring evidence</h3><p>Capture before and after at phone, tablet and desktop widths. Test focus, failure, long labels and reload. Show the changed outcome and a protected control. Describe any remaining gap.</p></div></div><section><h3>Release check</h3><code>cargo enedi-assets design --check<br>cargo test --manifest-path tools/enedi-assets/Cargo.toml</code><p>Keep source, tokens, examples and acceptance evidence in the same change. These checks cover the reference package only.</p></section>',
       ),
   ][i]();
   window.scrollTo(0, 0);

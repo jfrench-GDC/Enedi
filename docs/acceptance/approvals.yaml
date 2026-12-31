@@ -151,3 +151,24 @@ approvals:
       Approved as written on 30 December 2026, with the text shown in
       full. The same suite is the same local run, without an installed
       extension.
+  - id: "01"
+    acceptance_sha256: 563e54a5ac87834f1900ab38a863be1a2fc8929d5b607f71ab2c9d1ed2581083
+    approver: jfrench-GDC
+    reason: >
+      Approved on 31 December 2026. The text names the Rust command
+      `cargo enedi gate` in place of `python tools/agent_ci.py`. No other
+      word changes.
+  - id: "R5"
+    acceptance_sha256: 32d2c251c927ef399e63ff04e94aa1e6982619aa09084c2e5386c7b402c1106e
+    approver: jfrench-GDC
+    reason: >
+      Approved on 31 December 2026. The text names the Rust command
+      `cargo enedi gate` in place of `python tools/agent_ci.py`. No other
+      word changes.
+  - id: "22"
+    acceptance_sha256: fe031ce20844e30c00df30de53082816aae0ca1e89ccaf38c23eb8ddf0949a0e
+    approver: jfrench-GDC
+    reason: >
+      Approved on 31 December 2026. The text names the Rust command
+      `cargo enedi gate` in place of `python tools/agent_ci.py`. No other
+      word changes.

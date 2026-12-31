@@ -5,7 +5,7 @@ alwaysApply: true
 
 # Development quality
 
-Hooks and `enedi-check` are the fast local gate. CI still runs `python tools/agent_ci.py` and the Quality workflow, because a hook can be bypassed. A green hook is not milestone verification.
+Hooks and `enedi-check` are the fast local gate. CI still runs `cargo enedi gate` and the Quality workflow, because a hook can be bypassed. A green hook is not milestone verification.
 
 - Never bypass hooks using `--no-verify`.
 - Never disable a quality check to complete a task.

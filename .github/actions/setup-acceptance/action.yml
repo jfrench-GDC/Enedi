@@ -16,8 +16,8 @@ runs:
     - name: Install the pinned Rust toolchain
       shell: bash
       run: |
-        channel=$(python -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
-        rustup toolchain install "$channel" --profile minimal --component clippy,rustfmt
+        # With no name, this installs what rust-toolchain.toml names.
+        rustup toolchain install --profile minimal
         cargo --version
     # Only the crates from outside this repository are kept, and only main saves them.
     - uses: Swatinem/rust-cache@v2

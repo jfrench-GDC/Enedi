@@ -38,9 +38,9 @@ jobs:
       - name: Studio for browsers
         run: bash studio/web/build.sh
       - name: Acceptance record
-        run: python -m tools.quality.commands verify-acceptance
+        run: cargo enedi quality verify-acceptance
       - name: Browser journeys
-        run: python -m tools.quality.commands verify-browser
+        run: cargo enedi quality verify-browser
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -95,9 +95,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - name: Install what the acceptance record is read with
+      - name: Install the pinned Rust toolchain, and pytest for the checker's own tests
         run: |
-          python -m pip install PyYAML
+          python -m pip install pytest
           rustup show
       - name: Test the checker
         run: cargo test --locked --manifest-path tools/enedi-check/Cargo.toml
@@ -139,6 +139,7 @@ jobs:
           cargo audit --file core/Cargo.lock
           cargo audit --file studio/Cargo.lock
           cargo audit --file tools/enedi-check/Cargo.lock
+          cargo audit --file tools/enedi-assets/Cargo.lock
           cargo audit --file platform/services/Cargo.lock
 
   # These tests return early on a machine without Postgres. Here they must run.
@@ -205,18 +206,23 @@ jobs:
 
   design-system:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - name: Install Rust
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
         with:
-          python-version: "3.13"
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-      - name: Install the token checker dependency
-        run: python -m pip install PyYAML
+          workspaces: tools/enedi-assets
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: The asset tools' tests, with the website and design guide they check
+        run: cargo test --locked --manifest-path tools/enedi-assets/Cargo.toml
+      - name: Format and lint
+        working-directory: tools/enedi-assets
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
       - name: Generated tokens match the sources
-        run: python design/system/build.py --check
-      - name: Design lab fixtures
-        run: node --test design/system/lab.test.js
+        run: cargo enedi-assets design --check --out "$RUNNER_TEMP/guide"
+      - name: Every file the website names is there
+        run: cargo enedi-assets site
