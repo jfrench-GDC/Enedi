@@ -409,7 +409,10 @@ requirements:
   - Standardise diagnostics, instrumentation and performance measurements.
   required_evidence:
   - behavioural_test
-  status: open
+  evidence:
+    behavioural_test: cargo:core/tests/measurements.rs::requirement_31_problems_and_times_have_one_form_everywhere
+  status: complete
+  notes: The named test breaks a rulebook, a scenario, a character form, a Play rule, a Try It run and a book plan, and reads every problem back in one form. It plays the Ember Hollow demo and reads the times the table host kept, with nothing of the story in them. It then measures compiling, previewing, loading, saving and playing on the shipped games against the limits in core/data/performance-limits.json, and checks that a passed limit fails. Studio's own page loads and drawing are not timed, and a browser build has no times. The product owner has not signed this off.
 - id: '13'
   title: Procedures and expressions
   acceptance:

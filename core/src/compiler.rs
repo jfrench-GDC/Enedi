@@ -1,15 +1,10 @@
+use crate::diagnostic::Diagnostic;
 use crate::model::*;
 use serde::Serialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Debug, Serialize)]
-pub struct Diagnostic {
-    pub path: String,
-    pub code: &'static str,
-    pub message: String,
-}
 #[derive(Debug, Serialize, Default)]
 pub struct Report {
     pub diagnostics: Vec<Diagnostic>,
@@ -55,11 +50,9 @@ fn visibility_name(visibility: Visibility) -> &'static str {
 }
 impl Checks {
     fn error(&mut self, path: &str, code: &'static str, message: impl Into<String>) {
-        self.report.diagnostics.push(Diagnostic {
-            path: path.into(),
-            code,
-            message: message.into(),
-        })
+        self.report
+            .diagnostics
+            .push(Diagnostic::error(path, code, message))
     }
     fn register(&mut self, key: String, kind: &'static str, path: String) {
         if self.kinds.insert(key.clone(), kind).is_some() {
@@ -921,20 +914,20 @@ pub fn compile(doc: &Ruleset) -> Report {
             }
         }
         if reached.contains(id) && modes.contains_key(id) {
-            c.report.diagnostics.push(Diagnostic {
-                code: "UNBOUNDED_CALL",
-                path: path.clone(),
-                message: format!("Recursive procedure {id}"),
-            });
+            c.report.diagnostics.push(Diagnostic::error(
+                path.clone(),
+                "UNBOUNDED_CALL",
+                format!("Recursive procedure {id}"),
+            ));
         }
         if modes.get(id).is_some_and(|m| *m != Automation::Automated) {
             for caller in &reached {
                 if modes.get(caller) == Some(&Automation::Automated) {
-                    c.report.diagnostics.push(Diagnostic {
-                        code: "EXTERNAL_DECISION",
-                        path: format!("{}/automation_level", c.report.index[caller]),
-                        message: format!("Automated procedure reaches {id}"),
-                    });
+                    c.report.diagnostics.push(Diagnostic::error(
+                        format!("{}/automation_level", c.report.index[caller]),
+                        "EXTERNAL_DECISION",
+                        format!("Automated procedure reaches {id}"),
+                    ));
                 }
             }
         }

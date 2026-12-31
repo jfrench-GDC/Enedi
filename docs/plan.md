@@ -350,7 +350,7 @@ Refactor in tested increments alongside M0–M7. Item 26 is an intermediate chec
 - [x] **28** — Consolidate saving, loading, importing, migration and version handling.
 - [x] **29** — Remove duplicated indexing, compilation, availability and status calculations. The supported command path reads Rust once. A legacy Python pin still projects on the host, which R4 requires.
 - [ ] **30** — Remove obsolete code, redundant adapters, disconnected controls and unused flags.
-- [ ] **31** — Standardise diagnostics, instrumentation and performance measurements.
+- [x] **31** — Standardise diagnostics, instrumentation and performance measurements. Every check names a problem as one `Diagnostic`, and Studio, the table host and `enedi_measure` time the same work and give one report. [Measurements](quality/measurements.md) says how to read it. The product owner has not signed this off.
 
 ### Specific cleanup objectives
 
@@ -363,7 +363,7 @@ Refactor in tested increments alongside M0–M7. Item 26 is an intermediate chec
 - Preserve historical campaigns and regression fixtures.
 - Prevent state leaking between documents.
 - Establish consistent module boundaries and naming conventions.
-- Measure compilation, loading, saving and preview performance.
+- Measure compilation, loading, saving and preview performance. `core/tests/measurements.rs` holds them to `core/data/performance-limits.json`.
 
 **Exit requirement:** Every supported gameplay command follows one authoritative execution path, with no duplicated interpretation in Studio or the host.
 

@@ -152,6 +152,7 @@ fn main() {
 fn end_with_owner() {
     std::thread::spawn(|| {
         let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+        enedi_core::measure::finish();
         std::process::exit(0);
     });
 }
@@ -172,6 +173,7 @@ fn on_this_computer(bind: &str) -> bool {
 }
 
 fn finish(answer: Result<String, String>) {
+    enedi_core::measure::finish();
     match answer {
         Ok(text) if text.is_empty() => {}
         Ok(text) => println!("{text}"),
