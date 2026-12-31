@@ -401,8 +401,8 @@ requirements:
   status: partial
   notes: 'M6 removed the Python rules, their connector, the older browser desks, and the start options, settings and
     Studio controls that no longer did anything. The named test asks every start option, setting, build option
-    and Studio request for its other end, and finds one for each. This requirement stays partial until M7 has
-    done the same for the tools.'
+    and Studio request for its other end, and finds one for each. It does the same for every command, program and script
+    of the tools. This requirement stays partial until the three unused scripts of the older homepage demo are gone.'
 - id: '31'
   title: Standardise diagnostics, instrumentation and performance measurements
   acceptance:

@@ -21,10 +21,9 @@
 | Browser tests (`e2e/`) | Light marketing page, the site demo, Studio's pages and live tables in three browsers, axe fixture. The Quality workflow runs them. `banner.rs` and `drift.rs` wait for the homepage's demo to be repaired |
 | axe-core | `e2e/tests/axe.rs` fails a nameless button. Full desk pages are not gated yet |
 | `cargo-mutants` | Tests that still pass when the behaviour is broken |
-| `proptest` / Hypothesis | Combinations of rules state the examples miss |
+| `proptest` | Combinations of rules state the examples miss |
 | cargo-llvm-cov | Untested Rust after a mechanic lands |
 | cargo-deny, cargo-machete | Dependency licence and unused crates, when you add a crate |
-| Ruff, Pyright | Python style and types. The repo does not enforce them yet |
 
 Do not add a new required workflow until it passes on a clean checkout. Mutation testing and coverage are the next Rust gates. Visual comparison and axe are the next UI gates.
 
@@ -44,6 +43,8 @@ Semgrep and markdownlint are optional later. They are not a reason to block a fe
 | `review` | Prints every requirement that is not `complete`, and exits non-zero while any remain. A real completion is allowed |
 
 `verify-studio`, `verify-visual`, `verify-accessibility`, `verify-architecture`, `capture-studio`, and `compare-reference` exit 1. The Studio inspection CLI, approved application screenshots, axe scans of the player and GM desks, and an architecture gate are not built. Their JSON status is `unbuilt`, not `passed`.
+
+`cargo enedi diff BASE HEAD` runs the same fast checks on the commits between two revisions, as the `enedi-check` job does for a pull request.
 
 `just verify` is `cargo enedi quality verify`. `just check` is the fast `enedi-check` pass. The Quality workflow runs `verify-acceptance`, `verify-browser`, a Linux `enedi-check` job, the shop and social-sync function tests, and the design-system token and lab checks. The `enedi-check` job checks a pull request from its base to its head, and a direct push from the previous tip to the pushed commit. It reads the acceptance record of each commit without running the evidence tests (`cargo enedi acceptance --record-only`). The `standards` job runs those once for the change. A separate `dependency-audit` job runs `cargo audit` on the Rust lockfiles. The Rules core workflow runs the Rust tests on macOS and Windows. The Tests workflow runs the engine and Studio tests on Linux for every pull request, with the engine suite shared between four machines (`--engine --part 1/4`), and checks `cargo fmt` on `studio/`. The Studio workflow runs the same tests on macOS and packages the app (`engine`, `studio` and `package`), and the Rules core workflow runs the Rust tests on macOS. Those Mac jobs run once a change is in `main`, because GitHub lends five Macs at a time. Start the Studio workflow by hand to try a branch on a Mac or to get its app. Campaign SQLite stays native. Studio Clippy is not a required check: `cargo clippy --locked --all-targets -- -D warnings` currently reports existing Studio warnings. Milestone verification is `just verify-milestone` (`cargo enedi gate`). `just verify-release` runs `cargo enedi quality verify-release` and fails while any of those six stages is still unbuilt. It does not by itself install on macOS and Windows.
 

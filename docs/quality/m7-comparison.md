@@ -50,6 +50,29 @@ Compared on `6d4d62f`, on Linux. The old tests ran in Playwright with Node, and 
 
 The last four rows show a fault in the homepage, not in the tests. Its demo has been cut down and hidden since `be03828` of 25 December. `banner.rs` and `drift.rs` join CI once it is repaired.
 
+## Table tests, 31 December 2026
+
+Compared on `c81b302`, on Linux with Python 3.13. The old tests were the pytest files in `engine/tests`. The new ones are `core/tests/play`. Both play on the same Rust table, so a fault put into the core has to show in both.
+
+Ten builds of the core were made, one as committed and nine with one fault each. Both suites then played every test that finishes quickly: 362 in Rust, and 395 in Python, where some files ran another file's tests a second time.
+
+| Fault | Old | New |
+| --- | --- | --- |
+| None | All pass | All pass |
+| A price may be paid with one too little | Fails | Fails, in the same tests |
+| A seat hears what only another seat may know | Two tests fail | The same two fail |
+| A retried command may change its content | Fails | Fails, in the same tests |
+| "Keep the highest die" keeps the lowest | Fails | Fails, in the same tests |
+| A track moves twice as far | Fails | Fails, in the same tests |
+| A roll that counts its highest die counts the lowest | All pass | `limits.rs` fails |
+| A track goes past its top | All pass | `limits.rs` fails |
+| An effect never runs out | All pass | `limits.rs` fails |
+| An effect that ran out is not marked so | All pass | All pass. The effect is dropped in the same step, so nobody can see the mark |
+
+The three tests in `limits.rs` are new. They were written because this comparison showed that no test noticed those three faults.
+
+One test, `nobody_talks_or_studies_with_a_foe_on_them`, fights with the table's own dice. With the first fault in place it passes on some runs and fails on others, in both languages.
+
 ## Shop and social functions, 31 December 2026
 
 Compared on `88a6328`, on Linux with Node 22. The functions that Neon hosts are still JavaScript around the Rust module. What tested them and prepared their data is Rust now.
