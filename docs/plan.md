@@ -18,7 +18,7 @@ Baseline [main at a7ed53e](https://github.com/jfrench-GDC/Enedi/tree/a7ed53e5200
 
 ## Delivery order
 
-The M milestones below sequence the original P phases and numbered requirements. M labels are planning references. They do not replace the locked IDs or change their acceptance text. Track work by both milestone and requirement. M0 is signed off at eb0747607157c80852b5fdb6aeef80ebc04960de. M1 is signed off at 25f84b7e71181c6072c38861f51ef8e59469d6a1. M3 was signed off again at 8838b00de9fe274133be57e5400684bd3db15d78. Requirement 25 was reopened and then accepted against 1b5b811. M5 was signed off again at 704de0d26c79cb603b5ca7421147fa9ac535fbc3. M2 was signed off at e003c5f765ab32fda3b7164dbc8f5097af3f3b99. M4 and M6–M8 remain unsigned.
+The M milestones below sequence the original P phases and numbered requirements. M labels are planning references. They do not replace the locked IDs or change their acceptance text. Track work by both milestone and requirement. M0 is signed off at eb0747607157c80852b5fdb6aeef80ebc04960de. M1 is signed off at 25f84b7e71181c6072c38861f51ef8e59469d6a1. M3 was signed off again at 8838b00de9fe274133be57e5400684bd3db15d78. Requirement 25 was reopened and then accepted against 1b5b811. M5 was signed off again at 704de0d26c79cb603b5ca7421147fa9ac535fbc3. M2 was signed off at e003c5f765ab32fda3b7164dbc8f5097af3f3b99. M4 and M6 were signed off at b0859409012c9863fc3f9b79f1f711ae630c7fac. M7 and M8 remain unsigned.
 
 | Order | Deliverable | Existing work it advances |
 |---|---|---|
@@ -195,7 +195,7 @@ Limitations as they stood at that sign-off, before M6 removed the Python code th
 - [ ] Move accounts, permissions, catalogue publication, package delivery, ownership, entitlement checks, shop and social sync service logic to Rust. Inventory platform/functions/shop and platform/functions/socialsync explicitly. Retain compatible schemas and signed request contracts. Test duplicate callbacks, rejected requests and restoration using test providers.
 - [ ] Prove a native Studio host and two independent clients can reconnect across a restart with one pending decision and one failed save. Verify transcript, turn order, idempotency and exact per-seat visibility.
 
-M4 is ready for sign-off. The product owner has not signed it yet.
+**M4 signed off on 31 Dec 2026.** The product owner signed `b0859409012c9863fc3f9b79f1f711ae630c7fac`, the merge of #87 into `main`, together with M6. The gate run is the one recorded under M6. Requirement 53 and the status of 26 are in the [acceptance register](acceptance/requirements.yaml).
 
 - **Hosting.** `enedi_host` is the only table server. It serves the player's and the GM's desks, join links, LAN play, seats, streaming, cancellation and shutdown for every kind of table. Presence is saved with the campaign. Two clients come back after a restart with one pending GM decision and one failed save, and the transcript, turn order, command ids and what each seat may see stay the same. The `live-tables` job plays this in Chromium, Firefox and WebKit.
 - **Rules.** Shipped games, people's own books and people's older copies of shipped rulebooks all play in Rust. `core/src/gm_desk.rs` decides the GM's desk for all of them. A save that only the Python rules could play is refused with a plain message, and its file is left unchanged.
@@ -234,9 +234,11 @@ The branch moved onto the rewritten history of #49 on 28 Dec 2026. The first sig
 
 [Save versions](save-versions.md) lists every executor and every form of the save file, and `core/tests/save_versions.rs` tries them all. The recorded results are in `core/tests/recorded*`, `engine/tests/golden` and `engine/tests/fixtures`. The Python rules, the PyO3 bindings, the wheel, the requirements files, the Python server and the older browser desks are gone. The app package holds `enedi_host` and no interpreter, and its build copies only the files named in `packaging/content-allowlist.txt`. [The ownership ledger](ownership.md) names the Rust owner of each part, and [the retired Python tests](python-test-retirement.md) the replacement of each test. `engine/tests/test_nothing_left_over.py` holds R3, R4 and 30.
 
-**M6 gate run, 30 Dec 2026, waiting for sign-off.** On Linux, `python tools/agent_ci.py` from the repository root exited 0 on `8e1a6115b6bd00d4162e49d7934ea026e79496da`. `rustc 1.99.1 (58cf8f9c3 2026-10-13)`. Python 3.13.18, which runs the tests and holds no rules. Website: 6 passed. Engine pytest: 663 passed and 1 skipped, with 8,287 subtests. The skipped one plays a book that Studio's own tests send to it, and it ran inside those. Core: 679 passed. Studio: 504 passed, 27 ignored: 24 draw pictures for a person to look at and 3 ask the live services. Requirement tests of M5: 4 passed. None failed. `main` at `bbbc5e5`, with the live knowledge graph, was merged afterwards in `99a3ebe`. There the core tests, core clippy and `python -m tools.quality.acceptance` passed again.
+**M6 signed off on 31 Dec 2026.** The product owner signed `b0859409012c9863fc3f9b79f1f711ae630c7fac`, the merge of #87 into `main`. Every GitHub check passed on that commit on Linux, macOS and Windows, and the Mac app was built from it as `v0.1.0-build.416`.
 
-Limits of this run: it did not build the Mac app. GitHub's Mac machines build and test it after a merge to `main`. The files that go into the app were copied here by the allowlist, held no Python, and started a table.
+**M6 gate run, 30 Dec 2026.** On Linux, `python tools/agent_ci.py` from the repository root exited 0 on `8e1a6115b6bd00d4162e49d7934ea026e79496da`. `rustc 1.99.1 (58cf8f9c3 2026-10-13)`. Python 3.13.18, which runs the tests and holds no rules. Website: 6 passed. Engine pytest: 663 passed and 1 skipped, with 8,287 subtests. The skipped one plays a book that Studio's own tests send to it, and it ran inside those. Core: 679 passed. Studio: 504 passed, 27 ignored: 24 draw pictures for a person to look at and 3 ask the live services. Requirement tests of M5: 4 passed. None failed. `main` at `bbbc5e5`, with the live knowledge graph, was merged afterwards in `99a3ebe`. There the core tests, core clippy and `python -m tools.quality.acceptance` passed again.
+
+Limits of this run: it did not build the Mac app. GitHub's Mac machines built and tested it after the merge. The files that go into the app were copied here by the allowlist, held no Python, and started a table.
 
 ## M7 — Port the tools that build and verify Enedi
 
@@ -709,12 +711,12 @@ Apply these throughout the migration and subsequent product work.
 11. Preserve existing campaigns throughout migration.
 12. Complete the dedicated visual overhaul after the underlying architecture stabilises.
 
-**Next change.** Sign off M4 and M6, then start M7. M0, M1, M2, M3, and M5 stay signed off. Keep production changes separate from evidence registration. For each PR record the milestone, original IDs, source caller, Rust replacement, retained legacy paths, test commands, results, remaining gaps and rollback route. Update the ownership ledger with each transfer. Never claim a full port from passing procedure tapes or a successful wheel alone.
+**Next change.** Start M7. M0 to M6 stay signed off. Keep production changes separate from evidence registration. For each PR record the milestone, original IDs, source caller, Rust replacement, retained legacy paths, test commands, results, remaining gaps and rollback route. Update the ownership ledger with each transfer. Never claim a full port from passing procedure tapes or a successful wheel alone.
 
 ## Development quality enforcement
 
 `enedi-check` and `.githooks` are the development-level checks: the staged snapshot for Rust formatting and acceptance, secrets, conflict markers, JSON/YAML/TOML parse, protected fixtures, and the migration heuristics in `quality.toml`. `just check` is that fast check. `just verify` remains the broader acceptance, contrast, Rust, and browser bundle. Neither is milestone acceptance, and neither is a release. The Linux `enedi-check` job runs the same checker on the pull-request range.
 
-Milestone acceptance stays `python tools/agent_ci.py` (`just verify-milestone`) until a Rust replacement of that script exists. A green hook does not sign a milestone off. M0, M1, M2, M3, and M5 are signed off. Requirement 25 was accepted against `1b5b811`.
+Milestone acceptance stays `python tools/agent_ci.py` (`just verify-milestone`) until a Rust replacement of that script exists. A green hook does not sign a milestone off. M0 to M6 are signed off. Requirement 25 was accepted against `1b5b811`.
 
 Release acceptance stays an independent macOS and Windows install, including packaging and cross-platform regression tests. `just verify-release` runs `python -m tools.quality.commands verify-release`, which fails while a stage is unbuilt. That command is not the packaging run. A skipped check is not a pass. Hooks can be bypassed; CI keeps the milestone script and the Quality workflow.
