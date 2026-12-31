@@ -85,10 +85,10 @@ came from the Python rules.
 | `test_playtest_stats.py` | `core/src/stats.rs`, `core/tests/book_stats.rs`, `core/tests/recorded_tables.rs` |
 | `test_voice.py` | `core/src/voice.rs` and `core/src/desk_voice.rs` |
 | `test_player_panels.py` | `engine/tests/test_shipped_matrix.py`, and the desk tests in `studio/src/tests` |
-| `test_dice_web.py`, `test_commands_js.py`, `test_desk_load.py`, `tests/js/` | `studio/src/dice` is held to `dice-golden.json`; `studio/src/commands.rs` keeps the command ids, and `e2e/tables/ids.spec.ts` checks them in a browser. Gone: the older desk's own scripts. |
+| `test_dice_web.py`, `test_commands_js.py`, `test_desk_load.py`, `tests/js/` | `studio/src/dice` is held to `dice-golden.json`; `studio/src/commands.rs` keeps the command ids, and `e2e/tests/tables/ids.rs` checks them in a browser. Gone: the older desk's own scripts. |
 | `test_golden_tapes.py` | `core/tests/executor_tapes.rs` replays the same tapes. |
 | `test_campaign_backup.py` | `core/tests/campaign_backup.rs`. Gone: the graph copy beside a save. |
-| `e2e/tests/desks.spec.ts`, `e2e/tests/desks-voice.spec.ts` | `e2e/tables/ids.spec.ts`, `e2e/tables/tables.spec.ts`, `e2e/tables/stop.spec.ts` and `e2e/tests/studio-pages.spec.ts` open the pages that players and the GM use now. |
+| `e2e/tests/desks.spec.ts`, `e2e/tests/desks-voice.spec.ts` | `e2e/tests/tables/` and `e2e/tests/studio_pages.rs` open the pages that players and the GM use now. |
 
 ## The knowledge graph
 

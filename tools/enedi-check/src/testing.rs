@@ -5,8 +5,14 @@ fn needle(left: &str, right: &str) -> String {
 }
 
 /// Debug macro outside `tests/` and `*_test.rs`, unless it sits in a `#[cfg(test)]` module.
+///
+/// Somebody else's minified script in a `vendor` folder is one long line, where a
+/// log call and the word "token" say nothing about each other, so it is not read.
 pub fn accidental_debug(path: &str, text: &str) -> Vec<String> {
     let mut hits = Vec::new();
+    if path.ends_with(".min.js") && path.split('/').any(|part| part == "vendor") {
+        return hits;
+    }
     let dbg_needle = needle("dbg", "!(");
     let break_needle = needle("break", "point(");
     let pdb_needle = needle("pdb.", "set_trace");
@@ -216,6 +222,10 @@ mod tests {
         assert!(allowed.is_empty());
         let cfg = format!("#[cfg(test)]\nmod tests {{\n    fn t() {{ {debug_macro}1); }}\n}}\n");
         assert!(accidental_debug("core/src/lib.rs", &cfg).is_empty());
+        let logs = format!("{}(token)", super::needle("console", ".log"));
+        assert!(accidental_debug("e2e/vendor/axe.min.js", &logs).is_empty());
+        assert_eq!(accidental_debug("site/axe.min.js", &logs).len(), 1);
+        assert_eq!(accidental_debug("e2e/vendor/page.js", &logs).len(), 1);
     }
 
     #[test]

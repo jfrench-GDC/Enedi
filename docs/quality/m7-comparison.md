@@ -33,3 +33,19 @@ Compared on `4163038`, on Linux with Python 3.13.
 | `site/make_studio_poster.py` | `cargo enedi-assets poster` | The Studio film | The same crop, 0.05 of 255 apart on average |
 | `packaging/macos/rasterize-app-icon.sh` | `cargo enedi-assets icon` | The app icon at 1024 pixels | 9 of 1,048,576 pixels differ by more than 32 levels. Both refuse a missing source |
 | The Python inside `build-app.sh` | `cargo enedi-assets content` | The shipped list, and a list that names a missing file | The same 149 files with the same bytes, dates and modes. Both refuse the bad list |
+
+## Browser tests, 31 December 2026
+
+Compared on `6d4d62f`, on Linux. The old tests ran in Playwright with Node, and the new ones are the Rust crate in `e2e/`. All 22 tests are there under the same promise. Each now runs in Chromium, Firefox and WebKit, where the six of the website and the two of axe had run in Chromium alone.
+
+| Compared on | Old | New |
+| --- | --- | --- |
+| The website, Studio's pages and the live tables as committed | Pass | Pass |
+| A homepage without the light press | The same two of six fail | The same two of six fail |
+| Studio with a browser store that keeps nothing | The test of requirement 22 fails, because no command id is kept | The same |
+| `site/check_banner_focus.py` and `e2e/tests/banner.rs`, on the homepage of 24 December | Pass, 39 pictures at three sizes. The first action ends at 874, 704 and 801 pixels | Pass, the same pictures. 875, 704 and 801 pixels |
+| The same two, on the homepage as committed | Fail at the two desktop sizes: 1148 and 954 pixels | Fail at the same two, with the same numbers |
+| `site/check_demo_drift.py` and `e2e/tests/drift.rs`, on the homepage of 24 December | Pass, 29 presses on a desktop and on a phone | Pass, 29 presses on both |
+| The same two, on the homepage as committed | Passes after 60 presses of one button that does nothing | Fails, because the game never ends |
+
+The last four rows show a fault in the homepage, not in the tests. Its demo has been cut down and hidden since `be03828` of 25 December. `banner.rs` and `drift.rs` join CI once it is repaired.

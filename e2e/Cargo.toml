@@ -1,0 +1,16 @@
+[package]
+name = "enedi-browser"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Plays Enedi's tables, Studio and the website in real browsers."
+license-file = "../LICENSE"
+
+[lib]
+name = "enedi_browser"
+
+# The tests of each part of the program are in tests/.
+[dependencies]
+base64 = "0.22"
+png = "0.18"
+serde_json = "1"

@@ -435,8 +435,9 @@ fn complete(evidence: &[(&str, &str, &str)], run: Runner) -> (Vec<String>, TempD
         let named = evidence::split(spec);
         write(named.file, source);
         if named.kind == Kind::Cargo {
+            let folder = named.file.split('/').next().unwrap();
             write(
-                "core/Cargo.toml",
+                &format!("{folder}/Cargo.toml"),
                 "[package]\nname = 'fixture'\nversion = '0.0.0'\n",
             );
         }
@@ -516,33 +517,17 @@ fn the_same_collected_test_cannot_satisfy_two_categories() {
 }
 
 #[test]
-fn one_browser_or_rust_test_under_two_names_is_one_test() {
-    let browser = "test('joins', () => {\n  // FIXTURE-1\n});\n";
+fn one_rust_test_under_two_names_is_one_test() {
     let rust = "fn saves() {\n    let _name = \"FIXTURE-1\";\n}\n";
-    for evidence in [
-        [
-            (
-                "behavioural_test",
-                "playwright:e2e/tests/journey.spec.ts",
-                browser,
-            ),
-            (
-                "persistence_test",
-                "playwright:e2e/tests/journey.spec.ts::joins",
-                browser,
-            ),
-        ],
-        [
-            ("behavioural_test", "cargo:core/tests/saves.rs::saves", rust),
-            (
-                "persistence_test",
-                "cargo:core/./tests/saves.rs::saves",
-                rust,
-            ),
-        ],
-    ] {
-        assert_eq!(complete(&evidence, &|_, _| Ok(())).0, [REUSED]);
-    }
+    let evidence = [
+        ("behavioural_test", "cargo:core/tests/saves.rs::saves", rust),
+        (
+            "persistence_test",
+            "cargo:core/./tests/saves.rs::saves",
+            rust,
+        ),
+    ];
+    assert_eq!(complete(&evidence, &|_, _| Ok(())).0, [REUSED]);
 }
 
 #[test]
@@ -588,7 +573,7 @@ fn every_kind_of_evidence_is_run_once() {
         ),
         (
             "persistence_test",
-            "playwright:e2e/tests/journey.spec.ts",
+            "cargo:e2e/tests/journey.rs::chromium::joins",
             "// FIXTURE-1\n",
         ),
     ];
@@ -599,7 +584,7 @@ fn every_kind_of_evidence_is_run_once() {
     assert_eq!(errors, Vec::<String>::new());
     let mut seen = seen.into_inner().unwrap();
     // The tests run side by side, and the browser ones after them.
-    assert!(seen.last().unwrap().starts_with("playwright:"));
+    assert!(seen.last().unwrap().starts_with("cargo:e2e/"));
     seen.sort();
     let mut all: Vec<&str> = evidence.iter().map(|item| item.1).collect();
     all.sort_unstable();
@@ -657,11 +642,6 @@ fn the_app_package_holds_a_freshly_built_desk() {
     let built = packing.find("web/build.sh").unwrap();
     let copied = packing.find("target/web").unwrap();
     assert!(built < copied);
-}
-
-#[test]
-fn the_site_browser_test_has_time_to_build() {
-    assert!(read("e2e/playwright.config.ts").contains("timeout: 180_000"));
 }
 
 #[test]

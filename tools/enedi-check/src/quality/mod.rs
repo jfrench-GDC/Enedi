@@ -34,12 +34,3 @@ fn on_path(name: &str) -> Option<PathBuf> {
         .map(|folder| folder.join(&file))
         .find(|path| path.is_file())
 }
-
-/// npx is a script on Windows, which only its full name starts.
-pub fn npx() -> &'static str {
-    if cfg!(windows) {
-        "npx.cmd"
-    } else {
-        "npx"
-    }
-}

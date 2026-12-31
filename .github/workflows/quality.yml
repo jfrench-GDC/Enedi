@@ -39,6 +39,13 @@ jobs:
         run: bash studio/web/build.sh
       - name: Acceptance record
         run: cargo enedi quality verify-acceptance
+      - name: The website
+        run: bash web/build.sh
+      - name: The crate that drives the browsers
+        working-directory: e2e
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
       - name: Browser journeys
         run: cargo enedi quality verify-browser
       - uses: actions/upload-artifact@v4
@@ -54,9 +61,9 @@ jobs:
       matrix:
         include:
           - name: Two players and a GM in Chromium, Firefox and WebKit
-            config: tables.config.ts
+            tests: tables
           - name: Studio's library, board and rules in the three browsers
-            config: playwright.studio.config.ts
+            tests: studio_pages
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -75,8 +82,7 @@ jobs:
       - name: Player and GM pages
         run: bash studio/web/build.sh
       - name: ${{ matrix.name }}
-        working-directory: e2e
-        run: npx playwright test --config ${{ matrix.config }}
+        run: cargo test --locked --manifest-path e2e/Cargo.toml --test ${{ matrix.tests }} -- --test-threads 2
 
   # The standards job runs the requirements' tests. This one reads each commit.
   enedi-check:
@@ -130,6 +136,7 @@ jobs:
           cargo audit --file tools/enedi-check/Cargo.lock
           cargo audit --file tools/enedi-assets/Cargo.lock
           cargo audit --file platform/services/Cargo.lock
+          cargo audit --file e2e/Cargo.lock
 
   # These tests return early on a machine without Postgres. Here they must run.
   shop-database:

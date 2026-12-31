@@ -362,7 +362,7 @@ fn run_named_evidence(complete: &[Named], root: &Path, run: Runner, errors: &mut
     let (browser, others): (Vec<String>, Vec<String>) = once
         .into_iter()
         .cloned()
-        .partition(|spec| evidence::split(spec).kind == Kind::Playwright);
+        .partition(|spec| evidence::split(spec).file.starts_with("e2e/"));
     let mut results: BTreeMap<String, evidence::Verdict> = BTreeMap::new();
     let judged = side_by_side(&others, &|spec| run(root, spec));
     results.extend(others.into_iter().zip(judged));

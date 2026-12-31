@@ -5,7 +5,7 @@ inputs:
     description: Names the job's own cache of compiled crates.
     default: linux-tests
   browsers:
-    description: The Playwright browsers to install, or none to skip them and the packages of e2e.
+    description: The browsers a job drives. GitHub's machines have Chrome and Firefox with their drivers, so only webkit is installed.
     default: chromium firefox webkit
 runs:
   using: composite
@@ -27,6 +27,7 @@ runs:
           core
           studio
           web
+          e2e
         save-if: ${{ github.ref == 'refs/heads/main' }}
         cache-on-failure: true
     - name: Install what Studio needs to compile
@@ -38,16 +39,8 @@ runs:
     - name: Install the Python test runner
       shell: bash
       run: python -m pip install pytest PyYAML
-    - uses: actions/setup-node@v4
-      with:
-        node-version: "22"
-    - name: Install the browsers
-      if: inputs.browsers != 'none'
+    - name: Install WebKit and its driver
+      if: contains(inputs.browsers, 'webkit')
       shell: bash
-      working-directory: e2e
-      env:
-        BROWSERS: ${{ inputs.browsers }}
-      run: |
-        npm ci
-        npx playwright install --with-deps $BROWSERS
+      run: .github/actions/setup-acceptance/webkit.sh
     - uses: ./.github/actions/wasm-bindgen

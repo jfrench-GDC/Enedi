@@ -71,14 +71,6 @@ jobs:
       - name: Studio format
         working-directory: studio
         run: cargo fmt --check
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-      - name: Browser for the join link test
-        working-directory: e2e
-        run: |
-          npm ci
-          npx playwright install chromium
       - uses: ./.github/actions/wasm-bindgen
       # The join link test opens this build in a browser.
       - name: Studio for browsers

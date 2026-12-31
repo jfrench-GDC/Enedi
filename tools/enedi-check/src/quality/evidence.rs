@@ -2,12 +2,11 @@
 //!
 //! A file that exists is not evidence. The runner has to collect the named test
 //! and pass it. A skip, an empty file, a missing id, or a failure rejects the
-//! category. Pytest paths, `cargo:crate/tests/file.rs::test_name`, and
-//! `playwright:e2e/tests/file.spec.ts` are the supported identities.
+//! category. Pytest paths and `cargo:crate/tests/file.rs::test_name` are the
+//! supported identities. The browser tests are Rust tests of the crate `e2e`.
 //!
 //! Two categories that collect the same test are not independent. A Rust identity
-//! is one integration-test target and one exact test name. A Playwright title is
-//! an exact match, not a substring.
+//! is one integration-test target and one exact test name.
 
 use std::collections::BTreeSet;
 use std::ffi::OsString;
@@ -17,7 +16,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::{npx, python};
+use super::python;
 
 /// `Err` says why the evidence does not count.
 pub type Verdict = Result<(), String>;
@@ -26,7 +25,6 @@ pub type Verdict = Result<(), String>;
 pub enum Kind {
     Pytest,
     Cargo,
-    Playwright,
 }
 
 /// The runner, the file, and the test inside the file when the spec names one.
@@ -39,8 +37,6 @@ pub struct Spec<'a> {
 pub fn split(spec: &str) -> Spec<'_> {
     let (kind, body) = if let Some(rest) = spec.strip_prefix("cargo:") {
         (Kind::Cargo, rest)
-    } else if let Some(rest) = spec.strip_prefix("playwright:") {
-        (Kind::Playwright, rest)
     } else {
         (Kind::Pytest, spec)
     };
@@ -60,9 +56,6 @@ pub fn looks_like_test(kind: Kind, file: &str) -> bool {
             name.ends_with(".rs")
                 && (name.contains("test") || format!("/{folded}").contains("/tests/"))
         }
-        Kind::Playwright => [".spec.ts", ".spec.js", ".test.ts", ".test.js"]
-            .iter()
-            .any(|end| name.ends_with(end)),
     }
 }
 
@@ -115,38 +108,16 @@ pub fn command_for(root: &Path, spec: &str) -> Option<(Vec<OsString>, PathBuf)> 
             command.extend(words(&["--test", target, name, "--", "--exact"]));
             Some((command, root.to_path_buf()))
         }
-        Kind::Playwright => {
-            let mut parts = parts(file);
-            if parts.first().is_some_and(|part| part == "e2e") {
-                parts.remove(0);
-            }
-            let file = parts.join("/");
-            let mut command = words(&[npx(), "playwright", "test", &file, "--reporter=line"]);
-            if parts.first().is_some_and(|part| part == "tables") {
-                // These start their own host, so they have a configuration of their own.
-                command.extend(words(&[
-                    "--config",
-                    "tables.config.ts",
-                    "--project",
-                    "chromium",
-                ]));
-            }
-            if let Some(title) = test {
-                // Playwright matches the project, the file, and the title. The title is the end.
-                command.extend(words(&["-g", &format!("{}$", regex::escape(title))]));
-            }
-            Some((command, root.join("e2e")))
-        }
     }
 }
 
 /// Tests this spec would run, as stable ids.
 ///
 /// Pytest ids come from collection. Rust ids are the integration target and
-/// the exact test name. A Playwright file covers every title in that file.
+/// the exact test name.
 pub fn collect_identities(root: &Path, spec: &str) -> BTreeSet<String> {
     let Spec { kind, file, test } = split(spec);
-    let mut parts = parts(file);
+    let parts = parts(file);
     match kind {
         Kind::Pytest => collect_pytest(root, spec),
         Kind::Cargo => match (integration_target(&parts), test) {
@@ -155,30 +126,11 @@ pub fn collect_identities(root: &Path, spec: &str) -> BTreeSet<String> {
             }
             _ => BTreeSet::new(),
         },
-        Kind::Playwright => {
-            if parts.is_empty() {
-                return BTreeSet::new();
-            }
-            if parts[0] != "e2e" {
-                parts.insert(0, "e2e".to_string());
-            }
-            BTreeSet::from([format!("{}::{}", parts.join("/"), test.unwrap_or("*"))])
-        }
     }
 }
 
 pub fn identities_overlap(left: &BTreeSet<String>, right: &BTreeSet<String>) -> bool {
-    !left.is_disjoint(right) || covers(left, right) || covers(right, left)
-}
-
-fn covers(group: &BTreeSet<String>, specific: &BTreeSet<String>) -> bool {
-    group
-        .iter()
-        .filter(|item| item.ends_with("::*"))
-        .any(|item| {
-            let prefix = &item[..item.len() - 1];
-            specific.iter().any(|test| test.starts_with(prefix))
-        })
+    !left.is_disjoint(right)
 }
 
 fn collect_pytest(root: &Path, spec: &str) -> BTreeSet<String> {
@@ -250,9 +202,6 @@ static CARGO: LazyLock<Regex> = LazyLock::new(|| {
 });
 static CARGO_CASE: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"(?m)^test (.+?) \.\.\. (ok|FAILED|ignored)\b"));
-static COLOUR: LazyLock<Regex> = LazyLock::new(|| pattern(r"\x1B\[[0-9;]*[A-Za-z]"));
-static LINE_REPORT: LazyLock<Regex> = LazyLock::new(|| pattern(r"^\[\d+/\d+\]"));
-static DURATION: LazyLock<Regex> = LazyLock::new(|| pattern(r"\s*\([\d.]+(?:ms|s|m|h)\)\s*$"));
 
 fn no(detail: &str) -> Verdict {
     Err(detail.to_string())
@@ -262,9 +211,6 @@ pub fn judge(kind: Kind, code: i32, output: &str, expected: Option<&str>) -> Ver
     match (kind, expected) {
         (Kind::Cargo, Some(name)) => judge_cargo(code, output, name),
         (Kind::Cargo, None) => cargo_summary(code, output),
-        (Kind::Playwright, Some(title)) => {
-            judge_playwright(judge_counted(code, output), output, title)
-        }
         _ => judge_counted(code, output),
     }
 }
@@ -277,7 +223,6 @@ fn judge_counted(code: i32, output: &str) -> Verdict {
         return no("collected no tests");
     }
     let (mut passed, mut failed, mut skipped) = (0u64, 0u64, 0u64);
-    // The summary can sit above a web-server log, so the whole output is read.
     for line in output.lines().map(str::trim) {
         if !TIME.is_match(line) && !ONLY_COUNTS.is_match(line) {
             continue;
@@ -356,54 +301,6 @@ fn judge_cargo(code: i32, output: &str, expected: &str) -> Verdict {
         no("was not collected")
     } else {
         cargo_summary(code, output)
-    }
-}
-
-/// Every title in the output, with its mark. The line reporter names the test as it
-/// runs and puts the verdict in the summary, so its mark is a pass until that is read.
-fn playwright_cases(output: &str) -> Vec<(String, &'static str)> {
-    let mut cases = Vec::new();
-    for line in output.lines() {
-        let clean = COLOUR.replace_all(line, "");
-        let clean = clean.trim();
-        let Some((_, title)) = clean.rsplit_once('›') else {
-            continue;
-        };
-        let status = match clean.chars().next() {
-            Some('✓' | '✔') => "passed",
-            Some('✘' | '×') => "failed",
-            Some('-') => "skipped",
-            _ if LINE_REPORT.is_match(clean) => "passed",
-            _ => continue,
-        };
-        let title = DURATION.replace(title.trim(), "").into_owned();
-        if !title.is_empty() {
-            cases.push((title, status));
-        }
-    }
-    cases
-}
-
-fn judge_playwright(counted: Verdict, output: &str, expected: &str) -> Verdict {
-    let cases = playwright_cases(output);
-    let has = |status: &str| {
-        cases
-            .iter()
-            .any(|(title, mark)| title == expected && *mark == status)
-    };
-    let others = cases.iter().any(|(title, _)| title != expected);
-    if has("failed") {
-        no("failed")
-    } else if has("passed") && others {
-        no("matched a different test")
-    } else if has("passed") {
-        counted
-    } else if has("skipped") {
-        no("skipped")
-    } else if others || counted.is_ok() {
-        no("was not collected")
-    } else {
-        counted
     }
 }
 
@@ -490,55 +387,7 @@ mod tests {
     }
 
     #[test]
-    fn playwright_skip_and_pass_lines_are_both_counted() {
-        let judged = |code, output| detail(judge(Kind::Playwright, code, output, None));
-        assert_eq!(judged(0, "1 skipped\n1 passed (1.2s)\n"), "skipped");
-        assert_eq!(judged(0, "1 passed (0.4s)\n"), "");
-        // A macOS Studio run of requirement 22 finished in 1.2 minutes.
-        assert_eq!(judged(0, "1 passed (1.2m)\n"), "");
-        assert_eq!(judged(1, "  1 failed (1.2m)\n"), "failed");
-        assert_eq!(judged(1, "Error: No tests found"), "collected no tests");
-    }
-
-    /// Requirement 22: these tests start their own host, and the site's configuration skips them.
-    #[test]
-    fn a_table_in_a_browser_runs_with_its_own_configuration() {
-        let root = Path::new("somewhere");
-        let spec = "playwright:e2e/tables/ids.spec.ts::the browser reuses an id";
-        let (command, folder) = plain(root, spec).unwrap();
-        assert_eq!(folder, root.join("e2e"));
-        assert_eq!(command[1..4], ["playwright", "test", "tables/ids.spec.ts"]);
-        assert!(command.contains(&"tables.config.ts".to_string()));
-        let (site, _) = plain(root, "playwright:e2e/tests/axe.spec.ts::a name").unwrap();
-        assert!(!site.contains(&"--config".to_string()));
-    }
-
-    const TITLE: &str = "the browser reuses a player id, a GM id, and every outstanding id";
-
-    /// Requirement 22: a passed desk run whose summary is in minutes is evidence.
-    #[test]
-    fn a_playwright_minute_duration_still_counts_a_pass() {
-        for (mark, summary) in [
-            (" (1.2m)", "1.2m"),
-            ("", "1.2m"),
-            ("", "750ms"),
-            (" (5ms)", "0.4s"),
-        ] {
-            let output = format!(
-                "[1/1] [chromium] › tables/ids.spec.ts:38:5 › {TITLE}{mark}\n  1 passed ({summary})\n\
-                 [WebServer] campaign server stopped\n"
-            );
-            assert_eq!(judge(Kind::Playwright, 0, &output, Some(TITLE)), Ok(()));
-        }
-        let other = "[1/1] [chromium] › tables/ids.spec.ts:38:5 › a different desk check\n  1 passed (1.2m)\n";
-        assert_eq!(
-            detail(judge(Kind::Playwright, 0, other, Some(TITLE))),
-            "was not collected"
-        );
-    }
-
-    #[test]
-    fn cargo_and_playwright_commands_name_the_exact_test() {
+    fn cargo_commands_name_the_exact_test() {
         let root = Path::new("/tmp/enedi");
         let (cargo, folder) = plain(root, "cargo:core/tests/saves.rs::saves").unwrap();
         assert_eq!(folder, root);
@@ -560,20 +409,12 @@ mod tests {
         );
         assert!(plain(root, "cargo:core/tests/saves.rs").is_none());
         assert!(plain(root, "cargo:core/src/lib.rs::saves").is_none());
-        let (browser, folder) =
-            plain(root, "playwright:e2e/tests/journey.spec.ts::player (joins)").unwrap();
-        assert_eq!(folder, root.join("e2e"));
-        assert_eq!(
-            browser[1..],
-            [
-                "playwright",
-                "test",
-                "tests/journey.spec.ts",
-                "--reporter=line",
-                "-g",
-                "player \\(joins\\)$"
-            ]
-        );
+        // A target of several files is named by its folder.
+        let (browser, _) = plain(root, "cargo:e2e/tests/tables/main.rs::chromium::joins").unwrap();
+        assert_eq!(browser[5..8], ["--test", "tables", "chromium::joins"]);
+        // The browser tests once ran in Playwright, and nothing can run them so now.
+        let gone = split("playwright:e2e/tables/ids.spec.ts::joins");
+        assert!(!looks_like_test(gone.kind, gone.file));
     }
 
     #[test]
@@ -633,29 +474,5 @@ mod tests {
             judged("test saves ... FAILED\ntest saves_other ... ok\n"),
             "failed"
         );
-    }
-
-    #[test]
-    fn a_playwright_title_does_not_match_a_longer_title() {
-        let judged = |title: &str| {
-            let output = format!(
-                "  ✓  1 [chromium] › tests/journey.spec.ts:3:1 › {title} (5ms)\n  1 passed (0.4s)\n"
-            );
-            detail(judge(Kind::Playwright, 0, &output, Some("joins")))
-        };
-        assert_eq!(judged("joins the table"), "was not collected");
-        assert_eq!(judged("joins"), "");
-    }
-
-    #[test]
-    fn a_playwright_file_covers_a_title_inside_it() {
-        let ids = |spec: &str| collect_identities(Path::new("/tmp/enedi"), spec);
-        let file = ids("playwright:e2e/tests/journey.spec.ts");
-        let title = ids("playwright:e2e/tests/journey.spec.ts::joins");
-        let alias = ids("playwright:tests/journey.spec.ts::joins");
-        let other = ids("playwright:e2e/tests/journey.spec.ts::leaves");
-        assert!(identities_overlap(&file, &title));
-        assert!(identities_overlap(&title, &alias));
-        assert!(!identities_overlap(&title, &other));
     }
 }

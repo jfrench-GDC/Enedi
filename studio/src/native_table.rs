@@ -2162,6 +2162,7 @@ pub mod tests {
     }
 
     pub fn studio_join_link_serves_the_desk_without_the_account_overlay() {
+        use enedi_browser::{Kind, Page, Query, Relay};
         let bin = host_bin();
         assert!(bin.is_file(), "build enedi_host before this Studio test");
         unsafe { std::env::set_var("ENEDI_HOST", &bin) };
@@ -2193,19 +2194,24 @@ pub mod tests {
             page.contains("Loading Enedi") || page.contains("app.js"),
             "{page}"
         );
-        let script = crate::hold::source_tree().join("../core/tests/join_overlay.mjs");
-        assert!(script.is_file(), "{}", script.display());
-        let output = std::process::Command::new("node")
-            .arg(&script)
-            .env("ENEDI_JOIN_URL", &invite)
-            .output()
-            .expect("run the join overlay browser check");
+        let address = invite.trim_start_matches("http://");
+        let address = address.split('/').next().unwrap_or("");
+        let page = Page::open(Kind::Chromium, Relay::table(address), 1280, 1200);
+        page.goto(&path);
+        page.wait_gone(30, &Query::css("#status"));
+        page.wait(30, &Query::role_like("button", "^Play as "));
         assert!(
-            output.status.success(),
-            "join overlay check failed: {}\n{}",
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr)
+            page.relay
+                .log()
+                .iter()
+                .any(|sent| sent.path.ends_with("app_bg.wasm") && sent.ok()),
+            "the join page did not load Studio"
         );
+        assert!(
+            !page.text().contains("Sign in to play") && !page.has(&Query::words("Sign in to play")),
+            "the join page still draws the account overlay"
+        );
+        drop(page);
         drop(desk);
         let _ = std::fs::remove_dir_all(&root);
     }

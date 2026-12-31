@@ -301,7 +301,7 @@ requirements:
   - browser_test
   evidence:
     behavioural_test: engine/tests/test_table_authority.py::LiveTable::test_a_seated_id_is_stored_once_across_desks_seats_and_a_failed_save
-    browser_test: playwright:e2e/tables/ids.spec.ts::the browser reuses a player id, a GM id, and every outstanding id
+    browser_test: cargo:e2e/tests/tables/main.rs::chromium::the_browser_reuses_a_player_id_a_gm_id_and_every_outstanding_id
   status: complete
   notes: 'Both desks store one id, a failed save leaves no replay entry, a stale ticket is rejected on replay, two
     seats keep their own ids across a reconnect, a refusal is stored in the action log, and a command with no
@@ -364,7 +364,7 @@ requirements:
     test adds places, features, people, items, threats, sheets, facts, aims,
     clocks and sounds to a scenario, saves it, keeps a draft whose save was
     refused, opens it again and plays it on the native host. The browser tests
-    in e2e/tests/studio-pages.spec.ts write and save in Wasm. The
+    in e2e/tests/studio_pages.rs write and save in Wasm. The
     independent review is done, and M5 was signed off on 28 December 2026.
 
 - id: '28'

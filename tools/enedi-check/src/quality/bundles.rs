@@ -14,7 +14,6 @@ use std::process::Command;
 
 use serde::Serialize;
 
-use super::npx;
 use super::register::{self, Source};
 use crate::process::without_cargo_env;
 
@@ -74,7 +73,13 @@ fn step(root: &Path, name: &str) -> Result<Command, String> {
             root.into(),
             name.into(),
         ],
-        "browser" => [npx(), "playwright", "test"].map(OsString::from).to_vec(),
+        // The live tables have a job of their own.
+        "browser" => {
+            let manifest = "e2e/Cargo.toml";
+            let mut words = vec!["cargo", "test", "--locked", "--manifest-path", manifest];
+            words.extend(["--test", "site", "--test", "axe"]);
+            words.into_iter().map(OsString::from).collect()
+        }
         crate_tests => {
             let manifest = match crate_tests {
                 "quality-tests" => "tools/enedi-check/Cargo.toml",
@@ -87,11 +92,7 @@ fn step(root: &Path, name: &str) -> Result<Command, String> {
     };
     let mut command = Command::new(&words[0]);
     command.args(&words[1..]);
-    command.current_dir(if name == "browser" {
-        root.join("e2e")
-    } else {
-        root.to_path_buf()
-    });
+    command.current_dir(root);
     without_cargo_env(&mut command);
     Ok(command)
 }
@@ -256,7 +257,7 @@ mod tests {
         assert_eq!(record["ok"], true);
         assert_eq!(steps.len(), 5);
         assert!(steps[3].ends_with("cargo test --locked --manifest-path core/Cargo.toml"));
-        assert!(steps[4].ends_with("playwright test"));
+        assert!(steps[4].ends_with("e2e/Cargo.toml --test site --test axe"));
         assert_eq!(status(&record, "engine"), "passed");
         for (name, _) in UNBUILT {
             assert_eq!(status(&record, name), "unbuilt");
