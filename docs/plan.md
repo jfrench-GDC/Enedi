@@ -191,9 +191,9 @@ Limitations as they stood at that sign-off, before M6 removed the Python code th
 
 ## M4 — Native hosting and platform services
 
-- [ ] Replace Python CLI, server, session orchestration, GM desk backend and Studio host process management. Preserve join links, LAN play, authentication, authorisation, lobby, saved sessions, reconnect, streaming, cancellation and shutdown. Keep secrets and unrevealed facts out of player payloads, logs and accessibility output.
-- [ ] Move accounts, permissions, catalogue publication, package delivery, ownership, entitlement checks, shop and social sync service logic to Rust. Inventory platform/functions/shop and platform/functions/socialsync explicitly. Retain compatible schemas and signed request contracts. Test duplicate callbacks, rejected requests and restoration using test providers.
-- [ ] Prove a native Studio host and two independent clients can reconnect across a restart with one pending decision and one failed save. Verify transcript, turn order, idempotency and exact per-seat visibility.
+- [x] Replace Python CLI, server, session orchestration, GM desk backend and Studio host process management. Preserve join links, LAN play, authentication, authorisation, lobby, saved sessions, reconnect, streaming, cancellation and shutdown. Keep secrets and unrevealed facts out of player payloads, logs and accessibility output.
+- [x] Move accounts, permissions, catalogue publication, package delivery, ownership, entitlement checks, shop and social sync service logic to Rust. Inventory platform/functions/shop and platform/functions/socialsync explicitly. Retain compatible schemas and signed request contracts. Test duplicate callbacks, rejected requests and restoration using test providers.
+- [x] Prove a native Studio host and two independent clients can reconnect across a restart with one pending decision and one failed save. Verify transcript, turn order, idempotency and exact per-seat visibility.
 
 **M4 signed off on 31 Dec 2026.** The product owner signed `b0859409012c9863fc3f9b79f1f711ae630c7fac`, the merge of #87 into `main`, together with M6. The gate run is the one recorded under M6. Requirement 53 and the status of 26 are in the [acceptance register](acceptance/requirements.yaml).
 
