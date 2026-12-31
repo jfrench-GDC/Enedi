@@ -1,4 +1,4 @@
-//! Reads what `engine/tests/record_play.py` and `record_table.py` kept.
+//! Reads the games and tables that were recorded while the Python rules still ran.
 
 use std::collections::HashMap;
 use std::fs::File;

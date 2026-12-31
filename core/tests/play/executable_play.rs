@@ -1,6 +1,6 @@
 //! P1A-12. Each remaining executable collection has to change a later play.
 //!
-//! The inventory in test_executable_fields.py still covers difficulty, an item
+//! Other files here cover difficulty, an item
 //! cost, a condition, a reaction allowance, a card effect, visibility, a clock
 //! threshold, and a shared engine value. This file covers every rules collection
 //! the editable schema marks executable. A refused action leaves the opening

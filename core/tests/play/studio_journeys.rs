@@ -1,9 +1,7 @@
 //! Live play of the two books that Studio's Play tab authors by clicks alone.
 //!
 //! studio/src/tests/play_rules.rs writes each book with the page's own controls and
-//! sends the saved result here on standard input:
-//!
-//!     python -m tests.test_m2_studio_journeys harbour < book.json
+//! names the saved file in `ENEDI_STUDIO_BOOK` when it runs the test of that book.
 //!
 //! Nothing in this file writes a rule. It publishes the book, seats Ada and Bo,
 //! plays them, changes one authored value at a time and replays. Ids are found through the names the author typed.

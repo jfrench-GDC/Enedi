@@ -36,6 +36,7 @@ mod installed_compile;
 mod journeys;
 mod lantern_card;
 mod lantern_icons;
+mod limits;
 mod live_dice;
 mod live_offers;
 mod named_rules;

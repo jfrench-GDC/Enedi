@@ -13,12 +13,14 @@ use crate::table_desk::pin_to;
 use crate::trap::Trap;
 use crate::written::{construct, document, one_room};
 
-const CRATES: [&str; 5] = [
+const CRATES: [&str; 7] = [
     "core",
     "studio",
     "web",
     "platform/services",
     "tools/enedi-check",
+    "tools/enedi-assets",
+    "e2e",
 ];
 const CODE: [&str; 11] = [
     "rs", "py", "ts", "mjs", "js", "sh", "yml", "yaml", "toml", "html", "md",
@@ -169,7 +171,7 @@ fn requirement_r4_the_rules_are_inside_the_host_and_others_get_no_screen() {
     assert_eq!(std::fs::read(&save).expect("the save"), kept);
 }
 
-/// 30. Every flag, setting, build option and request has someone at the other end.
+/// 30. Every flag, setting, build option, request and tool has someone at the other end.
 #[test]
 fn requirement_30_nothing_is_kept_that_nobody_uses() {
     let here = "core/tests/play/nothing_left_over.rs";
@@ -281,8 +283,57 @@ fn requirement_30_nothing_is_kept_that_nobody_uses() {
         }
     }
 
+    // The tools: every command, program and script is run or explained by another file.
+    let mut callers = texts.clone();
+    for name in tracked() {
+        if name == "justfile" || name.starts_with(".githooks/") {
+            callers.insert(name.clone(), read(&name));
+        }
+    }
+    let named_beside = |source: &str, word: &str| {
+        let word = pattern(&format!(r"(?:^|[^\w-]){}(?:[^\w-]|$)", regex::escape(word)));
+        callers
+            .iter()
+            .any(|(name, text)| name != source && name != here && word.is_match(text))
+    };
+    let command_names = pattern(r#"(?m)^        \[?"([a-z][a-z-]*)"[^\n]*=>"#);
+    let mut commands = 0;
+    for (tool, call) in [
+        (
+            "tools/enedi-check",
+            r"(?:enedi(?:-check)?|run\.sh\S* \S+|enedi-check/Cargo\.toml --)",
+        ),
+        ("tools/enedi-assets", "enedi-assets"),
+    ] {
+        let source = format!("{tool}/src/main.rs");
+        let text = texts[&source].split("\nmod tests {").next();
+        for found in command_names.captures_iter(text.unwrap_or_default()) {
+            commands += 1;
+            let call = pattern(&format!(r"\b{call} {}(?:[^\w-]|$)", &found[1]));
+            if !callers
+                .iter()
+                .any(|(name, text)| *name != source && name != here && call.is_match(text))
+            {
+                unused.push(format!("{tool} {}", &found[1]));
+            }
+        }
+    }
+    let mut programs = 0;
+    for source in callers.keys() {
+        let (folder, file) = source.rsplit_once('/').unwrap_or(("", source));
+        let stem = file.trim_end_matches(".rs");
+        let program = ["core/src/bin", "core/examples"].contains(&folder);
+        if program || file.ends_with(".sh") {
+            programs += 1;
+            if !named_beside(source, if program { stem } else { file }) {
+                unused.push(source.clone());
+            }
+        }
+    }
+
     // A pattern that stopped matching would find nothing unused.
     assert!(flags > 10 && settings.len() > 10 && options > 0 && requests > 10);
+    assert!(commands > 15 && programs > 15, "{commands} and {programs}");
     assert!(unused.is_empty(), "{}", unused.join("\n"));
 
     // What went with the Python rules is refused by name, not taken and ignored.
