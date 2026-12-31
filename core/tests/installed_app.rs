@@ -1,44 +1,35 @@
 //! The journey of `examples/installed_app.rs` on a folder laid out as the Mac app is.
-//! The Mac workflow plays the same journey on the finished app.
+//! The Studio workflow plays the same journey on the finished Mac and Windows apps.
 
 use std::path::Path;
 
 #[path = "../examples/installed_app.rs"]
 mod installed_app;
 
-/// What `packaging/content-allowlist.txt` lets into the app.
-fn allowed(path: &str, rules: &str) -> bool {
-    let rules = rules.lines().map(str::trim);
-    rules
-        .filter(|rule| !rule.is_empty() && !rule.starts_with('#'))
-        .any(|rule| match rule.strip_suffix("**") {
-            Some(folder) => path.starts_with(folder),
-            None => path == rule,
-        })
-}
+#[path = "support/content.rs"]
+mod content;
 
 fn lay_out(app: &Path) {
-    let engine = Path::new(env!("CARGO_MANIFEST_DIR")).join("../engine");
-    let rules = include_str!("../../packaging/content-allowlist.txt");
-    let mut folders = vec![engine.join("scenarios"), engine.join("rulesets")];
-    while let Some(folder) = folders.pop() {
-        for entry in std::fs::read_dir(folder).unwrap().flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                folders.push(path);
-                continue;
-            }
-            let within = path.strip_prefix(&engine).unwrap();
-            if allowed(&within.to_string_lossy().replace('\\', "/"), rules) {
-                let to = app.join("Resources/engine").join(within);
-                std::fs::create_dir_all(to.parent().unwrap()).unwrap();
-                std::fs::copy(&path, to).unwrap();
-            }
-        }
-    }
+    content::shipped(&app.join("Resources/engine"));
     let host = Path::new(env!("CARGO_BIN_EXE_enedi_host"));
     std::fs::create_dir_all(app.join("MacOS")).unwrap();
     std::fs::copy(host, app.join("MacOS").join(host.file_name().unwrap())).unwrap();
+}
+
+/// The Windows folder has the same parts beside each other.
+#[test]
+fn both_layouts_are_found() {
+    let root = std::env::temp_dir().join(format!("enedi-layouts-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("mac/Contents/MacOS")).unwrap();
+    std::fs::create_dir_all(root.join("windows")).unwrap();
+    let mac = installed_app::App::at(&root.join("mac"));
+    assert!(mac.host.starts_with(root.join("mac/Contents/MacOS")));
+    assert_eq!(mac.web, mac.engine.join("studio-web"));
+    let windows = installed_app::App::at(&root.join("windows"));
+    assert_eq!(windows.engine, root.join("windows/engine"));
+    assert_eq!(windows.web, root.join("windows/studio-web"));
+    std::fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]

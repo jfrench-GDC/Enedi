@@ -1,6 +1,6 @@
 //! M8: play the installed app from a blank library to a reopened game.
 //!
-//!   installed_app <Enedi.app, or a folder laid out like its Contents> [--report FILE]
+//!   installed_app <Enedi.app, or the Windows folder> [--report FILE]
 //!
 //! It takes the app's own table host and content, and nothing of the checkout.
 //! The host runs with no environment but its own, and every interpreter name on its
@@ -98,21 +98,31 @@ party:
 pub struct App {
     pub host: PathBuf,
     pub engine: PathBuf,
+    pub web: PathBuf,
 }
 
 impl App {
-    /// `Enedi.app` on a Mac, or a folder with the same MacOS and Resources in it.
+    /// `Enedi.app` or its Contents on a Mac. On Windows everything is in one folder.
     pub fn at(folder: &Path) -> Self {
+        let name = format!("enedi_host{}", std::env::consts::EXE_SUFFIX);
         let contents = folder.join("Contents");
         let contents = if contents.is_dir() {
             contents
         } else {
             folder.to_path_buf()
         };
-        let name = format!("enedi_host{}", std::env::consts::EXE_SUFFIX);
+        if contents.join("MacOS").is_dir() {
+            let engine = contents.join("Resources/engine");
+            return Self {
+                host: contents.join("MacOS").join(name),
+                web: engine.join("studio-web"),
+                engine,
+            };
+        }
         Self {
-            host: contents.join("MacOS").join(name),
-            engine: contents.join("Resources/engine"),
+            host: contents.join(name),
+            engine: contents.join("engine"),
+            web: contents.join("studio-web"),
         }
     }
 }
@@ -142,7 +152,7 @@ fn every_file(folder: &Path) -> Vec<PathBuf> {
 /// Every file of the package with its size and digest. A script, an interpreter or a
 /// library of one stops the run.
 pub fn contents(folder: &Path) -> Vec<Value> {
-    const PROGRAMS: &[&str] = &["Enedi", "enedi_host", "enedi_host.exe"];
+    const PROGRAMS: &[&str] = &["Enedi", "Enedi.exe", "enedi_host", "enedi_host.exe"];
     // What wasm-bindgen writes beside the browser build. Only a browser runs it.
     const GLUE: &[&str] = &["app.js", "app.d.ts", "app_bg.wasm.d.ts"];
     const REFUSED: &[&str] = &[
@@ -159,7 +169,7 @@ pub fn contents(folder: &Path) -> Vec<Value> {
             .replace('\\', "/");
         let bytes = std::fs::read(&path).unwrap();
         let ending = name.rsplit_once('.').map_or("", |(_, end)| end);
-        let page = within.split_once("Resources/engine/studio-web/");
+        let page = within.split_once("studio-web/");
         let glue =
             page.is_some_and(|(_, page)| GLUE.contains(&page) || page.starts_with("snippets/"));
         assert!(
@@ -262,7 +272,7 @@ impl Home<'_> {
             .env("PATH", &self.traps.bin)
             .env("DM_ENGINE_DIR", &self.app.engine)
             .env("DM_CONTENT", content)
-            .env("DM_STUDIO_WEB", self.app.engine.join("studio-web"))
+            .env("DM_STUDIO_WEB", &self.app.web)
             .env("DM_TABLE_MANUAL", "1")
             .env("ENEDI_HOST_TOKEN", GM)
             .env("ENEDI_GUEST_TOKEN", GUEST)
@@ -489,7 +499,7 @@ pub fn journey(app: &App, root: &Path) -> Vec<Value> {
         let desk = creator.table("desk", "desk", &shipped);
         let mut gm = Browser::with(GM);
         gm.get(&desk, "/api/state");
-        if app.engine.join("studio-web").is_dir() {
+        if app.web.is_dir() {
             for page in ["/studio", "/gm", "/play"] {
                 let (status, html) = gm.send(&desk, "GET", page, "");
                 assert!(status == 200 && html.contains("/app.js"), "{page}: {html}");
