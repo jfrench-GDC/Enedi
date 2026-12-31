@@ -43,61 +43,32 @@ example = "Example settings"
 
 [[group]]
 name = "Shop and social feed functions"
-leaves = "M7"
-why = "The code that Neon hosts. Rust makes every decision, and these carry the request, the database, the file store and the sign-in check."
+leaves = "M8"
+why = "The code that Neon hosts, which runs only JavaScript. Rust makes every decision, and these carry the request, the database, the file store and the sign-in check. They leave when the shop moves to another host, or stay as an approved exception."
 owner = "platform"
 runs = ["node"]
 files = [
   "core/src/bin/check_shop.rs",
-  "platform/functions/shop/adapter.test.mjs",
-  "platform/functions/shop/checks.mjs",
-  "platform/functions/shop/checks.test.mjs",
-  "platform/functions/shop/ensure-wasm.mjs",
-  "platform/functions/shop/fingerprint-catalog.mjs",
+  "core/tests/check_shop.rs",
+  "platform/functions/serve.mjs",
   "platform/functions/shop/index.mjs",
   "platform/functions/shop/package.json",
   "platform/functions/shop/rust.mjs",
-  "platform/functions/shop/serve.mjs",
-  "platform/functions/shop/wasm.test.mjs",
   "platform/functions/socialsync/adapter.mjs",
-  "platform/functions/socialsync/adapter.test.mjs",
-  "platform/functions/socialsync/ensure-wasm.mjs",
   "platform/functions/socialsync/index.mjs",
   "platform/functions/socialsync/package.json",
   "platform/functions/socialsync/rust.mjs",
-  "platform/functions/socialsync/sources.mjs",
-  "platform/functions/socialsync/sources.test.mjs",
-  "platform/functions/socialsync/wasm.test.mjs",
-]
-
-[[group]]
-name = "Shop check"
-leaves = "M7"
-why = "It tries the shop on a temporary copy of the live store."
-owner = "platform"
-runs = ["node", "python"]
-files = [
   "tools/check-shop.sh",
 ]
 
 [[group]]
-name = "Workflow that still sets up Node"
-leaves = "M7"
-why = "GitHub reads workflows only as YAML. It stays, and its Node steps leave with the shop's Node tests."
+name = "Workflow that sets up Node"
+leaves = "M8"
+why = "GitHub reads workflows only as YAML. It stays, and one job sets up Node to start the functions that Neon hosts."
 owner = "tools/enedi-check"
 runs = ["node"]
 files = [
   ".github/workflows/quality.yml",
-]
-
-[[group]]
-name = "Design lab scripts"
-leaves = "M7"
-why = "The pattern guide's own page and its lab."
-owner = "design"
-files = [
-  "design/system/guide.html.in",
-  "design/system/guide.js",
 ]
 
 [[group]]
@@ -173,6 +144,16 @@ files = [
   "site/index.html",
   "site/minster-data.js",
   "studio/web/index.html",
+]
+
+[[group]]
+name = "The design guide's page"
+leaves = "stays"
+why = "The guide opens from one file with no server. This turns its pages and shows what Rust worked out and wrote into it, the rule lab's answers included."
+owner = "design"
+files = [
+  "design/system/guide.html.in",
+  "design/system/guide.js",
 ]
 
 [[group]]

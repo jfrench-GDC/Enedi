@@ -10,7 +10,7 @@
 | Table tests | `core/tests/play`, in the `engine` job of the Tests and Studio workflows (`cargo enedi gate --engine`), and on Windows (`--rules`). They play tables in their own process and through `enedi_host` |
 | Golden procedure tapes | `cargo test --locked --manifest-path core/Cargo.toml --test executor_tapes`, which `--core` runs with the rest |
 | Acceptance, contrast, screenshot diff, browser tests, axe fixture | `.github/workflows/quality.yml` |
-| Shop and social-sync function tests | Quality workflow `platform-functions` (`npm test` in each function folder). Rust service logic is `cargo test --locked --manifest-path core/Cargo.toml --lib platform`. Native join, LAN and stream are `cargo test --locked --manifest-path core/Cargo.toml --lib table_host` and `--lib host_http` |
+| Shop and social-sync tests | Quality workflow `platform-functions` (`platform/services`: the decisions, and the module that the functions load) and `shop-database` (`core/tests/check_shop.rs`: both functions as Neon runs them, on a real Postgres). Native join, LAN and stream are `cargo test --locked --manifest-path core/Cargo.toml --lib table_host` and `--lib host_http` |
 | Design-system token check and lab fixtures | Quality workflow `design-system` (`cargo enedi-assets design --check`, `cargo test` in `tools/enedi-assets`) |
 
 ## Use locally, not a required check yet

@@ -153,15 +153,17 @@ fn read(stream: &TcpStream) -> Option<Request> {
     })
 }
 
-/// The deployed function's folder, once `npm ci` and `build-wasm.sh` have run.
-/// The workflow that must have a Postgres must have this too.
+/// The folder of the function that Neon runs for the shop, once `npm ci` in both
+/// functions and `build-wasm.sh` have run. The workflow that must have a Postgres
+/// must have these too.
 fn function() -> Option<String> {
-    let folder = format!("{}/../platform/functions/shop", env!("CARGO_MANIFEST_DIR"));
-    let ready = std::path::Path::new(&folder).join("node_modules").exists()
-        && std::path::Path::new(&folder)
-            .join("enedi_platform.wasm")
-            .exists();
-    (ready || std::env::var_os("ENEDI_REQUIRE_POSTGRES").is_some()).then_some(folder)
+    let functions = format!("{}/../platform/functions", env!("CARGO_MANIFEST_DIR"));
+    let ready = ["shop", "socialsync"].iter().all(|name| {
+        let folder = std::path::Path::new(&functions).join(name);
+        folder.join("node_modules").exists() && folder.join("enedi_platform.wasm").exists()
+    });
+    let needed = std::env::var_os("ENEDI_REQUIRE_POSTGRES").is_some();
+    (ready || needed).then(|| format!("{functions}/shop"))
 }
 
 type Answer = (u16, Vec<(&'static str, String)>, Vec<u8>);
@@ -366,4 +368,269 @@ fn another_branchs_database_is_refused_before_anything_is_written() {
     );
     assert_eq!(copy.count("neon_auth.\"user\""), 0);
     assert_eq!(copy.count("public.shop_submissions"), 1);
+}
+
+/// One function served from this checkout, the way Neon calls it.
+struct Deployed {
+    child: std::process::Child,
+    url: String,
+}
+
+impl Deployed {
+    fn start(name: &str, copy: &Copy, more: &[(&str, &str)]) -> Self {
+        let folder = format!("{}/../platform/functions", env!("CARGO_MANIFEST_DIR"));
+        let mut child = Command::new("node")
+            .arg(format!("{folder}/serve.mjs"))
+            .arg(name)
+            .env("DATABASE_URL", &copy.url)
+            .env("NEON_AUTH_BASE_URL", format!("{}/auth", copy.services))
+            .env("AWS_REGION", "eu-central-1")
+            .envs(more.iter().copied())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap_or_else(|why| panic!("{name} did not start: {why}"));
+        let mut url = String::new();
+        BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut url)
+            .unwrap();
+        assert!(url.starts_with("http://"), "{name} gave no address");
+        let url = url.trim().to_string();
+        Self { child, url }
+    }
+
+    fn post(&self, path: &str, headers: &[(&str, &str)], body: Value) -> (u16, Value) {
+        let mut request = ureq::post(&format!("{}{path}", self.url));
+        for (name, value) in headers {
+            request = request.set(name, value);
+        }
+        let reply = match request.send_string(&body.to_string()) {
+            Ok(reply) | Err(ureq::Error::Status(_, reply)) => reply,
+            Err(why) => panic!("{path}: {why}"),
+        };
+        let status = reply.status();
+        let text = reply.into_string().unwrap();
+        (status, serde_json::from_str(&text).unwrap_or(Value::Null))
+    }
+}
+
+impl Drop for Deployed {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn soon() -> u64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    now.as_secs() + 600
+}
+
+#[test]
+fn the_deployed_functions_say_why_a_session_is_refused() {
+    let Some(copy) = Copy::make("sessions", Bucket::Works) else {
+        return;
+    };
+    if function().is_none() {
+        return;
+    }
+    let mut db = connect_database(&copy.url).unwrap();
+    let mut account = |role: &str, banned: bool| -> String {
+        let row = db.query_one(
+            "insert into neon_auth.\"user\" (name, email, role, banned, \"emailVerified\")
+             values ('Ada', $1, $2, $3, true) returning id::text",
+            &[&format!("{role}-{banned}@example.com"), &role, &banned],
+        );
+        row.unwrap().get(0)
+    };
+    let (user, admin, banned) = (
+        account("user", false),
+        account("admin", false),
+        account("admin", true),
+    );
+    let bearer = |who: &str, key: u8, issuer: &str, until: u64| {
+        format!("Bearer {}", eddsa_token(&[key; 32], who, issuer, until))
+    };
+    let own = |who: &str| bearer(who, 7, &copy.services, soon());
+    let refused = [
+        (
+            String::new(),
+            "Sign in to use the store.",
+            "sign in as a platform admin",
+        ),
+        (
+            bearer(&admin, 7, &copy.services, 1),
+            "Session expired.",
+            "session expired",
+        ),
+        (
+            "Bearer not-a-jwt".into(),
+            "Invalid session.",
+            "invalid token",
+        ),
+        (
+            bearer(&admin, 8, &copy.services, soon()),
+            "Invalid session.",
+            "invalid token",
+        ),
+        (
+            bearer(&admin, 7, "http://elsewhere", soon()),
+            "Invalid session.",
+            "invalid token",
+        ),
+    ];
+
+    let shop = Deployed::start("shop", &copy, &[]);
+    let sync = Deployed::start("socialsync", &copy, &[]);
+    for (authorization, words, reason) in refused {
+        let headers = [("Authorization", authorization.as_str())];
+        let (status, said) = shop.post("/covers", &headers, json!({"ids": []}));
+        assert_eq!((status, &said["error"]), (401, &json!(words)));
+        let said = sync.post("/", &headers, json!({}));
+        assert_eq!(
+            said,
+            (401, json!({"error": "unauthorized", "reason": reason}))
+        );
+    }
+    let (status, said) = shop.post("/covers", &[("Authorization", &own(&banned))], json!({}));
+    assert_eq!(
+        (status, &said["error"]),
+        (403, &json!("This account is banned."))
+    );
+    let (status, _) = shop.post(
+        "/covers",
+        &[("Authorization", &own(&user))],
+        json!({"ids": []}),
+    );
+    assert_eq!(status, 200);
+    for (who, answer) in [(&user, 401), (&banned, 401), (&admin, 200)] {
+        let (status, said) = sync.post("/", &[("Authorization", &own(who))], json!({}));
+        assert_eq!(status, answer, "{said}");
+    }
+}
+
+/// The social networks, which answer in turn and note what they were asked.
+fn networks(asked: Arc<Mutex<Vec<String>>>) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let mut feeds = 0;
+        for mut stream in listener.incoming().map_while(Result::ok) {
+            let Some(request) = read(&stream) else {
+                continue;
+            };
+            let sent = String::from_utf8_lossy(&request.body);
+            asked
+                .lock()
+                .unwrap()
+                .push(format!("{} {sent}", request.path));
+            let on = |part: &str| request.path.contains(part);
+            let body = if on("getAuthorFeed") {
+                feeds += 1;
+                json!({"feed": [{"post": {
+                    "uri": "at://did:plc:abc/app.bsky.feed.post/3kxyz",
+                    "author": {"handle": "enedi.bsky.social", "displayName": format!("Enedi {feeds}")},
+                    "record": {"text": "Dicebound is live", "createdAt": "2026-12-01T10:00:00Z"},
+                }}]})
+            } else if on("refresh_access_token") {
+                json!({"access_token": "ig-fresh"})
+            } else if on("media") {
+                json!({"data": [{
+                    "id": "a", "caption": "pic", "media_type": "IMAGE",
+                    "media_url": "https://ig/a.jpg", "permalink": "https://instagram.com/p/a",
+                    "timestamp": "2026-12-04T00:00:00+0000", "username": "enedi",
+                }]})
+            } else if on("token") {
+                json!({"access_token": "tt-access", "refresh_token": "tt-refresh-2"})
+            } else if on("video") {
+                json!({"error": {"code": "ok"}, "data": {"videos": [{
+                    "id": "v", "title": "Roll", "create_time": 1_764_547_200,
+                    "share_url": "https://tiktok.com/v", "cover_image_url": "https://c",
+                }]}})
+            } else {
+                Value::Null
+            };
+            let (status, body) = match body {
+                Value::Null => (404, "missing".to_string()),
+                body => (200, body.to_string()),
+            };
+            let _ = stream.write_all(
+                format!(
+                    "HTTP/1.1 {status} -\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                )
+                .as_bytes(),
+            );
+        }
+    });
+    address
+}
+
+#[test]
+fn the_deployed_sync_keeps_one_row_for_a_post_and_the_newest_tokens() {
+    let Some(copy) = Copy::make("sync", Bucket::Works) else {
+        return;
+    };
+    if function().is_none() {
+        return;
+    }
+    let mut db = connect_database(&copy.url).unwrap();
+    db.batch_execute(
+        "update public.social_accounts set handle = 'enedi.bsky.social', enabled = true
+         where platform in ('bluesky', 'instagram', 'tiktok', 'x')",
+    )
+    .unwrap();
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let networks = networks(asked.clone());
+    let from_neon = [("x-neon-trigger-invocation-id", "sched-1")];
+    let run = |more: &[(&str, &str)]| {
+        let mut settings = vec![
+            ("SOCIAL_STAND_IN", networks.as_str()),
+            ("TIKTOK_CLIENT_KEY", "key"),
+            ("TIKTOK_CLIENT_SECRET", "secret"),
+        ];
+        settings.extend(more);
+        asked.lock().unwrap().clear();
+        let sync = Deployed::start("socialsync", &copy, &settings);
+        let (status, said) = sync.post("/", &from_neon, json!({}));
+        assert_eq!(status, 200, "{said}");
+        for network in ["bluesky", "instagram", "tiktok"] {
+            assert_eq!(
+                said["report"][network],
+                json!({"ok": true, "posts": 1}),
+                "{said}"
+            );
+        }
+        assert_eq!(said["report"]["x"]["ok"], false);
+        asked.lock().unwrap().join("\n")
+    };
+
+    run(&[
+        ("INSTAGRAM_TOKEN", "ig-old"),
+        ("TIKTOK_REFRESH_TOKEN", "tt-refresh-1"),
+    ]);
+    let mut kept = |name: &str| -> String {
+        let row = db.query_one(
+            "select value from public.platform_secrets where key = $1",
+            &[&name],
+        );
+        row.unwrap().get(0)
+    };
+    assert_eq!(kept("instagram_token"), "ig-fresh");
+    assert_eq!(kept("tiktok_refresh_token"), "tt-refresh-2");
+
+    // The second time, only what the first one kept can sign in.
+    let said = run(&[]);
+    assert!(said.contains("ig-fresh"), "{said}");
+    assert!(said.contains("tt-refresh-2"), "{said}");
+    assert_eq!(copy.count("public.social_posts"), 3);
+    let row = db
+        .query_one(
+            "select author, (select last_error from public.social_accounts where platform = 'x')
+             from public.social_posts where platform = 'bluesky'",
+            &[],
+        )
+        .unwrap();
+    assert_eq!(row.get::<_, String>(0), "Enedi 2");
+    let fault: String = row.get(1);
+    assert!(fault.contains("Add X_BEARER_TOKEN"), "{fault}");
 }

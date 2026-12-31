@@ -49,3 +49,16 @@ Compared on `6d4d62f`, on Linux. The old tests ran in Playwright with Node, and 
 | The same two, on the homepage as committed | Passes after 60 presses of one button that does nothing | Fails, because the game never ends |
 
 The last four rows show a fault in the homepage, not in the tests. Its demo has been cut down and hidden since `be03828` of 25 December. `banner.rs` and `drift.rs` join CI once it is repaired.
+
+## Shop and social functions, 31 December 2026
+
+Compared on `88a6328`, on Linux with Node 22. The functions that Neon hosts are still JavaScript around the Rust module. What tested them and prepared their data is Rust now.
+
+| Old | New | Compared on | Result |
+| --- | --- | --- | --- |
+| The 27 Node tests in `platform/functions` | `platform/services/tests`, which had the cases of the package, flag and post rules, with `module.rs` for the built module, and two new tests in `core/tests/check_shop.rs` | The built module | All pass in both |
+| The same | The same | The module with four of its answers changed | Four Node tests fail, on sessions, planned prices, the sync's sign-in and its fault text. The three Rust tests of those answers fail |
+| `fingerprint-catalog.mjs` | `fingerprint_catalog` | The shipped scenarios, rulebooks and art | The same 38 fingerprints |
+| The Python inside `tools/check-shop.sh` | `check_shop` | Neon's answers for a new branch and its databases | The same id and owner. An answer without them is refused with a reason |
+
+The Node tests called the module with a session already judged, and a made-up network. The two in `check_shop.rs` start each function as Neon does, with its own sign-in check, a real Postgres, and stand-ins for the bucket and the networks.

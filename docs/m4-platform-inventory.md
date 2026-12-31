@@ -11,10 +11,9 @@ Join links, LAN play and streaming now have a native owner in `core/src/table_ho
 | `platform/functions/shop/index.mjs` | The deployed POST routes. Verifies the Neon Auth JWT, reads and writes Postgres and the bucket, and takes each decision from `enedi_platform.wasm`. `/install` records an `installed` row in `shop_events`, which lets that account fetch the version again after a newer one replaces it. `enedi_platform_host` reads the same rows. |
 | `platform/functions/shop/rust.mjs` | Loads `enedi_platform.wasm` and refuses to run without it. |
 | `platform/services` | The decisions behind both functions. `build-wasm.sh` builds the module the function zips carry. |
-| `platform/functions/shop/checks.mjs` | Old Node rules, no longer loaded by the function. Kept with their tests for comparison: declarations, credits, zip reading, fingerprints, duplicate detection, seller flags, AI flags and risk. |
-| `platform/functions/shop/checks.test.mjs` | Node tests for those checks. |
-| `platform/functions/shop/fingerprint-catalog.mjs` | Loads built-in catalogue fingerprints into `catalog_fingerprints`. |
-| `platform/functions/shop/package.json` | Node dependencies and `npm test` / bundle scripts. |
+| `core/src/bin/fingerprint_catalog.rs` | Loads built-in catalogue fingerprints into `catalog_fingerprints`. |
+| `platform/functions/shop/package.json` | Node dependencies and the bundle script. |
+| `platform/functions/serve.mjs` | Serves either function on this computer, for `core/tests/check_shop.rs` and `tools/check-shop.sh`. |
 | `platform/functions/shop/package-lock.json` | Locked Node dependency tree. |
 | `platform/functions/shop/.gitignore` | Ignores the function bundle output. |
 | `platform/accounts_store.sql` | `shop_submissions`, `shop_checks`, `shop_events`, `shop_reports`, `catalog_fingerprints`, `shop_listings`, `seller_profile`, admin user functions. |
@@ -33,9 +32,8 @@ Practice shop: with `DM_PLATFORM_STATE` set to a file, `studio/src/native_platfo
 | Path | Current role |
 | --- | --- |
 | `platform/functions/socialsync/index.mjs` | The deployed sync. Accepts Neon's own schedule trigger or a platform admin's JWT, fetches, and writes `social_posts`. Decisions and parsers come from `enedi_platform.wasm`. |
-| `platform/functions/socialsync/sources.mjs` | Old Node sources, no longer loaded by the function. Per-platform fetch and parse for X, Bluesky, Discord, YouTube, Instagram and TikTok. Token refresh writes `platform_secrets`. |
-| `platform/functions/socialsync/sources.test.mjs` | Node parser and skip tests. |
-| `platform/functions/socialsync/package.json` | Node dependencies and scripts. |
+| `platform/functions/socialsync/adapter.mjs` | Makes the requests that Rust plans for one network, and keeps the tokens that it returns. |
+| `platform/functions/socialsync/package.json` | Node dependencies and the bundle script. |
 | `platform/functions/socialsync/package-lock.json` | Locked Node dependency tree. |
 | `platform/functions/socialsync/.gitignore` | Ignores the function bundle output. |
 | `platform/schema.sql` | `social_accounts`, `social_posts`, `platform_secrets`, and the `socialsync` role. |

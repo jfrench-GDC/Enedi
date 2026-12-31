@@ -19,3 +19,19 @@ zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
 # Package format, dependencies, compatibility, pins, and rollback.
 enedi-core = { path = "../../core" }
+
+[dev-dependencies]
+# Runs the built module in the tests, as the function that Neon hosts runs it.
+wasmi = { version = "2.0.6", default-features = false, features = ["std", "validate", "portable-dispatch"] }
+
+# The interpreter reads a package near the size limit, which is slow without these.
+[profile.dev.package.wasmi]
+opt-level = 3
+[profile.dev.package.wasmi_core]
+opt-level = 3
+[profile.dev.package.wasmi_ir]
+opt-level = 3
+[profile.dev.package.wasmi_collections]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3

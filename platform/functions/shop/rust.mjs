@@ -79,7 +79,3 @@ export async function rustCall(op, input, bytes) {
   }
   return result.value;
 }
-
-export function b64(bytes) {
-  return Buffer.from(bytes).toString('base64');
-}
