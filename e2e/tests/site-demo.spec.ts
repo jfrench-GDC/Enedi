@@ -65,8 +65,9 @@ test("the headings and the demo come into view, and the demo plays to its end", 
   await expect(page.locator("#theater")).toBeVisible();
   await page.locator("#actions .act", { hasText: "Question the skiffman" }).click();
   await expect(page.locator("#actions .act", { hasText: "Ask for his knife" })).toBeVisible();
-  // Always the first thing the page offers. Every run ends, well or badly.
-  const again = page.getByRole("button", { name: "Play again" }).first();
+  // Always the first thing the page offers. Every run ends, well or badly, and the button for
+  // another says "Try again" when Charles has died.
+  const again = page.getByRole("button", { name: /^(Play|Try) again/ }).first();
   for (let turn = 0; turn < 80 && !(await again.isVisible()); turn += 1) {
     await page.locator("#actions .act:visible").first().click({ timeout: 5000 });
   }
