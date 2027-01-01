@@ -647,30 +647,27 @@ pub fn leaves_unasked(
 }
 
 /// Whether a line refuses to ask, puts it off or only wonders, in the words
-/// before its question. "I don't know what waits there" may well be asking.
+/// before its question. "Maren won't tell me what waits there" does ask.
 fn puts_off(line: &str) -> bool {
     let line = line.to_lowercase();
-    let part = line
+    let before = line
         .split([',', '.', '!', '?', ';', '—'])
-        .map(|part| {
-            part.split(|c: char| !c.is_alphanumeric())
-                .filter(|word| !word.is_empty())
-                .collect::<Vec<_>>()
-        })
-        .find_map(|words| {
+        .find_map(|part| {
+            let words = part.split(|c: char| !c.is_alphanumeric());
+            let words: Vec<&str> = words.filter(|word| !word.is_empty()).collect();
             let at = words.iter().position(|word| is_query(word))?;
             Some(words[..at].to_vec())
-        });
-    !only_asks(&line)
-        && part.is_some_and(|before| {
-            !before.contains(&"know")
-                && before.iter().any(|word| {
-                    matches!(
-                        *word,
-                        "not" | "never" | "won" | "don" | "later" | "tomorrow" | "wonder"
-                    )
-                })
         })
+        .unwrap_or_default();
+    let not_now = |word: &&str| {
+        // "Won't", "can't" and "don't" all leave a "t" behind.
+        matches!(
+            *word,
+            "not" | "never" | "no" | "cannot" | "t" | "later" | "tomorrow" | "someday"
+        )
+    };
+    !only_asks(&line)
+        && (before.contains(&"wonder") || before.contains(&"ask") && before.iter().any(not_now))
 }
 
 /// Whether a line asks to hear something once more, so that the same words are
@@ -914,6 +911,8 @@ mod tests {
             "I won't ask what waits in the Hollow.",
             "I'll ask her later what waits in the Hollow.",
             "I wonder what waits in the Hollow.",
+            "No need to ask what waits in the Hollow.",
+            "I can't bring myself to ask what waits in the Hollow.",
         ] {
             assert!(left(line), "{line}");
         }
@@ -923,6 +922,8 @@ mod tests {
             "Don't be shy, tell me what waits in the Hollow.",
             "I don't know what waits in the Hollow. Tell me.",
             "Don't you know what waits in the Hollow?",
+            "Maren won't tell me what waits in the Hollow. Will you?",
+            "I never learned what waits in the Hollow. What is it?",
             "I ask her what waits in the Hollow, and why Oren won't go.",
         ] {
             assert!(!left(line), "{line}");
