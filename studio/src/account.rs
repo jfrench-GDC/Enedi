@@ -16,6 +16,8 @@ use rune_kit::{Button, ButtonVariant, Field, Kit, SegmentedControl, TextInput};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use enedi_core::local_model;
+
 #[cfg(not(feature = "native"))]
 use crate::keyring;
 use crate::model::Studio;
@@ -53,8 +55,12 @@ pub struct Account {
     pub home: ModelHome,
     #[serde(default = "default_ollama")]
     pub ollama_url: String,
-    #[serde(default = "default_narrator")]
+    /// Empty asks the usual local model for this computer.
+    #[serde(default)]
     pub narrator: String,
+    /// Which form of these settings a file holds.
+    #[serde(default)]
+    pub form: u32,
     #[serde(default = "default_decider")]
     pub decider: String,
     #[serde(default)]
@@ -77,7 +83,8 @@ impl Default for Account {
             name: String::new(),
             home: ModelHome::Local,
             ollama_url: default_ollama(),
-            narrator: default_narrator(),
+            narrator: String::new(),
+            form: FORM,
             decider: default_decider(),
             api_url: String::new(),
             api_model: String::new(),
@@ -92,9 +99,10 @@ fn default_ollama() -> String {
     "http://localhost:11434".into()
 }
 
-fn default_narrator() -> String {
-    "qwen3:8b".into()
-}
+/// From form 1 on, an empty narrator stands for the usual local model. Before
+/// that, the usual model of the day was written out as if someone had picked it.
+const FORM: u32 = 1;
+const OLD_USUAL: &str = "qwen3:8b";
 
 fn default_decider() -> String {
     "hf.co/LiquidAI/LFM2.5-230M-GGUF:Q4_K_M".into()
@@ -105,6 +113,7 @@ impl Account {
         let mut account: Account = read_settings()
             .and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or_default();
+        account.take_usual_model();
         if account.api_key.is_empty() {
             account.api_key = saved_key();
             remember_saved_key(&account.api_key);
@@ -113,6 +122,18 @@ impl Account {
             let _ = write_settings(&account);
         }
         account
+    }
+
+    fn take_usual_model(&mut self) {
+        if self.form < 1 && self.narrator.trim() == OLD_USUAL {
+            self.narrator.clear();
+        }
+        self.form = FORM;
+    }
+
+    /// The local model to install when nobody picked one and none is there.
+    pub fn wanted_model(&self) -> &'static str {
+        local_model::wanted(local_model::memory_at(self.ollama_url.trim()))
     }
 
     pub fn launch(&self) -> Launch {
@@ -568,24 +589,27 @@ fn next_table(s: &Studio) -> String {
             }
         }
         "routed" => {
-            let narrator = if launch.model.is_empty() {
-                "the usual narrator"
-            } else {
-                launch.model.as_str()
-            };
+            let narrator = local_name(s, &launch);
             format!(
                 "The next table decides with {} and narrates with {narrator}.",
                 launch.decider
             )
         }
         _ => {
-            let model = if launch.model.is_empty() {
-                "its usual local model"
-            } else {
-                launch.model.as_str()
-            };
-            format!("Next table uses {model} locally.")
+            let model = local_name(s, &launch);
+            format!("The next table uses {model}.")
         }
+    }
+}
+
+/// The local model a table will ask, as far as it is known before the table opens.
+fn local_name(s: &Studio, launch: &Launch) -> String {
+    match launch.model.as_str() {
+        "" => format!(
+            "the usual local model, which is {} if Ollama has it",
+            s.account.wanted_model()
+        ),
+        model => model.to_string(),
     }
 }
 
@@ -881,6 +905,24 @@ mod tests {
         let launch = account.launch();
         assert_eq!(launch.provider, "ollama");
         assert!(launch.model.is_empty());
+    }
+
+    #[test]
+    fn the_old_usual_model_is_not_taken_for_a_choice() {
+        let load = |text: &str| {
+            let mut account: Account = serde_json::from_str(text).unwrap();
+            account.take_usual_model();
+            account
+        };
+        assert_eq!(load(r#"{"narrator":"qwen3:8b"}"#).narrator, "");
+        assert_eq!(load(r#"{"narrator":"qwen3:14b"}"#).narrator, "qwen3:14b");
+        // Picked since then, it is a choice like any other.
+        let picked = Account {
+            narrator: "qwen3:8b".into(),
+            ..Account::default()
+        };
+        let saved = serde_json::to_string(&picked).unwrap();
+        assert_eq!(load(&saved).narrator, "qwen3:8b");
     }
 
     #[test]

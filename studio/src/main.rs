@@ -1622,7 +1622,8 @@ mod tests {
     #[test]
     fn first_run_keeps_local_when_the_narrator_is_installed() {
         let mut s = Studio::sample();
-        let narrator = s.narrator.text.trim().to_string();
+        assert_eq!(s.narrator.text, "");
+        let narrator = "qwen3:8b".to_string();
         s.decider = rune::TextEdit::new("not-installed:1b");
         let (send, result) = std::sync::mpsc::channel();
         s.welcome = Some(welcome::Welcome {

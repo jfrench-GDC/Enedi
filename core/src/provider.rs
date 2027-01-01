@@ -635,11 +635,23 @@ pub fn http_chat(request: &Value) -> Value {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn provider_available(base_url: &str) -> bool {
+    tags(base_url).is_some()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn tags(base_url: &str) -> Option<ureq::Response> {
     let url = format!("{}/api/tags", base_url.trim_end_matches('/'));
-    ureq::get(&url)
-        .timeout(Duration::from_secs(3))
-        .call()
-        .is_ok()
+    ureq::get(&url).timeout(Duration::from_secs(3)).call().ok()
+}
+
+/// The models Ollama has at this address, or nothing when it does not answer.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn installed_models(base_url: &str) -> Option<Vec<String>> {
+    let body = tags(base_url)?.into_string().ok()?;
+    let listed: Value = serde_json::from_str(&body).ok()?;
+    let rows = listed["models"].as_array()?;
+    let names = rows.iter().filter_map(|row| row["name"].as_str());
+    Some(names.map(String::from).collect())
 }
 
 fn response(narration: &str, actions: &[Value], raw: &str, error: Option<&str>) -> Value {
@@ -665,7 +677,7 @@ fn http_once(kind: &str, request: &Value) -> Result<String, String> {
     let model = request
         .get("model")
         .and_then(Value::as_str)
-        .unwrap_or("qwen3:8b");
+        .unwrap_or(crate::local_model::SMALL[0]);
     let mut msgs = messages.as_array().cloned().unwrap_or_default();
     if let Some(system) = system {
         msgs.insert(0, json!({"role": "system", "content": system}));
