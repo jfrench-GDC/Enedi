@@ -1,0 +1,61 @@
+{
+  "about": "Spend one Insight to grant the dock-barrel fact once the mark is seen. The sigil is that mark. While it is still zero the offer is refused, Insight stays put, and the journal is unchanged. Once the sigil is one, this writes the existing passage for the acting seat and raises that seat's recalled flag from zero to one. A second recall is refused before it spends. The barrel is not opened.",
+  "defaults": {"insight": 1, "sigil": 0},
+  "book": {
+    "version": 1,
+    "revision": "m2-recall-mark",
+    "procedures": [
+      {
+        "id": "recall_mark",
+        "label": "Recall the mark",
+        "actor": "self",
+        "steps": [
+          {
+            "op": "emit",
+            "for": "scenario",
+            "event": "learn",
+            "payload": {"fact": "dock-barrel"}
+          },
+          {"op": "adjust", "resource": "recalled", "amount": {"lit": 1}}
+        ],
+        "inputs": [],
+        "outputs": [],
+        "cost": [{"resource": "insight", "amount": 1}],
+        "available": {
+          "all": [
+            {"calc": "eq", "of": [{"ref": "resource.sigil"}, {"lit": 1}]},
+            {"calc": "eq", "of": [{"ref": "resource.recalled"}, {"lit": 0}]}
+          ]
+        },
+        "player_action": true
+      }
+    ],
+    "resources": [
+      {
+        "id": "insight",
+        "label": "Insight",
+        "min": 0,
+        "max": 9,
+        "initial": {"$": "insight"},
+        "owner": "personal"
+      },
+      {
+        "id": "sigil",
+        "label": "Sigil",
+        "min": 0,
+        "max": 1,
+        "initial": {"$": "sigil"},
+        "owner": "personal"
+      },
+      {
+        "id": "recalled",
+        "label": "Recalled",
+        "min": 0,
+        "max": 1,
+        "initial": 0,
+        "owner": "personal"
+      }
+    ],
+    "facts": ["dock-barrel"]
+  }
+}

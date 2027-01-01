@@ -21,7 +21,7 @@ use crate::scenario_seed::{campaign_from_scenario, scenario_is_catalog};
 use crate::store::{newer_than_this, Store};
 use crate::{content, gm_desk, media, scenario_check};
 
-/// Every shipped ruleset these tables play, made by `studio/build_catalog.py`.
+/// Every shipped ruleset these tables play.
 const RULES: &[u8] = include_bytes!("../../data/table_rules.zip");
 
 /// The parts of a screen that the transcript row keeps across a restart.

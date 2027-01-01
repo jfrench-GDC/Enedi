@@ -1,0 +1,24 @@
+{
+  "about": "Move the lantern from the pack into the hand. The delay is one round. The lantern is the dock's own tool. It leaves the pack and is held at once. The acting seat's delay rises from zero to one, so a second offer is refused before the card can move again. The other seat's delay stays zero.",
+  "book": {
+    "version": 1,
+    "revision": "m2-equip",
+    "procedures": [
+      {
+        "id": "equip",
+        "label": "Equip",
+        "actor": "self",
+        "steps": [
+          {"op": "move", "card": "lantern", "from": "pack", "to": "hand"},
+          {"op": "adjust", "resource": "delay", "amount": {"lit": 1}}
+        ],
+        "inputs": [],
+        "outputs": [],
+        "available": {"calc": "eq", "of": [{"ref": "resource.delay"}, {"lit": 0}]},
+        "player_action": true
+      }
+    ],
+    "resources": [{"id": "delay", "label": "Delay", "min": 0, "max": 1, "initial": 0, "owner": "personal"}],
+    "zones": [{"id": "pack", "initial": ["lantern"]}, {"id": "hand", "initial": []}]
+  }
+}

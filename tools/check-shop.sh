@@ -61,24 +61,25 @@ fi
 
 cargo build --locked --quiet --manifest-path "$root/core/Cargo.toml" \
   --bin check_shop --bin enedi_platform_host
+check="$root/core/target/debug/check_shop"
 shop="$root/platform/functions/shop"
 sh "$root/platform/services/build-wasm.sh" >/dev/null
 (cd "$shop" && npm ci --silent --no-fund --no-audit)
 
-expires=$(python3 -c 'import datetime as d; print((d.datetime.now(d.timezone.utc) + d.timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M:%SZ"))')
+expires=$("$check" in-two-hours)
 echo "Making a temporary copy of the store."
 neon branches create --project-id "$PROJECT" --name "shop-check-$(date +%s)" \
   --expires-at "$expires" --no-secrets --output json >"$work/branch.json"
-copy=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["branch"]["id"])' "$work/branch.json")
+copy=$("$check" branch-id <"$work/branch.json")
 
 neon env pull --project-id "$PROJECT" --branch "$copy" --file "$work/keys.env" \
   --service auth --service object-storage >/dev/null
 owner=$(neon databases list --project-id "$PROJECT" --branch "$copy" --output json |
-  python3 -c 'import json, sys; print(next(d["owner_name"] for d in json.load(sys.stdin) if d["name"] == sys.argv[1]))' "$DATABASE")
+  "$check" owner-of "$DATABASE")
 {
   echo
   echo "NEON_BRANCH_ID=$copy"
   echo "DATABASE_URL=$(neon connection-string "$copy" --project-id "$PROJECT" --database-name "$DATABASE" --role-name "$owner")"
 } >>"$work/keys.env"
 
-"$root/core/target/debug/check_shop" "$work/keys.env" "$shop"
+"$check" "$work/keys.env" "$shop"

@@ -1,0 +1,109 @@
+{
+  "about": "Spend one fate point to add +2 to a 4dF roll, then compare it with the target. Four dice of three faces. A face of 1 reads as −1, a face of 2 as 0, and a face of 3 as +1, because the sum of those dice loses two for each die. That seat's Fight rating is added. A point on hand spends one and adds +2. A tie or a higher total marks the pass. A missing point spends nothing and adds nothing. The other seat's points are not read.",
+  "defaults": {"target": 4, "skill": 2, "fate": 1},
+  "book": {
+    "version": 1,
+    "revision": "m2-fate-invoke",
+    "procedures": [
+      {
+        "id": "invoke",
+        "label": "Invoke",
+        "actor": "self",
+        "steps": [
+          {"op": "roll", "as": "dice", "count": {"lit": 4}, "sides": 3, "mode": "sum"},
+          {
+            "op": "set",
+            "name": "natural",
+            "type": "number",
+            "value": {"calc": "sub", "of": [{"read": "dice", "reading": "sum"}, {"lit": 8}]}
+          },
+          {
+            "op": "set",
+            "name": "holding",
+            "type": "boolean",
+            "value": {"calc": "gte", "of": [{"ref": "resource.fate"}, {"lit": 1}]}
+          },
+          {"op": "set", "name": "bonus", "type": "number", "value": {"lit": 0}},
+          {
+            "op": "branch",
+            "when": {"ref": "holding"},
+            "then": [
+              {"op": "adjust", "resource": "fate", "amount": {"lit": -1}},
+              {"op": "set", "name": "bonus", "type": "number", "value": {"lit": 2}}
+            ]
+          },
+          {
+            "op": "set",
+            "name": "total",
+            "type": "number",
+            "value": {
+              "calc": "add",
+              "of": [{"ref": "natural"}, {"ref": "resource.fight"}, {"ref": "bonus"}]
+            }
+          },
+          {
+            "op": "compare",
+            "as": "margin",
+            "left": {"ref": "total"},
+            "right": {"ref": "value.target"}
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {"calc": "gte", "of": [{"ref": "margin"}, {"lit": 0}]}
+          },
+          {
+            "op": "branch",
+            "when": {"ref": "success"},
+            "then": [{"op": "adjust", "resource": "mark", "amount": {"lit": 1}}]
+          },
+          {"op": "adjust", "resource": "shown", "set": {"ref": "total"}},
+          {"op": "set", "name": "fate", "type": "number", "value": {"ref": "resource.fate"}},
+          {"op": "set", "name": "mark", "type": "number", "value": {"ref": "resource.mark"}},
+          {"op": "commit"}
+        ],
+        "inputs": [],
+        "outputs": [
+          {"name": "natural", "type": "number"},
+          {"name": "total", "type": "number"},
+          {"name": "success", "type": "boolean"},
+          {"name": "bonus", "type": "number"},
+          {"name": "fate", "type": "number"},
+          {"name": "mark", "type": "number"}
+        ],
+        "player_action": true
+      }
+    ],
+    "resources": [
+      {
+        "id": "fate",
+        "label": "Fate points",
+        "min": 0,
+        "max": 20,
+        "initial": {"$": "fate"},
+        "owner": "personal",
+        "sheet": {"fate_points": true}
+      },
+      {
+        "id": "fight",
+        "label": "Fight",
+        "min": -4,
+        "max": 12,
+        "initial": {"$": "skill"},
+        "owner": "personal",
+        "sheet": {"skill": "Fight"}
+      },
+      {
+        "id": "shown",
+        "label": "Shown total",
+        "min": -20,
+        "max": 40,
+        "initial": 0,
+        "owner": "personal"
+      },
+      {"id": "mark", "label": "Mark", "min": 0, "max": 9, "initial": 0, "owner": "personal"}
+    ],
+    "values": [{"id": "target", "label": "Opposition", "type": "number", "initial": {"$": "target"}}]
+  }
+}

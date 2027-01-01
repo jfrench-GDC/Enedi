@@ -557,17 +557,15 @@ fn inventory() -> Value {
         "result": {
             "shop": [
                 "platform/functions/shop/index.mjs",
-                "platform/functions/shop/checks.mjs",
-                "platform/functions/shop/checks.test.mjs",
-                "platform/functions/shop/fingerprint-catalog.mjs",
+                "platform/functions/shop/rust.mjs",
                 "platform/functions/shop/package.json",
                 "platform/functions/shop/package-lock.json",
                 "platform/functions/shop/.gitignore"
             ],
             "socialsync": [
                 "platform/functions/socialsync/index.mjs",
-                "platform/functions/socialsync/sources.mjs",
-                "platform/functions/socialsync/sources.test.mjs",
+                "platform/functions/socialsync/adapter.mjs",
+                "platform/functions/socialsync/rust.mjs",
                 "platform/functions/socialsync/package.json",
                 "platform/functions/socialsync/package-lock.json",
                 "platform/functions/socialsync/.gitignore"
@@ -1686,9 +1684,7 @@ mod tests {
         let shop = inventory["result"]["shop"].as_array().unwrap();
         for path in [
             "platform/functions/shop/index.mjs",
-            "platform/functions/shop/checks.mjs",
-            "platform/functions/shop/checks.test.mjs",
-            "platform/functions/shop/fingerprint-catalog.mjs",
+            "platform/functions/shop/rust.mjs",
             "platform/functions/shop/package.json",
             "platform/functions/shop/package-lock.json",
             "platform/functions/shop/.gitignore",
@@ -1698,8 +1694,8 @@ mod tests {
         let social = inventory["result"]["socialsync"].as_array().unwrap();
         for path in [
             "platform/functions/socialsync/index.mjs",
-            "platform/functions/socialsync/sources.mjs",
-            "platform/functions/socialsync/sources.test.mjs",
+            "platform/functions/socialsync/adapter.mjs",
+            "platform/functions/socialsync/rust.mjs",
             "platform/functions/socialsync/package.json",
             "platform/functions/socialsync/package-lock.json",
             "platform/functions/socialsync/.gitignore",

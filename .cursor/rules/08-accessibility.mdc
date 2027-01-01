@@ -20,4 +20,4 @@ Web surfaces target WCAG 2.2 AA. Native Studio uses the same interaction princip
 - Text can grow without clipping. Drag has another path where the action matters.
 - Validation errors are programmatically associated with the field and tell the user how to fix them.
 
-`e2e/tests/axe.spec.ts` shows axe failing a nameless control. Keyboard the flow you changed, on the web and in Studio separately. The player and GM pages still wear the retired theme, so axe on those full pages is not a gate yet.
+`e2e/tests/axe.rs` shows axe failing a nameless control. Keyboard the flow you changed, on the web and in Studio separately. The player and GM pages still wear the retired theme, so axe on those full pages is not a gate yet.

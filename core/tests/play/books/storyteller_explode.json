@@ -1,0 +1,126 @@
+{
+  "about": "Roll a fixed d10 pool that explodes at the authored again threshold. Faces at or over ``again`` draw another die of the same size, up to the engine explosion budget. Classic ones-cancel stays off. The first pool counts successes, then adds one extra success per exploded face. Extra dice still roll, and successes on that grown draw are published as ``grown``. A miss leaves mark and hit points at their start. The instrument stays unset. Initiative and health penalties stay on the catalog. Vampire and World of Darkness overlays have their own seated explode documents. Catalog builtin campaigns still expand explode dice through ``Engine.system_check``. The other seat is not read.",
+  "defaults": {"difficulty": 8, "again": 10, "dice": 3},
+  "book": {
+    "version": 1,
+    "revision": "m2-storyteller-explode",
+    "procedures": [
+      {
+        "id": "explode",
+        "label": "Exploding pool",
+        "actor": "self",
+        "steps": [
+          {
+            "op": "roll",
+            "as": "die",
+            "count": {"lit": {"$": "dice"}},
+            "sides": 10,
+            "mode": "successes",
+            "success_at": {"ref": "value.difficulty"}
+          },
+          {
+            "op": "set",
+            "name": "successes",
+            "type": "number",
+            "value": {"read": "die", "reading": "successes"}
+          },
+          {
+            "op": "set",
+            "name": "exploded",
+            "type": "number",
+            "value": {"read": "die", "reading": "count", "at": {"ref": "value.again"}}
+          },
+          {
+            "op": "set",
+            "name": "total",
+            "type": "number",
+            "value": {"calc": "add", "of": [{"ref": "successes"}, {"ref": "exploded"}]}
+          },
+          {"op": "adjust", "resource": "exploded", "amount": {"ref": "exploded"}},
+          {
+            "op": "branch",
+            "when": {"calc": "gte", "of": [{"ref": "exploded"}, {"lit": 1}]},
+            "then": [
+              {
+                "op": "roll",
+                "as": "extra",
+                "count": {"ref": "exploded"},
+                "sides": 10,
+                "mode": "successes",
+                "success_at": {"ref": "value.difficulty"},
+                "again": {"$": "again"}
+              },
+              {
+                "op": "set",
+                "name": "grown",
+                "type": "number",
+                "value": {
+                  "calc": "add",
+                  "of": [{"ref": "successes"}, {"read": "extra", "reading": "successes"}]
+                }
+              }
+            ],
+            "else": [{"op": "set", "name": "grown", "type": "number", "value": {"ref": "successes"}}]
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {"calc": "gte", "of": [{"ref": "total"}, {"lit": 1}]}
+          },
+          {
+            "op": "branch",
+            "when": {"ref": "success"},
+            "then": [{"op": "adjust", "resource": "mark", "amount": {"ref": "total"}}]
+          },
+          {"op": "set", "name": "mark", "type": "number", "value": {"ref": "resource.mark"}},
+          {
+            "op": "set",
+            "name": "exploded",
+            "type": "number",
+            "value": {"ref": "resource.exploded"}
+          },
+          {"op": "commit"}
+        ],
+        "inputs": [],
+        "outputs": [
+          {"name": "successes", "type": "number"},
+          {"name": "exploded", "type": "number"},
+          {"name": "total", "type": "number"},
+          {"name": "grown", "type": "number"},
+          {"name": "success", "type": "boolean"},
+          {"name": "mark", "type": "number"}
+        ],
+        "player_action": true
+      }
+    ],
+    "resources": [
+      {
+        "id": "exploded",
+        "label": "Exploded",
+        "min": 0,
+        "max": 99,
+        "initial": 0,
+        "owner": "personal"
+      },
+      {"id": "mark", "label": "Mark", "min": 0, "max": 99, "initial": 0, "owner": "personal"},
+      {
+        "id": "hp",
+        "label": "Hit points",
+        "min": 0,
+        "max": 99,
+        "initial": 10,
+        "owner": "personal"
+      }
+    ],
+    "values": [
+      {
+        "id": "difficulty",
+        "label": "Difficulty",
+        "type": "number",
+        "initial": {"$": "difficulty"}
+      },
+      {"id": "again", "label": "Again", "type": "number", "initial": {"$": "again"}}
+    ]
+  }
+}

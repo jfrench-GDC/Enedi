@@ -13,7 +13,8 @@ concurrency:
 
 jobs:
   standards:
-    runs-on: ubuntu-latest
+    # The build of WebKit that can run Studio is made for this Ubuntu.
+    runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
       HAS_RUNE_TOKEN: ${{ secrets.RUNE_TOKEN != '' }}
@@ -34,11 +35,18 @@ jobs:
       - uses: ./.github/actions/setup-acceptance
       # Requirement 22 plays a table in Studio's browser build.
       - name: Native host
-        run: cargo build --locked --manifest-path core/Cargo.toml --bin enedi_host --example test_table
+        run: cargo build --locked --manifest-path core/Cargo.toml --bin enedi_host
       - name: Studio for browsers
         run: bash studio/web/build.sh
       - name: Acceptance record
         run: cargo enedi quality verify-acceptance
+      - name: The website
+        run: bash web/build.sh
+      - name: The crate that drives the browsers
+        working-directory: e2e
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
       - name: Browser journeys
         run: cargo enedi quality verify-browser
       - uses: actions/upload-artifact@v4
@@ -54,10 +62,11 @@ jobs:
       matrix:
         include:
           - name: Two players and a GM in Chromium, Firefox and WebKit
-            config: tables.config.ts
+            tests: tables
           - name: Studio's library, board and rules in the three browsers
-            config: playwright.studio.config.ts
-    runs-on: ubuntu-latest
+            tests: studio_pages
+    # The build of WebKit that can run Studio is made for this Ubuntu.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       HAS_RUNE_TOKEN: ${{ secrets.RUNE_TOKEN != '' }}
@@ -75,8 +84,7 @@ jobs:
       - name: Player and GM pages
         run: bash studio/web/build.sh
       - name: ${{ matrix.name }}
-        working-directory: e2e
-        run: npx playwright test --config ${{ matrix.config }}
+        run: cargo test --locked --manifest-path e2e/Cargo.toml --test ${{ matrix.tests }} -- --test-threads 2
 
   # The standards job runs the requirements' tests. This one reads each commit.
   enedi-check:
@@ -92,13 +100,8 @@ jobs:
           ENEDI_CI_PR_HEAD: ${{ github.event.pull_request.head.sha }}
           ENEDI_CI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: tools/enedi-check/ci-base.sh
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
-      - name: Install the pinned Rust toolchain, and pytest for the checker's own tests
-        run: |
-          python -m pip install pytest
-          rustup show
+      - name: Install the pinned Rust toolchain
+        run: rustup show
       - name: Test the checker
         run: cargo test --locked --manifest-path tools/enedi-check/Cargo.toml
       - name: Check this change range
@@ -141,6 +144,7 @@ jobs:
           cargo audit --file tools/enedi-check/Cargo.lock
           cargo audit --file tools/enedi-assets/Cargo.lock
           cargo audit --file platform/services/Cargo.lock
+          cargo audit --file e2e/Cargo.lock
 
   # These tests return early on a machine without Postgres. Here they must run.
   shop-database:
@@ -166,11 +170,12 @@ jobs:
             platform/services
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: true
-      - name: The function that Neon runs
+      - name: The functions that Neon runs
         run: |
           sh platform/services/build-wasm.sh
           npm --prefix platform/functions/shop ci
-      - name: Shop host tests on the store's schema
+          npm --prefix platform/functions/socialsync ci
+      - name: Shop host and function tests on the store's schema
         run: cargo test --locked --manifest-path core/Cargo.toml --lib --test check_shop --test admin_listings
 
   platform-functions:
@@ -178,9 +183,6 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: linux-shop
@@ -189,20 +191,10 @@ jobs:
             platform/services
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: true
-      - name: Rust decisions
+      - name: Rust decisions, and the module that the functions load
         run: |
-          cargo test --locked --manifest-path platform/services/Cargo.toml
           sh platform/services/build-wasm.sh
-      - name: Shop function tests
-        working-directory: platform/functions/shop
-        run: |
-          npm ci
-          npm test
-      - name: Social sync function tests
-        working-directory: platform/functions/socialsync
-        run: |
-          npm ci
-          npm test
+          cargo test --locked --manifest-path platform/services/Cargo.toml
 
   design-system:
     runs-on: ubuntu-latest

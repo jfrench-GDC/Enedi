@@ -1,0 +1,125 @@
+{
+  "about": "Roll a d10 pool whose last authored hunger dice succeed at 6. Hunger count comes from ``value.hunger``, not from a family or overlay name. Regular dice succeed at ``value.difficulty``. A miss leaves the mark alone.",
+  "defaults": {"dice": 5, "hunger": 1, "difficulty": 6},
+  "book": {
+    "version": 1,
+    "revision": "m2-hunger",
+    "procedures": [
+      {
+        "id": "hunger",
+        "label": "Hunger pool",
+        "actor": "self",
+        "steps": [
+          {
+            "op": "set",
+            "name": "hungry_n",
+            "type": "number",
+            "value": {
+              "calc": "min",
+              "of": [
+                {"ref": "value.dice"},
+                {"calc": "max", "of": [{"lit": 0}, {"ref": "value.hunger"}]}
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "regular",
+            "type": "number",
+            "value": {
+              "calc": "max",
+              "of": [{"lit": 0}, {"calc": "sub", "of": [{"ref": "value.dice"}, {"ref": "hungry_n"}]}]
+            }
+          },
+          {
+            "op": "branch",
+            "when": {"calc": "gte", "of": [{"ref": "regular"}, {"lit": 1}]},
+            "then": [
+              {
+                "op": "roll",
+                "as": "die",
+                "count": {"ref": "regular"},
+                "sides": 10,
+                "mode": "sum"
+              },
+              {
+                "op": "set",
+                "name": "plain",
+                "type": "number",
+                "value": {"read": "die", "reading": "count", "at": {"ref": "value.difficulty"}}
+              }
+            ],
+            "else": [{"op": "set", "name": "plain", "type": "number", "value": {"lit": 0}}]
+          },
+          {
+            "op": "branch",
+            "when": {"calc": "gte", "of": [{"ref": "hungry_n"}, {"lit": 1}]},
+            "then": [
+              {
+                "op": "roll",
+                "as": "blood",
+                "count": {"ref": "hungry_n"},
+                "sides": 10,
+                "mode": "sum"
+              },
+              {
+                "op": "set",
+                "name": "hungry",
+                "type": "number",
+                "value": {"read": "blood", "reading": "count", "at": {"lit": 6}}
+              }
+            ],
+            "else": [{"op": "set", "name": "hungry", "type": "number", "value": {"lit": 0}}]
+          },
+          {
+            "op": "set",
+            "name": "successes",
+            "type": "number",
+            "value": {"calc": "add", "of": [{"ref": "plain"}, {"ref": "hungry"}]}
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {"calc": "gte", "of": [{"ref": "successes"}, {"lit": 1}]}
+          },
+          {
+            "op": "branch",
+            "when": {"ref": "success"},
+            "then": [{"op": "adjust", "resource": "mark", "amount": {"ref": "successes"}}]
+          },
+          {"op": "set", "name": "mark", "type": "number", "value": {"ref": "resource.mark"}},
+          {"op": "commit"}
+        ],
+        "inputs": [],
+        "outputs": [
+          {"name": "successes", "type": "number"},
+          {"name": "success", "type": "boolean"},
+          {"name": "mark", "type": "number"}
+        ],
+        "player_action": true
+      }
+    ],
+    "resources": [
+      {"id": "mark", "label": "Mark", "min": 0, "max": 99, "initial": 0, "owner": "personal"},
+      {
+        "id": "hunger",
+        "label": "Hunger",
+        "min": 0,
+        "max": 5,
+        "initial": {"$": "hunger"},
+        "owner": "personal"
+      }
+    ],
+    "values": [
+      {"id": "dice", "label": "Pool", "type": "number", "initial": {"$": "dice"}},
+      {"id": "hunger", "label": "Hunger dice", "type": "number", "initial": {"$": "hunger"}},
+      {
+        "id": "difficulty",
+        "label": "Difficulty",
+        "type": "number",
+        "initial": {"$": "difficulty"}
+      }
+    ]
+  }
+}

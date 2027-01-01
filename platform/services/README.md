@@ -14,7 +14,7 @@ The production handlers load `enedi_platform.wasm` and call one JSON entry point
 
 The wasm32 module is built from this crate (`crate-type` includes `cdylib`). Node instantiates it with `WebAssembly.instantiate` and the C ABI exports `enedi_alloc`, `enedi_call`, `enedi_result_ptr`, and `enedi_dealloc`. The adapter also supplies `enedi.enedi_now_ms` so parsers can stamp invalid dates the way Node `Date` does. Zip and image package checks run inside that module. An uploaded package goes to `enedi_call` as raw bytes beside the JSON request, because a package near the 100 MB limit written into the JSON as base64 needs more memory than Neon gives a function. There is no second decision implementation in the deployed handlers.
 
-`platform/functions/shop/checks.mjs` and `platform/functions/socialsync/sources.mjs` remain in the tree so the previous vectors stay readable. The adapter tests call Rust for those same vectors. The unused files are not imported by `index.mjs`. `wasm.test.mjs` in each function folder fails if the production handler stops loading the WASM module or starts importing those old files again.
+The first Node rules (`checks.mjs` and `sources.mjs`) are gone, and their cases are in this crate's tests. `tests/module.rs` runs the built module as the functions do, holds its answers against the same Rust outside it, and fails if a handler stops loading the module.
 
 Neon Auth, SQL, and HTTP stay I/O adapters. `account_facts` and `seller_profile` return role, banned, and verification. Studio and the shop/socialsync adapters ask Rust for the decision. `is_admin_user` and `is_platform_admin` remain Postgres row-level security guards with the same rule. The public listing view shows the newest approved version of each item. `/install` writes an `installed` row to `shop_events`, and that account can then fetch the version after a newer one replaces it.
 
@@ -22,7 +22,7 @@ Neon Auth, SQL, and HTTP stay I/O adapters. `account_facts` and `seller_profile`
 
 Neon still deploys function zips. `npm run bundle` in each function folder:
 
-1. Builds the wasm32 release module (`platform/services/build-wasm.sh` if the artifact is missing).
+1. Builds the wasm32 release module (`platform/services/build-wasm.sh`).
 2. Bundles `index.mjs` with esbuild.
 3. Zips `index.mjs` **and** `enedi_platform.wasm`.
 
@@ -35,10 +35,8 @@ jose still verifies Neon Auth RS256 JWKS. Node reports `ok`, `expired`, or `inva
 From the repository root:
 
 ```sh
+sh platform/services/build-wasm.sh
 cargo test --locked --manifest-path platform/services/Cargo.toml
-platform/services/build-wasm.sh
-cd platform/functions/shop && npm test
-cd platform/functions/socialsync && npm test
 ```
 
-`npm test` builds the wasm module when the release artifact is missing.
+`core/tests/check_shop.rs` starts both functions through `platform/functions/serve.mjs`, the way Neon calls them, against stand-ins for the sign-in service, the bucket and the social networks. It needs a Postgres, Node, and `npm ci` in each function folder, and GitHub's `shop-database` job has them.

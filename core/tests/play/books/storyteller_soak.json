@@ -1,0 +1,103 @@
+{
+  "about": "Roll a fixed soak pool of d10s and raise soaked by net successes. Each face at or over ``value.difficulty`` is a success. Ones cancel one success each through ``cancel_ones`` on the successes mode. Net successes raise personal ``soaked`` by that count. Zero net (a miss or a botch) leaves soaked at zero. The instrument stays unset so a seat can offer the soak. Exploding tens, willpower, initiative, and health penalties stay on the catalog. Vampire and World of Darkness overlays stay authored there. The other seat is not read.",
+  "defaults": {"difficulty": 6, "dice": 5},
+  "book": {
+    "version": 1,
+    "revision": "m2-storyteller-soak",
+    "procedures": [
+      {
+        "id": "soak",
+        "label": "Soak",
+        "actor": "self",
+        "steps": [
+          {
+            "op": "roll",
+            "as": "die",
+            "count": {"lit": {"$": "dice"}},
+            "sides": 10,
+            "mode": "successes",
+            "success_at": {"ref": "value.difficulty"},
+            "cancel_ones": true
+          },
+          {
+            "op": "set",
+            "name": "successes",
+            "type": "number",
+            "value": {"read": "die", "reading": "successes"}
+          },
+          {
+            "op": "set",
+            "name": "ones",
+            "type": "number",
+            "value": {
+              "calc": "sub",
+              "of": [
+                {"read": "die", "reading": "count", "at": {"lit": 1}},
+                {"read": "die", "reading": "count", "at": {"lit": 2}}
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {"calc": "gte", "of": [{"ref": "successes"}, {"lit": 1}]}
+          },
+          {
+            "op": "set",
+            "name": "botch",
+            "type": "boolean",
+            "value": {
+              "all": [
+                {"calc": "eq", "of": [{"ref": "successes"}, {"lit": 0}]},
+                {"calc": "gt", "of": [{"ref": "ones"}, {"lit": 0}]}
+              ]
+            }
+          },
+          {
+            "op": "branch",
+            "when": {"ref": "success"},
+            "then": [{"op": "adjust", "resource": "soaked", "amount": {"ref": "successes"}}]
+          },
+          {"op": "set", "name": "soaked", "type": "number", "value": {"ref": "resource.soaked"}},
+          {"op": "commit"}
+        ],
+        "inputs": [],
+        "outputs": [
+          {"name": "successes", "type": "number"},
+          {"name": "ones", "type": "number"},
+          {"name": "success", "type": "boolean"},
+          {"name": "botch", "type": "boolean"},
+          {"name": "soaked", "type": "number"}
+        ],
+        "player_action": true
+      }
+    ],
+    "resources": [
+      {
+        "id": "soaked",
+        "label": "Soaked",
+        "min": 0,
+        "max": 99,
+        "initial": 0,
+        "owner": "personal"
+      },
+      {
+        "id": "hp",
+        "label": "Hit points",
+        "min": 0,
+        "max": 99,
+        "initial": 10,
+        "owner": "personal"
+      }
+    ],
+    "values": [
+      {
+        "id": "difficulty",
+        "label": "Difficulty",
+        "type": "number",
+        "initial": {"$": "difficulty"}
+      }
+    ]
+  }
+}

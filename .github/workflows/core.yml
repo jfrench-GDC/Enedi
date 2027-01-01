@@ -26,9 +26,6 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
       - run: rustup show
       - uses: Swatinem/rust-cache@v2
         with:
@@ -44,13 +41,8 @@ jobs:
   windows-rules:
     runs-on: windows-latest
     timeout-minutes: 30
-    env:
-      PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
       - run: rustup show
       - uses: Swatinem/rust-cache@v2
         with:
@@ -58,7 +50,6 @@ jobs:
           workspaces: core
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: true
-      - run: python -m pip install pytest pytest-xdist PyYAML
       - name: Play tables on the rules
         shell: bash
         run: cargo enedi gate --rules
@@ -67,13 +58,8 @@ jobs:
   windows-studio-book:
     runs-on: windows-latest
     timeout-minutes: 30
-    env:
-      PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
       - run: rustup show
       - uses: Swatinem/rust-cache@v2
         with:
@@ -83,7 +69,6 @@ jobs:
             studio
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: true
-      - run: python -m pip install pytest PyYAML
       - name: Play the book that Studio writes
         shell: bash
         run: cargo enedi gate --studio-book

@@ -1,5 +1,5 @@
 //! Requirement 24: every recorded question about a built-in game gets the answer
-//! that the Python rules agreed with. `engine/tests/record_play.py` keeps them.
+//! that the Python rules agreed with. The recordings are fixed, since those rules are gone.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;

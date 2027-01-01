@@ -1,5 +1,5 @@
 //! Social-sync parsers and fetch planning. Parsers match
-//! `platform/functions/socialsync/sources.mjs`. Fetch uses injected test
+//! `platform/functions/socialsync/adapter.mjs`. Fetch uses injected test
 //! providers. When `live` is set, `fetch` calls the same URLs those sources use.
 
 use serde_json::{json, Value};

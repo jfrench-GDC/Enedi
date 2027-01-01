@@ -1,0 +1,32 @@
+{
+  "about": "Record an authored auction bid as the seat's rank. No die.",
+  "defaults": {"bid": 1},
+  "book": {
+    "version": 1,
+    "revision": "m2-amber-auction",
+    "procedures": [
+      {
+        "id": "auction",
+        "label": "Auction a rank",
+        "actor": "self",
+        "steps": [
+          {"op": "adjust", "resource": "rank", "amount": {"ref": "value.bid"}},
+          {
+            "op": "emit",
+            "for": "scenario",
+            "event": "learn",
+            "payload": {"fact": "auction-rank"}
+          },
+          {"op": "set", "name": "rank", "type": "number", "value": {"ref": "resource.rank"}},
+          {"op": "commit"}
+        ],
+        "inputs": [],
+        "outputs": [{"name": "rank", "type": "number"}],
+        "player_action": true
+      }
+    ],
+    "resources": [{"id": "rank", "label": "Warfare", "min": 0, "max": 99, "initial": 0, "owner": "personal"}],
+    "facts": ["auction-rank"],
+    "values": [{"id": "bid", "label": "Bid", "type": "number", "initial": {"$": "bid"}}]
+  }
+}

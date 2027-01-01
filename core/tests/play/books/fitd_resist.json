@@ -1,0 +1,82 @@
+{
+  "about": "Roll this seat's resistance dice, keep the highest, and take the stress. The pool size is that seat's own Prowl rating, seeded at one or more. ``keep: highest`` with ``keep_n`` 1 keeps one face as the total. Stress rises by ``max(0, 6 - kept)``. A six costs nothing. Resist always marks the pass. Stress that would pass the track max clamps at that max; trauma fill stays on the catalog. Critical clear (two sixes on a non-zero rating) stays on the FitD catalog. The other seat's stress is not read. Action rolls and zero-dice keep-lowest stay on their documents. Push, assist, harm, and clocks stay on the FitD catalog.",
+  "defaults": {"rating": 2, "stress": 0},
+  "book": {
+    "version": 1,
+    "revision": "m2-fitd-resist",
+    "procedures": [
+      {
+        "id": "resist",
+        "label": "Resistance roll",
+        "actor": "self",
+        "steps": [
+          {
+            "op": "roll",
+            "as": "die",
+            "count": {"ref": "resource.rating"},
+            "sides": 6,
+            "mode": "sum",
+            "keep": "highest",
+            "keep_n": 1
+          },
+          {
+            "op": "set",
+            "name": "kept",
+            "type": "number",
+            "value": {"read": "die", "reading": "sum"}
+          },
+          {
+            "op": "set",
+            "name": "stress_delta",
+            "type": "number",
+            "value": {
+              "calc": "max",
+              "of": [{"lit": 0}, {"calc": "sub", "of": [{"lit": 6}, {"ref": "kept"}]}]
+            }
+          },
+          {"op": "adjust", "resource": "stress", "amount": {"ref": "stress_delta"}},
+          {"op": "adjust", "resource": "mark", "amount": {"lit": 1}},
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {"lit": true, "type": "boolean"}
+          },
+          {"op": "set", "name": "stress", "type": "number", "value": {"ref": "resource.stress"}},
+          {"op": "set", "name": "mark", "type": "number", "value": {"ref": "resource.mark"}},
+          {"op": "commit"}
+        ],
+        "inputs": [],
+        "outputs": [
+          {"name": "kept", "type": "number"},
+          {"name": "stress_delta", "type": "number"},
+          {"name": "success", "type": "boolean"},
+          {"name": "stress", "type": "number"},
+          {"name": "mark", "type": "number"}
+        ],
+        "player_action": true
+      }
+    ],
+    "resources": [
+      {
+        "id": "rating",
+        "label": "Prowl",
+        "min": 0,
+        "max": 4,
+        "initial": {"$": "rating"},
+        "owner": "personal",
+        "sheet": {"action": "Prowl"}
+      },
+      {"id": "mark", "label": "Mark", "min": 0, "max": 9, "initial": 0, "owner": "personal"},
+      {
+        "id": "stress",
+        "label": "Stress",
+        "min": 0,
+        "max": 9,
+        "initial": {"$": "stress"},
+        "owner": "personal",
+        "sheet": {"stress": true}
+      }
+    ]
+  }
+}
