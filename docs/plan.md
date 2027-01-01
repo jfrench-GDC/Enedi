@@ -260,7 +260,7 @@ Limits of this run: it did not build the Mac app. GitHub's Mac machines built an
 
 Limits of this run: it did not run on a Mac or on Windows, and it did not build the Mac app.
 
-**M7 sign-off.** Signed off by the product owner on 1 Jan 2027, on `fcaa68751743d0ef9f64848ca60176d1752a9bc3`, the merge of pull request 103. The full gate is the Linux run above. The commits after it changed the homepage's demo and its tests, how the checker reads older commits, the Ubuntu version of the browser jobs and zbus. GitHub passed every check on their last commit, `9cdd9ae135b77cccc1c9b90d0f6c173db8e76748`. The gate has not run on a Mac. Requirement 01 stays partial for that, and it is part of M8.
+**M7 sign-off.** Signed off by the product owner on 1 Jan 2027, on `fcaa68751743d0ef9f64848ca60176d1752a9bc3`, the merge of pull request 103. The full gate is the Linux run above. The commits after it changed the homepage's demo and its tests, how the checker reads older commits, the Ubuntu version of the browser jobs and zbus. All 13 of the repository's checks passed on their last commit, `9cdd9ae135b77cccc1c9b90d0f6c173db8e76748`. On main the Mac tests passed as well, and the job that packages the Mac app failed, because GitHub's build cache drops the files of the speech library. The change that carries this record mends that job. The gate has not run on a Mac. Requirement 01 stays partial for that, and it is part of M8.
 
 ## M8 — Definition of a complete port
 
