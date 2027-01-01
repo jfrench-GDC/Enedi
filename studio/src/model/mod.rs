@@ -31,6 +31,7 @@ mod kernel;
 mod kit;
 mod kit_rows;
 mod kit_stamp;
+pub mod live_words;
 mod navigation;
 mod pairs;
 mod reading;
@@ -262,6 +263,8 @@ pub struct Studio {
         std::sync::mpsc::Receiver<Result<String, String>>,
     )>,
     pub desk_recording: Option<(u16, serde_json::Value, crate::recording::Recording)>,
+    /// The words of the dictation under way, until its last decode is in the box.
+    pub desk_live: Option<live_words::LiveWords>,
     pub desk_voice_note: String,
     pub desk_ability: Option<AbilityDraft>,
     pub desk_theater_seen: [Option<String>; 2],
@@ -469,6 +472,8 @@ pub struct RulesIndex {
 }
 
 const VOICE_ASKING: &str = "Waiting for you to allow the microphone… Esc cancels.";
+const VOICE_EDITED: &str =
+    "You changed the line, so it stays as you wrote it. The last words you said may be missing.";
 const VOICE_LISTENING: &str = "Listening… click the mic or press ⇧⌘D again when done. Esc cancels.";
 
 impl Studio {
@@ -625,6 +630,7 @@ impl Studio {
             uploads: Vec::new(),
             desk_transcription: None,
             desk_recording: None,
+            desk_live: None,
             desk_voice_note: String::new(),
             desk_ability: None,
             desk_theater_seen: [None, None],

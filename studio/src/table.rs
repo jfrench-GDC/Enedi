@@ -1202,6 +1202,63 @@ pub fn transcribe_later(
     receive
 }
 
+/// Ask for the words so far of a clip that is still being spoken.
+pub fn live_words_later(
+    port: u16,
+    token: String,
+    wav: Vec<u8>,
+) -> std::sync::mpsc::Receiver<crate::model::live_words::Heard> {
+    const PATH: &str = "/api/transcribe?live=1";
+    let (send, receive) = std::sync::mpsc::channel();
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::net::background(move || {
+        let body = Some(("audio/wav", wav.as_slice()));
+        let patience = Duration::from_secs(60);
+        let said = request_bytes(port, &token, false, "POST", PATH, body, patience, false);
+        let _ = send.send(said.map_err(|err| err.message).and_then(|r| live_words(&r)));
+    });
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (port, token);
+        crate::net::spawn(async move {
+            let said = crate::net::fetch("POST", PATH, Some(("audio/wav", &wav))).await;
+            let _ = send.send(said.and_then(|(_, body)| {
+                let reply: Value = serde_json::from_str(&body).map_err(|err| err.to_string())?;
+                live_words(&reply)
+            }));
+        });
+    }
+    receive
+}
+
+/// The words in a reply about unfinished speech. There may be none yet, and a
+/// busy model has not listened.
+fn live_words(reply: &Value) -> crate::model::live_words::Heard {
+    if reply["busy"] == true {
+        return Ok(None);
+    }
+    match reply["text"].as_str() {
+        Some(words) => Ok(Some(words.trim().to_owned())),
+        None => Err(reply["error"].as_str().unwrap_or_default().to_owned()),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn unfinished_speech_may_have_no_words_yet() {
+    let read = |reply: &str| live_words(&serde_json::from_str(reply).unwrap());
+    assert_eq!(read(r#"{"ok":true,"text":""}"#), Ok(Some(String::new())));
+    assert_eq!(
+        read(r#"{"ok":true,"text":"I look"}"#),
+        Ok(Some("I look".into()))
+    );
+    assert_eq!(read(r#"{"ok":true,"busy":true}"#), Ok(None));
+    assert_eq!(
+        read(r#"{"ok":false,"error":"no model"}"#),
+        Err("no model".into())
+    );
+}
+
 /// The words in a dictation reply, or the table's reason for having none.
 #[cfg(any(test, target_arch = "wasm32"))]
 fn transcript_of(body: &str) -> Result<String, String> {
