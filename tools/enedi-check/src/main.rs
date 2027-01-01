@@ -457,7 +457,8 @@ fn print_usage() {
   contrast
   inventory [--complete] [--json FILE]
   visual-diff BEFORE AFTER [MAX] [--report FILE]
-  review-note --log FILE --sha COMMIT --pr NUMBER [--runner NAME] [--dry-run]"
+  review-note --log FILE --sha COMMIT --pr NUMBER [--runner NAME] [--dry-run]
+  bare take|check   (GitHub machines only: deletes Python and Node)"
     );
 }
 

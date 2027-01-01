@@ -115,10 +115,15 @@ fn delete(path: &Path) -> Result<(), String> {
 }
 
 /// Whether this program still runs. macOS keeps an empty `python3` in /usr/bin that
-/// nobody can delete, and it only looks for the copy in Xcode.
+/// nobody can delete. It looks for a copy in Xcode and then on the PATH, so it is asked
+/// with the traps off the PATH, or the question itself would set one off.
 fn answers(program: &Path) -> bool {
+    let path = on_path()
+        .into_iter()
+        .filter(|at| !at.ends_with("bare/traps"));
     let run = Command::new(program)
         .arg("--version")
+        .env("PATH", std::env::join_paths(path).unwrap_or_default())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
