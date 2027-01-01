@@ -61,7 +61,8 @@ pub struct Account {
     /// Which form of these settings a file holds.
     #[serde(default)]
     pub form: u32,
-    #[serde(default = "default_decider")]
+    /// Empty lets the narrator decide too.
+    #[serde(default)]
     pub decider: String,
     #[serde(default)]
     pub api_url: String,
@@ -85,7 +86,7 @@ impl Default for Account {
             ollama_url: default_ollama(),
             narrator: String::new(),
             form: FORM,
-            decider: default_decider(),
+            decider: String::new(),
             api_url: String::new(),
             api_model: String::new(),
             api_key: String::new(),
@@ -100,13 +101,12 @@ fn default_ollama() -> String {
 }
 
 /// From form 1 on, an empty narrator stands for the usual local model. Before
-/// that, the usual model of the day was written out as if someone had picked it.
+/// that, the usual models of the day were written out as if someone had picked
+/// them. The small decider then did what nobody had asked for in over half of
+/// the lines we played, so a narrator decides unless someone picks another.
 const FORM: u32 = 1;
 const OLD_USUAL: &str = "qwen3:8b";
-
-fn default_decider() -> String {
-    "hf.co/LiquidAI/LFM2.5-230M-GGUF:Q4_K_M".into()
-}
+const OLD_DECIDER: &str = "hf.co/LiquidAI/LFM2.5-230M-GGUF:Q4_K_M";
 
 impl Account {
     pub fn load() -> Account {
@@ -125,8 +125,13 @@ impl Account {
     }
 
     fn take_usual_model(&mut self) {
-        if self.form < 1 && self.narrator.trim() == OLD_USUAL {
-            self.narrator.clear();
+        if self.form < 1 {
+            if self.narrator.trim() == OLD_USUAL {
+                self.narrator.clear();
+            }
+            if self.decider.trim() == OLD_DECIDER {
+                self.decider.clear();
+            }
         }
         self.form = FORM;
     }
@@ -923,6 +928,17 @@ mod tests {
         };
         let saved = serde_json::to_string(&picked).unwrap();
         assert_eq!(load(&saved).narrator, "qwen3:8b");
+
+        let decided = |name: &str| load(&format!(r#"{{"decider":"{name}"}}"#));
+        assert_eq!(decided(OLD_DECIDER).launch().provider, "ollama");
+        assert_eq!(decided("judge:1b").launch().decider, "judge:1b");
+        assert_eq!(Account::default().launch().provider, "ollama");
+        let picked = Account {
+            decider: OLD_DECIDER.into(),
+            ..Account::default()
+        };
+        let saved = serde_json::to_string(&picked).unwrap();
+        assert_eq!(load(&saved).launch().decider, OLD_DECIDER);
     }
 
     #[test]

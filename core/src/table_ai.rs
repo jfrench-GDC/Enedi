@@ -19,7 +19,8 @@ use crate::typed_line::{self, Choice};
 const SCRIPTED: &str = "scripted";
 /// How long a table waits for one reply.
 const REPLY_LIMIT: Duration = Duration::from_secs(120);
-/// The small model that decides what a line does at a routed table.
+/// The small model that decides what a line does at a routed table, when the
+/// settings ask for one and name none. Studio does not ask for one by itself.
 const DECIDER: &str = "hf.co/LiquidAI/LFM2.5-230M-GGUF:Q4_K_M";
 /// What a scripted GM says to every line. What the line did is told by the table.
 pub(crate) const HOLDING: &str =
@@ -207,6 +208,15 @@ impl TableAi {
             }
             crate::provider::http_chat(&request)
         }
+    }
+
+    /// Whether a pick is what the player asked for. The narrator is asked, since
+    /// a small decider agrees with nearly every pick of its own.
+    fn checking(&self, messages: &[Value]) -> Value {
+        let mut request = self.request(messages);
+        request["format"] = typed_line::check_form();
+        request["temperature"] = json!(0.0);
+        request
     }
 
     /// What to tell the table when a reply did not come. The provider's own
@@ -546,7 +556,8 @@ fn play_line(
             let guess = misread.is_some() && typed_line::is_topic(now, choice);
             if !(known || meant || guess || (typed_line::is_way(choice) && !done.is_empty())) {
                 let look = typed_line::check(said.line, choice);
-                let ask = model.deciding(&look, typed_line::check_form());
+                let check = model.checking(&look);
+                let ask = move || crate::provider::http_chat(&check);
                 let reply = host.wait_for_reply(said.seat, ask).ok_or(Turn::Stopped)?;
                 meant = typed_line::agreed(reply["raw"].as_str().unwrap_or(""));
             }
@@ -769,6 +780,8 @@ mod tests {
         .unwrap();
         assert_eq!((routed.kind, routed.model.as_str()), ("ollama", "teller"));
         assert_eq!(routed.decider.as_deref(), Some("judge"));
+        // The decider does not judge its own picks.
+        assert_eq!(routed.checking(&[])["model"], "teller");
     }
 
     /// An Ollama that lists these models and answers nothing else.
