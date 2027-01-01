@@ -119,6 +119,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
           # Compiled code is good even when a test then fails.
           cache-on-failure: true
+      - uses: ./.github/actions/speech-library
       - uses: ./.github/actions/wasm-bindgen
 
       # Homebrew's LLVM brings a Python with it, so it comes before the next step.
@@ -230,6 +231,7 @@ jobs:
             studio
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: true
+      - uses: ./.github/actions/speech-library
       - name: Take Python and Node off this machine
         run: cargo enedi bare take
       - name: Studio

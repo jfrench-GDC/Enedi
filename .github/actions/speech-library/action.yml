@@ -1,0 +1,12 @@
+name: Speech library
+description: Lets the speech library unpack its files again after a restored build cache.
+runs:
+  using: composite
+  steps:
+    # The cache keeps the record that they were unpacked and drops the files, and an empty
+    # folder counts as unpacked too. So all of it goes, and the next build fetches it again.
+    - shell: bash
+      run: |
+        if [ -d core/target ]; then
+          find core/target -depth -name '*sherpa*' -exec rm -rf {} +
+        fi

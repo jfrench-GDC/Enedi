@@ -90,6 +90,7 @@ why = "GitHub reads workflows only as YAML."
 owner = "tools/enedi-check"
 files = [
   ".github/actions/setup-acceptance/action.yml",
+  ".github/actions/speech-library/action.yml",
   ".github/actions/wasm-bindgen/action.yml",
   ".github/workflows/core.yml",
   ".github/workflows/release.yml",
