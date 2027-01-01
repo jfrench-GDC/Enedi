@@ -48,6 +48,7 @@ pub mod kernel;
 pub mod kernel_document;
 pub mod knowledge;
 pub mod library;
+pub mod local_model;
 pub mod measure;
 pub mod media;
 pub mod migration;
