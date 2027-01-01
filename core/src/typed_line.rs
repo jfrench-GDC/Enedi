@@ -358,11 +358,26 @@ const CHECKING: &str = "You check one thing about a player's typed words at a ga
 
 Answer with JSON only: {\"words\": \"<what the character does, in a few words>\", \"same\": true or false}";
 
+/// The check for a choice that asks a person something. Two questions worded
+/// alike pass for the same one, so the model first names what each is about.
+const CHECKING_A_QUESTION: &str = "You check one thing about a player's typed words at a game table: whether they ask for the same thing as the DEED, which is a question on their desk.
+
+First name what the WORDS want to know, and then what the DEED wants to know. Only then compare the two.
+
+- true: both want to know about the same thing, in any words. \"Is something living down there?\" is \"Ask what hides in the mine\".
+- false: they want to know about different things, even when they are worded alike. \"What is there to drink?\" is not \"Ask what hides in the mine\".
+- false: the words name the same place or person, but want to know something else about it. \"Who dug the mine?\" is not \"Ask what hides in the mine\".
+- false: the words are a greeting, a request or small talk.
+
+Answer with JSON only: {\"words\": \"<what the WORDS want to know> / <what the DEED wants to know>\", \"same\": true or false}";
+
 /// A second look at a pick that the words do not plainly ask for. A wrong press
 /// costs the player something, and asking once more costs a moment.
 pub fn check(line: &str, choice: &Choice) -> Vec<Value> {
+    let asks = choice.label.to_lowercase().starts_with("ask ");
+    let how = if asks { CHECKING_A_QUESTION } else { CHECKING };
     vec![
-        json!({"role": "system", "content": CHECKING}),
+        json!({"role": "system", "content": how}),
         json!({"role": "user", "content": format!("DEED: {}\nWORDS: {line}", choice.label)}),
     ]
 }
@@ -780,6 +795,16 @@ mod tests {
         assert_eq!(you(&table, &one, "What do I see?"), None);
         let own = you(&table, &one, "Tell me about yourself.");
         assert_eq!(own.as_deref(), Some("maren"));
+    }
+
+    #[test]
+    fn a_question_is_checked_by_what_it_asks_about() {
+        let told = |label: &str| {
+            let sent = check("What is there to eat?", &choice(label));
+            sent[0]["content"].as_str().unwrap().to_string()
+        };
+        assert_eq!(told("Ask what waits in the Hollow"), CHECKING_A_QUESTION);
+        assert_eq!(told("Swing the nail board"), CHECKING);
     }
 
     #[test]
