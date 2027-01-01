@@ -348,7 +348,13 @@ fn names_thing(line: &str, thing: &str) -> bool {
     else {
         return false;
     };
-    let one = |word: &str| word.strip_suffix('s').unwrap_or(word).to_string();
+    // "his", "glass" and "focus" are no plurals.
+    let one = |word: &str| {
+        let plural =
+            word.chars().count() > 3 && !["ss", "us", "is"].iter().any(|end| word.ends_with(end));
+        let stem = word.strip_suffix('s').filter(|_| plural);
+        stem.unwrap_or(word).to_string()
+    };
     let kind = one(&kind);
     words_of(line).iter().any(|word| {
         let word = one(word);
