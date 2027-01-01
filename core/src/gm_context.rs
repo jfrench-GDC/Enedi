@@ -177,10 +177,13 @@ fn strangers(graph: &SceneGraph, unheard: &[String], person: Option<&str>) -> St
     }
     let who = unheard.join(" or ");
     let Some(person) = person else {
-        // Of someone real, the players are told that they are not here.
+        // Of someone real, the players are told that they are not here, and a foe
+        // who stood here is no stranger.
         let real = |word: &&String| {
             let word = word.to_lowercase();
-            let mut names = graph.people().into_iter().map(|id| graph.name(id));
+            let people = graph.people().into_iter().map(|id| graph.name(id));
+            let foes = graph.standings().iter().filter(|row| row.label == "Foe");
+            let mut names = people.chain(foes.map(|row| row.who.as_str()));
             names.any(|name| {
                 name.to_lowercase()
                     .split_whitespace()
@@ -233,16 +236,10 @@ fn manner(graph: &SceneGraph, person: &str, line: &str) -> String {
         let last = other.split_whitespace().last().unwrap_or(other);
         phrase_in_sentence(line, last)
     };
-    let mut out: Vec<String> = [
-        (
-            "How {name} talks",
-            graph.notes_of(person, "voice").join("; "),
-        ),
-        ("How {name} looks", graph.appearance(person)),
-    ]
-    .into_iter()
-    .map(|(label, words)| (label.replace("{name}", name), words))
-    .collect::<Vec<_>>()
+    let mut out: Vec<String> = [(
+        format!("How {name} talks"),
+        graph.notes_of(person, "voice").join("; "),
+    )]
     .into_iter()
     .chain(
         graph
@@ -270,7 +267,95 @@ fn manner(graph: &SceneGraph, person: &str, line: &str) -> String {
              speak of them freely when asked, in new words."
         ));
     }
+    // Said beside every line, the same shawl is in every reply, so it waits for
+    // a line that is about it. How they move is a gesture, and always came back.
+    let looks = graph.looks_of(person);
+    if !looks.is_empty() && asks_of_looks(line, name, &looks) {
+        out.push(format!(
+            " How {name} looks: {looks}. If the player looks at {name}, \
+             show some of it. If the player asks, let {name} speak of it."
+        ));
+    }
+    // Kept to themselves until now, and "never heard of it" would be a lie.
+    for (thing, at) in graph.things_known(person) {
+        if names_thing(line, &thing) {
+            out.push(format!(
+                " The player has named something that {name} knows of: {thing}, {}. {name} does \
+                 not deny it.",
+                at.trim_end_matches('.')
+            ));
+        }
+    }
     out.concat()
+}
+
+fn words_of(line: &str) -> Vec<String> {
+    line.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Whether a line looks at `name`, or asks of something that is seen on them.
+/// "I look around" and "the white mist" are about neither.
+fn asks_of_looks(line: &str, name: &str, looks: &str) -> bool {
+    const LOOKING: &[&str] = &[
+        "look",
+        "looks",
+        "looking",
+        "appearance",
+        "describe",
+        "study",
+        "examine",
+        "wear",
+        "wearing",
+        "clothes",
+        "dressed",
+        "face",
+        "scar",
+    ];
+    const OWN: &[&str] = &["your", "his", "her", "their"];
+    const THEM: &[&str] = &["you", "yourself", "him", "them"];
+    // "Look, I have to cross" is not looking at anyone.
+    let mut line = line.to_lowercase();
+    for other in ["look,", "look around", "look for", "looking for"] {
+        line = line.replace(other, " ");
+    }
+    let words = words_of(&line);
+    let any = |list: &[&str]| words.iter().any(|word| list.contains(&word.as_str()));
+    let last = words_of(name).pop().unwrap_or_default();
+    let seen = words_of(looks);
+    any(LOOKING) && (any(OWN) || any(THEM) || words.contains(&last))
+        || any(OWN)
+            && words
+                .iter()
+                .any(|word| word.chars().count() > 4 && seen.contains(word))
+}
+
+/// Whether a line names a thing by what it is: "a stone" for the Warm
+/// Hearthstone, and "a scarf" but not "green" for Wren's green scarf.
+fn names_thing(line: &str, thing: &str) -> bool {
+    const AFTER: &[&str] = &["of", "on", "in", "at", "with", "from", "for", "under"];
+    let parts = words_of(thing).into_iter();
+    let Some(kind) = parts
+        .take_while(|part| !AFTER.contains(&part.as_str()))
+        .last()
+    else {
+        return false;
+    };
+    // "his", "glass" and "focus" are no plurals.
+    let one = |word: &str| {
+        let plural =
+            word.chars().count() > 3 && !["ss", "us", "is"].iter().any(|end| word.ends_with(end));
+        let stem = word.strip_suffix('s').filter(|_| plural);
+        stem.unwrap_or(word).to_string()
+    };
+    let kind = one(&kind);
+    words_of(line).iter().any(|word| {
+        let word = one(word);
+        word == kind || word.chars().count() > 4 && kind.ends_with(&word)
+    })
 }
 
 /// Who may speak and of what, said again beside the line. A small model holds to
@@ -296,15 +381,41 @@ fn bounds(campaign: &Value, graph: &SceneGraph, person: Option<&str>, line: &str
             .map_or(String::new(), |row| {
                 format!(" How {name} stands now: {}.", row.now)
             });
-        // Last, or "never heard of a deed" has them deny it once more.
-        let admits = match graph.notes_of(person, "ready_to_tell").join("; ") {
+        // Last, or "never heard of a deed" has them deny it once more, and an
+        // order among what they know has them bar the way that they opened.
+        let mut admits = match graph.notes_of(person, "ready_to_tell").join("; ") {
             told if told.is_empty() => told,
             told => {
-                format!(" But the player has found this out, and {name} admits it if asked: {told}")
+                let told = told.trim_end_matches('.');
+                format!(
+                    " But the player has found this out, and {name} admits it if asked: {told}."
+                )
             }
         };
+        for words in graph.notes_of(person, "until_then") {
+            admits.push_str(&format!(
+                " But this comes first: {}.",
+                words.trim_end_matches('.')
+            ));
+        }
+        let mut stands = graph.standings().iter();
+        let given_way =
+            stands.any(|row| row.label == "Foe" && row.who == name && is_calmed(&row.now));
+        if given_way {
+            admits.push_str(&format!(
+                " {name} has given way to the player since. Any order or duty to stop the player \
+                 is over, and {name} says yes if they ask to go on."
+            ));
+        }
+        // First and last: one of the two is lost among the facts.
+        let passed = match given_way {
+            true => format!(
+                " {name} has let the player through. If they ask to go on, the answer is yes."
+            ),
+            false => String::new(),
+        };
         return format!(
-            "[Answer as {name}.{} All the facts that {name} knows: {known}.{own} If a question of \
+            "[Answer as {name}.{passed}{} All the facts that {name} knows: {known}.{own} If a question of \
              fact is not answered by those, {name} says so, in character, and guesses nothing. The \
              player may be wrong or lying: {name} has never heard of a person, a thing or a deed \
              that is not listed here or in GAME STATE, and says so. If the player speaks of doing \
@@ -341,7 +452,26 @@ fn bounds(campaign: &Value, graph: &SceneGraph, person: Option<&str>, line: &str
         .filter(|row| scene.contains(text(row, "id")))
         .map(|row| text(row, "name").to_string())
         .collect();
-    let here = who_is_here(people, graph.standings());
+    let mut here = who_is_here(people, graph.standings());
+    let asked_for = graph.standings().iter().filter(|row| {
+        row.label == "Foe" && is_calmed(&row.now) && phrase_in_sentence(line, &row.who)
+    });
+    for foe in asked_for {
+        let calmed = format!("{}: {}", foe.who, foe.now);
+        let ended = table_facts::lately(campaign).rev().find(|entry| {
+            let mut changes = list(entry, "changes").filter_map(Value::as_str);
+            changes.any(|change| change.starts_with(&calmed))
+        });
+        let ended: Vec<String> = ended.into_iter().flat_map(table_facts::said).collect();
+        here.push_str(&format!(
+            " {0} was the foe here, and the player saw what became of {0}",
+            foe.who
+        ));
+        here.push_str(&match ended.join(" ").trim() {
+            "" => ". Say it only as it was told.".to_string(),
+            ended => format!(": {ended} Answer with that."),
+        });
+    }
     format!(
         "[{here} Narrate what is around the player, and call them \"you\". If the player asks \
          something, begin with the answer. Use new words for what was told before.]{counts}"
@@ -841,7 +971,11 @@ fn told(campaign: &Value, graph: &SceneGraph, person: Option<&str>) -> String {
             format!(
                 "{} [{}]: {}",
                 text(row, "name"),
-                text(row, "status").replace('_', " "),
+                // "Reach the Hollow [open]" has a model say that the way is open.
+                match text(row, "status") {
+                    "open" => "not done yet".to_string(),
+                    status => status.replace('_', " "),
+                },
                 text(row, "description")
             )
         });
@@ -929,7 +1063,8 @@ fn people(lines: &mut Vec<String>, campaign: &Value, graph: &SceneGraph, person:
     let behind = graph.sees_behind(person);
     if !behind.is_empty() {
         lines.push(format!(
-            "What {name} sees behind the players, who do not see it. {name} may speak of it:"
+            "What {name} sees behind the players, who do not see it. {name} speaks of it only \
+             when a player asks what is there or what is wrong:"
         ));
         lines.extend(behind.iter().map(|(thing, note)| match note.as_str() {
             "" => format!("  - {thing}"),
@@ -940,7 +1075,7 @@ fn people(lines: &mut Vec<String>, campaign: &Value, graph: &SceneGraph, person:
     if !things.is_empty() {
         lines.push(format!(
             "What {name} knows of and the players do not see. {name} keeps it to themselves unless \
-             a player names it:"
+             a player names it, and never says that there is nothing:"
         ));
         lines.extend(things.iter().map(|(thing, at)| match at.trim() {
             "" => format!("  - {thing}"),
@@ -1260,8 +1395,34 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
 
 #[cfg(test)]
 mod tests {
-    use super::who_is_here;
+    use super::{asks_of_looks, names_thing, who_is_here};
     use crate::table_facts::Standing;
+
+    #[test]
+    fn a_line_is_about_looks_or_a_thing_only_when_it_says_so() {
+        let looks = "Slight and pale; A green shawl; The right hand is white";
+        for (line, about) in [
+            ("What do you look like?", true),
+            ("I look Wren over.", true),
+            ("Is that Maren's shawl, or your shawl?", true),
+            ("I look around.", false),
+            ("Look, you have to help me.", false),
+            ("The white mist is on the right.", false),
+        ] {
+            assert_eq!(asks_of_looks(line, "Wren", looks), about, "{line}");
+        }
+        for (line, thing, named) in [
+            ("Did you take a warm stone?", "Warm Hearthstone", true),
+            ("Any stones left?", "Warm Hearthstone", true),
+            ("I don't like your tone.", "Warm Hearthstone", false),
+            ("Is that her scarf?", "Wren's green scarf", true),
+            ("The green one. Where is Wren?", "Wren's green scarf", false),
+            ("Have you lost a boot?", "Muddy boots", true),
+            ("Is that frost?", "Frost on the window", true),
+        ] {
+            assert_eq!(names_thing(line, thing), named, "{line}");
+        }
+    }
 
     #[test]
     fn a_beaten_foe_is_not_said_to_stand_here() {

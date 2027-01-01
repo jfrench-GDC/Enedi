@@ -280,7 +280,8 @@ An author fills in a person on one page of Studio: open an adventure, choose
 | Who they know | `knows: [{person, tie, feels}]` | A `knows_person` link. The other side's feeling is on the other person's row |
 | Where they know | `known_places: [{place, how, note}]` | A `knows_place` link. `how` is `well`, `been`, `heard` or `never`; without it, the map decides |
 | What they know | `knowledge`, `false_beliefs`, `knowledge_boundaries` | What they may say, what they say wrongly, and what they know nothing of |
-| Secrets | `secrets: [{text, needs}]` | Left out of the prompt until a player learns the fact in `needs`. Until then the prompt says only that something is kept back |
+| Orders | `orders: [{text, ends}]` | Among what they know, until a player learns the fact in `ends` |
+| Secrets | `secrets: [{text, needs, until}]` | Left out of the prompt until a player learns the fact in `needs`. Until then the prompt says that something is kept back, and `until` says what the person does when asked about it |
 | Things only they know about | `hidden_things: [{item or name, where, at, note}]` | A `knows_thing` link. `where` is `carried`, `stored` or `behind` the players |
 
 The panel beside the page comes from `character_brief`, which walks the same graph

@@ -290,7 +290,10 @@ fn acquainted(campaign: &Value, person: &Value) -> Vec<(&'static str, String, Va
         let row = rows(person, list).find(|row| row[key] == id);
         row.map_or("", |row| text(row, field)).to_string()
     };
-    people.retain(|(id, _)| !nobody.contains(&id.as_str()));
+    // "Why Wren went there" is a limit on what they know of her. Whom the author
+    // ties them to, they know all the same.
+    let listed = |id: &str| rows(person, "knows").any(|row| row["person"] == id);
+    people.retain(|(id, tie)| !tie.is_empty() || listed(id) || !nobody.contains(&id.as_str()));
     // They know where to look for someone they are tied to, unless a lock is on
     // the way: whom the story hides stays hidden.
     let mut open = vec![home.to_string()];
@@ -369,12 +372,20 @@ fn rows<'a>(row: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
 }
 
 /// What one person is made of: all that the author wrote of them, by field.
-/// A secret joins what they know once a player has learned what it waits for.
+/// A secret joins what they know once a player has learned what it waits for,
+/// and an order leaves it once a player has learned what ends it.
 fn mind(campaign: &Value, person: &Value, place: &str) -> Value {
     let mut out = json!({"location": place, "home": text(person, "location")});
     for key in MIND {
         out[*key] = json!(notes(&person[*key]));
     }
+    let orders = rows(person, "orders").filter(|row| {
+        let ends = text(row, "ends");
+        ends.is_empty() || !scenario_play::players_know(campaign, ends)
+    });
+    let mut knowledge = notes(&person["knowledge"]);
+    knowledge.extend(orders.map(|row| text(row, "text").to_string()));
+    out["knowledge"] = json!(knowledge);
     let (told, kept): (Vec<&Value>, Vec<&Value>) = rows(person, "secrets").partition(|row| {
         let needs = text(row, "needs");
         !needs.is_empty() && scenario_play::players_know(campaign, needs)
@@ -382,6 +393,8 @@ fn mind(campaign: &Value, person: &Value, place: &str) -> Value {
     let told: Vec<&str> = told.into_iter().map(|row| text(row, "text")).collect();
     out["ready_to_tell"] = json!(told);
     out["keeps_back"] = json!(!kept.is_empty());
+    let until = kept.into_iter().map(|row| text(row, "until"));
+    out["until_then"] = json!(until.filter(|words| !words.is_empty()).collect::<Vec<_>>());
     out
 }
 
@@ -653,6 +666,16 @@ impl SceneGraph {
         let words: Vec<String> = LOOKS
             .iter()
             .flat_map(|key| self.notes_of(who, key))
+            .map(|words| words.trim_end_matches('.').to_string())
+            .collect();
+        words.join("; ")
+    }
+
+    /// The same without how they move.
+    pub(crate) fn looks_of(&self, who: &str) -> String {
+        let fields = LOOKS.iter().filter(|key| **key != "movement");
+        let words = fields.flat_map(|key| self.notes_of(who, key));
+        let words: Vec<String> = words
             .map(|words| words.trim_end_matches('.').to_string())
             .collect();
         words.join("; ")

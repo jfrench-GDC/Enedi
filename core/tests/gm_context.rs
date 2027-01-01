@@ -353,7 +353,13 @@ fn a_person_knows_whom_they_are_tied_to_wherever_the_other_is() {
 fn a_person_is_told_who_they_never_heard_of_and_whom_they_are_tied_to() {
     let mut bridge = ember_hollow();
     bridge["current_location"] = json!("the-bridge");
-    let square = ember_hollow();
+    // Here nothing says what Maren is to Wren.
+    let mut square = ember_hollow();
+    let people = square["scenario"]["npcs"].as_array_mut().unwrap();
+    for person in people.iter_mut().filter(|row| row["id"] != "halven") {
+        person["knows"] = Value::Null;
+        person["knowledge_boundaries"] = Value::Null;
+    }
     let last = |line: &str, person: Option<&str>| {
         let table = match person {
             Some("halven") => &bridge,
@@ -534,6 +540,12 @@ fn wren_on_a_sheet() -> Value {
     table["scenario"]["party"][0]["appearance"] = json!("Tall, with a scarred chin.");
     let people = table["scenario"]["npcs"].as_array_mut().unwrap();
     let wren = people.iter_mut().find(|row| row["id"] == "wren").unwrap();
+    // This sheet stands for itself, whatever the adventure's own says.
+    *wren = json!({"id": "wren", "name": "Wren", "location": "the-cottage",
+        "personality": "frightened, sharp, knows the truth",
+        "knowledge": [
+            "the guardian in the Hollow feeds on the cold",
+            "a hearth-stone, brought warm, can drive it back"]});
     for (key, value) in [
         ("appearance", json!("Slight and frost-pale.")),
         ("voice", json!("Low and fast.")),
@@ -563,7 +575,8 @@ fn wren_on_a_sheet() -> Value {
         (
             "secrets",
             json!([
-            {"text": "she left a friend behind", "needs": "rescued_wren"},
+            {"text": "she left a friend behind", "needs": "rescued_wren",
+             "until": "Asked who was with her, Wren looks away"},
             {"text": "she stole the ember"}]),
         ),
         (
@@ -607,6 +620,23 @@ fn how_a_person_talks_and_feels_stands_beside_the_line() {
         assert!(!words.contains(part), "too much {part}: {words}");
     }
     assert!(last("How do you feel about Halven?").contains(feels));
+    // Beside every line, her looks would be in every reply.
+    assert!(!last("Where is Halven?").contains("How Wren looks"));
+    assert!(last("I look Wren over.").contains("How Wren looks"));
+    assert!(!last("Look, I have to cross that bridge.").contains("How Wren looks"));
+    // What she keeps to herself is not denied to who names it, and what she does
+    // when asked about a secret is the author's to say, until it is out.
+    let stone = "knows of: Warm Hearthstone, on them, out of sight. still warm.";
+    assert!(last("Have you got a hearthstone?").contains(stone));
+    assert!(last("Did you take a warm stone?").contains(stone));
+    assert!(!words.contains(stone), "{words}");
+    // After "has never heard of a deed", which would win.
+    let until = "But this comes first: Asked who was with her, Wren looks away.]";
+    assert!(words.contains(until), "{words}");
+    let mut told = table.clone();
+    told["facts"][0]["known_by"] = json!(["pc"]);
+    let sent = prompt_to(&told, &[], "pc", "Hello.", Some("wren"), asked.as_ref());
+    assert!(!json!(sent.messages).to_string().contains("Wren looks away"));
     assert!(last("Would you go back to the Hollow?").contains(thinks));
 }
 
@@ -719,6 +749,32 @@ fn a_foe_counts_among_those_who_are_here() {
     let told = json!(sent.messages).to_string();
     assert!(told.contains(first), "{told}");
     assert!(!told.contains("Ashward"), "{told}");
+    calmed["lately"] = json!([{"who": "Vessa", "did": "Hold out the stone",
+        "changes": ["Ashward: stands down, no longer fighting, was Hit points 10"],
+        "said": ["It comes apart into mist."]}]);
+    let asked = Some(Outcome::default());
+    let mut passed = ember_hollow();
+    passed["current_location"] = json!("the-bridge");
+    passed["session"] = json!({"begun": true, "journey": {"calm": ["enemy-Guard Halven"]}});
+    let line = "May I cross?";
+    let sent = prompt_to(&passed, &[], "pc", line, Some("halven"), asked.as_ref());
+    let told = sent.messages.last().unwrap()["content"].as_str().unwrap();
+    assert!(told.contains("says yes if they ask to go on."), "{told}");
+    assert!(told.starts_with("Vessa") && told.contains("Halven has let the player through."));
+    // The sheet says what ends his order, and a player has learned it since.
+    let order = "orders forbid passage past the bridge";
+    assert!(json!(sent.messages).to_string().contains(order));
+    let facts = passed["facts"].as_array_mut().unwrap();
+    let way = facts.iter_mut().find(|row| row["id"] == "passage").unwrap();
+    way["known_by"] = json!(["pc"]);
+    let sent = prompt_to(&passed, &[], "pc", line, Some("halven"), asked.as_ref());
+    assert!(!json!(sent.messages).to_string().contains(order));
+    let line = "Where is Ashward now?";
+    let sent = prompt_to(&calmed, &[], "pc", line, None, asked.as_ref());
+    let told = json!(sent.messages).to_string();
+    let ended = "the player saw what became of Ashward: It comes apart into mist.";
+    assert!(told.contains(ended), "{told}");
+    assert!(!told.contains("knows nothing of Ashward"), "{told}");
     // Once the scenario counts a foe as beaten, nobody is left there.
     let beaten = after("the-hollow", json!(["Ashward"]));
     assert!(
@@ -729,4 +785,18 @@ fn a_foe_counts_among_those_who_are_here() {
     // A foe from elsewhere is not here, and someone who may fight is named once.
     assert!(last("the-square").contains("Here besides the players: Old Maren. Nobody else."));
     assert!(last("the-bridge").contains("Here besides the players: Guard Halven. Nobody else."));
+}
+
+#[test]
+fn a_limit_that_names_someone_leaves_them_known() {
+    let mut table = wren_on_a_sheet();
+    let people = table["scenario"]["npcs"].as_array_mut().unwrap();
+    let wren = people.iter_mut().find(|row| row["id"] == "wren").unwrap();
+    wren["knowledge_boundaries"] = json!(["who gave Halven his orders", "where Maren was born"]);
+    let asked = Some(Outcome::default());
+    let sent = prompt_to(&table, &[], "pc", "Well?", Some("wren"), asked.as_ref());
+    let last = sent.messages.last().unwrap()["content"].to_string();
+    assert!(last.contains("they know Guard Halven"), "{last}");
+    // Nobody tied her to Maren here, so the limit keeps Maren from her.
+    assert!(!last.contains("Old Maren"), "{last}");
 }

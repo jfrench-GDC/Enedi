@@ -844,6 +844,7 @@ const PERSON_FIELDS: &[&str] = &[
     "knowledge_boundaries",
     "knows",
     "known_places",
+    "orders",
     "secrets",
     "hidden_things",
     "location",
@@ -884,7 +885,8 @@ pub const SHEET_LINES: &[&str] = &[
 pub const SHEET_ROWS: &[(&str, &[&str], &str)] = &[
     ("knows", &["person", "tie", "feels"], "person"),
     ("known_places", &["place", "how", "note"], "place"),
-    ("secrets", &["text", "needs"], "text"),
+    ("orders", &["text", "ends"], "text"),
+    ("secrets", &["text", "needs", "until"], "text"),
     (
         "hidden_things",
         &["item", "name", "where", "at", "note"],
@@ -2181,6 +2183,7 @@ fn sheet_links(document: &SavedScenario) -> Vec<Diagnostic> {
     let links = [
         ("knows", "person", &people, "a person"),
         ("known_places", "place", &places, "a place"),
+        ("orders", "ends", &facts, "a fact"),
         ("secrets", "needs", &facts, "a fact"),
         ("hidden_things", "item", &items, "an item"),
         ("hidden_things", "at", &places, "a place"),

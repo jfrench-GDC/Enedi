@@ -82,6 +82,7 @@ pub fn brief(document: &Value, person: &str) -> Brief {
     let mut says = graph.may_say(person);
     says.extend(graph.notes_of(person, "false_beliefs"));
     says.extend(graph.notes_of(person, "ready_to_tell"));
+    says.extend(graph.notes_of(person, "until_then"));
 
     let things = graph.things_known(person).into_iter();
     let mut keeps: Vec<String> = things

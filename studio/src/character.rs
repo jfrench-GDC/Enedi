@@ -248,7 +248,7 @@ impl Page<'_> {
                 )),
             "people" => self.people(part, layer),
             "places" => self.known_places(part, layer),
-            "knows" => part
+            "knows" => self.orders(part
                 .child(self.note(
                     "What isn’t here, and what {they} {haven't} seen or heard in play, {they} can’t tell.",
                 ))
@@ -264,7 +264,7 @@ impl Page<'_> {
                         "knowledge_boundaries",
                         "One on each line. {They} say{s} {they} {don't} know.",
                     ),
-                ])),
+                ])), layer),
             _ => self.kept(part, layer),
         }
     }
@@ -457,31 +457,58 @@ impl Page<'_> {
         part.child(self.add("Place", "known_places", &[("place", ""), ("how", "well")]))
     }
 
+    /// The adventure's facts to choose from, after the choice of none of them.
+    fn facts_or(&self, none: &str) -> Vec<(String, String)> {
+        let mut facts = vec![pair("", &self.say.say(none))];
+        facts.extend(self.scene.facts.iter().map(|fact| {
+            let words = fact.text.trim();
+            pair(
+                &fact.id,
+                if words.is_empty() {
+                    "A fact with no words"
+                } else {
+                    words
+                },
+            )
+        }));
+        facts
+    }
+
+    /// What they hold to until something in the story ends it.
+    fn orders(&self, part: El, layer: &mut Vec<El>) -> El {
+        let mut part = part;
+        let orders = self.rows("orders");
+        if !orders.is_empty() {
+            part =
+                part.child(self.headings(&["Order", "{they} keep{s} to it until a player knows"]));
+        }
+        for at in 0..orders.len() {
+            let facts = self.facts_or("Nothing. It always holds.");
+            let order = self.cell("Order", "orders", at, "text");
+            let ends = self.choice(layer, "Holds until", "orders", at, "ends", facts);
+            part = part.child(self.list_row("orders", at, vec![order, ends]));
+        }
+        part.child(self.add("Order", "orders", &[("text", "")]))
+    }
+
     fn kept(&self, part: El, layer: &mut Vec<El>) -> El {
         let mut part = part.child(
             self.note("Players hear a secret only once one of them has learned what it waits for."),
         );
         let secrets = self.rows("secrets");
         if !secrets.is_empty() {
-            part = part.child(self.headings(&["Secret", "{they} tell{s} it when a player knows"]));
+            part = part.child(self.headings(&[
+                "Secret",
+                "{they} tell{s} it when a player knows",
+                "If asked before that",
+            ]));
         }
         for at in 0..secrets.len() {
-            let mut facts = vec![pair("", "Nothing. {They} never tell{s} it.")];
-            facts[0].1 = self.say.say(&facts[0].1);
-            facts.extend(self.scene.facts.iter().map(|fact| {
-                let words = fact.text.trim();
-                pair(
-                    &fact.id,
-                    if words.is_empty() {
-                        "A fact with no words"
-                    } else {
-                        words
-                    },
-                )
-            }));
+            let facts = self.facts_or("Nothing. {They} never tell{s} it.");
             let secret = self.cell("Secret", "secrets", at, "text");
             let needs = self.choice(layer, "Tells it when", "secrets", at, "needs", facts);
-            part = part.child(self.list_row("secrets", at, vec![secret, needs]));
+            let until = self.cell("If asked before that", "secrets", at, "until");
+            part = part.child(self.list_row("secrets", at, vec![secret, needs, until]));
         }
         part = part.child(self.add("Secret", "secrets", &[("text", "")]));
 
