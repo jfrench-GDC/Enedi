@@ -602,6 +602,43 @@ fn a_question_presses_nothing_and_changes_nothing() {
 }
 
 #[test]
+fn a_question_put_to_somebody_else_does_not_ask_this_person() {
+    let model = model();
+    let mut set = guarded();
+    let people = set["scenario"]["npcs"].as_array_mut().unwrap();
+    people.push(json!({"id": "oren", "name": "Oren", "location": "loft", "knowledge": []}));
+    let ask = json!({"id": "den", "label": "Ask what waits in the loft", "player_action": true,
+                     "journey": {"kind": "topic", "with": "mara"},
+                     "steps": [{"op": "advance", "track": "alarm", "by": 1}]});
+    for document in ["/document", "/session/document"] {
+        let rules = set.pointer_mut(document).unwrap()["procedures"].as_array_mut();
+        rules.unwrap().push(ask.clone());
+    }
+    let table = table_of("asked", ai(&model.url), set);
+    let mut ada = Browser::seated(&table, "ada");
+    // Oren is not even here, and the words name the topic in full.
+    for (words, reply, alarm) in [
+        (
+            "Oren, go and ask her what waits in the loft.",
+            "The boards creak.",
+            0,
+        ),
+        (
+            "Mara, tell me what waits in the loft.",
+            "Mara: \"Only dust.\"",
+            1,
+        ),
+    ] {
+        model.choose.send("Ask what waits in the loft").unwrap();
+        model.say.send(reply.into()).unwrap();
+        let (status, state) = typed(&mut ada, words);
+        assert_eq!(status, 200, "{state}");
+        let track = &state["authored"]["tracks"][0]["current"];
+        assert_eq!(track, alarm, "{words} {state}");
+    }
+}
+
+#[test]
 fn a_line_the_table_played_stands_when_the_model_then_fails() {
     let model = model();
     let table = table_of("stands", ai(&model.url), guarded());
