@@ -71,10 +71,16 @@ thread_local! {
 /// Run `then` with saved books kept in `dir`, away from the reader's own.
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub fn in_overlay<T>(dir: &std::path::Path, then: impl FnOnce() -> T) -> T {
-    TEST_OVERLAY.set(Some(dir.to_path_buf()));
+    keep_books_in(Some(dir));
     let done = then();
-    TEST_OVERLAY.set(None);
+    keep_books_in(None);
     done
+}
+
+/// The same for the rest of this test. Other tests, which run beside it, keep theirs.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub fn keep_books_in(dir: Option<&std::path::Path>) {
+    TEST_OVERLAY.set(dir.map(std::path::Path::to_path_buf));
 }
 
 #[cfg(not(target_arch = "wasm32"))]

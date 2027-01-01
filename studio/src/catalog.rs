@@ -1684,25 +1684,15 @@ mod tests {
 
     struct Overlay {
         root: PathBuf,
-        previous: Option<String>,
-        _guard: std::sync::MutexGuard<'static, ()>,
     }
-
-    static OVERLAY_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     impl Overlay {
         fn new(name: &str) -> Self {
-            let guard = OVERLAY_LOCK.lock().unwrap_or_else(|err| err.into_inner());
             let root = std::env::temp_dir().join(format!("studio-{name}-{}", std::process::id()));
             let _ = fs::remove_dir_all(&root);
             fs::create_dir(&root).unwrap();
-            let previous = std::env::var("DM_RULESETS").ok();
-            unsafe { std::env::set_var("DM_RULESETS", &root) };
-            Self {
-                root,
-                previous,
-                _guard: guard,
-            }
+            crate::rules_catalog::keep_books_in(Some(&root));
+            Self { root }
         }
 
         fn command(&self) -> Command {
@@ -1712,10 +1702,7 @@ mod tests {
 
     impl Drop for Overlay {
         fn drop(&mut self) {
-            match &self.previous {
-                Some(path) => unsafe { std::env::set_var("DM_RULESETS", path) },
-                None => unsafe { std::env::remove_var("DM_RULESETS") },
-            }
+            crate::rules_catalog::keep_books_in(None);
             let _ = fs::remove_dir_all(&self.root);
         }
     }
@@ -1868,8 +1855,6 @@ mod tests {
 
     #[test]
     fn rules_shelf_loads_without_starting_the_catalog_script() {
-        let _guard = OVERLAY_LOCK.lock().unwrap_or_else(|err| err.into_inner());
-        unsafe { std::env::remove_var("DM_RULESETS") };
         let (_, books, catalog) = rules();
         assert!(
             books.iter().any(|book| book.id == "dicebound"),
