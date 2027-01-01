@@ -103,6 +103,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
           # Compiled code is good even when a test then fails.
           cache-on-failure: true
+      - uses: ./.github/actions/speech-library
       - uses: ./.github/actions/wasm-bindgen
 
       - name: Import signing certificate
@@ -200,6 +201,7 @@ jobs:
             studio
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: true
+      - uses: ./.github/actions/speech-library
       - name: Studio
         working-directory: studio
         run: cargo build --release --locked
