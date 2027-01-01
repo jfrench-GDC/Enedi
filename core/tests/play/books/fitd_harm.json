@@ -1,0 +1,25 @@
+{
+  "about": "Record authored harm on this seat. Level 2 takes a die on later actions.",
+  "defaults": {"level": 1},
+  "book": {
+    "version": 1,
+    "revision": "m2-fitd-harm",
+    "procedures": [
+      {
+        "id": "harm",
+        "label": "Take harm",
+        "actor": "self",
+        "steps": [
+          {"op": "adjust", "resource": "harm", "amount": {"ref": "value.level"}},
+          {"op": "set", "name": "harm", "type": "number", "value": {"ref": "resource.harm"}},
+          {"op": "commit"}
+        ],
+        "inputs": [],
+        "outputs": [{"name": "harm", "type": "number"}],
+        "player_action": true
+      }
+    ],
+    "resources": [{"id": "harm", "label": "Harm", "min": 0, "max": 4, "initial": 0, "owner": "personal"}],
+    "values": [{"id": "level", "label": "Harm level", "type": "number", "initial": {"$": "level"}}]
+  }
+}

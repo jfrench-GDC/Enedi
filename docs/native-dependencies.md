@@ -1,6 +1,6 @@
 # Native dependencies
 
-What a campaign needs besides Rust, and what in this repository still uses Python.
+What a campaign needs besides Rust, and what in this repository still uses another language's runtime.
 
 A campaign needs no Python to start, play, save or replay. That holds for procedure games made from a blank book, for all 23 shipped rulebooks, and for rulebooks edited or copied from them. `enedi_host` runs the table, and Studio and its Playtest page call the same Rust code. A save that was made on the Python rules is refused with a plain message, and its file is left as it was.
 
@@ -20,16 +20,19 @@ Each row was played side by side with the Python rules until both gave the same 
 
 The recordings were made while the Python rules were still here, and each game was kept only when both gave the same answers. They are fixed expected values now. Nothing in the repository can make them again.
 
-## What still uses Python
+## What still uses Python or Node
 
-None of these is part of playing, and the app does not carry a Python. [M6](plan.md#m6--retire-the-interpreter-safely) removed the Python rules, the Python bindings of the Rust core, the older browser desks and the generator of Studio's catalogue. [M7](plan.md#m7--port-the-tools-that-build-and-verify-enedi) moves the rest.
+Nothing uses Python. [M6](plan.md#m6--retire-the-interpreter-safely) took it out of play and [M7](plan.md#m7--port-the-tools-that-build-and-verify-enedi) out of the tools and tests. [non-rust-files.toml](non-rust-files.toml) lists every file in another language that can run, and `enedi-check` refuses a new one.
 
-| Use | Where | Removed in |
-|---|---|---|
-| Tests that start `enedi_host` or `test_table` and talk to it as a player would | `engine/tests` | M7 |
-| Quality checks, the acceptance register and the test runner | `tools` | M7 |
-| Building and checking the Mac app | `packaging/macos` | M7 |
-| The website's own checks | `site` | M7 |
+Node runs one thing: the `shop` and `socialsync` functions, because Neon hosts only JavaScript. They ask the Rust module for every decision. The `shop-database` job and `tools/check-shop.sh` start them, so both need Node. [M8](plan.md#m8--definition-of-a-complete-port) has the choice between another host and an approved exception.
+
+## What the Rust packages bring
+
+Checked on 31 December 2026, over all seven `Cargo.lock` files and for every system they name.
+
+- The 768 packages hold no binding to Python or Node, and none that runs JavaScript.
+- No package's build script starts Python, Node or a shell in another language. `ring` can start Perl to make its assembly again, and the published package holds that assembly ready made.
+- The packaged app is checked by `core/examples/installed_app.rs`, which refuses scripts, interpreters and other programs, and plays with a trap for every interpreter's name.
 
 ## Optional features
 

@@ -1,5 +1,5 @@
 //! Package reading, fingerprints, duplicate detection and review flags.
-//! Behaviour matches `platform/functions/shop/checks.mjs`.
+//! The deployed `shop` function asks these through `platform/services`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Cursor, Read};
@@ -51,7 +51,7 @@ pub struct Package {
     pub cover: Option<PackageFile>,
 }
 
-fn ext(path: &str) -> String {
+pub fn ext(path: &str) -> String {
     path.rsplit('.')
         .next()
         .filter(|e| *e != path && e.chars().all(|c| c.is_ascii_alphanumeric()))
@@ -59,7 +59,7 @@ fn ext(path: &str) -> String {
         .to_ascii_lowercase()
 }
 
-fn allowed(ext: &str) -> bool {
+pub fn allowed(ext: &str) -> bool {
     TEXT.contains(&ext) || IMAGES.contains(&ext) || AUDIO.contains(&ext)
 }
 

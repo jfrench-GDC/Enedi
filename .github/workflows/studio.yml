@@ -21,13 +21,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
-      - name: Python dependencies
-        run: |
-          python -m pip install pytest pytest-xdist PyYAML
-          rustup show
+      - run: rustup show
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: mac-engine
@@ -51,13 +45,9 @@ jobs:
       - name: Git access for Rune
         if: env.HAS_RUNE_TOKEN == 'true'
         run: git config --global url."https://x-access-token:${{ secrets.RUNE_TOKEN }}@github.com/".insteadOf "https://github.com/"
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
-      - name: Python dependencies
+      - name: What the Studio tests need
         run: |
           brew install ffmpeg
-          python -m pip install pytest PyYAML
           rustup show
       - uses: Swatinem/rust-cache@v2
         with:
@@ -71,14 +61,6 @@ jobs:
       - name: Studio format
         working-directory: studio
         run: cargo fmt --check
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-      - name: Browser for the join link test
-        working-directory: e2e
-        run: |
-          npm ci
-          npx playwright install chromium
       - uses: ./.github/actions/wasm-bindgen
       # The join link test opens this build in a browser.
       - name: Studio for browsers
@@ -111,12 +93,7 @@ jobs:
       - name: Git access for Rune
         if: env.HAS_RUNE_TOKEN == 'true'
         run: git config --global url."https://x-access-token:${{ secrets.RUNE_TOKEN }}@github.com/".insteadOf "https://github.com/"
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
-      - name: Packaging tools
-        run: |
-          rustup show
+      - run: rustup show
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: mac-package

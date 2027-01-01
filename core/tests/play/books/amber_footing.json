@@ -1,0 +1,92 @@
+{
+  "about": "Change the footing from this seat's Warfare rank. No die. That seat's own Warfare is copied into ``resource.rank``. The opponent is ``value.target`` only — the other seat's sheet is not read. Lower number is better, so ``lower_wins`` with a strict margin marks the footing change when this seat's rank is under the target. A tie or an outranked seat leaves the mark at zero. ``leave`` ends the exchange without requiring a better rank and raises the leave mark instead. Powers, the creation auction, and stuff stay on the catalog. Builtin Amber campaigns still change footing through ``Engine.system_check``.",
+  "defaults": {"target": 2, "rank": 0},
+  "book": {
+    "version": 1,
+    "revision": "m2-amber-footing",
+    "procedures": [
+      {
+        "id": "footing",
+        "label": "Change the footing",
+        "actor": "self",
+        "steps": [
+          {
+            "op": "compare",
+            "as": "margin",
+            "left": {"ref": "resource.rank"},
+            "right": {"ref": "value.target"},
+            "lower_wins": true
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {"calc": "gt", "of": [{"ref": "margin"}, {"lit": 0}]}
+          },
+          {
+            "op": "branch",
+            "when": {"ref": "success"},
+            "then": [{"op": "adjust", "resource": "mark", "amount": {"lit": 1}}]
+          },
+          {"op": "set", "name": "mark", "type": "number", "value": {"ref": "resource.mark"}},
+          {"op": "set", "name": "leave", "type": "number", "value": {"ref": "resource.leave"}},
+          {"op": "commit"}
+        ],
+        "inputs": [],
+        "outputs": [
+          {"name": "margin", "type": "number"},
+          {"name": "success", "type": "boolean"},
+          {"name": "mark", "type": "number"},
+          {"name": "leave", "type": "number"}
+        ],
+        "player_action": true
+      },
+      {
+        "id": "leave",
+        "label": "Leave the exchange",
+        "actor": "self",
+        "steps": [
+          {"op": "adjust", "resource": "leave", "amount": {"lit": 1}},
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {"calc": "gte", "of": [{"ref": "resource.leave"}, {"lit": 1}]}
+          },
+          {"op": "set", "name": "mark", "type": "number", "value": {"ref": "resource.mark"}},
+          {"op": "set", "name": "leave", "type": "number", "value": {"ref": "resource.leave"}},
+          {"op": "commit"}
+        ],
+        "inputs": [],
+        "outputs": [
+          {"name": "success", "type": "boolean"},
+          {"name": "mark", "type": "number"},
+          {"name": "leave", "type": "number"}
+        ],
+        "player_action": true
+      }
+    ],
+    "resources": [
+      {
+        "id": "rank",
+        "label": "Warfare",
+        "min": 0,
+        "max": 99,
+        "initial": {"$": "rank"},
+        "owner": "personal",
+        "sheet": {"attribute": "Warfare"}
+      },
+      {"id": "mark", "label": "Mark", "min": 0, "max": 9, "initial": 0, "owner": "personal"},
+      {"id": "leave", "label": "Leave", "min": 0, "max": 9, "initial": 0, "owner": "personal"},
+      {
+        "id": "hp",
+        "label": "Hit points",
+        "min": 0,
+        "max": 99,
+        "initial": 10,
+        "owner": "personal"
+      }
+    ],
+    "values": [{"id": "target", "label": "Opponent rank", "type": "number", "initial": {"$": "target"}}]
+  }
+}

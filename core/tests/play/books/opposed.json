@@ -1,0 +1,292 @@
+{
+  "about": "Each seat rolls a percentile, and the better degree wins. The acting seat rolls against their own Spot Hidden. The aimed seat rolls against theirs. Face 10 is the zero digit, and zero and zero read as 100. Critical outranks extreme, then hard, regular, fail, and fumble. The better degree grants one win to the acting seat. The same degree is a tie and grants nothing. A miss, a fail or a fumble, does not grant a win. The aimed seat's sheet is the opposition rating and is not otherwise changed. A tie of ratings, and the lower roll, stay on the catalog ``opposed`` comparison.",
+  "book": {
+    "version": 1,
+    "revision": "m2-opposed",
+    "procedures": [
+      {
+        "id": "opposed",
+        "label": "Opposed roll",
+        "actor": "self",
+        "steps": [
+          {
+            "op": "roll",
+            "as": "ours_tens",
+            "count": {"lit": 1},
+            "sides": 10,
+            "mode": "sum",
+            "zero": 10
+          },
+          {
+            "op": "roll",
+            "as": "ours_units",
+            "count": {"lit": 1},
+            "sides": 10,
+            "mode": "sum",
+            "zero": 10
+          },
+          {
+            "op": "set",
+            "name": "ours_scaled",
+            "type": "number",
+            "value": {"calc": "mul", "of": [{"read": "ours_tens", "reading": "sum"}, {"lit": 10}]}
+          },
+          {
+            "op": "set",
+            "name": "ours_summed",
+            "type": "number",
+            "value": {
+              "calc": "add",
+              "of": [{"ref": "ours_scaled"}, {"read": "ours_units", "reading": "sum"}]
+            }
+          },
+          {
+            "op": "set",
+            "name": "ours_blank",
+            "type": "boolean",
+            "value": {"calc": "eq", "of": [{"ref": "ours_summed"}, {"lit": 0}]}
+          },
+          {
+            "op": "branch",
+            "when": {"ref": "ours_blank"},
+            "then": [{"op": "set", "name": "ours_summed", "type": "number", "value": {"lit": 100}}]
+          },
+          {"op": "set", "name": "ours_total", "type": "number", "value": {"ref": "ours_summed"}},
+          {
+            "op": "set",
+            "name": "ours_half",
+            "type": "number",
+            "value": {"calc": "div", "round": "floor", "of": [{"ref": "resource.spot"}, {"lit": 2}]}
+          },
+          {
+            "op": "set",
+            "name": "ours_fifth",
+            "type": "number",
+            "value": {"calc": "div", "round": "floor", "of": [{"ref": "resource.spot"}, {"lit": 5}]}
+          },
+          {"op": "set", "name": "ours_degree", "type": "number", "value": {"lit": 1}},
+          {
+            "op": "branch",
+            "when": {"calc": "lte", "of": [{"ref": "ours_total"}, {"ref": "resource.spot"}]},
+            "then": [{"op": "set", "name": "ours_degree", "type": "number", "value": {"lit": 2}}]
+          },
+          {
+            "op": "branch",
+            "when": {
+              "all": [
+                {"calc": "gt", "of": [{"ref": "ours_half"}, {"lit": 0}]},
+                {"calc": "lte", "of": [{"ref": "ours_total"}, {"ref": "ours_half"}]}
+              ]
+            },
+            "then": [{"op": "set", "name": "ours_degree", "type": "number", "value": {"lit": 3}}]
+          },
+          {
+            "op": "branch",
+            "when": {
+              "all": [
+                {"calc": "gt", "of": [{"ref": "ours_fifth"}, {"lit": 0}]},
+                {"calc": "lte", "of": [{"ref": "ours_total"}, {"ref": "ours_fifth"}]}
+              ]
+            },
+            "then": [{"op": "set", "name": "ours_degree", "type": "number", "value": {"lit": 4}}]
+          },
+          {
+            "op": "branch",
+            "when": {
+              "any": [
+                {"calc": "eq", "of": [{"ref": "ours_total"}, {"lit": 100}]},
+                {
+                  "all": [
+                    {"calc": "lt", "of": [{"ref": "resource.spot"}, {"lit": 50}]},
+                    {"calc": "gte", "of": [{"ref": "ours_total"}, {"lit": 96}]}
+                  ]
+                }
+              ]
+            },
+            "then": [{"op": "set", "name": "ours_degree", "type": "number", "value": {"lit": 0}}]
+          },
+          {
+            "op": "branch",
+            "when": {"calc": "eq", "of": [{"ref": "ours_total"}, {"lit": 1}]},
+            "then": [{"op": "set", "name": "ours_degree", "type": "number", "value": {"lit": 5}}]
+          },
+          {
+            "op": "roll",
+            "as": "theirs_tens",
+            "count": {"lit": 1},
+            "sides": 10,
+            "mode": "sum",
+            "zero": 10
+          },
+          {
+            "op": "roll",
+            "as": "theirs_units",
+            "count": {"lit": 1},
+            "sides": 10,
+            "mode": "sum",
+            "zero": 10
+          },
+          {
+            "op": "set",
+            "name": "theirs_scaled",
+            "type": "number",
+            "value": {"calc": "mul", "of": [{"read": "theirs_tens", "reading": "sum"}, {"lit": 10}]}
+          },
+          {
+            "op": "set",
+            "name": "theirs_summed",
+            "type": "number",
+            "value": {
+              "calc": "add",
+              "of": [{"ref": "theirs_scaled"}, {"read": "theirs_units", "reading": "sum"}]
+            }
+          },
+          {
+            "op": "set",
+            "name": "theirs_blank",
+            "type": "boolean",
+            "value": {"calc": "eq", "of": [{"ref": "theirs_summed"}, {"lit": 0}]}
+          },
+          {
+            "op": "branch",
+            "when": {"ref": "theirs_blank"},
+            "then": [{"op": "set", "name": "theirs_summed", "type": "number", "value": {"lit": 100}}]
+          },
+          {
+            "op": "set",
+            "name": "theirs_total",
+            "type": "number",
+            "value": {"ref": "theirs_summed"}
+          },
+          {
+            "op": "set",
+            "name": "theirs_half",
+            "type": "number",
+            "value": {"calc": "div", "round": "floor", "of": [{"ref": "aim.resource.spot"}, {"lit": 2}]}
+          },
+          {
+            "op": "set",
+            "name": "theirs_fifth",
+            "type": "number",
+            "value": {"calc": "div", "round": "floor", "of": [{"ref": "aim.resource.spot"}, {"lit": 5}]}
+          },
+          {"op": "set", "name": "theirs_degree", "type": "number", "value": {"lit": 1}},
+          {
+            "op": "branch",
+            "when": {"calc": "lte", "of": [{"ref": "theirs_total"}, {"ref": "aim.resource.spot"}]},
+            "then": [{"op": "set", "name": "theirs_degree", "type": "number", "value": {"lit": 2}}]
+          },
+          {
+            "op": "branch",
+            "when": {
+              "all": [
+                {"calc": "gt", "of": [{"ref": "theirs_half"}, {"lit": 0}]},
+                {"calc": "lte", "of": [{"ref": "theirs_total"}, {"ref": "theirs_half"}]}
+              ]
+            },
+            "then": [{"op": "set", "name": "theirs_degree", "type": "number", "value": {"lit": 3}}]
+          },
+          {
+            "op": "branch",
+            "when": {
+              "all": [
+                {"calc": "gt", "of": [{"ref": "theirs_fifth"}, {"lit": 0}]},
+                {"calc": "lte", "of": [{"ref": "theirs_total"}, {"ref": "theirs_fifth"}]}
+              ]
+            },
+            "then": [{"op": "set", "name": "theirs_degree", "type": "number", "value": {"lit": 4}}]
+          },
+          {
+            "op": "branch",
+            "when": {
+              "any": [
+                {"calc": "eq", "of": [{"ref": "theirs_total"}, {"lit": 100}]},
+                {
+                  "all": [
+                    {"calc": "lt", "of": [{"ref": "aim.resource.spot"}, {"lit": 50}]},
+                    {"calc": "gte", "of": [{"ref": "theirs_total"}, {"lit": 96}]}
+                  ]
+                }
+              ]
+            },
+            "then": [{"op": "set", "name": "theirs_degree", "type": "number", "value": {"lit": 0}}]
+          },
+          {
+            "op": "branch",
+            "when": {"calc": "eq", "of": [{"ref": "theirs_total"}, {"lit": 1}]},
+            "then": [{"op": "set", "name": "theirs_degree", "type": "number", "value": {"lit": 5}}]
+          },
+          {
+            "op": "compare",
+            "as": "margin",
+            "left": {"ref": "ours_degree"},
+            "right": {"ref": "theirs_degree"}
+          },
+          {
+            "op": "set",
+            "name": "better",
+            "type": "boolean",
+            "value": {"calc": "gt", "of": [{"ref": "margin"}, {"lit": 0}]}
+          },
+          {
+            "op": "set",
+            "name": "made",
+            "type": "boolean",
+            "value": {"calc": "gte", "of": [{"ref": "ours_degree"}, {"lit": 2}]}
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {"all": [{"ref": "better"}, {"ref": "made"}]}
+          },
+          {
+            "op": "branch",
+            "when": {"ref": "success"},
+            "then": [{"op": "adjust", "resource": "won", "amount": {"lit": 1}}]
+          },
+          {"op": "set", "name": "won", "type": "number", "value": {"ref": "resource.won"}},
+          {"op": "set", "name": "total", "type": "number", "value": {"ref": "ours_total"}},
+          {"op": "set", "name": "degree", "type": "number", "value": {"ref": "ours_degree"}},
+          {
+            "op": "set",
+            "name": "opposition",
+            "type": "number",
+            "value": {"ref": "theirs_degree"}
+          },
+          {"op": "adjust", "resource": "shown", "set": {"ref": "ours_total"}},
+          {"op": "commit"}
+        ],
+        "inputs": [],
+        "outputs": [
+          {"name": "total", "type": "number"},
+          {"name": "success", "type": "boolean"},
+          {"name": "won", "type": "number"},
+          {"name": "degree", "type": "number"},
+          {"name": "opposition", "type": "number"}
+        ],
+        "player_action": true
+      }
+    ],
+    "resources": [
+      {
+        "id": "spot",
+        "label": "Spot Hidden",
+        "min": 0,
+        "max": 100,
+        "initial": 0,
+        "owner": "personal",
+        "sheet": {"skill": "Spot Hidden"}
+      },
+      {
+        "id": "shown",
+        "label": "Shown roll",
+        "min": 0,
+        "max": 100,
+        "initial": 0,
+        "owner": "personal"
+      },
+      {"id": "won", "label": "Won", "min": 0, "max": 9, "initial": 0, "owner": "personal"}
+    ]
+  }
+}

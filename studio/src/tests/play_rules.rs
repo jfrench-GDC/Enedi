@@ -357,9 +357,8 @@ fn stalls() -> Author {
 }
 
 /// Seat two players at the saved book and play it through the command route.
-/// The engine side of each campaign is engine/tests/test_m2_studio_journeys.py.
+/// The engine side of each campaign is core/tests/play/studio_journeys.rs.
 fn live(campaign: &str, a: &Author) {
-    let engine = crate::hold::engine_root();
     let shelf = std::env::temp_dir().join(format!("studio-{campaign}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&shelf);
     std::fs::create_dir(&shelf).unwrap();
@@ -368,25 +367,29 @@ fn live(campaign: &str, a: &Author) {
         let first = crate::catalog::save_rules(a.0.state.open_book_doc().unwrap(), false).unwrap();
         crate::catalog::save_rules(&first, false).unwrap()
     });
-    let saved = std::fs::read(shelf.join(format!("{}.json", book.id))).unwrap();
-    std::fs::remove_dir_all(&shelf).unwrap();
-    let mut child = std::process::Command::new(crate::native_table::test_python())
-        .args(["-m", "tests.test_m2_studio_journeys", campaign])
-        .env("DM_CONTENT", crate::hold::content_root())
-        .env("DM_DATA", crate::hold::data_root())
-        .current_dir(&engine)
-        .env("PYTHONPATH", &engine)
-        .stdin(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .expect("python");
-    std::io::Write::write_all(&mut child.stdin.take().unwrap(), &saved).unwrap();
-    let out = child.wait_with_output().unwrap();
+    let core = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/Cargo.toml");
+    let mut table = std::process::Command::new("cargo");
+    table
+        .args(["test", "--locked", "--manifest-path"])
+        .arg(core);
+    table.args(["--test", "play", "--", "--ignored", "--exact"]);
+    table.arg(format!("studio_journeys::{campaign}"));
+    for (name, _) in std::env::vars().filter(|(name, _)| name.starts_with("CARGO_PKG_")) {
+        // Cargo sets these for Studio's test, and they name the wrong package.
+        table.env_remove(name);
+    }
+    let out = table
+        .env_remove("CARGO_MANIFEST_DIR")
+        .env("ENEDI_STUDIO_BOOK", shelf.join(format!("{}.json", book.id)))
+        .output()
+        .expect("cargo");
+    let said = String::from_utf8_lossy(&out.stdout);
     assert!(
-        out.status.success(),
-        "{}",
+        out.status.success() && said.contains("1 passed"),
+        "{said}\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
+    std::fs::remove_dir_all(&shelf).unwrap();
 }
 
 fn told(a: &Author) -> String {

@@ -1,0 +1,91 @@
+{
+  "about": "Roll 3d6 and succeed at or under this seat's own Guns skill. The dice are summed and compared with that skill. Margin is the skill less the roll, so a tie or a lower total marks the pass. One point over leaves the mark, hit points, and fatigue where they started. A total of 18 misses even when the skill is 18 or higher. A 17 that is still at or under the skill succeeds. The other seat's skill is not read. Contests, defense, damage after DR, fatigue spends, and character-point awards stay on the catalog, as do a critical on 3 or 4 when that roll is over the skill.",
+  "defaults": {"skill": 10},
+  "book": {
+    "version": 1,
+    "revision": "m2-gurps-success",
+    "procedures": [
+      {
+        "id": "success",
+        "label": "Success roll",
+        "actor": "self",
+        "steps": [
+          {"op": "roll", "as": "die", "count": {"lit": 3}, "sides": 6, "mode": "sum"},
+          {
+            "op": "set",
+            "name": "total",
+            "type": "number",
+            "value": {"read": "die", "reading": "sum"}
+          },
+          {
+            "op": "compare",
+            "as": "margin",
+            "left": {"ref": "total"},
+            "right": {"ref": "resource.skill"},
+            "lower_wins": true
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {"calc": "gte", "of": [{"ref": "margin"}, {"lit": 0}]}
+          },
+          {
+            "op": "set",
+            "name": "eighteen",
+            "type": "boolean",
+            "value": {"calc": "eq", "of": [{"ref": "total"}, {"lit": 18}]}
+          },
+          {
+            "op": "branch",
+            "when": {"ref": "eighteen"},
+            "then": [
+              {
+                "op": "set",
+                "name": "success",
+                "type": "boolean",
+                "value": {"lit": false, "type": "boolean"}
+              }
+            ]
+          },
+          {
+            "op": "branch",
+            "when": {"ref": "success"},
+            "then": [{"op": "adjust", "resource": "mark", "amount": {"lit": 1}}]
+          },
+          {"op": "set", "name": "mark", "type": "number", "value": {"ref": "resource.mark"}},
+          {"op": "commit"}
+        ],
+        "inputs": [],
+        "outputs": [
+          {"name": "total", "type": "number"},
+          {"name": "margin", "type": "number"},
+          {"name": "success", "type": "boolean"},
+          {"name": "mark", "type": "number"}
+        ],
+        "player_action": true
+      }
+    ],
+    "resources": [
+      {
+        "id": "skill",
+        "label": "Guns",
+        "min": 0,
+        "max": 30,
+        "initial": {"$": "skill"},
+        "owner": "personal",
+        "sheet": {"skill": "Guns"}
+      },
+      {"id": "mark", "label": "Mark", "min": 0, "max": 9, "initial": 0, "owner": "personal"},
+      {
+        "id": "hp",
+        "label": "Hit points",
+        "min": 0,
+        "max": 99,
+        "initial": 10,
+        "owner": "personal"
+      },
+      {"id": "fp", "label": "Fatigue", "min": 0, "max": 99, "initial": 10, "owner": "personal"}
+    ]
+  }
+}

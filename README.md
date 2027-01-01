@@ -63,7 +63,7 @@ Charles can walk away with a new lead in his journal and leave the barrel sealed
 
 The **ruleset** defines how Charles spends dice and resolves checks. The **scenario** puts the mark on the barrel and gives it a history. The **campaign** remembers what this particular Charles has done and learned.
 
-[See the barrel in the scenario](engine/scenarios/nightmare_dicebound.yaml#L221-L257) · [Follow the journal entry through a gameplay test](engine/tests/test_dicebound.py#L1094-L1150)
+[See the barrel in the scenario](engine/scenarios/nightmare_dicebound.yaml#L221-L257) · [Follow it through a test that plays to the ending](core/tests/play/shipped_adventures.rs)
 
 ## How a rule becomes a playable action
 

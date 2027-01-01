@@ -1277,7 +1277,7 @@ html, body { overflow-anchor: none; } /* Chrome reads the page's anchoring from 
 }
 
 /* ==================================================================================================================
-   Picture focus: what each cropped picture keeps in frame.   (checked by site/check_banner_focus.py)
+   Picture focus: what each cropped picture keeps in frame.   (checked by e2e/tests/banner.rs)
    Every banner here is wider and shorter than its art, so `object-fit: cover` cuts the top and bottom off. Each picture says
    where its subject is with --fy (the object-position y: 0% keeps the top edge, 100% the bottom). --fy serves phones, tablets
    and a tall desktop window (a box 1:2.3 to 1:4.1); --fy-s a desktop window under 900px high, whose banner can be as flat as

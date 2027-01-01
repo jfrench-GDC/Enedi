@@ -20,15 +20,8 @@ Pixel baselines of the Studio application are not stored yet. When you have a be
 
 ## Browser
 
-Playwright lives in `e2e/`. It serves `site/` and checks the light press homepage. It is not on the Studio or Rules core workflows yet.
+The browser tests are the Rust crate in `e2e/`. `site.rs` checks the light press homepage. `e2e/README.md` has the commands and the drivers.
 
-```sh
-cd e2e
-npm install
-npx playwright install chromium
-npx playwright test
-```
-
-Add an axe pass (`@axe-core/playwright`) when you change a web flow. That package is not installed yet. Keyboard the same flow even after axe is clean.
+Add an axe pass when you change a web flow. `axe.rs` shows how to run it on a page. Keyboard the same flow even after axe is clean.
 
 The player and GM desks in a browser are Studio itself. `e2e/tables` plays live tables there. A marketing screenshot does not cover them.

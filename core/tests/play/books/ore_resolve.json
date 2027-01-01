@@ -1,0 +1,76 @@
+{
+  "about": "Roll a fixed pool of d10s and succeed on a matching set at the difficulty. Width is how many dice share a face. Height is that face. The best set whose height meets ``value.difficulty`` marks the pass, and the outputs keep that width and height. No set, or only sets under the difficulty, leave the mark and hit points where they started. Strike, hit location, shock, killing, and buying dice stay on the catalog. Penalty dice stay there for this decision. The other seat is not read.",
+  "defaults": {"difficulty": 5, "dice": 4},
+  "book": {
+    "version": 1,
+    "revision": "m2-ore-resolve",
+    "procedures": [
+      {
+        "id": "resolve",
+        "label": "Resolve",
+        "actor": "self",
+        "steps": [
+          {
+            "op": "roll",
+            "as": "die",
+            "count": {"lit": {"$": "dice"}},
+            "sides": 10,
+            "mode": "sum"
+          },
+          {
+            "op": "set",
+            "name": "width",
+            "type": "number",
+            "value": {"read": "die", "reading": "width", "at": {"ref": "value.difficulty"}}
+          },
+          {
+            "op": "set",
+            "name": "height",
+            "type": "number",
+            "value": {"read": "die", "reading": "height", "at": {"ref": "value.difficulty"}}
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {"calc": "gte", "of": [{"ref": "width"}, {"lit": 2}]}
+          },
+          {
+            "op": "branch",
+            "when": {"ref": "success"},
+            "then": [{"op": "adjust", "resource": "mark", "amount": {"lit": 1}}]
+          },
+          {"op": "set", "name": "mark", "type": "number", "value": {"ref": "resource.mark"}},
+          {"op": "commit"}
+        ],
+        "inputs": [],
+        "outputs": [
+          {"name": "width", "type": "number"},
+          {"name": "height", "type": "number"},
+          {"name": "success", "type": "boolean"},
+          {"name": "mark", "type": "number"}
+        ],
+        "player_action": true
+      }
+    ],
+    "resources": [
+      {"id": "mark", "label": "Mark", "min": 0, "max": 9, "initial": 0, "owner": "personal"},
+      {
+        "id": "hp",
+        "label": "Hit points",
+        "min": 0,
+        "max": 99,
+        "initial": 10,
+        "owner": "personal"
+      }
+    ],
+    "values": [
+      {
+        "id": "difficulty",
+        "label": "Difficulty",
+        "type": "number",
+        "initial": {"$": "difficulty"}
+      }
+    ]
+  }
+}

@@ -16,14 +16,14 @@ diff -u docs/mechanics-inventory.tsv /tmp/mechanics-inventory.tsv
 
 | Scope | Scanned | With candidates |
 |---|---:|---:|
-| Rust core | 159 | 127 |
+| Rust core | 161 | 128 |
 | Native Studio | 136 | 103 |
 | Website program | 10 | 6 |
-| Site, design, platform and other files | 68 | 27 |
+| Site, design, platform and other files | 59 | 18 |
 | Data and configuration | 106 | 69 |
-| Tools and workflows | 36 | 9 |
-| Tests and fixtures | 230 | 186 |
-| Total | 745 | 527 |
+| Tools and workflows | 49 | 15 |
+| Tests and fixtures | 296 | 252 |
+| Total | 817 | 591 |
 
 Columns count lines containing game vocabulary, possible dispatch, state lookups and policy terms. A line can belong to several columns. The final column samples the first six matching lines. The scan includes comments and embedded tests. A hit is a prompt for review. It cannot detect every numeric constant, indirect lookup, generated branch or implicit default. The findings below come from tracing selected high-risk consumers. The inventory does not certify every line reviewed.
 
@@ -64,9 +64,9 @@ Each playable book in `engine/rulesets` holds a `procedures` document and plays 
 
 | Proof | Where |
 |---|---|
-| Success, miss, refusal, interruption, retry, reload, what each seat may see, and replay, for all 25 books at a real table with no Python | `engine/tests/test_shipped_matrix.py` |
-| A new book that is neither played there nor named as read-only fails | `test_every_shipped_book_is_played_or_only_read` |
-| The rules of each rebuilt game | `engine/tests/test_rebuilt_games.py`, `test_rebuilt_ember.py`, `test_rebuilt_creation.py` and `test_rebuilt_live.py` |
+| Success, miss, refusal, interruption, retry, reload, what each seat may see, and replay, for all 25 books at a real table with no Python | `core/tests/play/shipped_matrix.rs` |
+| A new book that is neither played there nor named as read-only fails | `every_shipped_book_is_played_or_only_read` |
+| The rules of each rebuilt game | `core/tests/play/rebuilt_*.rs`, `core/tests/play/rebuilt_ember.rs`, `core/tests/play/rebuilt_creation.rs` and `core/tests/play/rebuilt_live.rs` |
 | Each game is copied, renamed, tried, saved and opened again in Studio | `every_shipped_game_can_be_copied_renamed_tried_and_saved` in `studio/src/tests/start_from.rs` |
 | Each kind of step the games use opens in the editor | `every_step_of_a_shipped_game_opens_in_the_editor` in the same file |
 
@@ -76,14 +76,14 @@ Studio's Engine page draws a control for each step and field that `procedure_dia
 
 ## Route register
 
-`test_shipped_matrix.py` compares the shipped books with the reviewed set. A new file or a missing entry fails.
+`core/tests/play/shipped_matrix.rs` compares the shipped books with the reviewed set. A new file or a missing entry fails.
 
 | Route | Books |
 |---|---|
 | procedures | amber, ash-ledger, brp, coc7, contextbound, d20, dicebound, ember-lite, fate, fifth, fitd, fourth, gumshoe, gurps, icrpg, lantern-struggle, ore, osr, quorum, relay-compact, storyteller, tiny, vampire-masquerade, world-of-darkness, year-zero |
 | book_only | deathtodice, ui-smoke-rites. Neither holds a procedure, and a table refuses both. |
 
-The same games as they were before the rebuild are kept in `engine/tests/python_games`. `test_m2_neutrality.py` checks their recorded routes there, so older saves and the comparisons for requirement 24 keep their baseline.
+The same games as they were before the rebuild are kept in `engine/tests/python_games`. `core/tests/play/neutrality.rs` checks their recorded routes there, so older saves and the comparisons for requirement 24 keep their baseline.
 
 ## Verification and rollback
 
@@ -109,15 +109,15 @@ The full cross-project matrix remains open, including Dicebound. The rules schem
 
 ### Additional installed checks on 18 December
 
-- The custom sheet test in engine/tests/test_m2_neutrality.py disables Python gameplay and replaces its sheet resolver with a failing stub. A field with a different key from the balance seeds once. Retry and reload retain the payment.
-- The two-seat test in engine/tests/test_m2_strike.py checks permission diagnostics, self and invented targets, a hidden seat with an invalid private field, a target hidden after interruption, successful resumption and duplicate commands. Only the selected seat gains a point. This exercises live procedure documents. The typed importer still rejects the new permission.
+- The custom sheet test in core/tests/play/neutrality.rs disables Python gameplay and replaces its sheet resolver with a failing stub. A field with a different key from the balance seeds once. Retry and reload retain the payment.
+- The two-seat test in core/tests/play/strike.rs checks permission diagnostics, self and invented targets, a hidden seat with an invalid private field, a target hidden after interruption, successful resumption and duplicate commands. Only the selected seat gains a point. This exercises live procedure documents. The typed importer still rejects the new permission.
 - The full engine run at 757947d reported 1,783 passes, one skip and one failure. Requirement 22 could not start Chromium on this Mac because the operating system denied bootstrap_check_in. The full gate remains unresolved. No acceptance locks or golden tapes changed.
 
 ### Targeted actions and propagation checks
 
 An adjustment can write another character’s personal resource only with explicit permission. Rust walks helper calls to find the target requirement. The host requests the other sheet only after a legal offer. A hidden seat with an invalid private field is refused before any sheet error can surface. A persisted choice survives a database reload. The other seat cannot see or submit the answer, and hiding the target after the pause blocks completion. Rehearsal takes a scenario view and keeps the target balances separate from the actor. Live decisions use the host view.
 
-The installed tests in engine/tests/test_m2_strike.py exercise these transitions with Python gameplay disabled.
+The installed tests in core/tests/play/strike.rs exercise these transitions with Python gameplay disabled.
 
 | Probe | Observable result |
 |---|---|
@@ -131,11 +131,11 @@ These are procedure campaigns. The shipped Dicebound profile remains on its reco
 
 ### Installed propagation probes on 20 December
 
-Running `python -m pytest -q tests/test_m2*.py -k test_cp0` from engine with the installed wheel exercised ten cases and seven subtests. CP-07 in test_m2_recall_mark.py reloads after the first grant. Only the actor knows the fact, sees the journal page and pays. The other seat retains its offer and balance. Replaying the same command does not duplicate the entry. This fills the single-grant reload case alongside CP-01, CP-08 and CP-09 in test_m2_neutrality.py and CP-02 through CP-06 and cooperative CP-08 in test_m2_strike.py. The complete installed project matrix, player interruptions and remaining authoring workflows are open.
+Running `python -m pytest -q tests/test_m2*.py -k test_cp0` from engine with the installed wheel exercised ten cases and seven subtests. CP-07 in core/tests/play/recall_mark.rs reloads after the first grant. Only the actor knows the fact, sees the journal page and pays. The other seat retains its offer and balance. Replaying the same command does not duplicate the entry. This fills the single-grant reload case alongside CP-01, CP-08 and CP-09 in core/tests/play/neutrality.rs and CP-02 through CP-06 and cooperative CP-08 in core/tests/play/strike.rs. The complete installed project matrix, player interruptions and remaining authoring workflows are open.
 
 ### Installed projects and before-and-after play on 28 December
 
-- test_requirement_50_regression.py runs CP-01 to CP-09 on three original books (a dice game, a deckbuilder and a cooperative crossing) and on the shipped Dicebound dock. Each book is published, installed with Python gameplay off, reloaded and retried. The original books are also replayed.
+- core/tests/play/requirement_50_regression.rs runs CP-01 to CP-09 on three original books (a dice game, a deckbuilder and a cooperative crossing) and on the shipped Dicebound dock. Each book is published, installed with Python gameplay off, reloaded and retried. The original books are also replayed.
 - test_requirement_24_before_and_after.py plays every Wave 3 decision that Python once decided on two different sheets and compares it with the catalogue function on the same faces. A decision added to an overlay without a row fails the test. Eight decisions are listed as new because Python left them to the table.
 - The comparison changed three rules. A Fifth death save reports two failures on a 1 and a revival on a 20. ICRPG keeps effort up to 24. A new d20, Fifth, Fourth or OSR campaign can attack an enemy, which it refused before.
 - The Wave 3 hit points, surges and hit dice are the sheet's own numbers. A published action reads them before it starts and writes them back when it finishes. A character at no hit points may take only an action whose requirement asks about them, such as a death save. An attack procedure on another seat wounds by one, and the d20 and Fifth damage procedures add to that wound.
@@ -143,7 +143,7 @@ Running `python -m pytest -q tests/test_m2*.py -k test_cp0` from engine with the
 ### Blows, answers, sheets and offers on 28 December
 
 - `checks/standing_blow.json` decides an enemy's answer and its armour bands on every family. `checks/storyteller_pool.json` decides Storyteller to-hit, damage and soak pools with the wound penalty and exploding tens. `test_requirement_24_a_new_table_never_asks_the_python_rules` plays eleven commands on all 25 playable profiles and fails if any function in `engine/dmcore/engines` is asked.
-- `test_m2_sheet_and_offers.py` covers sheet bindings on published books: zero, missing optional and required, out of bounds, malformed, a renamed field, a same-named field, a paid balance that is never filled again, and a live read that follows the sheet. A sheet the book cannot read no longer stops the page. Each action is greyed out with the reason.
+- `core/tests/play/sheet_and_offers.rs` covers sheet bindings on published books: zero, missing optional and required, out of bounds, malformed, a renamed field, a same-named field, a paid balance that is never filled again, and a live read that follows the sheet. A sheet the book cannot read no longer stops the page. Each action is greyed out with the reason.
 - The same file covers two seats: who pays and who is moved, a refused, missing, own or fallen target, a hidden balance that no refusal names, and who may answer during a pause. A requirement that reads another seat's number is refused at publication, because the offer is drawn before the target is chosen.
 - `test_m2_theater_queue.py` drives a real browser. Continue steps from the roll to the enemy's answer to the omen. Text on the table keeps a contrast of 4.5 to 1 at 1280 and 390 pixels wide.
 

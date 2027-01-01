@@ -1235,6 +1235,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "66b7e2430c6dff6a955451e2cfc438f09cea1965a9d6f87f7e3b90decc014099"
 
 [[package]]
+name = "enedi-browser"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "png 0.18.1",
+ "serde_json",
+]
+
+[[package]]
 name = "enedi-core"
 version = "0.1.0"
 dependencies = [
@@ -4677,6 +4686,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "cpal",
+ "enedi-browser",
  "enedi-core",
  "enedi-platform",
  "flacenc",

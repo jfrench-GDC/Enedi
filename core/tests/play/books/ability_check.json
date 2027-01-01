@@ -1,0 +1,74 @@
+{
+  "about": "Roll a d20, add this seat's own sheet modifier, and compare it with the target. Wisdom is the modifier. A tie or a higher total marks the pass for the acting seat. One point under leaves that mark at zero, and it does not change hit points. Strength on the same sheet is not added, and neither is the other seat's modifier.",
+  "defaults": {"target": 12},
+  "book": {
+    "version": 1,
+    "revision": "m2-ember-check",
+    "procedures": [
+      {
+        "id": "check",
+        "label": "Ability check",
+        "actor": "self",
+        "steps": [
+          {"op": "roll", "as": "die", "count": {"lit": 1}, "sides": 20, "mode": "sum"},
+          {
+            "op": "set",
+            "name": "total",
+            "type": "number",
+            "value": {
+              "calc": "add",
+              "of": [{"read": "die", "reading": "sum"}, {"ref": "resource.modifier"}]
+            }
+          },
+          {
+            "op": "compare",
+            "as": "margin",
+            "left": {"ref": "total"},
+            "right": {"ref": "value.target"}
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {"calc": "gte", "of": [{"ref": "margin"}, {"lit": 0}]}
+          },
+          {
+            "op": "branch",
+            "when": {"ref": "success"},
+            "then": [{"op": "adjust", "resource": "mark", "amount": {"lit": 1}}]
+          },
+          {"op": "set", "name": "mark", "type": "number", "value": {"ref": "resource.mark"}},
+          {"op": "commit"}
+        ],
+        "inputs": [],
+        "outputs": [
+          {"name": "total", "type": "number"},
+          {"name": "success", "type": "boolean"},
+          {"name": "mark", "type": "number"}
+        ],
+        "player_action": true
+      }
+    ],
+    "resources": [
+      {
+        "id": "modifier",
+        "label": "Modifier",
+        "min": -5,
+        "max": 20,
+        "initial": 0,
+        "owner": "personal",
+        "sheet": {"modifier": "WIS"}
+      },
+      {"id": "mark", "label": "Mark", "min": 0, "max": 9, "initial": 0, "owner": "personal"},
+      {
+        "id": "hp",
+        "label": "Hit points",
+        "min": 0,
+        "max": 99,
+        "initial": 10,
+        "owner": "personal"
+      }
+    ],
+    "values": [{"id": "target", "label": "Difficulty", "type": "number", "initial": {"$": "target"}}]
+  }
+}

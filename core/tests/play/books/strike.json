@@ -1,0 +1,50 @@
+{
+  "about": "Spend one Brawn from this seat's pool to wound the other seat. The point is named on the step. A missing point is refused before the roll, and the other seat's pool stays. A natural 1 misses and still spends. A natural 20 hits for the flat wound and is not doubled. React, the enemy blow, the dock clock, and hurt faces stay on the catalog.",
+  "book": {
+    "version": 1,
+    "revision": "m2-strike",
+    "procedures": [
+      {
+        "id": "strike",
+        "label": "Strike",
+        "actor": "self",
+        "steps": [
+          {
+            "op": "strike",
+            "attribute": "Brawn",
+            "damage": 1,
+            "ac": 10,
+            "cost": 1,
+            "sides": 20,
+            "auto_hit": 20,
+            "auto_miss": 1
+          }
+        ],
+        "inputs": [],
+        "outputs": [],
+        "player_action": true
+      },
+      {
+        "id": "strike_bare",
+        "label": "Strike bare",
+        "actor": "self",
+        "steps": [
+          {
+            "op": "strike",
+            "attribute": "Finesse",
+            "damage": 1,
+            "ac": 10,
+            "cost": 1,
+            "sides": 20,
+            "auto_hit": 20,
+            "auto_miss": 1
+          }
+        ],
+        "inputs": [],
+        "outputs": [],
+        "player_action": true
+      }
+    ],
+    "pool": {"Brawn": 1}
+  }
+}

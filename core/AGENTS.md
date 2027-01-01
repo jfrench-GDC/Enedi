@@ -37,10 +37,11 @@ Regenerate `core/ruleset.schema.json` with `cargo run --locked --manifest-path c
 ```sh
 cargo fmt --manifest-path core/Cargo.toml --check
 cargo clippy --locked --manifest-path core/Cargo.toml --all-targets -- -D warnings
+cargo clippy --locked --manifest-path core/Cargo.toml --test play --test proofs -- -D warnings
 cargo test --locked --manifest-path core/Cargo.toml
 ```
 
-The tests that play whole tables are `--engine` in that same script. A pytest path on its own does not count as green. Mutation testing (`cargo-mutants`) is not a CI gate yet. Run it on the module you changed when the tests only assert a digest or a happy path.
+The tests that play whole tables are in `tests/play`, and `--engine` runs them in that same script. `Cargo.toml` leaves them out of a plain `cargo test`. Mutation testing (`cargo-mutants`) is not a CI gate yet. Run it on the module you changed when the tests only assert a digest or a happy path.
 
 ## M2.0 — Mechanical neutrality
 

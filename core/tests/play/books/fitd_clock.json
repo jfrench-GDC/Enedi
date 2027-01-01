@@ -1,0 +1,34 @@
+{
+  "about": "Advance a shared progress clock by authored ticks.",
+  "defaults": {"size": 6, "ticks": 2},
+  "book": {
+    "version": 1,
+    "revision": "m2-fitd-clock",
+    "procedures": [
+      {
+        "id": "clock",
+        "label": "Tick the clock",
+        "actor": "self",
+        "steps": [
+          {"op": "adjust", "resource": "clock", "amount": {"ref": "value.ticks"}},
+          {"op": "set", "name": "clock", "type": "number", "value": {"ref": "resource.clock"}},
+          {"op": "commit"}
+        ],
+        "inputs": [],
+        "outputs": [{"name": "clock", "type": "number"}],
+        "player_action": true
+      }
+    ],
+    "resources": [
+      {
+        "id": "clock",
+        "label": "Progress clock",
+        "min": 0,
+        "max": {"$": "size"},
+        "initial": 0,
+        "owner": "shared"
+      }
+    ],
+    "values": [{"id": "ticks", "label": "Ticks", "type": "number", "initial": {"$": "ticks"}}]
+  }
+}

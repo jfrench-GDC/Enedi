@@ -1,0 +1,90 @@
+{
+  "about": "Spend authored stress for push yourself or assist. No die. Push costs ``value.push`` (default 2). Assist costs ``value.assist`` (default 1). Each spend raises that seat's personal stress and marks the pass. A spend that would pass the track max is refused before the cost, so stress stays where it started. Trauma fill, harm, clocks, and the extra die a catalog push can buy stay on the FitD catalog. Resistance stress stays on ``fitd_resist_document``. The other seat's stress is not read.",
+  "defaults": {"stress": 0},
+  "book": {
+    "version": 1,
+    "revision": "m2-fitd-stress",
+    "procedures": [
+      {
+        "id": "push",
+        "label": "Push yourself",
+        "actor": "self",
+        "steps": [
+          {"op": "adjust", "resource": "stress", "amount": {"ref": "value.push"}},
+          {"op": "adjust", "resource": "mark", "amount": {"lit": 1}},
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {"lit": true, "type": "boolean"}
+          },
+          {"op": "set", "name": "stress", "type": "number", "value": {"ref": "resource.stress"}},
+          {"op": "set", "name": "mark", "type": "number", "value": {"ref": "resource.mark"}},
+          {"op": "commit"}
+        ],
+        "inputs": [],
+        "outputs": [
+          {"name": "success", "type": "boolean"},
+          {"name": "stress", "type": "number"},
+          {"name": "mark", "type": "number"}
+        ],
+        "available": {
+          "calc": "lte",
+          "of": [
+            {"calc": "add", "of": [{"ref": "resource.stress"}, {"ref": "value.push"}]},
+            {"lit": 9}
+          ]
+        },
+        "player_action": true
+      },
+      {
+        "id": "assist",
+        "label": "Assist",
+        "actor": "self",
+        "steps": [
+          {"op": "adjust", "resource": "stress", "amount": {"ref": "value.assist"}},
+          {"op": "adjust", "resource": "mark", "amount": {"lit": 1}},
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {"lit": true, "type": "boolean"}
+          },
+          {"op": "set", "name": "stress", "type": "number", "value": {"ref": "resource.stress"}},
+          {"op": "set", "name": "mark", "type": "number", "value": {"ref": "resource.mark"}},
+          {"op": "commit"}
+        ],
+        "inputs": [],
+        "outputs": [
+          {"name": "success", "type": "boolean"},
+          {"name": "stress", "type": "number"},
+          {"name": "mark", "type": "number"}
+        ],
+        "available": {
+          "calc": "lte",
+          "of": [
+            {"calc": "add", "of": [{"ref": "resource.stress"}, {"ref": "value.assist"}]},
+            {"lit": 9}
+          ]
+        },
+        "player_action": true
+      }
+    ],
+    "resources": [
+      {"id": "mark", "label": "Mark", "min": 0, "max": 9, "initial": 0, "owner": "personal"},
+      {
+        "id": "stress",
+        "label": "Stress",
+        "min": 0,
+        "max": 9,
+        "initial": {"$": "stress"},
+        "owner": "personal",
+        "sheet": {"stress": true}
+      }
+    ],
+    "values": [
+      {"id": "push", "label": "Push cost", "type": "number", "initial": 2},
+      {"id": "assist", "label": "Assist cost", "type": "number", "initial": 1}
+    ]
+  }
+}

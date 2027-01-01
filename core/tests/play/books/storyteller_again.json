@@ -1,0 +1,94 @@
+{
+  "about": "Storyteller pool that appends explode faces to the first capture.",
+  "defaults": {"difficulty": 8, "again": 10, "dice": 3},
+  "book": {
+    "version": 1,
+    "revision": "m2-storyteller-again",
+    "procedures": [
+      {
+        "id": "explode",
+        "label": "Exploding pool",
+        "actor": "self",
+        "steps": [
+          {
+            "op": "roll",
+            "as": "die",
+            "count": {"lit": {"$": "dice"}},
+            "sides": 10,
+            "mode": "successes",
+            "success_at": {"ref": "value.difficulty"},
+            "again": {"$": "again"}
+          },
+          {
+            "op": "set",
+            "name": "successes",
+            "type": "number",
+            "value": {"read": "die", "reading": "successes"}
+          },
+          {
+            "op": "set",
+            "name": "exploded",
+            "type": "number",
+            "value": {"read": "die", "reading": "count", "at": {"ref": "value.again"}}
+          },
+          {"op": "adjust", "resource": "exploded", "amount": {"ref": "exploded"}},
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {"calc": "gte", "of": [{"ref": "successes"}, {"lit": 1}]}
+          },
+          {
+            "op": "branch",
+            "when": {"ref": "success"},
+            "then": [{"op": "adjust", "resource": "mark", "amount": {"ref": "successes"}}]
+          },
+          {"op": "set", "name": "mark", "type": "number", "value": {"ref": "resource.mark"}},
+          {
+            "op": "set",
+            "name": "exploded",
+            "type": "number",
+            "value": {"ref": "resource.exploded"}
+          },
+          {"op": "commit"}
+        ],
+        "inputs": [],
+        "outputs": [
+          {"name": "successes", "type": "number"},
+          {"name": "exploded", "type": "number"},
+          {"name": "success", "type": "boolean"},
+          {"name": "mark", "type": "number"}
+        ],
+        "player_action": true
+      }
+    ],
+    "resources": [
+      {
+        "id": "exploded",
+        "label": "Exploded",
+        "min": 0,
+        "max": 99,
+        "initial": 0,
+        "owner": "personal"
+      },
+      {"id": "mark", "label": "Mark", "min": 0, "max": 99, "initial": 0, "owner": "personal"},
+      {
+        "id": "hp",
+        "label": "Hit points",
+        "min": 0,
+        "max": 99,
+        "initial": 10,
+        "owner": "personal"
+      }
+    ],
+    "values": [
+      {
+        "id": "difficulty",
+        "label": "Difficulty",
+        "type": "number",
+        "initial": {"$": "difficulty"}
+      },
+      {"id": "again", "label": "Again", "type": "number", "initial": {"$": "again"}}
+    ]
+  }
+}

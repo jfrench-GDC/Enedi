@@ -311,6 +311,10 @@ fn start_presses() {
             let Some(row) = bind::hit(&event, ".act") else {
                 return;
             };
+            // The first dice roll by themselves and grey nothing out, so a press then puts them down and counts.
+            if row.get_attribute("aria-disabled").as_deref() != Some("true") {
+                land();
+            }
             if let Some(id) = row.get_attribute("data-id") {
                 if matches!(id.as_str(), "letter" | "ask") {
                     read(&id);
