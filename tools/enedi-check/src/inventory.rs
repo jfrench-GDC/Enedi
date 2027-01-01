@@ -35,6 +35,7 @@ const NAMES_ONLY: &[&str] = &[
     "core/tests/installed_app.rs",
     "core/tests/play/trap.rs",
     "docs/non-rust-files.toml",
+    "tools/enedi-check/src/bare.rs",
     "tools/enedi-check/src/inventory.rs",
 ];
 

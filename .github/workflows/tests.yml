@@ -33,6 +33,8 @@ jobs:
         with:
           cache: linux-engine
           browsers: none
+      - name: Take Python and Node off this machine
+        run: cargo enedi bare take
       - name: Engine tests
         run: |
           set -o pipefail
@@ -42,6 +44,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: cargo enedi review-note --log "$RUNNER_TEMP/tables.txt" --sha "${{ github.event.pull_request.head.sha }}" --pr "${{ github.event.pull_request.number }}" --runner ubuntu-latest
+      - name: Nothing tried to start Python or Node
+        if: always()
+        run: cargo enedi bare check
 
   studio:
     runs-on: ubuntu-latest
@@ -71,6 +76,8 @@ jobs:
           unzip -p ffmpeg.zip 'imageio_ffmpeg/binaries/ffmpeg-linux-*' > ffmpeg
           sudo install -m 755 ffmpeg /usr/local/bin/ffmpeg
           ffmpeg -version
+      - name: Take Python and Node off this machine
+        run: cargo enedi bare take
       - name: Studio format
         working-directory: studio
         run: cargo fmt --check
@@ -79,3 +86,6 @@ jobs:
         run: bash studio/web/build.sh
       - name: Studio tests
         run: cargo enedi gate --studio
+      - name: Nothing tried to start Python or Node
+        if: always()
+        run: cargo enedi bare check
