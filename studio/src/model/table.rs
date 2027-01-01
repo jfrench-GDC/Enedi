@@ -536,6 +536,10 @@ impl Studio {
         let focused = self.desk_line.focused;
         self.desk_line = TextEdit::new("");
         self.desk_line.focused = focused;
+        // The spoken words went with the line, so the dictation must not write them again.
+        if self.desk_live.as_ref().is_some_and(|live| live.any()) {
+            self.cancel_recording();
+        }
         let mut body = serde_json::json!({ "text": text });
         if self.desk_face == DeskFace::Gm {
             body["as"] = "gm".into();

@@ -36,7 +36,9 @@ impl Recording {
                 device.build_input_stream(
                     &config,
                     move |data: &[$format], _| {
-                        if let Ok(mut pcm) = samples.try_lock() {
+                        // The desk holds this only to copy what was said, and a buffer
+                        // that is skipped is a word that is lost.
+                        if let Ok(mut pcm) = samples.lock() {
                             let remaining = limit.saturating_sub(pcm.len());
                             pcm.extend(data.chunks_exact(channels).take(remaining).map(|frame| {
                                 let mono =
@@ -89,7 +91,25 @@ impl Recording {
             || self.error.lock().is_ok_and(|error| error.is_some())
     }
 
-    pub fn stop(self) -> Result<Vec<u8>, String> {
+    pub fn rate(&self) -> u32 {
+        self.rate
+    }
+
+    /// How many samples have been heard.
+    pub fn length(&self) -> usize {
+        self.samples.lock().map_or(0, |samples| samples.len())
+    }
+
+    /// What was heard from a sample on, while the recording goes on.
+    pub fn heard(&self, from: usize) -> Vec<i16> {
+        self.samples.lock().map_or_else(
+            |_| Vec::new(),
+            |samples| samples.get(from..).unwrap_or_default().to_vec(),
+        )
+    }
+
+    /// End the recording and give the sound from a sample on.
+    pub fn stop(self, from: usize) -> Result<Vec<u8>, String> {
         drop(self.stream);
         if let Some(error) = self.error.lock().map_err(|_| "Recording failed.")?.take() {
             return Err(format!("Recording interrupted: {error}"));
@@ -98,9 +118,10 @@ impl Recording {
             .samples
             .lock()
             .map_err(|_| "Could not read the recording.")?;
+        let samples = samples.get(from..).unwrap_or_default();
         if samples.is_empty() {
             return Err("No audio was captured. Check microphone permission and try again.".into());
         }
-        Ok(enedi_core::wav::encode(self.rate, &samples))
+        Ok(enedi_core::wav::encode(self.rate, samples))
     }
 }
