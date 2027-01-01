@@ -702,6 +702,8 @@ fn a_foe_counts_among_those_who_are_here() {
             .to_string()
     };
     let last = |place: &str| after(place, json!([]));
+    // The counts are there for who asks, and for nobody else.
+    assert!(last("the-hollow").contains("If not, name none of them."));
     // Once the scenario counts a foe as beaten, nobody is left there.
     let beaten = after("the-hollow", json!(["Ashward"]));
     assert!(

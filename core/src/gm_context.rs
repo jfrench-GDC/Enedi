@@ -17,7 +17,7 @@ use crate::provider::{
 };
 use crate::scenario_play;
 use crate::scene_graph::{self, notes, role_of, Acquaintance, Familiar, SceneGraph, Seen};
-use crate::table_facts::{self, seat_name};
+use crate::table_facts::{self, seat_name, Standing};
 use crate::typed_line;
 
 /// What holds for every reply.
@@ -326,46 +326,54 @@ fn bounds(campaign: &Value, graph: &SceneGraph, person: Option<&str>, line: &str
                 .map(|row| row.trim_start_matches([' ', '-']))
                 .collect();
             format!(
-                "\n[{} If the player asks how something stands, answer with these. Give no other \
-                 number.]",
+                "\n[{} If the player asks how something stands, answer with these, and with no \
+                 other number. If not, name none of them.]",
                 counts.join(" ")
             )
         }
     };
     let scene = graph.scene();
-    let mut here: Vec<String> = scenario_play::people_here(campaign)
+    let people = scenario_play::people_here(campaign)
         .into_iter()
         .filter(|row| scene.contains(text(row, "id")))
         .map(|row| text(row, "name").to_string())
         .collect();
-    // A foe is no one of the people, and "nobody else" leaves them out.
-    let foes = graph.standings().iter().filter(|row| row.label == "Foe");
-    let foes: Vec<String> = foes
-        .filter(|foe| !here.contains(&foe.who))
-        .map(|foe| as_a_foe(&foe.who, &foe.now))
-        .collect();
-    here.extend(foes);
-    let here = match here.is_empty() {
-        true => "Nobody but the players is here.".to_string(),
-        false => format!(
-            "Here besides the players: {}. Nobody else.",
-            here.join("; ")
-        ),
-    };
+    let here = who_is_here(people, graph.standings());
     format!(
         "[{here} If the player asks something, answer that first and plainly, from GAME STATE. \
          Otherwise narrate what is around the player. Call them \"you\".]{counts}"
     )
 }
 
-/// A foe as one of those who are here, by how they stand now.
-fn as_a_foe(who: &str, now: &str) -> String {
-    let how = match now.split(',').next() {
-        Some("down") => " who is down",
-        Some("stands down") => " who fights no more",
-        _ => "",
+/// The people and the foes beside the players. One who is beaten may be gone,
+/// which only the story has told, so nobody says that they stand here.
+fn who_is_here(people: Vec<String>, standings: &[Standing]) -> String {
+    let mut here = people;
+    let foes = standings.iter().filter(|row| row.label == "Foe");
+    let (past, foes): (Vec<_>, Vec<_>) = foes
+        .filter(|row| !here.contains(&row.who))
+        .partition(|foe| is_beaten(&foe.now));
+    here.extend(foes.iter().map(|foe| format!("{}, a foe", foe.who)));
+    let mut out = match here.is_empty() {
+        true => "Nobody but the players is here.".to_string(),
+        false => format!(
+            "Here besides the players: {}. Nobody else.",
+            here.join("; ")
+        ),
     };
-    format!("{who}, a foe{how}")
+    for foe in past {
+        out.push_str(&format!(
+            " {0} is out of the fight. Show {0} only as the story last left them, which may be \
+             gone.",
+            foe.who
+        ));
+    }
+    out
+}
+
+/// Whether a foe has fallen or stopped fighting, by how they stand now.
+fn is_beaten(now: &str) -> bool {
+    matches!(now.split(',').next(), Some("down" | "stands down"))
 }
 
 /// The note from the table that goes with a line.
@@ -1082,13 +1090,16 @@ fn left(now: &str) -> String {
 /// The numbers the players can read on their desks.
 fn standings(lines: &mut Vec<String>, graph: &SceneGraph) {
     let all = graph.standings();
-    let foes: Vec<_> = all.iter().filter(|row| row.label == "Foe").collect();
-    if !foes.is_empty() {
-        lines.push("Foes here:".into());
-        lines.extend(
-            foes.iter()
-                .map(|row| format!("  - {}: {}", row.who, row.now)),
-        );
+    let foes = all.iter().filter(|row| row.label == "Foe");
+    let (beaten, foes): (Vec<_>, Vec<_>) = foes.partition(|row| is_beaten(&row.now));
+    for (label, foes) in [("Foes here:", foes), ("Out of the fight:", beaten)] {
+        if !foes.is_empty() {
+            lines.push(label.into());
+            lines.extend(
+                foes.iter()
+                    .map(|row| format!("  - {}: {}", row.who, row.now)),
+            );
+        }
     }
     let mut owners: Vec<&str> = Vec::new();
     for row in all.iter().filter(|row| row.label != "Foe") {
@@ -1216,19 +1227,30 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
 
 #[cfg(test)]
 mod tests {
-    use super::as_a_foe;
+    use super::who_is_here;
+    use crate::table_facts::Standing;
 
     #[test]
-    fn a_beaten_foe_is_here_and_fights_no_more() {
-        for (now, told) in [
-            ("Health 3", "Ashward, a foe"),
-            ("down, out of the fight", "Ashward, a foe who is down"),
-            (
-                "stands down, no longer fighting",
-                "Ashward, a foe who fights no more",
-            ),
-        ] {
-            assert_eq!(as_a_foe("Ashward", now), told);
+    fn a_beaten_foe_is_not_said_to_stand_here() {
+        let foe = |now: &str| {
+            let foe = Standing {
+                who: "Ashward".into(),
+                label: "Foe".into(),
+                now: now.into(),
+            };
+            who_is_here(vec![], &[foe])
+        };
+        assert_eq!(
+            foe("Health 3"),
+            "Here besides the players: Ashward, a foe. Nobody else."
+        );
+        for now in ["down, out of the fight", "stands down, no longer fighting"] {
+            let told = foe(now);
+            assert!(
+                told.starts_with("Nobody but the players is here."),
+                "{told}"
+            );
+            assert!(told.contains("Ashward is out of the fight."), "{told}");
         }
     }
 }
