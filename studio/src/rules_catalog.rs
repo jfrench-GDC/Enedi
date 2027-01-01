@@ -89,11 +89,6 @@ pub fn overlay_dir() -> PathBuf {
     if let Some(dir) = TEST_OVERLAY.with_borrow(Clone::clone) {
         return dir;
     }
-    if let Ok(path) = std::env::var("DM_RULESETS") {
-        if !path.is_empty() {
-            return PathBuf::from(path);
-        }
-    }
     crate::hold::rulesets_dir()
 }
 
