@@ -325,11 +325,18 @@ fn bounds(campaign: &Value, graph: &SceneGraph, person: Option<&str>, line: &str
                 .iter()
                 .map(|row| row.trim_start_matches([' ', '-']))
                 .collect();
-            format!(
-                "\n[{} If the player asks how something stands, answer with these, and with no \
-                 other number. If not, name none of them.]",
-                counts.join(" ")
-            )
+            let counts = counts.join(" ");
+            match typed_line::asks_how_it_stands(line) {
+                true => format!(
+                    "\n[{counts} The player asks how someone stands, and may know all of this. \
+                     Begin with what is listed for whoever they ask about, the number included, \
+                     and use no other number.]"
+                ),
+                false => format!(
+                    "\n[{counts} If the player asks how something stands, answer with these, and \
+                     with no other number. If not, name none of them.]"
+                ),
+            }
         }
     };
     let scene = graph.scene();
@@ -345,8 +352,9 @@ fn bounds(campaign: &Value, graph: &SceneGraph, person: Option<&str>, line: &str
     )
 }
 
-/// The people and the foes beside the players. One who is beaten may be gone,
-/// which only the story has told, so nobody says that they stand here.
+/// The people and the foes beside the players. Nobody says that a beaten foe
+/// stands here. One who was calmed may be gone, which only the story has told,
+/// and a model that reads the name brings them back, so they go unnamed.
 fn who_is_here(people: Vec<String>, standings: &[Standing]) -> String {
     let mut here = people;
     let foes = standings.iter().filter(|row| row.label == "Foe");
@@ -368,7 +376,10 @@ fn who_is_here(people: Vec<String>, standings: &[Standing]) -> String {
             threats.join(" and ")
         ));
     }
-    for foe in past {
+    if threats.is_empty() && past.iter().any(|foe| is_calmed(&foe.now)) {
+        out.push_str(" The fight here is over, and nothing threatens the player.");
+    }
+    for foe in past.iter().filter(|foe| !is_calmed(&foe.now)) {
         out.push_str(&format!(
             " {0} is out of the fight. Show {0} only as the story last left them.",
             foe.who
@@ -380,6 +391,11 @@ fn who_is_here(people: Vec<String>, standings: &[Standing]) -> String {
 /// Whether a foe has fallen or stopped fighting, by how they stand now.
 fn is_beaten(now: &str) -> bool {
     matches!(now.split(',').next(), Some("down" | "stands down"))
+}
+
+/// Whether a foe stopped fighting without being brought down.
+fn is_calmed(now: &str) -> bool {
+    now.starts_with("stands down")
 }
 
 /// The note from the table that goes with a line.
@@ -746,7 +762,19 @@ fn told(campaign: &Value, graph: &SceneGraph, person: Option<&str>) -> String {
     let place = &open["location"];
     if place.is_object() {
         lines.push(format!("Where they are: {}", text(place, "name")));
-        push_text(&mut lines, "  ", text(place, "description"));
+        // The author wrote this for the first visit, with the foe still there.
+        let fought = graph
+            .standings()
+            .iter()
+            .any(|row| row.label == "Foe" && is_beaten(&row.now))
+            || scenario_play::foes_at(campaign, text(place, "id"))
+                .iter()
+                .any(|(_, beaten)| *beaten);
+        let first = match fought {
+            true => "  Before the fight here, which is over, it was like this: ",
+            false => "  ",
+        };
+        push_text(&mut lines, first, text(place, "description"));
         let features =
             list(place, "features").filter(|row| scene.contains(&graph.feature(text(row, "id"))));
         for row in features {
@@ -1095,7 +1123,11 @@ fn left(now: &str) -> String {
 /// The numbers the players can read on their desks.
 fn standings(lines: &mut Vec<String>, graph: &SceneGraph) {
     let all = graph.standings();
-    let foes = all.iter().filter(|row| row.label == "Foe");
+    let people: Vec<&str> = graph.people().iter().map(|id| graph.name(id)).collect();
+    let foes = all
+        .iter()
+        .filter(|row| row.label == "Foe")
+        .filter(|row| !is_calmed(&row.now) || people.contains(&row.who.as_str()));
     let (beaten, foes): (Vec<_>, Vec<_>) = foes.partition(|row| is_beaten(&row.now));
     for (label, foes) in [("Foes here:", foes), ("Out of the fight:", beaten)] {
         if !foes.is_empty() {
@@ -1250,13 +1282,17 @@ mod tests {
             "Here besides the players: Ashward, a foe. Nobody else. Whatever the player does \
              here, the scene shows that Ashward is there."
         );
-        for now in ["down, out of the fight", "stands down, no longer fighting"] {
-            let told = foe(now);
-            assert!(
-                told.starts_with("Nobody but the players is here."),
-                "{told}"
-            );
-            assert!(told.contains("Ashward is out of the fight."), "{told}");
-        }
+        let beaten = foe("down, out of the fight");
+        assert!(
+            beaten.starts_with("Nobody but the players is here."),
+            "{beaten}"
+        );
+        assert!(beaten.contains("Ashward is out of the fight."), "{beaten}");
+        // A calmed foe's name alone has a model bring them back.
+        assert_eq!(
+            foe("stands down, no longer fighting"),
+            "Nobody but the players is here. The fight here is over, and nothing threatens the \
+             player."
+        );
     }
 }

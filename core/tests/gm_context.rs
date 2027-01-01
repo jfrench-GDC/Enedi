@@ -690,20 +690,35 @@ fn the_scene_shows_how_people_look_and_nothing_else_of_their_sheet() {
 
 #[test]
 fn a_foe_counts_among_those_who_are_here() {
-    let after = |place: &str, defeated: Value| {
+    let ask = |line: &str, place: &str, defeated: Value| {
         let mut table = ember_hollow();
         table["progress"]["defeated"] = defeated;
         table["current_location"] = json!(place);
         let asked = Some(Outcome::default());
-        let sent = prompt_to(&table, &[], "pc", "Who is here?", None, asked.as_ref());
-        sent.messages.last().unwrap()["content"]
-            .as_str()
-            .unwrap()
-            .to_string()
+        let sent = prompt_to(&table, &[], "pc", line, None, asked.as_ref());
+        sent.messages
+            .iter()
+            .skip(1)
+            .map(|row| row["content"].as_str().unwrap())
+            .collect::<String>()
     };
+    let after = |place: &str, defeated: Value| ask("Who is here?", place, defeated);
     let last = |place: &str| after(place, json!([]));
     // The counts are there for who asks, and for nobody else.
     assert!(last("the-hollow").contains("If not, name none of them."));
+    let hurt = ask("How badly is Halven hurt?", "the-bridge", json!([]));
+    assert!(hurt.contains("the number included"), "{hurt}");
+    // The author's words for the place still have the foe in them.
+    let first = "Before the fight here, which is over, it was like this: A frozen clearing";
+    assert!(after("the-hollow", json!(["Ashward"])).contains(first));
+    assert!(!last("the-hollow").contains(first));
+    let mut calmed = ember_hollow();
+    calmed["current_location"] = json!("the-hollow");
+    calmed["session"] = json!({"begun": true, "journey": {"calm": ["enemy-Ashward"]}});
+    let sent = prompt_to(&calmed, &[], "pc", "I look around.", None, None);
+    let told = json!(sent.messages).to_string();
+    assert!(told.contains(first), "{told}");
+    assert!(!told.contains("Ashward"), "{told}");
     // Once the scenario counts a foe as beaten, nobody is left there.
     let beaten = after("the-hollow", json!(["Ashward"]));
     assert!(
