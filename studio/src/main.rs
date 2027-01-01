@@ -9439,7 +9439,12 @@ mod tests {
         };
         let mut rt = Runtime::new(Studio::sample(), view, (width, height), env);
         rt.state.open_scenario_board("ember-hollow");
-        rt.state.open_scenario_mut().unwrap().built_in = false;
+        let scene = rt.state.open_scenario_mut().unwrap();
+        scene.built_in = false;
+        // The shipped sheets are full, and these tests fill in empty ones.
+        for person in &mut scene.people {
+            person.sheet = Default::default();
+        }
         rt.state.open_character_sheet("wren");
         rt.invalidate();
         settle(&mut rt);

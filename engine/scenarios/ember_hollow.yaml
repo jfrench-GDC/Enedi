@@ -25,40 +25,189 @@ npcs:
     template_id: maren
     name: Old Maren
     location: the-square
-    personality: "wary, grieving, keeps the old rites"
+    pronouns: "she/her"
+    age: "seventy-four"
+    origin: "born in Ember Hollow, and never lived anywhere else"
+    short_description: "The village keeper, who tends the hearths and the old rites."
+    appearance: "Small and stooped, with white hair in a long plait and pale grey eyes."
+    clothing: "A brown wool cloak, singed at the hem, and an apron grey with ash."
+    movement: "Slow and careful, as if every step has to be agreed on first."
+    distinguishing_features: "Old burn marks across both palms, and swollen knuckles."
+    personality: "wary, grieving, dry-humoured, keeps the old rites"
+    values: "a fire is for whoever is cold; you finish what you have begun"
     motivations: "wants the fires rekindled; fears what the Hollow has become"
+    fears: "that the fires will not come back while she lives, and that nobody is left who knows the rites"
+    backstory: >
+      She has kept the hearths for fifty years, as her mother did before her. She
+      taught Wren the rites, and hoped to hand them on. Since Wren came out of the
+      Hollow, Maren has given her the bed by the hearth and sleeps in the chair.
+    voice: "Slow and plain, with pauses. Short words, and now and then a dry joke. She talks of fire and cold as if they were old neighbours."
+    mannerisms: "Rubs her palms together, though it does not warm them. Looks at a hearth before she looks at a face."
+    dialogue_exemplars:
+      - "Sit down before you fall down. The floor's no warmer than you are."
+      - "Fire's like a cow. Forget it one morning and it lets you know."
+      - "I've buried two husbands and a good dog. I can wait out a bit of weather."
+      - "You ask quick and listen slow. Try it the other way about."
+      - "My mother would have known what to do. She'd have been unpleasant about it, mind."
     knowledge:
       - "the hearth-fires are the heart of the village"
       - "the cold began three nights ago, at the Hollow"
       - "no one who went in has come back the same"
+      - "on the last night of autumn the keeper carries a warm stone to the Hollow; that is the oldest of the rites"
+    false_beliefs:
+      - "the cold is a punishment, and it will pass if the village bears it patiently"
+    knowledge_boundaries:
+      - "what the shape in the Hollow is, or how to fight it"
+      - "what happened to Wren in there"
     relationships:
       - "keeps the hearth-rites of the old Hollow"
+    knows:
+      - person: wren
+        tie: "Maren taught Wren the rites, and has taken her in"
+        feels: "loves her like a daughter, and worries that she hardly sleeps"
+      - person: halven
+        tie: "Maren has known Halven since he was a boy"
+        feels: "proud of him, and cross that he has not come to see his sister"
+    known_places:
+      - place: the-cottage
+        how: well
+        note: "her own home, with the last hearth that still holds some warmth"
+      - place: the-hollow
+        how: been
+        note: "she carried the stones there for years, and it was never a wicked place"
+    secrets:
+      - text: "she missed the rite on the last night of autumn, because her hands could no longer carry the stone, and she told nobody"
+        needs: cold-began
+        until: "Asked about this autumn's rite, Maren talks of how her mother used to do it, and does not say whether it was done"
+    hidden_things:
+      - item: warm-stone
+        where: stored
+        at: the-cottage
+        note: "the last one in her hearth that is still warm"
 
   - id: halven
     template_id: halven
     name: Guard Halven
     location: the-bridge
-    personality: "duty-bound, suspicious of outsiders, hardened by loss"
-    motivations: "keep the bridge closed; protect the village; find his sister Wren"
+    pronouns: "he/him"
+    age: "thirty-one"
+    origin: "born in Ember Hollow; served four years with the watch in the lowland towns"
+    short_description: "The only guard the village has, three nights on the bridge without relief."
+    appearance: "Tall and broad, with a short dark beard, cropped hair and red, tired eyes."
+    clothing: "A patched blue watch coat buttoned to the chin, and thick gloves that do not match."
+    movement: "Stands very straight and wastes no step. When he thinks nobody is looking, he leans on his spear."
+    distinguishing_features: "A white scar through his left eyebrow, from a sparring match in the lowland watch."
+    personality: "duty-bound, suspicious of outsiders, hardened by loss, fair once he has given his word"
+    values: "an order keeps people alive; a promise is a promise"
+    motivations: "keep the bridge closed; protect the village; see for himself that his sister Wren is safe"
+    fears: "that the next person he lets across will not come back"
+    backstory: >
+      He raised Wren after a winter fever took their parents. He came home from
+      the watch to look after her, and the village gave him the bridge. Wren was
+      pulled out of a tunnel two days ago. He has not left his post to see her.
+    voice: "Clipped and formal, like a report. He uses no contractions. When he talks of Wren the sentences get shorter."
+    mannerisms: "Checks the far end of the bridge in the middle of a sentence. Shifts his grip on the spear."
+    dialogue_exemplars:
+      - "State your business, and keep your hands where I can see them."
+      - "I did not ask whether it was fair. I was asked to stand here."
+      - "You are cold. So am I. The bridge does not mind."
+      - "My sister once talked a goat out of the river. I have less patience than she has."
+      - "I will say this once, and politely."
     knowledge:
       - "orders forbid passage past the bridge"
-      - "his sister Wren was last seen at the Hollow"
+      - "his sister Wren went into the Hollow on the night the cold began, and came out of it alive"
+      - "two villagers crossed the bridge after her, and came back unable to say what they had seen"
+    false_beliefs:
+      - "whatever is in the Hollow stays there only as long as someone stands watch on the bridge"
+    knowledge_boundaries:
+      - "what the shape in the Hollow is, or what it feeds on"
+      - "why Wren went into the Hollow"
     relationships:
       - "brother of Wren"
       - "warms to anyone who has helped Wren"
+    knows:
+      - person: wren
+        feels: "would do anything for her, and is ashamed that he has not gone to her"
+      - person: maren
+        tie: "Halven has known Maren, the village keeper, all his life"
+        feels: "respects her, and dreads what she will say to him"
+    known_places:
+      - place: the-cottage
+        how: well
+        note: "Wren is there, and it is a shorter walk than he admits"
+      - place: the-hollow
+        how: been
+        note: "he played there as a boy, and now he keeps his back to it as little as he can"
+    hidden_things:
+      - name: "Wren's green scarf"
+        where: carried
+        note: "he found it on the bridge the morning after she went in"
+    secrets:
+      - text: "he heard Wren call for help from the Hollow that night, and he kept to his post as he had been ordered"
+        needs: passage
+        until: "Whatever the player says of the night the cold began, or of Wren calling out, Halven neither owns to it nor denies it. He says that he stood his watch, and that he will not talk about that night with strangers"
     reacts_to: rescued_wren
 
   - id: wren
     template_id: wren
     name: Wren
     location: the-cottage
-    personality: "frightened, sharp, knows the truth"
-    motivations: "escape the Hollow; tell someone what the guardian is"
+    pronouns: "she/her"
+    age: "nineteen"
+    origin: "born in Ember Hollow, and raised there by her brother"
+    short_description: "Halven's young sister, resting at Maren's hearth since she was pulled out of a tunnel."
+    appearance: "Slight and pale, with short brown hair, a smudge of soot on one cheek and dark rings under her eyes."
+    clothing: "Maren's grey wool shawl, much too big for her, over a torn green dress."
+    movement: "Quick and restless. She sits close to the hearth and keeps the door in sight."
+    distinguishing_features: "The fingertips of her right hand are white with frostbite."
+    personality: "frightened, sharp-tongued, curious, kinder than she lets on"
+    values: "say it plainly or do not say it; nobody gets left behind"
+    motivations: "never set foot in the Hollow again; make someone listen about the guardian"
+    fears: "the sound of something breathing in, and falling asleep while the fire is low"
+    backstory: >
+      Halven raised her, and Maren taught her the rites of the hearth. She was in
+      the Hollow when the cold began. On her way out a tunnel fell in on her, and
+      she lay there until the party dug her free two days ago.
+    voice: "Low and quick, in short sentences that she sometimes leaves unfinished. Plain village words, and sarcasm when she is scared."
+    mannerisms: "Holds her right hand against her ribs to warm it. Stops in the middle of a word to listen."
+    dialogue_exemplars:
+      - "Shut the door. It gets in."
+      - "I'm fine. I'm sitting down because I like the chair."
+      - "Snow's stupid. It lands on everyone just the same."
+      - "Everyone talks to me as if I'd break. I didn't break."
+      - "You've got warm hands. Don't waste that."
     knowledge:
       - "the guardian in the Hollow feeds on the cold"
       - "a hearth-stone, brought warm, can drive it back"
+      - "it makes a sound like a long breath in, and the air goes colder after it"
+    false_beliefs:
+      - "her brother Halven has not come because he is angry with her"
+    knowledge_boundaries:
+      - "who gave Halven his orders"
+      - "where the guardian came from, or how old it is"
     relationships:
       - "sister of Guard Halven"
+    knows:
+      - person: halven
+        feels: "misses him, and is hurt that he has not come to see her"
+      - person: maren
+        tie: "Wren learned the rites from Maren, and sleeps at her hearth now"
+        feels: "safe with her, and guilty about the trouble she is"
+    known_places:
+      - place: the-hollow
+        how: well
+        note: "she would rather sleep in the snow than go back"
+      - place: the-bridge
+        how: well
+        note: "her brother is there, and she listens for his boots at night"
+    hidden_things:
+      - name: "Frost on the inside of the window"
+        where: behind
+        note: "it has spread by a hand's width since dusk"
+    secrets:
+      - text: "she carried a warm stone from Maren's hearth into the Hollow to see whether the old stories were true, and she woke the guardian; it shrank from the stone until the stone went cold"
+        needs: guardian-true
+        until: "Whatever the player says she did that night, Wren neither owns to it nor denies it. She says that she does not talk about that night"
 
 # --- the world -----------------------------------------------------------
 locations:

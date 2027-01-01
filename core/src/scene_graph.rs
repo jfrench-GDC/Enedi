@@ -290,7 +290,10 @@ fn acquainted(campaign: &Value, person: &Value) -> Vec<(&'static str, String, Va
         let row = rows(person, list).find(|row| row[key] == id);
         row.map_or("", |row| text(row, field)).to_string()
     };
-    people.retain(|(id, _)| !nobody.contains(&id.as_str()));
+    // "Why Wren went there" is a limit on what they know of her. Whom the author
+    // ties them to, they know all the same.
+    let listed = |id: &str| rows(person, "knows").any(|row| row["person"] == id);
+    people.retain(|(id, tie)| !tie.is_empty() || listed(id) || !nobody.contains(&id.as_str()));
     // They know where to look for someone they are tied to, unless a lock is on
     // the way: whom the story hides stays hidden.
     let mut open = vec![home.to_string()];
@@ -382,6 +385,8 @@ fn mind(campaign: &Value, person: &Value, place: &str) -> Value {
     let told: Vec<&str> = told.into_iter().map(|row| text(row, "text")).collect();
     out["ready_to_tell"] = json!(told);
     out["keeps_back"] = json!(!kept.is_empty());
+    let until = kept.into_iter().map(|row| text(row, "until"));
+    out["until_then"] = json!(until.filter(|words| !words.is_empty()).collect::<Vec<_>>());
     out
 }
 
@@ -653,6 +658,16 @@ impl SceneGraph {
         let words: Vec<String> = LOOKS
             .iter()
             .flat_map(|key| self.notes_of(who, key))
+            .map(|words| words.trim_end_matches('.').to_string())
+            .collect();
+        words.join("; ")
+    }
+
+    /// The same without how they move.
+    pub(crate) fn looks_of(&self, who: &str) -> String {
+        let fields = LOOKS.iter().filter(|key| **key != "movement");
+        let words = fields.flat_map(|key| self.notes_of(who, key));
+        let words: Vec<String> = words
             .map(|words| words.trim_end_matches('.').to_string())
             .collect();
         words.join("; ")

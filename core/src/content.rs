@@ -884,7 +884,7 @@ pub const SHEET_LINES: &[&str] = &[
 pub const SHEET_ROWS: &[(&str, &[&str], &str)] = &[
     ("knows", &["person", "tie", "feels"], "person"),
     ("known_places", &["place", "how", "note"], "place"),
-    ("secrets", &["text", "needs"], "text"),
+    ("secrets", &["text", "needs", "until"], "text"),
     (
         "hidden_things",
         &["item", "name", "where", "at", "note"],

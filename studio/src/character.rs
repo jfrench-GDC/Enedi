@@ -463,7 +463,11 @@ impl Page<'_> {
         );
         let secrets = self.rows("secrets");
         if !secrets.is_empty() {
-            part = part.child(self.headings(&["Secret", "{they} tell{s} it when a player knows"]));
+            part = part.child(self.headings(&[
+                "Secret",
+                "{they} tell{s} it when a player knows",
+                "If asked before that",
+            ]));
         }
         for at in 0..secrets.len() {
             let mut facts = vec![pair("", "Nothing. {They} never tell{s} it.")];
@@ -481,7 +485,8 @@ impl Page<'_> {
             }));
             let secret = self.cell("Secret", "secrets", at, "text");
             let needs = self.choice(layer, "Tells it when", "secrets", at, "needs", facts);
-            part = part.child(self.list_row("secrets", at, vec![secret, needs]));
+            let until = self.cell("If asked before that", "secrets", at, "until");
+            part = part.child(self.list_row("secrets", at, vec![secret, needs, until]));
         }
         part = part.child(self.add("Secret", "secrets", &[("text", "")]));
 
