@@ -142,9 +142,9 @@ Studio requires an Enedi account. The sign-in screen offers email and password (
 | Piece | Where |
 |---|---|
 | Schema, row security, listings view, admin RPCs | `platform/accounts_store.sql` |
-| Store function | `platform/functions/shop/` — deployed as `shop`; `npm test` runs the check tests |
+| Store function | `platform/functions/shop/` — deployed as `shop`; `core/tests/check_shop.rs` tests it |
 | Package storage | Neon storage bucket `shop-packages` (private; signed links only) |
-| Catalog fingerprints | `node fingerprint-catalog.mjs` with the owner `DATABASE_URL`, rerun when catalog content changes |
+| Catalog fingerprints | `cargo run --locked --manifest-path core/Cargo.toml --bin fingerprint_catalog` with the owner `DATABASE_URL`, rerun when catalog content changes |
 | Studio | `studio/src/store.rs` (packaging, install, requests), `community.rs` (shelf, sheets), `review.rs` (admin queue) |
 | Endpoint override | `DM_PLATFORM_SHOP` |
 

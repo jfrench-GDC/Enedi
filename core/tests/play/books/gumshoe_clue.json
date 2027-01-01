@@ -1,0 +1,39 @@
+{
+  "about": "Grant the blotter-page fact when this seat's investigative rating is trained. No die is rolled. Evidence Collection is the rating. A rating of one or more grants the declared fact for the acting seat. A rating of zero is refused before the grant, so the fact stays unset. Spends that buy extras, general ability tests, contests, and Health or Stability refresh stay on the catalog. The other seat's rating is not read.",
+  "defaults": {"rating": 0},
+  "book": {
+    "version": 1,
+    "revision": "m2-gumshoe-clue",
+    "procedures": [
+      {
+        "id": "clue",
+        "label": "Find the clue",
+        "actor": "self",
+        "steps": [
+          {
+            "op": "emit",
+            "for": "scenario",
+            "event": "learn",
+            "payload": {"fact": "blotter-page"}
+          }
+        ],
+        "inputs": [],
+        "outputs": [],
+        "available": {"calc": "gte", "of": [{"ref": "resource.rating"}, {"lit": 1}]},
+        "player_action": true
+      }
+    ],
+    "resources": [
+      {
+        "id": "rating",
+        "label": "Evidence Collection",
+        "min": 0,
+        "max": 9,
+        "initial": {"$": "rating"},
+        "owner": "personal",
+        "sheet": {"investigative": "Evidence Collection"}
+      }
+    ],
+    "facts": ["blotter-page"]
+  }
+}

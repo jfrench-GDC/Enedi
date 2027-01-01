@@ -16,6 +16,7 @@ use std::process::{Child, Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 
 use enedi_core::library::sha256_hex;
+use enedi_core::platform::social::unix_iso;
 use enedi_core::platform::{connect_database, hex_encode};
 use serde_json::{json, Value};
 
@@ -34,7 +35,20 @@ fn main() -> ExitCode {
         eprintln!("Run tools/check-shop.sh. It makes the copy of the store that this needs.");
         return ExitCode::FAILURE;
     };
-    let functions = std::env::args().nth(2).map(PathBuf::from);
+    let second = std::env::args().nth(2);
+    if let Some(answer) = for_the_script(&file, second.as_deref()) {
+        return match answer {
+            Ok(words) => {
+                println!("{words}");
+                ExitCode::SUCCESS
+            }
+            Err(message) => {
+                eprintln!("{message}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    let functions = second.map(PathBuf::from);
     match read_keys(Path::new(&file)).and_then(|keys| check(&keys, functions)) {
         Ok(()) => {
             println!("\nThe shop works on the copy of the real services.");
@@ -45,6 +59,50 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// What `tools/check-shop.sh` asks while it makes the copy. It passes on what
+/// Neon said, and None means that this is no such question.
+fn for_the_script(question: &str, name: Option<&str>) -> Option<Outcome<String>> {
+    match question {
+        "in-two-hours" => {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("a clock after 1970");
+            Some(Ok(unix_iso(now.as_secs() as i64 + 2 * 60 * 60)))
+        }
+        "branch-id" | "owner-of" => {
+            let mut said = String::new();
+            let read = std::io::stdin().read_to_string(&mut said);
+            Some(
+                read.map_err(|err| err.to_string())
+                    .and_then(|_| picked(&said, name)),
+            )
+        }
+        _ => None,
+    }
+}
+
+/// The new branch's id, or the owner of the database with this name.
+fn picked(said: &str, database: Option<&str>) -> Outcome<String> {
+    let said: Value =
+        serde_json::from_str(said).map_err(|_| "Neon's answer was not JSON.".to_string())?;
+    let found = match database {
+        None => &said["branch"]["id"],
+        Some(name) => said
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|row| row["name"] == name)
+            .map_or(&Value::Null, |row| &row["owner_name"]),
+    };
+    found
+        .as_str()
+        .map(str::to_string)
+        .ok_or_else(|| match database {
+            None => "Neon made a copy and did not give its id.".into(),
+            Some(name) => format!("The copy has no database named {name}."),
+        })
 }
 
 type Keys = BTreeMap<String, String>;
@@ -502,7 +560,7 @@ impl Program {
             }
             Self::Function(folder) => {
                 let mut command = Command::new("node");
-                command.arg(folder.join("serve.mjs"));
+                command.arg(folder.with_file_name("serve.mjs")).arg("shop");
                 Ok(command)
             }
         }
@@ -738,6 +796,25 @@ fn tempdir(run: &str) -> Outcome<Work> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_script_gets_the_copys_id_and_its_databases_owner() {
+        let made = r#"{"branch": {"id": "br-copy-1", "name": "shop-check"}}"#;
+        assert_eq!(picked(made, None).unwrap(), "br-copy-1");
+        assert!(picked("{}", None)
+            .unwrap_err()
+            .contains("did not give its id"));
+        assert!(picked("npm notice", None).unwrap_err().contains("not JSON"));
+        let listed =
+            r#"[{"name": "other", "owner_name": "them"}, {"name": "enedi", "owner_name": "us"}]"#;
+        assert_eq!(picked(listed, Some("enedi")).unwrap(), "us");
+        assert!(picked(listed, Some("gone"))
+            .unwrap_err()
+            .contains("named gone"));
+        let expires = for_the_script("in-two-hours", None).unwrap().unwrap();
+        assert!(expires.ends_with('Z') && expires.contains('T'), "{expires}");
+        assert!(for_the_script("/tmp/keys.env", None).is_none());
+    }
 
     fn copy() -> Keys {
         parse_keys(

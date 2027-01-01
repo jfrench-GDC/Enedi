@@ -1,0 +1,103 @@
+{
+  "about": "Roll 2d6 and keep the lowest when this seat has no action dots. Rating starts at zero. Two d6 faces are rolled with ``keep: lowest`` ``keep_n`` 1, the same keep op bonus die and disadvantage reuse. A six marks the pass. A four or five is a partial that still succeeds and raises that seat's partial mark. Under four fails and leaves both marks where they started. Two sixes are still only a six — critical does not apply on a zero-dice pool. Stress on this seat and every resource on the other seat stay put. Catalog campaigns still roll zero-dice through ``Engine.system_check``; positive-dots keep-highest stays on ``fitd_action_document``.",
+  "defaults": {"rating": 0},
+  "book": {
+    "version": 1,
+    "revision": "m2-fitd-zero",
+    "procedures": [
+      {
+        "id": "action",
+        "label": "Zero-dice action",
+        "actor": "self",
+        "steps": [
+          {
+            "op": "roll",
+            "as": "die",
+            "count": {"lit": 2},
+            "sides": 6,
+            "mode": "sum",
+            "keep": "lowest",
+            "keep_n": 1
+          },
+          {
+            "op": "set",
+            "name": "total",
+            "type": "number",
+            "value": {"read": "die", "reading": "sum"}
+          },
+          {"op": "compare", "as": "margin", "left": {"ref": "total"}, "right": {"lit": 4}},
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {"calc": "gte", "of": [{"ref": "margin"}, {"lit": 0}]}
+          },
+          {
+            "op": "set",
+            "name": "full",
+            "type": "boolean",
+            "value": {"calc": "gte", "of": [{"ref": "total"}, {"lit": 6}]}
+          },
+          {
+            "op": "branch",
+            "when": {"ref": "full"},
+            "then": [{"op": "adjust", "resource": "mark", "amount": {"lit": 1}}],
+            "else": [
+              {
+                "op": "branch",
+                "when": {"ref": "success"},
+                "then": [{"op": "adjust", "resource": "partial", "amount": {"lit": 1}}]
+              }
+            ]
+          },
+          {"op": "set", "name": "mark", "type": "number", "value": {"ref": "resource.mark"}},
+          {
+            "op": "set",
+            "name": "partial",
+            "type": "number",
+            "value": {"ref": "resource.partial"}
+          },
+          {"op": "commit"}
+        ],
+        "inputs": [],
+        "outputs": [
+          {"name": "total", "type": "number"},
+          {"name": "margin", "type": "number"},
+          {"name": "success", "type": "boolean"},
+          {"name": "mark", "type": "number"},
+          {"name": "partial", "type": "number"}
+        ],
+        "player_action": true
+      }
+    ],
+    "resources": [
+      {
+        "id": "rating",
+        "label": "Prowl",
+        "min": 0,
+        "max": 4,
+        "initial": {"$": "rating"},
+        "owner": "personal",
+        "sheet": {"action": "Prowl"}
+      },
+      {"id": "mark", "label": "Mark", "min": 0, "max": 9, "initial": 0, "owner": "personal"},
+      {
+        "id": "partial",
+        "label": "Partial",
+        "min": 0,
+        "max": 9,
+        "initial": 0,
+        "owner": "personal"
+      },
+      {
+        "id": "stress",
+        "label": "Stress",
+        "min": 0,
+        "max": 9,
+        "initial": 0,
+        "owner": "personal",
+        "sheet": {"stress": true}
+      }
+    ]
+  }
+}

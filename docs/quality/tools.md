@@ -5,13 +5,13 @@
 | Tool | Where |
 | --- | --- |
 | rustfmt | `cargo enedi gate --core` (`cargo fmt --check` on `core/`); `cargo fmt --check` on `studio/` in the Tests and Studio workflows |
-| Clippy, warnings denied | same script, `--all-targets -- -D warnings` |
+| Clippy, warnings denied | same script, `--all-targets`, then `--test play --test proofs`, which the first leaves out |
 | `cargo test` | `core/` on macOS and Windows; `studio/` and `web/` on the Tests workflow (Linux) and the Studio workflow (macOS), all via `cargo enedi gate` |
-| pytest | Engine suite from `engine/`, in the `engine` job of the Tests and Studio workflows (`--engine`), and on Windows (`--rules`). The tests talk to `enedi_host` and `test_table`, which they build |
+| Table tests | `core/tests/play`, in the `engine` job of the Tests and Studio workflows (`cargo enedi gate --engine`), and on Windows (`--rules`). They play tables in their own process and through `enedi_host` |
 | Golden procedure tapes | `cargo test --locked --manifest-path core/Cargo.toml --test executor_tapes`, which `--core` runs with the rest |
 | Time limits on compiling, loading, saving, previewing and playing | `core/tests/measurements.rs`, which `--core` runs with the rest. See [measurements.md](./measurements.md) |
-| Acceptance, contrast, screenshot diff, Playwright, axe fixture | `.github/workflows/quality.yml` |
-| Shop and social-sync function tests | Quality workflow `platform-functions` (`npm test` in each function folder). Rust service logic is `cargo test --locked --manifest-path core/Cargo.toml --lib platform`. Native join, LAN and stream are `cargo test --locked --manifest-path core/Cargo.toml --lib table_host` and `--lib host_http` |
+| Acceptance, contrast, screenshot diff, browser tests, axe fixture | `.github/workflows/quality.yml` |
+| Shop and social-sync tests | Quality workflow `platform-functions` (`platform/services`: the decisions, and the module that the functions load) and `shop-database` (`core/tests/check_shop.rs`: both functions as Neon runs them, on a real Postgres). Native join, LAN and stream are `cargo test --locked --manifest-path core/Cargo.toml --lib table_host` and `--lib host_http` |
 | Design-system token check and lab fixtures | Quality workflow `design-system` (`cargo enedi-assets design --check`, `cargo test` in `tools/enedi-assets`) |
 
 ## Use locally, not a required check yet
@@ -19,13 +19,12 @@
 | Tool | What it is for |
 | --- | --- |
 | Ignored `shoot_*` tests | Look at native Studio after a UI change |
-| Playwright (`e2e/`) | Light marketing page, the site demo, live tables in three browsers, axe fixture. The Quality workflow runs them |
-| axe-core | `e2e/tests/axe.spec.ts` fails a nameless button. Full desk pages are not gated yet |
+| Browser tests (`e2e/`) | Light marketing page, the site demo, Studio's pages and live tables in three browsers, axe fixture. The Quality workflow runs them. |
+| axe-core | `e2e/tests/axe.rs` fails a nameless button. Full desk pages are not gated yet |
 | `cargo-mutants` | Tests that still pass when the behaviour is broken |
-| `proptest` / Hypothesis | Combinations of rules state the examples miss |
+| `proptest` | Combinations of rules state the examples miss |
 | cargo-llvm-cov | Untested Rust after a mechanic lands |
 | cargo-deny, cargo-machete | Dependency licence and unused crates, when you add a crate |
-| Ruff, Pyright | Python style and types. The repo does not enforce them yet |
 
 Do not add a new required workflow until it passes on a clean checkout. Mutation testing and coverage are the next Rust gates. Visual comparison and axe are the next UI gates.
 
@@ -37,20 +36,22 @@ Semgrep and markdownlint are optional later. They are not a reason to block a fe
 
 | Command | What a passing run means |
 | --- | --- |
-| `verify` | `cargo enedi quality verify`: acceptance, contrast, the tests of `tools/enedi-check`, `cargo test` for `core/`, and the Playwright suite passed. Six commands below are listed as `unbuilt` and do not turn this green. `just verify` is this bundle. `just check` is the fast `enedi-check` pass and is not this bundle. |
+| `verify` | `cargo enedi quality verify`: acceptance, contrast, the tests of `tools/enedi-check`, `cargo test` for `core/`, and the website's browser tests passed. Six commands below are listed as `unbuilt` and do not turn this green. `just verify` is this bundle. `just check` is the fast `enedi-check` pass and is not this bundle. |
 | `verify-release` | Every stage in the command bundle passed, and the six unbuilt commands passed too. An unbuilt stage fails it. It is not green today. The Quality workflow does not run it. Independent macOS and Windows packaging is still a separate release requirement. |
 | `verify-acceptance` | The quality unit tests, the acceptance register, and the contrast pairs |
 | `verify-engine` | `cargo test --locked` for `core/` |
-| `verify-browser` | The Playwright suite in `e2e/` |
+| `verify-browser` | `site.rs` and `axe.rs` in `e2e/`, in the three browsers. The `live-tables` job runs `studio_pages.rs` and `tables/` |
 | `review` | Prints every requirement that is not `complete`, and exits non-zero while any remain. A real completion is allowed |
 
 `verify-studio`, `verify-visual`, `verify-accessibility`, `verify-architecture`, `capture-studio`, and `compare-reference` exit 1. The Studio inspection CLI, approved application screenshots, axe scans of the player and GM desks, and an architecture gate are not built. Their JSON status is `unbuilt`, not `passed`.
+
+`cargo enedi diff BASE HEAD` runs the same fast checks on the commits between two revisions, as the `enedi-check` job does for a pull request.
 
 `just verify` is `cargo enedi quality verify`. `just check` is the fast `enedi-check` pass. The Quality workflow runs `verify-acceptance`, `verify-browser`, a Linux `enedi-check` job, the shop and social-sync function tests, and the design-system token and lab checks. The `enedi-check` job checks a pull request from its base to its head, and a direct push from the previous tip to the pushed commit. It reads the acceptance record of each commit without running the evidence tests (`cargo enedi acceptance --record-only`). The `standards` job runs those once for the change. A separate `dependency-audit` job runs `cargo audit` on the Rust lockfiles. The Rules core workflow runs the Rust tests on macOS and Windows. The Tests workflow runs the engine and Studio tests on Linux for every pull request, with the engine suite shared between four machines (`--engine --part 1/4`), and checks `cargo fmt` on `studio/`. The Studio workflow runs the same tests on macOS and packages the app (`engine`, `studio` and `package`), and the Rules core workflow runs the Rust tests on macOS. Those Mac jobs run once a change is in `main`, because GitHub lends five Macs at a time. Start the Studio workflow by hand to try a branch on a Mac or to get its app. Campaign SQLite stays native. Studio Clippy is not a required check: `cargo clippy --locked --all-targets -- -D warnings` currently reports existing Studio warnings. Milestone verification is `just verify-milestone` (`cargo enedi gate`). `just verify-release` runs `cargo enedi quality verify-release` and fails while any of those six stages is still unbuilt. It does not by itself install on macOS and Windows.
 
 `just setup` points a normal clone at `.githooks` and checks that the hook scripts are executable. Run it after a fresh clone. A Cursor linked worktree shares local git config with the main checkout, so setup there does not write `core.hooksPath`. Run setup once in the main checkout; the worktree then uses those hooks.
 
-A completed requirement's evidence categories have to collect different tests. `tests/test_behavior.py` and `tests/test_behavior.py::test_math` are one test. Rust evidence runs `cargo test --test <file> <name> -- --exact`, and that named test has to be the one that passed. Playwright `-g` is anchored to the full title. A longer title that merely contains the name does not count.
+A completed requirement's evidence categories have to collect different tests. `tests/test_behavior.py` and `tests/test_behavior.py::test_math` are one test. Rust evidence runs `cargo test --test <file> <name> -- --exact`, and that named test has to be the one that passed.
 
 ## Enforcement
 

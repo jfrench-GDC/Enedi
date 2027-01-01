@@ -1,6 +1,6 @@
 //! Requirement 24: a built-in game's live table answers, saves and starts again
-//! as it did when the Python table agreed. `engine/tests/record_table.py` keeps
-//! what the table said. This starts the real host on a computer without Python.
+//! as it did when the Python table agreed. What the
+//! table said is recorded. This starts the real host on a computer without Python.
 
 use std::collections::{BTreeSet, HashMap};
 use std::fs::File;

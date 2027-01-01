@@ -8,38 +8,45 @@
 //! Packaging, signing, Studio's browser build and installing dependencies stay in
 //! the workflows. They are setup or publish steps, not this gate.
 
-use std::fs;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
 
-use super::python;
 use crate::process::without_cargo_env;
 
-/// What a table does with the rules, for a system that does not run the whole
-/// suite. The test_m2_*.py files belong to it too.
-const RULES: [&str; 3] = [
-    "tests/test_table_authority.py",
-    "tests/test_automation_modes.py",
-    "tests/test_requirement_50_regression.py",
+/// The tables that people play, in core/tests/play. `cargo test` in core leaves them out.
+const TABLES: [&str; 2] = ["--test", "play"];
+
+/// The files there that start the table program or play whole shipped games. A system
+/// that does not run the whole suite runs the others: what a table does with the rules.
+const NOT_RULES: [&str; 10] = [
+    "gm_hand::",
+    "gm_screen::",
+    "nothing_left_over::",
+    "older_rulebooks",
+    "rebuilt_",
+    "shipped_",
+    "table_cli::",
+    "table_desk::",
+    "table_seats::",
+    "table_studio::",
 ];
 
 /// The Studio tests that write a book and play it at a table.
 const STUDIO_BOOK: &str = "tests::play_rules::";
 
-/// This file repeats tests that --core and --studio run. The acceptance register runs
-/// it as evidence, so only the full gate has it here.
-const STUDIO_REPEATS: &str = "tests/test_m5_requirements.py";
+/// These repeat tests that --core and --studio run. The acceptance register runs them
+/// as evidence, so only the full gate has them here.
+const PROOFS: [&str; 4] = ["--test", "proofs", "--", "--test-threads=1"];
 
 const USAGE: &str = "\
-usage: cargo enedi gate [--all] [--core] [--engine [--part N/M]] [--rules] [--studio] [--studio-book] [--list]
+usage: cargo enedi gate [--all] [--core] [--engine] [--rules] [--studio] [--studio-book] [--list]
 
   --all          the whole gate, which is also the default
   --core         cargo fmt --check, cargo test and clippy in core/
-  --engine       cargo test in web/, then the engine tests
-  --part N/M     with --engine: part N of M, for machines that share the suite
-  --rules        the engine tests of what a table does with the rules (the Windows job)
+  --engine       cargo test in web/, then the tables that people play
+  --rules        the tests of what a table does with the rules (the Windows job)
   --studio       cargo test in studio/
   --studio-book  the Studio tests that write a book and play it (the Windows job)
   --list         print the commands and do not run them";
@@ -53,13 +60,11 @@ struct Options {
     studio_book: bool,
     all: bool,
     list: bool,
-    part: Option<String>,
 }
 
 fn options(args: &[String]) -> Result<Options, String> {
     let mut chosen = Options::default();
-    let mut rest = args.iter();
-    while let Some(arg) = rest.next() {
+    for arg in args {
         match arg.as_str() {
             "--all" => chosen.all = true,
             "--core" => chosen.core = true,
@@ -68,24 +73,11 @@ fn options(args: &[String]) -> Result<Options, String> {
             "--studio" => chosen.studio = true,
             "--studio-book" => chosen.studio_book = true,
             "--list" => chosen.list = true,
-            "--part" => {
-                let part = rest.next().ok_or("--part needs N/M")?;
-                let numbers = part
-                    .split_once('/')
-                    .and_then(|(n, m)| Some((n.parse::<u32>().ok()?, m.parse::<u32>().ok()?)));
-                if !numbers.is_some_and(|(n, m)| n >= 1 && n <= m) {
-                    return Err(format!("--part {part} is not a part such as 1/4"));
-                }
-                chosen.part = Some(part.clone());
-            }
             other => return Err(format!("gate: unknown argument {other}\n{USAGE}")),
         }
     }
     let one = chosen.core || chosen.engine || chosen.rules || chosen.studio || chosen.studio_book;
     chosen.all |= !one;
-    if chosen.part.is_some() && (!chosen.engine || chosen.all) {
-        return Err("--part goes with --engine".to_string());
-    }
     Ok(chosen)
 }
 
@@ -129,114 +121,36 @@ fn quoted(word: &str) -> String {
     }
 }
 
-struct Python {
-    program: String,
-    /// With pytest-xdist one worker runs for each processor. Without it the same
-    /// tests run one after another.
-    side_by_side: bool,
-}
-
-impl Python {
-    fn find() -> Self {
-        let program = python();
-        let side_by_side = Command::new(&program)
-            .args(["-c", "import xdist"])
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success());
-        Self {
-            program,
-            side_by_side,
-        }
-    }
-
-    fn pytest(&self, spread: bool, args: &[&str]) -> Step {
-        let mut words = vec![
-            self.program.as_str(),
-            "-u",
-            "-m",
-            "pytest",
-            "-q",
-            "-p",
-            "no:cacheprovider",
-        ];
-        if spread && self.side_by_side {
-            // An idle worker takes tests from a busy one.
-            words.extend(["-n", "auto", "--dist", "worksteal"]);
-        }
-        words.extend(args);
-        Step {
-            folder: "engine",
-            settings: vec![("PYTHONDONTWRITEBYTECODE", "1".to_string())],
-            ..step(&words)
-        }
-    }
-}
-
-fn studio(python: &Python, only: Option<&str>) -> Step {
+fn studio(only: Option<&str>) -> Step {
     let mut words = vec!["cargo", "test"];
     words.extend(only);
     Step {
         folder: "studio",
-        // Studio's own lookup can select an unrelated installation of Python.
-        settings: vec![
-            ("RUNE_PERF_WARN", "0".to_string()),
-            ("DM_PYTHON", python.program.clone()),
-        ],
+        settings: vec![("RUNE_PERF_WARN", "0".to_string())],
         ..step(&words)
     }
 }
 
-fn rules_files(root: &Path) -> Result<Vec<String>, String> {
-    let folder = root.join("engine/tests");
-    let entries = fs::read_dir(&folder).map_err(|err| format!("{}: {err}", folder.display()))?;
-    let mut files: Vec<String> = entries
-        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
-        .filter(|name| name.starts_with("test_m2_") && name.ends_with(".py"))
-        .map(|name| format!("tests/{name}"))
-        .collect();
-    files.sort();
-    Ok(RULES.map(str::to_string).into_iter().chain(files).collect())
-}
-
-fn plan(root: &Path, chosen: &Options, python: &Python) -> Result<Vec<Step>, String> {
+fn plan(chosen: &Options) -> Vec<Step> {
     let core = ["--locked", "--manifest-path", "core/Cargo.toml"];
     let cargo = |command: &'static str, more: &[&'static str]| {
         step(&[&["cargo", command], &core[..], more].concat())
     };
     let mut steps = Vec::new();
-    if chosen.all || chosen.engine || chosen.rules || chosen.studio || chosen.studio_book {
-        // The engine and Studio tests start these programs. Building them here keeps
-        // the tests off a missing or an out-of-date one.
-        steps.push(cargo(
-            "build",
-            &["--bin", "enedi_host", "--example", "test_table"],
-        ));
-    }
     if chosen.all || chosen.engine {
-        // Only the engine suite is split. The website's tests run beside part 1.
-        let part = chosen.part.as_deref();
-        if part.is_none_or(|part| part.starts_with("1/")) {
-            steps.push(step(&[
-                "cargo",
-                "test",
-                "--locked",
-                "--manifest-path",
-                "web/Cargo.toml",
-            ]));
-        }
-        let ignore = format!("--ignore={STUDIO_REPEATS}");
-        let share = part.map(|part| format!("--part={part}"));
-        let mut args = vec!["-rs", "--durations=15", ignore.as_str()];
-        if let Some(share) = &share {
-            args.extend([share.as_str(), "tests"]);
-        }
-        steps.push(python.pytest(true, &args));
+        steps.push(step(&[
+            "cargo",
+            "test",
+            "--locked",
+            "--manifest-path",
+            "web/Cargo.toml",
+        ]));
+        steps.push(cargo("test", &TABLES));
     }
     if chosen.rules {
-        let files = rules_files(root)?;
-        let files: Vec<&str> = files.iter().map(String::as_str).collect();
-        steps.push(python.pytest(true, &files));
+        let mut words = [&TABLES[..], &["--"]].concat();
+        words.extend(NOT_RULES.iter().flat_map(|file| ["--skip", *file]));
+        steps.push(cargo("test", &words));
     }
     if chosen.all || chosen.core {
         steps.push(step(&[
@@ -248,29 +162,34 @@ fn plan(root: &Path, chosen: &Options, python: &Python) -> Result<Vec<Step>, Str
         ]));
         steps.push(cargo("test", &[]));
         steps.push(cargo("clippy", &["--all-targets", "--", "-D", "warnings"]));
+        // An ordinary run leaves these two files of tests out. Named beside --all-targets
+        // they are left out too, without a word, so they have a run of their own.
+        let named = ["--test", "play", "--test", "proofs"];
+        steps.push(cargo(
+            "clippy",
+            &[&named[..], &["--", "-D", "warnings"]].concat(),
+        ));
+    }
+    if chosen.all || chosen.studio || chosen.studio_book {
+        // Studio's tests start this program. Building it here keeps them off a missing
+        // or an out-of-date one.
+        steps.push(cargo("build", &["--bin", "enedi_host"]));
     }
     if chosen.all || chosen.studio {
-        steps.push(studio(python, None));
+        steps.push(studio(None));
     }
     if chosen.studio_book {
-        steps.push(studio(python, Some(STUDIO_BOOK)));
+        steps.push(studio(Some(STUDIO_BOOK)));
     }
     if chosen.all {
-        steps.push(python.pytest(false, &[STUDIO_REPEATS]));
+        steps.push(cargo("test", &PROOFS));
     }
-    Ok(steps)
+    steps
 }
 
-/// A line with a tool's own counts: cargo's for each target, or pytest's last one.
+/// A line with cargo's own counts, one for each test target.
 fn is_summary(line: &str) -> bool {
-    let counts = [" passed", " failed", " skipped", " error"];
     line.starts_with("test result:")
-        || (line.contains(" in ")
-            && line
-                .trim_start_matches('=')
-                .trim_start()
-                .starts_with(|ch: char| ch.is_ascii_digit())
-            && counts.iter().any(|word| line.contains(word)))
 }
 
 /// Print what the process prints, as it prints it, and keep the lines with counts.
@@ -330,7 +249,7 @@ pub fn main(root: &Path, args: &[String]) -> Result<i32, String> {
     if !root.join("core/Cargo.toml").is_file() {
         return Err(format!("{} has no core/Cargo.toml", root.display()));
     }
-    let steps = plan(root, &chosen, &Python::find())?;
+    let steps = plan(&chosen);
     if chosen.list {
         steps.iter().for_each(|step| println!("{}", step.line()));
         return Ok(0);
@@ -353,11 +272,7 @@ mod tests {
 
     fn lines(args: &[&str]) -> Vec<String> {
         let args: Vec<String> = args.iter().map(|arg| (*arg).to_string()).collect();
-        let python = Python {
-            program: "python".to_string(),
-            side_by_side: true,
-        };
-        let steps = plan(&repo(), &options(&args).unwrap(), &python).unwrap();
+        let steps = plan(&options(&args).unwrap());
         steps.iter().map(Step::line).collect()
     }
 
@@ -370,33 +285,49 @@ mod tests {
                 assert!(whole.contains(&line), "{line}");
             }
         }
-        assert!(whole[0].contains("--bin enedi_host --example test_table"));
-        assert!(whole.last().unwrap().ends_with(STUDIO_REPEATS));
+        assert!(whole.iter().any(|line| line.ends_with("--test play")));
+        assert!(whole.last().unwrap().contains("--test proofs"));
         assert!(whole
             .iter()
             .any(|line| line.starts_with("$ (working-directory: studio) ")));
-        assert!(whole.contains(
-            &"$ cargo clippy --locked --manifest-path core/Cargo.toml --all-targets -- -D warnings"
-                .to_string()
-        ));
+        for targets in ["--all-targets", "--test play --test proofs"] {
+            let clippy = format!(
+                "$ cargo clippy --locked --manifest-path core/Cargo.toml {targets} -- -D warnings"
+            );
+            assert!(whole.contains(&clippy), "{clippy}");
+        }
     }
 
+    /// A file that starts the table program and is not left out would run on Windows,
+    /// and a name here that no file has would leave nothing out.
     #[test]
-    fn the_parts_of_the_engine_suite_run_the_website_once() {
-        let first = lines(&["--engine", "--part", "1/4"]);
-        let second = lines(&["--engine", "--part", "2/4"]);
-        assert_eq!((first.len(), second.len()), (3, 2));
-        assert!(second[1].ends_with("--part=2/4 tests"));
+    fn the_rules_slice_leaves_out_the_files_that_start_the_table_program() {
+        let folder = repo().join("core/tests/play");
+        let mut unused = NOT_RULES.to_vec();
+        for file in std::fs::read_dir(folder).unwrap() {
+            let path = file.unwrap().path();
+            let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+            let left_out = |start: &&str| format!("{name}::").starts_with(*start);
+            unused.retain(|start| !left_out(start));
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            if text.contains("use crate::program::") && text.contains("#[test]") {
+                assert!(NOT_RULES.iter().any(left_out), "{name}");
+            }
+        }
+        assert_eq!(unused, Vec::<&str>::new());
+        let rules = lines(&["--rules"]);
+        assert_eq!(rules.len(), 1);
+        assert!(
+            rules[0].contains("--test play -- --skip gm_hand::"),
+            "{rules:?}"
+        );
     }
 
     #[test]
     fn a_wrong_argument_is_refused() {
-        for args in [
-            &["--par"][..],
-            &["--engine", "--part"],
-            &["--engine", "--part", "5/4"],
-            &["--part", "1/4"],
-        ] {
+        for args in [&["--par"][..], &["--engine", "--part", "1/4"]] {
             let args: Vec<String> = args.iter().map(|arg| (*arg).to_string()).collect();
             assert!(options(&args).is_err(), "{args:?}");
         }
@@ -413,8 +344,6 @@ mod tests {
     #[test]
     fn counts_come_from_the_summary_lines() {
         assert!(is_summary("test result: ok. 3 passed; 0 failed"));
-        assert!(is_summary("663 passed, 1 skipped in 201.40s (0:03:21)"));
-        assert!(is_summary("== 1 failed, 2 passed in 0.10s =="));
         assert!(!is_summary("test saves ... ok"));
         assert!(!is_summary("the write failed in the store"));
     }

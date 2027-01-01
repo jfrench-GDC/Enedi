@@ -1,0 +1,96 @@
+{
+  "about": "Roll a fixed pool of d10s and succeed on net successes at the difficulty. Each face at or over ``value.difficulty`` is a success. Ones cancel one success each through ``cancel_ones`` on the successes mode. Net successes of one or more mark the pass. Zero net with any ones is a botch and leaves the mark alone, as does a plain miss with no ones. The instrument stays unset so a seat can offer the roll. Exploding tens, soak, willpower, initiative, and health penalties stay on the catalog. Vampire and World of Darkness overlays stay authored there. The other seat is not read.",
+  "defaults": {"difficulty": 6, "dice": 5},
+  "book": {
+    "version": 1,
+    "revision": "m2-storyteller-roll",
+    "procedures": [
+      {
+        "id": "roll",
+        "label": "Pool roll",
+        "actor": "self",
+        "steps": [
+          {
+            "op": "roll",
+            "as": "die",
+            "count": {"lit": {"$": "dice"}},
+            "sides": 10,
+            "mode": "successes",
+            "success_at": {"ref": "value.difficulty"},
+            "cancel_ones": true
+          },
+          {
+            "op": "set",
+            "name": "successes",
+            "type": "number",
+            "value": {"read": "die", "reading": "successes"}
+          },
+          {
+            "op": "set",
+            "name": "ones",
+            "type": "number",
+            "value": {
+              "calc": "sub",
+              "of": [
+                {"read": "die", "reading": "count", "at": {"lit": 1}},
+                {"read": "die", "reading": "count", "at": {"lit": 2}}
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {"calc": "gte", "of": [{"ref": "successes"}, {"lit": 1}]}
+          },
+          {
+            "op": "set",
+            "name": "botch",
+            "type": "boolean",
+            "value": {
+              "all": [
+                {"calc": "eq", "of": [{"ref": "successes"}, {"lit": 0}]},
+                {"calc": "gt", "of": [{"ref": "ones"}, {"lit": 0}]}
+              ]
+            }
+          },
+          {
+            "op": "branch",
+            "when": {"ref": "success"},
+            "then": [{"op": "adjust", "resource": "mark", "amount": {"lit": 1}}]
+          },
+          {"op": "set", "name": "mark", "type": "number", "value": {"ref": "resource.mark"}},
+          {"op": "commit"}
+        ],
+        "inputs": [],
+        "outputs": [
+          {"name": "successes", "type": "number"},
+          {"name": "ones", "type": "number"},
+          {"name": "success", "type": "boolean"},
+          {"name": "botch", "type": "boolean"},
+          {"name": "mark", "type": "number"}
+        ],
+        "player_action": true
+      }
+    ],
+    "resources": [
+      {"id": "mark", "label": "Mark", "min": 0, "max": 9, "initial": 0, "owner": "personal"},
+      {
+        "id": "hp",
+        "label": "Hit points",
+        "min": 0,
+        "max": 99,
+        "initial": 10,
+        "owner": "personal"
+      }
+    ],
+    "values": [
+      {
+        "id": "difficulty",
+        "label": "Difficulty",
+        "type": "number",
+        "initial": {"$": "difficulty"}
+      }
+    ]
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "about": "Commit lantern notes from this seat's hand and mark the struggle. Each seat starts with a personal hand holding ``lantern_notes``. Playing it moves the card into that seat's spent pile and raises that seat's mark. A missing card is refused before anything moves. The opposition pile stays hidden from the other seats. The other seat's mark stays zero.",
+  "book": {
+    "version": 1,
+    "revision": "m2-lantern-card",
+    "procedures": [
+      {
+        "id": "interpret",
+        "label": "Interpret the mark",
+        "actor": "self",
+        "steps": [
+          {"op": "move", "card": "lantern_notes", "from": "hand", "to": "spent"},
+          {"op": "adjust", "resource": "mark", "amount": {"lit": 1}}
+        ],
+        "inputs": [],
+        "outputs": [],
+        "available": {"calc": "eq", "of": [{"ref": "resource.mark"}, {"lit": 0}]},
+        "player_action": true
+      }
+    ],
+    "resources": [{"id": "mark", "label": "Mark", "min": 0, "max": 9, "initial": 0, "owner": "personal"}],
+    "zones": [
+      {"id": "hand", "initial": ["lantern_notes"], "owner": "personal", "visibility": "owner"},
+      {"id": "spent", "initial": [], "owner": "personal", "visibility": "owner"},
+      {
+        "id": "opposition",
+        "initial": ["tangled_mark"],
+        "owner": "opposition",
+        "visibility": "owner"
+      }
+    ],
+    "cards": [
+      {"id": "lantern_notes", "label": "Lantern Notes", "icons": {"scroll": 2, "tentacle": 1}},
+      {"id": "tangled_mark", "label": "Tangled Mark", "icons": {"scroll": 1, "tentacle": 2}}
+    ]
+  }
+}

@@ -16,9 +16,9 @@ requirements:
   - negative_control
   - persistence_test
   evidence:
-    behavioural_test: engine/tests/test_executable_play.py::TestExecutablePlay::test_each_authored_field_changes_play
-    negative_control: engine/tests/test_executable_play.py::TestExecutablePlay::test_an_unrelated_play_stays_when_a_field_changes
-    persistence_test: engine/tests/test_executable_play.py::TestExecutablePlay::test_an_authored_field_survives_save_and_reopen
+    behavioural_test: cargo:core/tests/play/executable_play.rs::each_authored_field_changes_play
+    negative_control: cargo:core/tests/play/executable_play.rs::an_unrelated_play_stays_when_a_field_changes
+    persistence_test: cargo:core/tests/play/executable_play.rs::an_authored_field_survives_save_and_reopen
   status: complete
   notes: 'Owners, fields, facts, tracks, resources, dice, zones, decks, object types, templates, places,
     connections, climates, clocks, tables, procedures, actions, seats, book entries, and book links each
@@ -40,8 +40,8 @@ requirements:
   - behavioural_test
   - persistence_test
   evidence:
-    behavioural_test: engine/tests/test_authoring_roundtrip.py::AuthoringRoundTrip::test_the_document_ruleset_and_host_plan_keep_one_play
-    persistence_test: engine/tests/test_authoring_roundtrip.py::AuthoringRoundTrip::test_reopening_the_document_and_the_campaign_keeps_the_play
+    behavioural_test: cargo:core/tests/play/authoring_roundtrip.rs::the_document_ruleset_and_host_plan_keep_one_play
+    persistence_test: cargo:core/tests/play/authoring_roundtrip.rs::reopening_the_document_and_the_campaign_keeps_the_play
   status: complete
   notes: 'The saved authoring_v2 document, the Rust ruleset, and the installed host plan keep the same
     identities, and search spends actor.light from 1 to 0. Reopening the document and the campaign keeps
@@ -59,8 +59,8 @@ requirements:
   - behavioural_test
   - negative_control
   evidence:
-    behavioural_test: engine/tests/test_command_path.py::TestCommandPath::test_rehearsal_and_live_play_agree_on_guard_call_interrupt_timing_and_progression
-    negative_control: engine/tests/test_command_path.py::TestCommandPath::test_a_refused_guard_leaves_state_and_keeps_an_unrelated_offer
+    behavioural_test: cargo:core/tests/play/command_path.rs::rehearsal_and_live_play_agree_on_guard_call_interrupt_timing_and_progression
+    negative_control: cargo:core/tests/play/command_path.rs::a_refused_guard_leaves_state_and_keeps_an_unrelated_offer
   status: complete
   notes: 'Rehearsal and live play agree on a sealed guard, a nested call, an interruption, a before window,
     and a progression. The agreement is not the check margin. A refused guard leaves the opening balances
@@ -74,7 +74,7 @@ requirements:
   required_evidence:
   - behavioural_test
   evidence:
-    behavioural_test: engine/tests/test_table_authority.py::LiveTable::test_a_logged_turn_replays_after_a_condition_expires
+    behavioural_test: cargo:core/tests/play/table_authority.rs::a_logged_turn_replays_after_a_condition_expires
   status: complete
   notes: 'The logged-turn test rolls back a failed log, records the turn, and replays it.'
 - id: P0-B
@@ -84,7 +84,7 @@ requirements:
   required_evidence:
   - behavioural_test
   evidence:
-    behavioural_test: engine/tests/test_table_authority.py::LiveTable::test_a_campaign_outlives_the_book_it_began_from
+    behavioural_test: cargo:core/tests/play/table_authority.rs::a_campaign_outlives_the_book_it_began_from
   status: complete
   notes: 'A campaign plays, reopens and replays after the book it began from is rewritten and deleted.'
 - id: '01'
@@ -106,7 +106,7 @@ requirements:
   required_evidence:
   - behavioural_test
   evidence:
-    behavioural_test: engine/tests/test_table_authority.py::LiveTable::test_a_suspended_action_survives_restart_and_a_repeated_answer
+    behavioural_test: cargo:core/tests/play/table_authority.rs::a_suspended_action_survives_restart_and_a_repeated_answer
   status: complete
   notes: 'The test plays a pinned campaign on the Rust table and resumes the paused procedure after a restart.'
 - id: '03'
@@ -119,7 +119,7 @@ requirements:
   - persistence_test
   evidence:
     behavioural_test: cargo:core/tests/old_saves.rs::an_unknown_pin_is_refused
-    persistence_test: engine/tests/test_table_authority.py::LiveTable::test_a_campaign_outlives_the_book_it_began_from
+    persistence_test: cargo:core/tests/play/table_authority.rs::a_campaign_outlives_the_book_it_began_from
   status: complete
   notes: 'An unknown executor is refused and the save is unchanged. A campaign whose book is gone keeps the rules it
     was pinned to.'
@@ -131,7 +131,7 @@ requirements:
   required_evidence:
   - behavioural_test
   evidence:
-    behavioural_test: engine/tests/test_live_dice.py::TestLiveDice::test_custom_faces_a_condition_modifier_and_one_turn_expiry_survive_a_reload
+    behavioural_test: cargo:core/tests/play/live_dice.rs::custom_faces_a_condition_modifier_and_one_turn_expiry_survive_a_reload
   status: complete
   notes: Custom faces, the frightened modifier, and one-turn expiry each survive a reload in that test.
 - id: '05'
@@ -141,7 +141,7 @@ requirements:
   required_evidence:
   - behavioural_test
   evidence:
-    behavioural_test: engine/tests/test_automation_modes.py::FourModes::test_requirement_05_each_mode_waits_for_whoever_it_names
+    behavioural_test: cargo:core/tests/play/automation_modes.rs::requirement_05_each_mode_waits_for_whoever_it_names
   status: complete
   notes: 'The test runs Automated, Assisted, Manual, and Adjudicated on the Rust table.'
 - id: '06'
@@ -152,7 +152,7 @@ requirements:
   required_evidence:
   - behavioural_test
   evidence:
-    behavioural_test: engine/tests/test_installed_compile.py::InstalledCompile::test_valid_costs_guards_and_helpers_compile
+    behavioural_test: cargo:core/tests/play/installed_compile.rs::valid_costs_guards_and_helpers_compile
   status: complete
   notes: The test compiles the harbour rules on the installed wheel and checks a cost, a guard, and a helper.
 - id: '07'
@@ -163,7 +163,7 @@ requirements:
   required_evidence:
   - behavioural_test
   evidence:
-    behavioural_test: engine/tests/test_nested_procedures.py::TestNestedProcedures::test_a_manual_helper_keeps_its_output_until_someone_continues
+    behavioural_test: cargo:core/tests/play/nested_procedures.rs::a_manual_helper_keeps_its_output_until_someone_continues
   status: complete
   notes: The helper's own output stays suspended until resume, and the caller then reads that result.
 - id: 08
@@ -174,7 +174,7 @@ requirements:
   required_evidence:
   - behavioural_test
   evidence:
-    behavioural_test: engine/tests/test_table_authority.py::LiveTable::test_seated_replay_keeps_both_players_the_gm_and_a_reload
+    behavioural_test: cargo:core/tests/play/table_authority.rs::seated_replay_keeps_both_players_the_gm_and_a_reload
   status: complete
   notes: 'The seated replay keeps both players and the GM across reloads, and a changed hit-point total is rejected.'
 - id: R1
@@ -185,7 +185,7 @@ requirements:
   required_evidence:
   - behavioural_test
   evidence:
-    behavioural_test: engine/tests/test_ownership_ledger.py::OwnershipLedger::test_each_row_names_the_caller_the_owner_the_regression_and_the_removal
+    behavioural_test: cargo:core/tests/play/nothing_left_over.rs::each_row_names_the_caller_the_owner_the_regression_and_the_removal
   status: complete
   notes: 'Each ledger row names what the Python part was, the Rust owner, the regression, and the removal condition. M6
     met every condition.'
@@ -201,9 +201,9 @@ requirements:
   - negative_control
   - receipt_test
   evidence:
-    behavioural_test: engine/tests/test_table_authority.py::LiveTable::test_a_refused_command_keeps_its_id_when_the_table_changes
+    behavioural_test: cargo:core/tests/play/table_authority.rs::a_refused_command_keeps_its_id_when_the_table_changes
     negative_control: cargo:core/tests/campaign_command.rs::command_schema_is_required_and_unknown_versions_are_refused
-    receipt_test: engine/tests/test_table_authority.py::LiveTable::test_play_answer_cancel_and_end_turn_each_return_one_receipt
+    receipt_test: cargo:core/tests/play/table_authority.rs::play_answer_cancel_and_end_turn_each_return_one_receipt
   status: complete
   notes: 'The same id returns the stored refusal after the campaign changes, and a different payload conflicts. Schema
     1 is required and schema 2 is refused. Play, answer, cancel, and end turn each return one receipt with
@@ -217,7 +217,7 @@ requirements:
   required_evidence:
   - behavioural_test
   evidence:
-    behavioural_test: engine/tests/test_nothing_left_over.py::test_requirement_r3_rust_alone_decides_and_no_other_rules_engine_is_here
+    behavioural_test: cargo:core/tests/play/nothing_left_over.rs::requirement_r3_rust_alone_decides_and_no_other_rules_engine_is_here
   status: complete
   notes: 'The named test plays a table with a trap where Python would be, and refuses what cannot be paid. It then
     checks that no Python rules, no Rust package for Python and no import of one is left. The table host
@@ -233,8 +233,8 @@ requirements:
   - negative_control
   - legacy_host_test
   evidence:
-    behavioural_test: engine/tests/test_table_authority.py::LiveTable::test_the_first_screen_comes_from_the_pinned_rules
-    negative_control: engine/tests/test_nothing_left_over.py::test_requirement_r4_the_rules_are_inside_the_host_and_others_get_no_screen
+    behavioural_test: cargo:core/tests/play/table_authority.rs::the_first_screen_comes_from_the_pinned_rules
+    negative_control: cargo:core/tests/play/nothing_left_over.rs::requirement_r4_the_rules_are_inside_the_host_and_others_get_no_screen
     legacy_host_test: cargo:core/tests/old_saves.rs::requirement_r6_a_save_pinned_to_python_is_refused_and_left_alone
   status: complete
   notes: 'The executor is stored before the first projection. That projection''s resources and clocks come from Rust.
@@ -250,7 +250,7 @@ requirements:
   required_evidence:
   - behavioural_test
   evidence:
-    behavioural_test: engine/tests/test_table_authority.py::LiveTable::test_replay_keeps_the_roller_stream_and_refuses_a_stale_ticket_again
+    behavioural_test: cargo:core/tests/play/table_authority.rs::replay_keeps_the_roller_stream_and_refuses_a_stale_ticket_again
   status: complete
   notes: 'Replay runs in Rust alone, which builds the fingerprint and returns the verdict. A rolled-back save is
     absent, a stale ticket is rejected again, and the roller stream matches. The local-Mac gate sentence stays
@@ -279,8 +279,8 @@ requirements:
   - behavioural_test
   - definition_test
   evidence:
-    behavioural_test: engine/tests/test_table_authority.py::LiveTable::test_the_studio_report_matches_the_host_plan_and_the_seat_offers
-    definition_test: engine/tests/test_installed_compile.py::InstalledCompile::test_a_book_with_no_procedures_keeps_its_definitions_and_book_links
+    behavioural_test: cargo:core/tests/play/table_authority.rs::the_studio_report_matches_the_host_plan_and_the_seat_offers
+    definition_test: cargo:core/tests/play/installed_compile.rs::a_book_with_no_procedures_keeps_its_definitions_and_book_links
   status: complete
   notes: 'The Studio report, the host plan, and the seat offers name the same plays. A book with no procedures keeps
     characters, kit, world, an engine value, seats, and book links. The procedure-only importer still refuses
@@ -300,8 +300,8 @@ requirements:
   - behavioural_test
   - browser_test
   evidence:
-    behavioural_test: engine/tests/test_table_authority.py::LiveTable::test_a_seated_id_is_stored_once_across_desks_seats_and_a_failed_save
-    browser_test: playwright:e2e/tables/ids.spec.ts::the browser reuses a player id, a GM id, and every outstanding id
+    behavioural_test: cargo:core/tests/play/table_authority.rs::a_seated_id_is_stored_once_across_desks_seats_and_a_failed_save
+    browser_test: cargo:e2e/tests/tables/main.rs::chromium::the_browser_reuses_a_player_id_a_gm_id_and_every_outstanding_id
   status: complete
   notes: 'Both desks store one id, a failed save leaves no replay entry, a stale ticket is rejected on replay, two
     seats keep their own ids across a reconnect, a refusal is stored in the action log, and a command with no
@@ -327,7 +327,7 @@ requirements:
   required_evidence:
   - behavioural_test
   evidence:
-    behavioural_test: engine/tests/test_command_path.py::TestCommandPath::test_compile_evaluate_execute_project_and_replay_stay_separate
+    behavioural_test: cargo:core/tests/play/command_path.rs::compile_evaluate_execute_project_and_replay_stay_separate
   status: complete
   notes: >-
     Accepted against 1b5b811. The bound test calls compilation, evaluation,
@@ -342,7 +342,7 @@ requirements:
   required_evidence:
   - behavioural_test
   evidence:
-    behavioural_test: engine/tests/test_table_desk.py::test_requirement_26_an_attached_rules_table_plays_saves_and_restarts_without_python
+    behavioural_test: cargo:core/tests/play/table_desk.rs::requirement_26_an_attached_rules_table_plays_saves_and_restarts_without_python
   status: complete
   notes: 'A table with attached rules plays, saves and restarts on the native host with no Python. The named test puts
     a trap where the interpreter would be, and nothing touches the trap, also when a save on the Python rules
@@ -357,14 +357,14 @@ requirements:
   required_evidence:
   - behavioural_test
   evidence:
-    behavioural_test: engine/tests/test_m5_requirements.py::test_requirement_27_the_studio_model_works_across_its_parts
+    behavioural_test: cargo:core/tests/proofs.rs::requirement_27_the_studio_model_works_across_its_parts
   status: complete
   notes: >-
     The model is split by subject into the files in studio/src/model. The bound
     test adds places, features, people, items, threats, sheets, facts, aims,
     clocks and sounds to a scenario, saves it, keeps a draft whose save was
     refused, opens it again and plays it on the native host. The browser tests
-    in e2e/tests/studio-pages.spec.ts write and save in Wasm. The
+    in e2e/tests/studio_pages.rs write and save in Wasm. The
     independent review is done, and M5 was signed off on 28 December 2026.
 
 - id: '28'
@@ -374,7 +374,7 @@ requirements:
   required_evidence:
   - behavioural_test
   evidence:
-    behavioural_test: engine/tests/test_m5_requirements.py::test_requirement_28_one_way_to_save_load_import_and_version
+    behavioural_test: cargo:core/tests/proofs.rs::requirement_28_one_way_to_save_load_import_and_version
   status: complete
   notes: 'The bound test runs the M3 store tests (saves, migration, versions and recovery) and the M5 proofs: import,
     export in YAML and JSON, copy, pack conversion, publication, install, pinned versions, stale and failed
@@ -388,7 +388,7 @@ requirements:
   required_evidence:
   - behavioural_test
   evidence:
-    behavioural_test: engine/tests/test_command_path.py::TestCommandPath::test_this_path_reads_the_rust_index_availability_and_status
+    behavioural_test: cargo:core/tests/play/command_path.rs::this_path_reads_the_rust_index_availability_and_status
   status: complete
 - id: '30'
   title: Remove obsolete code, redundant adapters, disconnected controls and unused flags
@@ -397,12 +397,12 @@ requirements:
   required_evidence:
   - behavioural_test
   evidence:
-    behavioural_test: engine/tests/test_nothing_left_over.py::test_requirement_30_nothing_is_kept_that_nobody_uses
-  status: partial
+    behavioural_test: cargo:core/tests/play/nothing_left_over.rs::requirement_30_nothing_is_kept_that_nobody_uses
+  status: complete
   notes: 'M6 removed the Python rules, their connector, the older browser desks, and the start options, settings and
     Studio controls that no longer did anything. The named test asks every start option, setting, build option
-    and Studio request for its other end, and finds one for each. This requirement stays partial until M7 has
-    done the same for the tools.'
+    and Studio request for its other end, and finds one for each. It does the same for every command, program and script
+    of the tools.'
 - id: '31'
   title: Standardise diagnostics, instrumentation and performance measurements
   acceptance:
@@ -429,7 +429,7 @@ requirements:
   required_evidence:
   - behavioural_test
   evidence:
-    behavioural_test: engine/tests/test_requirement_13_procedures.py
+    behavioural_test: cargo:core/tests/play/requirement_13_procedures.rs::requirement_13_*
   status: complete
   notes: The ten clauses each have a live test on an original book. Signed off by the product owner on 28 Dec 2026.
 - id: '14'
@@ -447,7 +447,7 @@ requirements:
   required_evidence:
   - behavioural_test
   evidence:
-    behavioural_test: engine/tests/test_requirement_14_resources.py
+    behavioural_test: cargo:core/tests/play/requirement_14_resources.rs::requirement_14_*
   status: complete
   notes: The nine clauses run on original books. One test covers object-owned balances and independent instances together. Signed off by the product owner on 28 Dec 2026.
 - id: '15'
@@ -464,7 +464,7 @@ requirements:
   required_evidence:
   - behavioural_test
   evidence:
-    behavioural_test: engine/tests/test_requirement_15_timing.py
+    behavioural_test: cargo:core/tests/play/requirement_15_timing.rs::requirement_15_*
   status: complete
   notes: The eight clauses each have a live test on an original book. Signed off by the product owner on 28 Dec 2026.
 - id: '16'
@@ -483,7 +483,7 @@ requirements:
   required_evidence:
   - behavioural_test
   evidence:
-    behavioural_test: engine/tests/test_m2_requirements_16_17_19_20.py::Requirement16
+    behavioural_test: cargo:core/tests/play/requirements_16_17_19_20.rs::requirement_16_*
   status: complete
   notes: The ten clauses each have a live test on a blank book, with Python gameplay switched off. Signed off by the product owner on 28 Dec 2026.
 - id: '17'
@@ -502,7 +502,7 @@ requirements:
   required_evidence:
   - behavioural_test
   evidence:
-    behavioural_test: engine/tests/test_m2_requirements_16_17_19_20.py::Requirement17
+    behavioural_test: cargo:core/tests/play/requirements_16_17_19_20.rs::requirement_17_*
   status: complete
   notes: The ten clauses each have a live test on a blank book, with Python gameplay switched off. Signed off by the product owner on 28 Dec 2026.
 - id: '18'
@@ -521,7 +521,7 @@ requirements:
   required_evidence:
   - behavioural_test
   evidence:
-    behavioural_test: engine/tests/test_requirement_18_dice.py
+    behavioural_test: cargo:core/tests/play/requirement_18_dice.rs::requirement_18_*
   status: complete
   notes: The ten clauses each have a live test on an original book. Signed off by the product owner on 28 Dec 2026.
 - id: '19'
@@ -540,7 +540,7 @@ requirements:
   required_evidence:
   - behavioural_test
   evidence:
-    behavioural_test: engine/tests/test_m2_requirements_16_17_19_20.py::Requirement19
+    behavioural_test: cargo:core/tests/play/requirements_16_17_19_20.rs::requirement_19_*
   status: complete
   notes: The ten clauses each have a live test on a blank book, with Python gameplay switched off. Signed off by the product owner on 28 Dec 2026.
 - id: '20'
@@ -559,7 +559,7 @@ requirements:
   required_evidence:
   - behavioural_test
   evidence:
-    behavioural_test: engine/tests/test_m2_requirements_16_17_19_20.py::Requirement20
+    behavioural_test: cargo:core/tests/play/requirements_16_17_19_20.rs::requirement_20_*
   status: complete
   notes: The ten clauses each have a live test on a blank book, with Python gameplay switched off. Signed off by the product owner on 28 Dec 2026.
 - id: '21'
@@ -578,7 +578,7 @@ requirements:
   required_evidence:
   - behavioural_test
   evidence:
-    behavioural_test: engine/tests/test_m5_requirements.py::test_requirement_21_the_scenario_is_played_by_every_seat
+    behavioural_test: cargo:core/tests/proofs.rs::requirement_21_the_scenario_is_played_by_every_seat
   status: complete
   notes: >-
     The bound test runs eight Rust proofs on a table with attached rules. They
@@ -602,7 +602,7 @@ requirements:
   required_evidence:
   - behavioural_test
   evidence:
-    behavioural_test: engine/tests/test_m5_requirements.py::test_requirement_23_the_book_reads_the_rule_the_engine_runs
+    behavioural_test: cargo:core/tests/proofs.rs::requirement_23_the_book_reads_the_rule_the_engine_runs
   status: complete
   notes: >-
     The bound test runs the proofs in core and in Studio. An older book becomes
@@ -831,7 +831,7 @@ requirements:
   required_evidence:
   - behavioural_test
   evidence:
-    behavioural_test: engine/tests/test_requirement_50_regression.py
+    behavioural_test: cargo:core/tests/play/requirement_50_regression.rs::requirement_50_*
   status: complete
   notes: CP-01 to CP-09 run on three original books and the shipped dock. CP-01 also runs on the shipped rulesets that have checks. Signed off by the product owner on 28 Dec 2026.
 - id: '51'

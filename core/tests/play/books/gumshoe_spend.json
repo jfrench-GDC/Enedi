@@ -1,0 +1,40 @@
+{
+  "about": "Spend one point from this seat's investigative pool to buy an extra clue. No die is rolled. Evidence Collection is the pool. A pool of one or more pays the cost, then grants the declared extra fact. A pool of zero is refused before the spend, so the extra fact stays unset. The core clue stays on ``gumshoe_clue_document``. General ability tests, contests, damage, and Health or Stability refresh stay on the catalog. The other seat's pool is not read.",
+  "defaults": {"rating": 0},
+  "book": {
+    "version": 1,
+    "revision": "m2-gumshoe-spend",
+    "procedures": [
+      {
+        "id": "spend",
+        "label": "Spend for an extra clue",
+        "actor": "self",
+        "steps": [
+          {
+            "op": "emit",
+            "for": "scenario",
+            "event": "learn",
+            "payload": {"fact": "blotter-extra"}
+          }
+        ],
+        "inputs": [],
+        "outputs": [],
+        "cost": [{"resource": "rating", "amount": 1}],
+        "available": {"calc": "gte", "of": [{"ref": "resource.rating"}, {"lit": 1}]},
+        "player_action": true
+      }
+    ],
+    "resources": [
+      {
+        "id": "rating",
+        "label": "Evidence Collection",
+        "min": 0,
+        "max": 9,
+        "initial": {"$": "rating"},
+        "owner": "personal",
+        "sheet": {"investigative": "Evidence Collection"}
+      }
+    ],
+    "facts": ["blotter-extra"]
+  }
+}

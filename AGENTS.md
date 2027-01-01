@@ -58,11 +58,12 @@ Shared patterns and the token generator live in `design/system/`. Read that cata
 
 ## Verification you already have
 
-The agent gate is `cargo enedi gate` from the repository root. `--all` is the default. Run that before you call a result green. A narrower pytest path does not count as green. An open pytest from the repository root is not the Studio suite: that suite runs with working directory `engine/`. A skipped Studio `cargo test` is not this gate. The script runs the commands below, with the working directories and flags in `.github/workflows/tests.yml`, `.github/workflows/studio.yml` and `.github/workflows/core.yml`. With `pytest-xdist` installed it runs one test worker for each processor. Without it the same tests run one after another.
+The agent gate is `cargo enedi gate` from the repository root. `--all` is the default. Run that before you call a result green. One test file on its own does not count as green. A plain `cargo test` in `core/` leaves out the tables that people play (`--test play`) and the proofs that build Studio (`--test proofs`). The gate runs both. A skipped Studio `cargo test` is not this gate. The script runs the commands below, with the working directories and flags in `.github/workflows/tests.yml`, `.github/workflows/studio.yml` and `.github/workflows/core.yml`.
 
 - Rust core: `cargo test --locked --manifest-path core/Cargo.toml`
 - Golden tapes: `cargo test --locked --manifest-path core/Cargo.toml --test executor_tapes`
-- Engine and Studio tests: see `core/README.md` and `.github/workflows/`
+- Tables that people play: `cargo test --locked --manifest-path core/Cargo.toml --test play`
+- Studio tests: see `core/README.md` and `.github/workflows/`
 - Native screenshots: ignored `shoot_*` tests in `studio/src/main.rs` (see `design/baselines/README.md`)
 - Acceptance register: `cargo enedi acceptance`. It compares locks with `origin/main` and runs evidence for requirements marked complete. P1A-12 is complete only when every executable field changes play, an unrelated consumer stays put, and save/reload keeps the result.
 - Contrast: `cargo enedi contrast`

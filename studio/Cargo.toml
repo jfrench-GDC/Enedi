@@ -28,6 +28,9 @@ ureq = { version = "2", optional = true }
 sha2 = "0.10"
 web-time = "1"
 
+[dev-dependencies]
+enedi-browser = { path = "../e2e" }
+
 [features]
 default = ["native"]
 # What only a desktop build can do: the OS keychain, audio devices, blocking HTTP,

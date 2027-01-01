@@ -1,0 +1,76 @@
+{
+  "about": "Seal this seat to the live Frame digest. No die. The digest is read from the authored Frame pile. An empty Frame is refused before the write. ``digest`` remains accepted so an older caller still builds a document; the live Frame decides the sealed number. A seat that already holds a seal is not offered again. Each successful seal raises the shared matching-seal count. Catalog ``quorum_move`` still seals a builtin campaign. ``move_id`` and ``label`` default to the shipped Seal words.",
+  "book": {
+    "version": 1,
+    "revision": "m2-quorum-seal",
+    "procedures": [
+      {
+        "id": "seal",
+        "label": "Seal",
+        "actor": "self",
+        "steps": [
+          {
+            "op": "adjust",
+            "resource": "sealed",
+            "set": {"ref": "zone.frame", "reading": "digest"}
+          },
+          {"op": "adjust", "resource": "sealed_mark", "amount": {"lit": 1}},
+          {
+            "op": "adjust",
+            "resource": "matching_seals",
+            "set": {
+              "ref": "resource.sealed",
+              "reading": "matching",
+              "at": {"ref": "zone.frame", "reading": "digest"}
+            }
+          }
+        ],
+        "inputs": [],
+        "outputs": [],
+        "available": {
+          "all": [
+            {"calc": "gte", "of": [{"ref": "zone.frame", "reading": "digest"}, {"lit": 1}]},
+            {"calc": "eq", "of": [{"ref": "resource.sealed"}, {"lit": 0}]}
+          ]
+        },
+        "player_action": true
+      }
+    ],
+    "resources": [
+      {
+        "id": "sealed",
+        "label": "Sealed",
+        "min": 0,
+        "max": 281474976710655,
+        "initial": 0,
+        "owner": "personal"
+      },
+      {
+        "id": "sealed_mark",
+        "label": "Seal mark",
+        "min": 0,
+        "max": 9,
+        "initial": 0,
+        "owner": "personal"
+      },
+      {
+        "id": "matching_seals",
+        "label": "Matching seals",
+        "min": 0,
+        "max": 9,
+        "initial": 0,
+        "owner": "shared"
+      },
+      {
+        "id": "hp",
+        "label": "Hit points",
+        "min": 0,
+        "max": 99,
+        "initial": 10,
+        "owner": "personal"
+      }
+    ],
+    "zones": [{"id": "frame", "initial": [], "visibility": "public"}],
+    "cards": []
+  }
+}

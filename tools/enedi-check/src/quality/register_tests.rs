@@ -8,7 +8,6 @@ use std::sync::Mutex;
 use serde_json::json;
 
 use super::*;
-use crate::quality::python;
 use crate::tempdir::TempDir;
 
 pub fn repo() -> PathBuf {
@@ -17,6 +16,15 @@ pub fn repo() -> PathBuf {
         .nth(2)
         .unwrap()
         .to_path_buf()
+}
+
+fn validate(
+    now: &Register,
+    base: Option<&Register>,
+    root: &Path,
+    run: Option<Runner>,
+) -> Vec<String> {
+    validate_at(now, base, root, run, None)
 }
 
 fn committed() -> Register {
@@ -420,7 +428,7 @@ fn dropping_evidence_and_updating_the_lock_is_rejected() {
     ));
 }
 
-const PYTEST: &str = "def test_named():\n    assert 'FIXTURE-1' == 'FIXTURE-1'\n";
+const PASSING: &str = "#[test]\nfn named() { assert_eq!(\"FIXTURE-1\", \"FIXTURE-1\"); }\n";
 
 /// The errors of one complete requirement whose evidence is `evidence`: category, spec, source.
 fn complete(evidence: &[(&str, &str, &str)], run: Runner) -> (Vec<String>, TempDir) {
@@ -432,14 +440,11 @@ fn complete(evidence: &[(&str, &str, &str)], run: Runner) -> (Vec<String>, TempD
         fs::write(path, text).unwrap();
     };
     for (_, spec, source) in evidence {
-        let named = evidence::split(spec);
-        write(named.file, source);
-        if named.kind == Kind::Cargo {
-            write(
-                "core/Cargo.toml",
-                "[package]\nname = 'fixture'\nversion = '0.0.0'\n",
-            );
+        let file = evidence::split(spec).map_or(*spec, |named| named.file);
+        if let Some(folder) = evidence::parts(file).first().filter(|name| *name != "..") {
+            evidence::fixture_crate(&root.join(folder));
         }
+        write(file, source);
     }
     let acceptance = list(&["A fixture requirement"]);
     let categories: Vec<String> = evidence.iter().map(|item| item.0.to_string()).collect();
@@ -478,37 +483,49 @@ const REUSED: &str =
 fn valid_evidence_allows_completion_and_each_test_runs() {
     let source = |name: &str| {
         format!(
-            "from pathlib import Path\ndef test_it():\n    assert 'FIXTURE-1'\n    \
-             Path('ran-{name}').write_text('ok')\n"
+            "#[test]\nfn it() {{\n    let _id = \"FIXTURE-1\";\n    \
+             std::fs::write(\"ran-{name}\", \"ok\").unwrap();\n}}\n"
         )
     };
     let (one, two) = (source("one"), source("two"));
     let (errors, dir) = complete(
         &[
-            ("behavioural_test", "tests/test_one.py", &one),
-            ("negative_control", "tests/test_two.py", &two),
+            ("behavioural_test", "cargo:core/tests/one.rs::it", &one),
+            ("negative_control", "cargo:core/tests/two.rs::it", &two),
         ],
         &evidence::run,
     );
-    assert_eq!(errors, Vec::<String>::new(), "with {}", python());
-    assert!(dir.path().join("ran-one").is_file());
-    assert!(dir.path().join("ran-two").is_file());
+    assert_eq!(errors, Vec::<String>::new());
+    assert!(dir.path().join("core/ran-one").is_file());
+    assert!(dir.path().join("core/ran-two").is_file());
 }
 
 #[test]
 fn the_same_collected_test_cannot_satisfy_two_categories() {
-    let source = format!("{PYTEST}\ndef test_named_too():\n    pass\n");
+    let source = format!("{PASSING}#[test]\nfn named_too() {{}}\n");
     let errors = real(&[
-        ("behavioural_test", "tests/test_one.py", &source),
-        ("persistence_test", "tests/test_one.py::test_named", &source),
+        (
+            "behavioural_test",
+            "cargo:core/tests/one.rs::named*",
+            &source,
+        ),
+        (
+            "persistence_test",
+            "cargo:core/tests/one.rs::named",
+            &source,
+        ),
     ]);
     assert_eq!(errors, [REUSED]);
     // A shorter test name is a different test.
     let errors = real(&[
-        ("behavioural_test", "tests/test_one.py::test_named", &source),
+        (
+            "behavioural_test",
+            "cargo:core/tests/one.rs::named",
+            &source,
+        ),
         (
             "persistence_test",
-            "tests/test_one.py::test_named_too",
+            "cargo:core/tests/one.rs::named_too",
             &source,
         ),
     ]);
@@ -516,58 +533,53 @@ fn the_same_collected_test_cannot_satisfy_two_categories() {
 }
 
 #[test]
-fn one_browser_or_rust_test_under_two_names_is_one_test() {
-    let browser = "test('joins', () => {\n  // FIXTURE-1\n});\n";
+fn one_rust_test_under_two_names_is_one_test() {
     let rust = "fn saves() {\n    let _name = \"FIXTURE-1\";\n}\n";
-    for evidence in [
-        [
-            (
-                "behavioural_test",
-                "playwright:e2e/tests/journey.spec.ts",
-                browser,
-            ),
-            (
-                "persistence_test",
-                "playwright:e2e/tests/journey.spec.ts::joins",
-                browser,
-            ),
-        ],
-        [
-            ("behavioural_test", "cargo:core/tests/saves.rs::saves", rust),
-            (
-                "persistence_test",
-                "cargo:core/./tests/saves.rs::saves",
-                rust,
-            ),
-        ],
-    ] {
-        assert_eq!(complete(&evidence, &|_, _| Ok(())).0, [REUSED]);
-    }
+    let evidence = [
+        ("behavioural_test", "cargo:core/tests/saves.rs::saves", rust),
+        (
+            "persistence_test",
+            "cargo:core/./tests/saves.rs::saves",
+            rust,
+        ),
+    ];
+    assert_eq!(complete(&evidence, &|_, _| Ok(())).0, [REUSED]);
 }
 
 #[test]
 fn failed_skipped_empty_and_uncollected_tests_are_rejected() {
-    let skipped = format!("import pytest\n\n@pytest.mark.skip(reason='hidden')\n{PYTEST}");
-    let failing = PYTEST.replace("== 'FIXTURE-1'", "== 'closed'");
+    let named = "cargo:core/tests/a.rs::named";
+    let skipped = PASSING.replace("fn named", "#[ignore]\nfn named");
+    let failing = PASSING.replace("\"FIXTURE-1\");", "\"closed\");");
     for (spec, source, detail) in [
-        ("tests/test_a.py", failing.as_str(), "failed"),
-        ("tests/test_a.py", &skipped, "skipped"),
-        ("tests/test_a.py", "# FIXTURE-1\n", "collected no tests"),
-        ("tests/test_a.py::test_absent", PYTEST, "was not collected"),
+        (named, failing.as_str(), "failed"),
+        (named, &skipped, "skipped"),
+        (named, "// FIXTURE-1\n", "collected no tests"),
         (
-            "tests/test_a.py",
-            "def test_named(): pass\n",
-            "does not name FIXTURE-1",
+            "cargo:core/tests/a.rs::nam*",
+            "// FIXTURE-1\n",
+            "was not collected",
         ),
         (
-            "../test_a.py",
-            PYTEST,
+            "cargo:core/tests/a.rs::absent",
+            PASSING,
+            "was not collected",
+        ),
+        (named, "#[test]\nfn named() {}\n", "does not name FIXTURE-1"),
+        (
+            "cargo:core/tests/../../../a_test.rs::named",
+            PASSING,
             "marked complete without behavioural_test",
         ),
         (
             "cargo:core/tests/a.rs",
             "// FIXTURE-1\n",
             "needs a crate test name",
+        ),
+        (
+            "engine/tests/test_a.py",
+            "# FIXTURE-1\n",
+            "must be a test file that names FIXTURE-1",
         ),
     ] {
         let errors = real(&[("behavioural_test", spec, source)]);
@@ -580,7 +592,11 @@ fn failed_skipped_empty_and_uncollected_tests_are_rejected() {
 fn every_kind_of_evidence_is_run_once() {
     let seen = Mutex::new(Vec::new());
     let evidence = [
-        ("behavioural_test", "tests/test_behaviour.py", PYTEST),
+        (
+            "behavioural_test",
+            "cargo:core/tests/behaviour.rs::named",
+            PASSING,
+        ),
         (
             "negative_control",
             "cargo:core/tests/test_fixture.rs::test_fixture_1",
@@ -588,7 +604,7 @@ fn every_kind_of_evidence_is_run_once() {
         ),
         (
             "persistence_test",
-            "playwright:e2e/tests/journey.spec.ts",
+            "cargo:e2e/tests/journey.rs::chromium::joins",
             "// FIXTURE-1\n",
         ),
     ];
@@ -599,7 +615,7 @@ fn every_kind_of_evidence_is_run_once() {
     assert_eq!(errors, Vec::<String>::new());
     let mut seen = seen.into_inner().unwrap();
     // The tests run side by side, and the browser ones after them.
-    assert!(seen.last().unwrap().starts_with("playwright:"));
+    assert!(seen.last().unwrap().starts_with("cargo:e2e/"));
     seen.sort();
     let mut all: Vec<&str> = evidence.iter().map(|item| item.1).collect();
     all.sort_unstable();
@@ -660,11 +676,6 @@ fn the_app_package_holds_a_freshly_built_desk() {
 }
 
 #[test]
-fn the_site_browser_test_has_time_to_build() {
-    assert!(read("e2e/playwright.config.ts").contains("timeout: 180_000"));
-}
-
-#[test]
 fn acceptance_and_the_checker_require_the_product_owner() {
     let owners = read(".github/CODEOWNERS");
     for path in [
@@ -683,4 +694,56 @@ fn acceptance_and_the_checker_require_the_product_owner() {
             "{path}"
         );
     }
+}
+
+/// A repository whose first commit after the base names a pytest, with its file, and whose
+/// tip has neither the file nor another name for the evidence.
+fn with_an_older_pytest(text: &str) -> (Fixture, String) {
+    let fixture = Fixture::new(ONE, &[]);
+    let wording = ["The original sentence"];
+    let item = json!({
+        "id": "P1A-09", "title": "fixture", "acceptance": wording,
+        "required_evidence": ONE, "status": "complete",
+        "evidence": { "behavioural_test": "engine/tests/test_dice.py::Dice::test_rolls" },
+    });
+    let lock = json!({
+        "acceptance_sha256": acceptance_sha(&list(&wording)), "required_evidence": ONE,
+    });
+    fixture.write(&json!([item]), &json!({ "P1A-09": lock }), &[]);
+    let file = fixture.root().join("engine/tests/test_dice.py");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, text).unwrap();
+    git(fixture.root(), &["add", "engine"]);
+    fixture.commit();
+    let older = git_text(fixture.root(), &["rev-parse", "HEAD"]).unwrap();
+    git(fixture.root(), &["rm", "-q", "engine/tests/test_dice.py"]);
+    git(fixture.root(), &["commit", "-qm", "the file goes"]);
+    (fixture, older)
+}
+
+#[test]
+fn an_earlier_commit_may_name_the_pytest_it_held() {
+    let (fixture, older) = with_an_older_pytest("# P1A-09");
+    let read = |rev: &str, record_only: bool| {
+        let source = Source::Revision(rev.to_string());
+        check_with(fixture.root(), &source, record_only, &|_| None)
+    };
+    assert_eq!(read(&older, true), Vec::<String>::new());
+    // Nothing can run it, so a run of the evidence and the tip both refuse it.
+    let refused = "behavioural_test must be a test file that names P1A-09";
+    assert!(has(&read(&older, false), refused));
+    assert!(has(&read("HEAD", true), refused));
+    let tip = git_text(fixture.root(), &["rev-parse", "HEAD"]).unwrap();
+    assert!(has(&read(&tip, true), refused));
+    assert!(has(
+        &check_with(fixture.root(), &Source::Worktree, true, &|_| None),
+        refused
+    ));
+}
+
+#[test]
+fn an_earlier_pytest_that_does_not_name_the_requirement_is_rejected() {
+    let (fixture, older) = with_an_older_pytest("# another requirement");
+    let errors = check_with(fixture.root(), &Source::Revision(older), true, &|_| None);
+    assert!(has(&errors, "behavioural_test does not name P1A-09"));
 }

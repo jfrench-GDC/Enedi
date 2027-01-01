@@ -1,0 +1,77 @@
+{
+  "about": "Push yourself: pay authored stress, then roll one extra action die. Personal stress rises by ``value.push`` (default 2) before the dice. The pool is ``value.rating`` plus one extra d6, keep highest. A spend that would pass the track max is refused before the cost. Trauma fill stays on ``fitd_trauma_document``. The other seat is not read.",
+  "defaults": {"rating": 2, "stress": 0},
+  "book": {
+    "version": 1,
+    "revision": "m2-fitd-push-die",
+    "procedures": [
+      {
+        "id": "push",
+        "label": "Push yourself",
+        "actor": "self",
+        "steps": [
+          {"op": "adjust", "resource": "stress", "amount": {"ref": "value.push"}},
+          {
+            "op": "roll",
+            "as": "die",
+            "count": {"calc": "add", "of": [{"ref": "value.rating"}, {"lit": 1}]},
+            "sides": 6,
+            "mode": "sum",
+            "keep": "highest",
+            "keep_n": 1
+          },
+          {
+            "op": "set",
+            "name": "face",
+            "type": "number",
+            "value": {"read": "die", "reading": "highest"}
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {"calc": "gte", "of": [{"ref": "face"}, {"lit": 4}]}
+          },
+          {
+            "op": "branch",
+            "when": {"ref": "success"},
+            "then": [{"op": "adjust", "resource": "mark", "amount": {"lit": 1}}]
+          },
+          {"op": "set", "name": "stress", "type": "number", "value": {"ref": "resource.stress"}},
+          {"op": "set", "name": "mark", "type": "number", "value": {"ref": "resource.mark"}},
+          {"op": "commit"}
+        ],
+        "inputs": [],
+        "outputs": [
+          {"name": "face", "type": "number"},
+          {"name": "success", "type": "boolean"},
+          {"name": "stress", "type": "number"},
+          {"name": "mark", "type": "number"}
+        ],
+        "available": {
+          "calc": "lte",
+          "of": [
+            {"calc": "add", "of": [{"ref": "resource.stress"}, {"ref": "value.push"}]},
+            {"lit": 9}
+          ]
+        },
+        "player_action": true
+      }
+    ],
+    "resources": [
+      {
+        "id": "stress",
+        "label": "Stress",
+        "min": 0,
+        "max": 9,
+        "initial": {"$": "stress"},
+        "owner": "personal"
+      },
+      {"id": "mark", "label": "Mark", "min": 0, "max": 9, "initial": 0, "owner": "personal"}
+    ],
+    "values": [
+      {"id": "push", "label": "Push cost", "type": "number", "initial": 2},
+      {"id": "rating", "label": "Rating", "type": "number", "initial": {"$": "rating"}}
+    ]
+  }
+}

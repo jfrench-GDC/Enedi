@@ -49,6 +49,16 @@ sherpa-onnx = { version = "=2.0.4", optional = true }
 [target.'cfg(windows)'.dependencies]
 rusqlite = { version = "0.44.0", features = ["bundled", "backup"] }
 
+# These two are run by name: `cargo enedi gate --engine` plays the tables, and the
+# acceptance register runs the proofs, which build Studio.
+[[test]]
+name = "play"
+test = false
+
+[[test]]
+name = "proofs"
+test = false
+
 [dev-dependencies]
 # Unpacks the recorded games in tests/recorded.
 lzma-rust2 = "0.26.1"

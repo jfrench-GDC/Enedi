@@ -1,0 +1,19 @@
+{
+  "about": "Roll one die and replace this seat's pool with the face just shown. Face 1 is Brawn, face 2 is blank, face 3 is Finesse, and face 4 is Insight. A blank face leaves the pool empty. The die itself does not change, and the other seat's pool stays untouched. Opening an enemy blow stays on the catalog.",
+  "book": {
+    "version": 1,
+    "revision": "m2-open-pool",
+    "procedures": [
+      {
+        "id": "open_pool",
+        "label": "Open the pool",
+        "actor": "self",
+        "steps": [{"op": "pool"}],
+        "inputs": [],
+        "outputs": [],
+        "player_action": true
+      }
+    ],
+    "dice": [{"id": "iron", "cap": 1, "faces": [{"Brawn": 1}, {}, {"Finesse": 1}, {"Insight": 1}]}]
+  }
+}

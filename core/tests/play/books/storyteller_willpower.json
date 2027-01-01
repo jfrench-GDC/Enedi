@@ -1,0 +1,47 @@
+{
+  "about": "Spend one Willpower for one automatic success. No die. Catalog ``willpower_success`` adds one automatic success per point spent. This seat pays one from personal ``willpower`` through the cost, then raises personal ``successes`` by one. Willpower of zero is refused before the spend, so successes stay put. ``apply_willpower`` that boosts an existing roll, exploding tens, initiative, and health penalties stay on the catalog. Vampire and World of Darkness overlays stay authored there. The other seat is not read.",
+  "defaults": {"willpower": 1, "successes": 0},
+  "book": {
+    "version": 1,
+    "revision": "m2-storyteller-willpower",
+    "procedures": [
+      {
+        "id": "willpower",
+        "label": "Spend Willpower",
+        "actor": "self",
+        "steps": [{"op": "adjust", "resource": "successes", "amount": {"lit": 1}}],
+        "inputs": [],
+        "outputs": [],
+        "cost": [{"resource": "willpower", "amount": 1}],
+        "available": {"calc": "gte", "of": [{"ref": "resource.willpower"}, {"lit": 1}]},
+        "player_action": true
+      }
+    ],
+    "resources": [
+      {
+        "id": "willpower",
+        "label": "Willpower",
+        "min": 0,
+        "max": 10,
+        "initial": {"$": "willpower"},
+        "owner": "personal"
+      },
+      {
+        "id": "successes",
+        "label": "Successes",
+        "min": 0,
+        "max": 99,
+        "initial": {"$": "successes"},
+        "owner": "personal"
+      },
+      {
+        "id": "hp",
+        "label": "Hit points",
+        "min": 0,
+        "max": 99,
+        "initial": 10,
+        "owner": "personal"
+      }
+    ]
+  }
+}
