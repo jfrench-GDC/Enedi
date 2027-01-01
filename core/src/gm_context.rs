@@ -127,7 +127,7 @@ pub fn prompt_to<'a>(
         Some(outcome) => format!(
             "{speaker}\n\n{}\n{}{}{}",
             came_of_it(campaign, outcome),
-            bounds(campaign, &graph, person),
+            bounds(campaign, &graph, person, line),
             elsewhere(&graph, line, person),
             strangers(&graph, &unheard, person)
         ),
@@ -226,9 +226,62 @@ fn strangers(graph: &SceneGraph, unheard: &[String], person: Option<&str>) -> St
     )
 }
 
+/// How a person talks, looks and feels, said beside the line. A model that reads
+/// only their facts there has them say no more than facts, and deny their own face.
+/// What they feel is told of the people and places that the line names.
+fn manner(graph: &SceneGraph, person: &str, line: &str) -> String {
+    let name = graph.name(person);
+    let named = |other: &str| {
+        let last = other.split_whitespace().last().unwrap_or(other);
+        phrase_in_sentence(line, last)
+    };
+    let mut out: Vec<String> = [
+        (
+            "How {name} talks",
+            graph.notes_of(person, "voice").join("; "),
+        ),
+        (
+            "{name}'s manner",
+            graph.notes_of(person, "personality").join("; "),
+        ),
+        ("How {name} looks", graph.appearance(person)),
+    ]
+    .into_iter()
+    .map(|(label, words)| (label.replace("{name}", name), words))
+    .collect::<Vec<_>>()
+    .into_iter()
+    .chain(
+        graph
+            .people_known(person)
+            .into_iter()
+            .filter(|row| named(&row.name))
+            .map(|row| (format!("What {name} feels about {}", row.name), row.feels)),
+    )
+    .chain(
+        graph
+            .places_known(person)
+            .into_iter()
+            .filter(|(id, _)| named(graph.name(id)))
+            .map(|(id, _)| {
+                let label = format!("What {name} thinks of {}", graph.name(&id));
+                (label, graph.thinks_of(person, &id))
+            }),
+    )
+    .filter(|(_, words)| !words.is_empty())
+    .map(|(label, words)| format!(" {label}: {}.", words.trim_end_matches('.')))
+    .collect();
+    if !out.is_empty() {
+        out.push(format!(
+            " These are {name}'s own. Let them be heard in how {name} answers, and have {name} \
+             speak of them freely when asked, in new words."
+        ));
+    }
+    out.concat()
+}
+
 /// Who may speak and of what, said again beside the line. A small model holds to
 /// what it read last.
-fn bounds(campaign: &Value, graph: &SceneGraph, person: Option<&str>) -> String {
+fn bounds(campaign: &Value, graph: &SceneGraph, person: Option<&str>, line: &str) -> String {
     if let Some(person) = person {
         let name = graph.name(person);
         let known = knows(campaign, graph, person);
@@ -257,11 +310,12 @@ fn bounds(campaign: &Value, graph: &SceneGraph, person: Option<&str>) -> String 
             }
         };
         return format!(
-            "[Answer as {name}. All that {name} knows: {known}.{own} If that does not answer the \
-             player, {name} says so, in character, and guesses nothing. The player may be wrong or \
-             lying: {name} has never heard of a person, a thing or a deed that is not listed here \
-             or in GAME STATE, and says so. If the player speaks of doing something, {name} does \
-             not say that it would fail or be refused.{admits}]"
+            "[Answer as {name}.{} All the facts that {name} knows: {known}.{own} If a question of \
+             fact is not answered by those, {name} says so, in character, and guesses nothing. The \
+             player may be wrong or lying: {name} has never heard of a person, a thing or a deed \
+             that is not listed here or in GAME STATE, and says so. If the player speaks of doing \
+             something, {name} does not say that it would fail or be refused.{admits}]",
+            manner(graph, person, line)
         );
     }
     let mut counts = Vec::new();
@@ -609,7 +663,8 @@ fn system(campaign: &Value, graph: &SceneGraph, person: Option<&str>) -> String 
         None => out.push_str(SCENE),
         Some(name) => out.push_str(&format!(
             "THIS REPLY\nThe player is speaking to {name}. Answer as {name}, in their own voice, \
-             with at most a sentence of what they do. Nobody else speaks. {name} knows only what \
+             with at most a sentence of what they do. Let their way of talking, their mood and \
+             what they feel colour every answer. Nobody else speaks. {name} knows only what \
              GAME STATE lists under \"What {name} knows\" and what is in sight. Asked about \
              anything else, {name} says they do not know, or will not say. Never let {name} hint \
              that there is more.\nPut speech on its own line, after the name and a colon, in \

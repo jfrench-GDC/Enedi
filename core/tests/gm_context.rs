@@ -579,6 +579,36 @@ fn wren_on_a_sheet() -> Value {
 }
 
 #[test]
+fn how_a_person_talks_and_feels_stands_beside_the_line() {
+    let mut table = wren_on_a_sheet();
+    table["facts"] =
+        json!([{"id": "rescued_wren", "text": "The party rescued Wren.", "known_by": []}]);
+    let asked = Some(Outcome::default());
+    let last = |line: &str| {
+        let sent = prompt_to(&table, &[], "pc", line, Some("wren"), asked.as_ref());
+        sent.messages.last().unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let feels = "What Wren feels about Guard Halven: angry that he stayed.";
+    let thinks = "What Wren thinks of The Hollow: terrified of it.";
+    let words = last("What do you look like?");
+    for part in [
+        "How Wren talks: Low and fast.",
+        "How Wren looks: Slight and frost-pale.",
+    ] {
+        assert!(words.contains(part), "missing {part}: {words}");
+    }
+    // What she feels comes when the line is about it, and no secret comes along.
+    for part in [feels, thinks, "left a friend", "stole the ember"] {
+        assert!(!words.contains(part), "too much {part}: {words}");
+    }
+    assert!(last("How do you feel about Halven?").contains(feels));
+    assert!(last("Would you go back to the Hollow?").contains(thinks));
+}
+
+#[test]
 fn a_person_is_played_from_their_character_sheet() {
     let mut table = wren_on_a_sheet();
     let told = |table: &Value| {
