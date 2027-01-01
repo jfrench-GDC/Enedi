@@ -489,14 +489,14 @@ pub fn addressed(people: &[(String, String)], line: &str) -> Option<String> {
     }
 }
 
-/// Whom a line speaks to when it says "you" and no name, or asks after someone:
+/// Whom a line speaks to when it says "you" and no name, greets, or asks after someone:
 /// the person last spoken to here, or the only one there is.
 pub fn you(campaign: &Value, people: &[(String, String)], line: &str) -> Option<String> {
     let calls = line
         .to_lowercase()
         .split(|c: char| !c.is_alphanumeric())
         .any(|word| matches!(word, "you" | "your" | "yourself"));
-    if !calls && !asks_about_someone(line) {
+    if !calls && !greets(line) && !asks_about_someone(line) {
         return None;
     }
     let last = last_spoken_to(campaign);
@@ -505,6 +505,23 @@ pub fn you(campaign: &Value, people: &[(String, String)], line: &str) -> Option<
         [(only, _)] => Some(only.clone()),
         _ => None,
     })
+}
+
+/// Whether a line opens with a greeting, which is said to somebody: "Good
+/// evening. Cold night, isn't it?"
+fn greets(line: &str) -> bool {
+    let line = line.to_lowercase();
+    let mut words = line
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty());
+    match words.next() {
+        Some("hello" | "hi" | "hey" | "greetings" | "goodbye" | "farewell") => true,
+        Some("good") => matches!(
+            words.next(),
+            Some("morning" | "day" | "afternoon" | "evening" | "night")
+        ),
+        _ => false,
+    }
 }
 
 /// Whether a line asks after someone or something, as one asks a person: "Who
@@ -595,12 +612,13 @@ pub fn asks_how_it_stands(line: &str) -> bool {
         .collect();
     let to_someone = words.iter().any(|word| matches!(*word, "you" | "your"));
     let state = |word: &str| matches!(word, "hurt" | "wounded" | "injured" | "health");
+    let badly = words.windows(2).any(|two| two == ["how", "badly"]);
     !to_someone
         && only_asks(&line)
-        && words.windows(2).any(|two| match two[0] {
+        && (words.windows(2).any(|two| match two[0] {
             "how" | "much" => state(two[1]),
             _ => false,
-        })
+        }) || (badly && words.iter().any(|word| state(word))))
 }
 
 /// The question put to the model. `done` is what these words did already.
@@ -778,6 +796,11 @@ mod tests {
         assert_eq!(to(&one).as_deref(), Some("maren"));
         assert_eq!(to(&two), None);
         assert_eq!(you(&table, &one, "What do I see?"), None);
+        for hail in ["Good evening. Cold night, isn't it?", "Hello!"] {
+            assert_eq!(you(&table, &one, hail).as_deref(), Some("maren"), "{hail}");
+            assert_eq!(you(&table, &two, hail), None, "{hail}");
+        }
+        assert_eq!(you(&table, &one, "A good evening for a walk."), None);
         let own = you(&table, &one, "Tell me about yourself.");
         assert_eq!(own.as_deref(), Some("maren"));
     }
@@ -822,6 +845,7 @@ mod tests {
             "How hurt is Halven now?",
             "Is it still coming at me? How hurt is it?",
             "How much health do I have?",
+            "How badly am I hurt?",
         ] {
             assert!(asks_how_it_stands(asked), "{asked}");
         }

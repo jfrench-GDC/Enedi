@@ -687,3 +687,29 @@ fn the_scene_shows_how_people_look_and_nothing_else_of_their_sheet() {
         assert!(!words.contains(private), "leaked {private}: {words}");
     }
 }
+
+#[test]
+fn a_foe_counts_among_those_who_are_here() {
+    let after = |place: &str, defeated: Value| {
+        let mut table = ember_hollow();
+        table["progress"]["defeated"] = defeated;
+        table["current_location"] = json!(place);
+        let asked = Some(Outcome::default());
+        let sent = prompt_to(&table, &[], "pc", "Who is here?", None, asked.as_ref());
+        sent.messages.last().unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let last = |place: &str| after(place, json!([]));
+    // Once the scenario counts a foe as beaten, nobody is left there.
+    let beaten = after("the-hollow", json!(["Ashward"]));
+    assert!(
+        beaten.contains("Nobody but the players is here."),
+        "{beaten}"
+    );
+    assert!(last("the-hollow").contains("Here besides the players: Ashward, a foe. Nobody else."));
+    // A foe from elsewhere is not here, and someone who may fight is named once.
+    assert!(last("the-square").contains("Here besides the players: Old Maren. Nobody else."));
+    assert!(last("the-bridge").contains("Here besides the players: Guard Halven. Nobody else."));
+}

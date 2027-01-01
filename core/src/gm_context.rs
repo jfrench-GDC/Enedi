@@ -333,19 +333,39 @@ fn bounds(campaign: &Value, graph: &SceneGraph, person: Option<&str>, line: &str
         }
     };
     let scene = graph.scene();
-    let here: Vec<&str> = scenario_play::people_here(campaign)
+    let mut here: Vec<String> = scenario_play::people_here(campaign)
         .into_iter()
         .filter(|row| scene.contains(text(row, "id")))
-        .map(|row| text(row, "name"))
+        .map(|row| text(row, "name").to_string())
         .collect();
+    // A foe is no one of the people, and "nobody else" leaves them out.
+    let foes = graph.standings().iter().filter(|row| row.label == "Foe");
+    let foes: Vec<String> = foes
+        .filter(|foe| !here.contains(&foe.who))
+        .map(|foe| as_a_foe(&foe.who, &foe.now))
+        .collect();
+    here.extend(foes);
     let here = match here.is_empty() {
         true => "Nobody but the players is here.".to_string(),
         false => format!(
             "Here besides the players: {}. Nobody else.",
-            here.join(", ")
+            here.join("; ")
         ),
     };
-    format!("[{here} Narrate what is around the player, and call them \"you\".]{counts}")
+    format!(
+        "[{here} If the player asks something, answer that first and plainly, from GAME STATE. \
+         Otherwise narrate what is around the player. Call them \"you\".]{counts}"
+    )
+}
+
+/// A foe as one of those who are here, by how they stand now.
+fn as_a_foe(who: &str, now: &str) -> String {
+    let how = match now.split(',').next() {
+        Some("down") => " who is down",
+        Some("stands down") => " who fights no more",
+        _ => "",
+    };
+    format!("{who}, a foe{how}")
 }
 
 /// The note from the table that goes with a line.
@@ -360,7 +380,8 @@ fn came_of_it(campaign: &Value, outcome: &Outcome) -> String {
     } else {
         out.push(format!(
             "[FROM THE TABLE: this has just been played, and it is final. {} Tell it as a scene. \
-             Add no other result.]",
+             Add no other result. If the player's words went further than this, the rest did not \
+             happen.]",
             outcome.played.join(" ")
         ));
         if outcome
@@ -1191,4 +1212,23 @@ fn list<'a>(value: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
 
 fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value.get(key).and_then(Value::as_str).unwrap_or("")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::as_a_foe;
+
+    #[test]
+    fn a_beaten_foe_is_here_and_fights_no_more() {
+        for (now, told) in [
+            ("Health 3", "Ashward, a foe"),
+            ("down, out of the fight", "Ashward, a foe who is down"),
+            (
+                "stands down, no longer fighting",
+                "Ashward, a foe who fights no more",
+            ),
+        ] {
+            assert_eq!(as_a_foe("Ashward", now), told);
+        }
+    }
 }
