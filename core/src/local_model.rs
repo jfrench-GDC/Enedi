@@ -9,10 +9,21 @@ pub const LARGE: &str = "gemma4:26b-mlx";
 /// Models that stay small while they are loaded, the usual one first.
 pub const SMALL: &[&str] = &["qwen3:8b", "qwen3:14b"];
 
-/// The memory a computer needs for the large model. It was seen to grow to
-/// 75 GB while loaded, and a Mac lends its graphics about three quarters of
-/// what it has. Linux reports a little less than is built in.
-const ROOM: u64 = 120 << 30;
+/// The memory a computer needs for the large model, which takes 18 GB when it
+/// is loaded and grows from there up to `limit`. Linux reports a little less
+/// than is built in, so this is somewhat under 64 GB.
+const ROOM: u64 = 60 << 30;
+/// How large the model may grow on a computer with plenty of memory.
+const MOST: u64 = 40 << 30;
+
+/// How large a model may grow before it is unloaded, where it has to be. Ollama
+/// keeps its work on every past prompt, for models in Apple's MLX form without
+/// an end: about 0.6 GB a line, up to 77 GB. Loading it again takes some
+/// seconds, so a model that nobody saw grow like this is left alone.
+pub fn limit(model: &str, memory: Option<u64>) -> Option<u64> {
+    let memory = memory.filter(|_| model == LARGE)?;
+    Some(MOST.min(memory / 2))
+}
 
 /// The model to install when none of the usual ones is there.
 pub fn wanted(memory: Option<u64>) -> &'static str {
@@ -77,7 +88,7 @@ mod tests {
 
     #[test]
     fn a_computer_gets_the_model_it_has_room_for() {
-        let (big, little) = (Some(192 << 30), Some(64 << 30));
+        let (big, little) = (Some(64 << 30), Some(48 << 30));
         let both = names(&["qwen3:8b", LARGE]);
         assert_eq!(usual(&both, big), Some(LARGE));
         assert_eq!(usual(&both, little), Some("qwen3:8b"));
@@ -87,6 +98,16 @@ mod tests {
         assert_eq!(usual(&names(&[LARGE]), little), None);
         assert_eq!(usual(&names(&["nuextract3:latest"]), big), None);
         assert_eq!((wanted(big), wanted(little)), (LARGE, "qwen3:8b"));
+    }
+
+    #[test]
+    fn only_the_model_that_grows_has_a_limit() {
+        let gb = |size: u64| Some(size << 30);
+        assert_eq!(limit(LARGE, gb(192)), gb(40));
+        assert_eq!(limit(LARGE, gb(64)), gb(32));
+        // Ollama on another computer may serve others, and its size is unknown.
+        assert_eq!(limit(LARGE, None), None);
+        assert_eq!(limit("qwen3:8b", gb(192)), None);
     }
 
     #[test]

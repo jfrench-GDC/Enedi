@@ -601,6 +601,8 @@ impl NativeHost {
         let mut replies: Vec<Value> = Vec::new();
         let mut asked_on = None;
         let mut turn = None;
+        // It ends after the table is free again and before the next turn.
+        let mut _rest = None;
         let mut slot = locked(&self.catalog);
         while let Some(table) = slot.as_mut() {
             let reads = body["method"] == json!("GET");
@@ -623,6 +625,7 @@ impl NativeHost {
             };
             if turn.is_none() {
                 turn = self.begin_turn();
+                _rest = self.table_ai().map(crate::table_ai::Resting);
             }
             let (Some(model), true) = (self.table_ai(), turn.is_some()) else {
                 return refused(STILL_ANSWERING);

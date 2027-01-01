@@ -118,6 +118,18 @@ impl TableAi {
         }
     }
 
+    /// Free the memory of a local model that has grown too large. It is called
+    /// when a turn is over, so that no reply waits for it.
+    fn rest(&self) {
+        if self.kind != "ollama" {
+            return;
+        }
+        let memory = local_model::memory_at(&self.base_url);
+        if let Some(limit) = local_model::limit(self.narrator(), memory) {
+            crate::provider::unload_above(&self.base_url, self.narrator(), limit);
+        }
+    }
+
     /// What a built-in game is told about its GM.
     pub fn described(&self) -> Value {
         let routed = self.decider.is_some();
@@ -254,6 +266,7 @@ pub fn turn(
         Some(guard) => guard,
         None => None,
     };
+    let _rest = model.map(Resting);
     let before = host.table();
     let mut spoken = transcript(&before);
     // The desk puts an unanswered line back in the box, so the same words sent
@@ -429,6 +442,15 @@ fn says_again(words: &str, told: &[&str]) -> bool {
                 .iter()
                 .any(|old| old.replace(['“', '”'], "\"").contains(speech.trim()))
     })
+}
+
+/// Lets the model rest when a turn ends, however it ends.
+pub(crate) struct Resting<'a>(pub(crate) &'a TableAi);
+
+impl Drop for Resting<'_> {
+    fn drop(&mut self) {
+        self.0.rest();
+    }
 }
 
 /// Who said a line, and the words.

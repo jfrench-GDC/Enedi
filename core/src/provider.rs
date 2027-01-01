@@ -654,6 +654,27 @@ pub fn installed_models(base_url: &str) -> Option<Vec<String>> {
     Some(names.map(String::from).collect())
 }
 
+/// Unload a model that takes more than `limit` bytes. Ollama finishes a reply it
+/// is writing first. Nothing is reported: the next line loads the model again.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn unload_above(base_url: &str, model: &str, limit: u64) {
+    let base = base_url.trim_end_matches('/');
+    let wait = Duration::from_secs(2);
+    let size = || -> Option<u64> {
+        let call = ureq::get(&format!("{base}/api/ps")).timeout(wait).call();
+        let body: Value = serde_json::from_str(&call.ok()?.into_string().ok()?).ok()?;
+        let rows = body["models"].as_array()?;
+        rows.iter().find(|row| row["name"] == model)?["size"].as_u64()
+    };
+    if size().is_some_and(|size| size > limit) {
+        let ask = json!({"model": model, "keep_alive": 0}).to_string();
+        let _ = ureq::post(&format!("{base}/api/generate"))
+            .timeout(wait)
+            .set("Content-Type", "application/json")
+            .send_string(&ask);
+    }
+}
+
 fn response(narration: &str, actions: &[Value], raw: &str, error: Option<&str>) -> Value {
     json!({
         "narration": narration,
@@ -1475,5 +1496,57 @@ mod tests {
         assert_eq!(reply["error"], "cancelled", "{reply}");
         assert_eq!(reply["actions"].as_array().unwrap().len(), 0);
         assert_eq!(reply["narration"], "");
+    }
+
+    /// What an Ollama is asked while a model of this size is loaded.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn asked_to_rest(size: u64) -> Vec<String> {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let (send, asked) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut said = String::new();
+                let mut part = [0; 1024];
+                // The body of a request may come after its head.
+                while !said.contains("\r\n\r\n") || said.starts_with("POST") && !said.ends_with('}')
+                {
+                    match stream.read(&mut part) {
+                        Ok(0) | Err(_) => break,
+                        Ok(read) => said.push_str(&String::from_utf8_lossy(&part[..read])),
+                    }
+                }
+                let _ = send.send(said);
+                let body = json!({"models": [{"name": "large:1b", "size": size}]}).to_string();
+                let length = body.len();
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}"
+                );
+            }
+        });
+        unload_above(&url, "large:1b", 40);
+        unload_above(&url, "other:1b", 40);
+        asked.try_iter().collect()
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn a_model_is_unloaded_only_above_its_limit() {
+        let asked = asked_to_rest(40);
+        assert!(asked.iter().all(|said| said.starts_with("GET /api/ps")));
+        let asked = asked_to_rest(41);
+        let rest: Vec<_> = asked
+            .iter()
+            .filter(|said| said.starts_with("POST"))
+            .collect();
+        assert_eq!(rest.len(), 1, "{asked:?}");
+        assert!(rest[0].starts_with("POST /api/generate"), "{rest:?}");
+        assert!(
+            rest[0].ends_with(r#"{"model":"large:1b","keep_alive":0}"#),
+            "{rest:?}"
+        );
     }
 }
