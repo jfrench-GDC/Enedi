@@ -114,9 +114,11 @@ npcs:
       - "My sister once talked a goat out of the river. I have less patience than she has."
       - "I will say this once, and politely."
     knowledge:
-      - "orders forbid passage past the bridge"
       - "his sister Wren went into the Hollow on the night the cold began, and came out of it alive"
       - "two villagers crossed the bridge after her, and came back unable to say what they had seen"
+    orders:
+      - text: "orders forbid passage past the bridge"
+        ends: passage
     false_beliefs:
       - "whatever is in the Hollow stays there only as long as someone stands watch on the bridge"
     knowledge_boundaries:

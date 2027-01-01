@@ -9611,6 +9611,10 @@ mod tests {
                         vec![("text", "She left someone behind"), ("needs", "passage")],
                     ),
                     (
+                        "orders",
+                        vec![("text", "Stay by the hearth"), ("ends", "passage")],
+                    ),
+                    (
                         "hidden_things",
                         vec![("item", "warm-stone"), ("where", "carried")],
                     ),

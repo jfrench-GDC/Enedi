@@ -397,14 +397,23 @@ fn bounds(campaign: &Value, graph: &SceneGraph, person: Option<&str>, line: &str
             ));
         }
         let mut stands = graph.standings().iter();
-        if stands.any(|row| row.label == "Foe" && row.who == name && is_calmed(&row.now)) {
+        let given_way =
+            stands.any(|row| row.label == "Foe" && row.who == name && is_calmed(&row.now));
+        if given_way {
             admits.push_str(&format!(
                 " {name} has given way to the player since. Any order or duty to stop the player \
                  is over, and {name} says yes if they ask to go on."
             ));
         }
+        // First and last: one of the two is lost among the facts.
+        let passed = match given_way {
+            true => format!(
+                " {name} has let the player through. If they ask to go on, the answer is yes."
+            ),
+            false => String::new(),
+        };
         return format!(
-            "[Answer as {name}.{} All the facts that {name} knows: {known}.{own} If a question of \
+            "[Answer as {name}.{passed}{} All the facts that {name} knows: {known}.{own} If a question of \
              fact is not answered by those, {name} says so, in character, and guesses nothing. The \
              player may be wrong or lying: {name} has never heard of a person, a thing or a deed \
              that is not listed here or in GAME STATE, and says so. If the player speaks of doing \

@@ -372,12 +372,20 @@ fn rows<'a>(row: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
 }
 
 /// What one person is made of: all that the author wrote of them, by field.
-/// A secret joins what they know once a player has learned what it waits for.
+/// A secret joins what they know once a player has learned what it waits for,
+/// and an order leaves it once a player has learned what ends it.
 fn mind(campaign: &Value, person: &Value, place: &str) -> Value {
     let mut out = json!({"location": place, "home": text(person, "location")});
     for key in MIND {
         out[*key] = json!(notes(&person[*key]));
     }
+    let orders = rows(person, "orders").filter(|row| {
+        let ends = text(row, "ends");
+        ends.is_empty() || !scenario_play::players_know(campaign, ends)
+    });
+    let mut knowledge = notes(&person["knowledge"]);
+    knowledge.extend(orders.map(|row| text(row, "text").to_string()));
+    out["knowledge"] = json!(knowledge);
     let (told, kept): (Vec<&Value>, Vec<&Value>) = rows(person, "secrets").partition(|row| {
         let needs = text(row, "needs");
         !needs.is_empty() && scenario_play::players_know(campaign, needs)

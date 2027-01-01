@@ -760,6 +760,15 @@ fn a_foe_counts_among_those_who_are_here() {
     let sent = prompt_to(&passed, &[], "pc", line, Some("halven"), asked.as_ref());
     let told = sent.messages.last().unwrap()["content"].as_str().unwrap();
     assert!(told.contains("says yes if they ask to go on."), "{told}");
+    assert!(told.starts_with("Vessa") && told.contains("Halven has let the player through."));
+    // The sheet says what ends his order, and a player has learned it since.
+    let order = "orders forbid passage past the bridge";
+    assert!(json!(sent.messages).to_string().contains(order));
+    let facts = passed["facts"].as_array_mut().unwrap();
+    let way = facts.iter_mut().find(|row| row["id"] == "passage").unwrap();
+    way["known_by"] = json!(["pc"]);
+    let sent = prompt_to(&passed, &[], "pc", line, Some("halven"), asked.as_ref());
+    assert!(!json!(sent.messages).to_string().contains(order));
     let line = "Where is Ashward now?";
     let sent = prompt_to(&calmed, &[], "pc", line, None, asked.as_ref());
     let told = json!(sent.messages).to_string();
