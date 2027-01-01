@@ -10,26 +10,15 @@
 //! a prose cost, or an unreadable procedure is a diagnostic and does not
 //! publish a plan.
 
+use crate::diagnostic::{Diagnostic, INVALID};
 use crate::migration;
 use crate::model::*;
 use crate::{compile, Report};
-use serde::Serialize;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Serialize)]
-struct Fault {
-    path: String,
-    code: String,
-    message: String,
-}
-
-fn fault(path: &str, code: &str, message: impl Into<String>) -> Fault {
-    Fault {
-        path: path.into(),
-        code: code.into(),
-        message: message.into(),
-    }
+fn fault(path: &str, code: &str, message: impl Into<String>) -> Diagnostic {
+    Diagnostic::error(path, code.to_string(), message)
 }
 
 fn atom(id: &str) -> bool {
@@ -178,27 +167,12 @@ fn has_procedures(source: &Value) -> bool {
         .is_some_and(|rows| !rows.is_empty())
 }
 
-fn push_import_error(faults: &mut Vec<Fault>, message: String) {
-    if let Ok(Value::Array(rows)) = serde_json::from_str::<Value>(&message) {
-        let mut parsed = Vec::new();
-        for row in rows {
-            let Some(code) = row.get("code").and_then(Value::as_str) else {
-                continue;
-            };
-            parsed.push(fault(
-                row.get("path")
-                    .and_then(Value::as_str)
-                    .unwrap_or("/procedures"),
-                code,
-                row.get("message")
-                    .and_then(Value::as_str)
-                    .unwrap_or(message.as_str()),
-            ));
-        }
-        if !parsed.is_empty() {
-            faults.extend(parsed);
-            return;
-        }
+fn push_import_error(faults: &mut Vec<Diagnostic>, message: String) {
+    let rows: Value = serde_json::from_str(&message).unwrap_or_default();
+    let parsed = Diagnostic::rows(&rows);
+    if !parsed.is_empty() {
+        faults.extend(parsed);
+        return;
     }
     let (path, text) = import_fault_parts(&message);
     faults.push(fault(path, "INVALID", text));
@@ -458,7 +432,7 @@ fn lower_play(
     item: &str,
     play: &Map<String, Value>,
     path: &str,
-    faults: &mut Vec<Fault>,
+    faults: &mut Vec<Diagnostic>,
 ) {
     let name = text(play, "name").unwrap_or("play");
     let (resource, cost) = match cost_of(play.get("cost")) {
@@ -531,7 +505,7 @@ fn each_kit_row(kit: &Value, kind: &str, visit: &mut impl FnMut(&str, &Map<Strin
     }
 }
 
-fn fold_kit(source: &Value, rules: &mut Rules, faults: &mut Vec<Fault>) {
+fn fold_kit(source: &Value, rules: &mut Rules, faults: &mut Vec<Diagnostic>) {
     let Some(kit) = source.get("kit") else {
         return;
     };
@@ -609,7 +583,7 @@ fn place_rows(world: &Map<String, Value>) -> Vec<(String, Map<String, Value>)> {
     rows
 }
 
-fn coverage_faults(table: &Map<String, Value>, path: &str) -> Vec<Fault> {
+fn coverage_faults(table: &Map<String, Value>, path: &str) -> Vec<Diagnostic> {
     let Some(low) = table.get("min").and_then(number) else {
         return Vec::new();
     };
@@ -694,7 +668,7 @@ fn coverage_faults(table: &Map<String, Value>, path: &str) -> Vec<Fault> {
     faults
 }
 
-fn fold_world(source: &Value, rules: &mut Rules, faults: &mut Vec<Fault>) {
+fn fold_world(source: &Value, rules: &mut Rules, faults: &mut Vec<Diagnostic>) {
     let Some(world) = source.get("world").and_then(Value::as_object) else {
         return;
     };
@@ -924,7 +898,7 @@ fn zones_show_actions(zones: &Map<String, Value>) -> bool {
 ///
 /// The procedure importer still records a synthetic `actor` seat. Once a
 /// layout is present, that seat is not the one play uses.
-fn publish_played_seats(source: &Value, ruleset: &mut Ruleset) -> Vec<Fault> {
+fn publish_played_seats(source: &Value, ruleset: &mut Ruleset) -> Vec<Diagnostic> {
     let mut faults = Vec::new();
     let Some(layout) = source.get("layout").and_then(Value::as_object) else {
         return faults;
@@ -1134,6 +1108,7 @@ fn action_list(ruleset: &Ruleset, report: &Report) -> Vec<Value> {
 /// Compile the editable document. `ok` is false when a diagnostic was raised,
 /// and the draft still carries every definition that could be read.
 pub fn compile_bundle(source: &Value) -> Value {
+    let _timed = crate::measure::span(crate::measure::Work::Compile);
     let mut faults = Vec::new();
     let mut ruleset = blank(source);
     let mut procedure_document = None;
@@ -1174,11 +1149,7 @@ pub fn compile_bundle(source: &Value) -> Value {
         if !diagnosed.is_empty() {
             return json!({
                 "ok": false,
-                "diagnostics": diagnosed.iter().map(|row| json!({
-                    "path": row.path,
-                    "code": "INVALID",
-                    "message": row.message,
-                })).collect::<Vec<_>>(),
+                "diagnostics": diagnosed,
                 "draft": ruleset,
                 "report": Value::Null,
                 "actions": [],
@@ -1307,7 +1278,7 @@ fn procedure_label(ruleset: &Ruleset, procedure: &Procedure) -> String {
         .unwrap_or_else(|| procedure.id.clone())
 }
 
-fn lower_number(path: &str, amount: &Amount) -> Result<Value, Fault> {
+fn lower_number(path: &str, amount: &Amount) -> Result<Value, Diagnostic> {
     match amount {
         Amount::Literal(n) => Ok(json!({"lit":n})),
         Amount::Read {
@@ -1362,7 +1333,7 @@ fn lower_number(path: &str, amount: &Amount) -> Result<Value, Fault> {
     }
 }
 
-fn lower_guard(path: &str, guard: &Guard) -> Result<Value, Fault> {
+fn lower_guard(path: &str, guard: &Guard) -> Result<Value, Diagnostic> {
     match guard {
         Guard::Compare { op, left, right } => Ok(json!({
             "calc":op, "of":[lower_number(path, left)?, lower_number(path, right)?]
@@ -1391,7 +1362,7 @@ fn lower_guard(path: &str, guard: &Guard) -> Result<Value, Fault> {
     }
 }
 
-fn lower_effect(path: &str, effect: &Effect) -> Result<Value, Fault> {
+fn lower_effect(path: &str, effect: &Effect) -> Result<Value, Diagnostic> {
     match effect {
         Effect::Assign { account, value } => {
             let Some(("resource", id)) = hosted_balance(account) else {
@@ -1463,7 +1434,7 @@ fn lower_effect(path: &str, effect: &Effect) -> Result<Value, Fault> {
 
 /// Live play names a seat by the character the table seated. Authoring names
 /// the same person as `owner.seat.player`.
-fn seat_actor(path: &str, seat: &str) -> Result<String, Fault> {
+fn seat_actor(path: &str, seat: &str) -> Result<String, Diagnostic> {
     seat.split_once(".seat.")
         .map(|(owner, _)| owner.to_string())
         .filter(|owner| !owner.is_empty())
@@ -1477,7 +1448,7 @@ fn lower_choice(
     prompt: &str,
     options: &[ChoiceOption],
     participants: &[String],
-) -> Result<Vec<Value>, Fault> {
+) -> Result<Vec<Value>, Diagnostic> {
     let capture = format!("choice_{index}");
     seat_actor(path, seat)?;
     let mut row = json!({
@@ -1554,7 +1525,12 @@ fn find_ability<'a>(rules: &'a Rules, key: &str) -> Option<&'a Ability> {
         .and_then(|row| row.abilities.iter().find(|ability| ability.id == name))
 }
 
-fn lower_window(path: &str, ability: &str, window: Window, optional: bool) -> Result<Value, Fault> {
+fn lower_window(
+    path: &str,
+    ability: &str,
+    window: Window,
+    optional: bool,
+) -> Result<Value, Diagnostic> {
     let Some(kind) = window_kind(window) else {
         return Err(fault(
             path,
@@ -1583,7 +1559,7 @@ fn lower_window(path: &str, ability: &str, window: Window, optional: bool) -> Re
     }))
 }
 
-fn lower_ability_cost(path: &str, cost: &Cost) -> Result<Value, Fault> {
+fn lower_ability_cost(path: &str, cost: &Cost) -> Result<Value, Diagnostic> {
     let Amount::Literal(amount) = cost.amount else {
         return Err(fault(
             path,
@@ -1614,7 +1590,7 @@ fn lower_ability_cost(path: &str, cost: &Cost) -> Result<Value, Fault> {
 fn publish_window_procedures(
     ruleset: &Ruleset,
     procedures: &mut Vec<Value>,
-) -> Result<(), Vec<Fault>> {
+) -> Result<(), Vec<Diagnostic>> {
     let mut needed = BTreeMap::new();
     for procedure in &ruleset.rules.procedures {
         for (index, step) in procedure.steps.iter().enumerate() {
@@ -1699,7 +1675,7 @@ fn publish_window_procedures(
     }
 }
 
-fn lower_step(procedure: &Procedure, index: usize, step: &Step) -> Result<Value, Fault> {
+fn lower_step(procedure: &Procedure, index: usize, step: &Step) -> Result<Value, Diagnostic> {
     let path = format!("/rules/procedures/{}/steps/{index}", procedure.id);
     match step {
         Step::Effect { effect } => lower_effect(&path, effect),
@@ -1711,7 +1687,7 @@ fn lower_step(procedure: &Procedure, index: usize, step: &Step) -> Result<Value,
     }
 }
 
-fn lower_cost(procedure: &Procedure, index: usize, cost: &Cost) -> Result<Value, Fault> {
+fn lower_cost(procedure: &Procedure, index: usize, cost: &Cost) -> Result<Value, Diagnostic> {
     let path = format!("/rules/procedures/{}/costs/{index}", procedure.id);
     let Amount::Literal(amount) = cost.amount else {
         return Err(fault(
@@ -1744,7 +1720,7 @@ fn lower_cost(procedure: &Procedure, index: usize, cost: &Cost) -> Result<Value,
     Ok(json!({"resource": id, "amount": amount}))
 }
 
-fn lower_procedure(ruleset: &Ruleset, procedure: &Procedure) -> Result<Value, Fault> {
+fn lower_procedure(ruleset: &Ruleset, procedure: &Procedure) -> Result<Value, Diagnostic> {
     let mut steps = Vec::new();
     for (index, step) in procedure.steps.iter().enumerate() {
         let path = format!("/rules/procedures/{}/steps/{index}", procedure.id);
@@ -1907,7 +1883,7 @@ fn push_resource(
     seen: &mut BTreeMap<String, i64>,
     balance: (&str, &str, i64, i64, i64),
     path: &str,
-) -> Result<(), Fault> {
+) -> Result<(), Diagnostic> {
     let (owner, id, initial, min, max) = balance;
     let ident = qualified(owner, id);
     let min = min.min(initial);
@@ -1945,7 +1921,7 @@ fn check_host_calls<'a>(
     procedure: &'a Procedure,
     path: &mut Vec<&'a str>,
     checked: &mut BTreeSet<(&'a str, usize)>,
-) -> Result<(), Vec<Fault>> {
+) -> Result<(), Vec<Diagnostic>> {
     let error = |reason| {
         vec![fault(
             &format!("/rules/procedures/{}/steps", procedure.id),
@@ -2003,7 +1979,7 @@ fn check_host_calls<'a>(
     Ok(())
 }
 
-fn host_document(ruleset: &Ruleset) -> Result<Value, Vec<Fault>> {
+fn host_document(ruleset: &Ruleset) -> Result<Value, Vec<Diagnostic>> {
     let rules = &ruleset.rules;
     if rules.procedures.is_empty() {
         return Err(vec![fault(
@@ -2293,7 +2269,7 @@ fn host_ops() -> &'static [&'static str] {
     ]
 }
 
-fn walk_host_ops(node: &Value, path: &str, faults: &mut Vec<Fault>) {
+fn walk_host_ops(node: &Value, path: &str, faults: &mut Vec<Diagnostic>) {
     match node {
         Value::Object(map) if !map.contains_key("lit") => {
             if let Some(op) = map.get("op").and_then(Value::as_str) {
@@ -2358,6 +2334,7 @@ fn lower_procedure_document(source: &Value) -> Value {
 /// is not called. A version-1 procedure document, including pool, face, and
 /// strike steps, lowers onto the same host plan the executor already runs.
 pub fn host_plan(source: &Value) -> Value {
+    let _timed = crate::measure::span(crate::measure::Work::Compile);
     if procedure_document(source) {
         return lower_procedure_document(source);
     }
@@ -2373,11 +2350,7 @@ pub fn host_plan(source: &Value) -> Value {
             "ok": false,
             "plan": Value::Null,
             "ruleset": Value::Null,
-            "diagnostics": [{
-                "path": "/format",
-                "code": "UNKNOWN_FORMAT",
-                "message": message,
-            }],
+            "diagnostics": [Diagnostic::error("/format", "UNKNOWN_FORMAT", message)],
         });
     }
     let ruleset: Ruleset = match serde_json::from_value(source.clone()) {
@@ -2387,11 +2360,7 @@ pub fn host_plan(source: &Value) -> Value {
                 "ok": false,
                 "plan": Value::Null,
                 "ruleset": Value::Null,
-                "diagnostics": [{
-                    "path": "",
-                    "code": "INVALID",
-                    "message": error.to_string(),
-                }],
+                "diagnostics": [Diagnostic::error("", INVALID, error.to_string())],
             });
         }
     };

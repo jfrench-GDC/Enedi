@@ -1026,7 +1026,17 @@ fn parse_stat_blocks(text: &str) -> Vec<Value> {
             id = format!("{id}-{n}");
         }
         seen.insert(id.clone());
-        let (to_hit, damage, attack_name, attack_line) = first_attack(&block);
+        let attacks = attacks(&block);
+        let (to_hit, damage) = attacks
+            .first()
+            .map_or((0, "1d4"), |first| (first.to_hit, first.damage.as_str()));
+        let attack_table: Vec<Value> = attacks
+            .iter()
+            .take(8)
+            .map(|attack| {
+                json!({"band": "", "name": attack.name, "damage": attack.damage, "line": attack.line})
+            })
+            .collect();
         let cr = challenge_rating(&block);
         let mut tier = "minion";
         if let Some(value) = cr {
@@ -1055,12 +1065,7 @@ fn parse_stat_blocks(text: &str) -> Vec<Value> {
             "damage": damage,
             "tier": tier,
             "notes": notes.join("; ").chars().take(500).collect::<String>(),
-            "attack_table": [{
-                "band": "",
-                "name": attack_name,
-                "damage": damage,
-                "line": attack_line.chars().take(240).collect::<String>(),
-            }],
+            "attack_table": attack_table,
         });
         if name.contains(',') && !low.starts_with("the ") && !low.starts_with("a ") {
             entry["npc"] = json!(true);
@@ -1527,30 +1532,44 @@ fn find_prefixed_number(block: &str, prefix: &str) -> Option<i64> {
     None
 }
 
-fn first_attack(block: &str) -> (i64, String, String, String) {
+struct Attack {
+    name: String,
+    to_hit: i64,
+    damage: String,
+    line: String,
+}
+
+/// Every attack a stat block lists. A line that was broken in the PDF is joined again.
+fn attacks(block: &str) -> Vec<Attack> {
+    let mut found: Vec<String> = Vec::new();
     for line in block.lines() {
-        let low = line.to_lowercase();
-        if low.contains("to hit") {
-            let name = line
-                .split('.')
-                .next()
-                .unwrap_or("Attack")
-                .trim()
-                .to_string();
-            let to_hit = line
+        if line.to_lowercase().contains("to hit") {
+            found.push(line.trim().to_string());
+        } else if let Some(attack) = found.last_mut() {
+            if !line.trim().is_empty() {
+                attack.push(' ');
+                attack.push_str(line.trim());
+            }
+        }
+    }
+    let read = |line: String| {
+        let hit = find_ascii_ci(&line, "hit:", 0).map_or("", |at| &line[at..]);
+        Attack {
+            name: line.split('.').next().unwrap_or("Attack").trim().into(),
+            to_hit: line
                 .split_whitespace()
                 .find(|word| word.starts_with('+') || word.starts_with('-'))
                 .and_then(|word| word.trim_end_matches(',').parse().ok())
-                .unwrap_or(0);
-            let damage = block
-                .lines()
-                .find(|row| row.to_lowercase().contains("hit:"))
-                .map(parse_damage)
-                .unwrap_or_else(|| "1d4".into());
-            return (to_hit, damage, name, line.to_string());
+                .unwrap_or(0),
+            damage: if hit.is_empty() {
+                "1d4".into()
+            } else {
+                parse_damage(hit)
+            },
+            line: line.chars().take(240).collect(),
         }
-    }
-    (0, "1d4".into(), "Attack".into(), String::new())
+    };
+    found.into_iter().map(read).collect()
 }
 
 fn parse_damage(hit: &str) -> String {

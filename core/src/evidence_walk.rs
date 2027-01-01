@@ -5,24 +5,24 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::{json, Value};
 
-pub(crate) struct MirrorEntity {
-    pub(crate) id: String,
-    pub(crate) kind: String,
-    pub(crate) loc: String,
-    pub(crate) threat: bool,
-    pub(crate) alive: bool,
-    pub(crate) data: Value,
+struct Being {
+    id: String,
+    kind: String,
+    loc: String,
+    threat: bool,
+    alive: bool,
+    data: Value,
 }
 
-pub(crate) struct MirrorSnapshot {
-    pub(crate) location: String,
-    pub(crate) entities: HashMap<String, MirrorEntity>,
-    pub(crate) edges: Vec<(String, String, String)>,
-    pub(crate) known: HashMap<String, HashSet<String>>,
-    pub(crate) hidden: HashMap<String, bool>,
+struct Snapshot {
+    location: String,
+    entities: HashMap<String, Being>,
+    edges: Vec<(String, String, String)>,
+    known: HashMap<String, HashSet<String>>,
+    hidden: HashMap<String, bool>,
 }
 
-pub(crate) fn entity_alive(entity: &Value) -> bool {
+fn entity_alive(entity: &Value) -> bool {
     let data = entity.get("data").cloned().unwrap_or(json!({}));
     if let Some(conditions) = data.get("conditions").and_then(Value::as_array) {
         if conditions.iter().any(|item| item.as_str() == Some("dead")) {
@@ -36,22 +36,22 @@ pub(crate) fn entity_alive(entity: &Value) -> bool {
     }
 }
 
-pub(crate) fn feature_id(location: &str, local: &str) -> String {
+fn feature_id(location: &str, local: &str) -> String {
     format!("{location}#{local}")
 }
 
-/// Walk evidence on a committed campaign document. The optional mirror is not read.
+/// Walk evidence on a committed campaign document.
 pub fn evidence_of_campaign(campaign: &Value, knower: &str) -> Vec<String> {
     sorted_ids(walk_evidence(&snapshot_from_campaign(campaign), knower))
 }
 
-pub(crate) fn sorted_ids(reached: HashSet<String>) -> Vec<String> {
+fn sorted_ids(reached: HashSet<String>) -> Vec<String> {
     let mut ids: Vec<String> = reached.into_iter().collect();
     ids.sort();
     ids
 }
 
-pub(crate) fn snapshot_from_campaign(campaign: &Value) -> MirrorSnapshot {
+fn snapshot_from_campaign(campaign: &Value) -> Snapshot {
     let location = campaign
         .get("current_location")
         .and_then(Value::as_str)
@@ -92,7 +92,7 @@ pub(crate) fn snapshot_from_campaign(campaign: &Value) -> MirrorSnapshot {
             }
             entities.insert(
                 id.clone(),
-                MirrorEntity {
+                Being {
                     id: id.clone(),
                     kind,
                     loc,
@@ -141,7 +141,7 @@ pub(crate) fn snapshot_from_campaign(campaign: &Value) -> MirrorSnapshot {
             }
         }
     }
-    MirrorSnapshot {
+    Snapshot {
         location,
         entities,
         edges,
@@ -150,7 +150,7 @@ pub(crate) fn snapshot_from_campaign(campaign: &Value) -> MirrorSnapshot {
     }
 }
 
-pub(crate) fn walk_evidence(snapshot: &MirrorSnapshot, knower: &str) -> HashSet<String> {
+fn walk_evidence(snapshot: &Snapshot, knower: &str) -> HashSet<String> {
     let mut reached = HashSet::new();
     reached.insert(knower.to_string());
     let ent = snapshot.entities.get(knower);
@@ -295,4 +295,42 @@ pub(crate) fn walk_evidence(snapshot: &MirrorSnapshot, knower: &str) -> HashSet<
         }
     }
     reached
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn campaign(include_ally: bool) -> Value {
+        let mut entities = json!({
+            "pc": {"id": "pc", "kind": "pc", "name": "Ada", "data": {"hp": 10, "location": "hall"}},
+            "guide": {"id": "guide", "kind": "npc", "name": "Bo", "data": {"location": "hall", "knowledge": ["The fog is not natural"]}},
+        });
+        if include_ally {
+            entities["ally"] =
+                json!({"id": "ally", "kind": "npc", "name": "Cy", "data": {"location": "hall"}});
+        }
+        json!({
+            "id": "played",
+            "current_location": "hall",
+            "entities": entities,
+            "edges": [{"src": "pc", "dst": "secret", "relation": "knows", "data": {}}],
+            "facts": [{"id": "secret", "kind": "gm_secret", "text": "Private map", "known_by": ["pc"]}],
+            "event_log": [{"id": "ev1", "type": "quorum_move", "ts": "2026-12-21T00:00:00Z", "payload": {}}],
+            "utterances": [{"id": "u1", "role": "player", "who": "pc", "text": "Hello", "ts": "2026-12-21T00:00:00Z"}],
+        })
+    }
+
+    #[test]
+    fn what_someone_can_know_follows_who_and_what_is_with_them() {
+        let reached = evidence_of_campaign(&campaign(true), "pc");
+        assert!(reached.contains(&"secret".into()));
+        assert!(reached.contains(&"hall".into()));
+        assert!(reached.contains(&"guide".into()));
+        assert!(reached.contains(&"ally".into()));
+        let without_ally = evidence_of_campaign(&campaign(false), "pc");
+        assert!(!without_ally.contains(&"ally".into()));
+        assert!(without_ally.contains(&"secret".into()));
+    }
 }

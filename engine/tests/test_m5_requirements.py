@@ -99,4 +99,11 @@ def test_requirement_28_one_way_to_save_load_import_and_version() -> None:
         "requirement_28_a_json_scenario_with_escaped_letters_is_imported",
     }
     # Saved games, their migration and their recovery.
-    run(sys.executable, "-m", "pytest", "-q", "tests/test_m3_persistence.py", cwd=ROOT / "engine")
+    saves = ("old_saves", "save_versions", "campaign_backup")
+    kept = proofs("core", *(word for name in saves for word in ("--test", name)))
+    assert kept >= {
+        "requirement_r6_each_save_form_opens_or_is_refused_by_the_executor_it_names",
+        "a_save_from_a_newer_enedi_is_refused_in_plain_words",
+        "a_backup_brings_the_campaign_back_and_keeps_the_one_it_replaces",
+        "a_file_that_cannot_be_restored_changes_nothing",
+    }

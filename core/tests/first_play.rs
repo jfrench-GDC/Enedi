@@ -16,7 +16,6 @@ fn open(scenario: &Path, database: &str) {
         table: TABLE,
         fresh: false,
         seed: Some("5"),
-        options: &[],
         ai: None,
     });
     match table {

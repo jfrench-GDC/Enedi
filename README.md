@@ -104,8 +104,8 @@ We're building a library and marketplace where creators can publish rulesets, ad
 | Area | Where to look |
 | --- | --- |
 | Native Studio | [Rust app](studio/) · [Procedure editor](studio/src/procedure_ui.rs) · [Scenario board](studio/src/board.rs) · [Table Designer](studio/src/table_designer.rs) |
-| Rules and campaign host | [Engine guide](engine/README.md) · [Procedures](engine/dmcore/procedures.py) · [Campaign state](engine/dmcore/state.py) · [Table server](engine/dmcore/serve.py) |
-| GM and playtesting | [GM](engine/dmcore/gm.py) · [Automated players](engine/dmcore/synthetic_play.py) · [Playtest reports](engine/dmcore/playtest_stats.py) |
+| Rules and campaign host | [Core guide](core/README.md) · [Procedures](core/src/executor.rs) · [Campaign state](core/src/host_store.rs) · [Table host](core/src/native_host.rs) |
+| GM and playtesting | [GM](core/src/provider.rs) · [Automated players](core/src/book_playtest.rs) · [Playtest reports](core/src/stats.rs) |
 | Content | [Rulesets](engine/rulesets/) · [Scenarios](engine/scenarios/) · [Slipway starter](site/slipway-starter.yaml) |
 
 ## Install or update on a Mac
@@ -117,23 +117,22 @@ Every version of `main` that passes all its checks, on the Macs too, is publishe
 <details>
 <summary>Development setup for authorised builds</summary>
 
-From the repository root, use Python 3.13 and the [Studio Rust toolchain](studio/rust-toolchain.toml). Studio fetches Rune from Git during the build. Voice input also needs FFmpeg.
+From the repository root, use the [Studio Rust toolchain](studio/rust-toolchain.toml). Studio fetches Rune from Git during the build. Voice input also needs FFmpeg.
 
 ```sh
-python3.13 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r engine/requirements.txt
-(cd studio && cargo run --locked)
+cargo build --locked --manifest-path core/Cargo.toml --bin enedi_host
+cd studio && cargo run --locked
 ```
 
-To try the Slipway from the same computer without a model, run the following from the repository root with the virtual environment active.
+To try the Slipway from the same computer without a model, run the following from the repository root.
 
 ```sh
-cd engine
-python -m dmcore.serve --scenario scenarios/nightmare_dicebound.yaml --provider scripted --host 127.0.0.1
+DM_TABLE_MANUAL=1 cargo run --locked --manifest-path core/Cargo.toml --bin enedi_host -- \
+  --db /tmp/table.sqlite --campaign the-dock \
+  --scenario engine/scenarios/nightmare_dicebound.yaml --bind 127.0.0.1:8000
 ```
 
-Open the join URL printed by the host. For phones on a trusted local network, omit the `--host 127.0.0.1` option and use the LAN join link. Only share join links with people you trust at the table.
+Open the join URL printed by the host. For phones on a trusted local network, use `--bind 0.0.0.0:8000` and the LAN join link. Only share join links with people you trust at the table.
 
 </details>
 

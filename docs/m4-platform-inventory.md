@@ -2,7 +2,7 @@
 
 M4 moves accounts, permissions, catalogue publication, package delivery, ownership, entitlement checks, shop and social-sync service logic to Rust. Compatible request shapes and signed request contracts stay the ones the Node functions already accept. This inventory closes no requirement. Packaging, listings, ownership, version updates, pinning, rollback and upgrades are requirement 53, and its evidence is in `docs/acceptance/requirements.yaml`.
 
-Join links, LAN play and streaming now have a native owner in `core/src/table_host.rs` and `core/src/host_http.rs`. The Python table still applies gameplay. Studio posts shop and social-sync calls to the live addresses, or to the ones `DM_PLATFORM_SHOP` and `DM_PLATFORM_SYNC` name. Browser Studio relays the same calls through the table. The deployed functions keep HTTP, Postgres, the bucket and live network calls, and ask `platform/services` (Rust, as wasm) for every decision. The package and check rules in `core/src/platform/checks.rs` and `social.rs` are the only copy: the wasm and `enedi_platform_host` both use them. M4 is not signed off.
+Join links, LAN play and streaming now have a native owner in `core/src/table_host.rs` and `core/src/host_http.rs`. Studio posts shop and social-sync calls to the live addresses, or to the ones `DM_PLATFORM_SHOP` and `DM_PLATFORM_SYNC` name. Browser Studio relays the same calls through the table. The deployed functions keep HTTP, Postgres, the bucket and live network calls, and ask `platform/services` (Rust, as wasm) for every decision. The package and check rules in `core/src/platform/checks.rs` and `social.rs` are the only copy: the wasm and `enedi_platform_host` both use them. M4 was signed off on 31 Dec 2026.
 
 ## Shop
 
@@ -51,10 +51,8 @@ Signed request contract: `x-neon-trigger-invocation-id`, or `Authorization: Bear
 | `core/src/table_host.rs` | Join URL, LAN addresses, bind address, `/api/state` revision headers, `/api/stream` event. |
 | `core/src/host_http.rs` | Native HTTP host for `/join`, `/api/state`, `/api/stream`, shop routes, signed objects and social sync. |
 | `core/src/bin/enedi_platform_host.rs` | Prints join links and serves that host. |
-| `core/src/bin/enedi_host.rs` | Native table host. `--db`, `--campaign` and `--bind` stay the session-host CLI. `--scenario` opens a written or a built-in game. The host serves the wasm desk, join cookies, `/api/state`, seats, and procedure `/api/act`. |
-| `engine/dmcore/table_host.py` | Python adapter. The live table asks Rust for join, LAN and stream contracts. |
-| `engine/dmcore/serve.py` | Still applies gameplay. Join URLs, LAN bind advertisement, revision headers and `/api/stream` come from the Rust host. The table fails closed if that export is missing. |
+| `core/src/bin/enedi_host.rs` | Native table host. `--db`, `--campaign` and `--bind` stay the session-host CLI. `--scenario` opens a written or a built-in game. The host serves Studio, join cookies, `/api/state`, seats, and procedure `/api/act`. |
 
 ## Remaining callers
 
-Studio starts `enedi_host` for a procedure table and for a catalogue table. The native host serves the desk, lobby, reconnect and shutdown. The game master's desk (notes, calendar, weather, roll tables, initiative, battle map, player screen and sound) runs in Rust for both kinds of table, and no table starts Python. Two browser pages claim seats, play, and reconnect across a native-host restart. The macOS pack copies `enedi_host` beside Studio. A live Neon deploy of `enedi_platform_host` with `DATABASE_URL`, object-storage keys and the production JWKS is still an operator step. M4 is not signed off. Requirement 26 stays partial and open.
+Studio starts `enedi_host` for a procedure table and for a catalogue table. The native host serves the desk, lobby, reconnect and shutdown. The game master's desk (notes, calendar, weather, roll tables, initiative, battle map, player screen and sound) runs in Rust for both kinds of table, and no table starts Python. Two browser pages claim seats, play, and reconnect across a native-host restart. The macOS pack copies `enedi_host` beside Studio. A live Neon deploy of `enedi_platform_host` with `DATABASE_URL`, object-storage keys and the production JWKS is still an operator step. M4 was signed off on 31 Dec 2026. Requirement 26 is complete.

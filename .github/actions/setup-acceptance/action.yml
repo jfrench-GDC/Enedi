@@ -1,5 +1,5 @@
 name: Prepare acceptance evidence
-description: Install the current Rust wheel and the test runners used by the register.
+description: Install Rust and the test runners used by the register.
 inputs:
   cache:
     description: Names the job's own cache of compiled crates.
@@ -16,8 +16,8 @@ runs:
     - name: Install the pinned Rust toolchain
       shell: bash
       run: |
-        channel=$(python -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
-        rustup toolchain install "$channel" --profile minimal --component clippy,rustfmt
+        # With no name, this installs what rust-toolchain.toml names.
+        rustup toolchain install --profile minimal
         cargo --version
     # Only the crates from outside this repository are kept, and only main saves them.
     - uses: Swatinem/rust-cache@v2
@@ -35,20 +35,9 @@ runs:
       run: |
         sudo apt-get update
         sudo apt-get install -y libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libfontconfig1-dev
-    - name: Build and install the checkout's Python extension
+    - name: Install the Python test runner
       shell: bash
-      run: |
-        # Requirement 28 backs up and restores the Mnestic sidecar.
-        python -m pip install pytest PyYAML jsonschema "maturin>=1.7,<2" "mnestic>=0.19.4"
-        wheels=$(mktemp -d)
-        # Keep the host wheel on the same SQLite as CPython. A repaired Linux
-        # wheel vendors a second copy, and the two libraries do not share locks.
-        if [ "$(uname -s)" = Linux ]; then
-          maturin build --locked --manifest-path core/Cargo.toml --features python -o "$wheels" --compatibility linux --auditwheel skip
-        else
-          maturin build --locked --manifest-path core/Cargo.toml --features python -o "$wheels"
-        fi
-        python -m pip install --no-index --force-reinstall "$wheels"/*.whl
+      run: python -m pip install pytest PyYAML
     - uses: actions/setup-node@v4
       with:
         node-version: "22"

@@ -1,6 +1,6 @@
 //! YAML that every reader of a library file understands the same way.
 //!
-//! Rust reads YAML 1.2, where `No` and `12:30` are text. The Python host reads
+//! Rust reads YAML 1.2, where `No` and `12:30` are text. Many other tools read
 //! YAML 1.1, where they are `false` and `750`, so those words are quoted.
 
 use serde::Serialize;

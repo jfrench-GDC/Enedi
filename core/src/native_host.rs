@@ -68,7 +68,6 @@ struct Running {
     /// The campaign the table was started with, when no file describes it.
     seed: Option<Value>,
     dice: Option<String>,
-    options: Vec<String>,
 }
 
 /// Which campaign a launch puts on the table.
@@ -302,17 +301,15 @@ impl NativeHost {
         scenario: &str,
         reset: bool,
         seed: Option<&str>,
-        extra: &[String],
     ) -> Result<(), String> {
         let path = Path::new(scenario);
-        *locked(&self.catalog) = Some(self.open_game(path, reset, seed, extra)?);
+        *locked(&self.catalog) = Some(self.open_game(path, reset, seed)?);
         {
             let mut running = locked(&self.running);
             running
                 .scenario
                 .get_or_insert_with(|| PathBuf::from(scenario));
             running.dice = seed.map(str::to_string);
-            running.options = extra.to_vec();
         }
         Ok(())
     }
@@ -323,7 +320,6 @@ impl NativeHost {
         scenario: &Path,
         fresh: bool,
         seed: Option<&str>,
-        options: &[String],
     ) -> Result<Box<LiveTable>, String> {
         let ai = self.table_ai().filter(|model| model.answers());
         let table = LiveTable::open(&Opening {
@@ -332,7 +328,6 @@ impl NativeHost {
             table: &self.campaign_id,
             fresh,
             seed,
-            options,
             ai: ai.map(TableAi::described),
         })?;
         Ok(Box::new(table))
@@ -582,7 +577,7 @@ impl NativeHost {
         };
         let fresh = launch != Launch::Resume;
         let dice = running.dice.as_deref();
-        let mut table = self.open_game(scenario, fresh, dice, &running.options)?;
+        let mut table = self.open_game(scenario, fresh, dice)?;
         table.announce(launch == Launch::NewGame)?;
         *slot = Some(table);
         Ok(())
@@ -615,7 +610,11 @@ impl NativeHost {
             if asked_on.is_some_and(|state| table.moved_from(state)) {
                 return refused(MOVED_ON);
             }
-            let question = match table.request(&body, &replies)? {
+            let answer = {
+                let _timed = crate::measure::span(crate::measure::Work::Play);
+                table.request(&body, &replies)?
+            };
+            let question = match answer {
                 Answer::Done(status, view) => return Ok((status, view)),
                 Answer::Ask { question, on } => {
                     asked_on = Some(on);
@@ -787,6 +786,7 @@ impl NativeHost {
     }
 
     fn apply(&self, body: Value, client: bool) -> Result<Value, String> {
+        let _timed = crate::measure::span(crate::measure::Work::Play);
         let mut request = body;
         let mut state = locked(&self.state);
         if client {
@@ -1289,6 +1289,7 @@ fn write_desk(stream: &mut TcpStream, reply: crate::native_desk::DeskReply) -> R
         200 => "OK",
         206 => "Partial Content",
         400 => "Bad Request",
+        304 => "Not Modified",
         403 => "Forbidden",
         404 => "Not Found",
         409 => "Conflict",

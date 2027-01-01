@@ -1,5 +1,7 @@
 # Design: AI-supported Scenario Editing and Rule Building
 
+> The Python files named here were removed in M6. [The ownership ledger](ownership.md) says which Rust code does each job now.
+
 **Status:** design + tech sketch for the authoring half of the platform  
 **Scope:** fill kernel schemas, cards, rooms, facts, and voice as structured data the engine and graph accept  
 **Out of scope here:** the live AI GM (`gm.py` / `session.py`) — that path proposes *play* actions; this path proposes *document* patches  
@@ -174,14 +176,14 @@ Stopship for assist: any apply that writes without showing a diff, any accept th
 
 | Artifact | Path |
 |----------|------|
-| Scenario merge / validate / save | [`engine/dmcore/author.py`](../engine/dmcore/author.py) |
+| Scenario merge / validate / save | `engine/dmcore/author.py` |
 | Scenario editor UI | [`studio/src/board.rs`](../studio/src/board.rs) |
 | Rules book UI | [`studio/src/rules.rs`](../studio/src/rules.rs) |
-| Scenario schema + `validate` / `CLOCK_VERBS` | [`engine/dmcore/scenario.py`](../engine/dmcore/scenario.py) |
-| Profile merge, overlays, `PROFILES` | [`engine/dmcore/systems.py`](../engine/dmcore/systems.py) |
-| Book compose / overlay store | [`engine/dmcore/book.py`](../engine/dmcore/book.py) |
-| Graph index + evidence | [`engine/dmcore/graph.py`](../engine/dmcore/graph.py) |
-| AI GM (play-time; not this write path) | [`engine/dmcore/gm.py`](../engine/dmcore/gm.py), [`engine/dmcore/session.py`](../engine/dmcore/session.py) |
+| Scenario schema + `validate` / `CLOCK_VERBS` | `engine/dmcore/scenario.py` |
+| Profile merge, overlays, `PROFILES` | `engine/dmcore/systems.py` |
+| Book compose / overlay store | `engine/dmcore/book.py` |
+| Graph index + evidence | `engine/dmcore/graph.py` |
+| AI GM (play-time; not this write path) | `engine/dmcore/gm.py`, `engine/dmcore/session.py` |
 | Kernel / verb publication (sibling) | [`docs/design-rules-kernels.md`](./design-rules-kernels.md) |
 | Product framing | [`docs/concept.md`](./concept.md) (AI-assisted scenario creation) |
 | Voice + ruleset decisions | [`docs/decision-log.md`](./decision-log.md) (D-021–D-023) |

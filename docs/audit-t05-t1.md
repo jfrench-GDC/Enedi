@@ -1,5 +1,7 @@
 # Audit of T0.5 and T1 commit claims
 
+> The Python files named here were removed in M6. [The ownership ledger](ownership.md) says which Rust code does each job now.
+
 Reviewed on branch `enedi/rust-core`, based on `main` at `65a8963`, 15 December 2026.
 Each row compares the commit message with what the code does. "Reopen" means the task
 is not done as described and stays open in the build order.

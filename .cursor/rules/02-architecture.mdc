@@ -13,8 +13,7 @@ Follow `docs/plan.md` for the destination and `docs/ownership.md` for current ca
 
 - Gameplay mutations for a Rust-pinned campaign go through `apply_command`. Schema 1 is required.
 - The same command id and payload replay the stored outcome, including a refusal. A different payload conflicts.
-- During migration Python may assemble a snapshot, supply faces, and persist. It does not judge a Rust-pinned action.
-- New supported procedure campaigns pin Rust. An unpinned played save stays on Python.
+- Every campaign pins Rust. A save that a Python table made is refused, and its file is left unchanged.
 - Presentation fields stay out of the rules digest.
 - Unsupported mechanics fail with a diagnostic. They do not write a partial campaign.
 - Catalog `built_in` rulesets and scenarios are read-only. Offer **Make a copy**.

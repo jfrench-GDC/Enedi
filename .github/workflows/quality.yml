@@ -15,10 +15,16 @@ jobs:
   standards:
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    env:
+      HAS_RUNE_TOKEN: ${{ secrets.RUNE_TOKEN != '' }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      # Rune is a git dependency. Set RUNE_TOKEN if that repository is private.
+      - name: Git access for Rune
+        if: env.HAS_RUNE_TOKEN == 'true'
+        run: git config --global url."https://x-access-token:${{ secrets.RUNE_TOKEN }}@github.com/".insteadOf "https://github.com/"
       - name: Fetch the trusted acceptance base
         env:
           ENEDI_CI_BEFORE: ${{ github.event.before }}
@@ -26,20 +32,15 @@ jobs:
           ENEDI_CI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: tools/enedi-check/ci-base.sh
       - uses: ./.github/actions/setup-acceptance
-      - name: Browser Wasm
-        run: bash web/build.sh
+      # Requirement 22 plays a table in Studio's browser build.
+      - name: Native host
+        run: cargo build --locked --manifest-path core/Cargo.toml --bin enedi_host --example test_table
+      - name: Studio for browsers
+        run: bash studio/web/build.sh
       - name: Acceptance record
-        run: python -m tools.quality.commands verify-acceptance
-
-      # Firefox starts sound only when the machine has an audio device.
-      - name: Silent sound device
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pulseaudio pulseaudio-utils
-          pulseaudio --start --exit-idle-time=-1
-          pactl load-module module-null-sink
+        run: cargo enedi quality verify-acceptance
       - name: Browser journeys
-        run: python -m tools.quality.commands verify-browser
+        run: cargo enedi quality verify-browser
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -94,9 +95,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - name: Install what the acceptance record is read with
+      - name: Install the pinned Rust toolchain, and pytest for the checker's own tests
         run: |
-          python -m pip install PyYAML
+          python -m pip install pytest
           rustup show
       - name: Test the checker
         run: cargo test --locked --manifest-path tools/enedi-check/Cargo.toml
@@ -106,6 +107,17 @@ jobs:
           ENEDI_CI_PR_HEAD: ${{ github.event.pull_request.head.sha }}
           ENEDI_CI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: cargo run --locked --manifest-path tools/enedi-check/Cargo.toml -- ci
+      # Every file in another language that can run, with why it stays or when it goes.
+      - name: Files that are not Rust
+        run: |
+          mkdir -p build
+          cargo run --locked --manifest-path tools/enedi-check/Cargo.toml -- inventory --json build/non-rust-files.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: non-rust-files
+          path: build/non-rust-files.json
+          if-no-files-found: warn
 
   dependency-audit:
     runs-on: ubuntu-latest
@@ -127,6 +139,7 @@ jobs:
           cargo audit --file core/Cargo.lock
           cargo audit --file studio/Cargo.lock
           cargo audit --file tools/enedi-check/Cargo.lock
+          cargo audit --file tools/enedi-assets/Cargo.lock
           cargo audit --file platform/services/Cargo.lock
 
   # These tests return early on a machine without Postgres. Here they must run.
@@ -193,18 +206,23 @@ jobs:
 
   design-system:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - name: Install Rust
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
         with:
-          python-version: "3.13"
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-      - name: Install the token checker dependency
-        run: python -m pip install PyYAML
+          workspaces: tools/enedi-assets
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: The asset tools' tests, with the website and design guide they check
+        run: cargo test --locked --manifest-path tools/enedi-assets/Cargo.toml
+      - name: Format and lint
+        working-directory: tools/enedi-assets
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
       - name: Generated tokens match the sources
-        run: python design/system/build.py --check
-      - name: Design lab fixtures
-        run: node --test design/system/lab.test.js
+        run: cargo enedi-assets design --check --out "$RUNNER_TEMP/guide"
+      - name: Every file the website names is there
+        run: cargo enedi-assets site

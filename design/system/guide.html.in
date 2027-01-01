@@ -9,7 +9,6 @@
 <output id="notice" aria-live="polite"></output>
 <script id="source" type="application/json">@@DATA@@</script>
 <script>
-@@JS@@
 @@GUIDE@@</script></html>
 
 <!-- @@LICENSE@@ -->

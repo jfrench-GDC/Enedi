@@ -4,9 +4,6 @@ globs:
   - "studio/src/**/*.rs"
   - "site/**/*.css"
   - "site/**/*.html"
-  - "engine/dmcore/web/**/*.css"
-  - "engine/dmcore/web/**/*.html"
-  - "engine/dmcore/web/**/*.js"
 alwaysApply: false
 ---
 
@@ -15,7 +12,7 @@ alwaysApply: false
 Web surfaces target WCAG 2.2 AA. Native Studio uses the same interaction principles.
 
 - Full keyboard path. Visible focus. The marketing information pages use a 2px oxblood outline.
-- Text uses the surface pair in `design/tokens.yaml`. Oxblood text on ink is below 4.5:1. `python -m tools.quality.contrast` checks the pairs.
+- Text uses the surface pair in `design/tokens.yaml`. Oxblood text on ink is below 4.5:1. `cargo enedi contrast` checks the pairs.
 - Minimum target about 44×44px on the public site, 48px for marketing buttons.
 - Every control has an accessible name. Illustrated icons that convey state ship with a text label.
 - Do not communicate state by colour alone. Pair success, warning, and danger with text.

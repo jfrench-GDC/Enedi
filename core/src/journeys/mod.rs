@@ -16,7 +16,7 @@ mod words;
 
 pub(crate) use bring::carries;
 pub use bring::{bring, misshapen};
-pub use check::{diagnose, Problem};
+pub use check::diagnose;
 pub use expand::{expand, granted_procedures};
 pub use gather::gather;
 pub(crate) use state::card;
@@ -226,6 +226,11 @@ pub enum Need {
     Token {
         token: String,
         at_least: i64,
+        #[serde(default, skip_serializing_if = "is_false")]
+        not: bool,
+    },
+    /// A foe still stands beside whoever acts.
+    Foe {
         #[serde(default, skip_serializing_if = "is_false")]
         not: bool,
     },

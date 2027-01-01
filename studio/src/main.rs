@@ -3,6 +3,9 @@
 //! `cargo run` opens the window. `cargo test` drives it headless.
 //! `-- --snap home.png --scene home` renders one surface to a PNG.
 
+// The Windows app opens its own window and no console beside it.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod account;
 mod assets;
 mod audio;
@@ -63,7 +66,7 @@ mod procedure_ui;
 #[cfg(feature = "native")]
 mod recording;
 #[cfg(not(feature = "native"))]
-#[path = "../../web/src/recording.rs"]
+#[path = "recording_web.rs"]
 mod recording;
 mod review;
 mod rules;
@@ -549,6 +552,8 @@ fn main() {
     .on_close_request(on_close_request)
     .on_quit_request(on_quit_request)
     .run();
+    #[cfg(not(target_arch = "wasm32"))]
+    enedi_core::measure::finish();
 }
 
 #[cfg(test)]
@@ -558,6 +563,7 @@ mod tests {
 
     mod creation_editor;
     mod play_rules;
+    mod seated;
     mod start_from;
     mod step_editor;
 
@@ -3056,7 +3062,7 @@ mod tests {
             let mut book = rt.state.open_book_doc().unwrap().clone();
             book.revision = String::new();
             crate::rules_catalog::save(&book, false).expect("saved");
-            let (_, books, _) = crate::rules_catalog::load().expect("loaded");
+            let (_, books, _) = crate::rules_catalog::load();
             books
                 .into_iter()
                 .find(|book| book.id == "one-edit")
@@ -3307,7 +3313,7 @@ mod tests {
         assert_eq!(tie["target"], 4);
         assert_eq!(tie["light_initial"], 1);
         assert_eq!(tie["hit"], true, "face 3 plus Insight 1 ties a target of 4");
-        assert_eq!(tie["roll"], 3);
+        assert_eq!(tie["total"], 4);
         assert_eq!(tie["clue"], 1);
         assert_eq!(tie["light"], 0);
         assert_eq!(tie["reloaded"]["clue"], 1);
@@ -3449,7 +3455,8 @@ mod tests {
             "the room is read, not authored, on the book"
         );
 
-        let reopened = save_twice(&rt.state.open_book_doc().unwrap().clone());
+        let kept = seated::save_twice(rt.state.open_book_doc().unwrap());
+        let reopened = serde_json::to_value(&kept).unwrap();
         assert_eq!(reopened["mechanics"]["target"], total + 1);
         assert!(
             reopened["character"]["fields"]
@@ -3473,8 +3480,22 @@ mod tests {
                 .iter()
                 .any(|row| row["id"] == "search")
         );
-        assert_eq!(reopened["play"]["tied"], true);
-        assert_eq!(reopened["play"]["missed"], false);
+        // The same throw against a target it ties, then against one more.
+        let thrown = seated::run(&kept, "search", 1)["outputs"]["total"]
+            .as_i64()
+            .unwrap();
+        for (target, hit) in [(thrown, true), (thrown + 1, false)] {
+            let mut book = kept.clone();
+            for row in book.mechanics.get_mut("procedures").unwrap()["values"]
+                .as_array_mut()
+                .unwrap()
+            {
+                if row["id"] == "target" {
+                    row["initial"] = serde_json::json!(target);
+                }
+            }
+            assert_eq!(seated::run(&book, "search", 1)["outputs"]["success"], hit);
+        }
     }
 
     #[test]
@@ -3618,89 +3639,78 @@ mod tests {
         );
 
         rt.state.set_procedures_intent("replace");
-        let played = play_blank_table(rt.state.open_book_doc().unwrap());
-        assert_eq!(played["item"], "M1-4");
-        assert_eq!(played["mode"], "sum");
-        assert_eq!(played["seats"], serde_json::json!(["ada", "bo"]));
-        assert_eq!(played["searcher"], "ada");
-        assert_eq!(played["marker"], "bo");
-        assert_eq!(played["neutral_id"], mark["id"]);
-        assert_eq!(played["neutral_label"], "Mark");
-        assert_eq!(played["neutral_ops"], serde_json::json!(ops));
-        let roll = played["roll"].as_i64().expect("roll");
-        let hit = played["hit"].as_bool().expect("hit");
+        let shelf = seated::Folder::new();
+        let kept = shelf.publish(rt.state.open_book_doc().unwrap());
+        let mark = mark["id"].as_str().unwrap();
+        let party: Vec<_> = kept
+            .characters
+            .iter()
+            .map(|row| serde_json::json!({"id": row["id"], "name": row["name"], "hp": 10}))
+            .collect();
+        let mut table = shelf.open(&kept.id, serde_json::json!({"party": party}), 3);
+        for seat in ["ada", "bo"] {
+            assert_eq!(table.blocked(seat, "search"), "");
+            assert_eq!(table.blocked(seat, mark), "");
+            assert!(table.choices(seat).is_empty(), "nobody has acted yet");
+        }
+
+        // Ada's search spends her own light and nothing of Bo's.
+        table.act("ada", "search", "seat-search").unwrap();
+        let told = table.outputs();
+        let hit = told["success"].as_bool().expect("hit");
         assert_eq!(
             hit,
-            roll + 1 >= 4,
+            told["total"].as_i64().expect("total") >= 4,
             "Insight 1 plus the face against target 4"
         );
-        assert_eq!(played["after_search"]["ada"]["light"], 0);
-        assert_eq!(
-            played["after_search"]["ada"]["clue"],
-            if hit { 1 } else { 0 }
-        );
-        assert_eq!(played["after_search"]["bo"]["light"], 1);
-        assert_eq!(played["after_search"]["bo"]["clue"], 0);
-        assert_eq!(played["searcher_blocked"], "Insufficient Light");
-        assert_eq!(played["marker_search_blocked"], "");
+        let found = if hit { 1 } else { 0 };
+        let balances = |table: &seated::Table| {
+            ["ada", "bo"].map(|seat| (table.holds(seat, "light"), table.holds(seat, "clue")))
+        };
+        assert_eq!(balances(&table), [(0, found), (1, 0)]);
+        assert_eq!(table.blocked("ada", "search"), "Insufficient Light");
+        assert_eq!(table.blocked("bo", "search"), "");
+        let before = table.session();
+        let dark = table.act("ada", "search", "seat-dark").unwrap_err();
+        assert!(dark.contains("Insufficient Light"), "{dark}");
+        assert_eq!(table.session(), before);
+
+        // Bo's mark waits for the GM, who alone may answer, and only in turn.
+        table.act("bo", mark, "seat-mark").unwrap();
+        let asked = table.asked();
+        assert_eq!(asked["actor"], "bo");
+        assert!(table.choices("ada").is_empty() && table.choices("bo").is_empty());
+        let open = table.session();
+        let other = table.act("ada", mark, "seat-take-mark").unwrap_err();
+        assert!(other.contains("Resolve the open choice"), "{other}");
+        let wrong = table.answer("nope", "gm-wrong").unwrap_err();
+        assert!(wrong.contains("Approve"), "{wrong}");
+        assert_eq!(table.session(), open);
+        table = table.reload();
+        assert_eq!(table.asked(), asked);
+        assert_eq!(table.session(), open);
+        table.answer("Approve", "gm-yes").unwrap();
+        assert!(table.asked().is_null(), "nothing waits for the GM");
+        let turns =
+            |table: &seated::Table| table.session()["conditions"][0]["duration"]["turns"].clone();
+        assert_eq!(turns(&table), 1);
+
+        // The choice that follows is Bo's alone.
+        assert!(table.choices("ada").is_empty());
+        let choices = table.choices("bo");
+        let choice = choices.first().expect("Bo chooses").clone();
+        let stolen = table.act("ada", &choice, "seat-steal").unwrap_err();
         assert!(
-            played["light_refused"]
-                .as_str()
-                .unwrap()
-                .contains("Insufficient Light"),
-            "{}",
-            played["light_refused"]
+            stolen.contains("only act as the seat it claimed"),
+            "{stolen}"
         );
-        assert_eq!(played["pending_actor"], "bo");
-        assert_eq!(
-            played["gm_answers_while_open"]["ada"],
-            serde_json::json!([])
-        );
-        assert_eq!(played["gm_answers_while_open"]["bo"], serde_json::json!([]));
-        assert!(
-            played["other_seat_refused"]
-                .as_str()
-                .unwrap()
-                .contains("Waiting"),
-            "{}",
-            played["other_seat_refused"]
-        );
-        assert_eq!(played["wrong_unchanged"], true);
-        assert!(
-            played["wrong_refused"]
-                .as_str()
-                .unwrap()
-                .contains("Approve"),
-            "{}",
-            played["wrong_refused"]
-        );
-        assert_eq!(played["reopened_pending"], true);
-        assert_eq!(played["gm_changed"], true);
-        assert_eq!(played["condition_turns"], 1);
-        assert_eq!(played["choice_answers"]["ada"], serde_json::json!([]));
-        assert!(played["choice_answers"]["bo"].as_array().unwrap().len() >= 1);
-        assert!(
-            played["stolen_refused"]
-                .as_str()
-                .unwrap()
-                .contains("Waiting"),
-            "{}",
-            played["stolen_refused"]
-        );
-        assert_eq!(played["reloaded"]["turns"], 1);
-        assert_eq!(played["reloaded"]["balances"]["ada"]["light"], 0);
-        assert_eq!(
-            played["reloaded"]["balances"]["ada"]["clue"],
-            if hit { 1 } else { 0 }
-        );
-        assert_eq!(played["reloaded"]["balances"]["bo"]["light"], 1);
-        assert_eq!(played["reloaded"]["balances"]["bo"]["clue"], 0);
-        assert_eq!(played["light_refusal_in_log"], true);
-        assert_eq!(
-            played["replay_ok"], true,
-            "{}",
-            played["replay_divergences"]
-        );
+        assert_eq!(table.choices("bo"), choices);
+        table.act("bo", &choice, "seat-answer").unwrap();
+        assert!(table.choices("bo").is_empty());
+        table = table.reload();
+        assert_eq!(turns(&table), 1);
+        assert_eq!(balances(&table), [(0, found), (1, 0)]);
+        assert!(table.replays(), "the same requests make the same table");
     }
 
     #[test]
@@ -4140,23 +4150,92 @@ mod tests {
         assert_eq!(guest_hand, serde_json::json!(["card-2"]), "{sampled}");
         assert_eq!(sampled["result"]["outputs"]["margin"], 1, "{sampled}");
 
-        let live = play_pile_game(&authored);
-        assert_eq!(live["played"], true, "{live}");
-        assert_eq!(live["live_margin"], 1, "{live}");
-        assert_eq!(live["reuse_margin"], live["live_margin"], "{live}");
-        assert_eq!(live["reloaded"], serde_json::json!(["card-1"]), "{live}");
-        assert_ne!(live["high"], live["low"], "{live}");
+        play_pile_game(&authored);
     }
 
-    #[test]
-    fn write_pile_game_book() {
-        let mut rt = studio();
-        author_pile_game(&mut rt);
-        let book = rt.state.open_book_doc().unwrap();
-        let path = std::env::var("ENEDI_WRITE_PILE_BOOK")
-            .unwrap_or_else(|_| "/tmp/enedi-pile-game-book.json".into());
-        std::fs::write(&path, serde_json::to_vec(book).expect("book")).expect("write book");
-        assert_pile_game(&rt.state.mechanic("procedures").unwrap());
+    /// Mara plays a card at Guest, whose own pile the comparison reads.
+    fn play_pile_game(book: &model::Book) {
+        use serde_json::json;
+        let shelf = seated::Folder::new();
+        let id = shelf.publish(book).id;
+        let file = shelf.file(&id);
+        let action = file["procedures"]["procedures"][0]["id"].as_str().unwrap();
+        let people = json!({
+            "party": [{"id": "mara", "name": "Mara", "hp": 10}],
+            "npcs": [{"id": "guest", "name": "Guest", "location": "room"}],
+        });
+        let pile = |table: &seated::Table, at: &str| table.session()["zones"][at].clone();
+        let margin = |table: &seated::Table| table.outputs()["margin"].clone();
+        let throw = |table: &seated::Table, at: &str| table.aim("mara", action, json!(at), at);
+
+        let table = shelf.open(&id, people.clone(), 7);
+        assert_eq!(
+            seated::row(&table.panel("mara")["zones"], "pile-1")["count"],
+            1
+        );
+        let before = table.session();
+        throw(&table, "mara").expect_err("nobody plays a card at themselves");
+        assert_eq!(table.session(), before);
+        let reply = throw(&table, "guest").unwrap();
+        assert!(
+            reply["result"]["outputs"].get("margin").is_none(),
+            "the shared reply gives away a private pile: {reply}"
+        );
+        assert_eq!(margin(&table), 1);
+        let table = table.reload();
+        assert_eq!(pile(&table, "mara/pile-1"), json!([]));
+        assert_eq!(pile(&table, "mara/pile-2"), json!(["card-1"]));
+        assert_eq!(pile(&table, "guest/pile-1"), json!(["card-2"]));
+
+        // The author's names carry nothing: every one of them may change.
+        let mut renamed = file.to_string();
+        for (from, to) in [
+            ("pile-1", "grip"),
+            ("pile-2", "used"),
+            ("card-1", "note"),
+            ("card-2", "mark"),
+            ("scroll", "glyph"),
+        ] {
+            renamed = renamed.replace(from, to);
+        }
+        shelf.put("pile-renamed", serde_json::from_str(&renamed).unwrap());
+        let table = shelf.open("pile-renamed", people.clone(), 7);
+        throw(&table, "guest").unwrap();
+        assert_eq!(pile(&table, "mara/used"), json!(["note"]));
+
+        // A number that shares an icon's name is another thing.
+        let mut reused = file.clone();
+        let resources = &mut reused["procedures"]["resources"];
+        if resources.is_null() {
+            *resources = json!([]);
+        }
+        resources.as_array_mut().unwrap().push(json!({
+            "id": "scroll", "label": "Scroll", "min": 0, "max": 9,
+            "initial": 9, "owner": "personal",
+        }));
+        shelf.put("pile-reuse", reused);
+        let table = shelf.open("pile-reuse", people.clone(), 7);
+        throw(&table, "guest").unwrap();
+        assert_eq!(pile(&table, "mara/pile-2"), json!(["card-1"]));
+        assert_eq!(margin(&table), 1);
+
+        let mut changed = file.clone();
+        for card in changed["procedures"]["cards"].as_array_mut().unwrap() {
+            card["icons"]["scroll"] = json!(if card["id"] == "card-1" { 1 } else { 2 });
+        }
+        shelf.put("pile-changed", changed);
+        let table = shelf.open("pile-changed", people.clone(), 7);
+        throw(&table, "guest").unwrap();
+        assert_ne!(margin(&table), 1);
+
+        // A hidden person cannot be aimed at.
+        let mut hidden = people;
+        hidden["npcs"][0]["hidden"] = json!(true);
+        shelf.put("pile-hidden", file.clone());
+        let table = shelf.open("pile-hidden", hidden, 7);
+        let before = table.session();
+        throw(&table, "guest").expect_err("a hidden person is nobody");
+        assert_eq!(table.session(), before);
     }
 
     #[test]
@@ -5338,18 +5417,58 @@ mod tests {
         settle(&mut rt);
 
         let book = rt.state.open_book_doc().expect("blank ruleset draft");
-        let played = run_book_probe(
-            book,
-            "import json, sys\n\
-             from tests._m2_studio_publication import prove_blank_studio_book\n\
-             json.dump(prove_blank_studio_book(json.load(sys.stdin)), sys.stdout)",
-        );
+        let shelf = seated::Folder::new();
+        let kept = shelf.publish(book);
+        let file = shelf.file(&kept.id);
+        assert_eq!(seated::compiled(&kept)["ok"], true);
+        let rules = &file["procedures"];
+        let links = rules["presents"]["studio_book"].as_object().unwrap();
+        assert_eq!(links.len(), 1);
+        let action = links.keys().next().unwrap().as_str();
+        let sounding = &seated::row(&rules["resources"], "tide");
+        assert_eq!(sounding["label"], "Sounding");
+        assert_eq!(sounding["sheet"]["field"], "tide");
+        assert_eq!(sounding["visibility"], "owner");
         assert_eq!(
-            played["outcomes"],
-            serde_json::json!([{"hit": false, "roll": 5}, {"hit": true, "roll": 15}])
+            seated::row(&rules["procedures"], action)["cost"],
+            serde_json::json!([{"resource": "tide", "amount": 1}])
         );
+        let mara = seated::row(&file["characters"], "mara");
+        let party = serde_json::json!({"party": [
+            {"id": "mara", "name": "Mara", "fields": {"tide": mara["tide"]}},
+            {"id": "bo", "name": "Bo", "fields": {"tide": 0}},
+        ]});
+        for (face, hit) in [(5, false), (15, true)] {
+            let mut table = shelf.open(&kept.id, party.clone(), face as u64);
+            table.dice(&[face]);
+            let shows = |table: &seated::Table, seat| {
+                (
+                    table.blocked(seat, action).is_empty(),
+                    table.holds(seat, "tide"),
+                )
+            };
+            assert_eq!(shows(&table, "mara"), (true, 1));
+            assert_eq!(shows(&table, "bo"), (false, 0));
+            let sees = |table: &seated::Table| {
+                let panel = table.panel("bo");
+                ["resources", "tracks", "zones", "actions"].map(|part| panel[part].clone())
+            };
+            let before = sees(&table);
+            let empty = table.session();
+            table.act("bo", action, "unaffordable").unwrap_err();
+            assert_eq!(table.session(), empty);
+            table.act("mara", action, "sound").unwrap();
+            assert_eq!(table.outputs()["success"], hit);
+            assert_eq!(shows(&table, "mara"), (false, 0));
+            assert_eq!(sees(&table), before);
+            let kept = table.session();
+            table = table.reload();
+            assert_eq!(sees(&table), before);
+            table.act("mara", action, "sound").unwrap();
+            assert_eq!(table.session(), kept, "a repeated press throws nothing");
+        }
         assert_eq!(
-            played["action"].as_str(),
+            Some(action),
             rt.state
                 .drafts
                 .get("@engine.proc")
@@ -7264,14 +7383,10 @@ mod tests {
                 }]
             }),
         );
-        rt.state.set_mechanic(
-            "catalogue",
-            serde_json::json!([{"id": "extra", "label": "Extra"}]),
-        );
         rt.state.show_design(DesignTool::Overview);
         rt.invalidate();
         settle(&mut rt);
-        assert_eq!(rt.state.rules_index().map(|row| row.procedures), Some(2));
+        assert_eq!(rt.state.rules_index().map(|row| row.procedures), Some(1));
         assert_eq!(rt.state.design_count(DesignTool::Engine), Some(1));
         assert!(
             rt.find("overview-compiler-ready").is_some(),
@@ -7364,8 +7479,9 @@ mod tests {
             rt.find("overview-compiler-unavailable").is_some(),
             "a family ruleset names the missing compiler"
         );
-        let rows = procedure_ui::rows(&rt.state);
-        assert_eq!(rt.state.design_count(DesignTool::Engine), Some(rows.len()));
+        // With no steps there is nothing to list or to count.
+        assert!(procedure_ui::rows(&rt.state).is_empty());
+        assert_eq!(rt.state.design_count(DesignTool::Engine), None);
     }
 
     #[test]
@@ -7594,231 +7710,51 @@ mod tests {
         }
     }
 
+    /// A saved book: one search by one seat, whose die falls on 3, and again after a reload.
     fn play_editor_book(book: &model::Book) -> serde_json::Value {
-        use std::io::Write;
-        use std::process::Stdio;
-        let engine = crate::hold::engine_root();
-        let studio = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let mut command = std::process::Command::new("python3");
-        command
-            .arg("-c")
-            .arg(PLAY_EDITOR_BOOK)
-            .current_dir(&engine)
-            .env(
-                "PYTHONPATH",
-                format!("{}:{}", engine.display(), studio.display()),
-            )
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = command.spawn().expect("python");
-        let body = serde_json::to_vec(book).expect("book");
-        child.stdin.take().unwrap().write_all(&body).unwrap();
-        let output = child.wait_with_output().expect("play");
+        use serde_json::json;
+        let shelf = seated::Folder::new();
+        let id = shelf.publish(book).id;
+        let document = shelf.file(&id)["procedures"].clone();
+        let steps = &document["procedures"][0]["steps"];
         assert!(
-            output.status.success(),
-            "{}\n{}",
-            String::from_utf8_lossy(&output.stderr),
-            String::from_utf8_lossy(&output.stdout)
+            steps[0].get("against").is_none(),
+            "the difficulty stays off the roll: {steps}"
         );
-        serde_json::from_slice(&output.stdout).expect("played")
+        let party = json!({"party": [{"id": "pc", "name": "Charles", "hp": 10}]});
+        let mut table = shelf.open(&id, party, 3);
+        table.dice(&[3]);
+        let search = |table: &seated::Table| table.act("pc", "search", "editor-search");
+        let held = |table: &seated::Table| json!({"light": table.holds("pc", "light"), "clue": table.holds("pc", "clue")});
+        let played = search(&table);
+        let outputs = table.outputs();
+        let first = held(&table);
+        table = table.reload();
+        let kept = held(&table);
+        let again = match search(&table) {
+            Ok(_) => json!({"duplicate": held(&table) == kept && table.outputs() == outputs}),
+            Err(why) => json!({"refused": why}),
+        };
+        json!({
+            "mode": steps[0]["mode"],
+            "steps": [steps[0]["op"], steps[1]["op"], steps[2]["op"]],
+            "target": seated::row(&document["values"], "target")["initial"],
+            "light_initial": seated::row(&document["resources"], "light")["initial"],
+            "hit": outputs["success"],
+            "total": outputs["total"],
+            "rolled": played.is_ok(),
+            "refused": played.err(),
+            "light": first["light"],
+            "clue": first["clue"],
+            "reloaded": kept,
+            "again": again,
+        })
     }
-
-    const PLAY_EDITOR_BOOK: &str = r#"
-import json, sys
-from tests.test_rust_authority import play_editor_book
-json.dump(play_editor_book(json.load(sys.stdin)), sys.stdout)
-"#;
-
-    fn play_blank_table(book: &model::Book) -> serde_json::Value {
-        use std::io::Write;
-        use std::process::Stdio;
-        let engine = crate::hold::engine_root();
-        let studio = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let mut command = std::process::Command::new("python3");
-        command
-            .arg("-c")
-            .arg(PLAY_BLANK_TABLE)
-            .current_dir(&engine)
-            .env(
-                "PYTHONPATH",
-                format!("{}:{}", engine.display(), studio.display()),
-            )
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = command.spawn().expect("python");
-        let body = serde_json::to_vec(book).expect("book");
-        child.stdin.take().unwrap().write_all(&body).unwrap();
-        let output = child.wait_with_output().expect("play");
-        assert!(
-            output.status.success(),
-            "{}\n{}",
-            String::from_utf8_lossy(&output.stderr),
-            String::from_utf8_lossy(&output.stdout)
-        );
-        serde_json::from_slice(&output.stdout).expect("played")
-    }
-
-    const PLAY_BLANK_TABLE: &str = r#"
-import json, sys
-from tests.test_rust_authority import play_blank_table
-json.dump(play_blank_table(json.load(sys.stdin)), sys.stdout)
-"#;
-
-    fn save_twice(book: &model::Book) -> serde_json::Value {
-        use std::io::Write;
-        use std::process::Stdio;
-        let engine = crate::hold::engine_root();
-        let studio = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let mut command = std::process::Command::new("python3");
-        command
-            .arg("-c")
-            .arg(SAVE_TWICE)
-            .current_dir(&engine)
-            .env(
-                "PYTHONPATH",
-                format!("{}:{}", engine.display(), studio.display()),
-            )
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = command.spawn().expect("python");
-        let body = serde_json::to_vec(book).expect("book");
-        child.stdin.take().unwrap().write_all(&body).unwrap();
-        let output = child.wait_with_output().expect("save");
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        serde_json::from_slice(&output.stdout).expect("reopened")
-    }
-
-    const SAVE_TWICE: &str = r#"
-import json, sys, tempfile
-from pathlib import Path
-from unittest.mock import patch
-from dmcore import systems
-from dmcore.contract import compile_profile
-from dmcore.procedures import run
-from build_catalog import save_studio_book
-
-draft = json.load(sys.stdin)
-with tempfile.TemporaryDirectory() as directory:
-    with patch.object(systems, "OVERLAY_DIR", Path(directory)):
-        first = save_studio_book(draft, {})
-        second = save_studio_book(first, {})
-        live = systems.profile_for(second["id"], book=True)
-        compiled = compile_profile(live)
-        diagnostics = compiled.get("diagnostics") or []
-        codes = {row.get("code") for row in diagnostics}
-        if compiled.get("ok"):
-            document = compiled["plan"]["document"]
-        elif codes and codes <= {"NOT_EXECUTABLE"}:
-            document = live["procedures"]
-        else:
-            raise SystemExit(json.dumps(diagnostics))
-        played = run(document, "search", seed=1)
-        total = played["outputs"]["total"]
-        for row in document["values"]:
-            if row["id"] == "target":
-                row["initial"] = total
-        tied = run(document, "search", seed=1)
-        for row in document["values"]:
-            if row["id"] == "target":
-                row["initial"] = total + 1
-        missed = run(document, "search", seed=1)
-        second["play"] = {"tied": tied["outputs"]["success"], "missed": missed["outputs"]["success"]}
-        json.dump(second, sys.stdout)
-"#;
 
     fn save_book(book: &model::Book) -> serde_json::Value {
-        run_book_probe(book, SAVE_BOOK)
+        let saved = seated::save_twice(book);
+        serde_json::json!({"book": saved, "compiled": seated::compiled(&saved)})
     }
-
-    fn run_book_probe(book: &model::Book, script: &str) -> serde_json::Value {
-        use std::io::Write;
-        use std::process::Stdio;
-        let engine = crate::hold::engine_root();
-        let studio = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let mut command = std::process::Command::new("python3");
-        command
-            .arg("-c")
-            .arg(script)
-            .current_dir(&engine)
-            .env(
-                "PYTHONPATH",
-                std::env::join_paths([&engine, &studio]).unwrap(),
-            )
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = command.spawn().expect("python");
-        let body = serde_json::to_vec(book).expect("book");
-        child.stdin.take().unwrap().write_all(&body).unwrap();
-        let output = child.wait_with_output().expect("save");
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        serde_json::from_slice(&output.stdout).expect("reopened")
-    }
-
-    fn play_pile_game(book: &model::Book) -> serde_json::Value {
-        use std::io::Write;
-        use std::process::Stdio;
-        let engine = crate::hold::engine_root();
-        let studio = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let mut command = std::process::Command::new("python3");
-        command
-            .arg("-c")
-            .arg(PLAY_PILE_GAME)
-            .current_dir(&engine)
-            .env(
-                "PYTHONPATH",
-                format!("{}:{}", engine.display(), studio.display()),
-            )
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = command.spawn().expect("python");
-        let body = serde_json::to_vec(book).expect("book");
-        child.stdin.take().unwrap().write_all(&body).unwrap();
-        let output = child.wait_with_output().expect("play");
-        assert!(
-            output.status.success(),
-            "{}\n{}",
-            String::from_utf8_lossy(&output.stderr),
-            String::from_utf8_lossy(&output.stdout)
-        );
-        serde_json::from_slice(&output.stdout).expect("played")
-    }
-
-    const PLAY_PILE_GAME: &str = r#"
-import json, sys
-from tests.test_m2_pile_game import play_studio_pile_game
-json.dump(play_studio_pile_game(json.load(sys.stdin)), sys.stdout)
-"#;
-
-    const SAVE_BOOK: &str = r#"
-import json, sys, tempfile
-from pathlib import Path
-from unittest.mock import patch
-from dmcore import systems
-from dmcore.contract import compile_profile
-from build_catalog import save_studio_book
-
-draft = json.load(sys.stdin)
-with tempfile.TemporaryDirectory() as directory:
-    with patch.object(systems, "OVERLAY_DIR", Path(directory)):
-        first = save_studio_book(draft, {})
-        second = save_studio_book(first, {})
-        live = systems.profile_for(second["id"], book=True)
-        compiled = compile_profile(live)
-        json.dump({"book": second, "compiled": compiled}, sys.stdout)
-"#;
 
     /// The status a book of an older family was saved with once it held an action.
     fn saved_with_its_older_status(rt: &mut Runtime<Studio>) {

@@ -2,7 +2,7 @@
 name = "enedi-web"
 version = "0.1.0"
 edition = "2021"
-description = "Browser desk, demo, and site application logic compiled to WebAssembly."
+description = "The Enedi website's application logic compiled to WebAssembly."
 license-file = "../LICENSE"
 publish = false
 
@@ -11,73 +11,64 @@ name = "enedi_web"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-enedi-core = { path = "../core", default-features = false }
-serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "=0.2.130"
-wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
 web-sys = { version = "0.3", features = [
+  "AbortController",
+  "AbortSignal",
+  "AddEventListenerOptions",
+  "Blob",
+  "BlobPropertyBag",
+  "DomRect",
+  "FontFaceSet",
+  "History",
+  "HtmlAnchorElement",
+  "HtmlAudioElement",
+  "HtmlButtonElement",
+  "HtmlDetailsElement",
+  "HtmlImageElement",
+  "IntersectionObserver",
+  "IntersectionObserverEntry",
+  "IntersectionObserverInit",
+  "MouseEvent",
+  "Performance",
+  "PointerEvent",
+  "ReferrerPolicy",
+  "RequestCredentials",
+  "RequestInit",
+  "ResizeObserver",
+  "ScrollBehavior",
+  "ScrollIntoViewOptions",
+  "ScrollLogicalPosition",
+  "ScrollToOptions",
+  "Url",
+  "VisualViewport",
   "Window",
+  "Clipboard",
   "Crypto",
-  "UrlSearchParams",
+  "Location",
+  "MediaQueryList",
+  "Navigator",
+  "NodeList",
   "Document",
   "Element",
   "HtmlElement",
   "HtmlInputElement",
   "HtmlTextAreaElement",
   "HtmlSelectElement",
-  "HtmlButtonElement",
   "HtmlDialogElement",
-  "HtmlFormElement",
-  "HtmlDetailsElement",
   "HtmlVideoElement",
   "HtmlMediaElement",
-  "HtmlImageElement",
-  "HtmlScriptElement",
-  "HtmlHeadElement",
-  "Navigator",
-  "Clipboard",
   "Event",
-  "EventSource",
   "EventTarget",
   "KeyboardEvent",
-  "MouseEvent",
-  "InputEvent",
   "Storage",
-  "Location",
-  "Headers",
-  "Request",
-  "RequestInit",
-  "RequestMode",
-  "RequestCredentials",
-  "Response",
-  "AbortController",
-  "AbortSignal",
   "DomTokenList",
   "CssStyleDeclaration",
   "Node",
-  "NodeList",
-  "HtmlCollection",
-  "MediaQueryList",
   "console",
-  "Blob",
-  "File",
-  "FileList",
-  "MediaDevices",
-  "MediaStream",
-  "MediaStreamConstraints",
-  "MediaStreamTrack",
-  "BaseAudioContext",
-  "AudioContext",
-  "AudioNode",
-  "AudioDestinationNode",
-  "MediaStreamAudioSourceNode",
-  "ScriptProcessorNode",
-  "AudioProcessingEvent",
-  "AudioBuffer",
-  "DomException",
 ] }
 getrandom = { version = "0.4", features = ["wasm_js"] }

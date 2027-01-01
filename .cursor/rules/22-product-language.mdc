@@ -3,8 +3,6 @@ description: User-facing words stay consistent and human-readable
 globs:
   - "studio/src/**/*.rs"
   - "site/**/*.html"
-  - "engine/dmcore/web/**/*.html"
-  - "engine/dmcore/web/**/*.js"
 alwaysApply: false
 ---
 

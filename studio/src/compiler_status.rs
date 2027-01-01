@@ -3,13 +3,13 @@
 //! A blank ruleset is compiled with `enedi_core::document::compile_bundle`. The
 //! input is the whole editable book: procedures, characters, kit, world, engine
 //! values, and book advice. A gap or a prose cost is a diagnostic. A book with
-//! no procedures still publishes the other definitions. A family ruleset is
-//! compiled by the Python profile compiler, which this process cannot call.
-//! Those pages say so. They do not invent a second compiler.
+//! no procedures still publishes the other definitions. A book saved before books
+//! held their steps has nothing to compile, and its pages say so.
 //!
 //! A written procedure document the pin runs is compiled as that document.
 //! This page asks the Rust procedure diagnose before it calls the book ready.
 
+use enedi_core::diagnostic::{Diagnostic, INVALID};
 use enedi_core::document::compile_bundle;
 use rune::{El, col};
 use rune_kit::Kit;
@@ -23,7 +23,7 @@ thread_local! {
     static PROCEDURE_FAULTS: RefCell<Option<(String, Vec<Fault>)>> = const { RefCell::new(None) };
 }
 
-pub const UNAVAILABLE: &str = "This ruleset is compiled by the Python profile compiler. Studio cannot call that compiler from here, so these counts, Runs badges, and offered actions are not taken from a second compiler.";
+pub const UNAVAILABLE: &str = "This older rulebook runs on rules built into Enedi, not on steps written in the book, so Studio cannot count its parts or list its actions here.";
 
 #[derive(Debug)]
 pub enum CompilerView {
@@ -38,7 +38,7 @@ pub enum CompilerView {
     },
     /// The in-process compiler or its importer refused the document.
     Faults(Vec<Fault>),
-    /// Only the Python profile compiler knows this ruleset.
+    /// The book was saved before books held their steps.
     Unavailable,
 }
 
@@ -50,12 +50,26 @@ pub struct Fault {
     pub message: String,
 }
 
+impl From<Diagnostic> for Fault {
+    fn from(row: Diagnostic) -> Self {
+        Self {
+            message: if row.path.is_empty() {
+                row.message
+            } else {
+                format!("{} {}", row.path, row.message)
+            },
+            code: row.code.into(),
+            path: row.path,
+        }
+    }
+}
+
 /// What the open ruleset can tell the in-process compiler.
 pub fn view(s: &Studio) -> CompilerView {
     let Some(book) = s.open_book_doc() else {
         return CompilerView::Unavailable;
     };
-    if !book.holds_its_rules() || book.built_in || book.kernels.is_some() {
+    if !book.holds_its_rules() || book.kernels.is_some() {
         return CompilerView::Unavailable;
     }
     let mut procedures = s.mechanic("procedures").unwrap_or_else(|| json!({}));
@@ -314,7 +328,7 @@ fn procedure_view(
     if rows.is_empty() {
         return None;
     }
-    let faults = faults_from(rows);
+    let faults = faults_from(&bundle["diagnostics"]);
     if faults.iter().any(|fault| !procedure_import_fault(fault)) {
         return None;
     }
@@ -353,34 +367,17 @@ fn procedure_import_fault(fault: &Fault) -> bool {
         || fault.path.starts_with("procedures.")
 }
 
-fn faults_from(rows: &[Value]) -> Vec<Fault> {
-    rows.iter()
-        .map(|row| {
-            let code = row
-                .get("code")
-                .and_then(Value::as_str)
-                .unwrap_or("error")
-                .to_string();
-            let path = row
-                .get("path")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let text = row
-                .get("message")
-                .and_then(Value::as_str)
-                .unwrap_or("The compiler refused this document.");
-            Fault {
-                code,
-                path: path.clone(),
-                message: if path.is_empty() {
-                    text.to_string()
-                } else {
-                    format!("{path} {text}")
-                },
-            }
-        })
-        .collect()
+/// The compiler's own words, or a plain refusal when it gave none.
+fn faults_from(rows: &Value) -> Vec<Fault> {
+    let mut found: Vec<Fault> = Diagnostic::rows(rows)
+        .into_iter()
+        .map(Fault::from)
+        .collect();
+    if found.is_empty() {
+        let message = "The compiler refused this document.";
+        found.push(Diagnostic::error("", INVALID, message).into());
+    }
+    found
 }
 
 fn player_rows(procedures: &Value) -> Vec<(String, String)> {
@@ -457,53 +454,13 @@ fn diagnose_procedures(document: &Value) -> Option<Vec<Fault>> {
 fn validate_procedures(document: &Value) -> Vec<Fault> {
     enedi_core::procedure_diagnose::diagnose(document)
         .into_iter()
-        .map(|row| Fault {
-            code: "INVALID".into(),
-            path: row.path.clone(),
-            message: if row.path.is_empty() {
-                row.message
-            } else {
-                format!("{} {}", row.path, row.message)
-            },
-        })
+        .map(Fault::from)
         .collect()
 }
 
 fn ready_bundle(bundle: &Value) -> CompilerView {
     if bundle.get("ok").and_then(Value::as_bool) != Some(true) {
-        let rows = bundle
-            .get("diagnostics")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        let faults = rows
-            .iter()
-            .map(|row| {
-                let code = row
-                    .get("code")
-                    .and_then(Value::as_str)
-                    .unwrap_or("error")
-                    .to_string();
-                let path = row
-                    .get("path")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .to_string();
-                let text = row
-                    .get("message")
-                    .and_then(Value::as_str)
-                    .unwrap_or("The compiler refused this document.");
-                Fault {
-                    code,
-                    path: path.clone(),
-                    message: if path.is_empty() {
-                        text.to_string()
-                    } else {
-                        format!("{path} {text}")
-                    },
-                }
-            })
-            .collect();
+        let faults = faults_from(&bundle["diagnostics"]);
         return CompilerView::Faults(faults);
     }
     let procedures = bundle
@@ -841,10 +798,13 @@ mod tests {
     }
 
     #[test]
-    fn compiler_leaves_builtin_and_family_rulesets_unavailable() {
+    fn compiler_reads_a_shipped_book_and_says_what_it_cannot_read() {
         let mut studio = Studio::sample();
         studio.open_rules_book("dicebound");
-        assert!(matches!(view(&studio), CompilerView::Unavailable));
+        let CompilerView::Ready { actions, .. } = view(&studio) else {
+            panic!("a shipped book is written in steps: {:?}", view(&studio));
+        };
+        assert!(!actions.is_empty());
 
         let mut studio = open_blank("Compiler Kernel");
         book_mut(&mut studio).kernels = Some(json!({}));

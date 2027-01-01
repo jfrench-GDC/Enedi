@@ -7,9 +7,9 @@ use super::table::{missing, new_id, now, refuse, Play, Table};
 use super::value::*;
 
 /// Programs every table shares, with the numbers they use when a book sets none.
-const SHEET_ATTACK: &str = include_str!("../../../engine/dmcore/checks/sheet_attack.json");
-const STANDING_BLOW: &str = include_str!("../../../engine/dmcore/checks/standing_blow.json");
-const STORYTELLER_POOL: &str = include_str!("../../../engine/dmcore/checks/storyteller_pool.json");
+const SHEET_ATTACK: &str = include_str!("../../data/sheet_attack.json");
+const STANDING_BLOW: &str = include_str!("../../data/standing_blow.json");
+const STORYTELLER_POOL: &str = include_str!("../../data/storyteller_pool.json");
 
 #[derive(Clone, Copy)]
 pub(crate) enum Shared {

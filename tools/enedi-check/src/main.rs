@@ -1,16 +1,17 @@
 //! Fast local checks shared by git hooks, `just`, and CI.
 //!
-//! Milestone verification stays `python tools/agent_ci.py`. This binary does not
-//! replace that script. A skipped check is printed as `skip` or `note` and is
-//! never called passed.
+//! `gate` is the milestone gate and `quality` the named bundles. A hook is neither.
+//! A skipped check is printed as `skip` or `note` and is never called passed.
 
 mod acceptance;
 mod architecture;
 mod dependencies;
 mod design;
 mod gitops;
+mod inventory;
 mod migration;
 mod process;
+mod quality;
 mod report;
 mod tempdir;
 mod testing;
@@ -43,6 +44,7 @@ struct Quality {
     generated: Generated,
     size_allowance: SizeAllowance,
     push: PushCfg,
+    inventory: inventory::Settings,
 }
 
 /// The register runs every requirement's test and compiles Studio for some of them.
@@ -75,7 +77,6 @@ struct Protected {
 #[serde(default)]
 struct AcceptanceCfg {
     directory: String,
-    command: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -135,7 +136,6 @@ struct PushCfg {
     persistence_cwd: String,
     persistence_command: Vec<String>,
     design_token_files: Vec<String>,
-    contrast_command: Vec<String>,
 }
 
 impl Default for Budgets {
@@ -181,10 +181,6 @@ impl Default for AcceptanceCfg {
     fn default() -> Self {
         Self {
             directory: "docs/acceptance/".to_string(),
-            command: ["python", "-m", "tools.quality.acceptance"]
-                .into_iter()
-                .map(str::to_string)
-                .collect(),
         }
     }
 }
@@ -212,7 +208,7 @@ impl Default for ArchitectureCfg {
     fn default() -> Self {
         Self {
             mode: "warn".to_string(),
-            paths: vec!["engine/dmcore/web/".to_string(), "studio/src/".to_string()],
+            paths: vec!["studio/src/".to_string()],
         }
     }
 }
@@ -243,28 +239,36 @@ impl Default for Generated {
 impl Default for PushCfg {
     fn default() -> Self {
         Self {
-            tape_cwd: "engine".to_string(),
-            tape_command: ["python", "tools/record_procedure_tapes.py", "--check", "--executor", "rust"]
-                .into_iter()
-                .map(str::to_string)
-                .collect(),
+            tape_cwd: ".".to_string(),
+            tape_command: [
+                "cargo",
+                "test",
+                "--locked",
+                "--manifest-path",
+                "core/Cargo.toml",
+                "--test",
+                "executor_tapes",
+            ]
+            .into_iter()
+            .map(str::to_string)
+            .collect(),
             tape_triggers: vec![
                 "core/src/executor.rs".to_string(),
                 "engine/tests/golden/".to_string(),
             ],
             persistence_files: vec![
-                "engine/dmcore/state.py".to_string(),
-                "engine/dmcore/engine.py".to_string(),
+                "core/src/store.rs".to_string(),
+                "core/src/host_store.rs".to_string(),
             ],
-            persistence_cwd: "engine".to_string(),
+            persistence_cwd: ".".to_string(),
             persistence_command: [
-                "python",
-                "-m",
-                "pytest",
-                "-q",
-                "-p",
-                "no:cacheprovider",
-                "tests/test_procedure_play.py::ProcedurePlay::test_no_partial_writes_on_store_failure",
+                "cargo",
+                "test",
+                "--locked",
+                "--manifest-path",
+                "core/Cargo.toml",
+                "--lib",
+                "host_store::tests",
             ]
             .into_iter()
             .map(str::to_string)
@@ -274,10 +278,6 @@ impl Default for PushCfg {
                 "design/system/tokens.css".to_string(),
                 "design/system/tokens.rs".to_string(),
             ],
-            contrast_command: ["python", "-m", "tools.quality.contrast"]
-                .into_iter()
-                .map(str::to_string)
-                .collect(),
         }
     }
 }
@@ -325,7 +325,7 @@ fn run() -> Result<i32, String> {
                 .next()
                 .ok_or_else(|| "--root needs a path".to_string())?;
             root_arg = Some(PathBuf::from(path));
-        } else if arg == "--help" || arg == "-h" {
+        } else if positionals.is_empty() && (arg == "--help" || arg == "-h") {
             print_usage();
             return Ok(0);
         } else {
@@ -337,6 +337,16 @@ fn run() -> Result<i32, String> {
         "missing command".to_string()
     })?;
     let root = repo_root(root_arg)?;
+    let rest = &positionals[1..];
+    match command.as_str() {
+        "acceptance" => return quality::register::main(&root, rest),
+        "contrast" => return quality::contrast::main(&root),
+        "gate" => return quality::gate::main(&root, rest),
+        "quality" => return quality::bundles::main(&root, rest),
+        "review-note" => return quality::review_note::main(rest),
+        "visual-diff" => return quality::visual_diff::main(rest),
+        _ => {}
+    }
     let quality = load_quality(&root)?;
     match command.as_str() {
         "check" => Ok(scan_changes(&root, &quality, View::Worktree, false)),
@@ -373,13 +383,79 @@ fn run() -> Result<i32, String> {
             }
             Ok(scan_range(&root, &quality, base, head))
         }
+        "inventory" => list_inventory(&root, &quality, &positionals[1..]),
         other => Err(format!("unknown command {other}")),
+    }
+}
+
+/// The non-Rust files of HEAD against their list. `--complete` also fails while
+/// any of them still has to leave, and `--json` writes the inventory down.
+fn list_inventory(root: &Path, quality: &Quality, args: &[String]) -> Result<i32, String> {
+    let mut complete = false;
+    let mut out = None;
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--complete" => complete = true,
+            "--json" => out = Some(args.next().ok_or("--json needs a file")?),
+            other => return Err(format!("inventory does not know {other}")),
+        }
+    }
+    let ledger = &quality.inventory.ledger;
+    let ledger = inventory::parse(&git_show(root, "HEAD", ledger)?)?;
+    let files = inventory::tracked(root, "HEAD")?;
+    let mut report = Report::new();
+    record_group(&mut report, "inventory", inventory::faults(&ledger, &files));
+    for left in inventory::unfinished(&ledger) {
+        if complete {
+            report.fail("complete", left);
+        } else {
+            report.note("complete", left);
+        }
+    }
+    if let Some(path) = out {
+        let commit = git_text(root, &["rev-parse", "HEAD"])?;
+        let body = inventory::report(&ledger, &files, commit.trim());
+        let text = serde_json::to_string_pretty(&body).map_err(|err| err.to_string())?;
+        fs::write(path, text).map_err(|err| format!("write {path}: {err}"))?;
+    }
+    Ok(report.finish())
+}
+
+/// The staged files against their list. On GitHub the `inventory` command reads the
+/// checked-out commit once. A range does not, because a merge that GitHub makes of two
+/// branches could then never be put right.
+fn run_inventory(root: &Path, quality: &Quality, view: &View, report: &mut Report) {
+    let path = &quality.inventory.ledger;
+    if path.is_empty() || !matches!(view, View::Index | View::Worktree) {
+        return;
+    }
+    let found = git_show(root, "", path)
+        .and_then(|text| inventory::parse(&text))
+        .and_then(|ledger| {
+            let files = inventory::tracked(root, "")?;
+            Ok(inventory::faults(&ledger, &files))
+        });
+    match found {
+        Ok(hits) => {
+            let hits = hits.into_iter().map(|hit| format!("{hit}; see {path}"));
+            record_group(report, "inventory", hits.collect());
+        }
+        Err(err) => report.fail("inventory", format!("{path}: {err}")),
     }
 }
 
 fn print_usage() {
     eprintln!(
-        "usage: enedi-check [--root DIR] check|pre-commit|commit-msg FILE|pre-push [--outgoing]|migration|diff BASE HEAD|ci"
+        "usage: enedi-check [--root DIR] COMMAND
+  check|pre-commit|commit-msg FILE|pre-push [--outgoing]|migration|diff BASE HEAD|ci
+  gate [--help]
+  quality [NAME]
+  acceptance [--index|--revision COMMIT] [--record-only]
+  contrast
+  inventory [--complete] [--json FILE]
+  visual-diff BEFORE AFTER [MAX] [--report FILE]
+  review-note --log FILE --sha COMMIT --pr NUMBER [--runner NAME] [--dry-run]"
     );
 }
 
@@ -875,6 +951,7 @@ fn run_pre_commit_family(
         report,
     );
     run_denylist(root, quality, view, changes, report);
+    run_inventory(root, quality, view, report);
     if clock.over() {
         report.skip(
             "rustfmt",
@@ -887,9 +964,7 @@ fn run_pre_commit_family(
         run_rustfmt(root, view, changes, clock.left(), report);
     }
     if acceptance::touches_acceptance(&paths, &quality.acceptance.directory) {
-        let mut argv = quality.acceptance.command.clone();
-        argv.push("--root".to_string());
-        argv.push(root.display().to_string());
+        let mut argv = own_command(root, "acceptance");
         match view {
             View::Index => argv.push("--index".to_string()),
             // A range reads every commit's own record. The evidence tests would run on
@@ -911,6 +986,20 @@ fn run_pre_commit_family(
             report,
         );
     }
+}
+
+/// Another command of this program, as a process that can be stopped at its limit.
+fn own_command(root: &Path, name: &str) -> Vec<String> {
+    let program = env::current_exe().map_or_else(
+        |_| "enedi-check".to_string(),
+        |path| path.display().to_string(),
+    );
+    vec![
+        program,
+        "--root".to_string(),
+        root.display().to_string(),
+        name.to_string(),
+    ]
 }
 
 fn diff_removes_test_line(diff: &str) -> bool {
@@ -1809,7 +1898,6 @@ fn push_tree(
     update: &RefUpdate,
     files: &[String],
 ) -> i32 {
-    let clock = Clock::new(Duration::from_millis(quality.budgets.pre_push_ms));
     let mut report = Report::new();
     report.note(
         "pre-push",
@@ -1821,9 +1909,7 @@ fn push_tree(
         ),
     );
     if acceptance::touches_acceptance(files, &quality.acceptance.directory) {
-        let mut argv = quality.acceptance.command.clone();
-        argv.push("--root".to_string());
-        argv.push(root.display().to_string());
+        let mut argv = own_command(root, "acceptance");
         argv.push("--revision".to_string());
         argv.push(update.local_sha.clone());
         run_command_check(
@@ -1836,6 +1922,8 @@ fn push_tree(
             &mut report,
         );
     }
+    // The register has a limit of its own, so the time it takes is not taken from the checks below.
+    let clock = Clock::new(Duration::from_millis(quality.budgets.pre_push_ms));
     let tokens_changed = files.iter().any(|path| {
         quality
             .push
@@ -1848,7 +1936,7 @@ fn push_tree(
         run_command_check(
             root,
             "contrast",
-            &quality.push.contrast_command,
+            &own_command(root, "contrast"),
             root,
             clock.left().max(Duration::from_secs(5)),
             true,
@@ -1884,7 +1972,7 @@ fn push_tree(
         if clock.left() < Duration::from_secs(5) {
             report.skip(
                 "persistence",
-                "not run, pre-push budget elapsed before the failed-save pytest node",
+                "not run, pre-push budget elapsed before the crash tests of the store",
             );
         } else {
             let cwd = root.join(&quality.push.persistence_cwd);
@@ -1898,10 +1986,6 @@ fn push_tree(
                 &mut report,
             );
         }
-        report.note(
-            "persistence",
-            "RustAuthority::test_a_failed_save_is_absent_from_replay_until_the_retry is not this hook; it needs the installed wheel and stays on python tools/agent_ci.py",
-        );
     }
     let tapes = files.iter().any(|path| {
         quality.push.tape_triggers.iter().any(|trigger| {
@@ -1957,7 +2041,7 @@ fn push_tree(
     }
     report.note(
         "clippy",
-        "not run here; cargo clippy on core can exceed 2 minutes and stays on python tools/agent_ci.py",
+        "not run here; cargo clippy on core can exceed 2 minutes and stays on cargo enedi gate",
     );
     report.finish()
 }

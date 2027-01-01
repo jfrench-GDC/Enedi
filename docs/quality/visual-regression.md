@@ -16,7 +16,7 @@ cargo test shoot_every_rules_page -- --ignored
 
 PNGs land in `/tmp/nav`, `/tmp/shots`, `/tmp/engine`, and `/tmp/rules`. Open the ones for the screen you changed. `shoot_ruleset_nav` is the closest to a desktop workspace (1280×800 view, 2560×1600 image).
 
-Pixel baselines of the Studio application are not stored yet. When you have a before and after PNG, `python -m tools.quality.visual_diff before.png after.png --report diff.json` exits non-zero if any pixel differs and writes the count. `tools/quality/test_visual_diff.py` proves a one-pixel change is caught. The v1.3 files under `design/references/workbench-v1.3/` are captures of the approved mockup, not of Studio. `verify-visual` stays unbuilt until application baselines exist. Viewports and states still to automate are listed in `design/baselines/README.md`.
+Pixel baselines of the Studio application are not stored yet. When you have a before and after PNG, `cargo enedi visual-diff before.png after.png --report diff.json` exits non-zero if any pixel differs and writes the count. Its test in `tools/enedi-check/src/quality/visual_diff.rs` proves a one-pixel change is caught. The v1.3 files under `design/references/workbench-v1.3/` are captures of the approved mockup, not of Studio. `verify-visual` stays unbuilt until application baselines exist. Viewports and states still to automate are listed in `design/baselines/README.md`.
 
 ## Browser
 
@@ -31,4 +31,4 @@ npx playwright test
 
 Add an axe pass (`@axe-core/playwright`) when you change a web flow. That package is not installed yet. Keyboard the same flow even after axe is clean.
 
-Player and GM pages under `engine/dmcore/web/` need their own Playwright projects when those screens change. A marketing screenshot does not cover them, and a Studio PNG does not cover either.
+The player and GM desks in a browser are Studio itself. `e2e/tables` plays live tables there. A marketing screenshot does not cover them.

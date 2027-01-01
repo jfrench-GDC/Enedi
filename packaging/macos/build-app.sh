@@ -23,6 +23,9 @@ BUILD="$(git -C "$ROOT" rev-list --count HEAD 2>/dev/null || echo 1)"
 
 echo "==> Building Studio $VERSION ($BUILD)"
 (cd "$ROOT/studio" && cargo build --release)
+echo "==> Building the asset tools"
+(cd "$ROOT/tools/enedi-assets" && cargo build --locked)
+ASSETS="$ROOT/tools/enedi-assets/target/debug/enedi-assets"
 echo "==> Building the native table host"
 (cd "$ROOT/core" && cargo build --release --locked --bin enedi_host --features dictation)
 echo "==> Building Studio for browsers (the table's player and GM pages)"
@@ -53,7 +56,7 @@ ICONSET="$WORK/Enedi.iconset"
 rm -rf "$ICONSET" && mkdir -p "$ICONSET"
 SOURCE_SVG="$ROOT/brand/enedi/app-icon.svg"
 SOURCE_ICON="$WORK/app-icon.png"
-"$ROOT/packaging/macos/rasterize-app-icon.sh" "$SOURCE_SVG" "$SOURCE_ICON" 1024
+"$ASSETS" icon "$SOURCE_SVG" "$SOURCE_ICON" 1024
 for size in 16 32 128 256 512; do
     sips -z "$size" "$size" "$SOURCE_ICON" --out "$ICONSET/icon_${size}x${size}.png" >/dev/null
     double=$((size * 2))
@@ -64,32 +67,7 @@ rm -rf "$ICONSET"
 
 echo "==> Content"
 rsync -a --delete --exclude '.next' "$ROOT/studio/target/web/" "$ENGINE_BUNDLE/studio-web/"
-python3 - "$ROOT/engine" "$ENGINE_BUNDLE" "$ROOT/packaging/content-allowlist.txt" <<'PY'
-import shutil, sys
-from fnmatch import fnmatch
-from pathlib import Path
-
-source, dest, allowlist = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])
-patterns = [line.strip() for line in allowlist.read_text().splitlines()
-            if line.strip() and not line.lstrip().startswith("#")]
-skip = (".bak", ".lock", ".tmp")
-copied = 0
-for top in ("scenarios", "rulesets"):
-    (dest / top).mkdir(parents=True, exist_ok=True)
-    for path in sorted((source / top).rglob("*")):
-        if not path.is_file() or path.name.startswith(".") or path.name.endswith(skip):
-            continue
-        rel = path.relative_to(source).as_posix()
-        if any(fnmatch(rel, pattern) or fnmatch(rel, pattern.replace("/**", "/*")) for pattern in patterns):
-            target = dest / rel
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(path, target)
-            copied += 1
-missing = [p for p in patterns if "*" not in p and not (source / p).exists()]
-if missing:
-    sys.exit(f"allowlist names files that do not exist: {missing}")
-print(f"    {copied} content files")
-PY
+"$ASSETS" content "$ROOT/engine" "$ENGINE_BUNDLE" "$ROOT/packaging/content-allowlist.txt"
 
 echo "==> Signing"
 xattr -cr "$APP"

@@ -15,26 +15,3 @@ pub fn esc(value: &str) -> String {
     }
     out
 }
-
-pub fn signed(n: i64) -> String {
-    if n >= 0 {
-        format!("+{n}")
-    } else {
-        n.to_string()
-    }
-}
-
-pub fn json_text(value: &serde_json::Value) -> String {
-    match value {
-        serde_json::Value::Null => String::new(),
-        serde_json::Value::String(text) => text.clone(),
-        other => other.to_string(),
-    }
-}
-
-pub fn json_i64(value: &serde_json::Value) -> i64 {
-    value
-        .as_i64()
-        .or_else(|| value.as_f64().map(|n| n as i64))
-        .unwrap_or(0)
-}

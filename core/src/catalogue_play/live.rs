@@ -18,7 +18,7 @@ use super::value::*;
 use crate::game_files;
 use crate::host_store::{HostAction, SeatedIdentity};
 use crate::scenario_seed::{campaign_from_scenario, scenario_is_catalog};
-use crate::store::Store;
+use crate::store::{newer_than_this, Store};
 use crate::{content, gm_desk, media, scenario_check};
 
 /// Every shipped ruleset these tables play, made by `studio/build_catalog.py`.
@@ -49,9 +49,6 @@ pub struct Opening<'a> {
     /// Start a new game, whatever is saved.
     pub fresh: bool,
     pub seed: Option<&'a str>,
-    /// What `enedi_host` was started with: `--force`, `--non-deterministic` and
-    /// `--play-source`.
-    pub options: &'a [String],
     /// The model that runs the table: its `name`, its `model` and whether it is
     /// `routed`. Nothing when a person does.
     pub ai: Option<Value>,
@@ -307,15 +304,11 @@ impl LiveTable {
         let mut issues = scenario_check::issues(&document);
         issues.extend(super::check::issues(&document, &rules["profile"]));
         if !issues.is_empty() {
-            let count = issues.len();
-            if !opening.options.iter().any(|option| option == "--force") {
-                return Err(Stop::Failed(format!(
-                    "Scenario {} has unresolved issues:\n  - {}",
-                    quoted(&scenario),
-                    issues.join("\n  - ")
-                )));
-            }
-            eprintln!("[warning] running with {count} unresolved issue(s)");
+            return Err(Stop::Failed(format!(
+                "Scenario {} has unresolved issues:\n  - {}",
+                quoted(&scenario),
+                issues.join("\n  - ")
+            )));
         }
 
         let began = saved.is_none();
@@ -550,6 +543,7 @@ impl LiveTable {
             self.memory = memory;
             return Ok(());
         }
+        let _timed = crate::measure::span(crate::measure::Work::SaveCampaign);
         self.store.begin_immediate()?;
         let store = &mut self.store;
         let kept = (|| {
@@ -710,6 +704,10 @@ fn begun(campaign: &Value) -> bool {
 /// Refuse a save that only the Python rules could go on with, before the table
 /// writes anything. Whatever else is wrong with the table is said as it opens.
 pub fn refuse_old(scenario: &Path, database: &str, table: &str) -> Result<(), String> {
+    let beside = game_files::catalog_database(database);
+    if [database, beside.as_str()].into_iter().any(newer_than_this) {
+        return Err(UNKNOWN_SAVE.into());
+    }
     if !scenario_is_catalog(scenario).unwrap_or(true) {
         // Another game's save waits in the file while this one is on the table. A save
         // whose scenario is only the table's name does not say which game it is.
@@ -902,27 +900,19 @@ fn begin(
     id: &str,
     revision: &str,
 ) -> Result<Value, Stop> {
-    let has = |name: &str| opening.options.iter().any(|option| option == name);
-    let repeatable = !has("--non-deterministic");
     let seed = match opening.seed.filter(|seed| !seed.trim().is_empty()) {
-        _ if !repeatable => None,
-        Some(seed) => Some(
-            seed.trim()
-                .parse::<i64>()
-                .map_err(|_| format!("the seed {} is not a whole number", quoted(seed)))?,
-        ),
-        None => Some(any_seed()?),
+        Some(seed) => seed
+            .trim()
+            .parse::<i64>()
+            .map_err(|_| format!("the seed {} is not a whole number", quoted(seed)))?,
+        None => any_seed()?,
     };
-    let mut campaign = super::start::campaign(document, rules, id, seed)?;
-    let mut named = opening.options.iter();
-    let source = named
-        .find(|option| *option == "--play-source")
-        .and_then(|_| named.next());
+    let mut campaign = super::start::campaign(document, rules, id, Some(seed))?;
     for (key, value) in [
         ("scenario_revision", json!(revision)),
-        ("play_source", json!(source.map_or("human", String::as_str))),
+        ("play_source", json!("human")),
         ("seed", json!(seed)),
-        ("deterministic", json!(repeatable)),
+        ("deterministic", json!(true)),
     ] {
         campaign[key] = value;
     }

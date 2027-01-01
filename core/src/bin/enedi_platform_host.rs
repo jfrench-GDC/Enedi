@@ -1,4 +1,11 @@
 //! Native table and platform host. Prints join links and never logs secrets.
+//!
+//! `--lan` (or `--host 0.0.0.0`) lets others on the network in, `--port` and
+//! `--public-url` say where, and `--token` and `--guest-token` (or `DM_TABLE_TOKEN` and
+//! `DM_GUEST_TOKEN`) name the keys. `DM_TABLE_UPSTREAM` is the address of the
+//! `enedi_host` whose table this host passes on. `DM_PLATFORM_LIVE=1` reads the
+//! stored shop, and `DM_PLATFORM_ISSUER` names who signs accounts when no account
+//! service is set.
 
 use std::env;
 use std::sync::{Arc, Mutex};

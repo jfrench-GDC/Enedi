@@ -4,13 +4,11 @@
 
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
-use wasm_bindgen_futures::JsFuture;
 use web_sys::{
-    Document, Element, HtmlDialogElement, HtmlInputElement, HtmlTextAreaElement, Request,
-    RequestCredentials, RequestInit, RequestMode, Response, Storage, Window,
+    AddEventListenerOptions, Document, Element, Event, EventTarget, HtmlDialogElement, HtmlElement,
+    HtmlInputElement, HtmlTextAreaElement, IntersectionObserver, IntersectionObserverEntry,
+    IntersectionObserverInit, ResizeObserver, ScrollBehavior, ScrollToOptions, Storage, Window,
 };
-
-use crate::commands::{self, CommandStore};
 
 pub fn window() -> Window {
     web_sys::window().expect("window")
@@ -36,120 +34,27 @@ pub fn set_html(id: &str, html: &str) {
     }
 }
 
-pub fn set_hidden(id: &str, hidden: bool) {
-    if let Some(el) = by_id(id) {
-        if hidden {
-            let _ = el.set_attribute("hidden", "");
-            let _ = el.class_list().add_1("hidden");
-        } else {
-            let _ = el.remove_attribute("hidden");
-            let _ = el.class_list().remove_1("hidden");
-        }
-    }
-}
-
-pub fn input_value(id: &str) -> String {
-    by_id(id)
-        .and_then(|el| el.dyn_into::<HtmlInputElement>().ok())
-        .map(|el| el.value())
-        .or_else(|| {
-            by_id(id)
-                .and_then(|el| el.dyn_into::<HtmlTextAreaElement>().ok())
-                .map(|el| el.value())
-        })
-        .unwrap_or_default()
-}
-
-pub fn set_input(id: &str, value: &str) {
-    if let Some(el) = by_id(id).and_then(|el| el.dyn_into::<HtmlInputElement>().ok()) {
-        el.set_value(value);
-    }
-    if let Some(el) = by_id(id).and_then(|el| el.dyn_into::<HtmlTextAreaElement>().ok()) {
-        el.set_value(value);
-    }
-}
-
 pub fn session() -> Option<Storage> {
     window().session_storage().ok().flatten()
 }
 
-pub struct BrowserStore;
-
-impl CommandStore for BrowserStore {
-    fn get(&self, key: &str) -> Option<String> {
-        session()?.get_item(key).ok().flatten()
-    }
-    fn set(&self, key: &str, value: &str) {
-        if let Some(storage) = session() {
-            let _ = storage.set_item(key, value);
-        }
-    }
-    fn remove(&self, key: &str) {
-        if let Some(storage) = session() {
-            let _ = storage.remove_item(key);
-        }
-    }
-    fn mint(&self) -> String {
-        if let Ok(crypto) = window().crypto() {
-            let id = crypto.random_uuid();
-            if !id.is_empty() {
-                return id;
-            }
-        }
-        let now = js_sys::Date::now() as u64;
-        format!("cmd-{now:x}")
-    }
+/// A property of a browser object, if this browser has it.
+fn member(of: &JsValue, name: &str) -> Option<JsValue> {
+    js_sys::Reflect::get(of, &name.into())
+        .ok()
+        .filter(|value| !value.is_undefined() && !value.is_null())
 }
 
-pub fn stamp(path: &str, body: &serde_json::Value) -> serde_json::Value {
-    commands::stamp(&BrowserStore, path, body)
-}
-
-pub fn settle(path: &str, body: &serde_json::Value) {
-    commands::settle(&BrowserStore, path, body);
-}
-
-pub async fn fetch_json(
-    path: &str,
-    method: &str,
-    body: Option<&serde_json::Value>,
-) -> Result<(u16, serde_json::Value), String> {
-    let opts = RequestInit::new();
-    opts.set_method(method);
-    opts.set_mode(RequestMode::SameOrigin);
-    opts.set_credentials(RequestCredentials::SameOrigin);
-    if let Some(body) = body {
-        opts.set_body(&JsValue::from_str(&body.to_string()));
+/// A new random id. A page that is not served securely has no `randomUUID`.
+pub fn mint_id() -> String {
+    if let Ok(crypto) = window().crypto() {
+        if member(&crypto, "randomUUID").is_some() {
+            return crypto.random_uuid();
+        }
     }
-    let request = Request::new_with_str_and_init(path, &opts).map_err(js_error)?;
-    request
-        .headers()
-        .set("Content-Type", "application/json")
-        .map_err(js_error)?;
-    request
-        .headers()
-        .set(
-            enedi_core::protocol::CLIENT_HEADER,
-            &enedi_core::protocol::CLIENT_PROTOCOL.to_string(),
-        )
-        .map_err(js_error)?;
-    let response = JsFuture::from(window().fetch_with_request(&request))
-        .await
-        .map_err(|_| "Can't reach the table.".to_string())?;
-    let response: Response = response.dyn_into().map_err(js_error)?;
-    let status = response.status();
-    let text = JsFuture::from(response.text().map_err(js_error)?)
-        .await
-        .map_err(js_error)?;
-    let text = text.as_string().unwrap_or_default();
-    let data = if text.is_empty() {
-        serde_json::json!({})
-    } else {
-        serde_json::from_str(&text).unwrap_or_else(|_| {
-            serde_json::json!({ "error": "The table sent a reply this client could not read." })
-        })
-    };
-    Ok((status, data))
+    (0..32)
+        .map(|_| format!("{:x}", (js_sys::Math::random() * 16.0) as u8))
+        .collect()
 }
 
 pub fn show_dialog(id: &str) {
@@ -164,23 +69,6 @@ pub fn close_dialog(id: &str) {
     }
 }
 
-pub fn js_error(value: JsValue) -> String {
-    value
-        .as_string()
-        .or_else(|| {
-            js_sys::JSON::stringify(&value)
-                .ok()
-                .and_then(|s| s.as_string())
-        })
-        .unwrap_or_else(|| "browser error".into())
-}
-
-pub fn query_param(name: &str) -> Option<String> {
-    let search = window().location().search().ok()?;
-    let params = web_sys::UrlSearchParams::new_with_str(&search).ok()?;
-    params.get(name)
-}
-
 pub fn query_all(selector: &str) -> Vec<Element> {
     let Ok(list) = document().query_selector_all(selector) else {
         return Vec::new();
@@ -193,15 +81,6 @@ pub fn query_all(selector: &str) -> Vec<Element> {
         .collect()
 }
 
-pub fn motion_ok() -> bool {
-    window()
-        .match_media("(prefers-reduced-motion: reduce)")
-        .ok()
-        .flatten()
-        .map(|media| !media.matches())
-        .unwrap_or(true)
-}
-
 pub fn session_get(key: &str) -> Option<String> {
     session()?.get_item(key).ok().flatten()
 }
@@ -212,15 +91,8 @@ pub fn session_set(key: &str, value: &str) {
     }
 }
 
-pub fn confirm(message: &str) -> bool {
-    window().confirm_with_message(message).unwrap_or(false)
-}
-
 pub fn control_value(el: &Element) -> String {
     if let Ok(input) = el.clone().dyn_into::<HtmlInputElement>() {
-        if input.type_() == "checkbox" {
-            return if input.checked() { "true" } else { "false" }.into();
-        }
         return input.value();
     }
     if let Ok(area) = el.clone().dyn_into::<HtmlTextAreaElement>() {
@@ -234,11 +106,7 @@ pub fn control_value(el: &Element) -> String {
 
 pub fn set_control(el: &Element, value: &str) {
     if let Ok(input) = el.clone().dyn_into::<HtmlInputElement>() {
-        if input.type_() == "checkbox" {
-            input.set_checked(value == "true" || value == "on");
-        } else {
-            input.set_value(value);
-        }
+        input.set_value(value);
         return;
     }
     if let Ok(area) = el.clone().dyn_into::<HtmlTextAreaElement>() {
@@ -257,19 +125,298 @@ pub fn checked(el: &Element) -> bool {
         .unwrap_or(false)
 }
 
-pub fn request_frame(callback: &Closure<dyn FnMut()>) {
-    let _ = window().request_animation_frame(callback.as_ref().unchecked_ref());
+/// The first element that matches, inside `root`.
+pub fn find_in(root: &Element, selector: &str) -> Option<HtmlElement> {
+    root.query_selector(selector)
+        .ok()
+        .flatten()
+        .and_then(|node| node.dyn_into().ok())
 }
 
-pub fn set_timeout(callback: &Closure<dyn FnMut()>, ms: i32) -> i32 {
+pub fn find(selector: &str) -> Option<HtmlElement> {
+    document()
+        .query_selector(selector)
+        .ok()
+        .flatten()
+        .and_then(|node| node.dyn_into().ok())
+}
+
+pub fn all(selector: &str) -> Vec<HtmlElement> {
+    query_all(selector)
+        .into_iter()
+        .filter_map(|node| node.dyn_into().ok())
+        .collect()
+}
+
+pub fn html_by_id(id: &str) -> Option<HtmlElement> {
+    by_id(id).and_then(|el| el.dyn_into().ok())
+}
+
+pub fn set_attr(id: &str, name: &str, value: &str) {
+    if let Some(el) = by_id(id) {
+        let _ = el.set_attribute(name, value);
+    }
+}
+
+pub fn flag_attr(el: &Element, name: &str, on: bool) {
+    let _ = el.toggle_attribute_with_force(name, on);
+}
+
+pub fn show(id: &str, on: bool) {
+    if let Some(el) = by_id(id) {
+        flag_attr(&el, "hidden", !on);
+    }
+}
+
+pub fn is_hidden(id: &str) -> bool {
+    by_id(id).is_none_or(|el| el.has_attribute("hidden"))
+}
+
+pub fn yes(on: bool) -> &'static str {
+    if on {
+        "true"
+    } else {
+        "false"
+    }
+}
+
+/// Listen for as long as the page is open.
+pub fn on(target: &EventTarget, kind: &str, act: impl FnMut(Event) + 'static) {
+    let handler = Closure::wrap(Box::new(act) as Box<dyn FnMut(Event)>);
+    let _ = target.add_event_listener_with_callback(kind, handler.as_ref().unchecked_ref());
+    handler.forget();
+}
+
+/// Listen without ever holding a scroll back. With `capture`, on the way down to the target.
+pub fn on_passive(
+    target: &EventTarget,
+    kind: &str,
+    capture: bool,
+    act: impl FnMut(Event) + 'static,
+) {
+    let handler = Closure::wrap(Box::new(act) as Box<dyn FnMut(Event)>);
+    let options = AddEventListenerOptions::new();
+    options.set_passive(true);
+    options.set_capture(capture);
+    let _ = target.add_event_listener_with_callback_and_add_event_listener_options(
+        kind,
+        handler.as_ref().unchecked_ref(),
+        &options,
+    );
+    handler.forget();
+}
+
+/// The nearest element around the event that matches.
+pub fn hit(event: &Event, selector: &str) -> Option<HtmlElement> {
+    event
+        .target()
+        .and_then(|target| target.dyn_into::<Element>().ok())
+        .and_then(|target| target.closest(selector).ok().flatten())
+        .and_then(|node| node.dyn_into().ok())
+}
+
+pub fn after(ms: i32, act: impl FnOnce() + 'static) -> i32 {
     window()
         .set_timeout_with_callback_and_timeout_and_arguments_0(
-            callback.as_ref().unchecked_ref(),
+            Closure::once_into_js(act).unchecked_ref(),
             ms,
         )
         .unwrap_or(0)
 }
 
-pub fn clear_timeout(id: i32) {
-    window().clear_timeout_with_handle(id);
+pub fn media(query: &str) -> bool {
+    window()
+        .match_media(query)
+        .ok()
+        .flatten()
+        .is_some_and(|media| media.matches())
+}
+
+pub fn on_media(query: &str, act: impl FnMut(Event) + 'static) {
+    if let Some(media) = window().match_media(query).ok().flatten() {
+        on(&media, "change", act);
+    }
+}
+
+pub fn reduced_motion() -> bool {
+    media("(prefers-reduced-motion: reduce)")
+}
+
+/// Watch when an element comes into view and leaves it.
+pub fn watch_view(
+    targets: &[HtmlElement],
+    threshold: f64,
+    margin: &str,
+    mut act: impl FnMut(IntersectionObserverEntry, &IntersectionObserver) + 'static,
+) -> Option<IntersectionObserver> {
+    let handler = Closure::wrap(Box::new(
+        move |entries: js_sys::Array, observer: IntersectionObserver| {
+            for entry in entries.iter() {
+                act(entry.unchecked_into(), &observer);
+            }
+        },
+    ) as Box<dyn FnMut(js_sys::Array, IntersectionObserver)>);
+    let options = IntersectionObserverInit::new();
+    options.set_threshold(&JsValue::from_f64(threshold));
+    options.set_root_margin(margin);
+    let observer =
+        IntersectionObserver::new_with_options(handler.as_ref().unchecked_ref(), &options).ok()?;
+    handler.forget();
+    for target in targets {
+        observer.observe(target);
+    }
+    Some(observer)
+}
+
+pub fn watch_size(target: &Element, mut act: impl FnMut() + 'static) {
+    let handler = Closure::wrap(Box::new(move |_: JsValue| act()) as Box<dyn FnMut(JsValue)>);
+    if let Ok(observer) = ResizeObserver::new(handler.as_ref().unchecked_ref()) {
+        observer.observe(target);
+    }
+    handler.forget();
+}
+
+pub fn view_width() -> f64 {
+    window()
+        .inner_width()
+        .ok()
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.0)
+}
+
+pub fn view_height() -> f64 {
+    window()
+        .inner_height()
+        .ok()
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.0)
+}
+
+pub fn style(el: &HtmlElement, name: &str, value: &str) {
+    let _ = el.style().set_property(name, value);
+}
+
+/// Focus without moving the page.
+pub fn focus_still(el: &HtmlElement) {
+    let options = js_sys::Object::new();
+    let _ = js_sys::Reflect::set(&options, &"preventScroll".into(), &JsValue::TRUE);
+    if let Ok(focus) = js_sys::Reflect::get(el, &"focus".into()) {
+        if let Ok(focus) = focus.dyn_into::<js_sys::Function>() {
+            let _ = focus.call1(el, &options);
+        }
+    }
+}
+
+/// Move the page. `smooth` is for a move the visitor asked for.
+pub fn scroll_by(by: f64, smooth: bool) {
+    let options = ScrollToOptions::new();
+    options.set_top(by);
+    options.set_behavior(if smooth {
+        ScrollBehavior::Smooth
+    } else {
+        ScrollBehavior::Auto
+    });
+    window().scroll_by_with_scroll_to_options(&options);
+}
+
+/// A promise whose failure needs no answer, such as a player that may not start.
+pub fn settle(promise: Result<js_sys::Promise, JsValue>) {
+    if let Ok(promise) = promise {
+        let quiet = Closure::wrap(Box::new(|_: JsValue| {}) as Box<dyn FnMut(JsValue)>);
+        let _ = promise.catch(&quiet);
+        quiet.forget();
+    }
+}
+
+/// Run one of the two once the promise ends.
+fn when_settled(
+    promise: &js_sys::Promise,
+    kept: impl FnOnce(JsValue) + 'static,
+    broken: impl FnOnce(JsValue) + 'static,
+) {
+    // Taken by hand: only one of the two ever runs, and the browser drops both.
+    let kept = Closure::once_into_js(kept);
+    let broken = Closure::once_into_js(broken);
+    if let Some(then) = member(promise, "then") {
+        if let Ok(then) = then.dyn_into::<js_sys::Function>() {
+            let _ = then.call2(promise, &kept, &broken);
+        }
+    }
+}
+
+/// Copy to the clipboard and say whether the browser allowed it.
+pub fn copy_text(text: &str, done: impl Fn(bool) + Clone + 'static) {
+    let navigator = window().navigator();
+    if member(&navigator, "clipboard").is_none() {
+        return done(false);
+    }
+    let refused = done.clone();
+    when_settled(
+        &navigator.clipboard().write_text(text),
+        move |_| done(true),
+        move |_| refused(false),
+    );
+}
+
+/// Hand the visitor a file made in the page.
+pub fn save_file(name: &str, kind: &str, text: &str) -> Result<(), JsValue> {
+    let options = web_sys::BlobPropertyBag::new();
+    options.set_type(kind);
+    let parts = js_sys::Array::of1(&text.into());
+    let blob = web_sys::Blob::new_with_str_sequence_and_options(&parts, &options)?;
+    let url = web_sys::Url::create_object_url_with_blob(&blob)?;
+    let link: web_sys::HtmlAnchorElement = document().create_element("a")?.dyn_into()?;
+    link.set_href(&url);
+    link.set_download(name);
+    if let Some(body) = document().body() {
+        body.append_child(&link)?;
+    }
+    link.click();
+    link.remove();
+    after(1000, move || {
+        let _ = web_sys::Url::revoke_object_url(&url);
+    });
+    Ok(())
+}
+
+/// Post a JSON document with no cookies and no referrer. `done` hears nothing more than whether
+/// the server took it, or the name of what went wrong ("AbortError" after `timeout_ms`).
+pub fn post_json(
+    url: &str,
+    body: &str,
+    timeout_ms: i32,
+    done: impl FnOnce(Result<(), String>) + 'static,
+) {
+    let init = web_sys::RequestInit::new();
+    init.set_method("POST");
+    init.set_body(&body.into());
+    init.set_credentials(web_sys::RequestCredentials::Omit);
+    init.set_referrer_policy(web_sys::ReferrerPolicy::NoReferrer);
+    let headers = js_sys::Object::new();
+    let _ = js_sys::Reflect::set(&headers, &"Content-Type".into(), &"application/json".into());
+    init.set_headers(&headers);
+    let mut timer = 0;
+    if let Ok(stop) = web_sys::AbortController::new() {
+        init.set_signal(Some(&stop.signal()));
+        timer = after(timeout_ms, move || stop.abort());
+    }
+    let done = std::rc::Rc::new(std::cell::Cell::new(Some(done)));
+    let finish = move |answer| {
+        window().clear_timeout_with_handle(timer);
+        if let Some(done) = done.take() {
+            done(answer);
+        }
+    };
+    let failed = finish.clone();
+    when_settled(
+        &window().fetch_with_str_and_init(url, &init),
+        move |response| {
+            let ok = member(&response, "ok").is_some_and(|ok| ok.is_truthy());
+            finish(if ok { Ok(()) } else { Err("refused".into()) });
+        },
+        move |error| {
+            let name = member(&error, "name").and_then(|name| name.as_string());
+            failed(Err(name.unwrap_or_default()));
+        },
+    );
 }

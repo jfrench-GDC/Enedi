@@ -32,39 +32,23 @@ jobs:
       contents: read
       pull-requests: write
     steps:
-      # test_field_consumers.py compares the acceptance register with main.
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
       - uses: ./.github/actions/setup-acceptance
         with:
           cache: linux-engine
-          # These tests use the Chrome that GitHub's machines already have.
           browsers: none
       - name: What only the engine tests need
         run: |
-          # Ubuntu's ffmpeg brings many large packages, which took over ten minutes on a slow day.
-          python -m pip install imageio-ffmpeg==0.6.0
-          sudo ln -s "$(python -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')" /usr/local/bin/ffmpeg
-          ffmpeg -version
-          sudo apt-get install -y --no-install-recommends librsvg2-bin
-          python -m pip install -r engine/requirements.txt pytest-xdist
-      - name: Browser Wasm for the desks
-        run: bash web/build.sh
+          python -m pip install pytest-xdist
       - name: Engine tests
         run: |
           set -o pipefail
-          python tools/agent_ci.py --engine --part ${{ matrix.part }}/4 | tee "$RUNNER_TEMP/rules-pytest.txt"
-      - name: Replay the reference tapes in Python and in Rust
-        if: matrix.part == 1
-        run: |
-          set -o pipefail
-          python tools/agent_ci.py --tapes | tee "$RUNNER_TEMP/rules-tapes.txt"
+          cargo enedi gate --engine --part ${{ matrix.part }}/4 | tee "$RUNNER_TEMP/rules-pytest.txt"
       - name: Publish the rules-core review
         if: matrix.part == 1 && github.event_name == 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python .github/scripts/rules_core_artifact.py --pytest "$RUNNER_TEMP/rules-pytest.txt" --tapes "$RUNNER_TEMP/rules-tapes.txt" --sha "${{ github.event.pull_request.head.sha }}" --pr "${{ github.event.pull_request.number }}" --runner ubuntu-latest
+        run: cargo enedi review-note --log "$RUNNER_TEMP/rules-pytest.txt" --sha "${{ github.event.pull_request.head.sha }}" --pr "${{ github.event.pull_request.number }}" --runner ubuntu-latest
 
   studio:
     runs-on: ubuntu-latest
@@ -83,10 +67,10 @@ jobs:
           browsers: chromium
       - name: What only the Studio tests need
         run: |
+          # Ubuntu's ffmpeg brings many large packages, which took over ten minutes on a slow day.
           python -m pip install imageio-ffmpeg==0.6.0
           sudo ln -s "$(python -c 'import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())')" /usr/local/bin/ffmpeg
           ffmpeg -version
-          python -m pip install -r engine/requirements.txt
       - name: Studio format
         working-directory: studio
         run: cargo fmt --check
@@ -94,4 +78,4 @@ jobs:
       - name: Studio for browsers
         run: bash studio/web/build.sh
       - name: Studio tests
-        run: python tools/agent_ci.py --studio
+        run: cargo enedi gate --studio

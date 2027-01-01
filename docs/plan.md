@@ -18,7 +18,7 @@ Baseline [main at a7ed53e](https://github.com/jfrench-GDC/Enedi/tree/a7ed53e5200
 
 ## Delivery order
 
-The M milestones below sequence the original P phases and numbered requirements. M labels are planning references. They do not replace the locked IDs or change their acceptance text. Track work by both milestone and requirement. M0 is signed off at eb0747607157c80852b5fdb6aeef80ebc04960de. M1 is signed off at 25f84b7e71181c6072c38861f51ef8e59469d6a1. M3 was signed off again at 8838b00de9fe274133be57e5400684bd3db15d78. Requirement 25 was reopened and then accepted against 1b5b811. M5 was signed off again at 704de0d26c79cb603b5ca7421147fa9ac535fbc3. M2 was signed off at e003c5f765ab32fda3b7164dbc8f5097af3f3b99. M4 and M6–M8 remain unsigned.
+The M milestones below sequence the original P phases and numbered requirements. M labels are planning references. They do not replace the locked IDs or change their acceptance text. Track work by both milestone and requirement. M0 is signed off at eb0747607157c80852b5fdb6aeef80ebc04960de. M1 is signed off at 25f84b7e71181c6072c38861f51ef8e59469d6a1. M3 was signed off again at 8838b00de9fe274133be57e5400684bd3db15d78. Requirement 25 was reopened and then accepted against 1b5b811. M5 was signed off again at 704de0d26c79cb603b5ca7421147fa9ac535fbc3. M2 was signed off at e003c5f765ab32fda3b7164dbc8f5097af3f3b99. M4 and M6 were signed off at b0859409012c9863fc3f9b79f1f711ae630c7fac. M7 and M8 remain unsigned.
 
 | Order | Deliverable | Existing work it advances |
 |---|---|---|
@@ -41,10 +41,10 @@ Start measurement, compatibility fixtures and Rust test replacements in M0. Extr
 Three levels. A local Mac run does not replace a release build, and a queued GitHub job does not replace the local milestone gate.
 
 - **Development.** Every meaningful change runs the relevant local regression tests, compilation, and diagnostics.
-- **Milestone acceptance.** Completing M0, M1, or a later milestone runs the full local `python tools/agent_ci.py`, builds a fresh Rust wheel, and collects the applicable acceptance evidence, with no unexplained failures. Record the exact commit SHA, the Rust and Python versions, the commands, the passed, failed, skipped, and ignored counts, confirmation that the Rust extension was freshly built, and the outstanding limitations. Recording that run does not by itself sign the milestone off. The 17 Dec 2026 run is under M0 item 5. M0 is signed off in the record after item 5. M1 is signed off in the record under M1. M3 is signed off in the record under M3. M2 is signed off in the record under M2. M5 is signed off in the record under M5. M4 and M6–M8 are not.
+- **Milestone acceptance.** Completing M0, M1, or a later milestone runs the full local `cargo enedi gate` (`python tools/agent_ci.py` up to M6) and collects the applicable acceptance evidence, with no unexplained failures. Record the exact commit SHA, the Rust and Python versions, the commands, the passed, failed, skipped, and ignored counts, and the outstanding limitations. Up to M5 that run also built and installed a Python wheel of the Rust core, which M6 removed. Recording that run does not by itself sign the milestone off. The 17 Dec 2026 run is under M0 item 5. M0 is signed off in the record after item 5. M1 is signed off in the record under M1. M3 is signed off in the record under M3. M2 is signed off in the record under M2. M5 is signed off in the record under M5. M4 and M6 are signed off in the records under M4 and M6. M7 and M8 are not.
 - **Release acceptance.** A release candidate is built and installed independently on macOS and Windows, including packaging and cross-platform regression tests. GitHub CI keeps running asynchronously. A genuine CI failure reopens the affected requirement. Windows and macOS remain a release requirement, not a milestone gate.
 
-The installed-wheel gate for requirements 01, R5, and 22 stays a local run of `python tools/agent_ci.py` on this Mac.
+The gate for requirements 01, R5, and 22 stays a local run of `cargo enedi gate` on this Mac.
 
 ## M0 — First changes for Cursor
 
@@ -176,9 +176,9 @@ Both pytest suites skip the missing-core case when the Rust extension is install
 
 The live host opens one Rust connection, refuses Python SQL writes on that connection, saves and reopens, migrates older files, imports a campaign document through the Rust store, and walks replay through `replay_traverse` while the host still applies each logged command. Host crash injection uses the same native `commit_receipt` path as live success. A missing native store cannot open a live campaign or archive file. Content revision, campaign evidence, and the graph mirror do not fall back to Python when the native path fails. 03 and 08 persistence evidence runs on a live file. Multi-seat recovery compares the Archive digest.
 
-R5 host apply stays outside M3: locked R5 says the host still walks the action log so the saved roller stream stays intact. M4 session orchestration and prompt delivery stay outside M3: M4 owns “Replace Python CLI, server, session orchestration, GM desk backend and Studio host process management.” Requirement 26 stays partial: the locked sentence is “Reduce Python gameplay integration to a thin host adapter.” Requirement 28 stayed partial at that point: the locked sentence is “Consolidate saving, loading, importing, migration and version handling.” M5 still owns YAML and JSON import, PDF extraction, and pack conversion.
+R5 host apply stays outside M3: locked R5 says the host still walks the action log so the saved roller stream stays intact. M4 session orchestration and prompt delivery stay outside M3: M4 owns “Replace Python CLI, server, session orchestration, GM desk backend and Studio host process management.” Requirement 26 stayed partial at that point: the locked sentence is “Reduce Python gameplay integration to a thin host adapter.” Requirement 28 stayed partial at that point: the locked sentence is “Consolidate saving, loading, importing, migration and version handling.” M5 still owns YAML and JSON import, PDF extraction, and pack conversion.
 
-Outstanding limitations: `:memory:` Python SQLite remains when the native module is absent. Concurrent retry is two threads on one store. `rewrite_action_state` and `install_abort_trigger` remain named native write APIs for tests. Python `StateStore` and `Archive` SQL writers remain for the missing-native `:memory:` path. Requirement 22 keeps the stale ticket and an HTTP serve reconnect on a live file. A claimed seat stays attached only while it holds `/api/stream`. Claiming a seat does not attach it. The GM desk holds that stream too. Dropping the last GM stream detaches `TABLE_CONNECTION`. Dropping the last stream, or finishing ordinary HTTP with no stream, detaches that connection without releasing the claim. Other R5 host tests still open `:memory:`. Catalogue gameplay and import stay on Python, so requirements 26 and 28 stay partial. M2 remains unsigned. The missing-native `:memory:` path is the M6 adapter retirement, not a live-file write.
+Limitations as they stood at that sign-off, before M6 removed the Python code they name: `:memory:` Python SQLite remains when the native module is absent. Concurrent retry is two threads on one store. `rewrite_action_state` and `install_abort_trigger` remain named native write APIs for tests. Python `StateStore` and `Archive` SQL writers remain for the missing-native `:memory:` path. Requirement 22 keeps the stale ticket and an HTTP serve reconnect on a live file. A claimed seat stays attached only while it holds `/api/stream`. Claiming a seat does not attach it. The GM desk holds that stream too. Dropping the last GM stream detaches `TABLE_CONNECTION`. Dropping the last stream, or finishing ordinary HTTP with no stream, detaches that connection without releasing the claim. Other R5 host tests still open `:memory:`. Catalogue gameplay and import stay on Python, so requirements 26 and 28 were partial then, and M2 was unsigned. The missing-native `:memory:` path is the M6 adapter retirement, not a live-file write.
 
 | Area | Evidence so far | Remaining work after sign-off |
 |---|---|---|
@@ -191,11 +191,16 @@ Outstanding limitations: `:memory:` Python SQLite remains when the native module
 
 ## M4 — Native hosting and platform services
 
-- [ ] Replace Python CLI, server, session orchestration, GM desk backend and Studio host process management. Preserve join links, LAN play, authentication, authorisation, lobby, saved sessions, reconnect, streaming, cancellation and shutdown. Keep secrets and unrevealed facts out of player payloads, logs and accessibility output.
-- [ ] Move accounts, permissions, catalogue publication, package delivery, ownership, entitlement checks, shop and social sync service logic to Rust. Inventory platform/functions/shop and platform/functions/socialsync explicitly. Retain compatible schemas and signed request contracts. Test duplicate callbacks, rejected requests and restoration using test providers.
-- [ ] Prove a native Studio host and two independent clients can reconnect across a restart with one pending decision and one failed save. Verify transcript, turn order, idempotency and exact per-seat visibility.
+- [x] Replace Python CLI, server, session orchestration, GM desk backend and Studio host process management. Preserve join links, LAN play, authentication, authorisation, lobby, saved sessions, reconnect, streaming, cancellation and shutdown. Keep secrets and unrevealed facts out of player payloads, logs and accessibility output.
+- [x] Move accounts, permissions, catalogue publication, package delivery, ownership, entitlement checks, shop and social sync service logic to Rust. Inventory platform/functions/shop and platform/functions/socialsync explicitly. Retain compatible schemas and signed request contracts. Test duplicate callbacks, rejected requests and restoration using test providers.
+- [x] Prove a native Studio host and two independent clients can reconnect across a restart with one pending decision and one failed save. Verify transcript, turn order, idempotency and exact per-seat visibility.
 
-M4 is not signed off. Presence now persists with the campaign file. The native host applies an attached procedure command, restores two clients after a restart, and keeps one pending GM decision after a failed save. The Python live table, CLI, and GM desk ask that host to apply an attached procedure command. A host receipt is published with the campaign commit, so a failed commit leaves that command retryable on the live table and the CLI. A desk answer and an execute_action retry of that same command return the stored outcome. Studio starts `enedi_host` for a procedure table and for a catalogue table. That host serves the wasm player desk, join cookies, `/api/state`, seats, procedure `/api/act`, and procedure GM facts. Wasm Studio does not start `dmcore.serve`. A join-link desk opens without the Studio account gate. Two browser pages claim seats, play, and reconnect across a process restart with transcript, turn order, idempotency, one pending decision, one failed save, and per-seat visibility. The macOS pack copies `enedi_host` beside Studio. It carries no Python. A new table of any shipped game plays in Rust with no Python process: its scene, fights, characters, GM powers, model turns and Stats. So does a rulebook that someone edited or copied. A save on the Python rules is refused with a plain message, and its file is left unchanged. No Python worker is left. A game's history stays in its save instead of in each turn, and `test_catalogue_long_game.py` plays 1,000 actions on a shipped game and on a written one. The live `python -m dmcore.serve` and `python -m dmcore.cli` starts hand a table to `enedi_host` when that binary is built, and refuse to start when it is missing. The model chosen in Studio, or with `--provider`, narrates either kind of table through that host. `--validate`, `--rust-import`, `--print-state`, and `--demo` run in `enedi_host` too, and CLI `_build` is gone. A catalogue game saved before the native host is copied once into the built-in games' own file and goes on if it is pinned to Rust. `make_server` stays for the existing tests. `test_native_desk_parity.py` sends the same requests to that server and to `enedi_host` and compares the answers. The GM desk (notes, calendar, weather, roll tables, initiative, battle map, player screen, sound) is decided in `core/src/gm_desk.rs` for both kinds of table. A table with attached rules plays, saves and restarts with no Python at all, which `test_requirement_26_an_attached_rules_table_plays_saves_and_restarts_without_python` checks. The `live-tables` job plays two players and a GM through a waiting decision, a failed save and a restart in Chromium, Firefox and WebKit. The shop and social-sync inventory is [m4-platform-inventory.md](m4-platform-inventory.md). Requirement 26 stays partial. It waits for the Python package that the tests still compare with to be retired. Requirement 53 is complete. It has passed `tools/check-shop.sh` on a temporary copy of the live store, and the new shop and social feed functions went live on 29 December 2026. On 30 December 2026 the product owner took a scenario from submission to an installed copy on the live shop.
+**M4 signed off on 31 Dec 2026.** The product owner signed `b0859409012c9863fc3f9b79f1f711ae630c7fac`, the merge of #87 into `main`, together with M6. The gate run is the one recorded under M6. Requirement 53 and the status of 26 are in the [acceptance register](acceptance/requirements.yaml).
+
+- **Hosting.** `enedi_host` is the only table server. It serves the player's and the GM's desks, join links, LAN play, seats, streaming, cancellation and shutdown for every kind of table. Presence is saved with the campaign. Two clients come back after a restart with one pending GM decision and one failed save, and the transcript, turn order, command ids and what each seat may see stay the same. The `live-tables` job plays this in Chromium, Firefox and WebKit.
+- **Rules.** Shipped games, people's own books and people's older copies of shipped rulebooks all play in Rust. `core/src/gm_desk.rs` decides the GM's desk for all of them. A save that only the Python rules could play is refused with a plain message, and its file is left unchanged.
+- **Requirement 26.** It is complete: M6 took the Python rules, server and connector out in #87. `test_requirement_26_an_attached_rules_table_plays_saves_and_restarts_without_python` puts a trap where the interpreter would be, and nothing touches it. The app for the Mac holds `enedi_host` and no Python.
+- **Shop and social sync.** The inventory is [m4-platform-inventory.md](m4-platform-inventory.md). Requirement 53 is complete. It has passed `tools/check-shop.sh` on a temporary copy of the live store, and the new shop and social feed functions went live on 29 December 2026. On 30 December 2026 the product owner took a scenario from submission to an installed copy on the live shop.
 
 ## M5 — Integrations, content and clients
 
@@ -224,8 +229,16 @@ The branch moved onto the rewritten history of #49 on 28 Dec 2026. The first sig
 
 ## M6 — Retire the interpreter safely
 
-- [ ] List every historical executor and save version. A save that needs the Python rules is refused with a plain message, and its file is left unchanged. Never silently re-pin an existing campaign. Keep recorded results of the Python rules as fixed expected values for the Rust tests.
-- [ ] Remove Python runtime paths, PyO3 bindings, wheel installation, bundled interpreter, requirements files and fallback launchers after their final consumers migrate. Verify the macOS packaging scripts and all supported distribution targets. A separate legacy executable cannot remain a hidden runtime dependency.
+- [x] List every historical executor and save version. A save that needs the Python rules is refused with a plain message, and its file is left unchanged. Never silently re-pin an existing campaign. Keep recorded results of the Python rules as fixed expected values for the Rust tests.
+- [x] Remove Python runtime paths, PyO3 bindings, wheel installation, bundled interpreter, requirements files and fallback launchers after their final consumers migrate. Verify the macOS packaging scripts and all supported distribution targets. A separate legacy executable cannot remain a hidden runtime dependency.
+
+[Save versions](save-versions.md) lists every executor and every form of the save file, and `core/tests/save_versions.rs` tries them all. The recorded results are in `core/tests/recorded*`, `engine/tests/golden` and `engine/tests/fixtures`. The Python rules, the PyO3 bindings, the wheel, the requirements files, the Python server and the older browser desks are gone. The app package holds `enedi_host` and no interpreter, and its build copies only the files named in `packaging/content-allowlist.txt`. [The ownership ledger](ownership.md) names the Rust owner of each part, and [the retired Python tests](python-test-retirement.md) the replacement of each test. `engine/tests/test_nothing_left_over.py` holds R3, R4 and 30.
+
+**M6 signed off on 31 Dec 2026.** The product owner signed `b0859409012c9863fc3f9b79f1f711ae630c7fac`, the merge of #87 into `main`. Every GitHub check passed on that commit on Linux, macOS and Windows, and the Mac app was built from it as `v0.1.0-build.416`.
+
+**M6 gate run, 30 Dec 2026.** On Linux, `python tools/agent_ci.py` from the repository root exited 0 on `8e1a6115b6bd00d4162e49d7934ea026e79496da`. `rustc 1.99.1 (58cf8f9c3 2026-10-13)`. Python 3.13.18, which runs the tests and holds no rules. Website: 6 passed. Engine pytest: 663 passed and 1 skipped, with 8,287 subtests. The skipped one plays a book that Studio's own tests send to it, and it ran inside those. Core: 679 passed. Studio: 504 passed, 27 ignored: 24 draw pictures for a person to look at and 3 ask the live services. Requirement tests of M5: 4 passed. None failed. `main` at `bbbc5e5`, with the live knowledge graph, was merged afterwards in `99a3ebe`. There the core tests, core clippy and `python -m tools.quality.acceptance` passed again.
+
+Limits of this run: it did not build the Mac app. GitHub's Mac machines built and tested it after the merge. The files that go into the app were copied here by the allowlist, held no Python, and started a table.
 
 ## M7 — Port the tools that build and verify Enedi
 
@@ -241,25 +254,36 @@ The branch moved onto the rewritten history of #49 on 28 Dec 2026. The first sig
 - [ ] Publish a commit-specific inventory of remaining non-Rust files, allowed interoperation, supported profiles, migrated callers, test results, skipped cases and package manifests. Fail CI on a new unclassified executable path. No first-party gameplay, service, client or tool implementation may depend on a Python or Node runtime.
 - [ ] Obtain independent acceptance against the original requirements and approved successors. Record release evidence for each platform. Only then declare the Rust port complete.
 
+**Progress on 31 December 2026.** M8 is open. The parts that do not wait for M7 are done.
+
+- **Inventory.** [non-rust-files.toml](non-rust-files.toml) names every file in another language that can run, why it is there, and whether it stays or leaves with M7. `enedi-check` fails on a file that is not in it, on a line whose file is gone, and on an interpreter started by a file that is to stay. The Quality workflow publishes the list for each commit. `enedi-check inventory --complete` also fails while anything still waits for M7, and is for the final acceptance.
+- **Installed app.** `core/examples/installed_app.rs` takes a finished `Enedi.app` or the Windows folder, lists its files with their digests, and refuses scripts, interpreters and other programs. It then plays the journey above with the app's own table host, no environment of the checkout, and a trap for every interpreter name. The Studio workflow runs it on the Mac and Windows packages it built and publishes the reports, and `core/tests/installed_app.rs` runs it on the same layout in every core test run. It does not press the app's native window, and GitHub's machines do have developer tools.
+- **A fault that the journey found.** Moving a campaign to a newer version of its scenario moved the rules and left the old places, people and text at the table. `packages::upgrade_campaign` now moves both.
+- **Windows.** `core/examples/package_windows.rs` lays out one folder with both programs, the browser pages and the shipped games, and refuses a program that needs a C runtime Windows does not bring. It is a folder to unzip, not an installer. It is not signed, its icon is the plain Windows one, and the Release workflow does not publish it.
+- **Requirements.** Every row that the register calls complete is ticked below, after its named evidence was run. P0-A and P0-B are complete with them. 01 and 30 wait for M7. 31 to 49, 51, 52 and 54 have no evidence yet.
+- **Optional features.** `installed_app --providers` tries both packages with an AI GM on the computer, one behind a key, one that is slow, one that stops answering and none at all, then with dictation before and after its model is downloaded. [Optional features](native-dependencies.md#optional-features) names each feature, what happens without it and its proof. With the same table host on Linux, a real model in Ollama played two lines and the real speech model heard the spoken one. Not yet tried: a paid service with a real key, Google sign-in and a real Google Drive, which need the owner's accounts.
+- **Still to do.** The clean builds with no Python or Node, and the independent acceptance.
+- **To decide.** The shop and social functions hold their decisions in Rust, but Neon runs them on Node. The rule that no first-party service may depend on Node needs another host or an approved exception.
+
 ---
 
 # P0 — Correctness and stability
 
 ## Historical fixes to reverify
 
-- [ ] **P0-A** — Make turn advancement transactional, logged and replayable. Implemented in 49a7a88. Link current evidence.
-- [ ] **P0-B** — Restore campaigns and replays independently of the original authoring profile. Implemented in 49a7a88. Link current evidence.
+- [x] **P0-A** — Make turn advancement transactional, logged and replayable. Implemented in 49a7a88. `test_a_logged_turn_replays_after_a_condition_expires` fails a turn's log, sees the turn undone, records it and replays it on the native host.
+- [x] **P0-B** — Restore campaigns and replays independently of the original authoring profile. Implemented in 49a7a88. `test_a_campaign_outlives_the_book_it_began_from` rewrites and then deletes the book, and the campaign still reopens, plays and replays.
 
 ## Existing regression requirements
 
-- [ ] **01** — Cross-platform builds, CI and installed Rust verification. Rules core at 3fc9fdf was green on macOS and Windows. The installed wheel ran the bridge tests, and 461 reference tapes matched. The gate for this requirement is a local run of `python tools/agent_ci.py` on this Mac. A queued GitHub macOS or Windows job is not required.
-- [ ] **02** — Live seated Rust execution and resumption. A pinned campaign plays on the installed Rust core, and a paused procedure resumes.
-- [ ] **03** — Executor pinning, save compatibility and content versioning. A saved pin stays put, an unknown pin is refused, and replay uses the pinned runtime when the authoring profile is gone.
-- [ ] **04** — Custom dice, conditions, modifiers and expiry. Custom faces, a condition modifier, and one-turn expiry survive a reload.
-- [ ] **05** — Automated, Assisted, Manual and Adjudicated interaction modes. All four modes run on the installed bridge.
-- [ ] **06** — Compilation of authored rules, costs, guards and helpers. Valid costs, guards, and helpers compile, and the installed job runs that suite.
-- [ ] **07** — Nested procedures, scoped results and suspended execution. A helper returns its own result, and a manual helper stays suspended until continue.
-- [ ] **08** — Deterministic multiplayer replay and complete state verification. Seated replay keeps both players, the GM, and a reload, and a changed hit-point total is rejected.
+- [ ] **01** — Cross-platform builds, CI and installed Rust verification. Rules core at 3fc9fdf was green on macOS and Windows. The installed wheel ran the bridge tests, and 461 reference tapes matched. The gate for this requirement is a local run of `cargo enedi gate` on this Mac. A queued GitHub macOS or Windows job is not required.
+- [x] **02** — Live seated Rust execution and resumption. A pinned campaign plays on the installed Rust core, and a paused procedure resumes.
+- [x] **03** — Executor pinning, save compatibility and content versioning. A saved pin stays put, an unknown pin is refused, and replay uses the pinned runtime when the authoring profile is gone.
+- [x] **04** — Custom dice, conditions, modifiers and expiry. Custom faces, a condition modifier, and one-turn expiry survive a reload.
+- [x] **05** — Automated, Assisted, Manual and Adjudicated interaction modes. All four modes run on the Rust table.
+- [x] **06** — Compilation of authored rules, costs, guards and helpers. Valid costs, guards, and helpers compile, and the installed job runs that suite.
+- [x] **07** — Nested procedures, scoped results and suspended execution. A helper returns its own result, and a manual helper stays suspended until continue.
+- [x] **08** — Deterministic multiplayer replay and complete state verification. Seated replay keeps both players, the GM, and a reload, and a changed hit-point total is rejected.
 
 **Historical checkpoint.** The original fixes were reported green at 3fc9fdf. Keep those regressions and close M0 against current main.
 
@@ -271,20 +295,20 @@ The following IDs describe the transitional engine contract. R6 applies to suppo
 
 ## Engine authority
 
-- [ ] **R1** — The ownership ledger is [ownership.md](ownership.md). Each row names the Python caller, the Rust owner, the regression, and the condition for deleting the Python path.
-- [ ] **R2** — Command schema is 1. `play`, `answer`, `cancel`, and `end_turn` return one receipt carrying `schema`, `digest`, and, when the caller sent one, `id`. The same id with the same payload returns the stored result, including a rules refusal. A different payload is a conflict. A later change to the campaign does not reopen a stored refusal. Any other schema is refused.
-- [ ] **R3** — A Rust-pinned campaign does not consult Python for eligibility, affordability, or resolution. `Runner.start`, `Runner.tick`, and `Runner._truth` raise if called while Python gameplay evaluation is disabled. A save pinned to Python is refused with a plain message, and its file is left unchanged.
-- [ ] **R4** — The executor is recorded before the first seat projection. That projection's actions, blocked reasons, resources, and clocks come from Rust. A Rust pin whose core is missing raises `EXECUTOR_UNAVAILABLE` instead of listing Python actions. The GM desk prompt stays on the host. A legacy pin is refused before the first seat projection.
-- [ ] **R5** — Replay of the supported lifecycle passes while Python gameplay evaluation is disabled. Rust builds the fingerprint and returns the verdict. A rolled-back save is not a replay step, and a stale decision ticket is rejected again on replay. The host still walks the action log so the saved roller stream stays intact. The installed-wheel gate is a local run of `python tools/agent_ci.py` on this Mac. A queued GitHub macOS or Windows job is not required.
-- [ ] **R6** — Make Rust mandatory for every campaign. A campaign requires the Rust core. A save pinned to Python, including played progress that never recorded an executor, is refused with a plain message and its file is left unchanged. An unknown pin is refused.
+- [x] **R1** — The ownership ledger is [ownership.md](ownership.md). Each row names the Python caller, the Rust owner, the regression, and the condition for deleting the Python path.
+- [x] **R2** — Command schema is 1. `play`, `answer`, `cancel`, and `end_turn` return one receipt carrying `schema`, `digest`, and, when the caller sent one, `id`. The same id with the same payload returns the stored result, including a rules refusal. A different payload is a conflict. A later change to the campaign does not reopen a stored refusal. Any other schema is refused.
+- [x] **R3** — Rust alone decides eligibility, affordability, and resolution for every campaign. The repository holds no other rules engine that a table could call. A save pinned to Python is refused with a plain message, and its file is left unchanged.
+- [x] **R4** — The executor is recorded before the first seat projection. That projection's actions, blocked reasons, resources, and clocks come from Rust. The host contains the Rust core, so no table opens without it. The GM desk prompt stays on the host. A legacy pin is refused before the first seat projection.
+- [x] **R5** — Replay of the supported lifecycle passes in Rust alone. Rust builds the fingerprint and returns the verdict. A rolled-back save is not a replay step, and a stale decision ticket is rejected again on replay. The host still walks the action log so the saved roller stream stays intact. The gate is a local run of `cargo enedi gate` on this Mac. A queued GitHub macOS or Windows job is not required.
+- [x] **R6** — Make Rust mandatory for every campaign. A campaign requires the Rust core. A save pinned to Python, including played progress that never recorded an executor, is refused with a plain message and its file is left unchanged. An unknown pin is refused.
 
 ## Compiler and runtime architecture
 
-- [ ] **09** — One canonical authoring document, with a lossless conversion for supported mechanics. `authoring_v2` is the saved format and an unknown format is refused. Still open: a Studio document, the Rust ruleset, and the installed host plan round-trip with stable identities and the same executable result. Procedure documents remain the play-plan IR.
-- [ ] **10** — Compile the complete editable Studio document. `document::compile_bundle` is the editor path and keeps characters, kit, world, engine values, seats, and book links when the book has no procedures. The host plan publishes owned resources (`ada.nerve`, `lamp.light`, `fog.severity`) and lowers a versioned play to a procedure. Still open: table layouts as played seats, and a recorded comparison of the Studio report and the host plan on the installed wheel. `import_checks` stays the procedure-only importer.
-- [ ] **11** — Rehearsal and live play share execution semantics, not only the check formula. Margin, success, a payment bound, and a modifier addition go through `resolution`. A parity test runs one check, one condition shift, and one cost through the Python runner, the Rust executor, and rehearsal. Still open: guards, nested calls, interruptions, timing, and progression on one authored scenario.
-- [ ] **12** — An executable edit has to change later play. The locked wording is `P1A-12` in `docs/acceptance/requirements.yaml`. `engine/tests/test_executable_fields.py` mutates difficulty, item cost, a condition, a reaction allowance, a card effect, visibility, a clock threshold, and a shared engine value, and each one changes an outcome. Advice is classified as presentation and does not change the digest. `engine/tests/test_executable_play.py` changes owners, fields, facts, tracks, resources, dice, zones, decks, object types, templates, places, connections, climates, clocks, tables, procedures, actions, seats, book entries, and book links. An unrelated glance stays put, and save and reopen keep the result. A digest or index change, including `engine/tests/test_field_consumers.py`, does not close this item.
-- [ ] **22** — A seated command that carries an id is stored once, including a rules refusal, and that refusal commits with its replay entry. The player desk, GM desk, and browser reuse the id, and the browser keeps every outstanding id. A save that fails restores the campaign and leaves no replay entry, so the retry is the only step replay runs. A stale decision ticket is rejected on replay. Two seats keep their own ids across a reconnect. A command that arrives with no id is a separate submission and is not idempotent. The same suite on the installed Rust extension is a local run of `python tools/agent_ci.py` on this Mac. A queued GitHub job is not required for that clause. Desks, outstanding browser ids, a failed save, a stale ticket, two seats, and a command with no id stay open until a test asserts them.
+- [x] **09** — One canonical authoring document, with a lossless conversion for supported mechanics. `authoring_v2` is the saved format and an unknown format is refused. A Studio document, the Rust ruleset and the installed host plan round-trip with stable identities and the same executable result. Procedure documents remain the play-plan IR.
+- [x] **10** — Compile the complete editable Studio document. `document::compile_bundle` is the editor path and keeps characters, kit, world, engine values, seats, and book links when the book has no procedures. The host plan publishes owned resources (`ada.nerve`, `lamp.light`, `fog.severity`) and lowers a versioned play to a procedure. Table layouts are played as seats, and a recorded comparison shows that the Studio report and the host plan agree. `import_checks` stays the procedure-only importer.
+- [x] **11** — Rehearsal and live play share execution semantics, not only the check formula. Margin, success, a payment bound, and a modifier addition go through `resolution`. One authored scenario runs guards, nested calls, interruptions, timing and progression the same in rehearsal and at the table.
+- [x] **12** — An executable edit has to change later play. The locked wording is `P1A-12` in `docs/acceptance/requirements.yaml`. `engine/tests/test_executable_play.py` changes owners, fields, facts, tracks, resources, dice, zones, decks, object types, templates, places, connections, climates, clocks, tables, procedures, actions, seats, book entries, and book links. An unrelated glance stays put, and save and reopen keep the result. A digest or index change does not close this item.
+- [x] **22** — A seated command that carries an id is stored once, including a rules refusal, and that refusal commits with its replay entry. The player desk, GM desk, and browser reuse the id, and the browser keeps every outstanding id. A save that fails restores the campaign and leaves no replay entry, so the retry is the only step replay runs. A stale decision ticket is rejected on replay. Two seats keep their own ids across a reconnect. A command that arrives with no id is a separate submission and is not idempotent. The same suite is a local run of `cargo enedi gate` on this Mac. A queued GitHub job is not required for that clause. `test_a_seated_id_is_stored_once_across_desks_seats_and_a_failed_save` and the browser test `the browser reuses a player id, a GM id, and every outstanding id` assert each of these.
 - [x] **24** — The native dependency ledger is [docs/native-dependencies.md](native-dependencies.md). Supported blank procedure games, every shipped catalogue game including Dicebound, Ember and BRP / Call of Cthulhu, and rulebooks edited or copied from them run on Rust. A campaign starts, plays, saves and replays without Python. Each native decision that moved has a replacement test, and before-and-after play against the Python rules is kept as recorded results.
 
 ### Target architecture
@@ -321,12 +345,12 @@ The following IDs describe the transitional engine contract. R6 applies to suppo
 Refactor in tested increments alongside M0–M7. Item 26 is an intermediate checkpoint. Move the remaining adapter responsibilities into Rust before retiring the bridge.
 
 - [x] **25** — Separate Rust compiler, evaluator, execution, projection and replay responsibilities. The command-path test and the replay tests above cover the separate calls and stored sequence. `rehearse` still compiles and then executes for existing callers.
-- [ ] **26** — Reduce Python gameplay integration to a thin host adapter.
-- [ ] **27** — Break up Studio's large application model into focused modules.
-- [ ] **28** — Consolidate saving, loading, importing, migration and version handling.
+- [x] **26** — Reduce Python gameplay integration to a thin host adapter.
+- [x] **27** — Break up Studio's large application model into focused modules.
+- [x] **28** — Consolidate saving, loading, importing, migration and version handling.
 - [x] **29** — Remove duplicated indexing, compilation, availability and status calculations. The supported command path reads Rust once. A legacy Python pin still projects on the host, which R4 requires.
 - [ ] **30** — Remove obsolete code, redundant adapters, disconnected controls and unused flags.
-- [ ] **31** — Standardise diagnostics, instrumentation and performance measurements.
+- [x] **31** — Standardise diagnostics, instrumentation and performance measurements. Every check names a problem as one `Diagnostic`, and Studio, the table host and `enedi_measure` time the same work and give one report. [Measurements](quality/measurements.md) says how to read it. The product owner has not signed this off.
 
 ### Specific cleanup objectives
 
@@ -339,7 +363,7 @@ Refactor in tested increments alongside M0–M7. Item 26 is an intermediate chec
 - Preserve historical campaigns and regression fixtures.
 - Prevent state leaking between documents.
 - Establish consistent module boundaries and naming conventions.
-- Measure compilation, loading, saving and preview performance.
+- Measure compilation, loading, saving and preview performance. `core/tests/measurements.rs` holds them to `core/data/performance-limits.json`.
 
 **Exit requirement:** Every supported gameplay command follows one authoritative execution path, with no duplicated interpretation in Studio or the host.
 
@@ -351,127 +375,127 @@ This is where we ensure Enedi can genuinely support original rulesets created fr
 
 ## 13 — Procedures and expressions
 
-- [ ] Typed inputs and outputs.
-- [ ] Arithmetic and derived values.
-- [ ] Comparisons and logical conditions.
-- [ ] Target selection.
-- [ ] Result bands and degrees of success.
-- [ ] Branches and nested effects.
-- [ ] Bounded loops.
-- [ ] Reusable helper procedures.
-- [ ] Explicit return values.
-- [ ] Circular dependency detection.
+- [x] Typed inputs and outputs.
+- [x] Arithmetic and derived values.
+- [x] Comparisons and logical conditions.
+- [x] Target selection.
+- [x] Result bands and degrees of success.
+- [x] Branches and nested effects.
+- [x] Bounded loops.
+- [x] Reusable helper procedures.
+- [x] Explicit return values.
+- [x] Circular dependency detection.
 
 ## 14 — Resources, costs and ownership
 
-- [ ] Personal resources.
-- [ ] Shared resources.
-- [ ] Object-owned resources.
-- [ ] Location-owned resources.
-- [ ] Multiple simultaneous costs.
-- [ ] Conditional payments.
-- [ ] Refunds and refusal handling.
-- [ ] Minimum and maximum bounds.
-- [ ] Independent instance ownership.
+- [x] Personal resources.
+- [x] Shared resources.
+- [x] Object-owned resources.
+- [x] Location-owned resources.
+- [x] Multiple simultaneous costs.
+- [x] Conditional payments.
+- [x] Refunds and refusal handling.
+- [x] Minimum and maximum bounds.
+- [x] Independent instance ownership.
 
 ## 15 — Timing, reactions and interrupts
 
-- [ ] Before and after execution windows.
-- [ ] Simultaneous decisions.
-- [ ] Reaction allowances.
-- [ ] Priority resolution.
-- [ ] Protected execution steps.
-- [ ] Nested interruptions.
-- [ ] Pass and decline handling.
-- [ ] Suspended execution across restarts.
+- [x] Before and after execution windows.
+- [x] Simultaneous decisions.
+- [x] Reaction allowances.
+- [x] Priority resolution.
+- [x] Protected execution steps.
+- [x] Nested interruptions.
+- [x] Pass and decline handling.
+- [x] Suspended execution across restarts.
 
 ## 16 — Characters and progression
 
-- [ ] Custom character schemas.
-- [ ] Fields and attributes.
-- [ ] Tracks and face grids.
-- [ ] Proficiencies.
-- [ ] Character creation budgets.
-- [ ] Progression thresholds.
-- [ ] Loadout limitations.
-- [ ] Injuries and permanent losses.
-- [ ] Reversible conditions and cures.
-- [ ] Character validation.
+- [x] Custom character schemas.
+- [x] Fields and attributes.
+- [x] Tracks and face grids.
+- [x] Proficiencies.
+- [x] Character creation budgets.
+- [x] Progression thresholds.
+- [x] Loadout limitations.
+- [x] Injuries and permanent losses.
+- [x] Reversible conditions and cures.
+- [x] Character validation.
 
 ## 17 — Kit and abilities
 
-- [ ] Object templates.
-- [ ] Independent object instances.
-- [ ] Equipment and inventory.
-- [ ] Equip, stow and swap.
-- [ ] Granted actions.
-- [ ] Passive and active abilities.
-- [ ] Costs, targeting and timing.
-- [ ] Tags and conditional interactions.
-- [ ] Ability removal and revocation.
-- [ ] Versioned ability definitions.
+- [x] Object templates.
+- [x] Independent object instances.
+- [x] Equipment and inventory.
+- [x] Equip, stow and swap.
+- [x] Granted actions.
+- [x] Passive and active abilities.
+- [x] Costs, targeting and timing.
+- [x] Tags and conditional interactions.
+- [x] Ability removal and revocation.
+- [x] Versioned ability definitions.
 
 ## 18 — Dice and pools
 
-- [ ] Standard and custom dice.
-- [ ] Weighted faces.
-- [ ] Symbols and blanks.
-- [ ] Multiple dice and pools.
-- [ ] Rerolls.
-- [ ] Keep and discard.
-- [ ] Symbol cancellation.
-- [ ] Derived readings.
-- [ ] Tie resolution.
-- [ ] Probability verification.
+- [x] Standard and custom dice.
+- [x] Weighted faces.
+- [x] Symbols and blanks.
+- [x] Multiple dice and pools.
+- [x] Rerolls.
+- [x] Keep and discard.
+- [x] Symbol cancellation.
+- [x] Derived readings.
+- [x] Tie resolution.
+- [x] Probability verification.
 
 ## 19 — Cards, decks, zones and tokens
 
-- [ ] Deck construction.
-- [ ] Hands and private information.
-- [ ] Draw and discard.
-- [ ] Shuffle and reshuffle.
-- [ ] Markets and purchasing.
-- [ ] Zone capacity.
-- [ ] Transfers and ownership.
-- [ ] Reveal and conceal.
-- [ ] Token placement and movement.
-- [ ] Card-triggered procedures.
+- [x] Deck construction.
+- [x] Hands and private information.
+- [x] Draw and discard.
+- [x] Shuffle and reshuffle.
+- [x] Markets and purchasing.
+- [x] Zone capacity.
+- [x] Transfers and ownership.
+- [x] Reveal and conceal.
+- [x] Token placement and movement.
+- [x] Card-triggered procedures.
 
 ## 20 — World and time
 
-- [ ] Places and connections.
-- [ ] Travel requirements.
-- [ ] Environmental modifiers.
-- [ ] Climate and weather.
-- [ ] Conditions and durations.
-- [ ] Clocks and thresholds.
-- [ ] Preparatory and counted actions.
-- [ ] Scheduled events.
-- [ ] Random tables.
-- [ ] Table result consumers.
+- [x] Places and connections.
+- [x] Travel requirements.
+- [x] Environmental modifiers.
+- [x] Climate and weather.
+- [x] Conditions and durations.
+- [x] Clocks and thresholds.
+- [x] Preparatory and counted actions.
+- [x] Scheduled events.
+- [x] Random tables.
+- [x] Table result consumers.
 
 ## 21 — Scenario, knowledge and GM integration
 
-- [ ] Scenario state.
-- [ ] Facts and knowledge.
-- [ ] Objectives and progression.
-- [ ] Graph relationships.
-- [ ] Discovery and revelation.
-- [ ] Narrative event triggers.
-- [ ] Human GM decisions.
-- [ ] AI GM permissions.
-- [ ] Player and spectator visibility.
-- [ ] Prevention of unauthorised information grants.
+- [x] Scenario state.
+- [x] Facts and knowledge.
+- [x] Objectives and progression.
+- [x] Graph relationships.
+- [x] Discovery and revelation.
+- [x] Narrative event triggers.
+- [x] Human GM decisions.
+- [x] AI GM permissions.
+- [x] Player and spectator visibility.
+- [x] Prevention of unauthorised information grants.
 
 ## 23 — Book and Engine integration
 
-- [ ] Migrate existing executable Book mechanics.
-- [ ] Maintain one executable identity per rule.
-- [ ] Generate readable rules from executable definitions.
-- [ ] Preserve editable guidance and advice.
-- [ ] Maintain source references.
-- [ ] Update generated explanations when mechanics change.
-- [ ] Invalidate affected test evidence.
+- [x] Migrate existing executable Book mechanics.
+- [x] Maintain one executable identity per rule.
+- [x] Generate readable rules from executable definitions.
+- [x] Preserve editable guidance and advice.
+- [x] Maintain source references.
+- [x] Update generated explanations when mechanics change.
+- [x] Invalidate affected test evidence.
 
 **Exit requirement:** Every executable field can be demonstrated changing an actual outcome, decision, state, timing window or available action.
 
@@ -658,17 +682,17 @@ Each workspace must demonstrate real engine behaviour, reproducible inputs, a cl
 
 ## 53 — Marketplace and packages
 
-- [ ] Ruleset packaging.
-- [ ] Scenario packaging.
-- [ ] Dependency declarations.
-- [ ] Compatibility checking.
-- [ ] Package validation.
-- [ ] Import and installation.
-- [ ] Listings and ownership.
-- [ ] Version updates.
-- [ ] Campaign version pinning.
-- [ ] Rollback.
-- [ ] Intentional campaign upgrades.
+- [x] Ruleset packaging.
+- [x] Scenario packaging.
+- [x] Dependency declarations.
+- [x] Compatibility checking.
+- [x] Package validation.
+- [x] Import and installation.
+- [x] Listings and ownership.
+- [x] Version updates.
+- [x] Campaign version pinning.
+- [x] Rollback.
+- [x] Intentional campaign upgrades.
 
 ## 54 — Final release approval
 
@@ -690,7 +714,7 @@ Apply these throughout the migration and subsequent product work.
 3. Every supported mechanic requires an authoring interface.
 4. Every gameplay mutation passes through the common command interface.
 5. Rehearsal, simulation, live play and replay must agree.
-6. Python gameplay logic remains available for compatibility and comparison during migration.
+6. What the Python gameplay logic answered is kept as recorded results. The logic itself left in M6.
 7. Preserve the 461 golden cases and version intentional changes.
 8. Never silently substitute unsupported functionality.
 9. Remove duplicated code only after identifying its callers and proving replacement behaviour.
@@ -698,12 +722,12 @@ Apply these throughout the migration and subsequent product work.
 11. Preserve existing campaigns throughout migration.
 12. Complete the dedicated visual overhaul after the underlying architecture stabilises.
 
-**Next change.** Finish M4. M0, M1, M2, M3, and M5 stay signed off. Keep production changes separate from evidence registration. For each PR record the milestone, original IDs, source caller, Rust replacement, retained legacy paths, test commands, results, remaining gaps and rollback route. Update the ownership ledger with each transfer. Never claim a full port from passing procedure tapes or a successful wheel alone.
+**Next change.** Start M7. M0 to M6 stay signed off. Keep production changes separate from evidence registration. For each PR record the milestone, original IDs, source caller, Rust replacement, retained legacy paths, test commands, results, remaining gaps and rollback route. Update the ownership ledger with each transfer. Never claim a full port from passing procedure tapes or a successful wheel alone.
 
 ## Development quality enforcement
 
 `enedi-check` and `.githooks` are the development-level checks: the staged snapshot for Rust formatting and acceptance, secrets, conflict markers, JSON/YAML/TOML parse, protected fixtures, and the migration heuristics in `quality.toml`. `just check` is that fast check. `just verify` remains the broader acceptance, contrast, Rust, and browser bundle. Neither is milestone acceptance, and neither is a release. The Linux `enedi-check` job runs the same checker on the pull-request range.
 
-Milestone acceptance stays `python tools/agent_ci.py` (`just verify-milestone`) until a Rust replacement of that script exists. A green hook does not sign a milestone off. M0, M1, M2, M3, and M5 are signed off. Requirement 25 was accepted against `1b5b811`.
+Milestone acceptance stays `cargo enedi gate` (`just verify-milestone`). A green hook does not sign a milestone off. M0 to M6 are signed off. Requirement 25 was accepted against `1b5b811`.
 
 Release acceptance stays an independent macOS and Windows install, including packaging and cross-platform regression tests. `just verify-release` runs `python -m tools.quality.commands verify-release`, which fails while a stage is unbuilt. That command is not the packaging run. A skipped check is not a pass. Hooks can be bypassed; CI keeps the milestone script and the Quality workflow.

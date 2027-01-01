@@ -40,7 +40,7 @@ EXTRA = ["1366x768", "1280x800", "1536x864", "1440x1100", "1920x1200", "1024x600
 QUICK = ["1440x900", "1280x720", "390x844"]
 
 # Focal regions, as (x0, y0, x1, y1) fractions of the source picture, keyed by the file the page actually loads.
-# Measured by eye on the art (see site/make_assets.py for where the files come from). A banner is wider than any of these
+# Measured by eye on the art (see tools/enedi-assets for where the files come from). A banner is wider than any of these
 # pictures, so only the vertical range ever has to be chosen; the x ranges are checked all the same.
 FOCUS = {
     # the Red Townsman, 900x448: cap (top), bloodshot eyes, nose, mouth, chin

@@ -225,7 +225,7 @@ def check_rows(rows, size):
         ep = r["after"]["epilogue"] is not None
         if r["after"]["iw"] <= 900:
             # A phone is one column: what the story adds above the card moves the card, and a throw out of view is brought
-            # into view once (minster.js frameRoll). Only the things that are always wrong are checked there.
+            # into view once (web/src/minster.rs frameRoll). Only the things that are always wrong are checked there.
             if r["after"]["sw"] > r["after"]["iw"] + 0.5:
                 bad.append(f"step {r['n']} {r['label']!r}: sideways overflow {r['after']['sw']} > {r['after']['iw']}")
             continue

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds Studio for browsers into target/web. The table server (dmcore.serve) serves that
+# Builds Studio for browsers into target/web. The table host (enedi_host) serves that
 # folder at /play, /join and /gm. Extra arguments go to Rune's web-build.sh (e.g. --opt, --dev).
 set -euo pipefail
 cd "$(dirname "$0")/.."

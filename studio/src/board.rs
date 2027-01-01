@@ -2512,7 +2512,7 @@ mod tests {
         assert_eq!(s.section, Section::Stats);
         assert_eq!(s.selection, Selection::StatsOverview);
         assert!(!s.shows_board_inspector());
-        // Empty dashboard shell is acceptable when sqlite/python are unavailable.
+        // Empty dashboard shell is acceptable when there is no save file.
         assert!(matches!(
             s.selection,
             Selection::StatsOverview | Selection::Playthrough(_)

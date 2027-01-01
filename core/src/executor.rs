@@ -1,7 +1,6 @@
-//! Version-1 procedure executor. It speaks the same start/resume session the
-//! Python runner saves. A family call that is not ported yet is refused, so a
-//! campaign cannot follow a guessed rule. The host keeps Python as the default
-//! until every tape matches.
+//! Version-1 procedure executor. A campaign keeps its start/resume
+//! session. A family call that this version does not know is refused, so a campaign
+//! cannot follow a guessed rule.
 
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};

@@ -1,7 +1,7 @@
 //! Join links, LAN bind, and table streaming for the native host.
 //!
 //! The join URL, LAN addresses, bind address, and `/api/state` revision
-//! headers stay the ones `engine/dmcore/serve.py` already prints and serves.
+//! headers are the ones Studio and the browser table read.
 //! `/api/stream` is the native event stream of that same revision. Secrets
 //! stay out of logs.
 

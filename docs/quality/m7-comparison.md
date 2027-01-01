@@ -1,0 +1,35 @@
+# The old and the new tools, compared
+
+M7 replaces the Python and Node tools with Rust. Before a tool is deleted, both versions read the same inputs, the good ones and the ones that must fail. This page keeps the last comparison of each. The Python versions are in the history before the commit that adds their row.
+
+## Quality tools, 31 December 2026
+
+Compared on `4163038`, on Linux with Python 3.13.
+
+| Old | New | Compared on | Result |
+| --- | --- | --- | --- |
+| `python -m tools.quality.acceptance` | `cargo enedi acceptance` | 37 registers: 5 that hold and 32 that must be refused | The same verdict and the same lines on every one. For the register that is not YAML, both refuse it and word the parse error differently |
+| `python -m tools.quality.contrast` | `cargo enedi contrast` | The committed colour pairs | Both hold |
+| `python -m tools.quality.visual_diff` | `cargo enedi visual-diff` | Two captures of `design/references/workbench-v1.3/` | 435,000 pixels from both |
+| `python tools/agent_ci.py --list` | `cargo enedi gate --list` | The whole gate | The same commands in the same order, with the same folders and settings |
+| `.github/scripts/rules_core_artifact.py` | `cargo enedi review-note` | A log of 50 lines | The same note |
+
+The 32 refused registers are: text rewritten alone, and with its lock; an unsigned approval, one without a hash, one edited and one deleted; an id removed alone, and with its lock; an id given twice; no acceptance text; a stale lock and a missing one; an evidence category dropped, and all of them dropped; evidence that is missing, used twice, a README, an absent file, a file outside the repository, or a file that does not name the requirement; a pytest that fails, is skipped, is absent, does not parse, or was already counted, and a file with no tests; a Rust test that fails, is ignored, is absent, was already counted, or is not named; and a file that is not YAML.
+
+## Design guide, website and packaging tools, 31 December 2026
+
+Compared on `4163038`, on Linux with Python 3.13.
+
+| Old | New | Compared on | Result |
+| --- | --- | --- | --- |
+| `design/system/build.py` | `cargo enedi-assets design` | The committed sources | `tokens.rs` and `system.json` are the same bytes. `tokens.css` differs only in the line that names its generator |
+| The same, `--out` | The same, `--out` | The guide as a web page | The seven pages hold the same words, apart from the command they name. The rule lab gives the same answer to all 180 settings |
+| `design/system/manual.py` | `cargo enedi-assets design --out` | The guide in print | 37 pages in both, with the same words, bookmarks and links. Page 37 names the new command |
+| `design/system/lab.js` and its Node test | `study.rs` and its tests | The seven fixtures of the old test | The same answers and refusals |
+| `site/check_assets.py` | `cargo enedi-assets site` | The website, and four broken copies: a picture removed, a cover removed, a reference out of `site/`, and an edited copy | The same verdict and the same lines |
+| `site/sync_vendor.py --check` | `cargo enedi-assets vendor --check` | The website, and three broken copies: an edited copy, a changed source, and a cover removed | The same verdict and the same lines |
+| `site/sync_vendor.py` | `cargo enedi-assets vendor` | A cover made again | The same pixels as the committed one |
+| `site/make_assets.py` | `cargo enedi-assets play-art` | A made-up bundle, because the design bundle is not in the repository | The SVG files are the same bytes. Pictures that keep their size have the same pixels, and resized ones differ by 1 to 3 levels of 255 on average, on noise |
+| `site/make_studio_poster.py` | `cargo enedi-assets poster` | The Studio film | The same crop, 0.05 of 255 apart on average |
+| `packaging/macos/rasterize-app-icon.sh` | `cargo enedi-assets icon` | The app icon at 1024 pixels | 9 of 1,048,576 pixels differ by more than 32 levels. Both refuse a missing source |
+| The Python inside `build-app.sh` | `cargo enedi-assets content` | The shipped list, and a list that names a missing file | The same 149 files with the same bytes, dates and modes. Both refuse the bad list |

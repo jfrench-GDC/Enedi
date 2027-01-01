@@ -12,4 +12,4 @@ Read `reference-precedence.md` before copying a screen.
 | `design/system/` | Pattern catalogue. Proposals are labelled in `system.json` |
 | `studio/src/shell.rs`, `studio/src/paper.rs` | Current native chrome and Book column |
 
-`brand/enedi/` is the current mark kit. `engine/dmcore/web/DESIGN.md` is the previous written theme. Current Studio layout is the regression reference, not the workflow to reproduce.
+`brand/enedi/` is the current mark kit. Current Studio layout is the regression reference, not the workflow to reproduce.

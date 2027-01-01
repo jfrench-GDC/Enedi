@@ -748,7 +748,7 @@ fn str_field(value: &Value, key: &str) -> String {
         .to_string()
 }
 
-/// Parse a Drive folder id from a pasted URL or bare id (Rust mirror of Python).
+/// Parse a Drive folder id from a pasted URL or bare id.
 pub fn parse_folder_id(raw: &str) -> Result<String, String> {
     let text = raw.trim();
     if text.is_empty() {

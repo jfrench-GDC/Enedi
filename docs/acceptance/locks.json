@@ -34,7 +34,7 @@
     ]
   },
   "01": {
-    "acceptance_sha256": "7e8ccff14e22f741f6c3489d7c6f7eae4d4f2652cc50654ef303699a81b7f79a",
+    "acceptance_sha256": "563e54a5ac87834f1900ab38a863be1a2fc8929d5b607f71ab2c9d1ed2581083",
     "required_evidence": [
       "behavioural_test"
     ]
@@ -59,7 +59,7 @@
     ]
   },
   "05": {
-    "acceptance_sha256": "9de2b35c71194b669f6ec408a8bb67e13a4bf4974a435286a293cdb81bda9a5c",
+    "acceptance_sha256": "0aaabfff6646bf310828f88879d68200360a603c63e06ee35f24f6e077ea7d51",
     "required_evidence": [
       "behavioural_test"
     ]
@@ -97,13 +97,13 @@
     ]
   },
   "R3": {
-    "acceptance_sha256": "7fc8252d6f1a761b2ca563061b584695460a9f79687f52c324ddb0dff6931935",
+    "acceptance_sha256": "eca209b09c46c7a9d9a1ae2a271089a4cd11f9acc7e11355910d6520a29f64dc",
     "required_evidence": [
       "behavioural_test"
     ]
   },
   "R4": {
-    "acceptance_sha256": "3ef087229331373e54b38f2957e903b23427c3e19b24de8160bd5529dcc98378",
+    "acceptance_sha256": "1523a3f9f3b5a4882df62f79cfedc7a15f162c364c3bbf94a423da763eb2c5e5",
     "required_evidence": [
       "behavioural_test",
       "negative_control",
@@ -111,7 +111,7 @@
     ]
   },
   "R5": {
-    "acceptance_sha256": "939ab3d2e933cd8939441674285c21e6fdffcd7194f6d917894b8a3b8c83ddb0",
+    "acceptance_sha256": "32d2c251c927ef399e63ff04e94aa1e6982619aa09084c2e5386c7b402c1106e",
     "required_evidence": [
       "behavioural_test"
     ]
@@ -123,14 +123,14 @@
     ]
   },
   "10": {
-    "acceptance_sha256": "b40d447958800c48cc76542c019648f4a152d02f484efab5280ee645de5a250e",
+    "acceptance_sha256": "3a7a21446254e863314be730cfa4f239181bb9efb6b80306655104a18ae8d4db",
     "required_evidence": [
       "behavioural_test",
       "definition_test"
     ]
   },
   "22": {
-    "acceptance_sha256": "519504fed970939762dda007fcf52d0aa19048d45bfc813cdda2b508f343d751",
+    "acceptance_sha256": "fe031ce20844e30c00df30de53082816aae0ca1e89ccaf38c23eb8ddf0949a0e",
     "required_evidence": [
       "behavioural_test",
       "browser_test"

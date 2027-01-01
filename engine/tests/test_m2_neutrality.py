@@ -117,43 +117,42 @@ class MechanicalNeutrality(unittest.TestCase):
             {"id": "sounding", "label": "Depth", "owner": "personal", "initial": 8,
              "min": 0, "max": 9},
         ])
-        with patch('dmcore.procedure_play._resolve_sheet', side_effect=AssertionError('Python resolved the sheet')):
-            engine = seat(doc, "soundings")
-            pc = engine.campaign.entities["pc"]
-            pc.data["fields"] = {"sounding": 2, "depth": 7, "Sounding": 9}
+        engine = seat(doc, "soundings")
+        pc = engine.campaign.entities["pc"]
+        pc.data["fields"] = {"sounding": 2, "depth": 7, "Sounding": 9}
 
-            def balances(host):
-                view = panel(host, host.campaign.entities["pc"])
-                return {r["id"]: r["current"] for r in view["resources"]}
+        def balances(host):
+            view = panel(host, host.campaign.entities["pc"])
+            return {r["id"]: r["current"] for r in view["resources"]}
 
-            self.assertEqual(balances(engine), {"depth": 2, "sounding": 8})
-            request = {"type": "kernel_action", "actor": "pc", "action": "launch", "command_id": "launch-1"}
-            execute_action(request, engine)
-            self.assertEqual(balances(engine)["depth"], 1)
-            restored = Engine(engine.store.load_campaign(engine.campaign.id), store=engine.store)
-            restored.campaign.entities["pc"].data["fields"]["sounding"] = 6
-            execute_action(request, restored)
-            self.assertEqual(balances(restored), {"depth": 1, "sounding": 8})
+        self.assertEqual(balances(engine), {"depth": 2, "sounding": 8})
+        request = {"type": "kernel_action", "actor": "pc", "action": "launch", "command_id": "launch-1"}
+        execute_action(request, engine)
+        self.assertEqual(balances(engine)["depth"], 1)
+        restored = Engine(engine.store.load_campaign(engine.campaign.id), store=engine.store)
+        restored.campaign.entities["pc"].data["fields"]["sounding"] = 6
+        execute_action(request, restored)
+        self.assertEqual(balances(restored), {"depth": 1, "sounding": 8})
 
-            edited = seat(doc, "soundings-edit")
-            edited.campaign.entities["pc"].data["fields"] = {
-                "sounding": 2, "depth": 7, "Sounding": 9,
-            }
-            self.assertEqual(balances(edited), {"depth": 2, "sounding": 8})
-            edited.campaign.entities["pc"].data["fields"]["sounding"] = 5
-            self.assertEqual(balances(edited)["depth"], 5)
-            execute_action(
-                {"type": "kernel_action", "actor": "pc", "action": "launch", "command_id": "launch-edit"},
-                edited,
-            )
-            self.assertEqual(balances(edited)["depth"], 4)
-            reloaded = Engine(edited.store.load_campaign(edited.campaign.id), store=edited.store)
-            reloaded.campaign.entities["pc"].data["fields"]["sounding"] = 6
-            execute_action(
-                {"type": "kernel_action", "actor": "pc", "action": "launch", "command_id": "launch-edit"},
-                reloaded,
-            )
-            self.assertEqual(balances(reloaded), {"depth": 4, "sounding": 8})
+        edited = seat(doc, "soundings-edit")
+        edited.campaign.entities["pc"].data["fields"] = {
+            "sounding": 2, "depth": 7, "Sounding": 9,
+        }
+        self.assertEqual(balances(edited), {"depth": 2, "sounding": 8})
+        edited.campaign.entities["pc"].data["fields"]["sounding"] = 5
+        self.assertEqual(balances(edited)["depth"], 5)
+        execute_action(
+            {"type": "kernel_action", "actor": "pc", "action": "launch", "command_id": "launch-edit"},
+            edited,
+        )
+        self.assertEqual(balances(edited)["depth"], 4)
+        reloaded = Engine(edited.store.load_campaign(edited.campaign.id), store=edited.store)
+        reloaded.campaign.entities["pc"].data["fields"]["sounding"] = 6
+        execute_action(
+            {"type": "kernel_action", "actor": "pc", "action": "launch", "command_id": "launch-edit"},
+            reloaded,
+        )
+        self.assertEqual(balances(reloaded), {"depth": 4, "sounding": 8})
 
     def test_cp08_acquire_reshuffle_play_and_reload_an_original_deck(self):
         def move(source, destination):
@@ -201,17 +200,16 @@ class MechanicalNeutrality(unittest.TestCase):
             {"value": {"number": 1}, "weight": 2},
             {"value": {"number": 9}, "weight": 1},
         ]}]
-        with patch('dmcore.procedures.roll_supply', side_effect=AssertionError('Python selected a face')):
-            host = seat(doc, "weighted")
-            host.roller = FakeRoller([3, 3, 2])
-            request = {"type": "kernel_action", "actor": "pc", "action": "chart", "command_id": "w1"}
-            result = execute_action(request, host)
-            self.assertTrue(result["hit"])
-            self.assertEqual(result["roll"], 19)
-            self.assertEqual(len(host.roller.history), 3)
-            restored = Engine(host.store.load_campaign(host.campaign.id), store=host.store)
-            execute_action(request, restored)
-            self.assertEqual([r.dice for r in restored.campaign.roll_log], [[9], [9], [1]])
+        host = seat(doc, "weighted")
+        host.roller = FakeRoller([3, 3, 2])
+        request = {"type": "kernel_action", "actor": "pc", "action": "chart", "command_id": "w1"}
+        result = execute_action(request, host)
+        self.assertTrue(result["hit"])
+        self.assertEqual(result["roll"], 19)
+        self.assertEqual(len(host.roller.history), 3)
+        restored = Engine(host.store.load_campaign(host.campaign.id), store=host.store)
+        execute_action(request, restored)
+        self.assertEqual([r.dice for r in restored.campaign.roll_log], [[9], [9], [1]])
 
     def test_invalid_instruments_refuse_before_drawing_or_paying(self):
         die = {"id": "shoal", "faces": [{"value": {"number": 2}}, {"value": {"number": 8}}]}

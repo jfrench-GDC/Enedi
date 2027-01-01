@@ -2,7 +2,7 @@
 //! social sync.
 //!
 //! Join URLs, the `dm_token` cookie, `/api/state` revision headers and
-//! `/api/stream` stay the contracts `engine/dmcore/serve.py` already uses.
+//! `/api/stream` are the contracts Studio and the browser table rely on.
 //! Shop and social-sync routes keep the Node bodies and signed request
 //! contracts. Secrets stay out of logs.
 

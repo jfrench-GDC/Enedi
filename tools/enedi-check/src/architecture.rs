@@ -1,10 +1,7 @@
 //! Rendering and transport files should not grow a new gameplay command call.
 //!
-//! Studio is a host and `engine/dmcore/web` is the browser. The real
-//! `apply_command` callers today are `engine/dmcore/core_bridge.py`,
-//! `engine/dmcore/procedure_play.py`, and `core/src/executor.rs`, which are
-//! outside the watched prefixes. A new call inside the watched trees is
-//! reported and does not fail the hook: which Studio file may submit a
+//! Studio is a host. The rules are in `core/src/executor.rs`, outside the
+//! watched prefixes. A new call inside the watched trees is reported and does not fail the hook: which Studio file may submit a
 //! command later is not a clean deny-list.
 
 pub fn watches(path: &str, prefixes: &[String]) -> bool {
@@ -53,7 +50,7 @@ mod tests {
     fn a_comment_is_not_reported() {
         let call = format!("{}{}", "apply_", "command(");
         let line = format!("// host {call} later");
-        let hits = new_apply_command("engine/dmcore/web/ui.js", &[line]);
+        let hits = new_apply_command("studio/src/desk.rs", &[line]);
         assert!(hits.is_empty());
     }
 }

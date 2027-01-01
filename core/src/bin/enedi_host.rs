@@ -20,7 +20,6 @@ fn main() {
     let mut resume = false;
     let mut links = false;
     let mut public_url = String::new();
-    let mut options = Vec::new();
     let mut mode = String::new();
     let mut args = env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -34,12 +33,6 @@ fn main() {
             "--resume" => resume = true,
             "--print-links" => links = true,
             "--public-url" => public_url = args.next().unwrap_or(public_url),
-            // Only a built-in game reads these.
-            "--force" | "--non-deterministic" => options.push(arg),
-            "--play-source" => {
-                options.push(arg);
-                options.extend(args.next());
-            }
             "--validate" | "--import" | "--print-state" | "--demo" => mode = arg,
             other => {
                 eprintln!("unknown argument {other}");
@@ -71,6 +64,10 @@ fn main() {
         eprintln!("no saved table is called {campaign_id}");
         std::process::exit(1);
     }
+    if let Some(folder) = std::path::Path::new(&path).parent() {
+        // SQLite makes the file and not its folder.
+        let _ = std::fs::create_dir_all(folder);
+    }
     if reset {
         if let Ok(mut store) = enedi_core::store::Store::open(&path) {
             let _ = store.clear_session_host(&campaign_id);
@@ -101,7 +98,7 @@ fn main() {
         && enedi_core::scenario_seed::scenario_is_catalog(std::path::Path::new(&scenario))
             .unwrap_or(true)
     {
-        host.start_catalog(&scenario, reset, dice.as_deref(), &options)
+        host.start_catalog(&scenario, reset, dice.as_deref())
             .unwrap_or_else(|err| {
                 eprintln!("{err}");
                 std::process::exit(1);
@@ -111,8 +108,18 @@ fn main() {
         return finish(table_cli::print_state(&host));
     }
     if !host.has_table_tokens() {
-        let host_token = required_token("ENEDI_HOST_TOKEN");
-        let guest_token = required_token("ENEDI_GUEST_TOKEN");
+        // Studio names both. Somebody who starts a table by hand reads them from its links.
+        let token = |name| match env::var(name) {
+            Err(_) if links => new_token(),
+            _ => required_token(name),
+        };
+        let host_token = token("ENEDI_HOST_TOKEN");
+        let guest_token = token("ENEDI_GUEST_TOKEN");
+        if host_token == guest_token {
+            // Every player who opens the invite would be the GM.
+            eprintln!("ENEDI_HOST_TOKEN and ENEDI_GUEST_TOKEN must differ");
+            std::process::exit(1);
+        }
         host.request(json!({
             "op": "tokens",
             "host_token": host_token,
@@ -145,8 +152,19 @@ fn main() {
 fn end_with_owner() {
     std::thread::spawn(|| {
         let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+        enedi_core::measure::finish();
         std::process::exit(0);
     });
+}
+
+/// A token nobody can guess, for a table started without one.
+fn new_token() -> String {
+    let mut bytes = [0u8; 18];
+    if let Err(err) = getrandom::getrandom(&mut bytes) {
+        eprintln!("this computer gave no random numbers for the table's links: {err}");
+        std::process::exit(1);
+    }
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn on_this_computer(bind: &str) -> bool {
@@ -155,6 +173,7 @@ fn on_this_computer(bind: &str) -> bool {
 }
 
 fn finish(answer: Result<String, String>) {
+    enedi_core::measure::finish();
     match answer {
         Ok(text) if text.is_empty() => {}
         Ok(text) => println!("{text}"),

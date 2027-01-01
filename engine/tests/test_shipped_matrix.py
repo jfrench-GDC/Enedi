@@ -17,6 +17,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.rust_table import cast
 from tests.test_rebuilt_live import HOST, ROOT, Desk
 
 # The action that the matrix tries in each book. All of them end in a success or a miss.
@@ -61,11 +62,8 @@ def _books():
 
 
 def test_every_shipped_book_is_played_or_only_read():
-    from dmcore.systems import PROFILES
-
     books = _books()
     assert set(books) == set(PLAYED) | READ_ONLY
-    assert set(PROFILES) <= set(books), "a built-in game without a rulebook file"
     for game, book in books.items():
         rules = (book.get("procedures") or {}).get("procedures")
         assert bool(rules) == (game in PLAYED), game
@@ -81,9 +79,8 @@ def _table(folder, game, seed):
     for name in ("scenarios", "rulesets"):
         (folder / name).mkdir(parents=True, exist_ok=True)
     (folder / "rulesets" / f"{game}.json").write_text(book, "utf-8")
-    from dmcore import creation
     sheets = [{**row["sheet"], "id": seat, "name": seat.title()} for seat, row in zip(
-        ("ada", "bo"), (creation.premades(game) or [{"sheet": {}}]) * 2)]
+        ("ada", "bo"), (cast(game) or [{"sheet": {}}]) * 2)]
     scenario = folder / "scenarios" / "cellar.yaml"
     scenario.write_text(json.dumps({
         "id": "cellar", "title": "The Cellar", "ruleset": game, "starting_location": "cellar",

@@ -3,6 +3,7 @@
 //! The messages name the control that owns the fault. Import and compile call
 //! this before they treat a document as runnable.
 
+use crate::diagnostic::{Diagnostic, INVALID};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -185,12 +186,6 @@ const FAMILY_IGNORED: &[&str] = &[
 ];
 const DIFFICULTY_KEYS: &[&str] = &["dc", "difficulty", "ac", "target"];
 const EXTERNAL_KEYS: &[&str] = &["domain", "allowed", "audience", "timeout", "continuation"];
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Diagnostic {
-    pub path: String,
-    pub message: String,
-}
 
 /// A number source that is missing, unknown or supplied twice.
 pub fn input_sources(document: &Value) -> Vec<Diagnostic> {
@@ -2415,8 +2410,5 @@ fn refs_in(node: &Value, out: &mut BTreeSet<String>) {
 }
 
 fn diag(path: &str, message: &str) -> Diagnostic {
-    Diagnostic {
-        path: path.to_string(),
-        message: message.to_string(),
-    }
+    Diagnostic::error(path, INVALID, message)
 }

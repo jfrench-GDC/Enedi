@@ -67,3 +67,17 @@ pub fn combined(output: &std::process::Output) -> String {
     }
     text.trim().to_string()
 }
+
+/// Take out what `cargo run` tells the program it starts, so that a cargo this
+/// program starts builds as it would from a terminal.
+pub fn without_cargo_env(command: &mut Command) {
+    for (name, _) in std::env::vars_os() {
+        let known = name.to_string_lossy();
+        if ["CARGO_PKG_", "CARGO_MANIFEST_", "CARGO_BIN_"]
+            .iter()
+            .any(|start| known.starts_with(start))
+        {
+            command.env_remove(&name);
+        }
+    }
+}

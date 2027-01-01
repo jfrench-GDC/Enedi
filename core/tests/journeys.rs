@@ -513,6 +513,37 @@ fn a_topic_needs_its_person_not_their_name() {
     assert!(desk.offer("ada", "talk-ask").is_none());
 }
 
+/// The author says which things wait for a quiet moment and which need a fight.
+#[test]
+fn a_foe_beside_you_closes_what_the_author_says_it_does() {
+    let mut doc = fighting();
+    doc["journeys"]["topics"] = json!([
+        {"id": "chat", "label": "Chat", "person": "keeper", "needs": [{"is": "foe", "not": true}],
+         "gives": [{"do": "change", "resource": "store", "by": 1}]},
+        {"id": "plead", "label": "Plead", "person": "keeper", "needs": [{"is": "foe"}]},
+        {"id": "nod", "label": "Nod", "person": "keeper"}
+    ]);
+    let (clear, foe) = ("Only while a foe is on you", "Not while a foe is on you");
+    let mut desk = Desk::new(doc).with("keeper", keeper()).with("beast", eel());
+    let told =
+        |desk: &Desk| ["chat", "plead", "nod"].map(|id| desk.blocked("ada", &format!("talk-{id}")));
+    assert_eq!(told(&desk), [foe, "", ""]);
+    assert_eq!(desk.refuses("ada", "talk-chat", None), foe);
+    // A foe nobody has seen is not given away, and one elsewhere holds nobody up.
+    for (key, away, back) in [
+        ("hidden", json!(true), json!(false)),
+        ("location", json!("elsewhere"), json!("here")),
+        ("alive", json!(false), json!(true)),
+    ] {
+        desk.cast["beast"][key] = away;
+        assert_eq!(told(&desk), ["", clear, ""], "{key}");
+        desk.cast["beast"][key] = back;
+        assert_eq!(told(&desk), [foe, "", ""], "{key}");
+    }
+    desk.cast["beast"]["alive"] = json!(false);
+    desk.play("ada", "talk-chat", None, &[]).unwrap();
+}
+
 #[test]
 fn clocks_schedules_and_tables_have_consequences() {
     let mut doc = base(json!({"version": 1,
