@@ -229,6 +229,8 @@ fn strangers(graph: &SceneGraph, unheard: &[String], person: Option<&str>) -> St
 /// How a person talks, looks and feels, said beside the line. A model that reads
 /// only their facts there has them say no more than facts, and deny their own face.
 /// What they feel is told of the people and places that the line names.
+/// Their personality is left out: an author may hint at a secret in it, and said
+/// beside every line it has a model hint too.
 fn manner(graph: &SceneGraph, person: &str, line: &str) -> String {
     let name = graph.name(person);
     let named = |other: &str| {
@@ -239,10 +241,6 @@ fn manner(graph: &SceneGraph, person: &str, line: &str) -> String {
         (
             "How {name} talks",
             graph.notes_of(person, "voice").join("; "),
-        ),
-        (
-            "{name}'s manner",
-            graph.notes_of(person, "personality").join("; "),
         ),
         ("How {name} looks", graph.appearance(person)),
     ]

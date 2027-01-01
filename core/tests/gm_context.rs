@@ -600,6 +600,8 @@ fn how_a_person_talks_and_feels_stands_beside_the_line() {
     ] {
         assert!(words.contains(part), "missing {part}: {words}");
     }
+    // Her manner hints that she hides something, so it is not said here again.
+    assert!(!words.contains("knows the truth"), "{words}");
     // What she feels comes when the line is about it, and no secret comes along.
     for part in [feels, thinks, "left a friend", "stole the ember"] {
         assert!(!words.contains(part), "too much {part}: {words}");
