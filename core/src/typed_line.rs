@@ -474,6 +474,13 @@ fn only_asks(line: &str) -> bool {
     said.peek().is_some() && said.all(|words| words.ends_with('?'))
 }
 
+/// Everyone in the story, here or not, by id.
+pub fn everyone(graph: &SceneGraph) -> Vec<(String, String)> {
+    let ids = graph.people().into_iter();
+    ids.map(|id| (id.to_string(), graph.name(id).to_string()))
+        .collect()
+}
+
 /// The people here a line may be spoken to, by id.
 pub fn people(graph: &SceneGraph) -> Vec<(String, String)> {
     let scene = graph.scene();
@@ -655,7 +662,8 @@ pub fn asks_another(line: &str, choice: &Choice) -> bool {
 
 /// Whether a line leaves a person's topic unasked: it calls somebody else, or
 /// only speaks of asking: "I'll ask her later what waits there." The model's
-/// second look hears just the question in such words.
+/// second look hears just the question in such words. Somebody else counts
+/// wherever they are, so `people` is everyone in the story.
 pub fn leaves_unasked(
     campaign: &Value,
     people: &[(String, String)],
@@ -676,7 +684,7 @@ pub fn leaves_unasked(
         || asks_to_know(&choice.label) && puts_off(line)
 }
 
-/// The people here whom a line says it asks: "I ask old Ruth what came."
+/// The people whom a line says it asks: "I ask old Ruth what came."
 /// After "ask her", a name is what the question is about.
 fn asked<'a>(people: &'a [(String, String)], line: &str) -> Vec<&'a str> {
     let line = line.to_lowercase();
@@ -688,7 +696,7 @@ fn asked<'a>(people: &'a [(String, String)], line: &str) -> Vec<&'a str> {
             let whom = words[at + 1..].iter().copied().take_while(|word| {
                 let ends = matches!(
                     *word,
-                    "for" | "to" | "her" | "him" | "them" | "you" | "me" | "ask"
+                    "for" | "to" | "my" | "her" | "him" | "them" | "you" | "me" | "ask"
                 );
                 !ends && !is_query(word)
             });
@@ -1184,6 +1192,13 @@ mod tests {
             ("gabriela", "Gabriela Macario"),
         ]
         .map(|(id, name)| (id.to_string(), name.to_string()));
+        let priest = [("malcolm".to_string(), "Father Malcolm Ainsley".to_string())];
+        assert_eq!(
+            addressed(&priest, "I ask my father in heaven for strength."),
+            None
+        );
+        let malcolm = addressed(&priest, "I ask Father Malcolm for strength.");
+        assert_eq!(malcolm.as_deref(), Some("malcolm"));
         for line in ["Gabriela, are you well?", "I ask Gabriela if she is well."] {
             let to = addressed(&macarios, line);
             assert_eq!(to.as_deref(), Some("gabriela"), "{line}");

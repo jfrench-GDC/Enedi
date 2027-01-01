@@ -506,6 +506,7 @@ fn play_line(
             choices.insert((*at).min(choices.len()), done.clone());
         }
         let people = typed_line::people(&world.graph);
+        let everyone = typed_line::everyone(&world.graph);
         if choices.is_empty() && people.is_empty() {
             break;
         }
@@ -546,7 +547,7 @@ fn play_line(
         if let Some(choice) = picked.map(|at| &choices[at]) {
             let known = choice.blocked == typed_line::DONE
                 || typed_line::asks_another(said.line, choice)
-                || typed_line::leaves_unasked(now, &people, said.line, choice);
+                || typed_line::leaves_unasked(now, &everyone, said.line, choice);
             // Taking a thing in hand strikes nobody, so it needs no second look.
             let in_hand = named.is_some() && !choice.command["target"].is_string();
             let mut meant = !known && (in_hand || typed_line::plainly(said.line, choice, &done));
@@ -568,7 +569,7 @@ fn play_line(
             let first = done.is_empty();
             first
                 .then(|| typed_line::named_outright(said.line, &choices))?
-                .filter(|at| !typed_line::leaves_unasked(now, &people, said.line, &choices[*at]))
+                .filter(|at| !typed_line::leaves_unasked(now, &everyone, said.line, &choices[*at]))
         });
         if let (None, None, Some(at)) = (picked, &misread, reading.choice) {
             if done.is_empty() {
