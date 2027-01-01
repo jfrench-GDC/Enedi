@@ -274,8 +274,7 @@ fn manner(graph: &SceneGraph, person: &str, line: &str) -> String {
     // Said beside every line, the same shawl is in every reply, so it waits for
     // a line that is about it. How they move is a gesture, and always came back.
     let looks = graph.looks_of(person);
-    let people: Vec<&str> = graph.people().iter().map(|id| graph.name(id)).collect();
-    if !looks.is_empty() && asks_of_looks(line, &looks, &people) {
+    if !looks.is_empty() && asks_of_looks(line, name, &looks) {
         out.push(format!(
             " How {name} looks: {looks}. If the player looks at {name}, \
              show some of it. If the player asks, let {name} speak of it."
@@ -283,7 +282,7 @@ fn manner(graph: &SceneGraph, person: &str, line: &str) -> String {
     }
     // Kept to themselves until now, and "never heard of it" would be a lie.
     for (thing, at) in graph.things_known(person) {
-        if names_thing(line, &thing, &people) {
+        if names_thing(line, &thing) {
             out.push(format!(
                 " The player has named something that {name} knows of: {thing}, {}. {name} does \
                  not deny it.",
@@ -302,8 +301,9 @@ fn words_of(line: &str) -> Vec<String> {
         .collect()
 }
 
-/// Whether a line looks at someone, or asks of something that is seen on them.
-fn asks_of_looks(line: &str, looks: &str, people: &[&str]) -> bool {
+/// Whether a line looks at `name`, or asks of something that is seen on them.
+/// "I look around" and "the white mist" are about neither.
+fn asks_of_looks(line: &str, name: &str, looks: &str) -> bool {
     const LOOKING: &[&str] = &[
         "look",
         "looks",
@@ -319,27 +319,38 @@ fn asks_of_looks(line: &str, looks: &str, people: &[&str]) -> bool {
         "face",
         "scar",
     ];
+    const OWN: &[&str] = &["your", "his", "her", "their"];
+    const THEM: &[&str] = &["you", "yourself", "him", "them"];
     // "Look, I have to cross" is not looking at anyone.
-    let line = line.to_lowercase().replace("look,", "");
-    let people: Vec<String> = people.iter().flat_map(|name| words_of(name)).collect();
+    let mut line = line.to_lowercase();
+    for other in ["look,", "look around", "look for", "looking for"] {
+        line = line.replace(other, " ");
+    }
+    let words = words_of(&line);
+    let any = |list: &[&str]| words.iter().any(|word| list.contains(&word.as_str()));
+    let last = words_of(name).pop().unwrap_or_default();
     let seen = words_of(looks);
-    words_of(&line).iter().any(|word| {
-        LOOKING.contains(&word.as_str())
-            || word.chars().count() > 4 && seen.contains(word) && !people.contains(word)
-    })
+    any(LOOKING) && (any(OWN) || any(THEM) || words.contains(&last))
+        || any(OWN)
+            && words
+                .iter()
+                .any(|word| word.chars().count() > 4 && seen.contains(word))
 }
 
-/// Whether a line names a thing, in whole or by the word that tells it apart:
-/// "a stone" for the Warm Hearthstone. A person's name in it does not count.
-fn names_thing(line: &str, thing: &str, people: &[&str]) -> bool {
-    let people: Vec<String> = people.iter().flat_map(|name| words_of(name)).collect();
-    let mut parts = words_of(thing);
-    parts.retain(|part| !people.contains(part));
-    let last = parts.last().cloned().unwrap_or_default();
+/// Whether a line names a thing by what it is: "a stone" for the Warm
+/// Hearthstone, and "a scarf" but not "green" for Wren's green scarf.
+fn names_thing(line: &str, thing: &str) -> bool {
+    const AFTER: &[&str] = &["of", "on", "in", "at", "with", "from", "for", "under"];
+    let parts = words_of(thing).into_iter();
+    let Some(kind) = parts
+        .take_while(|part| !AFTER.contains(&part.as_str()))
+        .last()
+    else {
+        return false;
+    };
     words_of(line).iter().any(|word| {
-        let word = word.strip_suffix('s').unwrap_or(word);
-        let long = word.chars().count();
-        long > 3 && last.ends_with(word) || long > 4 && parts.iter().any(|part| part == word)
+        let one = word.strip_suffix('s').unwrap_or(word);
+        *word == kind || one == kind || one.chars().count() > 4 && kind.ends_with(one)
     })
 }
 
@@ -1371,8 +1382,33 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
 
 #[cfg(test)]
 mod tests {
-    use super::who_is_here;
+    use super::{asks_of_looks, names_thing, who_is_here};
     use crate::table_facts::Standing;
+
+    #[test]
+    fn a_line_is_about_looks_or_a_thing_only_when_it_says_so() {
+        let looks = "Slight and pale; A green shawl; The right hand is white";
+        for (line, about) in [
+            ("What do you look like?", true),
+            ("I look Wren over.", true),
+            ("Is that Maren's shawl, or your shawl?", true),
+            ("I look around.", false),
+            ("Look, you have to help me.", false),
+            ("The white mist is on the right.", false),
+        ] {
+            assert_eq!(asks_of_looks(line, "Wren", looks), about, "{line}");
+        }
+        for (line, thing, named) in [
+            ("Did you take a warm stone?", "Warm Hearthstone", true),
+            ("Any stones left?", "Warm Hearthstone", true),
+            ("I don't like your tone.", "Warm Hearthstone", false),
+            ("Is that her scarf?", "Wren's green scarf", true),
+            ("The green one. Where is Wren?", "Wren's green scarf", false),
+            ("Is that frost?", "Frost on the window", true),
+        ] {
+            assert_eq!(names_thing(line, thing), named, "{line}");
+        }
+    }
 
     #[test]
     fn a_beaten_foe_is_not_said_to_stand_here() {
