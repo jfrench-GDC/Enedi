@@ -139,11 +139,21 @@ impl Page {
         } else {
             let (mut w, mut h) = (width, height);
             for _ in 0..4 {
+                let before = self.size();
+                if before == (width, height) {
+                    return;
+                }
                 self.driver.post(
                     "/window/rect",
                     json!({ "x": 0, "y": 0, "width": w, "height": h }),
                 );
+                // A busy machine resizes the page late. Correcting from the
+                // old size would overshoot.
+                let asked = Instant::now();
                 pause(150);
+                while self.size() == before && asked.elapsed() < Duration::from_secs(3) {
+                    pause(50);
+                }
                 let (iw, ih) = self.size();
                 if (iw, ih) == (width, height) {
                     return;

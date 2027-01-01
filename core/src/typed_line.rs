@@ -358,11 +358,62 @@ const CHECKING: &str = "You check one thing about a player's typed words at a ga
 
 Answer with JSON only: {\"words\": \"<what the character does, in a few words>\", \"same\": true or false}";
 
+/// The check for a choice that asks a person something. Two questions worded
+/// alike pass for the same one, so the model first names what each is about.
+const CHECKING_A_QUESTION: &str = "You check one thing about a player's typed words at a game table: whether they ask for the same thing as the DEED, which is a question on their desk.
+
+First name what the WORDS want to know, and then what the DEED wants to know. Only then compare the two.
+
+- true: both want to know about the same thing, in any words. \"Is something living down there?\" is \"Ask what hides in the mine\".
+- true: the words ask the person what they saw or know of it. \"What did you see down there?\" is \"Ask what hides in the mine\".
+- false: they want to know about different things, even when they are worded alike. \"What is there to drink?\" is not \"Ask what hides in the mine\".
+- false: the words name the same place or person, but want to know something else about it. \"Who dug the mine?\" is not \"Ask what hides in the mine\".
+- false: the words do not ask it now. They only wonder, refuse, put it off for later, or leave the asking to someone else.
+- false: the DEED names a person, and the words ask somebody else.
+- false: the words are a greeting, a request or small talk.
+
+Answer with JSON only: {\"words\": \"<what the WORDS want to know> / <what the DEED wants to know>\", \"same\": true or false}";
+
+/// Whether a choice puts a question to a person. "Ask Katarina for the fork"
+/// and "Ask her to show what she has" want a deed, so they are checked like
+/// any other.
+fn asks_to_know(label: &str) -> bool {
+    let label = label.to_lowercase();
+    let mut words = label.split(|c: char| !c.is_alphanumeric());
+    words.next() == Some("ask")
+        && words
+            .take_while(|word| !matches!(*word, "for" | "to"))
+            .any(is_query)
+}
+
+/// Whether a word opens what somebody wants to know.
+fn is_query(word: &str) -> bool {
+    matches!(
+        word,
+        "what"
+            | "who"
+            | "whose"
+            | "why"
+            | "where"
+            | "when"
+            | "how"
+            | "which"
+            | "whether"
+            | "if"
+            | "about"
+    )
+}
+
 /// A second look at a pick that the words do not plainly ask for. A wrong press
 /// costs the player something, and asking once more costs a moment.
 pub fn check(line: &str, choice: &Choice) -> Vec<Value> {
+    let how = if asks_to_know(&choice.label) {
+        CHECKING_A_QUESTION
+    } else {
+        CHECKING
+    };
     vec![
-        json!({"role": "system", "content": CHECKING}),
+        json!({"role": "system", "content": how}),
         json!({"role": "user", "content": format!("DEED: {}\nWORDS: {line}", choice.label)}),
     ]
 }
@@ -423,6 +474,13 @@ fn only_asks(line: &str) -> bool {
     said.peek().is_some() && said.all(|words| words.ends_with('?'))
 }
 
+/// Everyone in the story, here or not, by id.
+pub fn everyone(graph: &SceneGraph) -> Vec<(String, String)> {
+    let ids = graph.people().into_iter();
+    ids.map(|id| (id.to_string(), graph.name(id).to_string()))
+        .collect()
+}
+
 /// The people here a line may be spoken to, by id.
 pub fn people(graph: &SceneGraph) -> Vec<(String, String)> {
     let scene = graph.scene();
@@ -453,11 +511,36 @@ pub fn named<'a>(people: &'a [(String, String)], line: &str) -> Vec<&'a str> {
         .collect()
 }
 
+/// The people whom a few words name where only a name is likely: "Ruth" is
+/// Ruth Blake there, and "Ruth Blake" is not every Blake.
+fn hailed<'a>(people: &'a [(String, String)], words: &str) -> Vec<&'a str> {
+    let split = |text: &str| -> Vec<String> {
+        text.to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|word| word.len() > 2 && !matches!(*word, "the" | "old"))
+            .map(String::from)
+            .collect()
+    };
+    let said = split(words);
+    let held = |name: &str| {
+        split(name)
+            .iter()
+            .filter(|word| said.contains(word))
+            .count()
+    };
+    let most = people.iter().map(|(_, name)| held(name)).max().unwrap_or(0);
+    people
+        .iter()
+        .filter(|(_, name)| most > 0 && held(name) == most)
+        .map(|(id, _)| id.as_str())
+        .collect()
+}
+
 /// The person here whom a line calls by name before or after the rest of it:
 /// "Wren, how hurt is Halven?" is said to Wren.
 pub fn called<'a>(people: &'a [(String, String)], line: &str) -> Option<&'a str> {
     let hails = |part: &str| {
-        let [id] = named(people, part)[..] else {
+        let [id] = hailed(people, part)[..] else {
             return None;
         };
         let (_, name) = people.iter().find(|(at, _)| at == id)?;
@@ -482,6 +565,9 @@ const HAILS: &[&str] = &["hey", "hi", "hello", "so", "well", "ok", "okay", "plea
 pub fn addressed(people: &[(String, String)], line: &str) -> Option<String> {
     if let Some(id) = called(people, line) {
         return Some(id.to_string());
+    }
+    if let [one] = asked(people, line)[..] {
+        return Some(one.to_string());
     }
     match named(people, line)[..] {
         [one] => Some(one.to_string()),
@@ -589,6 +675,79 @@ pub fn asks_another(line: &str, choice: &Choice) -> bool {
         && queries(&label)
         && only_asks(line)
         && (asks_when || past && !queries(&line_words))
+}
+
+/// Whether a line leaves a person's topic unasked: it calls somebody else, or
+/// only speaks of asking: "I'll ask her later what waits there." The model's
+/// second look hears just the question in such words. Somebody else counts
+/// wherever they are, so `people` is everyone in the story.
+pub fn leaves_unasked(
+    campaign: &Value,
+    people: &[(String, String)],
+    line: &str,
+    choice: &Choice,
+) -> bool {
+    let doc = crate::seat_view::document_of(campaign);
+    let mut rules = rows(&doc, "procedures");
+    let Some(with) = rules
+        .find(|rule| rule["id"] == choice.command["procedure"])
+        .and_then(crate::offers::spoken_to)
+    else {
+        return false;
+    };
+    let asked = asked(people, line);
+    called(people, line).is_some_and(|id| id != with)
+        || !asked.is_empty() && !asked.contains(&with)
+        || asks_to_know(&choice.label) && puts_off(line)
+}
+
+/// The people whom a line says it asks: "I ask old Ruth what came."
+/// After "ask her", a name is what the question is about.
+fn asked<'a>(people: &'a [(String, String)], line: &str) -> Vec<&'a str> {
+    let line = line.to_lowercase();
+    let mut out = Vec::new();
+    for part in line.split([',', '.', '!', '?', ';', '—']) {
+        let words = part.split(|c: char| !c.is_alphanumeric());
+        let words: Vec<&str> = words.filter(|word| !word.is_empty()).collect();
+        for at in (0..words.len()).filter(|at| words[*at] == "ask") {
+            let whom = words[at + 1..].iter().copied().take_while(|word| {
+                let ends = matches!(
+                    *word,
+                    "for" | "to" | "my" | "her" | "him" | "them" | "you" | "me" | "ask"
+                );
+                !ends && !is_query(word)
+            });
+            let whom: Vec<&str> = whom.collect();
+            for one in whom.split(|word| *word == "and") {
+                out.extend(hailed(people, &one.join(" ")));
+            }
+        }
+    }
+    out
+}
+
+/// Whether a line refuses to ask, puts it off or only wonders, in the words
+/// before its question. "Maren won't tell me what waits there" does ask.
+fn puts_off(line: &str) -> bool {
+    let line = line.to_lowercase();
+    let before = line
+        .split([',', '.', '!', '?', ';', '—'])
+        .find_map(|part| {
+            let words = part.split(|c: char| !c.is_alphanumeric());
+            let words: Vec<&str> = words.filter(|word| !word.is_empty()).collect();
+            let at = words.iter().position(|word| is_query(word))?;
+            Some(words[..at].to_vec())
+        })
+        .unwrap_or_default();
+    let not_now = |word: &&str| {
+        // "Won't", "can't" and "don't" all leave a "t" behind.
+        matches!(
+            *word,
+            "not" | "never" | "no" | "refuse" | "cannot" | "t" | "later" | "tomorrow" | "someday"
+        )
+    };
+    !only_asks(&line)
+        && (before.contains(&"wonder") || before.contains(&"ask") && before.iter().any(not_now))
 }
 
 /// Whether a line asks to hear something once more, so that the same words are
@@ -806,6 +965,74 @@ mod tests {
     }
 
     #[test]
+    fn a_question_is_checked_by_what_it_asks_about() {
+        let told = |label: &str| {
+            let sent = check("What is there to eat?", &choice(label));
+            sent[0]["content"].as_str().unwrap().to_string()
+        };
+        assert_eq!(told("Ask what waits in the Hollow"), CHECKING_A_QUESTION);
+        assert_eq!(told("Ask Katarina about the fork"), CHECKING_A_QUESTION);
+        assert_eq!(told("Ask Katarina for the fork"), CHECKING);
+        assert_eq!(told("Ask Ruth for news of what came"), CHECKING);
+        assert_eq!(told("Ask her to show what she has"), CHECKING);
+        assert_eq!(told("Ask what he came for"), CHECKING_A_QUESTION);
+        assert_eq!(told("Ask if the bridge holds"), CHECKING_A_QUESTION);
+        assert_eq!(told("Swing the nail board"), CHECKING);
+    }
+
+    #[test]
+    fn a_topic_is_left_unasked_by_words_that_do_not_ask_it_of_its_person() {
+        let topic = json!({"id": "den", "label": "Ask what waits in the Hollow",
+                           "journey": {"kind": "topic", "with": "wren"}});
+        let doc = json!({"procedures": [topic]});
+        let table = json!({"document": doc, "session": {"document": doc}});
+        let people = [("wren", "Wren Vale"), ("oren", "Oren Vale")]
+            .map(|(id, name)| (id.to_string(), name.to_string()));
+        let mut waits = choice("Ask what waits in the Hollow");
+        waits.command["procedure"] = json!("den");
+        let left = |line: &str| leaves_unasked(&table, &people, line, &waits);
+        for line in [
+            "Oren, what waits in the Hollow?",
+            "Oren, go and ask her what waits in the Hollow.",
+            "I won't ask what waits in the Hollow.",
+            "I'll ask her later what waits in the Hollow.",
+            "I wonder what waits in the Hollow.",
+            "No need to ask what waits in the Hollow.",
+            "I refuse to ask what waits in the Hollow.",
+            "I ask Oren what waits in the Hollow.",
+            "Go and ask old Oren about the Hollow.",
+            "I ask Oren Vale what waits in the Hollow.",
+            "I can't bring myself to ask what waits in the Hollow.",
+        ] {
+            assert!(left(line), "{line}");
+        }
+        for line in [
+            "Wren, what waits in the Hollow?",
+            "What waits in the Hollow?",
+            "Don't be shy, tell me what waits in the Hollow.",
+            "I don't know what waits in the Hollow. Tell me.",
+            "Don't you know what waits in the Hollow?",
+            "Maren won't tell me what waits in the Hollow. Will you?",
+            "I never learned what waits in the Hollow. What is it?",
+            "I ask Wren what waits in the Hollow.",
+            "I ask what waits in the Hollow for Oren.",
+            "I ask her if Oren knows what waits in the Hollow.",
+            "I ask Oren and Wren what waits in the Hollow.",
+            "I ask Oren the way, then ask Wren what waits in the Hollow.",
+            "I ask Vale what waits in the Hollow.",
+            "I ask her what waits in the Hollow, and why Oren won't go.",
+        ] {
+            assert!(!left(line), "{line}");
+        }
+        assert!(!leaves_unasked(
+            &table,
+            &people,
+            "Oren, strike!",
+            &choice("Strike")
+        ));
+    }
+
+    #[test]
     fn a_question_of_the_past_is_not_the_one_on_offer() {
         let waits = choice("Ask what waits in the Hollow");
         assert!(asks_another(
@@ -983,6 +1210,23 @@ mod tests {
         assert_eq!(to("Maren, who is there?").as_deref(), Some("maren"));
         assert_eq!(to("I wave at Maren and Halven."), None);
         assert_eq!(to("I walk on."), None);
+        // A first name will do, also where two people share the last one.
+        let macarios = [
+            ("vittorio", "Vittorio Macario"),
+            ("gabriela", "Gabriela Macario"),
+        ]
+        .map(|(id, name)| (id.to_string(), name.to_string()));
+        let priest = [("malcolm".to_string(), "Father Malcolm Ainsley".to_string())];
+        assert_eq!(
+            addressed(&priest, "I ask my father in heaven for strength."),
+            None
+        );
+        let malcolm = addressed(&priest, "I ask Father Malcolm for strength.");
+        assert_eq!(malcolm.as_deref(), Some("malcolm"));
+        for line in ["Gabriela, are you well?", "I ask Gabriela if she is well."] {
+            let to = addressed(&macarios, line);
+            assert_eq!(to.as_deref(), Some("gabriela"), "{line}");
+        }
         // Whoever is called is spoken to, whoever else the line is about.
         for line in [
             "Maren, how hurt is Halven?",

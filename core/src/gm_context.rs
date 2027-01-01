@@ -148,11 +148,7 @@ pub fn prompt_to<'a>(
 /// A line may call on someone who is not here to hear it, or ask after them. With
 /// nobody spoken to, the players themselves can tell no more than that.
 fn elsewhere(graph: &SceneGraph, line: &str, person: Option<&str>) -> String {
-    let everyone: Vec<(String, String)> = graph
-        .people()
-        .into_iter()
-        .map(|id| (id.to_string(), graph.name(id).to_string()))
-        .collect();
+    let everyone = typed_line::everyone(graph);
     let away: Vec<&str> = typed_line::named(&everyone, line)
         .into_iter()
         .filter(|id| !graph.stands_here(id))
