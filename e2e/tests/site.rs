@@ -11,6 +11,7 @@ in_every_browser!(
     finishing_the_research_does_not_ask_for_the_email_again,
     the_walkthrough_film_opens_from_the_keyboard,
     the_headings_come_into_view_and_the_demo_plays_to_its_end,
+    a_press_while_the_first_dice_fly_counts,
     charles_can_lose_and_try_again,
     the_waitlist_says_what_is_missing_beside_each_question,
     the_waitlist_keeps_a_radio_answer_and_hands_over_the_answers_as_a_file,
@@ -87,19 +88,14 @@ fn the_homepage_is_the_light_press(kind: Kind) {
     );
 }
 
+/// The first place is open before anything is pressed, so this opens the one after it.
 fn the_demo_opens_a_place_from_the_keyboard(kind: Kind) {
     let page = homepage(kind);
     is_light_press(&page);
-    let first = Query::css("#minster-map button").nth(0);
-    page.wait(15, &first);
-    page.focus(&first);
-    let focused = "return find(arguments[0])[0] === document.activeElement";
-    assert_eq!(
-        page.eval(focused, json!([{ "css": "#minster-map button", "nth": 0 }])),
-        true
-    );
-    page.type_text(&keys::ENTER.to_string());
-    page.wait(5, &first.and_css("#minster-map button[aria-pressed=true]"));
+    let causeway = "#minster-map [data-place=the-causeway]";
+    let open = Query::css(&format!("{causeway}[aria-pressed=true]"));
+    assert!(!page.has(&open));
+    enter_for(&page, &Query::css(causeway), &open);
 }
 
 fn the_waitlist_opens_from_the_keyboard(kind: Kind) {
@@ -196,6 +192,25 @@ fn plays_to_its_end(kind: Kind, luck: f64, button: &str) -> Page {
         page.has(&again).then_some(())
     });
     page
+}
+
+/// The first dice fly for a second and a half once they come into view, and the choices look ready meanwhile.
+fn a_press_while_the_first_dice_fly_counts(kind: Kind) {
+    let page = homepage(kind);
+    until(15, "the first dice never fly", || {
+        // Pictures that load late push the dice away again, so each look brings them back.
+        let taken = page.eval(
+            "const pool = document.querySelector('#pool');
+             pool.scrollIntoView({ block: 'center', behavior: 'instant' });
+             if (!pool.querySelector('.in-flight')) return null;
+             const actions = document.querySelector('#actions'), before = actions.innerHTML;
+             actions.querySelector('.act').click();
+             return actions.innerHTML !== before && !pool.querySelector('.in-flight')",
+            json!([]),
+        );
+        (!taken.is_null()).then(|| assert_eq!(taken, true, "the press was lost"))
+    });
+    assert_eq!(page.errors(), Vec::<String>::new());
 }
 
 fn charles_can_lose_and_try_again(kind: Kind) {
