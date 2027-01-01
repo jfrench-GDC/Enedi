@@ -130,17 +130,34 @@ impl Recording {
         }
     }
 
-    pub fn stop(self) -> Result<Vec<u8>, String> {
+    pub fn rate(&self) -> u32 {
+        self.shared.borrow().rate
+    }
+
+    /// How many samples have been heard.
+    pub fn length(&self) -> usize {
+        self.shared.borrow().samples.len()
+    }
+
+    /// What was heard from a sample on, while the recording goes on.
+    pub fn heard(&self, from: usize) -> Vec<i16> {
+        let shared = self.shared.borrow();
+        shared.samples.get(from..).unwrap_or_default().to_vec()
+    }
+
+    /// End the recording and give the sound from a sample on.
+    pub fn stop(self, from: usize) -> Result<Vec<u8>, String> {
         let mut shared = self.shared.borrow_mut();
         match std::mem::replace(&mut shared.phase, Phase::Stopped) {
             Phase::Failed(error) => return Err(error),
             Phase::Asking => return Err("Dictation was stopped before it began.".into()),
             Phase::Listening(_) | Phase::Stopped => {}
         }
-        if shared.samples.is_empty() {
+        let samples = shared.samples.get(from..).unwrap_or_default();
+        if samples.is_empty() {
             return Err("No audio was captured. Check the microphone and try again.".into());
         }
-        Ok(enedi_core::wav::encode(shared.rate, &shared.samples))
+        Ok(enedi_core::wav::encode(shared.rate, samples))
     }
 }
 

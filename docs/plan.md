@@ -18,7 +18,7 @@ Baseline [main at a7ed53e](https://github.com/jfrench-GDC/Enedi/tree/a7ed53e5200
 
 ## Delivery order
 
-The M milestones below sequence the original P phases and numbered requirements. M labels are planning references. They do not replace the locked IDs or change their acceptance text. Track work by both milestone and requirement. M0 is signed off at eb0747607157c80852b5fdb6aeef80ebc04960de. M1 is signed off at 25f84b7e71181c6072c38861f51ef8e59469d6a1. M3 was signed off again at 8838b00de9fe274133be57e5400684bd3db15d78. Requirement 25 was reopened and then accepted against 1b5b811. M5 was signed off again at 704de0d26c79cb603b5ca7421147fa9ac535fbc3. M2 was signed off at e003c5f765ab32fda3b7164dbc8f5097af3f3b99. M4 and M6 were signed off at b0859409012c9863fc3f9b79f1f711ae630c7fac. M7 and M8 remain unsigned.
+The M milestones below sequence the original P phases and numbered requirements. M labels are planning references. They do not replace the locked IDs or change their acceptance text. Track work by both milestone and requirement. M0 is signed off at eb0747607157c80852b5fdb6aeef80ebc04960de. M1 is signed off at 25f84b7e71181c6072c38861f51ef8e59469d6a1. M3 was signed off again at 8838b00de9fe274133be57e5400684bd3db15d78. Requirement 25 was reopened and then accepted against 1b5b811. M5 was signed off again at 704de0d26c79cb603b5ca7421147fa9ac535fbc3. M2 was signed off at e003c5f765ab32fda3b7164dbc8f5097af3f3b99. M4 and M6 were signed off at b0859409012c9863fc3f9b79f1f711ae630c7fac. M7 was signed off at fcaa68751743d0ef9f64848ca60176d1752a9bc3. M8 remains unsigned.
 
 | Order | Deliverable | Existing work it advances |
 |---|---|---|
@@ -41,7 +41,7 @@ Start measurement, compatibility fixtures and Rust test replacements in M0. Extr
 Three levels. A local Mac run does not replace a release build, and a queued GitHub job does not replace the local milestone gate.
 
 - **Development.** Every meaningful change runs the relevant local regression tests, compilation, and diagnostics.
-- **Milestone acceptance.** Completing M0, M1, or a later milestone runs the full local `cargo enedi gate` (`python tools/agent_ci.py` up to M6) and collects the applicable acceptance evidence, with no unexplained failures. Record the exact commit SHA, the Rust and Python versions, the commands, the passed, failed, skipped, and ignored counts, and the outstanding limitations. Up to M5 that run also built and installed a Python wheel of the Rust core, which M6 removed. Recording that run does not by itself sign the milestone off. The 17 Dec 2026 run is under M0 item 5. M0 is signed off in the record after item 5. M1 is signed off in the record under M1. M3 is signed off in the record under M3. M2 is signed off in the record under M2. M5 is signed off in the record under M5. M4 and M6 are signed off in the records under M4 and M6. M7 and M8 are not.
+- **Milestone acceptance.** Completing M0, M1, or a later milestone runs the full local `cargo enedi gate` (`python tools/agent_ci.py` up to M6) and collects the applicable acceptance evidence, with no unexplained failures. Record the exact commit SHA, the Rust and Python versions, the commands, the passed, failed, skipped, and ignored counts, and the outstanding limitations. Up to M5 that run also built and installed a Python wheel of the Rust core, which M6 removed. Recording that run does not by itself sign the milestone off. The 17 Dec 2026 run is under M0 item 5. M0 is signed off in the record after item 5. M1 is signed off in the record under M1. M3 is signed off in the record under M3. M2 is signed off in the record under M2. M5 is signed off in the record under M5. M4 and M6 are signed off in the records under M4 and M6. M7 is signed off in the record under M7. M8 is not.
 - **Release acceptance.** A release candidate is built and installed independently on macOS and Windows, including packaging and cross-platform regression tests. GitHub CI keeps running asynchronously. A genuine CI failure reopens the affected requirement. Windows and macOS remain a release requirement, not a milestone gate.
 
 The gate for requirements 01, R5, and 22 stays a local run of `cargo enedi gate` on this Mac.
@@ -247,25 +247,31 @@ Limits of this run: it did not build the Mac app. GitHub's Mac machines built an
 - [x] Compare both toolchains on passing and deliberately failing fixtures. Prove missing IDs, skipped tests, reused evidence, altered requirements and broken outputs still fail. Preserve all 461 reference cases and expand the suite. Do not delete a test because its implementation language changed.
 - [x] Replace each wheel-era gate with equivalent native and packaged checks through the acceptance process. Archive the last passing comparison before removing the old toolchain. Audit direct, transitive, build-time and packaged dependencies.
 
-**Progress on 31 December 2026.** Everything above is done and waits for the product owner's sign-off.
+**Progress on 31 December 2026.** Everything above is done.
 
 - **Tools.** `cargo enedi` checks quality, acceptance, contrast and pictures, and runs the gate. `cargo enedi-assets` makes the design guide, website art, app icon and packaged content. No Python is left in the repository, and no workflow sets it up.
 - **Tests.** `core/tests/play` plays the tables that the pytest files played, and [python-test-retirement.md](python-test-retirement.md) names what checks each retired file now. `e2e/` drives Chromium, Firefox and WebKit from Rust. All 461 reference tapes match in `core/tests/executor_tapes.rs`.
 - **Comparison.** [m7-comparison.md](quality/m7-comparison.md) keeps the last run of old and new side by side, on good inputs and on broken ones. It also found three faults that no test noticed, and `core/tests/play/limits.rs` now catches them.
 - **Dependencies.** [native-dependencies.md](native-dependencies.md) holds the audit of all seven lock files. No package brings or starts Python or Node.
-- **Still JavaScript.** The shop and social functions, because Neon runs only JavaScript. That is M8's open choice.
+- **Still JavaScript.** The shop and social functions, under the [approved exception](#m8--definition-of-a-complete-port) in M8.
 - **Requirements.** The test of 30 now also covers every tool, program and script, and finds a use for each. The three scripts of the older homepage demo went with its repair, and 30 is complete. 01 stays partial, because its text asks for a gate run on the product owner's Mac.
 
 **M7 gate run, 31 Dec 2026.** On Linux, `cargo enedi gate` from the repository root exited 0 on `8a1b048367005f4e5214975c3d2acc4c05f7ff73` after 15 minutes. `rustc 1.99.1 (58cf8f9c3 2026-10-13)`. No step uses Python. The tests of the shop and sync functions start Node, as Neon does, and ran on a real Postgres. Website: 20 passed. Tables: 577 passed, 2 ignored, which play a book that Studio's own tests send to them and ran inside those. Core: 722 passed. Studio: 506 passed, 28 ignored, which draw pictures for a person to look at or ask the live services. Proofs of M5: 4 passed. None failed. A browser test that plays the homepage's demo to a lost game was added afterwards and passed in the three browsers.
 
 Limits of this run: it did not run on a Mac or on Windows, and it did not build the Mac app.
 
+**M7 sign-off.** Signed off by the product owner on 1 Jan 2027, on `fcaa68751743d0ef9f64848ca60176d1752a9bc3`, the merge of pull request 103. The full gate is the Linux run above. The commits after it changed the homepage's demo and its tests, how the checker reads older commits, the Ubuntu version of the browser jobs and zbus. All 13 of the repository's checks passed on their last commit, `9cdd9ae135b77cccc1c9b90d0f6c173db8e76748`. On main the Mac tests passed as well, and the job that packages the Mac app failed, because GitHub's build cache drops the files of the speech library. The change that carries this record mends that job. The gate has not run on a Mac. Requirement 01 stays partial for that, and it is part of M8.
+
 ## M8 — Definition of a complete port
 
 - [ ] From clean macOS and Windows runners with no Python or Node installed, build, test, generate assets and documentation, package and launch. Run the applicable headless server, quality and browser checks on clean Linux CI. Check process launches and release contents for interpreters, scripts, bridges or hidden fallback dependencies.
 - [ ] Install on a machine without developer tools. Create a ruleset and scenario, publish and install a package, play solo and with a human GM and two seats, interrupt, restart, replay, export and reopen. Verify optional provider features separately. Restore a legacy campaign and demonstrate rollback.
-- [ ] Publish a commit-specific inventory of remaining non-Rust files, allowed interoperation, supported profiles, migrated callers, test results, skipped cases and package manifests. Fail CI on a new unclassified executable path. No first-party gameplay, service, client or tool implementation may depend on a Python or Node runtime.
+- [ ] Publish a commit-specific inventory of remaining non-Rust files, allowed interoperation, supported profiles, migrated callers, test results, skipped cases and package manifests. Fail CI on a new unclassified executable path. No first-party gameplay, service, client or tool implementation may depend on a Python or Node runtime, except as the approved exception below allows.
 - [ ] Obtain independent acceptance against the original requirements and approved successors. Record release evidence for each platform. Only then declare the Rust port complete.
+
+**Approved exception: the shop's hosting layer.** The `shop` and `socialsync` functions under `platform/functions` may run on Node, because Neon hosts them and cannot run a Rust program there. They may only receive requests, check sign-in tokens, and pass data to and from the database, the file store, the AI review service and the social networks. Every shop and feed decision stays in Rust. The checks that start these functions may use Node too. Nothing under this exception ships in the app, and the clean Mac and Windows builds must still pass with no Node installed. It is reviewed before the public launch, or sooner if Neon adds Rust.
+
+The product owner approved this wording on 1 January 2027. `enedi-check` holds the exception to these functions, their checks and Node.
 
 **Progress on 31 December 2026.** M8 is open. The parts that do not wait for M7 are done.
 
@@ -276,7 +282,6 @@ Limits of this run: it did not run on a Mac or on Windows, and it did not build 
 - **Requirements.** Every row that the register calls complete is ticked below, after its named evidence was run. P0-A and P0-B are complete with them. 01 waits for a gate run on a Mac. 32 to 49, 51, 52 and 54 have no evidence yet.
 - **Optional features.** `installed_app --providers` tries both packages with an AI GM on the computer, one behind a key, one that is slow, one that stops answering and none at all, then with dictation before and after its model is downloaded. [Optional features](native-dependencies.md#optional-features) names each feature, what happens without it and its proof. With the same table host on Linux, a real model in Ollama played two lines and the real speech model heard the spoken one. Not yet tried: a paid service with a real key, Google sign-in and a real Google Drive, which need the owner's accounts.
 - **Still to do.** The clean builds with no Python or Node, and the independent acceptance.
-- **To decide.** The shop and social functions hold their decisions in Rust, but Neon runs them on Node. The rule that no first-party service may depend on Node needs another host or an approved exception.
 
 ---
 

@@ -1976,6 +1976,15 @@ fn composer(s: &Studio, k: &Kit) -> El {
                         .on_edit(|s: &mut Studio| &mut s.desk_line)
                         .on_change(|_s: &mut Studio, _| {})
                         .on_submit(|s: &mut Studio, _| s.say_line())
+                        // Esc would only leave the box, which has the focus while words come.
+                        .on_key(|s: &mut Studio, ev, _| {
+                            let cancels = matches!(&ev.key, rune::Key::Escape)
+                                && (s.desk_recording.is_some() || s.desk_transcription.is_some());
+                            if cancels {
+                                s.cancel_recording();
+                            }
+                            cancels
+                        })
                         .build(k),
                 )
                 .build(k)

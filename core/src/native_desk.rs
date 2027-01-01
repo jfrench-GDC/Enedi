@@ -243,8 +243,12 @@ fn api(host: &NativeHost, http: &HttpMessage) -> DeskReply {
         },
         ("POST", "/api/transcribe") => match token_role(host, token_of(http)) {
             Some(role) => {
-                let kind = header(http, "content-type");
-                let said = desk_voice::transcribe(&http.raw, kind, role == "host");
+                let said = if query_value(&http.query, "live").is_some() {
+                    desk_voice::live_words(&http.raw)
+                } else {
+                    let kind = header(http, "content-type");
+                    desk_voice::transcribe(&http.raw, kind, role == "host")
+                };
                 let status = if said["ok"] == json!(true) { 200 } else { 400 };
                 json_reply(status, said, Vec::new())
             }

@@ -5,8 +5,10 @@
 # that its group does not name. Take a file's line out in the change that deletes it.
 #
 # `leaves` is the milestone that takes the group out, or "stays". A group that
-# stays may start no interpreter. `enedi-check inventory --complete` fails while
-# any group still has to leave, and M8 needs it to pass.
+# stays may start no interpreter. "excepted" stays too, and may start Node under the
+# approved exception in plan.md, which `enedi-check` holds to the files it names.
+# `enedi-check inventory --complete` fails while any group still has to leave, and
+# M8 needs it to pass.
 
 [data]
 # Kinds of file that hold no program, by their ending. A page or a drawing with a
@@ -44,8 +46,8 @@ example = "Example settings"
 
 [[group]]
 name = "Shop and social feed functions"
-leaves = "M8"
-why = "The code that Neon hosts, which runs only JavaScript. Rust makes every decision, and these carry the request, the database, the file store and the sign-in check. They leave when the shop moves to another host, or stay as an approved exception."
+leaves = "excepted"
+why = "The code that Neon hosts on Node, because it cannot run a Rust program there, and the checks that start it. Rust makes every decision, and these carry the request, the database, the file store and the sign-in check."
 owner = "platform"
 runs = ["node"]
 files = [
@@ -64,8 +66,8 @@ files = [
 
 [[group]]
 name = "Workflow that sets up Node"
-leaves = "M8"
-why = "GitHub reads workflows only as YAML. It stays, and one job sets up Node to start the functions that Neon hosts."
+leaves = "excepted"
+why = "GitHub reads workflows only as YAML. One job sets up Node to start the functions that Neon hosts."
 owner = "tools/enedi-check"
 runs = ["node"]
 files = [
@@ -88,6 +90,7 @@ why = "GitHub reads workflows only as YAML."
 owner = "tools/enedi-check"
 files = [
   ".github/actions/setup-acceptance/action.yml",
+  ".github/actions/speech-library/action.yml",
   ".github/actions/wasm-bindgen/action.yml",
   ".github/workflows/core.yml",
   ".github/workflows/release.yml",

@@ -1,6 +1,7 @@
 //! Speaking a line to the desk instead of typing it.
 
 use super::*;
+use enedi_core::voice::HEARD_NOTHING;
 
 impl Studio {
     /// Puts a line in the composer. Family chips suggest speech; they do not fire a check.
@@ -11,6 +12,8 @@ impl Studio {
     pub fn toggle_recording(&mut self) {
         if self.desk_recording.is_some() {
             self.finish_recording();
+            // Pressing the mic took the focus. Return sends the line from here.
+            self.desk_line.focused = true;
             return;
         }
         if self.desk_transcription.is_some() {
@@ -36,6 +39,10 @@ impl Studio {
                 }
                 .into();
                 self.desk_recording = Some((desk.port, campaign, recording));
+                // The box keeps its caret in view only while it has the focus, and the
+                // newest words are at the end of the line.
+                self.desk_line.focused = true;
+                self.desk_live = Some(LiveWords::new(&self.desk_line));
             }
             Err(error) => self.desk_voice_note = error,
         }
@@ -44,6 +51,9 @@ impl Studio {
     pub fn cancel_recording(&mut self) {
         self.desk_recording = None;
         self.desk_transcription = None;
+        if let Some(live) = self.desk_live.take() {
+            live.cancel(&mut self.desk_line);
+        }
         self.desk_voice_note.clear();
     }
 
@@ -67,7 +77,16 @@ impl Studio {
             return;
         }
         let token = self.desk.as_ref().unwrap().token().to_string();
-        match recording.stop() {
+        let from = self.desk_live.as_mut().map_or(0, |live| {
+            live.keep_edits(&self.desk_line);
+            live.start()
+        });
+        if from > 0 && recording.length() <= from {
+            // The person made every word their own, and nothing was said since.
+            self.cancel_recording();
+            return;
+        }
+        match recording.stop(from) {
             Ok(wav) => {
                 let receive = crate::table::transcribe_later(port, token, wav);
                 self.desk_transcription = Some((port, campaign, self.desk_face, receive));
@@ -92,8 +111,27 @@ impl Studio {
             self.finish_recording();
             true
         } else {
-            false
+            self.poll_live_words()
         }
+    }
+
+    /// Show the words heard so far, and ask for the next ones.
+    fn poll_live_words(&mut self) -> bool {
+        let (Some((port, _, recording)), Some(live), Some(desk)) = (
+            self.desk_recording.as_ref(),
+            self.desk_live.as_mut(),
+            self.desk.as_ref(),
+        ) else {
+            return false;
+        };
+        let changed = live.take(&mut self.desk_line);
+        let rate = recording.rate();
+        if let Some(from) = live.due(rate, recording.length()) {
+            live.ask(rate, recording.heard(from), |wav| {
+                crate::table::live_words_later(*port, desk.token().to_string(), wav)
+            });
+        }
+        changed
     }
 
     pub fn take_transcription(&mut self) -> bool {
@@ -108,20 +146,24 @@ impl Studio {
             }
         };
         let still_here = self.desk_face == *face && self.recording_at(*port, campaign);
-        self.desk_transcription = None;
         if !still_here {
-            self.desk_voice_note.clear();
+            self.cancel_recording();
             return true;
         }
+        self.desk_transcription = None;
+        let live = self
+            .desk_live
+            .take()
+            .unwrap_or_else(|| LiveWords::new(&self.desk_line));
         match result {
             Ok(text) => {
-                let draft = self.desk_line.text.trim_end();
-                // Dictate appends with a space, not a hard line break.
-                self.desk_line = TextEdit::new(&if draft.is_empty() {
-                    text
-                } else {
-                    format!("{draft} {text}")
-                });
+                self.desk_voice_note.clear();
+                if !live.finish(&mut self.desk_line, &text) {
+                    self.desk_voice_note = VOICE_EDITED.into();
+                }
+            }
+            // The pause after the person's own last edit held no words.
+            Err(error) if live.start() > 0 && error.contains(HEARD_NOTHING) => {
                 self.desk_voice_note.clear();
             }
             Err(error) => self.desk_voice_note = error,
