@@ -38,6 +38,16 @@ const NAMES_ONLY: &[&str] = &[
     "tools/enedi-check/src/inventory.rs",
 ];
 
+/// What the approved exception in docs/plan.md covers: the functions that Neon hosts on
+/// Node, and the checks that start them. Widening it needs the owner's approval.
+const EXCEPTED: &[&str] = &[
+    ".github/workflows/quality.yml",
+    "core/src/bin/check_shop.rs",
+    "core/tests/check_shop.rs",
+    "platform/functions/",
+    "tools/check-shop.sh",
+];
+
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -55,7 +65,8 @@ pub struct Ledger {
 #[serde(deny_unknown_fields)]
 struct Group {
     name: String,
-    /// The milestone that takes these files out, or `stays`.
+    /// The milestone that takes these files out, `stays`, or `excepted` for those
+    /// that stay and need Node under the approved exception.
     leaves: String,
     why: String,
     owner: String,
@@ -77,6 +88,22 @@ pub fn parse(text: &str) -> Result<Ledger, String> {
     for group in &ledger.group {
         if group.why.trim().is_empty() || group.owner.trim().is_empty() {
             return Err(format!("{} needs a reason and an owner", group.name));
+        }
+        if group.leaves == "excepted" {
+            let covered = |path: &String| {
+                EXCEPTED
+                    .iter()
+                    .any(|at| path == at || at.ends_with('/') && path.starts_with(at))
+            };
+            if let Some(path) = group.files.iter().find(|path| !covered(path)) {
+                return Err(format!("the approved exception does not cover {path}"));
+            }
+            if group.runs != ["node"] {
+                return Err(format!(
+                    "the approved exception lets {} start only node",
+                    group.name
+                ));
+            }
         }
         if group.leaves == "stays" && !group.runs.is_empty() {
             return Err(format!(
@@ -285,7 +312,10 @@ fn words(names: &BTreeSet<String>) -> String {
 
 /// What still has to leave before the port is complete.
 pub fn unfinished(ledger: &Ledger) -> Vec<String> {
-    let left = ledger.group.iter().filter(|group| group.leaves != "stays");
+    let left = ledger
+        .group
+        .iter()
+        .filter(|group| !matches!(group.leaves.as_str(), "stays" | "excepted"));
     left.map(|group| {
         format!(
             "{}: {} files leave in {}",
@@ -531,5 +561,27 @@ files = ["run.sh"]
         let wrong = LEDGER.replace("leaves = \"M7\"", "leaves = \"stays\"");
         assert!(parse(&wrong).unwrap_err().contains("may not start python"));
         assert_eq!(unfinished(&parse(LEDGER).unwrap()).len(), 1);
+    }
+
+    #[test]
+    fn the_exception_covers_the_hosted_functions_and_node_alone() {
+        let ledger = |path: &str, program: &str| {
+            LEDGER
+                .replace("leaves = \"M7\"", "leaves = \"excepted\"")
+                .replace("tools/old.py", path)
+                .replace("\"python\"", &format!("\"{program}\""))
+        };
+        let hosted = parse(&ledger("platform/functions/shop/index.mjs", "node")).unwrap();
+        assert!(unfinished(&hosted).is_empty());
+        for path in [
+            "tools/new.mjs",
+            "platform/functions.mjs",
+            "tools/check-shop.sh.mjs",
+        ] {
+            let refused = parse(&ledger(path, "node")).unwrap_err();
+            assert!(refused.contains("does not cover"), "{refused}");
+        }
+        let refused = parse(&ledger("platform/functions/shop/a.py", "python")).unwrap_err();
+        assert!(refused.contains("only node"), "{refused}");
     }
 }
