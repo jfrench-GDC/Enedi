@@ -1236,7 +1236,7 @@ pub mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// Studio keeps one inbox for its desk, so only one test at a time reads it.
+    /// Studio starts one table at a time, so only one test at a time sits at its own.
     fn only_desk() -> std::sync::MutexGuard<'static, ()> {
         static DESK: Mutex<()> = Mutex::new(());
         DESK.lock().unwrap_or_else(|err| err.into_inner())

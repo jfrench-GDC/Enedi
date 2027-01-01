@@ -425,17 +425,38 @@ struct Inbox {
     generation: AtomicU64,
 }
 
+impl Inbox {
+    fn new() -> Self {
+        Self {
+            queue: Mutex::new(Vec::new()),
+            pending: Mutex::new(Vec::new()),
+            editor: Mutex::new(None),
+            inflight: Mutex::new(None),
+            cookies: Mutex::new(String::new()),
+            busy: AtomicBool::new(false),
+            generation: AtomicU64::new(0),
+        }
+    }
+}
+
+#[cfg(not(test))]
 fn inbox() -> &'static Inbox {
     static INBOX: OnceLock<Inbox> = OnceLock::new();
-    INBOX.get_or_init(|| Inbox {
-        queue: Mutex::new(Vec::new()),
-        pending: Mutex::new(Vec::new()),
-        editor: Mutex::new(None),
-        inflight: Mutex::new(None),
-        cookies: Mutex::new(String::new()),
-        busy: AtomicBool::new(false),
-        generation: AtomicU64::new(0),
-    })
+    INBOX.get_or_init(Inbox::new)
+}
+
+// Studio has one table at a time, but its tests run side by side in one process. With a
+// shared inbox, one test's request would switch off the buttons that another presses. So
+// each test has its own, which its worker thread takes over.
+#[cfg(test)]
+thread_local! {
+    static INBOX: std::cell::Cell<&'static Inbox> =
+        std::cell::Cell::new(Box::leak(Box::new(Inbox::new())));
+}
+
+#[cfg(test)]
+fn inbox() -> &'static Inbox {
+    INBOX.get()
 }
 
 pub fn clear_seat() {
@@ -630,7 +651,11 @@ fn start_worker() {
         return;
     }
     #[cfg(not(target_arch = "wasm32"))]
-    thread::spawn(|| crate::net::block_on(drain()));
+    thread::spawn(move || {
+        #[cfg(test)]
+        INBOX.set(box_);
+        crate::net::block_on(drain());
+    });
     #[cfg(target_arch = "wasm32")]
     crate::net::spawn(drain());
 }
@@ -1241,6 +1266,22 @@ fn live_words(reply: &Value) -> crate::model::Heard {
         Some(words) => Ok(Some(words.trim().to_owned())),
         None => Err(reply["error"].as_str().unwrap_or_default().to_owned()),
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_request_of_another_test_leaves_this_ones_buttons_on() {
+    let (sent, started) = std::sync::mpsc::channel();
+    let (done, wait) = std::sync::mpsc::channel::<()>();
+    let other = thread::spawn(move || {
+        inbox().busy.store(true, Ordering::SeqCst);
+        sent.send(busy()).unwrap();
+        let _ = wait.recv();
+    });
+    assert!(started.recv().unwrap());
+    assert!(!busy(), "another test's request is under way here");
+    done.send(()).unwrap();
+    other.join().unwrap();
 }
 
 #[cfg(test)]
