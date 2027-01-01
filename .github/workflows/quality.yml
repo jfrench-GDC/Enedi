@@ -33,6 +33,8 @@ jobs:
           ENEDI_CI_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: tools/enedi-check/ci-base.sh
       - uses: ./.github/actions/setup-acceptance
+      - name: Take Python and Node off this machine
+        run: cargo enedi bare take
       # Requirement 22 plays a table in Studio's browser build.
       - name: Native host
         run: cargo build --locked --manifest-path core/Cargo.toml --bin enedi_host
@@ -49,6 +51,9 @@ jobs:
           cargo clippy --locked --all-targets -- -D warnings
       - name: Browser journeys
         run: cargo enedi quality verify-browser
+      - name: Nothing tried to start Python or Node
+        if: always()
+        run: cargo enedi bare check
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -79,12 +84,17 @@ jobs:
       - uses: ./.github/actions/setup-acceptance
         with:
           cache: linux-browser-studio
+      - name: Take Python and Node off this machine
+        run: cargo enedi bare take
       - name: Native host
         run: cargo build --locked --manifest-path core/Cargo.toml --bin enedi_host
       - name: Player and GM pages
         run: bash studio/web/build.sh
       - name: ${{ matrix.name }}
         run: cargo test --locked --manifest-path e2e/Cargo.toml --test ${{ matrix.tests }} -- --test-threads 2
+      - name: Nothing tried to start Python or Node
+        if: always()
+        run: cargo enedi bare check
 
   # The standards job runs the requirements' tests. This one reads each commit.
   enedi-check:
@@ -102,6 +112,8 @@ jobs:
         run: tools/enedi-check/ci-base.sh
       - name: Install the pinned Rust toolchain
         run: rustup show
+      - name: Take Python and Node off this machine
+        run: cargo enedi bare take
       - name: Test the checker
         run: cargo test --locked --manifest-path tools/enedi-check/Cargo.toml
       - name: Check this change range
@@ -115,6 +127,9 @@ jobs:
         run: |
           mkdir -p build
           cargo run --locked --manifest-path tools/enedi-check/Cargo.toml -- inventory --json build/non-rust-files.json
+      - name: Nothing tried to start Python or Node
+        if: always()
+        run: cargo enedi bare check
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -163,6 +178,7 @@ jobs:
         with:
           node-version: "24"
       - uses: Swatinem/rust-cache@v2
+        if: github.event_name != 'workflow_dispatch'
         with:
           shared-key: linux-shop
           workspaces: |
@@ -184,6 +200,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
+        if: github.event_name != 'workflow_dispatch'
         with:
           shared-key: linux-shop
           workspaces: |
@@ -191,10 +208,15 @@ jobs:
             platform/services
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: true
+      - name: Take Python and Node off this machine
+        run: cargo enedi bare take
       - name: Rust decisions, and the module that the functions load
         run: |
           sh platform/services/build-wasm.sh
           cargo test --locked --manifest-path platform/services/Cargo.toml
+      - name: Nothing tried to start Python or Node
+        if: always()
+        run: cargo enedi bare check
 
   design-system:
     runs-on: ubuntu-latest
@@ -204,9 +226,12 @@ jobs:
       - name: Install Rust
         run: rustup show
       - uses: Swatinem/rust-cache@v2
+        if: github.event_name != 'workflow_dispatch'
         with:
           workspaces: tools/enedi-assets
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Take Python and Node off this machine
+        run: cargo enedi bare take
       - name: The asset tools' tests, with the website and design guide they check
         run: cargo test --locked --manifest-path tools/enedi-assets/Cargo.toml
       - name: Format and lint
@@ -218,3 +243,6 @@ jobs:
         run: cargo enedi-assets design --check --out "$RUNNER_TEMP/guide"
       - name: Every file the website names is there
         run: cargo enedi-assets site
+      - name: Nothing tried to start Python or Node
+        if: always()
+        run: cargo enedi bare check

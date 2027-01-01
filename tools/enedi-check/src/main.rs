@@ -5,6 +5,7 @@
 
 mod acceptance;
 mod architecture;
+mod bare;
 mod dependencies;
 mod design;
 mod gitops;
@@ -339,6 +340,7 @@ fn run() -> Result<i32, String> {
     let root = repo_root(root_arg)?;
     let rest = &positionals[1..];
     match command.as_str() {
+        "bare" => return bare::main(rest),
         "acceptance" => return quality::register::main(&root, rest),
         "contrast" => return quality::contrast::main(&root),
         "gate" => return quality::gate::main(&root, rest),

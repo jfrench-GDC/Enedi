@@ -17,7 +17,9 @@ runs:
         rustup toolchain install --profile minimal
         cargo --version
     # Only the crates from outside this repository are kept, and only main saves them.
+    # A run that someone starts by hand compiles everything from scratch.
     - uses: Swatinem/rust-cache@v2
+      if: github.event_name != 'workflow_dispatch'
       with:
         shared-key: ${{ inputs.cache }}
         workspaces: |
