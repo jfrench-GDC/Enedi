@@ -340,8 +340,8 @@ fn bounds(campaign: &Value, graph: &SceneGraph, person: Option<&str>, line: &str
         .collect();
     let here = who_is_here(people, graph.standings());
     format!(
-        "[{here} If the player asks something, answer that first and plainly, from GAME STATE. \
-         Otherwise narrate what is around the player. Call them \"you\".]{counts}"
+        "[{here} Narrate what is around the player, and call them \"you\". If the player asks \
+         something, begin with the answer. Use new words for what was told before.]{counts}"
     )
 }
 
@@ -354,6 +354,7 @@ fn who_is_here(people: Vec<String>, standings: &[Standing]) -> String {
         .filter(|row| !here.contains(&row.who))
         .partition(|foe| is_beaten(&foe.now));
     here.extend(foes.iter().map(|foe| format!("{}, a foe", foe.who)));
+    let threats: Vec<&str> = foes.iter().map(|foe| foe.who.as_str()).collect();
     let mut out = match here.is_empty() {
         true => "Nobody but the players is here.".to_string(),
         false => format!(
@@ -361,10 +362,15 @@ fn who_is_here(people: Vec<String>, standings: &[Standing]) -> String {
             here.join("; ")
         ),
     };
+    if !threats.is_empty() {
+        out.push_str(&format!(
+            " Whatever the player does here, the scene shows that {} is there.",
+            threats.join(" and ")
+        ));
+    }
     for foe in past {
         out.push_str(&format!(
-            " {0} is out of the fight. Show {0} only as the story last left them, which may be \
-             gone.",
+            " {0} is out of the fight. Show {0} only as the story last left them.",
             foe.who
         ));
     }
@@ -388,8 +394,7 @@ fn came_of_it(campaign: &Value, outcome: &Outcome) -> String {
     } else {
         out.push(format!(
             "[FROM THE TABLE: this has just been played, and it is final. {} Tell it as a scene. \
-             Add no other result. If the player's words went further than this, the rest did not \
-             happen.]",
+             Add no other result.]",
             outcome.played.join(" ")
         ));
         if outcome
@@ -1242,7 +1247,8 @@ mod tests {
         };
         assert_eq!(
             foe("Health 3"),
-            "Here besides the players: Ashward, a foe. Nobody else."
+            "Here besides the players: Ashward, a foe. Nobody else. Whatever the player does \
+             here, the scene shows that Ashward is there."
         );
         for now in ["down, out of the fight", "stands down, no longer fighting"] {
             let told = foe(now);
