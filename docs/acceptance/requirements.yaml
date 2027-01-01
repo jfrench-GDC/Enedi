@@ -96,8 +96,10 @@ requirements:
     macOS or Windows job is not required.
   required_evidence:
   - behavioural_test
-  status: partial
-  notes: The installed-wheel gate is a local run of cargo enedi gate on this Mac. The register stays partial until a test file names this id.
+  evidence:
+    behavioural_test: cargo:core/tests/executor_tapes.rs::plain_procedure_tapes_match_the_python_runner
+  status: complete
+  notes: The named test matches all 461 reference tapes. cargo enedi gate passed on the product owner's Mac on 1 January 2027, at 196d571c19de1f797039c8c530304dd5d1078777, and docs/plan.md records that run under M8. The green run at 3fc9fdf and the bridge tests of the installed wheel are history, since M6 removed the wheel, and were not run again. The product owner has not signed this off.
 - id: '02'
   title: Live seated Rust execution and resumption
   acceptance:
