@@ -24,7 +24,7 @@ The recordings were made while the Python rules were still here, and each game w
 
 Nothing uses Python. [M6](plan.md#m6--retire-the-interpreter-safely) took it out of play and [M7](plan.md#m7--port-the-tools-that-build-and-verify-enedi) out of the tools and tests. [non-rust-files.toml](non-rust-files.toml) lists every file in another language that can run, and `enedi-check` refuses a new one.
 
-Node runs one thing: the `shop` and `socialsync` functions, because Neon hosts only JavaScript. They ask the Rust module for every decision. The `shop-database` job and `tools/check-shop.sh` start them, so both need Node. [M8](plan.md#m8--definition-of-a-complete-port) has the choice between another host and an approved exception.
+Node runs one thing: the `shop` and `socialsync` functions, because Neon hosts only JavaScript. They ask the Rust module for every decision. The `shop-database` job and `tools/check-shop.sh` start them, so both need Node. [M8](plan.md#m8--definition-of-a-complete-port) has the approved exception that allows this, and says when it is reviewed.
 
 ## What the Rust packages bring
 

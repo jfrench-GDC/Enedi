@@ -253,7 +253,7 @@ Limits of this run: it did not build the Mac app. GitHub's Mac machines built an
 - **Tests.** `core/tests/play` plays the tables that the pytest files played, and [python-test-retirement.md](python-test-retirement.md) names what checks each retired file now. `e2e/` drives Chromium, Firefox and WebKit from Rust. All 461 reference tapes match in `core/tests/executor_tapes.rs`.
 - **Comparison.** [m7-comparison.md](quality/m7-comparison.md) keeps the last run of old and new side by side, on good inputs and on broken ones. It also found three faults that no test noticed, and `core/tests/play/limits.rs` now catches them.
 - **Dependencies.** [native-dependencies.md](native-dependencies.md) holds the audit of all seven lock files. No package brings or starts Python or Node.
-- **Still JavaScript.** The shop and social functions, because Neon runs only JavaScript. That is M8's open choice.
+- **Still JavaScript.** The shop and social functions, under the [approved exception](#m8--definition-of-a-complete-port) in M8.
 - **Requirements.** The test of 30 now also covers every tool, program and script, and finds a use for each. The three scripts of the older homepage demo went with its repair, and 30 is complete. 01 stays partial, because its text asks for a gate run on the product owner's Mac.
 
 **M7 gate run, 31 Dec 2026.** On Linux, `cargo enedi gate` from the repository root exited 0 on `8a1b048367005f4e5214975c3d2acc4c05f7ff73` after 15 minutes. `rustc 1.99.1 (58cf8f9c3 2026-10-13)`. No step uses Python. The tests of the shop and sync functions start Node, as Neon does, and ran on a real Postgres. Website: 20 passed. Tables: 577 passed, 2 ignored, which play a book that Studio's own tests send to them and ran inside those. Core: 722 passed. Studio: 506 passed, 28 ignored, which draw pictures for a person to look at or ask the live services. Proofs of M5: 4 passed. None failed. A browser test that plays the homepage's demo to a lost game was added afterwards and passed in the three browsers.
@@ -264,8 +264,12 @@ Limits of this run: it did not run on a Mac or on Windows, and it did not build 
 
 - [ ] From clean macOS and Windows runners with no Python or Node installed, build, test, generate assets and documentation, package and launch. Run the applicable headless server, quality and browser checks on clean Linux CI. Check process launches and release contents for interpreters, scripts, bridges or hidden fallback dependencies.
 - [ ] Install on a machine without developer tools. Create a ruleset and scenario, publish and install a package, play solo and with a human GM and two seats, interrupt, restart, replay, export and reopen. Verify optional provider features separately. Restore a legacy campaign and demonstrate rollback.
-- [ ] Publish a commit-specific inventory of remaining non-Rust files, allowed interoperation, supported profiles, migrated callers, test results, skipped cases and package manifests. Fail CI on a new unclassified executable path. No first-party gameplay, service, client or tool implementation may depend on a Python or Node runtime.
+- [ ] Publish a commit-specific inventory of remaining non-Rust files, allowed interoperation, supported profiles, migrated callers, test results, skipped cases and package manifests. Fail CI on a new unclassified executable path. No first-party gameplay, service, client or tool implementation may depend on a Python or Node runtime, except as the approved exception below allows.
 - [ ] Obtain independent acceptance against the original requirements and approved successors. Record release evidence for each platform. Only then declare the Rust port complete.
+
+**Approved exception: the shop's hosting layer.** The `shop` and `socialsync` functions under `platform/functions` may run on Node, because Neon hosts them and cannot run a Rust program there. They may only receive requests, check sign-in tokens, and pass data to and from the database, the file store, the AI review service and the social networks. Every shop and feed decision stays in Rust. The checks that start these functions may use Node too. Nothing under this exception ships in the app, and the clean Mac and Windows builds must still pass with no Node installed. It is reviewed before the public launch, or sooner if Neon adds Rust.
+
+The product owner approved this wording on 1 January 2027. `enedi-check` holds the exception to these functions, their checks and Node.
 
 **Progress on 31 December 2026.** M8 is open. The parts that do not wait for M7 are done.
 
@@ -276,7 +280,6 @@ Limits of this run: it did not run on a Mac or on Windows, and it did not build 
 - **Requirements.** Every row that the register calls complete is ticked below, after its named evidence was run. P0-A and P0-B are complete with them. 01 waits for a gate run on a Mac. 32 to 49, 51, 52 and 54 have no evidence yet.
 - **Optional features.** `installed_app --providers` tries both packages with an AI GM on the computer, one behind a key, one that is slow, one that stops answering and none at all, then with dictation before and after its model is downloaded. [Optional features](native-dependencies.md#optional-features) names each feature, what happens without it and its proof. With the same table host on Linux, a real model in Ollama played two lines and the real speech model heard the spoken one. Not yet tried: a paid service with a real key, Google sign-in and a real Google Drive, which need the owner's accounts.
 - **Still to do.** The clean builds with no Python or Node, and the independent acceptance.
-- **To decide.** The shop and social functions hold their decisions in Rust, but Neon runs them on Node. The rule that no first-party service may depend on Node needs another host or an approved exception.
 
 ---
 
