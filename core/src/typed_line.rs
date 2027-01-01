@@ -504,11 +504,36 @@ pub fn named<'a>(people: &'a [(String, String)], line: &str) -> Vec<&'a str> {
         .collect()
 }
 
+/// The people whom a few words name where only a name is likely: "Ruth" is
+/// Ruth Blake there, and "Ruth Blake" is not every Blake.
+fn hailed<'a>(people: &'a [(String, String)], words: &str) -> Vec<&'a str> {
+    let split = |text: &str| -> Vec<String> {
+        text.to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|word| word.len() > 2 && !matches!(*word, "the" | "old"))
+            .map(String::from)
+            .collect()
+    };
+    let said = split(words);
+    let held = |name: &str| {
+        split(name)
+            .iter()
+            .filter(|word| said.contains(word))
+            .count()
+    };
+    let most = people.iter().map(|(_, name)| held(name)).max().unwrap_or(0);
+    people
+        .iter()
+        .filter(|(_, name)| most > 0 && held(name) == most)
+        .map(|(id, _)| id.as_str())
+        .collect()
+}
+
 /// The person here whom a line calls by name before or after the rest of it:
 /// "Wren, how hurt is Halven?" is said to Wren.
 pub fn called<'a>(people: &'a [(String, String)], line: &str) -> Option<&'a str> {
     let hails = |part: &str| {
-        let [id] = named(people, part)[..] else {
+        let [id] = hailed(people, part)[..] else {
             return None;
         };
         let (_, name) = people.iter().find(|(at, _)| at == id)?;
@@ -533,6 +558,9 @@ const HAILS: &[&str] = &["hey", "hi", "hello", "so", "well", "ok", "okay", "plea
 pub fn addressed(people: &[(String, String)], line: &str) -> Option<String> {
     if let Some(id) = called(people, line) {
         return Some(id.to_string());
+    }
+    if let [one] = asked(people, line)[..] {
+        return Some(one.to_string());
     }
     match named(people, line)[..] {
         [one] => Some(one.to_string()),
@@ -642,29 +670,35 @@ pub fn leaves_unasked(
     else {
         return false;
     };
-    let another = |id: &str| id != with;
-    called(people, line).is_some_and(another)
-        || asked(people, line).is_some_and(another)
+    let asked = asked(people, line);
+    called(people, line).is_some_and(|id| id != with)
+        || !asked.is_empty() && !asked.contains(&with)
         || asks_to_know(&choice.label) && puts_off(line)
 }
 
-/// The person here whom a line says it asks: "I ask old Ruth what came."
-fn asked<'a>(people: &'a [(String, String)], line: &str) -> Option<&'a str> {
+/// The people here whom a line says it asks: "I ask old Ruth what came."
+/// After "ask her", a name is what the question is about.
+fn asked<'a>(people: &'a [(String, String)], line: &str) -> Vec<&'a str> {
     let line = line.to_lowercase();
-    let words: Vec<&str> = line
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .collect();
-    let at = words.iter().position(|word| *word == "ask")?;
-    let whom: Vec<&str> = words[at + 1..]
-        .iter()
-        .copied()
-        .take_while(|word| !is_query(word) && !matches!(*word, "for" | "to" | "and"))
-        .collect();
-    match named(people, &whom.join(" "))[..] {
-        [id] => Some(id),
-        _ => None,
+    let mut out = Vec::new();
+    for part in line.split([',', '.', '!', '?', ';', '—']) {
+        let words = part.split(|c: char| !c.is_alphanumeric());
+        let words: Vec<&str> = words.filter(|word| !word.is_empty()).collect();
+        for at in (0..words.len()).filter(|at| words[*at] == "ask") {
+            let whom = words[at + 1..].iter().copied().take_while(|word| {
+                let ends = matches!(
+                    *word,
+                    "for" | "to" | "her" | "him" | "them" | "you" | "me" | "ask"
+                );
+                !ends && !is_query(word)
+            });
+            let whom: Vec<&str> = whom.collect();
+            for one in whom.split(|word| *word == "and") {
+                out.extend(hailed(people, &one.join(" ")));
+            }
+        }
     }
+    out
 }
 
 /// Whether a line refuses to ask, puts it off or only wonders, in the words
@@ -921,7 +955,7 @@ mod tests {
                            "journey": {"kind": "topic", "with": "wren"}});
         let doc = json!({"procedures": [topic]});
         let table = json!({"document": doc, "session": {"document": doc}});
-        let people = [("wren", "Wren"), ("oren", "Oren")]
+        let people = [("wren", "Wren Vale"), ("oren", "Oren Vale")]
             .map(|(id, name)| (id.to_string(), name.to_string()));
         let mut waits = choice("Ask what waits in the Hollow");
         waits.command["procedure"] = json!("den");
@@ -936,6 +970,7 @@ mod tests {
             "I refuse to ask what waits in the Hollow.",
             "I ask Oren what waits in the Hollow.",
             "Go and ask old Oren about the Hollow.",
+            "I ask Oren Vale what waits in the Hollow.",
             "I can't bring myself to ask what waits in the Hollow.",
         ] {
             assert!(left(line), "{line}");
@@ -950,6 +985,10 @@ mod tests {
             "I never learned what waits in the Hollow. What is it?",
             "I ask Wren what waits in the Hollow.",
             "I ask what waits in the Hollow for Oren.",
+            "I ask her if Oren knows what waits in the Hollow.",
+            "I ask Oren and Wren what waits in the Hollow.",
+            "I ask Oren the way, then ask Wren what waits in the Hollow.",
+            "I ask Vale what waits in the Hollow.",
             "I ask her what waits in the Hollow, and why Oren won't go.",
         ] {
             assert!(!left(line), "{line}");
@@ -1139,6 +1178,16 @@ mod tests {
         assert_eq!(to("Maren, who is there?").as_deref(), Some("maren"));
         assert_eq!(to("I wave at Maren and Halven."), None);
         assert_eq!(to("I walk on."), None);
+        // A first name will do, also where two people share the last one.
+        let macarios = [
+            ("vittorio", "Vittorio Macario"),
+            ("gabriela", "Gabriela Macario"),
+        ]
+        .map(|(id, name)| (id.to_string(), name.to_string()));
+        for line in ["Gabriela, are you well?", "I ask Gabriela if she is well."] {
+            let to = addressed(&macarios, line);
+            assert_eq!(to.as_deref(), Some("gabriela"), "{line}");
+        }
         // Whoever is called is spoken to, whoever else the line is about.
         for line in [
             "Maren, how hurt is Halven?",
