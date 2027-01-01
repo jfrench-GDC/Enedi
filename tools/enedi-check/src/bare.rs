@@ -205,7 +205,13 @@ fn check(home: &Path) -> Result<i32, String> {
         println!("{fault}");
     }
     if faults.is_empty() {
-        println!("no Python and no Node on this machine, and nothing tried to start one");
+        // Windows has no traps. A step there that needed one would have failed instead.
+        let started = if cfg!(unix) {
+            ", and nothing tried to start one"
+        } else {
+            ""
+        };
+        println!("no Python and no Node on this machine{started}");
     }
     Ok(i32::from(!faults.is_empty()))
 }
