@@ -348,9 +348,11 @@ fn names_thing(line: &str, thing: &str) -> bool {
     else {
         return false;
     };
+    let one = |word: &str| word.strip_suffix('s').unwrap_or(word).to_string();
+    let kind = one(&kind);
     words_of(line).iter().any(|word| {
-        let one = word.strip_suffix('s').unwrap_or(word);
-        *word == kind || one == kind || one.chars().count() > 4 && kind.ends_with(one)
+        let word = one(word);
+        word == kind || word.chars().count() > 4 && kind.ends_with(&word)
     })
 }
 
@@ -1404,6 +1406,7 @@ mod tests {
             ("I don't like your tone.", "Warm Hearthstone", false),
             ("Is that her scarf?", "Wren's green scarf", true),
             ("The green one. Where is Wren?", "Wren's green scarf", false),
+            ("Have you lost a boot?", "Muddy boots", true),
             ("Is that frost?", "Frost on the window", true),
         ] {
             assert_eq!(names_thing(line, thing), named, "{line}");
