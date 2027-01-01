@@ -1207,7 +1207,7 @@ pub fn live_words_later(
     port: u16,
     token: String,
     wav: Vec<u8>,
-) -> std::sync::mpsc::Receiver<crate::model::live_words::Heard> {
+) -> std::sync::mpsc::Receiver<crate::model::Heard> {
     const PATH: &str = "/api/transcribe?live=1";
     let (send, receive) = std::sync::mpsc::channel();
     #[cfg(not(target_arch = "wasm32"))]
@@ -1233,7 +1233,7 @@ pub fn live_words_later(
 
 /// The words in a reply about unfinished speech. There may be none yet, and a
 /// busy model has not listened.
-fn live_words(reply: &Value) -> crate::model::live_words::Heard {
+fn live_words(reply: &Value) -> crate::model::Heard {
     if reply["busy"] == true {
         return Ok(None);
     }

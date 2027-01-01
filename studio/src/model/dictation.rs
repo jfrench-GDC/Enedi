@@ -1,6 +1,5 @@
 //! Speaking a line to the desk instead of typing it.
 
-use super::live_words::LiveWords;
 use super::*;
 use enedi_core::voice::HEARD_NOTHING;
 

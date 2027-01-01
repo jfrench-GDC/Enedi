@@ -3,6 +3,7 @@
 //! These are the same shapes the browser editors already save. Nothing here is
 //! written to disk; Check only looks at the copy in the window.
 
+pub use live_words::{Heard, LiveWords};
 use std::collections::HashMap;
 
 use rune::{Drag, Phase, Player, PointerPress, TextEdit};
@@ -31,7 +32,7 @@ mod kernel;
 mod kit;
 mod kit_rows;
 mod kit_stamp;
-pub mod live_words;
+mod live_words;
 mod navigation;
 mod pairs;
 mod reading;
@@ -264,7 +265,7 @@ pub struct Studio {
     )>,
     pub desk_recording: Option<(u16, serde_json::Value, crate::recording::Recording)>,
     /// The words of the dictation under way, until its last decode is in the box.
-    pub desk_live: Option<live_words::LiveWords>,
+    pub desk_live: Option<LiveWords>,
     pub desk_voice_note: String,
     pub desk_ability: Option<AbilityDraft>,
     pub desk_theater_seen: [Option<String>; 2],
