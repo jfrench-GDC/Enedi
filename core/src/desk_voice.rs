@@ -53,6 +53,44 @@ pub fn transcribe(raw: &[u8], content_type: &str, gm: bool) -> Value {
     })
 }
 
+/// The words so far in a clip that is still being spoken. The desk asks again and
+/// again while the person talks, and the whole recording is still decoded at the
+/// end. So this never starts the download, and it gives way when the model is busy.
+pub fn live_words(raw: &[u8]) -> Value {
+    if !INSTALLED {
+        return refused(NOT_INSTALLED);
+    }
+    let dir = model_dir();
+    if !voice::model_ready(&dir) {
+        return refused("The dictation model is not ready.");
+    }
+    live_words_with(raw, |samples, rate| decode_if_free(&dir, samples, rate))
+}
+
+/// The same path with the decoder passed in. It gives None when the model is busy.
+fn live_words_with(
+    raw: &[u8],
+    decode: impl FnOnce(&[f32], u32) -> Result<Option<String>, String>,
+) -> Value {
+    if let Some(error) = voice::refuse_clip(raw) {
+        return refused(&error);
+    }
+    let said = voice::wav_samples(raw).and_then(|(samples, rate)| {
+        if samples.len() > rate as usize * voice::MAX_SECONDS as usize {
+            return Err("that recording is too long (5 minutes max)".into());
+        }
+        if samples.is_empty() {
+            return Ok(Some(String::new()));
+        }
+        decode(&samples, rate)
+    });
+    match said {
+        Ok(Some(text)) => json!({"ok": true, "text": text.trim()}),
+        Ok(None) => json!({"ok": true, "busy": true}),
+        Err(error) => refused(&error),
+    }
+}
+
 /// The same path with the decoder passed in, so a test needs no model.
 pub fn transcribe_with(
     raw: &[u8],
@@ -205,11 +243,38 @@ fn model_dir() -> PathBuf {
 }
 
 #[cfg(feature = "dictation")]
-fn decode(dir: &Path, samples: &[f32], rate: u32) -> Result<String, String> {
-    use sherpa_onnx::{OfflineRecognizer, OfflineRecognizerConfig, OfflineTransducerModelConfig};
-    static LOADED: Mutex<Option<(PathBuf, OfflineRecognizer)>> = Mutex::new(None);
+type Loaded = Option<(PathBuf, sherpa_onnx::OfflineRecognizer)>;
 
+/// The one model in memory. It decodes one clip at a time.
+#[cfg(feature = "dictation")]
+static LOADED: Mutex<Loaded> = Mutex::new(None);
+
+#[cfg(feature = "dictation")]
+fn decode(dir: &Path, samples: &[f32], rate: u32) -> Result<String, String> {
     let mut loaded = LOADED.lock().unwrap_or_else(|err| err.into_inner());
+    decode_with(&mut loaded, dir, samples, rate)
+}
+
+/// Decode now, or give None while another clip is being decoded.
+#[cfg(feature = "dictation")]
+fn decode_if_free(dir: &Path, samples: &[f32], rate: u32) -> Result<Option<String>, String> {
+    let mut loaded = match LOADED.try_lock() {
+        Ok(loaded) => loaded,
+        Err(std::sync::TryLockError::Poisoned(err)) => err.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return Ok(None),
+    };
+    decode_with(&mut loaded, dir, samples, rate).map(Some)
+}
+
+#[cfg(feature = "dictation")]
+fn decode_with(
+    loaded: &mut Loaded,
+    dir: &Path,
+    samples: &[f32],
+    rate: u32,
+) -> Result<String, String> {
+    use sherpa_onnx::{OfflineRecognizer, OfflineRecognizerConfig, OfflineTransducerModelConfig};
+
     if loaded.as_ref().is_none_or(|(from, _)| from != dir) {
         let file = |name: &str| Some(dir.join(name).to_string_lossy().into_owned());
         let mut config = OfflineRecognizerConfig {
@@ -246,6 +311,11 @@ fn decode(dir: &Path, samples: &[f32], rate: u32) -> Result<String, String> {
 
 #[cfg(not(feature = "dictation"))]
 fn decode(_dir: &Path, _samples: &[f32], _rate: u32) -> Result<String, String> {
+    Err(NOT_INSTALLED.into())
+}
+
+#[cfg(not(feature = "dictation"))]
+fn decode_if_free(_dir: &Path, _samples: &[f32], _rate: u32) -> Result<Option<String>, String> {
     Err(NOT_INSTALLED.into())
 }
 
@@ -334,6 +404,25 @@ mod tests {
     }
 
     #[test]
+    fn live_words_may_be_none_yet_and_give_way_to_a_busy_model() {
+        let clip = wav(&[1000; 1600]);
+        let heard = |text: &str| live_words_with(&clip, |_, _| Ok(Some(text.into())));
+        assert_eq!(heard(" I open "), json!({"ok": true, "text": "I open"}));
+        assert_eq!(heard(" "), json!({"ok": true, "text": ""}));
+        assert_eq!(
+            live_words_with(&clip, |_, _| Ok(None)),
+            json!({"ok": true, "busy": true})
+        );
+        assert_eq!(
+            live_words_with(&clip, |_, _| Err("the model failed".into())),
+            json!({"ok": false, "error": "the model failed"})
+        );
+        for bad in [Vec::new(), b"not a recording".to_vec()] {
+            assert_eq!(live_words_with(&bad, |_, _| panic!())["ok"], false);
+        }
+    }
+
+    #[test]
     fn a_whole_download_is_installed_and_a_broken_one_leaves_nothing() {
         let root = scratch("voice-download");
         let dir = root.join("parakeet");
@@ -391,5 +480,46 @@ mod tests {
         let said = transcribe(&std::fs::read(clip).unwrap(), "audio/wav", false);
         assert_eq!(said["ok"], true, "{said}");
         eprintln!("heard: {said}");
+    }
+
+    /// Needs the real model and a clip, like the test above. It asks for the words
+    /// after each half second of speech, as a desk does.
+    #[cfg(feature = "dictation")]
+    #[test]
+    fn the_real_model_writes_words_while_a_clip_is_spoken() {
+        let (Ok(_), Ok(clip)) = (
+            std::env::var("DM_PARAKEET_DIR"),
+            std::env::var("ENEDI_VOICE_CLIP"),
+        ) else {
+            eprintln!("not run: no model or clip was named");
+            return;
+        };
+        let clip = std::fs::read(clip).unwrap();
+        let (samples, rate) = voice::wav_samples(&clip).unwrap();
+        let pcm: Vec<i16> = samples.iter().map(|s| (s * 32767.0) as i16).collect();
+        let whole = transcribe(&clip, "audio/wav", false);
+        let mut grew = 0;
+        let mut last = String::new();
+        for end in (1..)
+            .map(|n| n * rate as usize / 2)
+            .take_while(|n| *n < pcm.len())
+        {
+            let start = std::time::Instant::now();
+            let said = live_words(&crate::wav::encode(rate, &pcm[..end]));
+            let text = said["text"]
+                .as_str()
+                .expect("words, or none yet")
+                .to_string();
+            eprintln!(
+                "{:.1}s {:?} {text}",
+                end as f32 / rate as f32,
+                start.elapsed()
+            );
+            grew += usize::from(text.len() > last.len());
+            last = text;
+        }
+        assert!(grew >= 3, "the words grew only {grew} times");
+        let first = |text: &str| text.split_whitespace().next().map(str::to_lowercase);
+        assert_eq!(first(&last), first(whole["text"].as_str().unwrap()));
     }
 }

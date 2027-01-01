@@ -114,10 +114,13 @@ pub fn refuse_clip(raw: &[u8]) -> Option<String> {
     None
 }
 
+/// What a clip with no words in it is answered with.
+pub const HEARD_NOTHING: &str = "Parakeet heard nothing in that recording";
+
 pub fn finish_transcript(text: &str) -> Value {
     let text = text.trim();
     if text.is_empty() {
-        json!({"ok": false, "error": "Parakeet heard nothing in that recording"})
+        json!({"ok": false, "error": HEARD_NOTHING})
     } else {
         json!({"ok": true, "text": text})
     }
