@@ -2,6 +2,7 @@
 
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 
+use enedi_core::local_model;
 use rune::{El, col, row};
 use rune_kit::{Button, ButtonVariant, Kit, SegmentedControl};
 
@@ -12,7 +13,8 @@ use crate::shell;
 /// What the first-run sheet knows about Ollama on this computer.
 pub enum Local {
     Checking(Receiver<Result<Vec<String>, String>>),
-    Ready(Vec<String>),
+    /// The model that will narrate.
+    Ready(String),
     Missing,
 }
 
@@ -50,19 +52,24 @@ impl Studio {
             Err(TryRecvError::Empty) => return false,
             Err(TryRecvError::Disconnected) => None,
         };
-        let narrator = self.narrator.text.trim().to_string();
+        let picked = self.narrator.text.trim().to_string();
         let decider = self.decider.text.trim().to_string();
-        let ready = found
-            .as_ref()
-            .is_some_and(|names| names.iter().any(|name| *name == narrator));
-        welcome.local = match found {
-            Some(names) if ready => {
+        let memory = local_model::memory_at(self.ollama_url.text.trim());
+        let names = found.unwrap_or_default();
+        let narrator = if picked.is_empty() {
+            local_model::usual(&names, memory).map(String::from)
+        } else {
+            Some(picked).filter(|name| local_model::has(&names, name))
+        };
+        let ready = narrator.is_some();
+        welcome.local = match narrator {
+            Some(narrator) => {
                 if !decider.is_empty() && !names.iter().any(|name| *name == decider) {
                     self.decider = rune::TextEdit::new("");
                 }
-                Local::Ready(names)
+                Local::Ready(narrator)
             }
-            _ => Local::Missing,
+            None => Local::Missing,
         };
         if !welcome.chosen {
             let home = if ready {
@@ -108,12 +115,16 @@ pub fn sheet(s: &Studio, k: &Kit, window: (f32, f32)) -> Option<El> {
         ModelHome::Api => 1,
         ModelHome::Offline => 2,
     };
-    let narrator = s.narrator.text.trim();
+    let picked = s.narrator.text.trim();
+    let wanted = match picked.is_empty() {
+        true => s.account.wanted_model(),
+        false => picked,
+    };
     let gm_note = match (s.account.home, &welcome.local) {
         (ModelHome::Local, Local::Checking(_)) => "Looking for Ollama on this computer…".to_string(),
-        (ModelHome::Local, Local::Ready(_)) => format!("Ollama is running with {narrator}. Play stays on this computer."),
+        (ModelHome::Local, Local::Ready(narrator)) => format!("Ollama is running with {narrator}. Play stays on this computer."),
         (ModelHome::Local, Local::Missing) => format!(
-            "Ollama isn't running here, or {narrator} isn't installed. Install Ollama from ollama.com and add {narrator}, or choose Offline to play now."
+            "Ollama isn't running here, or {wanted} isn't installed. Install Ollama from ollama.com and add {wanted}, or choose Offline to play now."
         ),
         (ModelHome::Api, _) => "Uses an OpenAI-compatible service. Your key stays in this computer's keychain.".into(),
         (ModelHome::Offline, _) => "A scripted GM runs the scenario with no AI model. You can change this later in Account.".into(),

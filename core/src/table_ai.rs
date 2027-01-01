@@ -4,11 +4,13 @@
 //! nothing here prints it. A table with no provider, or with `DM_TABLE_MANUAL`
 //! set, is run by a person. The `scripted` provider answers without a model.
 
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use serde_json::{json, Value};
 
 use crate::gm_context::{self, Outcome};
+use crate::local_model;
 use crate::native_host::NativeHost;
 use crate::scenario_play::{self, Authority};
 use crate::table_facts;
@@ -17,7 +19,8 @@ use crate::typed_line::{self, Choice};
 const SCRIPTED: &str = "scripted";
 /// How long a table waits for one reply.
 const REPLY_LIMIT: Duration = Duration::from_secs(120);
-/// The small model that decides what a line does at a routed table.
+/// The small model that decides what a line does at a routed table, when the
+/// settings ask for one and name none. Studio does not ask for one by itself.
 const DECIDER: &str = "hf.co/LiquidAI/LFM2.5-230M-GGUF:Q4_K_M";
 /// What a scripted GM says to every line. What the line did is told by the table.
 pub(crate) const HOLDING: &str =
@@ -30,7 +33,10 @@ const MOST_COMMANDS: usize = 8;
 
 pub struct TableAi {
     kind: &'static str,
+    /// Empty when nobody named one, and the usual local model is asked.
     model: String,
+    /// The usual local model, once one was found to be installed.
+    usual: OnceLock<&'static str>,
     /// A second model, which decides what a line does.
     decider: Option<String>,
     base_url: String,
@@ -61,7 +67,8 @@ impl TableAi {
             "ollama" | "local" | "auto" | "routed" | "split" => Some(Self {
                 kind: "ollama",
                 // `DM_MODEL` names one model for everything.
-                model: first(&["DM_NARRATOR_MODEL", "DM_MODEL"], "qwen3:8b"),
+                model: first(&["DM_NARRATOR_MODEL", "DM_MODEL"], ""),
+                usual: OnceLock::new(),
                 decider: matches!(provider.as_str(), "routed" | "split")
                     .then(|| first(&["DM_DECIDER_MODEL"], DECIDER)),
                 base_url: first(&["DM_OLLAMA_URL"], "http://localhost:11434"),
@@ -71,6 +78,7 @@ impl TableAi {
             "openai" => Some(Self {
                 kind: "openai",
                 model: first(&["DM_OPENAI_MODEL"], "gpt-4o-mini"),
+                usual: OnceLock::new(),
                 decider: None,
                 base_url: first(&["DM_OPENAI_URL"], "https://api.openai.com/v1"),
                 key: first(&["DM_OPENAI_KEY"], ""),
@@ -79,6 +87,7 @@ impl TableAi {
             "scripted" | "offline" => Some(Self {
                 kind: SCRIPTED,
                 model: String::new(),
+                usual: OnceLock::new(),
                 decider: None,
                 base_url: String::new(),
                 key: String::new(),
@@ -93,11 +102,40 @@ impl TableAi {
         !self.optional || crate::provider::provider_available(&self.base_url)
     }
 
+    /// The model that narrates. Which usual one is installed is looked up until
+    /// one is found, so Ollama may start after the table.
+    fn narrator(&self) -> &str {
+        if self.kind != "ollama" || !self.model.is_empty() {
+            return &self.model;
+        }
+        if let Some(found) = self.usual.get() {
+            return found;
+        }
+        let memory = local_model::memory_at(&self.base_url);
+        let installed = crate::provider::installed_models(&self.base_url).unwrap_or_default();
+        match local_model::usual(&installed, memory) {
+            Some(found) => self.usual.get_or_init(|| found),
+            None => local_model::wanted(memory),
+        }
+    }
+
+    /// Free the memory of a local model that has grown too large. It is called
+    /// when a turn is over, so that no reply waits for it.
+    fn rest(&self) {
+        if self.kind != "ollama" {
+            return;
+        }
+        let memory = local_model::memory_at(&self.base_url);
+        if let Some(limit) = local_model::limit(self.narrator(), memory) {
+            crate::provider::unload_above(&self.base_url, self.narrator(), limit);
+        }
+    }
+
     /// What a built-in game is told about its GM.
     pub fn described(&self) -> Value {
         let routed = self.decider.is_some();
         json!({
-            "name": if routed { "routed" } else { self.kind }, "model": self.model,
+            "name": if routed { "routed" } else { self.kind }, "model": self.narrator(),
             "routed": routed,
         })
     }
@@ -140,7 +178,7 @@ impl TableAi {
     fn request(&self, messages: &[Value]) -> Value {
         json!({
             "kind": self.kind,
-            "model": self.model,
+            "model": self.narrator(),
             "base_url": self.base_url,
             "api_key": self.key,
             "messages": messages,
@@ -172,12 +210,30 @@ impl TableAi {
         }
     }
 
+    /// Whether a pick is what the player asked for. The narrator is asked, since
+    /// a small decider agrees with nearly every pick of its own.
+    fn checking(&self, messages: &[Value]) -> Value {
+        let mut request = self.request(messages);
+        request["format"] = typed_line::check_form();
+        request["temperature"] = json!(0.0);
+        request
+    }
+
     /// What to tell the table when a reply did not come. The provider's own
     /// message can quote the request, so it is not passed on.
     fn unavailable(&self) -> String {
+        let model = self.narrator();
+        let missing = self.kind == "ollama"
+            && crate::provider::installed_models(&self.base_url)
+                .is_some_and(|installed| !local_model::has(&installed, model));
+        if missing {
+            return format!(
+                "{model} isn't installed in Ollama, so nothing was narrated. Your line is saved. Install {model}, or pick another model on Studio's Account page, then try again."
+            );
+        }
         format!(
             "{} did not answer, so nothing was narrated. Your line is saved. Check the model in Studio's settings, then try again.",
-            self.model
+            model
         )
     }
 }
@@ -220,6 +276,7 @@ pub fn turn(
         Some(guard) => guard,
         None => None,
     };
+    let _rest = model.map(Resting);
     let before = host.table();
     let mut spoken = transcript(&before);
     // The desk puts an unanswered line back in the box, so the same words sent
@@ -397,6 +454,15 @@ fn says_again(words: &str, told: &[&str]) -> bool {
     })
 }
 
+/// Lets the model rest when a turn ends, however it ends.
+pub(crate) struct Resting<'a>(pub(crate) &'a TableAi);
+
+impl Drop for Resting<'_> {
+    fn drop(&mut self) {
+        self.0.rest();
+    }
+}
+
 /// Who said a line, and the words.
 struct Speaker<'a> {
     connection_id: &'a str,
@@ -490,7 +556,8 @@ fn play_line(
             let guess = misread.is_some() && typed_line::is_topic(now, choice);
             if !(known || meant || guess || (typed_line::is_way(choice) && !done.is_empty())) {
                 let look = typed_line::check(said.line, choice);
-                let ask = model.deciding(&look, typed_line::check_form());
+                let check = model.checking(&look);
+                let ask = move || crate::provider::http_chat(&check);
                 let reply = host.wait_for_reply(said.seat, ask).ok_or(Turn::Stopped)?;
                 meant = typed_line::agreed(reply["raw"].as_str().unwrap_or(""));
             }
@@ -713,6 +780,55 @@ mod tests {
         .unwrap();
         assert_eq!((routed.kind, routed.model.as_str()), ("ollama", "teller"));
         assert_eq!(routed.decider.as_deref(), Some("judge"));
+        // The decider does not judge its own picks.
+        assert_eq!(routed.checking(&[])["model"], "teller");
+    }
+
+    /// An Ollama that lists these models and answers nothing else.
+    fn listing(names: &[&str]) -> String {
+        use std::io::{Read, Write};
+        let rows: Vec<Value> = names.iter().map(|name| json!({"name": name})).collect();
+        let body = json!({"models": rows}).to_string();
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", server.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in server.incoming() {
+                let mut stream = stream.unwrap();
+                let _ = stream.read(&mut [0; 2048]);
+                let size = body.len();
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {size}\r\nConnection: close\r\n\r\n{body}"
+                );
+            }
+        });
+        url
+    }
+
+    #[test]
+    fn a_table_nobody_chose_a_model_for_asks_one_that_is_installed() {
+        let at = |url: &str, model: &str| {
+            let set = |name: &str| match name {
+                "DM_PROVIDER" => Some("ollama".to_string()),
+                "DM_OLLAMA_URL" => Some(url.to_string()),
+                "DM_MODEL" => Some(model.to_string()),
+                _ => None,
+            };
+            TableAi::from_settings(set).unwrap()
+        };
+        let url = listing(&["nuextract3:latest", "qwen3:14b"]);
+        assert_eq!(at(&url, "").narrator(), "qwen3:14b");
+        // A model someone chose is never swapped for another.
+        let chosen = at(&url, "house:1b");
+        assert_eq!(chosen.narrator(), "house:1b");
+        let told = chosen.unavailable();
+        assert!(told.starts_with("house:1b isn't installed"), "{told}");
+        let none = at(&listing(&["nuextract3:latest"]), "");
+        let told = none.unavailable();
+        assert!(told.contains("isn't installed in Ollama"), "{told}");
+        // With nothing listening, it is the model that did not answer.
+        let told = at("http://127.0.0.1:9", "").unavailable();
+        assert!(told.contains("did not answer"), "{told}");
     }
 
     #[test]
