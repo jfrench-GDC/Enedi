@@ -365,24 +365,43 @@ const CHECKING_A_QUESTION: &str = "You check one thing about a player's typed wo
 First name what the WORDS want to know, and then what the DEED wants to know. Only then compare the two.
 
 - true: both want to know about the same thing, in any words. \"Is something living down there?\" is \"Ask what hides in the mine\".
+- true: the words ask the person what they saw or know of it. \"What did you see down there?\" is \"Ask what hides in the mine\".
 - false: they want to know about different things, even when they are worded alike. \"What is there to drink?\" is not \"Ask what hides in the mine\".
 - false: the words name the same place or person, but want to know something else about it. \"Who dug the mine?\" is not \"Ask what hides in the mine\".
+- false: the words do not ask it now. They only wonder, refuse, put it off for later, or leave the asking to someone else.
+- false: the DEED names a person, and the words ask somebody else.
 - false: the words are a greeting, a request or small talk.
 
 Answer with JSON only: {\"words\": \"<what the WORDS want to know> / <what the DEED wants to know>\", \"same\": true or false}";
 
 /// Whether a choice puts a question to a person. "Ask Katarina for the fork"
-/// wants a thing, so it is checked like any other deed.
+/// and "Ask her to show what she has" want a deed, so they are checked like
+/// any other.
 fn asks_to_know(label: &str) -> bool {
     let label = label.to_lowercase();
     let mut words = label.split(|c: char| !c.is_alphanumeric());
     words.next() == Some("ask")
-        && words.any(|word| {
-            matches!(
-                word,
-                "what" | "who" | "why" | "where" | "when" | "how" | "which" | "whether" | "about"
-            )
-        })
+        && words
+            .take_while(|word| !matches!(*word, "for" | "to"))
+            .any(is_query)
+}
+
+/// Whether a word opens what somebody wants to know.
+fn is_query(word: &str) -> bool {
+    matches!(
+        word,
+        "what"
+            | "who"
+            | "whose"
+            | "why"
+            | "where"
+            | "when"
+            | "how"
+            | "which"
+            | "whether"
+            | "if"
+            | "about"
+    )
 }
 
 /// A second look at a pick that the words do not plainly ask for. A wrong press
@@ -606,6 +625,54 @@ pub fn asks_another(line: &str, choice: &Choice) -> bool {
         && (asks_when || past && !queries(&line_words))
 }
 
+/// Whether a line leaves a person's topic unasked: it calls somebody else, or
+/// only speaks of asking: "I'll ask her later what waits there." The model's
+/// second look hears just the question in such words.
+pub fn leaves_unasked(
+    campaign: &Value,
+    people: &[(String, String)],
+    line: &str,
+    choice: &Choice,
+) -> bool {
+    let doc = crate::seat_view::document_of(campaign);
+    let mut rules = rows(&doc, "procedures");
+    let Some(with) = rules
+        .find(|rule| rule["id"] == choice.command["procedure"])
+        .and_then(crate::offers::spoken_to)
+    else {
+        return false;
+    };
+    called(people, line).is_some_and(|id| id != with)
+        || asks_to_know(&choice.label) && puts_off(line)
+}
+
+/// Whether a line refuses to ask, puts it off or only wonders, in the words
+/// before its question. "I don't know what waits there" may well be asking.
+fn puts_off(line: &str) -> bool {
+    let line = line.to_lowercase();
+    let part = line
+        .split([',', '.', '!', '?', ';', '—'])
+        .map(|part| {
+            part.split(|c: char| !c.is_alphanumeric())
+                .filter(|word| !word.is_empty())
+                .collect::<Vec<_>>()
+        })
+        .find_map(|words| {
+            let at = words.iter().position(|word| is_query(word))?;
+            Some(words[..at].to_vec())
+        });
+    !only_asks(&line)
+        && part.is_some_and(|before| {
+            !before.contains(&"know")
+                && before.iter().any(|word| {
+                    matches!(
+                        *word,
+                        "not" | "never" | "won" | "don" | "later" | "tomorrow" | "wonder"
+                    )
+                })
+        })
+}
+
 /// Whether a line asks to hear something once more, so that the same words are
 /// the right answer.
 pub fn asks_to_hear_again(line: &str) -> bool {
@@ -823,7 +890,49 @@ mod tests {
         assert_eq!(told("Ask what waits in the Hollow"), CHECKING_A_QUESTION);
         assert_eq!(told("Ask Katarina about the fork"), CHECKING_A_QUESTION);
         assert_eq!(told("Ask Katarina for the fork"), CHECKING);
+        assert_eq!(told("Ask Ruth for news of what came"), CHECKING);
+        assert_eq!(told("Ask her to show what she has"), CHECKING);
+        assert_eq!(told("Ask what he came for"), CHECKING_A_QUESTION);
+        assert_eq!(told("Ask if the bridge holds"), CHECKING_A_QUESTION);
         assert_eq!(told("Swing the nail board"), CHECKING);
+    }
+
+    #[test]
+    fn a_topic_is_left_unasked_by_words_that_do_not_ask_it_of_its_person() {
+        let topic = json!({"id": "den", "label": "Ask what waits in the Hollow",
+                           "journey": {"kind": "topic", "with": "wren"}});
+        let doc = json!({"procedures": [topic]});
+        let table = json!({"document": doc, "session": {"document": doc}});
+        let people = [("wren", "Wren"), ("oren", "Oren")]
+            .map(|(id, name)| (id.to_string(), name.to_string()));
+        let mut waits = choice("Ask what waits in the Hollow");
+        waits.command["procedure"] = json!("den");
+        let left = |line: &str| leaves_unasked(&table, &people, line, &waits);
+        for line in [
+            "Oren, what waits in the Hollow?",
+            "Oren, go and ask her what waits in the Hollow.",
+            "I won't ask what waits in the Hollow.",
+            "I'll ask her later what waits in the Hollow.",
+            "I wonder what waits in the Hollow.",
+        ] {
+            assert!(left(line), "{line}");
+        }
+        for line in [
+            "Wren, what waits in the Hollow?",
+            "What waits in the Hollow?",
+            "Don't be shy, tell me what waits in the Hollow.",
+            "I don't know what waits in the Hollow. Tell me.",
+            "Don't you know what waits in the Hollow?",
+            "I ask her what waits in the Hollow, and why Oren won't go.",
+        ] {
+            assert!(!left(line), "{line}");
+        }
+        assert!(!leaves_unasked(
+            &table,
+            &people,
+            "Oren, strike!",
+            &choice("Strike")
+        ));
     }
 
     #[test]

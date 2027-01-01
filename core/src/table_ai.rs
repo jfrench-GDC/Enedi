@@ -544,8 +544,9 @@ fn play_line(
             picked.and_then(|at| typed_line::with_the_thing_named(now, said.line, at, &choices));
         picked = named.or(picked);
         if let Some(choice) = picked.map(|at| &choices[at]) {
-            let known =
-                choice.blocked == typed_line::DONE || typed_line::asks_another(said.line, choice);
+            let known = choice.blocked == typed_line::DONE
+                || typed_line::asks_another(said.line, choice)
+                || typed_line::leaves_unasked(now, &people, said.line, choice);
             // Taking a thing in hand strikes nobody, so it needs no second look.
             let in_hand = named.is_some() && !choice.command["target"].is_string();
             let mut meant = !known && (in_hand || typed_line::plainly(said.line, choice, &done));
@@ -565,7 +566,9 @@ fn play_line(
         }
         let picked = picked.or_else(|| {
             let first = done.is_empty();
-            first.then(|| typed_line::named_outright(said.line, &choices))?
+            first
+                .then(|| typed_line::named_outright(said.line, &choices))?
+                .filter(|at| !typed_line::leaves_unasked(now, &people, said.line, &choices[*at]))
         });
         if let (None, None, Some(at)) = (picked, &misread, reading.choice) {
             if done.is_empty() {
