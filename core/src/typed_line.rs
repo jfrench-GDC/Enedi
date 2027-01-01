@@ -371,11 +371,28 @@ First name what the WORDS want to know, and then what the DEED wants to know. On
 
 Answer with JSON only: {\"words\": \"<what the WORDS want to know> / <what the DEED wants to know>\", \"same\": true or false}";
 
+/// Whether a choice puts a question to a person. "Ask Katarina for the fork"
+/// wants a thing, so it is checked like any other deed.
+fn asks_to_know(label: &str) -> bool {
+    let label = label.to_lowercase();
+    let mut words = label.split(|c: char| !c.is_alphanumeric());
+    words.next() == Some("ask")
+        && words.any(|word| {
+            matches!(
+                word,
+                "what" | "who" | "why" | "where" | "when" | "how" | "which" | "whether" | "about"
+            )
+        })
+}
+
 /// A second look at a pick that the words do not plainly ask for. A wrong press
 /// costs the player something, and asking once more costs a moment.
 pub fn check(line: &str, choice: &Choice) -> Vec<Value> {
-    let asks = choice.label.to_lowercase().starts_with("ask ");
-    let how = if asks { CHECKING_A_QUESTION } else { CHECKING };
+    let how = if asks_to_know(&choice.label) {
+        CHECKING_A_QUESTION
+    } else {
+        CHECKING
+    };
     vec![
         json!({"role": "system", "content": how}),
         json!({"role": "user", "content": format!("DEED: {}\nWORDS: {line}", choice.label)}),
@@ -804,6 +821,8 @@ mod tests {
             sent[0]["content"].as_str().unwrap().to_string()
         };
         assert_eq!(told("Ask what waits in the Hollow"), CHECKING_A_QUESTION);
+        assert_eq!(told("Ask Katarina about the fork"), CHECKING_A_QUESTION);
+        assert_eq!(told("Ask Katarina for the fork"), CHECKING);
         assert_eq!(told("Swing the nail board"), CHECKING);
     }
 
