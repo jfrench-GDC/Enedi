@@ -281,7 +281,25 @@ The product owner approved this wording on 1 January 2027. `enedi-check` holds t
 - **Windows.** `core/examples/package_windows.rs` lays out one folder with both programs, the browser pages and the shipped games, and refuses a program that needs a C runtime Windows does not bring. It is a folder to unzip, not an installer. It is not signed, its icon is the plain Windows one, and the Release workflow does not publish it.
 - **Requirements.** Every row that the register calls complete is ticked below, after its named evidence was run. P0-A and P0-B are complete with them. 01 waits for a gate run on a Mac. 32 to 49, 51, 52 and 54 have no evidence yet.
 - **Optional features.** `installed_app --providers` tries both packages with an AI GM on the computer, one behind a key, one that is slow, one that stops answering and none at all, then with dictation before and after its model is downloaded. [Optional features](native-dependencies.md#optional-features) names each feature, what happens without it and its proof. With the same table host on Linux, a real model in Ollama played two lines and the real speech model heard the spoken one. Not yet tried: a paid service with a real key, Google sign-in and a real Google Drive, which need the owner's accounts.
-- **Still to do.** The clean builds with no Python or Node, and the independent acceptance.
+- **No Python or Node.** Every GitHub job that builds or tests Enedi first runs `cargo enedi bare take`, which deletes both from the machine, and ends with `cargo enedi bare check`. On Linux and macOS a trap under each name also records any attempt to start one. The results are in the table below. The `shop-database` job keeps Node, under the exception above, and `dependency-audit` builds nothing of Enedi.
+- **What the first clean run found.** Studio's browser build started Python, in a script of the Rune library. `studio/web/build.sh` now does those steps itself, and the files it makes are identical.
+- **Still to do.** The independent acceptance.
+
+These runs were started by hand on 1 January 2027 on `a5d4dcbd`, without any saved build. Every job in the table deleted both languages first and passed its last check.
+
+| System | Work with no Python or Node | Tests |
+|---|---|---|
+| macOS | Rules core | 725 passed |
+| macOS | Engine, Studio | 597 and 515 passed, 2 and 28 ignored |
+| Windows | Rules core, Studio's own book | 724 and 7 passed |
+| Windows | Engine | 382 passed, 2 ignored, 195 left out |
+| Windows | The packaged app: played, its window opened, guide made | passed |
+| Linux | Engine, Studio | 597 and 513 passed, 2 and 28 ignored |
+| Linux | Browser journeys and live tables in three browsers | 88 passed |
+| Linux | The checker's own tests | 111 passed |
+
+- **The Mac package.** At `f295d791` the package was built without either language, and the finished app was played. Opening its window and making the guide there is new in the commit that adds this line.
+- **Limits of these runs.** Studio's full tests do not run on Windows, only the book that Studio writes and the finished app. Windows has no traps, so a start that failed quietly there would not be told. macOS keeps an empty `/usr/bin/python3` that cannot be deleted and no longer runs anything.
 
 ---
 

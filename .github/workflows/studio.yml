@@ -166,19 +166,7 @@ jobs:
             dist/Enedi.app --providers --download --report dist/providers.json
       - name: Open the app's window
         timeout-minutes: 5
-        run: |
-          dist/Enedi.app/Contents/MacOS/Enedi & app=$!
-          title=
-          for second in $(seq 60); do
-            sleep 1
-            kill -0 "$app" 2>/dev/null || { echo "Enedi closed by itself"; exit 1; }
-            title=$(osascript -e "tell application \"System Events\" to get name of windows of (first process whose unix id is $app)" || true)
-            [ "$title" != Enedi ] || break
-          done
-          sleep 5
-          kill "$app" 2>/dev/null || { echo "Enedi closed soon after it opened"; exit 1; }
-          [ "$title" = Enedi ] || { echo "No window named Enedi opened, only '$title'"; exit 1; }
-          echo "Enedi opened its window and stayed open"
+        run: cargo run --locked --manifest-path core/Cargo.toml --example mac_window -- dist/Enedi.app
       - name: The design guide and the website's files
         run: |
           cargo enedi-assets design --check --out "$RUNNER_TEMP/guide"
