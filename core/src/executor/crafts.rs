@@ -2,7 +2,7 @@
 use std::collections::BTreeMap;
 
 use super::*;
-use crate::bonds::With;
+use crate::bonds::{Bond, With};
 use crate::crafts::{self, Craft};
 use crate::journeys::state;
 use crate::journeys::Journeys;
@@ -85,7 +85,11 @@ impl Runner {
                 let prompt = format!("{who}, {}: {}.", row.deed.label, names.join(", "));
                 let options = [(YES, "Allow it"), (NO, "Not this time")];
                 let options = options.map(|(id, label)| (id.to_string(), label.to_string()));
-                if self.put_to(With::People, "allowed", &prompt, &options)? != "next" {
+                let gm = Bond {
+                    with: With::People,
+                    ..Bond::default()
+                };
+                if self.put_to(&gm, "allowed", &|_| prompt.clone(), &options)? != "next" {
                     return Ok("wait");
                 }
                 if self.heard("allowed") != YES {

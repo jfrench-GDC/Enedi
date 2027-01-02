@@ -96,19 +96,24 @@ impl Runner {
                 self.aim = self.heard("whom");
                 Ok("next")
             }
-            "words" => self.op_choice(&json!({"op": "choice", "as": "words", "type": "text",
-                "prompt": step["prompt"], "write": bonds::WORDS})),
+            "words" => {
+                let done = self
+                    .op_choice(&json!({"op": "choice", "as": "words", "type": "text",
+                    "prompt": step["prompt"], "write": bonds::WORDS}))?;
+                let row = bonds::bond(book, id).ok_or(gone)?;
+                let readers = bonds::readers(row, &actor, &self.heard("whom"));
+                if let (Some(readers), "next") = (readers, done) {
+                    self.top_mut().map["locals_meta"]["words"][bonds::BETWEEN] = json!(readers);
+                }
+                Ok(done)
+            }
             "agree" => {
                 let row = bonds::bond(book, id).ok_or(gone)?;
-                let words = match self.heard("words").trim() {
-                    "" => String::new(),
-                    words => format!(" \u{201c}{words}\u{201d}"),
-                };
                 let who = bonds::called(book, &self.journey, &actor);
-                let prompt = format!("{}, with {who}.{words} Do you agree?", row.label);
+                let prompt = |words| format!("{}, with {who}.{words} Do you agree?", row.label);
                 let options = [(YES, "I agree"), (NO, "I do not")];
                 let options = options.map(|(id, label)| (id.to_string(), label.to_string()));
-                let done = self.put_to(row.with, "agree", &prompt, &options)?;
+                let done = self.put_to(row, "agree", &prompt, &options)?;
                 if done == "next" {
                     let agreed = self.heard("agree") == YES;
                     self.note("success", json!(agreed), "boolean");
@@ -143,15 +148,11 @@ impl Runner {
                 let claim = bonds::claim(book, id).ok_or(gone)?;
                 let row = bonds::bond(book, &claim.bond).ok_or(gone)?;
                 let who = bonds::called(book, &self.journey, &actor);
-                let words = match self.heard("words").trim() {
-                    "" => String::new(),
-                    words => format!(" \u{201c}{words}\u{201d}"),
-                };
-                let prompt = format!("{who}: {}.{words}", claim.deed.label);
+                let prompt = |words| format!("{who}: {}.{words}", claim.deed.label);
                 let options: Vec<(String, String)> = (claim.answers.iter())
                     .map(|row| (row.id.clone(), row.label.clone()))
                     .collect();
-                wait(self.put_to(row.with, "reply", &prompt, &options)? == "next")
+                wait(self.put_to(row, "reply", &prompt, &options)? == "next")
             }
             "settle" => {
                 let claim = bonds::claim(book, id).ok_or(gone)?;
@@ -185,22 +186,30 @@ impl Runner {
         }
     }
 
-    /// Ask whoever the bond is about. The GM answers for the story's people.
+    /// Ask whoever the bond is about. The GM answers for the story's people. What
+    /// was written goes with the question, for those alone who may read it.
     pub(super) fn put_to(
         &mut self,
-        with: With,
+        row: &bonds::Bond,
         name: &str,
-        prompt: &str,
+        prompt: &dyn Fn(String) -> String,
         options: &[(String, String)],
     ) -> Result<&'static str, String> {
-        let gm = with != With::Players;
+        let gm = row.with != With::Players;
+        let actor = json_str(&self.top().map["actor"]);
+        let readers = bonds::readers(row, &actor, &self.aim);
+        let told = gm || readers.as_ref().is_none_or(|ids| ids.contains(&self.aim));
+        let words = match self.heard("words").trim() {
+            words if told && !words.is_empty() => format!(" \u{201c}{words}\u{201d}"),
+            _ => String::new(),
+        };
         let rows: Vec<Value> = (options.iter())
             .map(|(id, label)| match gm {
                 true => json!({"id": id, "label": label, "value": id}),
                 false => json!({"id": id, "label": label}),
             })
             .collect();
-        let mut step = json!({"op": "choice", "as": name, "type": "text", "prompt": prompt});
+        let mut step = json!({"op": "choice", "as": name, "type": "text", "prompt": prompt(words)});
         if gm {
             step["participant"] = json!("gm");
             step["visibility"] = json!("public");
@@ -209,6 +218,11 @@ impl Runner {
         }
         step["options"] = json!(rows);
         step["ask"] = json!({"who": "target"});
-        self.op_ask(&step)
+        let done = self.op_ask(&step)?;
+        if let (Some(readers), "wait") = (readers, done) {
+            self.pause[bonds::BETWEEN] = json!(readers);
+            self.pause["without_words"] = json!(prompt(String::new()));
+        }
+        Ok(done)
     }
 }

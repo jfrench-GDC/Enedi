@@ -1062,8 +1062,8 @@ fn crafts(book: &Journeys, out: &mut Vec<Value>) {
 /// Making a bond, using one, and the rolls that call one in.
 fn bonds(book: &Journeys, out: &mut Vec<Value>) {
     use crate::bonds::part;
-    let words = |asks: &str| {
-        let mut step = part("words", "");
+    let words = |bond: &str, asks: &str| {
+        let mut step = part("words", bond);
         step["prompt"] = json!(asks);
         step
     };
@@ -1087,7 +1087,7 @@ fn bonds(book: &Journeys, out: &mut Vec<Value>) {
         deed.id = bond.id.clone();
         let mut steps = vec![whom("with", &bond.id, &deed.label)];
         if !bond.asks.trim().is_empty() {
-            steps.push(words(&bond.asks));
+            steps.push(words(&bond.id, &bond.asks));
         }
         if bond.agreed {
             steps.push(part("agree", &bond.id));
@@ -1105,7 +1105,7 @@ fn bonds(book: &Journeys, out: &mut Vec<Value>) {
         let id = &claim.deed.id;
         let mut steps = vec![whom("whom", id, &claim.deed.label)];
         if !claim.asks.trim().is_empty() {
-            steps.push(words(&claim.asks));
+            steps.push(words(&claim.bond, &claim.asks));
         }
         steps.push(part("spend", id));
         // What follows a roll waits for the answer, and so does the end.

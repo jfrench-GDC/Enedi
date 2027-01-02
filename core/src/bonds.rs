@@ -18,6 +18,8 @@ use crate::journeys::{Deed, Journeys, Need, Pick, Who};
 
 /// How long the words written about a bond may be.
 pub(crate) const WORDS: i64 = 400;
+/// Marks words, and a question that holds them, as for these seats alone.
+pub(crate) const BETWEEN: &str = "between";
 
 fn is_zero(n: &i64) -> bool {
     *n == 0
@@ -147,6 +149,9 @@ pub(crate) struct Tie {
     /// It is over, and stays only as something that was.
     #[serde(skip_serializing_if = "is_false")]
     pub over: bool,
+    /// It was over before its holder ever met the other, so no seat is shown it.
+    #[serde(skip_serializing_if = "is_false")]
+    pub unmet: bool,
 }
 
 pub(crate) fn bond<'a>(book: &'a Journeys, id: &str) -> Option<&'a Bond> {
@@ -235,7 +240,9 @@ fn others(book: &Journeys, state: &State, row: &Bond, by: &str) -> Vec<(String, 
         .collect()
 }
 
-/// Everyone this can be asked of by this character now.
+/// Everyone this can be asked of by this character now. Somebody elsewhere is
+/// named only once something has happened between them, so that the choice does
+/// not tell a player of people they have not met.
 pub(crate) fn claimed(book: &Journeys, state: &State, by: &str, id: &str) -> Vec<String> {
     let Some(claim) = claim(book, id) else {
         return Vec::new();
@@ -364,6 +371,7 @@ pub(crate) fn change(
     }
     tie.amount = amount;
     tie.over = false;
+    tie.unmet = false;
     keep(state, &rows);
 }
 
@@ -454,6 +462,36 @@ pub(crate) fn succeed(
         for (by, to) in gone {
             end(book, state, &row.id, &by, &to);
         }
+        if !kept(&row.id) {
+            unmet(book, state, row, actor);
+        }
+    }
+}
+
+/// End what a character would hold over those who are elsewhere, hidden or dead
+/// now, so that none of it begins when they are met.
+fn unmet(book: &Journeys, state: &mut State, row: &Bond, actor: &str) {
+    let near = others(book, state, row, actor);
+    let cast = state.get("cast").and_then(Value::as_object);
+    let everyone: Vec<String> = match row.with {
+        With::Players => state::party(state),
+        With::People => (cast.into_iter().flatten())
+            .filter(|(_, one)| one["kind"] == "npc")
+            .map(|(id, _)| id.clone())
+            .collect(),
+        With::Factions => Vec::new(),
+    };
+    for to in everyone {
+        let met =
+            near.iter().any(|(id, _)| *id == to) || kept(state, &row.id, actor, &to).is_some();
+        if met || !end(book, state, &row.id, actor, &to) {
+            continue;
+        }
+        let mut rows = ties(state);
+        for tie in &mut rows {
+            tie.unmet |= tie.bond == row.id && tie.by == actor && tie.to == to;
+        }
+        keep(state, &rows);
     }
 }
 
@@ -647,9 +685,42 @@ fn shows(row: &Bond, tie: (&str, &str), seat: &str) -> bool {
     }
 }
 
+/// Who may read what is written about a bond as it is made or called in, where
+/// not everybody may. Nobody is told what only its holder can read.
+pub(crate) fn readers(row: &Bond, actor: &str, to: &str) -> Option<Vec<String>> {
+    match row.seen {
+        Seen::Everyone => None,
+        Seen::Both => Some(vec![actor.into(), to.into()]),
+        Seen::Holder => Some(vec![actor.into()]),
+    }
+}
+
+fn kept_from(node: &Value, seat: &str) -> bool {
+    let readers = node[BETWEEN].as_array();
+    readers.is_some_and(|rows| !rows.iter().any(|one| one == seat))
+}
+
+/// Take the words of a bond out of a question and out of the action that asks
+/// it, for a seat that may not read them.
+fn hide_words(map: &mut Map<String, Value>, seat: &str) {
+    for key in ["pause", "waiting"] {
+        if let Some(pause) = map.get_mut(key).filter(|pause| kept_from(pause, seat)) {
+            pause["prompt"] = pause["without_words"].clone();
+        }
+    }
+    let meta = map.get_mut("locals_meta").and_then(Value::as_object_mut);
+    if let Some(meta) = meta.filter(|meta| meta.get("words").is_some_and(|w| kept_from(w, seat))) {
+        meta.remove("words");
+        map.remove("mem");
+        if let Some(locals) = map.get_mut("locals").and_then(Value::as_object_mut) {
+            locals.remove("words");
+        }
+    }
+}
+
 /// Leave out of a player's campaign what the table would not show them: bonds
-/// they cannot read, and what other characters learned, made ready or worked
-/// out.
+/// they cannot read and the words of them, and what other characters learned,
+/// made ready, gather or worked out.
 pub(crate) fn hide(view: &mut Value, campaign: &Value, seat: &str) {
     let found = [&campaign["document"], &campaign["session"]["document"]];
     let mut found = found.into_iter();
@@ -664,6 +735,7 @@ pub(crate) fn hide(view: &mut Value, campaign: &Value, seat: &str) {
 fn hide_in(value: &mut Value, book: Option<&Journeys>, seat: &str) {
     match value {
         Value::Object(map) => {
+            hide_words(map, seat);
             for (key, child) in map {
                 if key == "journey" && child.is_object() {
                     own_only(child, book, seat);
@@ -682,6 +754,14 @@ fn own_only(state: &mut Value, book: Option<&Journeys>, seat: &str) {
             let text = |key: &str| tie[key].as_str().unwrap_or("");
             let row = book.and_then(|book| bond(book, text("bond")));
             row.is_some_and(|row| shows(row, (text("by"), text("to")), seat))
+                && tie["unmet"] != true
+        });
+    }
+    // A power being gathered is known to whoever gathers it, as on their panel.
+    if let Some(rows) = state.get_mut("held").and_then(Value::as_array_mut) {
+        rows.retain(|row| {
+            let waits = row["waits"].as_i64().unwrap_or(0) > 0;
+            row["by"] == seat || (row["on"] == seat && !waits)
         });
     }
     let mut keep = |at: &str| {
@@ -759,6 +839,24 @@ pub(crate) fn by_hand(
     Ok(())
 }
 
+/// Add the bonds that hold from the start and that nothing has changed yet.
+fn untouched(row: &Bond, book: &Journeys, state: &State, rows: &mut Vec<Tie>) {
+    for by in state::party(state) {
+        for (to, amount) in others(book, state, row, &by) {
+            let is = |tie: &Tie| tie.bond == row.id && tie.by == by && tie.to == to;
+            if !rows.iter().any(is) {
+                rows.push(Tie {
+                    bond: row.id.clone(),
+                    by: by.clone(),
+                    to,
+                    amount,
+                    ..Tie::default()
+                });
+            }
+        }
+    }
+}
+
 /// The bonds a seat may read, with those that are over last.
 pub(crate) fn add_shown(out: &mut Map<String, Value>, book: &Journeys, state: &State, seat: &str) {
     let name = |id: &str| called(book, state, id);
@@ -766,20 +864,10 @@ pub(crate) fn add_shown(out: &mut Map<String, Value>, book: &Journeys, state: &S
     for row in &book.bonds {
         let held = ties(state).into_iter().filter(|tie| tie.bond == row.id);
         let mut rows: Vec<Tie> = held.collect();
-        for by in state::party(state) {
-            for (to, amount) in others(book, state, row, &by) {
-                if !rows.iter().any(|tie| tie.by == by && tie.to == to) {
-                    rows.push(Tie {
-                        by: by.clone(),
-                        to,
-                        amount,
-                        ..Tie::default()
-                    });
-                }
-            }
-        }
+        untouched(row, book, state, &mut rows);
         for tie in rows {
-            if !shows(row, (&tie.by, &tie.to), seat) || (!tie.over && tie.amount == 0) {
+            if tie.unmet || !shows(row, (&tie.by, &tie.to), seat) || (!tie.over && tie.amount == 0)
+            {
                 continue;
             }
             let mut line = json!({"label": row.label, "by": name(&tie.by), "about": name(&tie.to),
@@ -822,14 +910,19 @@ pub(crate) fn known_to(campaign: &Value, person: &str) -> Vec<String> {
     let Some(state) = campaign["session"]["journey"].as_object() else {
         return Vec::new();
     };
-    let held = ties(state).into_iter();
-    let held = held.filter(|tie| tie.by == person || tie.to == person);
-    let held: Vec<Tie> = held.filter(|tie| tie.over || tie.amount > 0).collect();
     let documents = [&campaign["document"], &campaign["session"]["document"]];
     let section = documents.into_iter().find(|doc| !doc["journeys"].is_null());
-    let (false, Some(doc)) = (held.is_empty(), section) else {
+    let Some(doc) = section else {
         return Vec::new();
     };
+    let mut held = ties(state);
+    if let Ok(Some(book)) = Journeys::shared(doc) {
+        for row in &book.bonds {
+            untouched(row, &book, state, &mut held);
+        }
+    }
+    held.retain(|tie| tie.by == person || tie.to == person);
+    held.retain(|tie| !tie.unmet && (tie.over || tie.amount > 0));
     let doc = &doc["journeys"];
     let cast = ["party", "npcs"].map(|list| campaign["scenario"][list].as_array());
     let cast: Vec<&Value> = cast.into_iter().flatten().flatten().collect();
@@ -937,5 +1030,57 @@ mod tests {
         let sent = crate::session_host::visible_result(&campaign, &campaign, "cy", "player");
         let bonds = sent["session"]["journey"]["bonds"].as_array().unwrap();
         assert_eq!(bonds.len(), 1, "{sent}");
+    }
+
+    #[test]
+    fn what_two_players_write_to_each_other_stays_between_them() {
+        let book = json!({"bonds": [{"id": "pact", "label": "Pact", "seen": "both"}]});
+        let words = json!({"value": "by night", "between": ["ada", "bo"]});
+        let held = |by: &str, on: &str, waits: i64| json!({"power": "storm", "by": by, "on": on, "waits": waits});
+        let campaign = json!({"session": {"document": {"journeys": book},
+            "journey": {"held": [held("ada", "cy", 1), held("ada", "cy", 0), held("ada", "bo", 0)]},
+            "pause": {"prompt": "Pact: by night", "without_words": "Pact", "between": ["ada", "bo"]},
+            "projection": [{"locals_meta": {"words": words}}],
+            "frames": [{"locals": {"words": "by night", "whom": "bo"}, "locals_meta": {"words": words},
+                "mem": {"1": {"value": {"text": "by night"}}}}]}});
+        let read = |seat: &str| {
+            let sent = crate::session_host::project_campaign(&campaign, seat, "player");
+            let applied = crate::session_host::visible_result(&campaign, &campaign, seat, "player");
+            assert_eq!(sent["session"], applied["session"]);
+            let held = sent["session"]["journey"]["held"].as_array().unwrap().len();
+            (
+                sent.to_string().contains("by night"),
+                sent["session"]["pause"]["prompt"].clone(),
+                held,
+            )
+        };
+        assert_eq!(read("ada"), (true, json!("Pact: by night"), 3));
+        assert_eq!(read("bo"), (true, json!("Pact: by night"), 1));
+        assert_eq!(read("cy"), (false, json!("Pact"), 1));
+    }
+
+    #[test]
+    fn who_follows_keeps_no_bond_with_somebody_not_met_and_people_know_what_holds_from_the_start() {
+        let doc = json!({"journeys": {"bonds": [
+            {"id": "debt", "label": "A debt", "with": "people", "starts": 2}]}});
+        let cast = |away: bool| {
+            json!({"ada": {"kind": "pc"}, "keeper": {"kind": "npc", "hidden": away},
+            "clerk": {"kind": "npc"}})
+        };
+        let mut campaign = json!({"document": doc, "session": {"journey": {
+            "party": ["ada"], "cast": cast(true)}}});
+        assert!(known_to(&campaign, "keeper").is_empty());
+        assert_eq!(known_to(&campaign, "clerk").len(), 1);
+        let book = Journeys::shared(&doc).unwrap().unwrap();
+        let state = campaign["session"]["journey"].as_object_mut().unwrap();
+        succeed(&book, state, "ada", &|_| false);
+        let mut shown = Map::new();
+        add_shown(&mut shown, &book, state, "ada");
+        assert_eq!(shown["bonds"].as_array().unwrap().len(), 1, "{shown:?}");
+        state.insert("cast".into(), cast(false));
+        assert_eq!(strength(&book, state, "debt", "ada", "keeper"), 0);
+        add_shown(&mut shown, &book, state, "ada");
+        assert!(!json!(shown).to_string().contains("keeper"));
+        assert!(known_to(&campaign, "keeper").is_empty());
     }
 }

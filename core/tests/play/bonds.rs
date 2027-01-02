@@ -161,6 +161,15 @@ fn a_bond_is_made_in_words_and_resolved_once() {
 
     table.play("ada", "bind-vow", &["Bo", "I will find your boat"]);
     table.reload();
+    // The host leaves the words out for every other seat by these marks.
+    let asked = table.session();
+    assert_eq!(asked["pause"]["between"], json!(["ada", "bo"]));
+    assert_eq!(
+        asked["pause"]["without_words"],
+        "A vow, with Ada. Do you agree?"
+    );
+    let meta = &asked["frames"][0]["locals_meta"]["words"];
+    assert_eq!(meta["between"], json!(["ada", "bo"]));
     answer(&table, "bo", "I agree");
     let held = table.panel("bo")["journey"]["bonds"][0].clone();
     assert_eq!(held["words"], "I will find your boat");
