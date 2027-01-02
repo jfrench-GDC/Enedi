@@ -1,6 +1,7 @@
 //! M20. Talk that the rules limit: a message goes to the seats it is for, may not
 //! say certain words, and is paid for only once it is sent.
 
+use enedi_core::native_host::NativeHost;
 use serde_json::{json, Value};
 
 use crate::projects::{
@@ -138,4 +139,40 @@ fn a_message_that_cannot_be_private_is_not_published() {
     let words = json!({"options": signs, "tell": {"who": "next", "most": 1}});
     assert!(faults(words).contains("only a written message"));
     assert!(faults(json!({"write": 9, "tell": {}})).contains("who hears the answer"));
+}
+
+/// All that the table's own address gives a player who joins without a screen.
+fn joined(table: &Project, seat: &str) -> String {
+    let folder = Folder::new();
+    let path = folder.path().join("table.sqlite");
+    let host = NativeHost::open(path.to_str().unwrap(), "joined", table.engine.campaign()).unwrap();
+    host.request(json!({"op": "tokens", "host_token": "host", "guest_token": "guest"}))
+        .unwrap();
+    let joined = host
+        .client_request(
+            json!({"op": "join", "connection_id": "phone", "token": "guest",
+            "seat": seat, "claim_id": "claim"}),
+        )
+        .unwrap();
+    let seen = host
+        .client_request(json!({"op": "project", "connection_id": "phone",
+            "connection_token": joined["connection_token"]}))
+        .unwrap();
+    joined.to_string() + &seen.to_string()
+}
+
+#[test]
+fn a_rule_that_goes_on_after_a_message_keeps_it_between_the_two() {
+    let question = json!({"write": 40, "tell": {"who": "next"}});
+    let then = json!({"op": "choice", "as": "fair", "type": "text", "prompt": "Was that fair?",
+        "ask": {"who": "previous"}, "options": [{"id": "yes", "label": "Quite fair"}]});
+    let table = seated(&hinting_then(question, then));
+    table.play("hint", "ada", json!({}));
+    table.play(&send(&table), "ada", json!({"text": "salt water"}));
+    for seat in ["ada", "bo"] {
+        assert!(joined(&table, seat).contains("salt water"), "{seat}");
+    }
+    let others = joined(&table, "cy");
+    assert!(others.contains("Was that fair?"), "{others}");
+    assert!(!others.contains("salt water"), "{others}");
 }
