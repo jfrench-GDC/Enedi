@@ -278,6 +278,8 @@ pub struct Studio {
     pub desk_reaction: Option<String>,
     pub desk_terminal_dismissed: bool,
     pub desk_reset_confirm: bool,
+    /// The moments this table can go back to are listed.
+    pub desk_going_back: bool,
     pub desk_at: Option<web_time::Instant>,
     /// The open page of the player rail or the GM desk. Empty uses that face's first page.
     pub desk_tab: String,
@@ -650,6 +652,7 @@ impl Studio {
             desk_reaction: None,
             desk_terminal_dismissed: false,
             desk_reset_confirm: false,
+            desk_going_back: false,
             desk_at: None,
             desk_tab: String::new(),
             gm_world: None,
