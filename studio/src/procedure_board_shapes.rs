@@ -687,3 +687,39 @@ pub(super) fn tiles(s: &Studio, k: &Kit, board: &Value, path: &str) -> Option<El
         },
     )))
 }
+
+/// Where a place is drawn on a board of places joined by ways. Rules never read it.
+pub(super) fn drawn(
+    s: &Studio,
+    k: &Kit,
+    held: &Value,
+    set: impl Fn(&mut Studio, &str, Value) + Clone + 'static,
+) -> El {
+    let mut line = row().w_full().gap(10.0).flex_wrap();
+    for (n, key, label) in [
+        (0, "across", "Drawn this far across"),
+        (1, "down", "and this far down"),
+    ] {
+        let (set, now) = (set.clone(), held["drawn"].clone());
+        line = line.child(pickers::number(
+            k,
+            s,
+            &format!("play-board-place-{key}"),
+            label,
+            held["drawn"][n].as_i64().unwrap_or(0),
+            0..=40,
+            move |s, to| {
+                let part = |at: usize| match at == n {
+                    true => to,
+                    false => now[at].as_i64().unwrap_or(1),
+                };
+                let at = match to {
+                    0 => Value::Null,
+                    _ => json!([part(0), part(1)]),
+                };
+                set(s, "drawn", at);
+            },
+        ));
+    }
+    line
+}

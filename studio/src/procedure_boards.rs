@@ -385,6 +385,9 @@ fn chosen(s: &Studio, k: &Kit, doc: &Value, board: &Value, path: &str, place: &s
             move |s| more(s, "price", json!({play::MOVE: 1})),
         ));
     }
+    if layout["shape"]["kind"] == "points" {
+        body = body.child(shapes::drawn(s, k, held, set.clone()));
+    }
     let stop = held["stop"] != false;
     let halt = set.clone();
     body = body.child(pickers::switch(

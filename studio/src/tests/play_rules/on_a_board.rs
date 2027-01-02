@@ -428,6 +428,10 @@ fn a_blank_book_joins_places_by_ways_and_draws_hexes() {
     a.click("play-boards-0-layouts-0-spots-add");
     a.click("play-boards-0-layouts-0-spots-add");
     a.words("play-board-place-name", "Mill");
+    a.number("play-board-place-across", 3);
+    a.number("play-board-place-down", 2);
+    let mill = a.doc()["boards"][0]["layouts"][0]["spots"][2].clone();
+    assert_eq!(mill["drawn"], json!([3, 2]), "{mill}");
     // From the mill to the first place, and on by another part of the board.
     flip(&mut a, "play-board-place-way");
     a.click("board-0-at-floor/place");

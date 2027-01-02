@@ -61,9 +61,37 @@ fn cells(layout: &Value) -> (Vec<Cell>, f32, f32) {
     };
     let kind = shape["kind"].as_str().unwrap_or("");
     if kind == "points" {
-        let spots: Vec<&str> = rows(layout, "spots")
-            .filter_map(|row| row["id"].as_str())
+        let all: Vec<&Value> = rows(layout, "spots")
+            .filter(|row| row["id"].is_string())
+            .take(MOST)
             .collect();
+        let put = |row: &Value| {
+            let part = |n: usize| row["drawn"][n].as_u64().map(|n| n.clamp(1, 40) as f32);
+            Some((part(0)?, part(1)?))
+        };
+        if all.iter().any(|row| put(row).is_some()) {
+            // Those without a spot of their own wait in a row underneath.
+            let placed = all.iter().filter_map(|row| put(row));
+            let (wide, high) = placed.fold((1.0_f32, 1.0_f32), |most, at| {
+                (most.0.max(at.0), most.1.max(at.1))
+            });
+            let mut waiting = 0.0;
+            let mut low = high;
+            let mut found = Vec::new();
+            for row in &all {
+                let at = put(row).unwrap_or_else(|| {
+                    let at = (waiting % wide + 1.0, high + 1.0 + (waiting / wide).floor());
+                    waiting += 1.0;
+                    at
+                });
+                low = low.max(at.1);
+                let spot = row["id"].as_str().unwrap_or("");
+                found.push(cell(spot, (at.0, at.1 - 0.4)));
+            }
+            // Room for the names beside the outer places and under the lowest.
+            return (found, wide + 1.0, low + 0.6);
+        }
+        let spots: Vec<&str> = all.iter().filter_map(|row| row["id"].as_str()).collect();
         let count = spots.len().max(1);
         // Nobody has said where they are, so they stand in a ring.
         let round = (count as f32 * 1.6 / std::f32::consts::TAU).max(1.0);
@@ -124,7 +152,7 @@ fn called(piece: &Value) -> String {
 }
 
 /// What a crossing says of itself, when an author named it.
-fn bars(board: &Value, found: &[Cell], size: f32, k: &Kit) -> Shape {
+fn bars(board: &Value, found: &[Cell], size: f32, k: &Kit, apart_all: bool) -> Shape {
     let shut = match k.dark {
         true => shell::dark_kicker(),
         false => shell::brass(),
@@ -141,10 +169,17 @@ fn bars(board: &Value, found: &[Cell], size: f32, k: &Kit) -> Shape {
         let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
         let apart = dx.hypot(dy).max(0.1);
         let middle = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
-        if apart > size * 1.5 {
-            // A way between places that do not touch is drawn from one to the other.
-            let width = if link["open"] == true { 2.0 } else { 0.0 };
-            shape = shape.line(a, b, width, LineCap::Round, shut.alpha(0.6));
+        if apart_all || apart > size * 1.5 {
+            // A way between places that do not touch is drawn from one to the other,
+            // and faintly, with a bar across it, while it is shut.
+            let open = link["open"] == true;
+            let color = shut.alpha(if open { 0.6 } else { 0.25 });
+            shape = shape.line(a, b, 2.0, LineCap::Round, color);
+            if !open {
+                let side = [-dy / apart * size * 0.16, dx / apart * size * 0.16];
+                let end = |part: f32| [middle[0] + side[0] * part, middle[1] + side[1] * part];
+                shape = shape.line(end(-1.0), end(1.0), 4.0, LineCap::Butt, shut);
+            }
             continue;
         }
         // A bar across the way, whole when it is shut and two ends when it is open.
@@ -199,6 +234,18 @@ pub fn draw(k: &Kit, drawn: &Drawn) -> El {
             ));
         }
         page = page.child(one(k, drawn, layout, &found, wide, high));
+    }
+    let kinds = kinds(drawn.board);
+    if kinds.len() > 1 {
+        let mut key = row().gap(12.0).flex_wrap();
+        for (n, kind) in kinds.iter().enumerate() {
+            let mark = counter(k, n, 14.0, String::new()).a11y_hidden();
+            let name = text(kind.to_string())
+                .font(shell::sans(k, 12.0))
+                .color(shell::quiet(k));
+            key = key.child(row().gap(5.0).items_center().child(mark).child(name));
+        }
+        page = page.child(key);
     }
     page
 }
@@ -292,8 +339,18 @@ fn tiles(
 fn one(k: &Kit, drawn: &Drawn, layout: &Value, found: &[Cell], wide: f32, high: f32) -> El {
     let size = (drawn.width / wide).clamp(14.0, 54.0).floor();
     let touching = layout["shape"]["kind"] != "points";
-    let round = layout["shape"]["kind"] == "squares" || layout["shape"]["grid"] == "squares";
+    let square = layout["shape"]["kind"] == "squares" || layout["shape"]["grid"] == "squares";
+    let fills = match (touching, square) {
+        (false, _) => (30.0 / size).min(0.9),
+        (true, true) => 1.0,
+        (true, false) => 0.9,
+    };
     let mut ground = el().size(wide * size, high * size).directional_focus();
+    let ways = || {
+        el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .shape(bars(drawn.board, found, size, k, !touching))
+            .a11y_hidden()
+    };
     if !touching {
         let under = lanes(layout, found, size, shell::quiet(k));
         ground = ground.child(
@@ -301,12 +358,13 @@ fn one(k: &Kit, drawn: &Drawn, layout: &Value, found: &[Cell], wide: f32, high: 
                 .shape(under)
                 .a11y_hidden(),
         );
+        ground = ground.child(ways());
     }
     for cell in found {
         if cell.spot["gone"] == true && !drawn.spots.contains_key(&cell.place) {
             continue;
         }
-        ground = ground.child(place(k, drawn, cell, size, if round { 1.0 } else { 0.9 }));
+        ground = ground.child(place(k, drawn, cell, size, (fills, touching)));
     }
     let (under, on_tiles) = tiles(k, drawn, layout, found, size);
     let covered = !under.is_empty();
@@ -315,7 +373,7 @@ fn one(k: &Kit, drawn: &Drawn, layout: &Value, found: &[Cell], wide: f32, high: 
     }
     for cell in &on_tiles {
         let part = cell.spot["part"].as_f64().unwrap_or(0.5) as f32;
-        ground = ground.child(place(k, drawn, cell, size, part));
+        ground = ground.child(place(k, drawn, cell, size, (part, true)));
     }
     // A cell that can be chosen stays within reach when a tile lies on it.
     for cell in found.iter().filter(|_| covered) {
@@ -336,14 +394,57 @@ fn one(k: &Kit, drawn: &Drawn, layout: &Value, found: &[Cell], wide: f32, high: 
             );
         }
     }
-    ground.child(
-        el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .shape(bars(drawn.board, found, size, k))
-            .a11y_hidden(),
-    )
+    if touching {
+        return ground.child(ways());
+    }
+    // The names stand under the places, over the ways between them.
+    for cell in found {
+        let name = cell.spot["name"].as_str().unwrap_or("");
+        if !name.is_empty() {
+            let wide = (size * 1.9).max(62.0);
+            ground = ground.child(
+                row()
+                    .absolute(cell.at.0 * size - wide / 2.0, cell.at.1 * size + 16.0)
+                    .w(wide)
+                    .justify_center()
+                    .a11y_hidden()
+                    .child(
+                        text(name.to_string())
+                            .font(shell::sans(k, 10.5))
+                            .color(shell::quiet(k))
+                            .align(rune::Align::Center),
+                    ),
+            );
+        }
+    }
+    ground
 }
 
-fn place(k: &Kit, drawn: &Drawn, cell: &Cell, size: f32, fills: f32) -> El {
+/// The kinds of piece on a board, which each have a shape of their own.
+fn kinds(board: &Value) -> Vec<&str> {
+    let mut kinds: Vec<&str> = rows(board, "pieces")
+        .filter(|piece| piece["at"].is_string())
+        .filter_map(|piece| piece["name"].as_str())
+        .collect();
+    kinds.sort_unstable();
+    kinds.dedup();
+    kinds
+}
+
+/// One piece, with a letter for whose it is.
+fn counter(k: &Kit, kind: usize, size: f32, letter: String) -> El {
+    let (round, full) = (kind.is_multiple_of(2), kind % 4 < 2);
+    let fill = if full { shell::brass() } else { shell::bone() };
+    let ink = if full { shell::bone() } else { shell::brass() };
+    el().size(size, size)
+        .center()
+        .radius(if round { size / 2.0 } else { 1.0 })
+        .border(1.5, shell::brass())
+        .fill(fill)
+        .child(text(letter).font(shell::sans(k, size * 0.62)).color(ink))
+}
+
+fn place(k: &Kit, drawn: &Drawn, cell: &Cell, size: f32, (fills, named): (f32, bool)) -> El {
     let accent = match k.dark {
         true => shell::dark_kicker(),
         false => shell::brass(),
@@ -381,10 +482,13 @@ fn place(k: &Kit, drawn: &Drawn, cell: &Cell, size: f32, fills: f32) -> El {
         plate = plate.border(3.0, accent);
     }
     if !here.is_empty() {
-        let token = (size * 0.56 / (here.len() as f32).sqrt()).max(9.0);
+        let kinds = kinds(drawn.board);
+        let token = (side * if named { 0.56 } else { 0.8 } / (here.len() as f32).sqrt()).max(9.0);
         let mut stand = row().gap(1.0).center().flex_wrap();
         for piece in here.iter().take(4) {
             let who = piece["whose"].as_str().filter(|who| !who.is_empty());
+            let name = piece["name"].as_str().unwrap_or("");
+            let kind = kinds.iter().position(|kind| *kind == name).unwrap_or(0);
             let shown = letter(who.or(piece["name"].as_str()).unwrap_or(""));
             // A tick on the rim shows which way it faces.
             let hexes = drawn.board["layouts"].as_array().is_some_and(|rows| {
@@ -406,18 +510,7 @@ fn place(k: &Kit, drawn: &Drawn, cell: &Cell, size: f32, fills: f32) -> El {
                     .shape(Shape::new().line(end(0.34), end(0.62), wide, LineCap::Round, accent))
                     .a11y_hidden()
             });
-            stand = stand.child(
-                el().size(token, token)
-                    .children(tick)
-                    .center()
-                    .radius(token / 2.0)
-                    .fill(shell::brass())
-                    .child(
-                        text(shown)
-                            .font(shell::sans(k, token * 0.62))
-                            .color(shell::bone()),
-                    ),
-            );
+            stand = stand.child(counter(k, kind, token, shown).children(tick));
         }
         plate = plate.child(stand);
     } else if let Some(piece) = ghosts.first() {
@@ -434,7 +527,7 @@ fn place(k: &Kit, drawn: &Drawn, cell: &Cell, size: f32, fills: f32) -> El {
                         .color(shell::quiet(k)),
                 ),
         );
-    } else if !name.is_empty() && size >= 34.0 {
+    } else if !name.is_empty() && size >= 34.0 && named {
         plate = plate.child(
             text(name.chars().take(3).collect::<String>())
                 .font(shell::sans(k, 11.0))

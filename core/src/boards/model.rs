@@ -391,6 +391,10 @@ pub struct Spot {
     /// Where a named point of a measured layout is.
     #[serde(default)]
     pub at: Option<Point>,
+    /// Where a place that is joined by ways is drawn, across and down from 1. It is
+    /// only a picture, and no rule reads it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawn: Option<[u8; 2]>,
 }
 
 impl Spot {
@@ -411,6 +415,7 @@ impl Spot {
             tags: Vec::new(),
             marks: Vec::new(),
             at: None,
+            drawn: None,
         }
     }
 }
