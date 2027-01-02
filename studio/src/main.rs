@@ -11285,6 +11285,16 @@ mod tests {
         }
         assert!(rt.find("design-save").is_some());
         assert!(rt.find("design-close").is_some());
+        // The game stays on screen beside the editor: the story and the message box.
+        assert!(rt.find("desk-main").is_some(), "the story is hidden");
+        let (say, _) = rt.presented("desk-say").expect("the message box is hidden");
+        let (main, _) = rt.presented("desk-main").expect("the story");
+        assert!(main[2] > 300.0, "the story has no room: {main:?}");
+        let (sheet, _) = rt.presented("design-sheet").expect("the editor");
+        assert!(
+            say[0] + say[2] <= sheet[0],
+            "the editor covers the message box"
+        );
         assert!(rt.find("design-field-place.name").is_some());
         click(&mut rt, "design-tab-aims");
         assert!(rt.find("design-add-aim").is_some());

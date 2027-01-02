@@ -65,11 +65,7 @@ pub fn panes(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> (El, El, El) {
         }
     }
     let story = story(s, k);
-    let main = if s.editor_open {
-        crate::design::sheet(s, k)
-    } else {
-        story
-    };
+    let main = crate::design::sheet(s, k, story);
     (col().w(0.0), main, rail(s, k))
 }
 
