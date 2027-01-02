@@ -262,6 +262,13 @@ fn a_blank_book_has_a_phase_that_is_played_when_it_is_chosen() {
     a.click("play-turns-add");
     a.words("play-turns-phases-0-label", "Market");
     a.words("play-turns-phases-1-label", "Feast");
+    // A phase for the start of the game has to have one after it that stays.
+    by_keyboard(&mut a, "play-turns-phases-0-when-first");
+    assert_eq!(a.doc()["turns"]["phases"][0]["when"], "first");
+    a.click("play-turns-phases-1-remove");
+    assert!(a.doc()["turns"]["phases"][0]["when"].is_null());
+    a.click("play-turns-add");
+    a.words("play-turns-phases-1-label", "Feast");
     by_keyboard(&mut a, "play-turns-phases-1-when-chosen");
     a.click("play-turns-phases-1-order-choosers");
     a.click("play-turns-phases-1-until-passed");

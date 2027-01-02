@@ -544,3 +544,197 @@ fn the_winner_of_a_trick_goes_first_and_a_rule_ends_the_hand() {
     let why = text(refused_publication(&open));
     assert!(why.contains("this phase never ends"), "{why}");
 }
+
+/// What players settle as a game begins: the cards they keep.
+fn voyage() -> Value {
+    let cards: Vec<String> = (0..12).map(|n| format!("find-{n}")).collect();
+    let rows: Vec<Value> = cards
+        .iter()
+        .map(|id| json!({"id": id, "label": id}))
+        .collect();
+    let keep = json!([
+        {"op": "choice", "as": "again", "prompt": "Take one more card?", "type": "boolean", "options": [
+            {"id": "yes", "label": "Yes", "value": true}, {"id": "no", "label": "No", "value": false}]},
+        branch(
+            ref_to("again"),
+            json!([{"op": "draw", "from": "deck", "to": "hand", "count": 1}]),
+            json!([])
+        ),
+    ]);
+    let season = calc_gte("resource.season", 2);
+    book(
+        "voyage",
+        json!([
+            action("keep", keep, json!({})),
+            action(
+                "sail-on",
+                json!([
+                    adjust("season", 1, json!({})),
+                    {"op": "adjust", "resource": "crew", "set": lit(3)}
+                ]),
+                json!({})
+            ),
+            action("work", json!([adjust("crew", -1, json!({}))]), json!({})),
+            action(
+                "harvest",
+                json!([adjust("crew", 1, json!({}))]),
+                json!({"available": season})
+            ),
+            action(
+                "trade",
+                json!([
+                    {"op": "choice", "as": "joins", "prompt": "Trade as well?", "type": "boolean",
+                        "ask": {"who": "others"}, "options": [
+                        {"id": "yes", "label": "Yes", "value": true}, {"id": "no", "label": "No", "value": false}]},
+                    adjust("crew", 1, json!({"target": {"asked": "joins", "gave": "yes"}})),
+                ]),
+                json!({})
+            ),
+        ]),
+        json!({
+            "resources": [
+                resource("season", 1, 4, "personal", json!({})),
+                resource("crew", 3, 9, "personal", json!({"other_write": true})),
+            ],
+            "presents": {"studio_piles": {"deck": "Deck", "hand": "Hand"}},
+            "cards": rows,
+            "zones": [
+                {"id": "deck", "owner": "shared", "initial": cards, "visibility": "gm"},
+                {"id": "hand", "owner": "personal", "initial": [], "visibility": "owner"},
+            ],
+            "turns": {
+                "phases": [
+                    {"id": "begin", "label": "Begin", "who": "each", "when": "first", "actions": ["keep"]},
+                    {"id": "sail", "label": "Sail", "who": "each", "until": "passed",
+                        "actions": ["sail-on", "work", "harvest", "trade"]},
+                ],
+                "kinds": [{"id": "keep", "label": "starting hand", "limit": 1, "must": true, "actions": ["keep"]}],
+            },
+            "journeys": {"version": 1, "cards": {"shuffled": ["deck"], "deals": [
+                {"from": "deck", "to": "hand", "count": 2}]}},
+        }),
+    )
+}
+
+fn calc_gte(name: &str, than: i64) -> Value {
+    json!({"calc": "gte", "of": [{"ref": name}, {"lit": than}]})
+}
+
+#[test]
+fn what_players_settle_first_survives_a_restart_and_is_asked_once() {
+    let table = three_seats(&voyage());
+    let held = |seat: &str| {
+        by_id(&table.view(seat)["zones"], "hand")["count"]
+            .as_i64()
+            .unwrap()
+    };
+    let says = || table.view("ada")["turn"]["says"].s().to_string();
+    table.refuse("work", "ada", json!({}));
+    table.play("keep", "ada", json!({}));
+    // The table stops while the question is open. Nobody is dealt a second hand.
+    table.reload();
+    assert_eq!(["ada", "bo", "cy"].map(held), [2, 2, 2]);
+    table.answer("Yes", "ada");
+    table.reload();
+    assert_eq!(["ada", "bo", "cy"].map(held), [3, 2, 2]);
+    table.refuse("keep", "ada", json!({}));
+    table.play("end-turn", "ada", json!({}));
+    assert_eq!(
+        table.blocked("end-turn", "bo"),
+        "Take a starting hand first"
+    );
+    for seat in ["bo", "cy"] {
+        table.play("keep", seat, json!({}));
+        table.answer("No", seat);
+        table.play("end-turn", seat, json!({}));
+    }
+    assert!(says().contains("Round 1 · Sail"), "{}", says());
+    for seat in ["ada", "bo", "cy"] {
+        table.play("pass-turn", seat, json!({}));
+    }
+    assert!(says().contains("Round 2 · Sail"), "{}", says());
+    table.refuse("keep", "ada", json!({}));
+    table.proof();
+
+    for (at, when, why) in [
+        (1, "first", "comes before the others"),
+        (1, "chosen", "always played"),
+        (0, "chosen", "always played"),
+        (0, "later", "choose when"),
+    ] {
+        let mut odd = voyage();
+        odd["procedures"]["turns"]["phases"][at]["when"] = json!(when);
+        let said = text(refused_publication(&odd));
+        assert!(said.contains(why), "{at} {when}: {said}");
+    }
+}
+
+/// Each player has a season of their own, and a pass does not end what others ask.
+#[test]
+fn one_player_moves_on_while_another_is_still_in_the_last_season() {
+    let mut book = voyage();
+    book["procedures"]["turns"]["phases"]
+        .as_array_mut()
+        .unwrap()
+        .remove(0);
+    book["procedures"]["turns"]
+        .as_object_mut()
+        .unwrap()
+        .remove("kinds");
+    let table = three_seats(&book);
+    let crew = || ["ada", "bo", "cy"].map(|seat| table.balance("crew", seat).as_i64().unwrap());
+    for seat in ["ada", "bo", "cy"] {
+        table.play("work", seat, json!({}));
+        table.play("end-turn", seat, json!({}));
+    }
+    // Only the one who moves on gets the crew back, and what comes with the season.
+    table.play("sail-on", "ada", json!({}));
+    assert_eq!(crew(), [3, 2, 2]);
+    table.play("harvest", "ada", json!({}));
+    table.play("end-turn", "ada", json!({}));
+    table.reload();
+    table.refuse("harvest", "bo", json!({}));
+    table.play("pass-turn", "bo", json!({}));
+    // Bo has passed, and can still join in when Cy trades.
+    table.play("trade", "cy", json!({}));
+    table.reload();
+    table.refuse("work", "bo", json!({}));
+    table.answer("Yes", "bo");
+    table.answer("No", "ada");
+    assert_eq!(crew(), [4, 3, 2]);
+    assert_eq!(acting(&table), ["Cy"], "the turn is still Cy's");
+}
+
+/// A bid goes the other way round until the rest pass one after another.
+#[test]
+fn a_bid_after_a_pass_starts_the_count_again() {
+    let authored = book(
+        "auction",
+        json!([action(
+            "bid",
+            json!([{"op": "advance", "track": "price", "amount": 1}]),
+            json!({})
+        )]),
+        json!({"tracks": [{"id": "price", "label": "Price", "min": 0, "max": 9, "initial": 0}],
+            "turns": {"phases": [{"id": "bid", "label": "Bid", "who": "each", "order": "reverse",
+                "until": "in_a_row"}]}}),
+    );
+    let table = three_seats(&authored);
+    let round = || table.view("ada")["turn"]["round"].as_i64().unwrap();
+    assert_eq!(acting(&table), ["Cy"], "the last seat begins");
+    table.play("bid", "cy", json!({}));
+    table.play("end-turn", "cy", json!({}));
+    table.play("pass-turn", "bo", json!({}));
+    table.play("pass-turn", "ada", json!({}));
+    table.reload();
+    // Two passes are not three, and a bid now takes them back.
+    assert_eq!(round(), 1);
+    table.play("bid", "cy", json!({}));
+    table.play("end-turn", "cy", json!({}));
+    table.play("pass-turn", "bo", json!({}));
+    table.play("pass-turn", "ada", json!({}));
+    assert_eq!(round(), 1);
+    table.play("pass-turn", "cy", json!({}));
+    assert_eq!(round(), 2);
+    table.proof();
+}

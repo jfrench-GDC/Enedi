@@ -49,8 +49,10 @@ pub const ACTS: [&str; 2] = ["each", "everyone"];
 /// Orders that only need to know how the seats sit. Another is `{"by": number}`.
 /// `choosers` has whoever chose the phase act first.
 pub const ORDERS: [&str; 3] = ["reverse", "rotate", "choosers"];
-/// The one field of `when`: the phase waits until somebody chooses it.
+/// A phase that waits until somebody chooses it.
 pub const CHOSEN: &str = "chosen";
+/// A phase of the first round alone, for what players settle as a game begins.
+pub const FIRST: &str = "first";
 
 /// What a `turn` step can do. The first five are about one seat.
 pub const DOES: [&str; 8] = [
@@ -605,16 +607,21 @@ impl Now<'_> {
         self.stop.clear();
         self.up = None;
         self.ranked = Value::Null;
-        // A phase nobody chose is not played. The first one always is.
+        // A phase nobody chose is not played, nor the opening in a later round.
         let asked = |row: &Value| {
             let id = row["id"].as_str().unwrap_or("");
-            row["when"] != CHOSEN || self.chose.get(id).is_some_and(|seats| !seats.is_empty())
+            match row["when"].as_str() {
+                Some(CHOSEN) => self.chose.get(id).is_some_and(|seats| !seats.is_empty()),
+                Some(FIRST) => self.round == 1,
+                _ => true,
+            }
         };
         let next = (self.at + 1..self.rows.len()).find(|at| asked(&self.rows[*at]));
         match next.filter(|_| !round) {
             Some(at) => self.at = at,
             None => {
-                self.at = 0;
+                let opens = |row: &Value| row["when"].is_null();
+                self.at = self.rows.iter().position(opens).unwrap_or(0);
                 self.round += 1;
                 self.chose.clear();
                 self.start_again(&["round"], None);
@@ -804,6 +811,9 @@ pub fn faults(document: &Value, actions: &BTreeSet<String>) -> Vec<(String, &'st
         fault("turns.phases".into(), "a round needs at least one phase");
     }
     let mut seen = BTreeSet::new();
+    let always = phases(document)
+        .iter()
+        .position(|row| row["when"].is_null());
     for (index, phase) in phases(document).iter().enumerate() {
         let at = format!("turns.phases.{index}");
         for key in phase.as_object().into_iter().flatten().map(|(key, _)| key) {
@@ -832,10 +842,14 @@ pub fn faults(document: &Value, actions: &BTreeSet<String>) -> Vec<(String, &'st
             );
         }
         let when = &phase["when"];
-        if !when.is_null() && when != CHOSEN {
+        if !when.is_null() && when != CHOSEN && when != FIRST {
             fault(format!("{at}.when"), "choose when this phase is played");
-        } else if when == CHOSEN && index == 0 {
-            fault(format!("{at}.when"), "the first phase is always played");
+        } else if when == CHOSEN && always.is_none_or(|always| index < always) {
+            let text = "a round begins with a phase that is always played";
+            fault(format!("{at}.when"), text);
+        } else if when == FIRST && always.is_none_or(|always| always < index) {
+            let text = "a phase of the first round alone comes before the others";
+            fault(format!("{at}.when"), text);
         }
         let passes = until.as_str().is_some_and(|until| until != "ended");
         if !phase["after_pass"].is_null() && !passes {

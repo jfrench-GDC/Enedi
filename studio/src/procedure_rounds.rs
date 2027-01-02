@@ -24,6 +24,8 @@ const WHEN: &[(&str, &str)] = &[
     ("", "Every round"),
     ("chosen", "Only when somebody chooses it"),
 ];
+/// The same for a phase that the game can begin with.
+const OPENING: &[(&str, &str)] = &[("", "Every round"), ("first", "Only as the game begins")];
 
 /// When a phase of turns is over.
 const UNTIL: &[(&str, &str)] = &[
@@ -72,6 +74,10 @@ fn one_of(
                 {
                     // Nobody passes here, so nothing is left open after a pass.
                     write(s, &format!("{phase}/after_pass"), None);
+                }
+                if to.ends_with("/when") {
+                    let rows = phases(s);
+                    keep(s, rows);
                 }
             },
         ));
@@ -182,10 +188,25 @@ fn phases(s: &Studio) -> Vec<Value> {
     rows.as_array().cloned().unwrap_or_default()
 }
 
+/// How many phases at the start are only for the first round.
+fn openings(rows: &[Value]) -> usize {
+    rows.iter().take_while(|row| row["when"] == "first").count()
+}
+
 /// Keep these phases. A round with none is no round, so the book drops it.
 fn keep(s: &mut Studio, mut rows: Vec<Value>) {
-    if let Some(first) = rows.first_mut().and_then(Value::as_object_mut) {
-        // A round needs somewhere to begin, so its first phase is always played.
+    // What only the first round has comes first. A round needs somewhere to begin,
+    // so the phase after that is always played.
+    let opening = openings(&rows).min(rows.len().saturating_sub(1));
+    for row in rows.iter_mut().skip(opening) {
+        if let Some(row) = row
+            .as_object_mut()
+            .filter(|row| row.get("when") == Some(&json!("first")))
+        {
+            row.remove("when");
+        }
+    }
+    if let Some(first) = rows.get_mut(opening).and_then(Value::as_object_mut) {
         first.remove("when");
         if first.get("order").is_some_and(|order| order == "choosers") {
             first.remove("order");
@@ -320,15 +341,25 @@ fn card(
         "Name",
         name,
     ));
-    if at > 0 {
+    let rounds = rows_of(&doc["turns"]["phases"])
+        .cloned()
+        .collect::<Vec<_>>();
+    let opens = openings(&rounds) >= at;
+    if !opens || at + 1 < rounds.len() {
         let now = phase["when"].as_str().unwrap_or("");
         body = body.child(one_of(
             k,
             "When it is played",
             &format!("{path}/when"),
-            WHEN,
+            if opens { OPENING } else { WHEN },
             now,
         ));
+        if now == "first" {
+            body = body.child(paper::support(
+                k,
+                "Use it for what players settle before the game goes on, such as which cards they keep. Later rounds leave it out.",
+            ));
+        }
         if now == "chosen" {
             body = body.child(paper::support(
                 k,

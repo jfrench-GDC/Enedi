@@ -48,6 +48,7 @@ fn raid(words: [&str; 3]) -> Value {
             ),
             action("reveal", json!([seat("show", json!({}))]), json!({})),
             action("strike", json!([seat("out", other())]), json!({})),
+            action("yield", json!([seat("out", json!({}))]), json!({})),
             action(
                 "join",
                 json!([seat("team", json!({"team": second}))]),
@@ -171,6 +172,13 @@ fn whoever_is_out_takes_no_turn_and_the_round_goes_on() {
     assert_eq!(table.view("ada")["turn"]["round"], 2);
     table.play("count", "cy", json!({}));
     assert_eq!(table.balance("score", "cy"), 5);
+    // Cy gives up, and the two who are left finish the round without them.
+    table.play("yield", "cy", json!({}));
+    assert_eq!(table.blocked("draw", "cy"), "You are out of the game");
+    for seat in ["ada", "di"] {
+        table.play("end-turn", seat, json!({}));
+    }
+    assert_eq!(table.view("ada")["turn"]["round"], 3);
 }
 
 #[test]
@@ -200,7 +208,7 @@ fn a_table_that_cannot_work_is_not_published() {
 }
 
 /// Three characters, where one can be handed to another player.
-fn seance() -> Table {
+fn seance(more: Value) -> Table {
     let mark = json!([{"op": "set", "name": "note", "type": "boolean", "value": lit(true)}]);
     let book = book(
         "seance",
@@ -215,7 +223,7 @@ fn seance() -> Table {
                 json!({})
             ),
         ]),
-        json!({"table": {"stand_in": "anyone"}}),
+        more,
     );
     let saved = Shelf::new().save(&book);
     let table = Table::on_a_shelf("room.json", &[]);
@@ -240,7 +248,7 @@ fn claim(desk: &Desk, seat: &str) -> (u16, Value) {
 
 #[test]
 fn a_character_in_another_hand_refuses_its_own_player() {
-    let mut table = seance();
+    let mut table = seance(json!({"table": {"stand_in": "anyone"}}));
     let (first, second) = (table.seat("alpha"), table.seat("beta"));
     assert_eq!(
         claim(&first, "beta").0,
@@ -279,4 +287,31 @@ fn a_character_in_another_hand_refuses_its_own_player() {
     assert_eq!(claim(&second, "beta").1["seat"], "beta");
     assert_eq!(claim(&first, "gamma").0, 200);
     assert_eq!(act(&first, "mark", "c7", json!({})).0, 200);
+}
+
+/// One player with two characters. What tires one of them leaves the other its move.
+#[test]
+fn each_character_of_one_player_has_a_move_of_its_own() {
+    let mut table = seance(json!({
+        "table": {"each": 2},
+        "turns": {"phases": [{"id": "act", "label": "Act", "who": "everyone"}],
+            "kinds": [{"id": "move", "label": "move", "limit": 1, "actions": ["mark"]}]},
+    }));
+    let (first, second) = (table.seat("alpha"), table.seat("gamma"));
+    assert_eq!(act(&first, "mark", "m1", json!({})).0, 200);
+    let (status, said) = act(&first, "mark", "m2", json!({}));
+    assert!(status >= 400, "{said}");
+    let (status, said) = claim(&first, "beta");
+    assert_eq!((status, said["seat"].s()), (200, "beta"), "{said}");
+    table.stop();
+    table.start();
+    first.moved_to(table.address());
+    second.moved_to(table.address());
+    assert_eq!(act(&first, "mark", "m3", json!({})).0, 200);
+    assert!(act(&first, "mark", "m4", json!({})).0 >= 400);
+    assert!(
+        claim(&second, "beta").0 >= 400,
+        "that one is the first player's"
+    );
+    assert_eq!(act(&second, "mark", "m5", json!({})).0, 200);
 }
