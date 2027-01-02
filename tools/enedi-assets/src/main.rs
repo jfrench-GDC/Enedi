@@ -20,7 +20,9 @@ const USAGE: &str = "cargo enedi-assets <command>
   play-art BUNDLE                Cut the demo's art from the Enedi-Mobile design bundle.
   poster                         Cut the phone poster from the Studio film. Needs ffmpeg.
   icon SVG PNG [SIZE]            Draw the app icon on bone.
-  content FROM TO ALLOWLIST      Copy the games and rulebooks that ship with the app.";
+  ico SVG ICO                    Draw the app icon for Windows, in every size it shows.
+  content FROM TO ALLOWLIST      Copy the games and rulebooks that ship with the app.
+  listing FOLDER FILE            Write down each file of a package with its digest, to compare two builds.";
 
 fn root() -> PathBuf {
     let here = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -86,6 +88,11 @@ fn run(args: &[&str]) -> Result<String, String> {
         ["content", from, to, list] => {
             let copied = content::pack(Path::new(from), Path::new(to), Path::new(list))?;
             Ok(format!("{copied} content files"))
+        }
+        ["ico", svg, ico] => pictures::ico(Path::new(svg), Path::new(ico)).map(|()| (*ico).into()),
+        ["listing", folder, file] => {
+            let count = content::listing(Path::new(folder), Path::new(file))?;
+            Ok(format!("{count} files in {file}"))
         }
         _ => Err(USAGE.into()),
     }
