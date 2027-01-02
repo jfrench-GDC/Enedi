@@ -3817,15 +3817,11 @@ impl Runner {
                 let handed = self.mutations[index].clone();
                 self.return_item(&handed);
             }
-            let key = self.mutations[index]
-                .get("key")
-                .cloned()
-                .unwrap_or(json!([]));
-            let before = self.mutations[index]
-                .get("before")
-                .cloned()
-                .unwrap_or(Value::Null);
-            if let Some(items) = key.as_array() {
+            if let Some(items) = self.mutations[index].get("key").and_then(Value::as_array) {
+                let before = self.mutations[index]
+                    .get("before")
+                    .cloned()
+                    .unwrap_or(Value::Null);
                 self.values.insert(py_key(items), before);
             }
             self.mutations[index]["refunded"] = json!(true);

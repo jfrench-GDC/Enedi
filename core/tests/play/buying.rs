@@ -175,6 +175,48 @@ fn a_finished_lot_keeps_its_price() {
     }
 }
 
+/// A player who may pick how many can pick every count the trade allows.
+#[test]
+fn a_chosen_count_is_not_capped_at_fifty() {
+    let ore = json!({"id": "ore", "label": "Ore", "gives": [{"resource": "ore"}],
+        "costs": [of("coin", 1)]});
+    let mut parts = stock(json!([ore]));
+    parts["resources"][0] = resource("coin", 99, 99, "personal", json!({}));
+    parts["resources"][1] = resource("ore", 0, 99, "personal", json!({}));
+    let steps = json!([trade(
+        json!({"amount": lit(60), "choose": true, "goods": ["ore"]})
+    )]);
+    let table = seated(json!([action("shop", steps, json!({}))]), parts);
+    table.play("shop", "ada", json!({}));
+    let offered = labels(&table, "ada");
+    assert!(
+        offered.iter().any(|label| label.starts_with("50 ")),
+        "{offered:?}"
+    );
+    assert!(
+        offered.iter().any(|label| label.starts_with("51 ")),
+        "{offered:?}"
+    );
+    assert!(
+        offered.iter().any(|label| label.starts_with("60 ")),
+        "{offered:?}"
+    );
+    assert!(
+        !offered.iter().any(|label| label.starts_with("61 ")),
+        "{offered:?}"
+    );
+    table.reload();
+    table.answer(
+        offered
+            .iter()
+            .find(|label| label.starts_with("51 "))
+            .unwrap(),
+        "ada",
+    );
+    assert_eq!(has(&table, "ada"), [48, 51]);
+    table.proof();
+}
+
 /// What was bought goes back when the action is called off, and so does the price.
 #[test]
 fn calling_it_off_gives_everything_back() {
@@ -204,6 +246,11 @@ fn calling_it_off_gives_everything_back() {
         assert_eq!(table.balance("lamps", "ada"), left);
         let give = table.offers("ada").to_string().contains("give-lamp");
         assert_eq!(give, left == 0);
+        assert!(
+            table.state()["values"].get("[]").is_none(),
+            "{}",
+            table.state()["values"]
+        );
     }
     table.proof();
 }
