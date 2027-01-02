@@ -125,23 +125,23 @@ pub fn assets(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
     let mine = s.assets_mine;
     let kinds: Vec<(&str, AssetKind)> = if mine {
         vec![
-            ("SFX", AssetKind::Sfx),
+            ("Effects", AssetKind::Sfx),
             ("Music", AssetKind::Music),
-            ("Amb", AssetKind::Amb),
+            ("Ambience", AssetKind::Amb),
             ("Art", AssetKind::Art),
             ("Portraits", AssetKind::Portraits),
-            ("Locations", AssetKind::Locations),
+            ("Places", AssetKind::Locations),
             ("Icons", AssetKind::Icons),
-            ("Docs", AssetKind::Docs),
+            ("Documents", AssetKind::Docs),
         ]
     } else {
         vec![
-            ("SFX", AssetKind::Sfx),
+            ("Effects", AssetKind::Sfx),
             ("Music", AssetKind::Music),
-            ("Amb", AssetKind::Amb),
+            ("Ambience", AssetKind::Amb),
             ("Art", AssetKind::Art),
             ("Portraits", AssetKind::Portraits),
-            ("Locations", AssetKind::Locations),
+            ("Places", AssetKind::Locations),
             ("Icons", AssetKind::Icons),
         ]
     };
@@ -258,7 +258,21 @@ pub fn assets(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
             }
         }
         if sounds.is_empty() && pictures.is_empty() {
-            page = page.child(shell::prose(k, "Nothing here. Add one."));
+            page = page.child(crate::parts::empty(
+                k,
+                "assets-empty",
+                if s.archived_view {
+                    "Nothing archived here"
+                } else {
+                    "Nothing on this shelf yet"
+                },
+                if s.archived_view {
+                    "Files you archive from this shelf are kept here."
+                } else {
+                    "Press Add to bring in a file from your computer."
+                },
+                None,
+            ));
         } else {
             if !sounds.is_empty() {
                 page = page.child(shell::card_rows(s, sounds, AUDIO_CARD_W));
