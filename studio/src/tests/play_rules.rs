@@ -4,6 +4,7 @@ use super::*;
 use rune::TextEdit;
 use serde_json::{Value, json};
 
+mod measured;
 mod sealed;
 mod teams_and_roles;
 mod timed;

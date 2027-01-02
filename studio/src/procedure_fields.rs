@@ -102,6 +102,7 @@ pub(super) const STEPS: &[(&str, &str)] = &[
     ("seat", "Change a character's team, role or player"),
     ("unseal", "Open sealed answers"),
     ("each_answer", "Go through the answers"),
+    ("observe", "Write down what happened at the table"),
     ("commit", "Commit changes"),
     ("cancel", "Cancel the action"),
     ("emit", "Teach a fact or announce an event"),
@@ -338,6 +339,7 @@ pub(super) fn entries(op: &str) -> &'static [Entry] {
             entry!("cost", "Marks to pay", Whole(1, 999, 1)),
             entry!("defence", "Defence added on a success", Whole(1, 9999, 1)),
         ],
+        "observe" => talk::entries(),
         op @ ("pay" | "pot") => pay::entries(op),
         op @ ("respond" | "affect") => answers::entries(op),
         op => compose::entries(op),
@@ -359,6 +361,7 @@ fn matters(step: &Value, key: &str) -> bool {
             }
         }
         ("gather" | "select" | "contest", _) => compose::matters(step, key),
+        ("observe", _) => talk::matters(step, key),
         ("pay" | "pot", _) => pay::matters(step, key),
         ("respond" | "affect", _) => answers::matters(step, key),
         ("place", "as") => step["new"] == true,
@@ -552,6 +555,7 @@ pub(super) fn fresh(
             json!({"op":"strike", "attribute":mark, "cost":1, "sides":20, "ac":10, "damage":1})
         }
         "react" => json!({"op":"react", "blow":"", "attribute":mark, "cost":1, "defence":1}),
+        "observe" => talk::fresh(name),
         op @ ("pay" | "pot") => {
             return pay::fresh(op, name, &first("resources"), &first("pots"));
         }
@@ -1228,6 +1232,7 @@ impl Editor<'_> {
             ("gather" | "select" | "recheck" | "contest" | "grade", _) => {
                 self.composing(site, step, key, label, known)
             }
+            ("observe", _) => self.writing_down(site, step, key, label, known),
             ("pay" | "pot", _) => self.paying(site, step, key, label, known),
             ("respond" | "affect", _) => self.answering(site, step, key, label, known),
             ("roll", "modifiers") => self.modifiers(site, now, known),
@@ -2217,6 +2222,7 @@ mod tests {
                 | "repeat"
                 | "unseal"
                 | "each_answer"
+                | "observe"
                 | "reroll"
                 | "target"
                 | "token_draw"

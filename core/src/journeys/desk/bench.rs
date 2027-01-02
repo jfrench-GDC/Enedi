@@ -342,6 +342,10 @@ impl Desk {
             .flatten()
             .map(|row| json!({"id": row["id"], "label": row["label"]}))
             .collect();
+        // The GM picks words that the rules list, where they list any.
+        let allowed = pause["external"]["allowed"].as_array();
+        let words = allowed.into_iter().flatten().filter(|row| row.is_string());
+        options.extend(words.map(|row| json!({"id": row, "label": row})));
         if pause["time"].is_object() {
             options.push(json!({"id": super::TIME_UP, "label": "Time runs out"}));
         }
@@ -349,7 +353,7 @@ impl Desk {
             json!({"who": who, "prompt": pause["prompt"], "rule": pause["procedure"],
             "options": options, "writes": listed["write"].is_i64(),
             "approval": pause["automation"].is_string(),
-            "number": pause["external"].is_object() || own["to"].is_i64()}),
+            "number": (pause["external"].is_object() && allowed.is_none()) || own["to"].is_i64()}),
         )
     }
 
@@ -411,6 +415,9 @@ impl Desk {
             if !known {
                 return Err(format!("{pick} is not one of the answers"));
             }
+        }
+        if pause["external"]["allowed"].is_array() && choice["option"].is_string() {
+            choice = json!({"value": choice["option"]});
         }
         if questions::together(pause)
             || questions::put_to_seats(pause)

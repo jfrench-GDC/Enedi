@@ -2237,6 +2237,7 @@ fn host_ops() -> &'static [&'static str] {
         "choice",
         "unseal",
         "each_answer",
+        "observe",
         "wait",
         "call",
         "repeat",

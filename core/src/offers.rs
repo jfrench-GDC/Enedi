@@ -7,7 +7,10 @@ const TURN_BLOCKED: &str = "Resolve the open choice before the turn ends";
 
 pub fn offers(view: &str) -> Result<String, String> {
     let view: Value = serde_json::from_str(view).map_err(|err| err.to_string())?;
-    let view = crate::journeys::offer::seat(&view)?;
+    let mut view = crate::journeys::offer::seat(&view)?;
+    if view["pending"]["pause"]["talk"].is_object() {
+        name_people(view.to_mut());
+    }
     let view: &Value = &view;
     let mut body = json!({
         "waiting": seat_waiting(view),
@@ -238,6 +241,20 @@ fn track_rows(view: &Value) -> Vec<Value> {
             })
         })
         .collect()
+}
+
+/// An open question that tells what others said calls them by their names.
+fn name_people(view: &mut Value) {
+    let seats = view["seats"].clone();
+    let name = |seat: &str| {
+        let mut rows = seats.as_array().into_iter().flatten();
+        let row = rows.find(|row| row["id"] == seat);
+        let name = row.and_then(|row| row["name"].as_str());
+        name.unwrap_or(seat).to_string()
+    };
+    if let Some(pause) = view.pointer_mut("/pending/pause") {
+        crate::table_talk::name_prompt(pause, name);
+    }
 }
 
 fn action_list(view: &Value) -> Result<Vec<Value>, String> {
@@ -685,6 +702,9 @@ fn blocked(view: &Value, actor: &str, row: &Value) -> Result<String, String> {
     }
     if let Some(reason) = crate::commitments::blocked(&view["sealed"], row, actor) {
         return Ok(reason.into());
+    }
+    if let Some(reason) = crate::table_talk::blocked(&view["observed"], row, actor) {
+        return Ok(reason);
     }
     if nothing_to_pick(view, actor, row) {
         return Ok("You have nothing to choose here".into());
@@ -1402,6 +1422,7 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
                 | "turn"
                 | "seat"
                 | "unseal"
+                | "observe"
                 | "trick"
                 | "gather"
                 | "select"

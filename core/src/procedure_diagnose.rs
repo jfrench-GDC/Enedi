@@ -47,6 +47,7 @@ pub const OPS: &[&str] = &[
     "choice",
     "unseal",
     "each_answer",
+    "observe",
     "wait",
     "call",
     "repeat",
@@ -1569,6 +1570,37 @@ fn walk_steps(
                     tracks,
                 );
             }
+            "observe" => {
+                let known: Vec<&Value> = (procedures.values())
+                    .flat_map(|row| crate::table_talk::writers(row))
+                    .collect();
+                for (field, text) in crate::table_talk::faults(step, &known) {
+                    diags.push(diag(&format!("{at}.{field}"), text));
+                }
+                for side in ["from", "to"] {
+                    let path = format!("{at}.range.{side}");
+                    let end = &step["range"][side];
+                    if step["range"].is_object() && value_type(end, env, &path, diags) != "number" {
+                        diags.push(diag(&path, "give a number"));
+                    }
+                }
+                for key in ["by", "agree"] {
+                    if let Some(rule) = step[key].get("when") {
+                        value_type(rule, env, &format!("{at}.{key}.when"), diags);
+                    }
+                }
+                let kind = step["type"].as_str().unwrap_or("number");
+                if let Some(name) = step["as"].as_str().filter(|name| !name.is_empty()) {
+                    let mut names = vec![name.to_string()];
+                    if step["corrects"].is_string() {
+                        names.push(format!("{name}.was"));
+                    }
+                    for name in names {
+                        env.insert(name.clone(), kind.into());
+                        assigned.insert(name);
+                    }
+                }
+            }
             "unseal" | "each_answer" => {
                 let question = step["asked"].as_str().unwrap_or("");
                 let found = procedures
@@ -2637,6 +2669,7 @@ pub fn step_keys(op: &str) -> Vec<&'static str> {
             "time",
         ],
         "unseal" => &["asked", "whose", "next"],
+        "observe" => &crate::table_talk::KEYS,
         "each_answer" => &["asked", "order", "low_first", "rounds", "steps"],
         "wait" => &["kind", "procedure", "optional", "prompt"],
         "call" => &["procedure", "inputs", "max_depth"],

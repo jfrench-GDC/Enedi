@@ -422,6 +422,9 @@ pub fn view(campaign: &Value, seat: &str, kind: &str, pending: &Value) -> Result
     if kept["sealed"].is_object() {
         view["sealed"] = crate::commitments::left(&kept["sealed"]);
     }
+    if kept["observed"].is_object() {
+        view["observed"] = kept["observed"].clone();
+    }
     if crate::card_play::used(&document) {
         view["tricks"] = document["tricks"].clone();
     }

@@ -15,6 +15,7 @@ mod payments;
 mod questions;
 mod responses;
 mod selection;
+mod table_talk;
 mod timers;
 mod watch;
 
@@ -238,6 +239,9 @@ struct Runner {
     seating: Value,
     /// Answers that seats have locked in and no rule has opened yet.
     sealed: Obj,
+    /// What somebody at the table wrote down, by the name of the result and by
+    /// whose action it was.
+    observed: Obj,
     /// What time the host says it is, in milliseconds.
     now: i64,
     profile: Obj,
@@ -1802,6 +1806,7 @@ impl Runner {
             .unwrap_or_default();
         runner.seating = data["seating"].clone();
         runner.sealed = data["sealed"].as_object().cloned().unwrap_or_default();
+        runner.observed = data["observed"].as_object().cloned().unwrap_or_default();
         runner.now = data["now"].as_i64().unwrap_or(0);
         runner.effects = data
             .get("effects")
@@ -1992,6 +1997,7 @@ impl Runner {
             seats: vec![],
             seating: Value::Null,
             sealed: Obj::new(),
+            observed: Obj::new(),
             now: 0,
             profile,
             tracks,
@@ -2608,6 +2614,7 @@ impl Runner {
             "choice" if step["ask"].is_object() => self.op_ask(step),
             "unseal" => self.op_unseal(step),
             "each_answer" => self.op_each_answer(step),
+            "observe" => self.op_observe(step),
             "choice" => self.op_choice(step),
             "wait" => self.op_wait(step),
             "call" => self.op_call(step),
@@ -6851,6 +6858,9 @@ impl Runner {
         }
         if !self.sealed.is_empty() {
             session["sealed"] = json!(self.sealed);
+        }
+        if !self.observed.is_empty() {
+            session["observed"] = json!(self.observed);
         }
         if json!(self.cards) != crate::piles::seed_cards(&self.doc) {
             session["cards"] = json!(self.cards);

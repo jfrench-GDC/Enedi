@@ -22,6 +22,8 @@ mod compose;
 pub(crate) mod joint;
 #[path = "procedure_pay.rs"]
 mod pay;
+#[path = "procedure_talk.rs"]
+pub(crate) mod talk;
 #[path = "procedure_turns.rs"]
 mod turns;
 
@@ -200,6 +202,9 @@ fn bind(step: &Value, known: &mut Bindings) {
     }
     if step["op"] == "respond" {
         return answers::bind(step, known);
+    }
+    if step["op"] == "observe" {
+        return talk::bind(step, known);
     }
     clock::bind_time(step, known);
     let (kind, capture) = match step["op"].as_str() {

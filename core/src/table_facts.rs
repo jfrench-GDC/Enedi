@@ -321,13 +321,19 @@ fn fell_short(roll: &Value) -> bool {
 /// after any sealed answers that it opened.
 pub(crate) fn told(campaign: &Value, applied: &Value, said: usize) -> Vec<String> {
     let clock = crate::timers::told(applied, said, |seat| seat_name(campaign, seat));
+    let seen = crate::table_talk::lines(applied, said, |seat| seat_name(campaign, seat));
     let opened = crate::commitments::told(applied, said, |seat| seat_name(campaign, seat));
     let said = rows(applied, "events")
         .skip(said)
         .filter(|event| event["id"] == "say" && event["for"] == "narrative")
         .map(|event| text(&event["payload"], "text").trim().to_string())
         .filter(|words| !words.is_empty());
-    clock.into_iter().chain(opened).chain(said).collect()
+    clock
+        .into_iter()
+        .chain(seen)
+        .chain(opened)
+        .chain(said)
+        .collect()
 }
 
 fn open_question(campaign: &Value) -> &Value {

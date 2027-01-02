@@ -55,6 +55,7 @@ mod opposed;
 mod ore_resolve;
 mod osr_save;
 mod paid_ways;
+mod people_judge;
 mod picked_things;
 mod program;
 mod projects;

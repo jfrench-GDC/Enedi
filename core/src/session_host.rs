@@ -2278,6 +2278,9 @@ fn prompt_for(campaign: &Value, seat: &str, role: &str) -> Option<Value> {
             return None;
         }
     }
+    let mut pause = pause.clone();
+    crate::table_talk::name_prompt(&mut pause, |seat| table_facts::seat_name(campaign, seat));
+    let pause = &pause;
     let prompt = pause
         .get("prompt")
         .and_then(Value::as_str)

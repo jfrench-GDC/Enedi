@@ -117,6 +117,7 @@ pub mod table_cli;
 mod table_facts;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod table_host;
+pub mod table_talk;
 pub mod teams;
 pub mod timers;
 pub mod try_it;

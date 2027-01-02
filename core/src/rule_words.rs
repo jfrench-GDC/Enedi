@@ -682,6 +682,12 @@ impl Words<'_> {
                 };
                 format!("opens {whose} {next}sealed answer to {}", text("asked"))
             }
+            "observe" => {
+                said.extend([
+                    "prompt", "type", "unit", "range", "by", "agree", "judge", "corrects", "reason",
+                ]);
+                self.observed(step)
+            }
             "each_answer" => {
                 said.extend(["asked", "order", "low_first", "rounds", "steps"]);
                 let low = step["low_first"] == true;
@@ -1390,6 +1396,52 @@ impl Words<'_> {
         }
         if sealed["keep"] == true {
             line.push_str(", kept sealed until a rule opens it");
+        }
+        line
+    }
+
+    /// Who writes down what happened at the table, and who settles it.
+    fn observed(&self, step: &Value) -> String {
+        let who = |ask: &Value| match ask["who"].as_str() {
+            None | Some("self") => "the player".to_string(),
+            Some("gm") => "the GM".into(),
+            Some(_) => self.seat_asked(ask),
+        };
+        let mut line = match step["corrects"].as_str() {
+            Some(name) => format!("has {} correct the result {name}", who(&step["by"])),
+            None => format!("has {} write down a result", who(&step["by"])),
+        };
+        line.push_str(&format!(" \u{201c}{}\u{201d}", listed(&step["prompt"])));
+        if step["type"] == "boolean" {
+            line.push_str(", yes or no");
+        } else {
+            line.push_str(&format!(
+                ", from {} to {}",
+                self.value(&step["range"]["from"]),
+                self.value(&step["range"]["to"])
+            ));
+            if let Some(unit) = step["unit"].as_str().filter(|unit| !unit.is_empty()) {
+                line.push_str(&format!(" {unit}"));
+            }
+        }
+        if step["reason"] == true {
+            line.push_str(", with a reason");
+        }
+        if !step["agree"].is_null() {
+            line.push_str(&format!(", and {} can object", who(&step["agree"])));
+        }
+        match step["judge"].as_str() {
+            Some(judge) => {
+                let judge = who(&json!({ "who": judge }));
+                line.push_str(&format!(", settled by {judge} if they do not agree"));
+            }
+            None if !step["agree"].is_null() && step["corrects"].is_string() => {
+                line.push_str(", and it stays as it was if they do not agree");
+            }
+            None if !step["agree"].is_null() => {
+                line.push_str(", taken again if they do not agree");
+            }
+            None => {}
         }
         line
     }
