@@ -188,13 +188,16 @@ pub fn frame(s: &Studio, cx: &mut Cx<Studio>, k: &Kit, sidebar: El, main: El, in
     let paper = matches!(
         s.surface,
         Surface::News
+            | Surface::Play
             | Surface::Custom
             | Surface::Assets
             | Surface::PackImport
             | Surface::Account
             | Surface::Users
     );
-    let main = if paper {
+    // On a phone the side panel can take the page's place, and it is drawn for ink.
+    let side_as_page = phone && attach_inspector && s.phone_side;
+    let main = if paper && !side_as_page {
         main.fill(crate::paper::paper())
     } else {
         main
@@ -1837,7 +1840,7 @@ fn actions(s: &Studio, k: &Kit) -> El {
     if s.surface == Surface::Desk {
         let open = s.editor_open;
         return band.child(
-            Button::new("Edit")
+            Button::new("Edit scenario")
                 .variant(if open {
                     ButtonVariant::Submit
                 } else {
@@ -1950,7 +1953,7 @@ pub fn is_campaign_confirm(status: &str) -> bool {
     status.trim().starts_with("Start a new campaign?")
 }
 
-/// One-shot feedback that becomes a top-center flash pill, not page status.
+/// One-shot feedback that becomes the flash pill, not page status.
 pub fn is_flash_status(status: &str) -> bool {
     let status = status.trim();
     is_campaign_confirm(status)
@@ -2014,7 +2017,10 @@ pub fn visible_status(_surface: crate::model::Surface, status: &str) -> &str {
     status
 }
 
-/// Quiet top-center flash — same plate as HelpLook, not a carnival pill.
+/// How far the pill sits above the window's foot: clear of a message box or a bar of buttons.
+pub const FLASH_FOOT: f32 = 88.0;
+
+/// A quiet note low in the window, where it covers no title, toolbar or message box.
 pub fn flash_pill(s: &Studio, k: &Kit, window_w: f32) -> Option<El> {
     // Prefer the timed flash; fall back to pending flash status for the click frame
     // before poll promotes it.
@@ -2037,8 +2043,8 @@ pub fn flash_pill(s: &Studio, k: &Kit, window_w: f32) -> Option<El> {
         .py(6.0)
         .items_center()
         .radius(4.0)
-        .fill(color("#121A24"))
-        .border(1.0, cream().alpha(0.16))
+        .fill(ink_raise())
+        .border(1.0, bone().alpha(0.28))
         .opacity(opacity)
         .role("status")
         .child(
@@ -2052,8 +2058,8 @@ pub fn flash_pill(s: &Studio, k: &Kit, window_w: f32) -> Option<El> {
     Some(
         row()
             .key("flash-banner")
-            .absolute(0.0, 48.0)
-            .w(window_w.max(320.0))
+            // Low on the window, above any bar along its foot, so no title or toolbar is covered.
+            .pin(Some(0.0), None, Some(0.0), Some(FLASH_FOOT))
             .justify_center()
             .inert()
             .child(note),

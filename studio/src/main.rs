@@ -134,7 +134,7 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     let mut layer = Vec::new();
     let (sidebar, main, inspector) = match s.surface {
         model::Surface::Home => home::panes(s, &k),
-        model::Surface::Play => play::panes(s, &k),
+        model::Surface::Play => play::panes(s, &k, &page),
         model::Surface::Exchange => exchange::panes(s, &k),
         model::Surface::Library => library::panes(s, &k),
         model::Surface::Board => board::panes(s, &k, &mut layer),
@@ -10211,11 +10211,29 @@ mod tests {
             rt.find(&format!("gm-inspect-enemies-{foe}")).is_some(),
             "the place links to its foes"
         );
-        for stage in [
-            "table", "combat", "map", "battle", "notes", "tables", "sound", "show", "story",
+        // Five tabs hold the nine pages. A tab opens on its first page, and the others are
+        // one press away on the switch under the tabs.
+        for (tab, pages) in [
+            ("table", &["tables", "sound", "show", "table"][..]),
+            ("combat", &["battle", "combat"][..]),
+            ("map", &[][..]),
+            ("notes", &[][..]),
+            ("story", &[][..]),
         ] {
-            click(&mut rt, &format!("gm-stage-{stage}"));
-            assert_eq!(rt.state.gm.stage, stage);
+            click(&mut rt, &format!("gm-stage-{tab}"));
+            assert_eq!(rt.state.gm.stage, tab);
+            assert_eq!(
+                rt.find("gm-page-switch").is_some(),
+                !pages.is_empty(),
+                "only a tab with several pages shows a switch: {tab}"
+            );
+            for page in pages {
+                click(&mut rt, &format!("gm-page-{page}"));
+                assert_eq!(rt.state.gm.stage, *page);
+            }
+        }
+        for gone in ["battle", "tables", "sound", "show"] {
+            assert!(rt.find(&format!("gm-stage-{gone}")).is_none());
         }
     }
 
@@ -10512,6 +10530,56 @@ mod tests {
         click(&mut rt, "rail-hands");
         click(&mut rt, "fate-compel-0");
         assert!(rt.state.desk_line.text.contains("Fast on my feet"));
+    }
+
+    #[test]
+    fn the_full_skill_list_narrows_by_name() {
+        let mut rt = studio();
+        rt.state.surface = model::Surface::Desk;
+        rt.state.table_state = Some(serde_json::json!({
+            "pc":{"id":"finder","name":"Finder","skills":{
+                "Listen":45,"Library Use":70,"Dodge":30,"Spot Hidden":20,"Psychology":25,
+                "Stealth":35,"Persuade":40,"Medicine":66,"History":55,"Charm":5}},
+            "system":{"id":"house","family":"brp","sheet":"percentile",
+                "layout":{"player":{"play":["actions"]}}}
+        }));
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(
+            rt.find("checks-find").is_none(),
+            "the short list needs no find box"
+        );
+        click(&mut rt, "checks-more");
+        assert!(rt.find("checks-find").is_some());
+        assert!(rt.find("check-charm").is_some());
+        let find = "desk-checks-find:finder\u{1f}Finder";
+        rt.state.set_draft(find, "li");
+        rt.invalidate();
+        rt.frame(0.0);
+        for (skill, shown) in [("listen", true), ("library-use", true), ("charm", false)] {
+            assert_eq!(
+                rt.find(&format!("check-{skill}")).is_some(),
+                shown,
+                "{skill}"
+            );
+        }
+        assert!(rt.find("brp-sanity").is_none());
+        rt.state.set_draft(find, "san");
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(
+            rt.find("brp-sanity").is_some() && rt.find("checks-none").is_none(),
+            "Sanity is found by name like any skill"
+        );
+        rt.state.set_draft(find, "zz");
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(rt.find("checks-none").is_some());
+        assert!(
+            rt.find("checks-more").is_some(),
+            "the way back stays on show"
+        );
+        click(&mut rt, "checks-more");
     }
 
     #[test]
@@ -11265,6 +11333,25 @@ mod tests {
             &rgba,
         )
         .expect("png");
+    }
+
+    #[test]
+    fn a_passing_note_sits_low_and_covers_no_title_or_toolbar() {
+        let mut rt = studio();
+        rt.state.status = "Copied the link.".to_string();
+        rt.invalidate();
+        rt.frame(0.0);
+        let (note, _) = rt
+            .presented("flash-banner")
+            .expect("the note is on the window");
+        assert!(
+            note[1] > 760.0 / 2.0,
+            "the note keeps to the lower half, below every title and toolbar: {note:?}"
+        );
+        assert!(
+            note[1] + note[3] <= 760.0 - shell::FLASH_FOOT + 1.0,
+            "and stays clear of a message box or bar at the foot: {note:?}"
+        );
     }
 
     #[test]

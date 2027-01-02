@@ -6,6 +6,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,6 +25,10 @@ impl Drop for Running {
         let _ = self.0.wait();
     }
 }
+
+/// The ports for drivers.
+const FIRST: u16 = 15_000;
+const COUNT: u32 = 15_000;
 
 pub(crate) struct Driver {
     kind: Kind,
@@ -44,11 +49,18 @@ fn program(name: &str, variable: &str, folder: &str) -> PathBuf {
     }
 }
 
+/// A port for a driver to open a moment later. Between the two, the system may give a port that it chose itself to
+/// somebody else, such as another test's relay, and this test would then talk to that one. So these come from below
+/// the ports that systems hand out, and no two tests of a run are given the same one.
 fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .and_then(|l| l.local_addr())
+    static GIVEN: AtomicU32 = AtomicU32::new(0);
+    (0..COUNT)
+        .map(|_| {
+            let turn = GIVEN.fetch_add(1, Ordering::Relaxed);
+            FIRST + (std::process::id().wrapping_mul(61).wrapping_add(turn) % COUNT) as u16
+        })
+        .find(|port| TcpListener::bind(("127.0.0.1", *port)).is_ok())
         .expect("a free port")
-        .port()
 }
 
 /// WebKit has no headless mode here, so it gets a screen of its own that nobody sees.
@@ -90,20 +102,28 @@ fn is_root() -> bool {
 }
 
 impl Driver {
-    pub fn start(kind: Kind) -> Self {
+    /// `webgl` is for pages that draw with it. In software it takes up to two seconds a frame on a busy machine, for
+    /// every page, so a page without it gets the plain drawing.
+    pub fn start(kind: Kind, webgl: bool) -> Self {
         let port = free_port();
         let mut display = None;
         let (mut command, wants) = match kind {
             Kind::Chromium => {
-                // Studio draws with WebGL. A machine without a graphics card needs the software one.
                 let mut args = vec![
                     "--headless=new",
                     // A page is as wide as its window, as on a Mac.
                     "--hide-scrollbars",
-                    "--enable-unsafe-swiftshader",
-                    "--use-gl=angle",
-                    "--use-angle=swiftshader",
                 ];
+                if webgl {
+                    // A machine without a graphics card needs the software one.
+                    args.extend([
+                        "--enable-unsafe-swiftshader",
+                        "--use-gl=angle",
+                        "--use-angle=swiftshader",
+                    ]);
+                } else {
+                    args.push("--disable-gpu");
+                }
                 if is_root() {
                     args.push("--no-sandbox");
                 }
@@ -183,7 +203,11 @@ impl Driver {
             _screen: display.map(|(child, _)| child),
         };
         let late = Instant::now() + Duration::from_secs(20);
-        while TcpStream::connect(&driver.address).is_err() {
+        // An open port is not enough: the driver itself has to say that it takes a browser.
+        while !driver
+            .request("GET", "/status", None)
+            .is_ok_and(|status| status["ready"] == true)
+        {
             assert!(Instant::now() < late, "the {kind:?} driver never answered");
             std::thread::sleep(Duration::from_millis(50));
         }
