@@ -226,6 +226,16 @@ impl Project {
         self.play(answers.at(label).s(), seat, json!({}))
     }
 
+    /// Answer a question that takes several things at once.
+    pub fn pick(&self, things: &[&str], seat: &str) -> Value {
+        let view = self.view(seat);
+        let mut open = view["actions"].rows().iter();
+        let ask = open.find(|row| row["pick"].is_object());
+        let ask = ask.expect("a question about several things")["id"].clone();
+        let picked = list(things.iter().map(|id| json!({ "id": id })));
+        self.play(ask.s(), seat, json!({ "picked": picked }))
+    }
+
     /// A refusal draws nothing and changes nothing. Gives the reason back.
     pub fn refuse(&self, name: &str, seat: &str, more: Value) -> String {
         let (saved, rolls) = (self.played(), self.drawn().len());

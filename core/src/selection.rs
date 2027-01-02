@@ -82,6 +82,10 @@ pub fn kind_of(source: &str, known: &BTreeMap<String, String>) -> Option<String>
     }
     let (sort, name) = source.split_once('.')?;
     match sort {
+        // Cards under those of a pile, and cards in the piles of the other players.
+        "under" | "theirs" => known
+            .contains_key(&format!("zone.{name}"))
+            .then(|| "card".into()),
         "asked" => {
             let question = name.split('.').next().unwrap_or("");
             (known.contains_key(&crate::questions::ledger(question))).then(|| "seat".into())
@@ -108,12 +112,12 @@ pub fn field_type(kind: &str, field: &str) -> Option<&'static str> {
         return Some("boolean");
     }
     let found = match kind {
+        "card" => field == "bonus" || field.starts_with("icon."),
         "seat" => {
             field.starts_with("derived.")
                 || field.starts_with("resource.")
                 || field.starts_with("track.")
         }
-        "card" => field.starts_with("icon."),
         "die" => matches!(field, "face" | "sides") || field.starts_with("symbol."),
         "region" => field == "worth",
         _ => false,
@@ -141,19 +145,33 @@ pub fn distinct(rows: Vec<Value>) -> Vec<Value> {
     out
 }
 
+/// A thing as the question about it offers it.
+pub fn option(row: &Value) -> Value {
+    let mut out = json!({"id": row["id"], "label": row["label"]});
+    if row["theirs"] == true {
+        out["theirs"] = json!(true);
+        out["seat"] = row["seat"].clone();
+    }
+    out
+}
+
 /// The picked things that are still there. Copies of a card have no identity of
 /// their own, so one copy stands for another when the first has gone.
 pub fn still_there(held: &[Value], mut open: Vec<Value>) -> Vec<Value> {
+    let same = |row: &Value, one: &Value| crate::card_ties::same(row, &one["lay"]);
     // The very same handles first, so that a stand-in never takes one of them.
     let mut there: Vec<bool> = (held.iter())
         .map(|row| {
-            let at = open.iter().position(|one| one["id"] == row["id"]);
+            let mut one = open.iter();
+            let at = one.position(|one| one["id"] == row["id"] && same(row, one));
             at.map(|at| open.remove(at)).is_some()
         })
         .collect();
     for (row, there) in held.iter().zip(&mut there) {
         if !*there && row["kind"] == "card" {
-            let at = open.iter().position(|one| one["value"] == row["value"]);
+            let at = open
+                .iter()
+                .position(|one| one["value"] == row["value"] && same(row, one));
             *there = at.map(|at| open.remove(at)).is_some();
         }
     }

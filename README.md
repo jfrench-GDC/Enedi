@@ -43,7 +43,7 @@ Enedi brings game design, adventure writing and play into one place. In **Enedi 
 
 Write the rules once and use them across adventures. Each group gets its own campaign, so one group might earn the harbourmaster's trust while another has to sneak past him.
 
-[**Watch the Studio walkthrough**](https://raw.githubusercontent.com/jfrench-GDC/Enedi/main/site/assets/enedi/slipway-studio-1080.mp4) · 1 min 31 sec · [Explore the example games](#four-games-four-ways-to-play) · [Project status](#project-status)
+[**Watch the Studio walkthrough**](https://raw.githubusercontent.com/jfrench-GDC/Enedi/main/site/assets/enedi/slipway-studio-1080.mp4) · 1 min 31 sec · [Explore the example games](#five-games-five-ways-to-play) · [Project status](#project-status)
 
 [![The Slipway in Enedi Studio. A designer connects the dock, causeway and town square on a board and edits the selected location in the inspector.](site/assets/enedi/studio-poster.jpg)](https://raw.githubusercontent.com/jfrench-GDC/Enedi/main/site/assets/enedi/slipway-studio-1080.mp4)
 
@@ -85,13 +85,14 @@ A human GM can run the session. An AI GM can also describe a scene, speak for it
 
 You can try scripted scenes without a model, run a local model through Ollama or connect an OpenAI-compatible provider. Voice input is optional. Speech is transcribed locally. If you choose a cloud narrator, the host sends text to that provider.
 
-## Four games, four ways to play
+## Five games, five ways to play
 
 | Example | What the players do | What it demonstrates |
 | --- | --- | --- |
 | [Dicebound · The Bell's Red Requiem](engine/scenarios/nightmare_dicebound.yaml) | Bind symbols to four dice, roll a pool each round and decide what to spend investigating the docks. | Character creation changes which actions you can afford in play. |
 | [Lantern Struggle](engine/rulesets/lantern-struggle.json) | Commit a card and spend Effort to interpret a mark. Compare icons with the opposition. | The chosen play defines costs and different effects for a win, tie or loss. |
 | [Gutterlight Duel](engine/rulesets/gutterlight-duel.json) | Two lamplighters throw five dice, throw some again and answer each other's blows. | An answer can stop a blow, send it back or be answered itself. |
+| [Underhedge](engine/rulesets/underhedge.json) | Small folk trade nuts for plants, plant them and race to the first garden in full bloom. | A whole card game without dice: a deck that grows, a row to buy from and prices that read your garden. |
 | [Quorum · Signal Accord](engine/scenarios/signal_accord.yaml) | Three agents have six pulses to reconstruct a beacon signal and agree on the same transmission before blackout. | A diceless game can turn on evidence and collective decisions. |
 
 ## Project status

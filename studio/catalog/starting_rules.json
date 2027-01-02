@@ -18497,6 +18497,96 @@
     }
    }
   ],
+  "underhedge": [
+   {
+    "id": "tansy",
+    "name": "Tansy Burrow",
+    "concept": "Keeper of the oldest patch in the hedge",
+    "draft": {
+     "name": "Tansy Burrow",
+     "concept": "Keeper of the oldest patch in the hedge",
+     "traits": [
+      "Patient",
+      "Remembers every seed",
+      "Hums to the bees"
+     ],
+     "drives": [
+      "Grow something nobody has a name for"
+     ],
+     "gear": [
+      "Bark satchel",
+      "Thimble bucket",
+      "Ball of twine"
+     ],
+     "background": "Tansy's family has dug the same patch for forty springs, and never once let it bloom in full.",
+     "look": "Earth to the elbows and a fern for a hat."
+    },
+    "sheet": {
+     "id": "tansy",
+     "name": "Tansy Burrow",
+     "concept": "Keeper of the oldest patch in the hedge",
+     "traits": [
+      "Patient",
+      "Remembers every seed",
+      "Hums to the bees"
+     ],
+     "drives": [
+      "Grow something nobody has a name for"
+     ],
+     "gear": [
+      "Bark satchel",
+      "Thimble bucket",
+      "Ball of twine"
+     ],
+     "background": "Tansy's family has dug the same patch for forty springs, and never once let it bloom in full.",
+     "look": "Earth to the elbows and a fern for a hat."
+    }
+   },
+   {
+    "id": "corbet",
+    "name": "Corbet Quill",
+    "concept": "Trader who talks faster than a wren",
+    "draft": {
+     "name": "Corbet Quill",
+     "concept": "Trader who talks faster than a wren",
+     "traits": [
+      "Good with sums",
+      "Never pays the first price",
+      "Afraid of owls"
+     ],
+     "drives": [
+      "Own a garden for once, not only sell them"
+     ],
+     "gear": [
+      "Bark satchel",
+      "Scales made of walnut shells",
+      "A lucky nettle"
+     ],
+     "background": "Corbet sold plants along the hedge for years and could not say what any of them smelled like.",
+     "look": "A waistcoat of beech leaves, buttoned wrong."
+    },
+    "sheet": {
+     "id": "corbet",
+     "name": "Corbet Quill",
+     "concept": "Trader who talks faster than a wren",
+     "traits": [
+      "Good with sums",
+      "Never pays the first price",
+      "Afraid of owls"
+     ],
+     "drives": [
+      "Own a garden for once, not only sell them"
+     ],
+     "gear": [
+      "Bark satchel",
+      "Scales made of walnut shells",
+      "A lucky nettle"
+     ],
+     "background": "Corbet sold plants along the hedge for years and could not say what any of them smelled like.",
+     "look": "A waistcoat of beech leaves, buttoned wrong."
+    }
+   }
+  ],
   "lantern-struggle": [
    {
     "id": "hesper",

@@ -45,4 +45,5 @@ rulesets/quorum.json
 rulesets/relay-compact.json
 rulesets/storyteller.json
 rulesets/tiny.json
+rulesets/underhedge.json
 rulesets/starters/**

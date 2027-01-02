@@ -60,6 +60,12 @@ fn pick_row(view: &Value, decision: &str, pause: &Value) -> Option<Value> {
     row["pick"]["things"] = (pause["options"].as_array().into_iter().flatten())
         .map(|thing| {
             let label = named(&thing["id"]).unwrap_or_else(|| thing["label"].clone());
+            // A card of another player says whose it is.
+            let whose = named(&thing["seat"]).filter(|_| thing["theirs"] == true);
+            let label = match (label.as_str(), whose.as_ref().and_then(Value::as_str)) {
+                (Some(label), Some(whose)) => json!(format!("{label} ({whose})")),
+                _ => label,
+            };
             json!({"id": thing["id"], "label": label})
         })
         .collect();
@@ -867,6 +873,9 @@ fn nothing_to_pick(view: &Value, actor: &str, row: &Value) -> bool {
         if let Some(trick) = table.strip_prefix("trick.") {
             return !crate::card_play::may_play(view, trick, actor);
         }
+        if table == "lift.any" {
+            return !crate::card_columns::may_move(view, actor);
+        }
         table != "dice"
             && !table.starts_with("zone.")
             && crate::sheet::own_entries(values, table, option, actor).is_empty()
@@ -1439,7 +1448,16 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
                 | "seat"
                 | "unseal"
                 | "trick"
+                | "register"
+                | "draft"
+                | "refill"
+                | "perform"
+                | "slide"
+                | "pull"
+                | "prove"
+                | "shift"
                 | "send"
+                | "attach"
                 | "climb"
                 | "lay"
                 | "gather"
@@ -1687,6 +1705,7 @@ fn eval(view: &Value, actor: &str, row: &Value, node: &Value) -> Result<Value, S
             let doc = json!({
                 "zones": view.get("zone_meta").cloned().unwrap_or_else(|| json!([])),
                 "cards": view.get("cards").cloned().unwrap_or_else(|| json!([])),
+                "in_play": view["in_play"],
             });
             return crate::piles::read_ref(
                 &doc,

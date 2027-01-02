@@ -34,6 +34,10 @@ const NAMED: &[&str] = &[
     "groups",
     "climbs",
     "layouts",
+    "columns",
+    "lists",
+    "in_play",
+    "offers",
 ];
 
 /// The definition an owner such as `procedures.search` or `kit.items.lamp`
@@ -618,6 +622,12 @@ impl Words<'_> {
                         {
                             return format!("a card in {}", self.name("zone", &json!(pile)));
                         }
+                        if option["each"] == "lift.any" {
+                            return "a card that can move".into();
+                        }
+                        if option.get("each").is_some_and(crate::card_columns::each) {
+                            return "a pile it can go to".into();
+                        }
                         if option.get("each").is_some_and(crate::card_play::each) {
                             return "a card the trick allows".into();
                         }
@@ -917,6 +927,23 @@ impl Words<'_> {
                 };
                 format!("lays {} down in {layout}{onto}", text("cards"))
             }
+            "attach" => {
+                said.extend(crate::card_ties::STEP);
+                let (from, to) = (
+                    self.name("zone", &step["from"]),
+                    self.name("zone", &step["to"]),
+                );
+                let side = match given("side") {
+                    true => format!(", with this side out: {}", text("side")),
+                    false => String::new(),
+                };
+                format!(
+                    "puts {} from {from} together with {} in {to} as {}{side}",
+                    text("cards"),
+                    text("onto"),
+                    text("how")
+                )
+            }
             "send" => {
                 said.extend(crate::card_moves::KEYS);
                 let (from, to) = (
@@ -928,6 +955,10 @@ impl Words<'_> {
                     cards if !cards["first"].is_null() => {
                         format!("the next {} of {from}", self.value(&cards["first"]))
                     }
+                    cards if !cards["matching"].is_null() => {
+                        let name = self.value(&cards["matching"]);
+                        format!("the card of {from} at the same place as {name}")
+                    }
                     _ => format!("{} from {from}", text("cards")),
                 };
                 let whose = match step["seat"].as_str() {
@@ -936,6 +967,7 @@ impl Words<'_> {
                     Some("previous") => " of the player before".into(),
                     Some("others") => " of each other player".into(),
                     Some("everyone") => " of every player".into(),
+                    Some("owner") => " of the player each belongs to".into(),
                     _ if given("seat") => format!(" of {}", text("seat")),
                     _ => String::new(),
                 };
@@ -946,11 +978,168 @@ impl Words<'_> {
                     }
                     _ => String::new(),
                 };
+                let verb = match step["copy"] == true {
+                    true => "puts a copy of",
+                    false => "puts",
+                };
                 let turned = match step["turned"] == true {
                     true => ", in the opposite order",
                     false => "",
                 };
-                format!("puts {cards} in {to}{whose}{place}{turned}")
+                let down = match step["down"] == true {
+                    true => " face down",
+                    false => "",
+                };
+                let more = match step["reshuffle_from"].is_null() {
+                    true => String::new(),
+                    false => {
+                        let pile = self.name("zone", &step["reshuffle_from"]);
+                        let how = match step["in_order"] == true {
+                            true => "turned over",
+                            false => "shuffled",
+                        };
+                        format!(", and goes on with {pile}, {how}, when {from} runs out")
+                    }
+                };
+                format!("{verb} {cards}{down} in {to}{whose}{place}{turned}{more}")
+            }
+            "draft" => {
+                said.extend([
+                    "prompt", "from", "to", "picks", "rounds", "pass", "again", "change", "left",
+                ]);
+                let (from, to) = (
+                    self.name("zone", &step["from"]),
+                    self.name("zone", &step["to"]),
+                );
+                let picks = match (step["again"] == true, step["picks"].as_i64().unwrap_or(1)) {
+                    (true, _) => "one more card each round, from everything they have".into(),
+                    (_, 1) => "a card".to_string(),
+                    (_, picks) => format!("{picks} cards"),
+                };
+                let way = match step["pass"] == "previous" {
+                    true => "the player before them",
+                    false => "the next player",
+                };
+                let long = match step["rounds"].is_null() {
+                    true => "until the last card is gone".to_string(),
+                    false => format!("for {} rounds", step["rounds"]),
+                };
+                let left = match step["left"].is_null() {
+                    true => String::new(),
+                    false => format!(
+                        ", and puts what is left in {}",
+                        self.name("zone", &step["left"])
+                    ),
+                };
+                format!(
+                    "lets everyone pick {picks} from {from} in secret for {to} and pass the rest to {way}, {long}{left}"
+                )
+            }
+            "perform" => {
+                said.extend(["prompt", "cards", "from", "to", "differ", "skip", "instead"]);
+                let picked = step["cards"]["picked"].as_str().unwrap_or("");
+                let mut line = format!("uses a part of each card in {picked}, one card at a time");
+                if step["differ"] == true {
+                    line.push_str(", each part once");
+                }
+                if given("instead") {
+                    let other = self.name("procedure", &step["instead"]);
+                    line.push_str(&format!(", or {other} instead of any part"));
+                }
+                if step["skip"] == true {
+                    line.push_str(", or stops early");
+                }
+                let to = self.name("zone", &step["to"]);
+                format!("{line}, and then puts it in {to}")
+            }
+            "slide" => {
+                said.extend(["of", "card", "from", "at", "way", "by"]);
+                let line = self.name("offer", &step["of"]);
+                let way = match step["way"] == "down" {
+                    true => "down",
+                    false => "up",
+                };
+                match given("card") {
+                    true => format!(
+                        "puts {} in {line} at place {} and pushes what is there {way}",
+                        self.value(&step["card"]),
+                        self.value(&step["at"])
+                    ),
+                    false => {
+                        let by = match given("by") {
+                            true => self.value(&step["by"]),
+                            false => "1".into(),
+                        };
+                        format!("moves every card in {line} {way} by {by}")
+                    }
+                }
+            }
+            "pull" => {
+                said.extend([
+                    "from",
+                    "to",
+                    "count",
+                    "more",
+                    "stop",
+                    "empty",
+                    "reshuffle_from",
+                ]);
+                let count = match given("count") {
+                    true => self.value(&step["count"]),
+                    false => "1".into(),
+                };
+                let (from, to) = (
+                    self.name("zone", &step["from"]),
+                    self.name("zone", &step["to"]),
+                );
+                let mut line = format!("draws {count} from {from} to {to}");
+                if let Some(more) = step["more"].as_str() {
+                    line.push_str(&format!(", and another for every {more}"));
+                }
+                if let Some(stop) = step["stop"].as_str() {
+                    line.push_str(&format!(", until the first {stop}"));
+                }
+                line.push_str(&match step["empty"].as_str() {
+                    Some("refuse") => ", and cannot when no card is left".to_string(),
+                    Some("reshuffle") => format!(
+                        ", shuffling {} back in when no card is left",
+                        self.name("zone", &step["reshuffle_from"])
+                    ),
+                    _ => String::new(),
+                });
+                line
+            }
+            "prove" => {
+                said.extend(["pile", "against", "size", "groups", "rank", "ties"]);
+                let who = match step["against"] == "target" {
+                    true => "the selected player",
+                    false => "the next player",
+                };
+                let ties = match step["ties"] == true {
+                    true => "match or beat",
+                    false => "beat",
+                };
+                format!(
+                    "checks, from the cards in view, that {who} can no longer {ties} {}",
+                    self.name("zone", &step["pile"])
+                )
+            }
+            "refill" => {
+                said.push("of");
+                format!("fills {} again", self.name("offer", &step["of"]))
+            }
+            "register" => {
+                said.push("of");
+                let list = self.name("list", &step["of"]);
+                format!("checks {list} and keeps it as it is")
+            }
+            "shift" => {
+                said.extend(["card", "to"]);
+                let to = self.value(&step["to"]);
+                format!(
+                    "moves {} with the cards on it to {to}",
+                    self.card(&step["card"])
+                )
             }
             "board" => {
                 said.extend(crate::boards::play::STEP_KEYS);

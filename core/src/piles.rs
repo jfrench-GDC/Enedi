@@ -172,6 +172,14 @@ pub fn opening_cards(zone: &Value, actor: &str) -> Value {
     zone.get("initial").cloned().unwrap_or_else(|| json!([]))
 }
 
+/// A pile as the GM sees it, or as everyone else does.
+fn seen_cards(cards: &Value, gm: bool) -> Value {
+    match gm {
+        true => cards.clone(),
+        false => crate::card_ties::veiled(crate::card_columns::veiled(cards)),
+    }
+}
+
 /// Player offer view: shared public piles keep their ids. A personal pile is
 /// shown under the zone id for its owner. Hidden piles stay off the view.
 pub fn project_zones(doc: &Value, zones: &Value, actor: &str, gm: bool) -> Value {
@@ -186,10 +194,8 @@ pub fn project_zones(doc: &Value, zones: &Value, actor: &str, gm: bool) -> Value
         }
         let cards = if let Some(map) = stored {
             let key = stored_key(doc, map, id, actor);
-            map.get(&key)
-                .or_else(|| map.get(id))
-                .cloned()
-                .unwrap_or_else(|| json!([]))
+            let held = map.get(&key).or_else(|| map.get(id));
+            held.map_or_else(|| json!([]), |cards| seen_cards(cards, gm))
         } else {
             json!([])
         };
@@ -206,7 +212,7 @@ pub fn project_zones(doc: &Value, zones: &Value, actor: &str, gm: bool) -> Value
             if !key.contains('/') && !out.contains_key(key) {
                 let meta = zone_meta(doc, key);
                 if meta.is_none() || visible(meta.unwrap(), actor, gm) {
-                    out.insert(key.clone(), cards.clone());
+                    out.insert(key.clone(), seen_cards(cards, gm));
                 }
             }
         }
@@ -239,15 +245,17 @@ fn grounded(card: &Value) -> bool {
     card.get("gap").and_then(Value::as_bool) == Some(true) || !cites_of(card).is_empty()
 }
 
-fn pile_cards<'a>(doc: &'a Value, zones: &'a Value, zone: &str, actor: &str) -> Vec<String> {
-    let cards = if let Some(map) = zones.as_object() {
-        let key = stored_key(doc, map, zone, actor);
-        map.get(&key).or_else(|| map.get(zone)).cloned()
-    } else {
-        zones.get(zone).cloned()
+/// What lies in a pile, as it is stored.
+fn held_in<'a>(zones: &'a Value, doc: &Value, zone: &str, actor: &str) -> Option<&'a Value> {
+    let Some(map) = zones.as_object() else {
+        return zones.get(zone);
     };
-    cards
-        .as_ref()
+    let key = stored_key(doc, map, zone, actor);
+    map.get(&key).or_else(|| map.get(zone))
+}
+
+fn pile_cards<'a>(doc: &'a Value, zones: &'a Value, zone: &str, actor: &str) -> Vec<String> {
+    held_in(zones, doc, zone, actor)
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
@@ -273,8 +281,30 @@ pub fn read_ref(
                 if icon.is_empty() {
                     return Err("an icon reading needs the icon name".into());
                 }
-                let total: i64 = cards.iter().map(|id| icon_count(doc, id, icon)).sum();
+                let held = held_in(zones, doc, zone, actor);
+                let held = held.and_then(Value::as_array).into_iter().flatten();
+                let total: i64 = held
+                    .filter(|card| !card_id(card).is_empty())
+                    .map(|card| crate::card_ties::marks(doc, card, icon))
+                    .sum();
                 Ok(json!(total))
+            }
+            "joined" => {
+                let icon = at.and_then(Value::as_str).unwrap_or("");
+                let held = held_in(zones, doc, zone, actor);
+                let held = held.and_then(Value::as_array);
+                Ok(json!(held.map_or(0, |pile| crate::card_ties::joined(
+                    doc, pile, icon
+                ))))
+            }
+            "top" => {
+                let icon = at.and_then(Value::as_str).unwrap_or("");
+                let held = held_in(zones, doc, zone, actor);
+                let last = held.and_then(Value::as_array).and_then(|pile| pile.last());
+                let last = last.filter(|card| !crate::card_columns::down(card));
+                Ok(json!(last.map_or(0, |card| crate::card_ties::marks(
+                    doc, card, icon
+                ))))
             }
             "ungrounded" => {
                 // A warrant with no metadata has no cites and no gap, so it is

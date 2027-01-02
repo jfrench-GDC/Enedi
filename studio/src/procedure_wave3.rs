@@ -14,6 +14,8 @@ pub(crate) use fields::{fresh_step, keys as step_fields};
 mod answers;
 #[path = "procedure_board_steps.rs"]
 mod board_steps;
+#[path = "procedure_card_lines.rs"]
+mod card_lines;
 #[path = "procedure_card_steps.rs"]
 mod card_steps;
 #[path = "procedure_compose.rs"]
@@ -196,7 +198,7 @@ fn bind(step: &Value, known: &mut Bindings) {
     }
     if matches!(
         through(step, "op"),
-        "gather" | "select" | "contest" | "grade"
+        "gather" | "select" | "contest" | "grade" | "pull"
     ) {
         return compose::bind(step, known);
     }
@@ -212,7 +214,8 @@ fn bind(step: &Value, known: &mut Bindings) {
     let (kind, capture) = match step["op"].as_str() {
         Some("roll") => ("number", Some("roll")),
         Some("compare") => ("number", Some("compare")),
-        Some("read") => ("number", None),
+        Some("read" | "slide") => ("number", None),
+        Some("prove") => ("boolean", None),
         // Several answers are no one value. Later steps count them instead.
         Some("choice")
             if step["ask"].is_object() && (turns::together(step) || !step["sealed"].is_null()) =>
@@ -225,6 +228,8 @@ fn bind(step: &Value, known: &mut Bindings) {
             Some("text") => ("text", None),
             Some("card") => ("card", None),
             Some("face") => ("face", None),
+            // A pile a card can move to. Only the step that moves it reads this.
+            Some("entity") => ("pile", None),
             Some("number") | None if !step["value"]["lit"].is_boolean() => ("number", None),
             None => ("boolean", None),
             _ => return,

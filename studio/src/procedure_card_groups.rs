@@ -45,7 +45,7 @@ fn add_shape(
 }
 
 /// The piles one kind of play lies in, so that another gets its own.
-fn used(doc: &Value) -> Vec<String> {
+pub(super) fn used(doc: &Value) -> Vec<String> {
     let lists = ["tricks", "climbs", "layouts"].into_iter();
     lists
         .flat_map(|list| rows_of(&doc[list]))
@@ -61,6 +61,27 @@ pub(super) fn add_action(doc: &mut Value, stem: &str, label: &str, steps: Value)
         "procedures",
         json!({"id": id, "label": label, "player_action": true, "steps": steps}),
     );
+}
+
+/// A player claims that the next player can no longer beat the set they laid.
+fn add_claim(s: &mut Studio) {
+    change(s, |doc| {
+        let laid = pile(doc, "personal", "public", "Laid cards", &[]);
+        let shapes: Vec<Value> = rows_of(&doc["groups"])
+            .map(|row| row["id"].clone())
+            .collect();
+        let rank = marks(doc).1.unwrap_or_default();
+        let mut steps = vec![
+            json!({"op": "prove", "as": "proven", "pile": laid, "size": 3,
+            "groups": shapes, "rank": rank}),
+        ];
+        // Something has to come of it, and the author can change what.
+        if let Some(own) = rows_of(&doc["resources"]).next() {
+            let won = json!({"op": "adjust", "resource": own["id"], "amount": {"lit": 1}});
+            steps.push(json!({"op": "branch", "when": {"ref": "proven"}, "then": [won]}));
+        }
+        add_action(doc, "claim-the-set", "Claim the set", json!(steps));
+    });
 }
 
 fn add_place(s: &mut Studio, list: &'static str) {
@@ -152,20 +173,20 @@ fn remove(s: &mut Studio, list: &'static str, at: usize) {
     });
 }
 
-fn words(list: &[(&str, &str)]) -> Vec<(String, String)> {
+pub(super) fn words(list: &[(&str, &str)]) -> Vec<(String, String)> {
     let rows = list.iter();
     rows.map(|(id, name)| (id.to_string(), name.to_string()))
         .collect()
 }
 
-fn flag(k: &Kit, label: &str, path: String, on: bool) -> El {
+pub(super) fn flag(k: &Kit, label: &str, path: String, on: bool) -> El {
     pickers::switch(k, label, &key_of(&path), on, move |s| {
         write(s, &path, (!on).then(|| json!(true)))
     })
 }
 
 /// Several of a list, each on or off.
-fn several(
+pub(super) fn several(
     k: &Kit,
     path: String,
     label: &str,
@@ -423,5 +444,12 @@ pub(crate) fn page(s: &Studio, k: &Kit, doc: &Value) -> El {
         "play-groups-layout",
         false,
         |s| add_place(s, "layouts"),
+    ))
+    .child(press(
+        k,
+        "Add a claim that nobody can beat a set",
+        "play-groups-claim",
+        false,
+        add_claim,
     ))
 }

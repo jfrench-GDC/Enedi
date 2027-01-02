@@ -1095,6 +1095,11 @@ const TOPICS: &[(&str, &str)] = &[
     ("tricks", "Tricks"),
     ("groups", "Groups"),
     ("deals", "Deals"),
+    ("columns", "Columns"),
+    ("lists", "Lists"),
+    ("in_play", "In play"),
+    ("offers", "Offers"),
+    ("parts", "Card parts"),
     ("try", "Try it"),
 ];
 
@@ -1304,7 +1309,6 @@ fn write(s: &mut Studio, path: &str, value: Option<Value>) {
     if !matches!(
         steps[0],
         "turns"
-            | "boards"
             | "scoring"
             | "setup"
             | "table"
@@ -1312,6 +1316,12 @@ fn write(s: &mut Studio, path: &str, value: Option<Value>) {
             | "groups"
             | "climbs"
             | "layouts"
+            | "columns"
+            | "lists"
+            | "in_play"
+            | "offers"
+            | "cards"
+            | "boards"
     ) {
         doc["journeys"]["version"] = json!(journeys::VERSION);
     }
@@ -2594,6 +2604,16 @@ pub(super) fn page(s: &Studio, k: &Kit) -> El {
         body = body.child(cards::page(s, k, &doc));
     } else if open == "groups" {
         body = body.child(cards::groups::page(s, k, &doc));
+    } else if open == "columns" {
+        body = body.child(cards::columns::page(s, k, &doc));
+    } else if open == "in_play" {
+        body = body.child(cards::ties::page(s, k, &doc));
+    } else if open == "parts" {
+        body = body.child(cards::parts::page(s, k, &doc));
+    } else if open == "offers" {
+        body = body.child(cards::offers::page(s, k, &doc));
+    } else if open == "lists" {
+        body = body.child(cards::lists::page(s, k, &doc));
     } else if open == "deals" {
         body = body.child(cards::deals::page(s, k, &doc));
     } else if open == "travel" {

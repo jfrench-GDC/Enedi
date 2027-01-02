@@ -487,6 +487,7 @@ fn texts(node: &Value, path: &str, out: &mut Vec<(String, String)>) {
 #[test]
 fn no_shipped_game_has_a_name_the_index_overlooks() {
     // Names of results and choices, words on the page, and words of the engine.
+    // What a reading is taken `at` is a mark on cards.
     let other = [
         "id",
         "as",
@@ -518,6 +519,7 @@ fn no_shipped_game_has_a_name_the_index_overlooks() {
         "chapter",
         "mode",
         "event",
+        "picked",
     ];
     let mut seen = 0;
     let mut overlooked = Vec::new();
@@ -544,7 +546,10 @@ fn no_shipped_game_has_a_name_the_index_overlooks() {
         texts(&book["procedures"], "/procedures", &mut all);
         for (path, text) in all {
             let field = path.rsplit('/').find(|part| part.parse::<usize>().is_err());
-            if other.contains(&field.unwrap_or("")) || path.contains("/presents/") {
+            if other.contains(&field.unwrap_or(""))
+                || path.contains("/presents/")
+                || path.ends_with("/at/lit")
+            {
                 continue;
             }
             let name = text.strip_prefix("aim.").unwrap_or(&text);

@@ -809,6 +809,10 @@ impl Reader {
             "groups",
             "climbs",
             "layouts",
+            "columns",
+            "lists",
+            "in_play",
+            "offers",
             "facts",
             "procedures",
             "ends",
@@ -1119,6 +1123,13 @@ impl Reader {
         }
     }
 
+    /// A pile that a question picks from, when it is one.
+    fn pile(&mut self, from: &str, name: &str, path: &str) {
+        if name.starts_with("zone.") {
+            self.name(from, How::Reads, name, path);
+        }
+    }
+
     fn steps(&mut self, from: &str, list: &Value, path: &str) {
         for (at, step) in list.as_array().into_iter().flatten().enumerate() {
             self.step(from, step, &under(path, at));
@@ -1164,13 +1175,57 @@ impl Reader {
             "send" => {
                 link(self, "from", Changes, ZONES);
                 link(self, "to", Changes, ZONES);
+                if !step["reshuffle_from"].is_null() {
+                    link(self, "reshuffle_from", Changes, ZONES);
+                }
                 self.card(from, Reads, step, "beside", path);
+            }
+            "attach" => {
+                link(self, "from", Changes, ZONES);
+                link(self, "to", Changes, ZONES);
             }
             "climb" => link(self, "of", Changes, &["climbs"]),
             "lay" => {
                 link(self, "of", Changes, &["layouts"]);
                 self.card(from, Reads, step, "onto", path);
             }
+            "shift" => self.card(from, Reads, step, "card", path),
+            "draft" => {
+                for key in ["from", "to", "left"] {
+                    if !step[key].is_null() {
+                        link(self, key, Changes, ZONES);
+                    }
+                }
+            }
+            "select" => {
+                let at = under(path, "from");
+                if let Some(pile) = step["from"].as_str() {
+                    self.pile(from, pile, &at);
+                }
+                for (n, pile) in rows(step, "from") {
+                    self.pile(from, pile.as_str().unwrap_or(""), &under(&at, n));
+                }
+            }
+            "perform" | "pull" => {
+                for key in ["from", "to", "reshuffle_from"] {
+                    if !step[key].is_null() {
+                        link(self, key, Changes, ZONES);
+                    }
+                }
+                if !step["instead"].is_null() {
+                    link(self, "instead", Reads, &["procedures"]);
+                }
+            }
+            "slide" => {
+                link(self, "of", Changes, &["offers"]);
+                if !step["from"].is_null() {
+                    link(self, "from", Changes, ZONES);
+                }
+                self.card(from, Reads, step, "card", path);
+            }
+            "prove" => link(self, "pile", Reads, ZONES),
+            "refill" => link(self, "of", Changes, &["offers"]),
+            "register" => link(self, "of", Reads, &["lists"]),
             "trick" => {
                 link(self, "trick", Changes, &["tricks"]);
                 self.card(from, Reads, step, "card", path);
@@ -1256,6 +1311,10 @@ impl Reader {
                 Some("dice") => self.each(from, Reads, &["dice"], &under(&at, "each")),
                 Some(pile) if pile.starts_with("zone.") => {
                     self.name(from, Reads, pile, &under(&at, "each"))
+                }
+                Some("lift.any") => {}
+                Some(card) if card.starts_with("onto.") => {
+                    self.name(from, Reads, &card[5..], &under(&at, "each"))
                 }
                 Some(trick) if trick.starts_with("trick.") => {
                     self.to(from, Reads, &["tricks"], &trick[6..], &under(&at, "each"))
@@ -1643,6 +1702,58 @@ impl Reader {
                     let id = shape.as_str().unwrap_or("");
                     self.to(&from, Reads, &["groups"], id, &under(&shapes, n));
                 }
+            }
+        }
+        for (at, row) in rows(document, "columns") {
+            let from = format!("columns.{}", named(row, "id").unwrap_or(""));
+            let at = under(&under(doc, "columns"), at);
+            for list in ["piles", "spare"] {
+                for (n, pile) in rows(row, list) {
+                    let (id, at) = (pile.as_str().unwrap_or(""), under(&under(&at, list), n));
+                    self.to(&from, Changes, &["zones"], id, &at);
+                }
+            }
+            self.field(&from, Changes, &["zones"], row, "to", &at);
+            self.field(&from, Reads, &["groups"], row, "whole", &at);
+        }
+        for (at, row) in rows(document, "cards") {
+            let from = format!("cards.{}", named(row, "id").unwrap_or(""));
+            let at = under(&under(doc, "cards"), at);
+            self.field(&from, Reads, &["cards"], row, "of", &at);
+            for (n, card) in rows(row, "needs") {
+                let at = under(&under(&at, "needs"), n);
+                self.to(&from, Needs, &["cards"], card.as_str().unwrap_or(""), &at);
+            }
+        }
+        for (at, row) in rows(document, "offers") {
+            let from = format!("offers.{}", named(row, "id").unwrap_or(""));
+            let at = under(&under(doc, "offers"), at);
+            self.field(&from, Changes, &["zones"], row, "pile", &at);
+            self.field(&from, Changes, &["zones"], row, "from", &at);
+        }
+        for (at, row) in rows(document, "in_play") {
+            let from = format!("in_play.{}", named(row, "id").unwrap_or(""));
+            let at = under(&under(doc, "in_play"), at);
+            for (n, pile) in rows(row, "piles") {
+                let at = under(&under(&at, "piles"), n);
+                self.to(&from, Changes, &["zones"], pile.as_str().unwrap_or(""), &at);
+            }
+        }
+        for (at, row) in rows(document, "lists") {
+            let from = format!("lists.{}", named(row, "id").unwrap_or(""));
+            let at = under(&under(doc, "lists"), at);
+            for (n, part) in rows(row, "parts") {
+                let at = under(&under(&at, "parts"), n);
+                self.field(&from, Reads, &["zones"], part, "pile", &at);
+            }
+            self.field(&from, Changes, &["zones"], row, "keep", &at);
+            for (n, card) in rows(row, "banned") {
+                let at = under(&under(&at, "banned"), n);
+                self.to(&from, Reads, &["cards"], card.as_str().unwrap_or(""), &at);
+            }
+            for (card, _) in members(row, "limited") {
+                let at = under(&under(&at, "limited"), card);
+                self.to(&from, Reads, &["cards"], card, &at);
             }
         }
         for (at, row) in rows(document, "tricks") {

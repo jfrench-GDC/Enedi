@@ -269,7 +269,11 @@ pub(super) fn bind(step: &Value, known: &mut Bindings) {
         return;
     }
     let held = sources(&step["from"]);
-    let Some(kind) = held.first().and_then(|source| kind_of(source, known)) else {
+    let kind = match step["op"] == "pull" {
+        true => Some("card"),
+        false => held.first().and_then(|source| kind_of(source, known)),
+    };
+    let Some(kind) = kind else {
         return;
     };
     if name.is_empty() {
@@ -292,8 +296,8 @@ fn kind_of(source: &str, known: &Bindings) -> Option<&'static str> {
         return Some("seat");
     }
     match source.split_once('.')? {
+        ("zone" | "under" | "theirs", _) => Some("card"),
         ("asked", _) => Some("seat"),
-        ("zone", _) => Some("card"),
         ("roll", _) => Some("die"),
         ("regions", _) => Some("region"),
         ("list", name) => known.get(&selection::ledger(name)).map(|row| row.kind),
@@ -445,6 +449,13 @@ impl Editor<'_> {
                 let doc = Value::Object(self.doc.clone());
                 (crate::procedure_ui::piles::icon_options(&doc).into_iter())
                     .map(|(id, label)| (format!("icon.{id}"), label))
+                    .chain([
+                        ("place".to_string(), "Its place in the pile".to_string()),
+                        (
+                            "bonus".to_string(),
+                            "Whether it came as a bonus card (1 or 0)".to_string(),
+                        ),
+                    ])
                     .collect()
             }
             _ => {
@@ -694,6 +705,18 @@ impl Editor<'_> {
         for zone in self.definitions("zones") {
             let id = pid(zone);
             rows.push((format!("zone.{id}"), format!("Cards in {}", label_of(zone))));
+            let doc = Value::Object(self.doc.clone());
+            if enedi_core::card_ties::in_play(&doc, &id) {
+                let name = label_of(zone);
+                rows.push((
+                    format!("under.{id}"),
+                    format!("Cards under those in {name}"),
+                ));
+                if zone["owner"] == "personal" {
+                    let text = format!("Cards of other players in {name}");
+                    rows.push((format!("theirs.{id}"), text));
+                }
+            }
         }
         for board in self.definitions("boards") {
             if board["regions"]

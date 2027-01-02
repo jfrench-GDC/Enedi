@@ -15,7 +15,9 @@ use crate::card_layouts::{mark, rows};
 use crate::piles::{card_id, card_meta, personal, zone_meta};
 
 /// What a book lists about playing cards, as each player's screen needs it.
-pub const LISTS: [&str; 4] = ["tricks", "groups", "climbs", "layouts"];
+pub const LISTS: [&str; 8] = [
+    "tricks", "groups", "climbs", "layouts", "columns", "lists", "in_play", "offers",
+];
 /// The fields of one trick.
 pub const TRICK_KEYS: [&str; 10] = [
     "id", "label", "hand", "table", "taken", "suits", "rank", "low", "follow", "trump",
@@ -215,18 +217,26 @@ pub fn show(view: &Value, pile: &mut Value, cards: &Value) {
     let zone = pile["id"].clone();
     let uses = |row: &&Value| {
         let piles = [&row["hand"], &row["table"], &row["taken"]];
-        piles.contains(&&zone) || row["trump"]["last_in"] == zone
+        piles.contains(&&zone)
+            || row["trump"]["last_in"] == zone
+            || rows(row, "piles").any(|id| *id == zone)
+            || rows(row, "parts").any(|part| part["pile"] == zone)
+            || row["keep"] == zone
+            || row["pile"] == zone
     };
     let sent = rows(view, "card_piles").any(|id| *id == zone);
     if !sent && !(LISTS.iter()).any(|list| rows(view, list).any(|row| uses(&row))) {
         return;
     }
-    let doc =
-        json!({"cards": view["cards"], "groups": view["groups"], "presents": view["presents"]});
+    let doc = json!({"cards": view["cards"], "groups": view["groups"], "presents": view["presents"],
+            "in_play": view["in_play"]});
     let held = || cards.as_array().into_iter().flatten();
     // A book with card rules of its own says which piles lie face down.
     if view["journeys"]["cards"].is_null() {
         let open = held().map(|card| {
+            if crate::card_columns::down(card) {
+                return json!({"id": "", "label": "Face down"});
+            }
             let id = card_id(card);
             let label = card_meta(&doc, &id).and_then(|row| row["label"].as_str());
             json!({"id": id, "label": label.unwrap_or(&id)})
@@ -243,6 +253,9 @@ pub fn show(view: &Value, pile: &mut Value, cards: &Value) {
         }
     }
     crate::card_layouts::show(view, &doc, pile, cards);
+    crate::card_offers::show(&doc, &view["offers"], pile, cards);
+    crate::card_ties::show(&doc, pile, cards);
+    crate::card_lists::show(view, &doc, pile, view["actor"].as_str().unwrap_or(""));
     // The trump would tell what a pile lying face down holds.
     let trick =
         rows(view, "tricks").find(|row| row["table"] == zone && !hidden(&row["trump"]["last_in"]));

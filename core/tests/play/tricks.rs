@@ -2,7 +2,9 @@
 
 use serde_json::{json, Value};
 
-use crate::projects::{action, adjust, book, published, refused_publication, resource, Project};
+use crate::projects::{
+    action, adjust, book, branch, published, refused_publication, resource, Project,
+};
 use crate::table::*;
 
 fn suited(name: &str, suit: &str, rank: i64) -> Value {
@@ -191,5 +193,53 @@ fn another_game_plays_low_with_a_turned_up_trump() {
     table.play("hang", "bo", json!({}));
     table.answer("Moss", "bo");
     assert_eq!(table.zone("chest", "").rows().len(), 5);
+    table.proof();
+}
+
+/// Two tricks and the start of a third: whoever won the last one leads, whoever that is.
+#[test]
+fn the_winner_of_each_trick_leads_the_next_and_a_restart_keeps_it() {
+    let mut authored = book_of_tricks(json!({}));
+    let steps = authored["procedures"]["procedures"][0]["steps"]
+        .as_array_mut()
+        .unwrap();
+    steps.push(json!({"op": "turn", "do": "first", "target": {"asked": "winner"}}));
+    // The hand is over once its last trick is won.
+    let empty = |pile: &str| json!({"calc": "eq", "of": [{"ref": format!("zone.{pile}"), "reading": "count"}, {"lit": 0}]});
+    let over = json!({"all": [empty("hand"), empty("middle")]});
+    steps.push(branch(
+        over,
+        json!([{"op": "turn", "do": "end_phase"}]),
+        json!([]),
+    ));
+    steps.push(json!({"op": "turn", "do": "done"}));
+    authored["procedures"]["turns"]["phases"][0]["until"] = json!("ended");
+    let table = three_seats(&authored);
+    let lay = |seat: &str, card: &str| {
+        table.play("lay", seat, json!({}));
+        table.answer(card, seat);
+    };
+    lay("ada", "Sun-five");
+    lay("bo", "Sun-nine");
+    table.reload();
+    lay("cy", "Sun-two");
+    assert_eq!(table.balance("points", "bo"), 1);
+
+    // Bo won, so nobody else may lead, also after a restart.
+    for other in ["ada", "cy"] {
+        table.refuse("lay", other, json!({}));
+    }
+    table.reload();
+    table.refuse("lay", "ada", json!({}));
+    lay("bo", "Star-one");
+    table.refuse("lay", "bo", json!({}));
+    lay("cy", "Moon-nine");
+    lay("ada", "Moon-three");
+    assert_eq!(table.balance("points", "bo"), 2, "a trump beats both moons");
+    let says = table.view("cy")["turn"]["says"].s().to_string();
+    assert!(
+        says.contains("Round 2") && says.contains("Bo's turn"),
+        "{says}"
+    );
     table.proof();
 }
