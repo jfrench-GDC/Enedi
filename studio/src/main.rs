@@ -62,6 +62,8 @@ mod pictures;
 mod pinned_checks;
 mod platform;
 mod play;
+#[cfg(not(target_arch = "wasm32"))]
+mod problems;
 mod procedure_ui;
 #[cfg(feature = "native")]
 mod recording;
@@ -169,6 +171,10 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     }
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(sheet) = backups::panel(s, &k, cx.window_size()) {
+        layer.push(sheet);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(sheet) = problems::panel(s, cx.window_size()) {
         layer.push(sheet);
     }
     if let Some(panel) = find::overlay(s, &k, cx.window_size()) {
@@ -331,6 +337,8 @@ fn on_quit_request(s: &mut Studio, _tx: &mut Tx) -> rune::QuitResponse {
 }
 
 fn poll(s: &mut Studio, _time: f64, tx: &mut Tx) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    problems::watch(&s.status);
     let flashed = s.promote_flash_status();
     let started = s.take_started_table() | s.check_host();
     let welcomed = s.take_welcome_check();
@@ -524,6 +532,8 @@ const CHROME: Chrome = Chrome {
 };
 
 fn main() {
+    #[cfg(not(target_arch = "wasm32"))]
+    problems::start();
     crate::hold::seed_content();
     let chrome = CHROME;
     rune::App::new(AppSpec {
@@ -572,6 +582,8 @@ fn main() {
         families: ("Alegreya", "ui-monospace"),
         on_key: Some(on_key),
         setup: Some(|s, wake| {
+            #[cfg(not(target_arch = "wasm32"))]
+            s.ask_about_crash();
             s.stats_jobs.wake = Some(wake.clone());
             s.world_light.set_waker(wake.clone());
             crate::wave::set_waker(wake.clone());
@@ -585,7 +597,10 @@ fn main() {
     .on_quit_request(on_quit_request)
     .run();
     #[cfg(not(target_arch = "wasm32"))]
-    enedi_core::measure::finish();
+    {
+        enedi_core::measure::finish();
+        problems::finish();
+    }
 }
 
 #[cfg(test)]
