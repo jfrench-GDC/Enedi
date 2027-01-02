@@ -205,6 +205,8 @@ pub struct Since {
     pub turn: Option<u64>,
     /// Who acts next, where the book says whose turn it is.
     pub next: Vec<String>,
+    /// The seats take their turns in the same order all the time.
+    pub steady: bool,
     /// The result of a rule that ended the game itself.
     pub ended: Option<String>,
 }
@@ -259,8 +261,18 @@ pub fn look(
         })
         .collect();
     let rows = endings(document);
-    if let Some((at, met)) = found.iter().find(|(at, _)| rows[*at]["last"].is_null()) {
-        return (kept, Some((rows[*at].clone(), met.clone())));
+    // The first in the list decides, so only one above it cuts a last round short.
+    let begun = kept["last"]["ending"].clone();
+    let begun = rows
+        .iter()
+        .position(|row| !begun.is_null() && row["id"] == begun);
+    let above = found.iter().filter(|(at, _)| match begun {
+        Some(begun) => *at < begun && rows[*at]["last"].is_null(),
+        None => kept["last"].is_null(),
+    });
+    let first = above.map(|(at, met)| (&rows[*at], met)).next();
+    if let Some((ending, met)) = first.filter(|(ending, _)| ending["last"].is_null()) {
+        return (kept, Some((ending.clone(), met.clone())));
     }
     if kept["last"].is_null() {
         let Some((at, met)) = found.first() else {
@@ -302,7 +314,10 @@ fn begin(ending: &Value, met: &[String], seats: &[String], rounds: u64, since: &
             false => met.first().unwrap_or(&since.seat),
         };
         last["by"] = json!(by);
-        last["waits"] = json!(seats.iter().filter(|seat| *seat != by).collect::<Vec<_>>());
+        // Whoever set it off in the middle of their turn still finishes it.
+        let plays =
+            |seat: &&String| *seat != by || (since.turn.is_none() && since.next.contains(by));
+        last["waits"] = json!(seats.iter().filter(plays).collect::<Vec<_>>());
         last["until"] = json!(rounds + 2);
     } else {
         let more = u64::from(!whole) + u64::from(ending["last"] == "again");
@@ -319,9 +334,11 @@ fn played(last: &Value, seats: &[String], rounds: u64, since: &Since) -> bool {
     let Some(waits) = last["waits"].as_array() else {
         return false;
     };
-    // Somebody who left the table, or missed their turn, is not waited for.
+    // Somebody who left the table is not waited for, nor somebody who missed their
+    // turn. That shows when it comes back to the first, unless the order changes.
     let sits = |seat: &Value| seats.iter().any(|name| *seat == name.as_str());
-    let back = since.turn.is_some()
+    let back = since.steady
+        && since.turn.is_some()
         && last["by"] != since.seat.as_str()
         && matches!(since.next.as_slice(), [next] if last["by"] == next.as_str());
     back || !waits.iter().any(sits)
@@ -475,9 +492,13 @@ fn last_words(document: &Value, last: &Value, names: &Value) -> Option<String> {
     let why = named(ending);
     Some(match last["waits"].as_array() {
         Some(waits) => {
-            let waits = waits.iter().filter_map(Value::as_str);
+            let waits = waits.iter().filter(|seat| **seat != last["by"]);
+            let waits = waits.filter_map(Value::as_str);
             let waits: Vec<&str> = waits.map(|seat| name_of(seat, names)).collect();
-            format!("{why}. One last turn for {}.", listed(&waits))
+            match waits.is_empty() {
+                true => format!("{why}. The game ends with this turn."),
+                false => format!("{why}. One last turn for {}.", listed(&waits)),
+            }
         }
         None if ending["last"] == "again" => format!("{why}. The game ends after the next round."),
         None => format!("{why}. The game ends with this round."),
@@ -721,17 +742,80 @@ mod tests {
             seat: seat.into(),
             turn,
             next: vec![next.into()],
+            steady: true,
             ended: None,
         };
         let (kept, over) = look(&book, &Value::Null, &all, &met, &acted("bo", None, "bo"));
         assert!(over.is_none());
-        assert_eq!(kept["last"]["waits"], json!(["ada", "cy"]));
+        assert_eq!(kept["last"]["waits"], json!(["ada", "bo", "cy"]));
         let (kept, over) = look(&book, &kept, &all, &met, &acted("bo", Some(0), "cy"));
         assert!(over.is_none(), "whoever set it off ends their own turn");
         let (kept, over) = look(&book, &kept, &all[..2], &met, &acted("bo", Some(0), "ada"));
         assert!(over.is_none(), "Ada still has a turn");
         let (_, over) = look(&book, &kept, &all[..2], &met, &acted("ada", Some(1), "bo"));
         assert_eq!(over.unwrap().1, ["bo"]);
+    }
+
+    #[test]
+    fn a_last_turn_is_kept_when_the_order_changes_or_all_act_at_once() {
+        let book = json!({"scoring": {"endings": [{"id": "e", "last": "turn", "gives": "those"}]}});
+        let all = ["ada", "bo"].map(str::to_string);
+        let met = vec![vec!["bo".to_string()]];
+        let since = |seat: &str, turn: Option<u64>, next: &[&str]| Since {
+            seat: seat.into(),
+            turn,
+            next: next.iter().map(|seat| seat.to_string()).collect(),
+            ..Since::default()
+        };
+        // Bo closes one round and opens the next, and Ada still has a turn.
+        let (kept, over) = look(
+            &book,
+            &Value::Null,
+            &all,
+            &met,
+            &since("bo", Some(1), &["bo"]),
+        );
+        assert!(over.is_none());
+        let (kept, over) = look(&book, &kept, &all, &met, &since("bo", Some(0), &["ada"]));
+        assert!(over.is_none());
+        let (_, over) = look(&book, &kept, &all, &met, &since("ada", Some(1), &["ada"]));
+        assert!(over.is_some());
+        // Both act at once, and Bo has not finished when Ada has.
+        let both = since("bo", None, &["ada", "bo"]);
+        let (kept, _) = look(&book, &Value::Null, &all, &met, &both);
+        let (kept, over) = look(&book, &kept, &all, &met, &since("ada", Some(0), &["bo"]));
+        assert!(over.is_none());
+        let (_, over) = look(
+            &book,
+            &kept,
+            &all,
+            &met,
+            &since("bo", Some(1), &["ada", "bo"]),
+        );
+        assert!(over.is_some());
+    }
+
+    #[test]
+    fn the_first_ending_in_the_list_decides_also_when_it_waits_for_a_last_round() {
+        let slow = json!({"id": "slow", "last": "round", "gives": "those"});
+        let quick = json!({"id": "quick", "gives": "those"});
+        let all = ["ada".to_string()];
+        let met = vec![vec!["ada".to_string()]; 2];
+        let act = |turn| Since {
+            seat: "ada".into(),
+            turn,
+            ..Since::default()
+        };
+        let book = json!({"scoring": {"endings": [slow, quick]}});
+        let (kept, over) = look(&book, &Value::Null, &all, &met, &act(None));
+        assert!(over.is_none());
+        let (kept, over) = look(&book, &kept, &all, &met, &act(None));
+        assert!(over.is_none());
+        let (_, over) = look(&book, &kept, &all, &met, &act(Some(1)));
+        assert_eq!(over.unwrap().0["id"], "slow");
+        let book = json!({"scoring": {"endings": [quick, slow]}});
+        let (_, over) = look(&book, &Value::Null, &all, &met, &act(None));
+        assert_eq!(over.unwrap().0["id"], "quick");
     }
 
     #[test]

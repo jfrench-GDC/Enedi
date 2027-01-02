@@ -598,7 +598,7 @@ pub(super) fn page(s: &Studio, k: &Kit, doc: &Value) -> El {
             if endings.is_empty() {
                 "The game goes on until an action ends it. Add an ending to have the table do it."
             } else {
-                "When one action meets several of these, the first in the list decides."
+                "When one action meets several of these, the first in the list decides. Only one higher in the list cuts a last round short."
             },
         ));
     for at in 0..endings.len() {

@@ -85,6 +85,7 @@ impl Runner {
             seat: seat.to_string(),
             turn,
             next,
+            steady: crate::turns::steady(&doc),
             ended,
         };
         let (mut kept, over) = scoring::look(&doc, &self.scorebook, &seats, &met, &since);
