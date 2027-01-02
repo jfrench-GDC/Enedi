@@ -15,7 +15,7 @@ use crate::program::{Desk, Place, Program, GUEST, HOST};
 use crate::table::*;
 
 /// The action that is tried in each book. All of them end in a success or a miss.
-pub const PLAYED: [(&str, &str); 27] = [
+pub const PLAYED: [(&str, &str); 28] = [
     ("amber", "contest"),
     ("ash-ledger", "check-1"),
     ("brp", "test"),
@@ -27,6 +27,7 @@ pub const PLAYED: [(&str, &str); 27] = [
     ("fate", "overcome"),
     ("fifth", "check"),
     ("fitd", "act"),
+    ("fogbound", "search"),
     ("fourth", "skill"),
     ("gumshoe", "test"),
     ("gurps", "test"),
@@ -45,7 +46,7 @@ pub const PLAYED: [(&str, &str); 27] = [
     ("year-zero", "test"),
 ];
 /// Books whose action asks nothing before it rolls.
-const AT_ONCE: [&str; 3] = ["ash-ledger", "lamplighters", "lantern-struggle"];
+const AT_ONCE: [&str; 4] = ["ash-ledger", "fogbound", "lamplighters", "lantern-struggle"];
 /// Books with a look and notes and no rules of their own.
 const READ_ONLY: [&str; 2] = ["deathtodice", "ui-smoke-rites"];
 

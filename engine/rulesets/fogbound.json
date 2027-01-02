@@ -1,0 +1,1459 @@
+{
+ "id": "fogbound",
+ "name": "Fogbound",
+ "family": "blank",
+ "sheet": "written",
+ "notes": "Two to four lamp keepers light a dark shore in one night.",
+ "voice": "",
+ "pool": false,
+ "hands": false,
+ "improvised": false,
+ "reactions": false,
+ "sanity": false,
+ "conditions": false,
+ "attributes": [],
+ "labels": {},
+ "wait": {
+  "idle": "The moment holds.",
+  "scene": "You hold still.",
+  "look": "You look around, inspecting everything in sight.",
+  "move": "You move on.",
+  "talk": "You speak, waiting on an answer.",
+  "take": "You reach for it.",
+  "examine": "You lean closer, reading what remains.",
+  "strike": "You wind up for the blow.",
+  "equip": "You settle the grip.",
+  "stow": "You stow it from hand.",
+  "cure": "You steady yourself.",
+  "resolve": "You take the blow.",
+  "use": "You set yourself to it.",
+  "react": "You answer the blow.",
+  "improvise": "You force the moment.",
+  "steal": "Quick hands.",
+  "listen": "You wait, listening."
+ },
+ "rules": {},
+ "rail": {
+  "play": "Play",
+  "you": "You",
+  "pack": "Pack",
+  "journal": "Journal",
+  "hands": null
+ },
+ "journal": [
+  "scenario",
+  "locations",
+  "evidence",
+  "enemies",
+  "gear",
+  "help"
+ ],
+ "book": {
+  "play": [
+   {
+    "id": "play-goal",
+    "kind": "rule",
+    "title": "The night's work",
+    "text": "Every keeper has a boat, six lamps and two caches. Hang lamps over the channels between the harbours. When the eighth lamp is lit, dawn comes and the night is reckoned. The keeper with the most renown has the shore."
+   },
+   {
+    "id": "play-turn",
+    "kind": "rule",
+    "title": "Your turn",
+    "text": "Do two things, then end your turn. You can sail, hang a lamp, look for oil, work the sluice, bury a cache or search the shore. Whoever goes first changes every round."
+   },
+   {
+    "id": "play-sail",
+    "kind": "rule",
+    "title": "Sailing",
+    "text": "A boat sails from its harbour along one channel to the next. Going through the Rip costs one oil as well. The Sandbar is shut until somebody at Gull Rock works the sluice, and anybody there can shut it again."
+   },
+   {
+    "id": "play-lamps",
+    "kind": "rule",
+    "title": "Hanging lamps",
+    "text": "A lamp costs one oil. Hang it over a channel that leads from the harbour where your boat lies and has nothing on it yet."
+   },
+   {
+    "id": "play-oil",
+    "kind": "rule",
+    "title": "Oil",
+    "text": "Looking for oil brings one, or three at the Salt Market. A boat that stops at the Wreck rolls a die: on 3 or more it salvages two oil, and on less it loses one."
+   },
+   {
+    "id": "play-caches",
+    "kind": "rule",
+    "title": "Caches",
+    "text": "Burying a cache costs one oil and brings two renown. Nobody else sees where it is. Whoever searches the harbour where it lies and rolls 4 or more digs it up and takes the two renown. A search that rolls 4 or more and finds nothing brings one oil."
+   }
+  ],
+  "run": [
+   {
+    "id": "run-dawn",
+    "kind": "rule",
+    "title": "Reckoning the night",
+    "text": "For each of the three waters, the keeper with the most lamps there gets three renown. The longest unbroken route of lamps gets four. Routes go on through harbours and use no channel twice. Nobody gets either for a tie."
+   },
+   {
+    "id": "run-table",
+    "kind": "rule",
+    "title": "At the table",
+    "text": "The game needs two to four keepers and no secrets from you. Leave the sea to the rules and speak for the harbours."
+   },
+   {
+    "id": "run-change",
+    "kind": "rule",
+    "title": "Making it yours",
+    "text": "The shore is one board on the Boards page. Move the harbours, add a channel or change what the Wreck does, then play it again on the Check page."
+   }
+  ]
+ },
+ "layout": {
+  "player": {
+   "play": [
+    "scene",
+    "seen",
+    "actions",
+    "authored_resources",
+    "authored_actions"
+   ],
+   "hero": [
+    "sheet",
+    "conditions"
+   ],
+   "pack": [
+    "pack"
+   ],
+   "journal": [
+    "journal"
+   ],
+   "hands": [],
+   "off": [
+    "portrait",
+    "character_name"
+   ]
+  },
+  "gm": {
+   "scene": [
+    "narration",
+    "advance"
+   ],
+   "table": [
+    "sheet",
+    "readouts",
+    "combatants"
+   ],
+   "off": [
+    "portrait",
+    "character_name",
+    "authored_resources"
+   ]
+  }
+ },
+ "creation": {
+  "version": 1,
+  "title": "Keeper",
+  "summary": "Who keeps the light.",
+  "sections": [
+   {
+    "id": "identity",
+    "title": "Character",
+    "kind": "fields",
+    "fields": [
+     {
+      "key": "name",
+      "label": "Name",
+      "type": "text",
+      "required": true,
+      "says": "Name your character.",
+      "placeholder": "Your character's name"
+     },
+     {
+      "key": "concept",
+      "label": "Concept",
+      "type": "text",
+      "placeholder": "Who they are in a line"
+     },
+     {
+      "key": "background",
+      "label": "Background",
+      "type": "longtext",
+      "placeholder": "Where they come from and why they are here"
+     },
+     {
+      "key": "look",
+      "label": "Look",
+      "type": "longtext",
+      "placeholder": "What people notice first"
+     }
+    ]
+   }
+  ]
+ },
+ "procedures": {
+  "version": 1,
+  "binding_version": 2,
+  "revision": "fogbound-1",
+  "resources": [
+   {
+    "id": "hands",
+    "label": "Things left to do",
+    "min": 0,
+    "max": 2,
+    "initial": 2,
+    "owner": "personal"
+   },
+   {
+    "id": "oil",
+    "label": "Lamp oil",
+    "min": 0,
+    "max": 9,
+    "initial": 3,
+    "owner": "personal"
+   },
+   {
+    "id": "renown",
+    "label": "Renown",
+    "min": 0,
+    "max": 60,
+    "initial": 0,
+    "owner": "personal",
+    "other_write": true
+   }
+  ],
+  "tracks": [
+   {
+    "id": "lit",
+    "label": "Lamps lit",
+    "min": 0,
+    "max": 8,
+    "initial": 0,
+    "owner": "shared"
+   },
+   {
+    "id": "dawn",
+    "label": "Dawn",
+    "min": 0,
+    "max": 1,
+    "initial": 0,
+    "owner": "shared"
+   }
+  ],
+  "boards": [
+   {
+    "id": "shore",
+    "name": "The shore",
+    "layouts": [
+     {
+      "id": "sea",
+      "name": "The sea",
+      "shape": {
+       "kind": "points"
+      },
+      "spots": [
+       {
+        "id": "quay",
+        "name": "Lantern Quay",
+        "tags": [
+         "harbour"
+        ],
+        "drawn": [
+         1,
+         4
+        ]
+       },
+       {
+        "id": "market",
+        "name": "Salt Market",
+        "tags": [
+         "harbour",
+         "market"
+        ],
+        "drawn": [
+         3,
+         7
+        ]
+       },
+       {
+        "id": "gull",
+        "name": "Gull Rock",
+        "tags": [
+         "harbour"
+        ],
+        "drawn": [
+         3,
+         1
+        ]
+       },
+       {
+        "id": "wreck",
+        "name": "the Wreck",
+        "tags": [
+         "harbour",
+         "wreck"
+        ],
+        "drawn": [
+         7,
+         7
+        ]
+       },
+       {
+        "id": "priory",
+        "name": "the Priory",
+        "tags": [
+         "harbour"
+        ],
+        "drawn": [
+         7,
+         1
+        ]
+       },
+       {
+        "id": "north",
+        "name": "North Light",
+        "tags": [
+         "harbour"
+        ],
+        "drawn": [
+         8,
+         4
+        ]
+       },
+       {
+        "id": "sound",
+        "name": "Quay Sound",
+        "tags": [
+         "channel"
+        ],
+        "drawn": [
+         2,
+         6
+        ]
+       },
+       {
+        "id": "gap",
+        "name": "Gull Gap",
+        "tags": [
+         "channel"
+        ],
+        "drawn": [
+         1,
+         2
+        ]
+       },
+       {
+        "id": "race",
+        "name": "the Salt Race",
+        "tags": [
+         "channel"
+        ],
+        "drawn": [
+         3,
+         4
+        ]
+       },
+       {
+        "id": "wreckway",
+        "name": "Wreck Channel",
+        "tags": [
+         "channel"
+        ],
+        "drawn": [
+         5,
+         7
+        ]
+       },
+       {
+        "id": "rip",
+        "name": "the Rip",
+        "tags": [
+         "channel"
+        ],
+        "price": {
+         "oil": 1
+        },
+        "drawn": [
+         5,
+         4
+        ]
+       },
+       {
+        "id": "roads",
+        "name": "Priory Roads",
+        "tags": [
+         "channel"
+        ],
+        "drawn": [
+         5,
+         1
+        ]
+       },
+       {
+        "id": "reach",
+        "name": "Long Reach",
+        "tags": [
+         "channel"
+        ],
+        "drawn": [
+         8,
+         6
+        ]
+       },
+       {
+        "id": "passage",
+        "name": "North Passage",
+        "tags": [
+         "channel"
+        ],
+        "drawn": [
+         8,
+         2
+        ]
+       },
+       {
+        "id": "bar",
+        "name": "the Sandbar",
+        "tags": [
+         "channel"
+        ],
+        "drawn": [
+         6,
+         3
+        ]
+       }
+      ]
+     }
+    ],
+    "links": [
+     {
+      "id": "sound-quay",
+      "from": "sea/quay",
+      "to": "sea/sound"
+     },
+     {
+      "id": "sound-market",
+      "from": "sea/market",
+      "to": "sea/sound"
+     },
+     {
+      "id": "gap-quay",
+      "from": "sea/quay",
+      "to": "sea/gap"
+     },
+     {
+      "id": "gap-gull",
+      "from": "sea/gull",
+      "to": "sea/gap"
+     },
+     {
+      "id": "race-market",
+      "from": "sea/market",
+      "to": "sea/race"
+     },
+     {
+      "id": "race-gull",
+      "from": "sea/gull",
+      "to": "sea/race"
+     },
+     {
+      "id": "wreckway-market",
+      "from": "sea/market",
+      "to": "sea/wreckway"
+     },
+     {
+      "id": "wreckway-wreck",
+      "from": "sea/wreck",
+      "to": "sea/wreckway"
+     },
+     {
+      "id": "rip-gull",
+      "from": "sea/gull",
+      "to": "sea/rip"
+     },
+     {
+      "id": "rip-wreck",
+      "from": "sea/wreck",
+      "to": "sea/rip"
+     },
+     {
+      "id": "roads-gull",
+      "from": "sea/gull",
+      "to": "sea/roads"
+     },
+     {
+      "id": "roads-priory",
+      "from": "sea/priory",
+      "to": "sea/roads"
+     },
+     {
+      "id": "reach-wreck",
+      "from": "sea/wreck",
+      "to": "sea/reach"
+     },
+     {
+      "id": "reach-north",
+      "from": "sea/north",
+      "to": "sea/reach"
+     },
+     {
+      "id": "passage-priory",
+      "from": "sea/priory",
+      "to": "sea/passage"
+     },
+     {
+      "id": "passage-north",
+      "from": "sea/north",
+      "to": "sea/passage"
+     },
+     {
+      "id": "sluice-gate",
+      "from": "sea/gull",
+      "to": "sea/bar",
+      "name": "the sluice",
+      "open": false
+     },
+     {
+      "id": "bar-north",
+      "from": "sea/north",
+      "to": "sea/bar"
+     }
+    ],
+    "regions": [
+     {
+      "id": "inner",
+      "name": "The inner water",
+      "places": [
+       "sea/sound",
+       "sea/gap",
+       "sea/race"
+      ]
+     },
+     {
+      "id": "middle",
+      "name": "The middle water",
+      "places": [
+       "sea/wreckway",
+       "sea/rip",
+       "sea/roads"
+      ]
+     },
+     {
+      "id": "far",
+      "name": "The far water",
+      "places": [
+       "sea/reach",
+       "sea/passage",
+       "sea/bar"
+      ]
+     }
+    ],
+    "pieces": [
+     {
+      "id": "boat",
+      "name": "Boat",
+      "start": [
+       "sea/quay"
+      ],
+      "blocks": "nothing"
+     },
+     {
+      "id": "lamp",
+      "name": "Lamp",
+      "each": 6,
+      "blocks": "nothing"
+     },
+     {
+      "id": "cache",
+      "name": "Cache",
+      "each": 2,
+      "blocks": "nothing",
+      "hidden": true
+     }
+    ],
+    "happens": [
+     {
+      "id": "salvage",
+      "when": "stops",
+      "tag": "wreck",
+      "piece": "boat",
+      "procedure": "salvage"
+     }
+    ]
+   }
+  ],
+  "turns": {
+   "phases": [
+    {
+     "id": "night",
+     "label": "Night",
+     "who": "each",
+     "order": "rotate"
+    }
+   ]
+  },
+  "procedures": [
+   {
+    "id": "sail",
+    "label": "Sail to the next harbour",
+    "actor": "self",
+    "inputs": [],
+    "outputs": [],
+    "player_action": true,
+    "cost": [
+     {
+      "resource": "hands",
+      "amount": 1
+     }
+    ],
+    "group": "At sea",
+    "steps": [
+     {
+      "op": "board",
+      "do": "move",
+      "board": "shore",
+      "piece": "boat",
+      "spaces": {
+       "lit": 2
+      },
+      "exact": true,
+      "prompt": "Sail where?",
+      "as": "sailed"
+     }
+    ]
+   },
+   {
+    "id": "light",
+    "label": "Hang a lamp over a channel",
+    "actor": "self",
+    "inputs": [],
+    "outputs": [],
+    "player_action": true,
+    "cost": [
+     {
+      "resource": "hands",
+      "amount": 1
+     },
+     {
+      "resource": "oil",
+      "amount": 1
+     }
+    ],
+    "group": "At sea",
+    "steps": [
+     {
+      "op": "board",
+      "do": "put",
+      "board": "shore",
+      "piece": "lamp",
+      "to": {
+       "tag": "channel",
+       "empty": true,
+       "near": {
+        "of": "boat",
+        "least": {
+         "lit": 1
+        },
+        "most": {
+         "lit": 1
+        }
+       }
+      },
+      "prompt": "Which channel?",
+      "as": "hung"
+     },
+     {
+      "op": "advance",
+      "track": "lit",
+      "amount": {
+       "lit": 1
+      }
+     },
+     {
+      "op": "branch",
+      "when": {
+       "calc": "gte",
+       "of": [
+        {
+         "ref": "track.lit"
+        },
+        {
+         "lit": 8
+        }
+       ]
+      },
+      "then": [
+       {
+        "op": "call",
+        "procedure": "reckon",
+        "inputs": {}
+       }
+      ],
+      "else": []
+     }
+    ]
+   },
+   {
+    "id": "trade",
+    "label": "Look for oil",
+    "actor": "self",
+    "inputs": [],
+    "outputs": [],
+    "player_action": true,
+    "cost": [
+     {
+      "resource": "hands",
+      "amount": 1
+     }
+    ],
+    "group": "At sea",
+    "steps": [
+     {
+      "op": "branch",
+      "when": {
+       "calc": "gte",
+       "of": [
+        {
+         "pieces": {
+          "board": "shore",
+          "piece": "boat",
+          "whose": "own",
+          "where": {
+           "tag": "market"
+          }
+         }
+        },
+        {
+         "lit": 1
+        }
+       ]
+      },
+      "then": [
+       {
+        "op": "adjust",
+        "resource": "oil",
+        "amount": {
+         "lit": 3
+        }
+       }
+      ],
+      "else": [
+       {
+        "op": "adjust",
+        "resource": "oil",
+        "amount": {
+         "lit": 1
+        }
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "sluice",
+    "label": "Work the sluice",
+    "actor": "self",
+    "inputs": [],
+    "outputs": [],
+    "player_action": true,
+    "cost": [
+     {
+      "resource": "hands",
+      "amount": 1
+     }
+    ],
+    "group": "At sea",
+    "available": {
+     "calc": "gte",
+     "of": [
+      {
+       "pieces": {
+        "board": "shore",
+        "piece": "boat",
+        "whose": "own",
+        "where": {
+         "at": "sea/gull"
+        }
+       }
+      },
+      {
+       "lit": 1
+      }
+     ]
+    },
+    "steps": [
+     {
+      "op": "board",
+      "do": "crossing",
+      "board": "shore",
+      "crossing": "sluice-gate",
+      "open": "switch"
+     }
+    ]
+   },
+   {
+    "id": "bury",
+    "label": "Bury a cache ashore",
+    "actor": "self",
+    "inputs": [],
+    "outputs": [],
+    "player_action": true,
+    "cost": [
+     {
+      "resource": "hands",
+      "amount": 1
+     },
+     {
+      "resource": "oil",
+      "amount": 1
+     }
+    ],
+    "group": "Ashore",
+    "steps": [
+     {
+      "op": "board",
+      "do": "put",
+      "board": "shore",
+      "piece": "cache",
+      "to": {
+       "near": {
+        "of": "boat",
+        "least": {
+         "lit": 0
+        },
+        "most": {
+         "lit": 0
+        }
+       }
+      },
+      "as": "buried"
+     },
+     {
+      "op": "adjust",
+      "resource": "renown",
+      "amount": {
+       "lit": 2
+      }
+     }
+    ]
+   },
+   {
+    "id": "search",
+    "label": "Search the shore",
+    "actor": "self",
+    "inputs": [],
+    "outputs": [
+     {
+      "name": "success",
+      "type": "boolean"
+     }
+    ],
+    "player_action": true,
+    "cost": [
+     {
+      "resource": "hands",
+      "amount": 1
+     }
+    ],
+    "group": "Ashore",
+    "steps": [
+     {
+      "op": "roll",
+      "as": "look",
+      "count": {
+       "lit": 1
+      },
+      "sides": 6,
+      "mode": "sum",
+      "modifiers": []
+     },
+     {
+      "op": "set",
+      "name": "success",
+      "type": "boolean",
+      "value": {
+       "calc": "gte",
+       "of": [
+        {
+         "read": "look",
+         "reading": "sum"
+        },
+        {
+         "lit": 4
+        }
+       ]
+      }
+     },
+     {
+      "op": "branch",
+      "when": {
+       "ref": "success"
+      },
+      "then": [
+       {
+        "op": "board",
+        "do": "seek",
+        "board": "shore",
+        "piece": "cache",
+        "whose": "others",
+        "to": {
+         "near": {
+          "of": "boat",
+          "least": {
+           "lit": 0
+          },
+          "most": {
+           "lit": 0
+          }
+         }
+        },
+        "as": "found"
+       },
+       {
+        "op": "branch",
+        "when": {
+         "ref": "found"
+        },
+        "then": [
+         {
+          "op": "board",
+          "do": "take",
+          "board": "shore",
+          "piece": "cache",
+          "whose": "others",
+          "all": true,
+          "from": {
+           "near": {
+            "of": "boat",
+            "least": {
+             "lit": 0
+            },
+            "most": {
+             "lit": 0
+            }
+           }
+          },
+          "as": "dug"
+         },
+         {
+          "op": "adjust",
+          "resource": "renown",
+          "amount": {
+           "lit": -2
+          },
+          "target": {
+           "asked": "dug",
+           "gave": "theirs"
+          }
+         },
+         {
+          "op": "adjust",
+          "resource": "renown",
+          "amount": {
+           "lit": 2
+          }
+         }
+        ],
+        "else": [
+         {
+          "op": "adjust",
+          "resource": "oil",
+          "amount": {
+           "lit": 1
+          }
+         }
+        ]
+       }
+      ],
+      "else": []
+     }
+    ]
+   },
+   {
+    "id": "salvage",
+    "label": "Salvage at the Wreck",
+    "actor": "self",
+    "inputs": [],
+    "outputs": [],
+    "player_action": false,
+    "cost": [],
+    "group": "At sea",
+    "steps": [
+     {
+      "op": "roll",
+      "as": "swell",
+      "count": {
+       "lit": 1
+      },
+      "sides": 6,
+      "mode": "sum",
+      "modifiers": []
+     },
+     {
+      "op": "branch",
+      "when": {
+       "calc": "gte",
+       "of": [
+        {
+         "read": "swell",
+         "reading": "sum"
+        },
+        {
+         "lit": 3
+        }
+       ]
+      },
+      "then": [
+       {
+        "op": "adjust",
+        "resource": "oil",
+        "amount": {
+         "lit": 2
+        }
+       }
+      ],
+      "else": [
+       {
+        "op": "adjust",
+        "resource": "oil",
+        "amount": {
+         "lit": -1
+        }
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "reckon",
+    "label": "Reckon the night",
+    "actor": "self",
+    "inputs": [],
+    "outputs": [],
+    "player_action": false,
+    "cost": [],
+    "group": "At sea",
+    "steps": [
+     {
+      "op": "gather",
+      "from": "regions.shore",
+      "as": "waters"
+     },
+     {
+      "op": "repeat",
+      "over": {
+       "ref": "waters"
+      },
+      "as": "water",
+      "max": 3,
+      "steps": [
+       {
+        "op": "gather",
+        "from": "everyone",
+        "as": "brightest",
+        "order": "highest",
+        "take": {
+         "lit": 1
+        },
+        "ties": "none",
+        "by": {
+         "pieces": {
+          "board": "shore",
+          "piece": "lamp",
+          "whose": "each",
+          "where": {
+           "region": {
+            "ref": "water"
+           }
+          }
+         }
+        },
+        "where": {
+         "calc": "gt",
+         "of": [
+          {
+           "pieces": {
+            "board": "shore",
+            "piece": "lamp",
+            "whose": "each",
+            "where": {
+             "region": {
+              "ref": "water"
+             }
+            }
+           }
+          },
+          {
+           "lit": 0
+          }
+         ]
+        }
+       },
+       {
+        "op": "adjust",
+        "resource": "renown",
+        "amount": {
+         "lit": 3
+        },
+        "target": {
+         "picked": "brightest"
+        }
+       }
+      ]
+     },
+     {
+      "op": "gather",
+      "from": "everyone",
+      "as": "longest",
+      "order": "highest",
+      "take": {
+       "lit": 1
+      },
+      "ties": "none",
+      "by": {
+       "pieces": {
+        "board": "shore",
+        "piece": "lamp",
+        "whose": "each",
+        "measure": "route",
+        "through": {
+         "tag": "harbour"
+        }
+       }
+      },
+      "where": {
+       "calc": "gt",
+       "of": [
+        {
+         "pieces": {
+          "board": "shore",
+          "piece": "lamp",
+          "whose": "each"
+         }
+        },
+        {
+         "lit": 0
+        }
+       ]
+      }
+     },
+     {
+      "op": "adjust",
+      "resource": "renown",
+      "amount": {
+       "lit": 4
+      },
+      "target": {
+       "picked": "longest"
+      }
+     },
+     {
+      "op": "advance",
+      "track": "dawn",
+      "amount": {
+       "lit": 1
+      }
+     }
+    ]
+   }
+  ],
+  "journeys": {
+   "version": 1,
+   "beats": [
+    {
+     "id": "new-turn",
+     "label": "A new turn",
+     "turns": 1,
+     "gives": [
+      {
+       "do": "change",
+       "resource": "hands",
+       "by": 2
+      }
+     ]
+    }
+   ],
+   "alarms": [
+    {
+     "id": "dawn",
+     "label": "Dawn",
+     "track": "dawn",
+     "at": 1,
+     "gives": [
+      {
+       "do": "end",
+       "outcome": "won"
+      }
+     ],
+     "says": "Dawn breaks. The keeper with the most renown has the shore."
+    }
+   ]
+  }
+ },
+ "cases": [
+  {
+   "id": "rip-costs",
+   "label": "Going through the Rip costs oil",
+   "rule": "procedures.sail",
+   "people": [
+    {
+     "id": "ada",
+     "name": "Ada",
+     "kind": "pc"
+    },
+    {
+     "id": "bo",
+     "name": "Bo",
+     "kind": "pc"
+    }
+   ],
+   "start": [
+    {
+     "who": "ada",
+     "is": "piece",
+     "id": "shore.boat",
+     "value": [
+      "sea/gull"
+     ]
+    }
+   ],
+   "answers": [
+    {
+     "option": "sea/wreck"
+    }
+   ],
+   "draws": [
+    {
+     "roll": "swell",
+     "faces": [
+      5
+     ]
+    }
+   ],
+   "expect": {
+    "after": [
+     {
+      "who": "ada",
+      "is": "resource",
+      "id": "oil",
+      "value": 4
+     }
+    ]
+   }
+  },
+  {
+   "id": "sandbar-shut",
+   "label": "The Sandbar is shut until the sluice is worked",
+   "rule": "procedures.sluice",
+   "people": [
+    {
+     "id": "ada",
+     "name": "Ada",
+     "kind": "pc"
+    },
+    {
+     "id": "bo",
+     "name": "Bo",
+     "kind": "pc"
+    }
+   ],
+   "start": [
+    {
+     "who": "ada",
+     "is": "piece",
+     "id": "shore.boat",
+     "value": [
+      "sea/gull"
+     ]
+    }
+   ],
+   "expect": {
+    "after": [
+     {
+      "is": "crossing",
+      "id": "shore.sluice-gate",
+      "value": "open"
+     }
+    ]
+   }
+  },
+  {
+   "id": "search-finds",
+   "label": "A good search digs up a cache",
+   "rule": "procedures.search",
+   "people": [
+    {
+     "id": "ada",
+     "name": "Ada",
+     "kind": "pc"
+    },
+    {
+     "id": "bo",
+     "name": "Bo",
+     "kind": "pc"
+    }
+   ],
+   "start": [
+    {
+     "who": "bo",
+     "is": "piece",
+     "id": "shore.cache",
+     "value": [
+      "sea/quay"
+     ]
+    },
+    {
+     "who": "bo",
+     "is": "resource",
+     "id": "renown",
+     "value": 3
+    }
+   ],
+   "draws": [
+    {
+     "roll": "look",
+     "faces": [
+      4
+     ]
+    }
+   ],
+   "expect": {
+    "success": true,
+    "after": [
+     {
+      "who": "ada",
+      "is": "resource",
+      "id": "renown",
+      "value": 2
+     },
+     {
+      "who": "bo",
+      "is": "resource",
+      "id": "renown",
+      "value": 1
+     },
+     {
+      "who": "bo",
+      "is": "piece",
+      "id": "shore.cache",
+      "value": []
+     }
+    ]
+   }
+  },
+  {
+   "id": "search-misses",
+   "label": "A poor search finds nothing",
+   "rule": "procedures.search",
+   "people": [
+    {
+     "id": "ada",
+     "name": "Ada",
+     "kind": "pc"
+    },
+    {
+     "id": "bo",
+     "name": "Bo",
+     "kind": "pc"
+    }
+   ],
+   "start": [
+    {
+     "who": "bo",
+     "is": "piece",
+     "id": "shore.cache",
+     "value": [
+      "sea/quay"
+     ]
+    }
+   ],
+   "draws": [
+    {
+     "roll": "look",
+     "faces": [
+      3
+     ]
+    }
+   ],
+   "expect": {
+    "success": false,
+    "after": [
+     {
+      "who": "ada",
+      "is": "resource",
+      "id": "renown",
+      "value": 0
+     },
+     {
+      "who": "bo",
+      "is": "piece",
+      "id": "shore.cache",
+      "value": [
+       "sea/quay"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "dawn",
+   "label": "The eighth lamp brings the reckoning",
+   "rule": "procedures.light",
+   "people": [
+    {
+     "id": "ada",
+     "name": "Ada",
+     "kind": "pc"
+    },
+    {
+     "id": "bo",
+     "name": "Bo",
+     "kind": "pc"
+    }
+   ],
+   "start": [
+    {
+     "is": "clock",
+     "id": "lit",
+     "value": 7
+    },
+    {
+     "who": "ada",
+     "is": "piece",
+     "id": "shore.lamp",
+     "value": [
+      "sea/sound",
+      "sea/race",
+      "sea/wreckway"
+     ]
+    },
+    {
+     "who": "bo",
+     "is": "piece",
+     "id": "shore.lamp",
+     "value": [
+      "sea/roads",
+      "sea/reach",
+      "sea/passage"
+     ]
+    }
+   ],
+   "expect": {
+    "says": "Dawn breaks",
+    "after": [
+     {
+      "who": "ada",
+      "is": "resource",
+      "id": "renown",
+      "value": 7
+     },
+     {
+      "who": "bo",
+      "is": "resource",
+      "id": "renown",
+      "value": 3
+     }
+    ]
+   }
+  }
+ ]
+}

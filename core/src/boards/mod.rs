@@ -11,18 +11,26 @@
 //! map then answers questions and changes nothing. A search that grows past its
 //! limit is refused whole, so a short list is never shown as the full one.
 //!
-//! Nothing here runs in play yet. M15 part B in docs/plan.md binds it to a move.
-//! The answers use all of `Live`, hidden pieces included. Whoever shows one to a
+//! [`play`] binds this to a game: who has which pieces, and what a `board` step
+//! may do. The answers use all of `Live`, hidden pieces included. Whoever shows one to a
 //! seat must first take out what that seat may not know.
 
+pub mod aim;
 mod map;
+pub mod measure;
 mod measured;
 mod model;
+pub mod pick;
+pub mod play;
 mod route;
+pub(crate) mod set;
 mod sight;
 mod space;
 #[cfg(test)]
 mod tests;
+pub mod tiles;
+pub mod unseen;
+pub(crate) mod words;
 
 pub use map::{Map, Neighbour};
 pub use measured::Travel;

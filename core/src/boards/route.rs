@@ -448,6 +448,42 @@ impl Map {
     /// Checks one path in order, exactly as it was given. It is never swapped for
     /// a cheaper one. A refusal names the step that failed.
     pub fn walk(&self, mover: &Mover, from: &Position, path: &[Step]) -> Result<Arrival, Refusal> {
+        self.follow(mover, from, path, (true, true))
+    }
+
+    /// Whether a piece may be put on a place, whatever the way there.
+    pub fn may_stand(&self, piece: &str, place: &str) -> bool {
+        let mover = Mover {
+            piece: Some(piece.to_string()),
+            ..Mover::default()
+        };
+        let stands = || {
+            let going = Going::new(self, &mover)?;
+            going.stops(self.place(place)?)
+        };
+        stands().is_ok()
+    }
+
+    /// One crossing of a longer way. `ends` says whether it is the first one, and
+    /// the last one. The piece must be able to go on from where every other one
+    /// starts, and to stop where the last one leads.
+    pub fn cross(
+        &self,
+        mover: &Mover,
+        from: &Position,
+        step: &Step,
+        ends: (bool, bool),
+    ) -> Result<Arrival, Refusal> {
+        self.follow(mover, from, std::slice::from_ref(step), ends)
+    }
+
+    fn follow(
+        &self,
+        mover: &Mover,
+        from: &Position,
+        path: &[Step],
+        (first, last): (bool, bool),
+    ) -> Result<Arrival, Refusal> {
         let going = Going::new(self, mover)?;
         let mut at = self.start(from)?;
         if path.is_empty() {
@@ -472,7 +508,7 @@ impl Map {
         let mut previous = None;
         for (n, step) in path.iter().enumerate() {
             let fail = |refusal: Refusal| refusal.at(n);
-            if n > 0 {
+            if n > 0 || !first {
                 going.passes(at).map_err(fail)?;
             }
             let to = self.place(&step.to).map_err(fail)?;
@@ -501,9 +537,11 @@ impl Map {
             previous = Some(at);
             at = to;
         }
-        going
-            .stops(at)
-            .map_err(|refusal| refusal.at(path.len() - 1))?;
+        if last {
+            going
+                .stops(at)
+                .map_err(|refusal| refusal.at(path.len() - 1))?;
+        }
         Ok(Arrival {
             place: self.places[at].id.clone(),
             cost: self.to_price(&going.kinds, &cost),

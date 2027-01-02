@@ -241,6 +241,10 @@ impl Runner {
         self.snapshots.clear();
         self.projection.clear();
         self.sealed.clear();
+        if crate::boards::play::used(&self.doc) {
+            let plays: Vec<String> = plays.into_iter().cloned().collect();
+            self.boards = crate::boards::play::deal(&self.doc, &Value::Null, &plays);
+        }
         for part in [
             &mut self.dice,
             &mut self.pool,

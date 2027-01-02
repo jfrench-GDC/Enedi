@@ -233,3 +233,38 @@ fn a_match_that_cannot_be_played_is_not_published() {
     let said = text(refused_publication(&whist(json!([{"over": "last"}]))));
     assert!(said.contains("play never ends"), "{said}");
 }
+
+#[test]
+fn the_pieces_go_back_to_where_they_start_for_the_next_hand() {
+    let mut book = whist(json!([{"goal": 3, "by": "wins", "early": true}]));
+    let walk = json!({"op": "board", "do": "move", "board": "yard", "piece": "pawn", "as": "went",
+        "points": {"lit": 1}});
+    book["procedures"]["procedures"]
+        .as_array_mut()
+        .unwrap()
+        .push(action("walk", json!([walk]), json!({})));
+    book["procedures"]["boards"] = json!([{"id": "yard", "name": "The yard",
+        "layouts": [{"id": "floor", "step": {"move": 1},
+            "shape": {"kind": "squares", "columns": 3, "rows": 2}}],
+        "pieces": [{"id": "pawn", "name": "Pawn", "start": ["floor/1,1", "floor/1,2"]}]}]);
+    let table = seated(&book, &["ada", "bo"]);
+    let stand = |table: &Project| {
+        let boards = table.view("bo")["boards"].clone();
+        let pieces = boards[0]["pieces"].rows().to_vec();
+        pieces
+            .iter()
+            .map(|row| (text(row["owner"].clone()), text(row["place"].clone())))
+            .collect::<Vec<_>>()
+    };
+    let start = stand(&table);
+    assert_eq!(start.len(), 2);
+    table.play("walk", "ada", json!({}));
+    table.answer("B1 · 1 movement", "ada");
+    assert_ne!(stand(&table), start);
+    wins_hand(&table, "ada");
+    assert_eq!(series(&table)["now"], json!(["Hand 2 of 3."]));
+    assert_eq!(stand(&table), start);
+    table.reload();
+    assert_eq!(stand(&table), start);
+    table.proof();
+}
