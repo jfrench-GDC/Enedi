@@ -7,7 +7,6 @@ use rune::{
     Drag, El, LineCap, MagnifyEvent, Phase, PointerPress, Shape, Spring, Tx, WheelEvent, col, el,
     row, text,
 };
-use rune_kit::shell::Sidebar;
 use rune_kit::{
     Button, ButtonVariant, Field, Kit, Menu, MenuItem, SidebarRow, SidebarSection, TextInput,
     context_menu,
@@ -17,57 +16,183 @@ use crate::model::{BoardMenuKind, Place, Scenario, Section, Selection, Studio};
 use crate::shell;
 
 pub fn panes(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> (El, El, El) {
-    (sidebar(s, k), main(s, k, layer), inspector(s, k, layer))
+    (col().w(0.0), main(s, layer), inspector(s, k, layer))
 }
 
-fn sidebar(s: &Studio, k: &Kit) -> El {
-    let mut side = Sidebar::new().label("Scenario outline");
+/// The scenario's pages, in the order of the menu beside the bar.
+pub const PAGES: &[(Section, &str)] = &[
+    (Section::Locations, "Places"),
+    (Section::People, "People"),
+    (Section::Items, "Items"),
+    (Section::Weapons, "Gear"),
+    (Section::Flow, "Facts and aims"),
+    (Section::Sheets, "Sheets"),
+    (Section::Rules, "Rules"),
+    (Section::Stats, "Playtests"),
+];
+
+/// The scenario itself is open, rather than something in it.
+pub fn about(s: &Studio) -> bool {
+    matches!(s.selection, Selection::Scenario(_))
+}
+
+pub fn page_name(s: &Studio) -> &'static str {
+    if about(s) {
+        return "About";
+    }
+    PAGES
+        .iter()
+        .find(|(section, _)| *section == s.section)
+        .map_or("Scenario", |(_, name)| *name)
+}
+
+/// The questions a scenario asks before it does something.
+pub fn question(s: &Studio, window: (f32, f32)) -> Option<El> {
+    let k = &shell::paper_kit();
+    if s.ask_replay {
+        let title = s.open_scenario()?.title.clone();
+        // A page cannot see what its host has saved, so it says so.
+        let (heading, says) = if cfg!(target_arch = "wasm32") {
+            (
+                "Continue or start again?",
+                format!(
+                    "If you have played {title} before, Continue picks up that game with the scenario as it was then. To play your latest changes, start again. An earlier game stays saved."
+                ),
+            )
+        } else {
+            (
+                "You have a game going",
+                format!(
+                    "{title} already has a saved game. It keeps the scenario as it was when that game began. To play your latest changes, start again. The saved game is backed up first."
+                ),
+            )
+        };
+        return Some(shell::dialog(
+            "replay-dialog",
+            heading,
+            window,
+            crate::paper::support(k, &says),
+            row()
+                .gap(8.0)
+                .child(crate::paper::command(
+                    k,
+                    "Continue the game",
+                    "replay-continue",
+                    false,
+                    false,
+                    |s| s.replay_board(false),
+                ))
+                .child(crate::paper::command(
+                    k,
+                    "Start again",
+                    "replay-fresh",
+                    true,
+                    false,
+                    |s| s.replay_board(true),
+                )),
+            |s| s.ask_replay = false,
+        ));
+    }
+    let chosen = s.new_scenario.as_ref()?;
+    let mut books = col().gap(6.0).w_full().min_w(0.0).key("scenario-runs-on");
+    let mut offered = s.scenario_books();
+    offered.sort_by_key(|(id, _, _)| *id != s.scenario_start);
+    for (id, name, says) in offered {
+        let on = *chosen == id;
+        let key = format!("runs-on-{id}");
+        books = books.child(crate::paper::choice(
+            k,
+            key,
+            &name,
+            &says,
+            on,
+            move |s: &mut Studio| s.new_scenario = Some(id.clone()),
+        ));
+    }
+    let mut body = col().w_full().min_w(0.0).gap(14.0).child(
+        Field::new()
+            .label("Name")
+            .control(
+                TextInput::new(&s.draft_name)
+                    .label("Name")
+                    .placeholder("e.g. The Drowned Chapel")
+                    .width(None)
+                    .on_edit(|s: &mut Studio| &mut s.draft_name)
+                    .on_submit(|s: &mut Studio, _| s.write_scenario())
+                    .build(k)
+                    .autofocus(),
+            )
+            .build(k),
+    );
+    if !s.status.is_empty() {
+        body = body.child(crate::paper::support(k, &s.status).key("new-scenario-problem"));
+    }
+    body = body
+        .child(crate::paper::label(k, "Ruleset it runs on"))
+        .child(books);
+    Some(shell::dialog(
+        "new-scenario-dialog",
+        "New scenario",
+        window,
+        body,
+        row()
+            .gap(8.0)
+            .child(crate::paper::command(
+                k,
+                "Cancel",
+                "new-scenario-cancel",
+                false,
+                false,
+                |s| s.new_scenario = None,
+            ))
+            .child(crate::paper::command(
+                k,
+                "Create",
+                "write-scenario",
+                true,
+                false,
+                |s| s.write_scenario(),
+            )),
+        |s| s.new_scenario = None,
+    ))
+}
+
+/// What is on the open page, listed under the scenario's menu.
+pub fn outline(s: &Studio, k: &Kit) -> Vec<El> {
     let Some(scene) = s.open_scenario() else {
-        return side.build(k).w(240.0);
+        return Vec::new();
     };
-    side = match s.section {
-        Section::Locations => side.section(place_section(s, k, scene)),
+    let lists = match s.section {
+        Section::Locations => vec![place_section(s, k, scene)],
         Section::People => {
-            side = side.section(people_section(s, k, scene));
-            if let Some(sheet) = crate::inspect::character::outline(s, k) {
-                side = side.section(sheet);
-            }
-            side.section(threat_section(s, k, scene))
+            let mut lists = vec![people_section(s, k, scene)];
+            lists.extend(crate::inspect::character::outline(s, k));
+            lists.push(threat_section(s, k, scene));
+            lists
         }
-        Section::Items => side.section(item_section(s, k, scene, false)),
-        Section::Weapons => side.section(item_section(s, k, scene, true)),
-        Section::Flow => side
-            .section(fact_section(s, k, scene))
-            .section(aim_section(s, k, scene)),
-        Section::Sheets if s.scenario_has_reactions() => side
-            .section(sheet_section(s, k, scene))
-            .section(reaction_section(s, k, scene)),
-        Section::Sheets => side.section(sheet_section(s, k, scene)),
-        Section::Stats => return crate::stats::sidebar(s, k),
-        Section::Rules => side
-            .section(people_section(s, k, scene))
-            .section(threat_section(s, k, scene)),
+        Section::Items => vec![item_section(s, k, scene, false)],
+        Section::Weapons => vec![item_section(s, k, scene, true)],
+        Section::Flow => vec![fact_section(s, k, scene), aim_section(s, k, scene)],
+        Section::Sheets if s.scenario_has_reactions() => {
+            vec![sheet_section(s, k, scene), reaction_section(s, k, scene)]
+        }
+        Section::Sheets => vec![sheet_section(s, k, scene)],
+        Section::Stats => Vec::new(),
+        Section::Rules => vec![people_section(s, k, scene), threat_section(s, k, scene)],
     };
-    side.build(k).w(240.0)
+    lists.into_iter().map(|list| list.build(k)).collect()
 }
 
 fn place_section(s: &Studio, k: &Kit, scene: &crate::model::Scenario) -> SidebarSection {
-    let mut section = SidebarSection::new("Locations")
+    let mut section = SidebarSection::new("Places")
         .count(scene.places.len())
         .action(add_button(
             k,
-            "Add a place",
+            "Add",
             "add-place",
             // Same stamp draft as the board Place button — name before commit.
             |s: &mut Studio| s.stamp_place_at_center(),
-        ))
-        .row(
-            SidebarRow::new("This scenario")
-                .selected(matches!(s.selection, Selection::Scenario(_)))
-                .on_select(|s: &mut Studio, _| s.edit_scenario())
-                .build(k)
-                .key("edit-scenario"),
-        );
+        ));
     for place in &scene.places {
         let id = place.id.clone();
         let selected = s.selection == Selection::Place(place.id.clone());
@@ -107,7 +232,7 @@ fn where_named(scene: &crate::model::Scenario, id: &str) -> String {
 }
 
 fn people_section(s: &Studio, k: &Kit, scene: &crate::model::Scenario) -> SidebarSection {
-    let mut section = SidebarSection::new("NPCs")
+    let mut section = SidebarSection::new("People")
         .count(scene.people.len())
         .action(add_button(k, "Add", "add-person", |s: &mut Studio| {
             s.add_person()
@@ -270,7 +395,8 @@ fn aim_section(s: &Studio, k: &Kit, scene: &crate::model::Scenario) -> SidebarSe
     section
 }
 
-fn main(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
+fn main(s: &Studio, layer: &mut Vec<El>) -> El {
+    let k = &shell::paper_kit();
     let Some(scene) = s.open_scenario() else {
         return col()
             .w_full()
@@ -279,14 +405,11 @@ fn main(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
             .padding(24.0)
             .child(shell::prose(k, "Open a scenario first."));
     };
-    let mut head = col()
-        .w_full()
-        .min_w(0.0)
-        .gap(8.0)
-        .padding(12.0)
-        .child(section_bar(s, k));
+    let mut head = col().w_full().min_w(0.0).gap(8.0);
+    let mut noted = false;
     if scene.built_in && !s.catalog_owner() {
         let copy_id = scene.id.clone();
+        noted = true;
         head = head.child(shell::ownership_lock_banner(
             k,
             "scenario",
@@ -301,12 +424,13 @@ fn main(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
             .find(|place| place.id == s.focus)
             .map(|place| place.name.clone())
             .unwrap_or_else(|| s.focus.clone());
+        noted = true;
         head = head.child(
             row()
                 .gap(8.0)
                 .center_y()
                 .child(
-                    Button::new("All locations")
+                    Button::new("All places")
                         .variant(ButtonVariant::Outline)
                         .on_press(|s: &mut Studio| s.show_map())
                         .build(k)
@@ -315,7 +439,12 @@ fn main(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
                 .child(shell::kicker(k, &name)),
         );
     }
-    let body = if s.section == Section::Rules {
+    if noted {
+        head = head.padding(12.0);
+    }
+    let body = if about(s) {
+        return crate::inspect::about(s, k, layer);
+    } else if s.section == Section::Rules {
         col()
             .key("board")
             .w_full()
@@ -346,7 +475,15 @@ fn main(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
             .min_w(0.0)
             .min_h(0.0)
             .child(head)
-            .child(crate::stats::canvas(s, k).grow(1.0).min_h(0.0).min_w(0.0))
+            .child(
+                row()
+                    .w_full()
+                    .grow(1.0)
+                    .min_h(0.0)
+                    .min_w(0.0)
+                    .child(crate::stats::sidebar(s, k))
+                    .child(crate::stats::canvas(s, k).grow(1.0).min_h(0.0).min_w(0.0)),
+            )
     } else {
         col()
             .key("board")
@@ -361,7 +498,7 @@ fn main(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
                 camera(s, world, bounds).grow(1.0).min_h(0.0).min_w(0.0)
             })
     };
-    mount_board_context_menu(s, k, layer, body)
+    mount_board_context_menu(s, k, layer, body.fill(crate::paper::paper()))
 }
 
 fn camera_bar(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
@@ -369,6 +506,7 @@ fn camera_bar(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
     let mut strip = row()
         .key("camera-zoom-row")
         .px(12.0)
+        .py(8.0)
         .gap(8.0)
         .center_y()
         .w_full()
@@ -407,9 +545,9 @@ fn camera_bar(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
 
     if s.section == Section::Locations {
         strip = strip.child(
-            Button::new("Place")
+            Button::new("Add place")
                 .variant(ButtonVariant::Submit)
-                .help("Add a place at the map center")
+                .help("Add a place, joined to the one selected")
                 .on_press(|s: &mut Studio| s.stamp_place_at_center())
                 .build(k)
                 .key("board-stamp-place"),
@@ -429,7 +567,7 @@ fn camera_bar(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         let view =
             Menu::new("board-view-menu")
                 .standard()
-                .surface_fill(shell::color("#1a1612"))
+                .surface_fill(shell::plate(k))
                 .inner_border(1.0)
                 .min_width(168.0)
                 .trigger(view_trigger)
@@ -546,7 +684,7 @@ fn camera(s: &Studio, world: El, bounds: [f32; 4]) -> El {
         .min_h(0.0)
         .min_w(0.0)
         .clip_soft(0.0)
-        .fill(shell::color("#141210"))
+        .fill(crate::paper::paper())
         .shape(grid)
         .on_layout_tx(move |s: &mut Studio, rect: [f32; 4], tx: &mut Tx| {
             let view = [0.0, 0.0, rect[2], rect[3]];
@@ -611,7 +749,7 @@ fn board_grid(s: &Studio) -> Shape {
     if step < 12.0 {
         return grid;
     }
-    let ink = shell::color("#2a261f");
+    let ink = crate::paper::ink().alpha(0.07);
     let mut x = s.graph_pan.0.rem_euclid(step);
     while x < w {
         grid = grid.line([x, 0.0], [x, h], 1.0, LineCap::Round, ink);
@@ -623,34 +761,6 @@ fn board_grid(s: &Studio) -> Shape {
         y += step;
     }
     grid
-}
-
-fn section_bar(s: &Studio, k: &Kit) -> El {
-    let mut bar = row().key("sections").gap(6.0);
-    for (index, label) in [
-        (0, "Places"),
-        (1, "NPCs"),
-        (2, "Items"),
-        (3, "Gear"),
-        (4, "Flow"),
-        (7, "Rules"),
-        (5, "Sheets"),
-        (6, "Playtest"),
-    ] {
-        let on = s.section.index() == index;
-        bar = bar.child(
-            Button::new(label)
-                .variant(if on {
-                    ButtonVariant::Submit
-                } else {
-                    ButtonVariant::Ghost
-                })
-                .on_press(move |s: &mut Studio| s.set_section(index))
-                .build(k)
-                .key(format!("section-{index}")),
-        );
-    }
-    bar
 }
 
 fn inspector(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
@@ -791,11 +901,12 @@ fn paint_draft(s: &Studio, k: &Kit, x: f32, y: f32) -> El {
         .expect("draft");
     col()
         .absolute(x, y)
-        .size(248.0, 92.0)
+        .w(248.0)
+        .min_h(92.0)
         .padding(8.0)
         .gap(6.0)
         .radius(2.0)
-        .fill(shell::cream())
+        .fill(shell::bone_2())
         .border(2.0, shell::color("#C6A15A"))
         .child(shell::kicker(k, "New place"))
         .child(
@@ -804,6 +915,7 @@ fn paint_draft(s: &Studio, k: &Kit, x: f32, y: f32) -> El {
                 .control(
                     TextInput::new(edit)
                         .label("Name")
+                        .placeholder("Name the place")
                         .width(None)
                         .on_edit(|s: &mut Studio| s.board_draft_mut().expect("draft"))
                         .on_submit(|s: &mut Studio, _| s.commit_place_draft())
@@ -985,9 +1097,12 @@ fn lock_span(wire: &Wire, cards: &[Card], a: [f32; 2], b: [f32; 2]) -> (f32, f32
     best
 }
 
+/// A way between two places, on paper.
+const WIRE: &str = "#6b4a1e";
+
 fn paint_wires(laid: &Laid) -> Shape {
-    let gold = shell::color("#e2b657");
-    let locked_ink = shell::color("#ffad84");
+    let plain = shell::color(WIRE);
+    let locked_ink = shell::brass();
     let mut shape = Shape::new();
     let mut locks = Vec::new();
     for wire in &laid.wires {
@@ -998,7 +1113,7 @@ fn paint_wires(laid: &Laid) -> Shape {
             continue;
         };
         shape = if wire.lock == Lock::None {
-            shape.line(a, b, 1.5, LineCap::Round, gold)
+            shape.line(a, b, 1.5, LineCap::Round, plain)
         } else {
             locks.push((wire, a, b));
             shape.line(a, b, 2.0, LineCap::Round, locked_ink)
@@ -1020,7 +1135,7 @@ fn paint_wires(laid: &Laid) -> Shape {
         shape = shape
             .rect(
                 [x - 7.0 * scale, y - 8.0 * scale, 14.0 * scale, 16.0 * scale],
-                shell::color("#141210"),
+                crate::paper::paper(),
             )
             .stroke(
                 [
@@ -1568,7 +1683,7 @@ fn paint_card(s: &Studio, k: &Kit, card: Card, place_hits: &[(String, f32, f32, 
     let mut head = row().w_full().gap(6.0).items_center().child(
         text(card.kind.to_owned())
             .font(k.ty.small)
-            .color(shell::color("#7a5a20")),
+            .color(shell::color("#6b4a1e")),
     );
     if let Some(mark) = card.mark {
         head = head.child(
@@ -1612,9 +1727,9 @@ fn paint_card(s: &Studio, k: &Kit, card: Card, place_hits: &[(String, f32, f32, 
         .gap(4.0)
         .radius(2.0)
         .fill(if ghost {
-            shell::cream().alpha(0.55)
+            shell::bone_2().alpha(0.55)
         } else {
-            shell::cream()
+            shell::bone_2()
         })
         .border(
             width,
@@ -1634,7 +1749,8 @@ fn paint_card(s: &Studio, k: &Kit, card: Card, place_hits: &[(String, f32, f32, 
         let from_key = from.clone();
         node = node.child(
             Button::new("→")
-                .variant(ButtonVariant::Outline)
+                .variant(ButtonVariant::Ghost)
+                .help("Link to another place. Press the place it leads to, or drag there.")
                 .on_press(move |s: &mut Studio| {
                     s.board_begin_connect(&from_press, port_origin);
                 })
@@ -1664,6 +1780,7 @@ fn paint_card(s: &Studio, k: &Kit, card: Card, place_hits: &[(String, f32, f32, 
                     }
                     tx.instant();
                 })
+                .pin(None, None, Some(2.0), Some(2.0))
                 .key(format!("graph-port-{from_key}")),
         );
     }
@@ -1756,7 +1873,7 @@ fn mount_board_context_menu(s: &Studio, k: &Kit, layer: &mut Vec<El>, trigger: E
     let kind = s.board_menu.as_ref().map(|menu| menu.kind.clone());
     let mut menu = context_menu("board-ctx", trigger, point)
         .standard()
-        .surface_fill(shell::color("#1a1612"))
+        .surface_fill(shell::plate(k))
         .inner_border(1.0)
         .min_width(180.0)
         .on_close(|s: &mut Studio| s.board_menu = None);
@@ -2185,7 +2302,7 @@ mod tests {
                 [316.0, 66.0],
                 1.5,
                 LineCap::Round,
-                shell::color("#e2b657")
+                shell::color(WIRE)
             )
         );
         laid.wires[0].lock = Lock::Both;
@@ -2210,6 +2327,7 @@ mod tests {
         s.scenarios = vec![scene(vec![place("a", &[], &[]), place("b", &[], &[])])];
         s.choose_scenario(&s.scenarios[0].id.clone());
         s.section = Section::Locations;
+        s.select_place("a");
         s.board_begin_connect("a", (0.0, 0.0));
         s.board_try_complete_connect("b");
         let mut rt = Runtime::new(
@@ -2395,9 +2513,7 @@ mod tests {
             s,
             |s, _| {
                 let k = Kit::neutral(true);
-                let mut layer = vec![];
-                let (side, _, _) = panes(s, &k, &mut layer);
-                side
+                col().w_full().children(outline(s, &k))
             },
             (360.0, 640.0),
             Env {

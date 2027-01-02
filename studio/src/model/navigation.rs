@@ -65,6 +65,8 @@ impl Studio {
 
     /// Drop pending campaign confirm when leaving a page. Flash toasts keep fading on their own.
     pub(crate) fn enter_surface(&mut self, next: Surface) {
+        self.new_scenario = None;
+        self.ask_replay = false;
         if self.surface != next {
             crate::chargen::leave(self);
             // A running scenario takes the window: app navigation folds away and
@@ -792,6 +794,10 @@ impl Studio {
         let Some(id) = self.scenario.clone() else {
             return;
         };
+        if self.surface == Surface::Board && !self.shows_board_inspector() {
+            self.apply_stats_inspector_chrome(Section::Locations);
+            self.section = Section::Locations;
+        }
         self.selection = Selection::Scenario(id);
         self.load_fields();
     }

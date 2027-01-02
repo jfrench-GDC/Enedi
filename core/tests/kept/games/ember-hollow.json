@@ -1,0 +1,16 @@
+{
+  "scenario": "ember_hollow.yaml",
+  "ruleset": "ember-lite",
+  "seats": ["pc"],
+  "play": [
+    {"who": "pc", "path": "/api/move", "body": {"location": "the-cottage"}},
+    {"who": "pc", "path": "/api/act", "body": {"type": "kernel_action", "action": "test", "command_id": "test-1"}},
+    {"who": "pc", "path": "/api/act", "body": {"type": "kernel_action", "action": "label:Wisdom", "command_id": "test-2"}},
+    {"who": "pc", "path": "/api/act", "body": {"type": "kernel_action", "action": "test", "command_id": "test-3"}}
+  ],
+  "next": [
+    {"who": "pc", "path": "/api/act", "body": {"type": "kernel_action", "action": "label:Strength", "command_id": "test-4"}},
+    {"who": "pc", "path": "/api/move", "body": {"location": "the-square"}}
+  ],
+  "then": {"/location/id": "the-square", "/authored/waiting": ""}
+}

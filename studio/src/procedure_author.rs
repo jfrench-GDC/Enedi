@@ -2954,7 +2954,7 @@ fn adjustment_target(
             k,
             name,
             format!("{prefix}-{key}"),
-            target == other,
+            target == other && (target || !step["target"].is_object()),
             move |s| {
                 patch_step(s, at, |parent| {
                     let child = match branch {
@@ -3054,7 +3054,9 @@ pub(crate) fn step_controls(s: &Studio, k: &Kit, at: usize, step: &Value) -> El 
                         ));
                     }
                 }
-            } else if !matches!(step["type"].as_str(), Some("text" | "card" | "face")) {
+            } else if step["ask"].is_null()
+                && !matches!(step["type"].as_str(), Some("text" | "card" | "face"))
+            {
                 // A player who writes or picks from their own things answers alone.
                 body = body.child(super::choice_seats(s, k, at, step));
             }

@@ -104,7 +104,8 @@ pub struct Page {
 impl Page {
     pub fn open(kind: Kind, relay: Relay, width: u32, height: u32) -> Self {
         let page = Page {
-            driver: Driver::start(kind),
+            // Only Studio, at a table, draws with WebGL.
+            driver: Driver::start(kind, relay.plays_a_table()),
             relay,
         };
         page.resize(width, height);

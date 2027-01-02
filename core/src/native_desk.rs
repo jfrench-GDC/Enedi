@@ -1679,6 +1679,15 @@ fn procedure_command(body: &Value, session: &DeskSession) -> Option<Value> {
                 "actor": session.seat,
             }));
         }
+        if action == "pass-turn" {
+            return Some(json!({
+                "type": "end_turn",
+                "schema": 1,
+                "id": command_id,
+                "actor": session.seat,
+                "pass": true,
+            }));
+        }
         let mut command = json!({
             "type": "play",
             "schema": 1,

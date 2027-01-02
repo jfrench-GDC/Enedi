@@ -2,7 +2,7 @@
 //! The Book remains the only editable copy. Compile on request, never while drawing a frame.
 //! The live runner is not called and is not given these results.
 use super::*;
-use enedi_core::{executor, migration, model::Ruleset, rehearsal};
+use enedi_core::{executor, migration, model::Ruleset, questions, rehearsal};
 
 fn eligible(s: &Studio) -> bool {
     s.open_book_doc().is_some_and(|b| {
@@ -407,11 +407,17 @@ fn preview_procedure(input: &Value, document: &Value) -> Result<String, String> 
             .unwrap_or("roll");
         force.insert(capture.to_string(), json!([face]));
     }
-    let session = json!({
+    let mut session = json!({
         "document": document,
         "seed_state": {"state": 1},
         "force": force,
     });
+    if questions::used(document) {
+        // Two stand-ins sit beside the character being tried, so a question has
+        // somebody to go to.
+        session["seats"] = json!(["table", "second", "third"]);
+        session["aim"] = json!("second");
+    }
     let inputs = match input
         .get("option")
         .and_then(Value::as_str)
@@ -428,7 +434,23 @@ fn preview_procedure(input: &Value, document: &Value) -> Result<String, String> 
         "[]",
         false,
     )?;
-    let result: Value = serde_json::from_str(&raw).map_err(|error| error.to_string())?;
+    let mut result: Value = serde_json::from_str(&raw).map_err(|error| error.to_string())?;
+    // Every seat a rule asks gives the answer chosen on this page.
+    for _ in 0..20 {
+        let pause = &result["waiting"];
+        let seats = ["table", "second", "third"];
+        let waits = |seat: &&str| questions::waits_for(pause, seat) == Some(true);
+        let (Some(seat), Some(option)) = (
+            seats.into_iter().find(waits),
+            input["option"].as_str().filter(|text| !text.is_empty()),
+        ) else {
+            break;
+        };
+        let choice = json!({"option": option, "actor": seat});
+        let session = result["session"].to_string();
+        let raw = executor::resume(&session, &choice.to_string(), false)?;
+        result = serde_json::from_str(&raw).map_err(|error| error.to_string())?;
+    }
     let status = result.get("status").and_then(Value::as_str).unwrap_or("");
     if status == "refused" {
         let reason = result
@@ -439,6 +461,10 @@ fn preview_procedure(input: &Value, document: &Value) -> Result<String, String> 
         return Err(reason.to_string());
     }
     let outputs = result.get("outputs").cloned().unwrap_or(json!({}));
+    if questions::waits_for(&result["waiting"], "").is_some() {
+        let prompt = result["waiting"]["prompt"].as_str().unwrap_or("");
+        return Ok(format!("Waiting for another player · {prompt}"));
+    }
     if status.starts_with("waiting_") {
         return Ok(format!("Waiting · {status}"));
     }

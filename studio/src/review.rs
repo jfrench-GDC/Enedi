@@ -62,12 +62,12 @@ fn risk_rank(risk: &str) -> u8 {
     }
 }
 
-fn risk_color(risk: &str) -> rune::Color {
+fn risk_color(k: &Kit, risk: &str) -> rune::Color {
     match risk {
         "high" => shell::color("#e07a6a"),
         "medium" => shell::color("#e0b86a"),
         "low" => shell::color("#9cc59a"),
-        _ => shell::muted(),
+        _ => shell::quiet(k),
     }
 }
 
@@ -85,7 +85,7 @@ fn chip(k: &Kit, value: &str, color: rune::Color) -> El {
 fn meta(k: &Kit, value: &str) -> El {
     text(value.to_owned())
         .font(k.ty.small)
-        .color(shell::muted())
+        .color(shell::quiet(k))
         .wrap()
         .w_full()
         .min_w(0.0)
@@ -117,7 +117,7 @@ fn list(s: &Studio, k: &Kit) -> El {
         column = column.child(
             text(store.note.clone())
                 .font(k.ty.small)
-                .color(shell::status_color(&store.note))
+                .color(shell::status_color(k, &store.note))
                 .wrap()
                 .w_full(),
         );
@@ -171,7 +171,7 @@ fn catalog_list(s: &Studio, k: &Kit) -> El {
         let on = s.platform.store.catalog_pick.as_deref() == Some(key.as_str());
         let test_key = format!("review-catalog-{}-{}", item.kind, item.id);
         column = column.child(
-            review_row(on)
+            review_row(k, on)
                 .on_press(move |s: &mut Studio| s.pick_review_catalog(&key))
                 .key(test_key)
                 .child(
@@ -182,7 +182,7 @@ fn catalog_list(s: &Studio, k: &Kit) -> El {
                         .child(
                             text(item.title.clone())
                                 .font(k.ty.body)
-                                .color(shell::bone()),
+                                .color(shell::strong(k)),
                         )
                         .child(meta(
                             k,
@@ -280,23 +280,19 @@ fn catalog_detail(k: &Kit, item: &CatalogItem, busy: bool) -> El {
 }
 
 /// One thing to pick from a review list, marked while it is open.
-fn review_row(on: bool) -> El {
+fn review_row(k: &Kit, on: bool) -> El {
     row()
         .w_full()
         .min_w(0.0)
         .padding(10.0)
         .radius(6.0)
-        .fill(if on {
-            shell::color("#1c2836")
-        } else {
-            shell::color("#121A24")
-        })
+        .fill(if on { shell::line(k) } else { shell::plate(k) })
         .border(
             1.0,
             if on {
-                shell::cream().alpha(0.5)
+                shell::strong(k).alpha(0.5)
             } else {
-                shell::color("#243447")
+                shell::line(k)
             },
         )
 }
@@ -314,16 +310,16 @@ fn submission_row(s: &Studio, k: &Kit, sub: &Submission) -> El {
     let mut badges = row().gap(6.0).items_center().child(chip(
         k,
         &format!("{} risk", sub.risk),
-        risk_color(&sub.risk),
+        risk_color(k, &sub.risk),
     ));
     if reports > 0 {
         badges = badges.child(chip(
             k,
             &format!("{reports} report{}", if reports == 1 { "" } else { "s" }),
-            risk_color("high"),
+            risk_color(k, "high"),
         ));
     }
-    let mut item = review_row(on)
+    let mut item = review_row(k, on)
         .gap(12.0)
         .items_center()
         .on_press(move |s: &mut Studio| s.pick_review(&id))
@@ -346,7 +342,11 @@ fn submission_row(s: &Studio, k: &Kit, sub: &Submission) -> El {
             .grow(1.0)
             .min_w(0.0)
             .gap(4.0)
-            .child(text(sub.title.clone()).font(k.ty.body).color(shell::bone()))
+            .child(
+                text(sub.title.clone())
+                    .font(k.ty.body)
+                    .color(shell::strong(k)),
+            )
             .child(meta(
                 k,
                 &format!(
@@ -393,13 +393,13 @@ fn reports_list(s: &Studio, k: &Kit) -> El {
             .gap(6.0)
             .padding(10.0)
             .radius(6.0)
-            .fill(shell::color("#121A24"))
+            .fill(shell::plate(k))
             .border(
                 1.0,
                 if open {
-                    risk_color("high").alpha(0.5)
+                    risk_color(k, "high").alpha(0.5)
                 } else {
-                    shell::color("#243447")
+                    shell::line(k)
                 },
             )
             .key(format!("report-{}", report.id))
@@ -411,7 +411,7 @@ fn reports_list(s: &Studio, k: &Kit) -> El {
                     .child(
                         text(title)
                             .font(k.ty.body)
-                            .color(shell::bone())
+                            .color(shell::strong(k))
                             .grow(1.0)
                             .min_w(0.0),
                     )
@@ -419,9 +419,9 @@ fn reports_list(s: &Studio, k: &Kit) -> El {
                         k,
                         reason,
                         if open {
-                            risk_color("high")
+                            risk_color(k, "high")
                         } else {
-                            shell::muted()
+                            shell::quiet(k)
                         },
                     )),
             )
@@ -464,9 +464,9 @@ fn section(k: &Kit, label: &str) -> El {
 
 fn flag_line(k: &Kit, level: &str, message: &str) -> El {
     let color = match level {
-        "high" => risk_color("high"),
-        "medium" => risk_color("medium"),
-        _ => shell::muted(),
+        "high" => risk_color(k, "high"),
+        "medium" => risk_color(k, "medium"),
+        _ => shell::quiet(k),
     };
     row()
         .w_full()
@@ -484,7 +484,7 @@ fn flag_line(k: &Kit, level: &str, message: &str) -> El {
         .child(
             text(message.to_owned())
                 .font(k.ty.small)
-                .color(shell::cream())
+                .color(shell::strong(k))
                 .wrap()
                 .grow(1.0)
                 .min_w(0.0),
@@ -527,7 +527,7 @@ fn checks_view(k: &Kit, checks: &Checks) -> El {
                     .child(
                         text(format!("{source}: {}", dupe.title))
                             .font(k.ty.small)
-                            .color(shell::bone()),
+                            .color(shell::strong(k)),
                     )
                     .child(meta(k, &parts.join(" · ")))
                     .child(meta(
@@ -619,7 +619,7 @@ fn checks_view(k: &Kit, checks: &Checks) -> El {
             section(k, "Text preview").child(
                 text(excerpt)
                     .font(k.ty.small)
-                    .color(shell::cream())
+                    .color(shell::strong(k))
                     .wrap()
                     .w_full()
                     .min_w(0.0)
@@ -831,7 +831,7 @@ fn decide(s: &Studio, k: &Kit, sub: &Submission) -> El {
         column = column.child(
             text(store.review_message.clone())
                 .font(k.ty.small)
-                .color(shell::status_color(&store.review_message))
+                .color(shell::status_color(k, &store.review_message))
                 .wrap()
                 .w_full()
                 .key("review-message"),
@@ -879,9 +879,9 @@ fn detail(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
                 .child(chip(
                     k,
                     &format!("{} risk", sub.risk),
-                    risk_color(&sub.risk),
+                    risk_color(k, &sub.risk),
                 ))
-                .child(chip(k, status_label(&sub.status), shell::bone())),
+                .child(chip(k, status_label(&sub.status), shell::strong(k))),
         );
     if let Some(art) = crate::store::cover(&sub.id, 248.0) {
         body = body.child(shell::picture(k, &sub.title, "", Some(&art)));
@@ -950,7 +950,7 @@ fn detail(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
             let mut card = col().w_full().gap(4.0).child(
                 text(format!("{reason} · {}", day(&report.created_at)))
                     .font(k.ty.small)
-                    .color(shell::bone()),
+                    .color(shell::strong(k)),
             );
             if !report.details.trim().is_empty() {
                 card = card.child(meta(k, report.details.trim()));

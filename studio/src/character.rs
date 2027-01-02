@@ -187,7 +187,7 @@ impl Page<'_> {
                 .child(paper::support(&self.k, &found)),
         )
         .child(
-            Button::new("All NPCs")
+            Button::new("All people")
                 .variant(ButtonVariant::Outline)
                 .on_press(|s: &mut Studio| s.close_character_sheet())
                 .build(&self.k)

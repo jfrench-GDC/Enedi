@@ -3,6 +3,7 @@
 #[cfg(not(target_arch = "wasm32"))]
 pub mod asset_file;
 pub mod assist;
+pub mod boards;
 #[cfg(not(target_arch = "wasm32"))]
 mod book_history;
 pub mod book_plan;
@@ -72,10 +73,13 @@ pub mod platform;
 pub mod procedure_diagnose;
 pub mod protocol;
 pub mod provider;
+pub mod questions;
 pub mod rehearsal;
 pub(crate) mod remembered;
 pub mod replay;
 pub mod resolution;
+pub mod rule_cases;
+pub mod rule_index;
 pub mod rule_words;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod rules_file;
@@ -87,6 +91,7 @@ pub mod scenario_play;
 pub mod scenario_seed;
 pub mod scene_graph;
 pub mod seat_view;
+pub mod seats;
 pub mod session_host;
 pub mod sheet;
 pub mod source;
@@ -105,6 +110,7 @@ mod table_facts;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod table_host;
 pub mod try_it;
+pub mod turns;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod typed_line;
 pub mod voice;

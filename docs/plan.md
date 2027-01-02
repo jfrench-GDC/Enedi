@@ -945,7 +945,7 @@ This is the dedicated Rules editor pass. [M9](#m9--rules-editor) finishes 32–3
 
 - [ ] Match the v1.3 mockup's visual hierarchy.
 - [ ] Illustrated paper workspace.
-- [ ] Dark navigation and contextual inspector. Done for rulesets (D-040); the scenario board and the dark pages follow.
+- [ ] Dark navigation and contextual inspector. Done for rulesets and scenarios (D-040, D-041); the Play and Shop shelves follow.
 - [ ] Consistent typography and spacing.
 - [ ] Replace the retired navy fills left on the GM desk (`#101720`, `#0E141C` and `#3A5068` in `studio/src/gm.rs`) with the shared Studio tokens.
 - [ ] Clear icons, medals and status treatments.
@@ -1068,4 +1068,4 @@ Apply these throughout the migration and subsequent product work.
 
 Milestone acceptance stays `cargo enedi gate` (`just verify-milestone`). A green hook does not sign a milestone off. M0 to M6 are signed off. Requirement 25 was accepted against `1b5b811`.
 
-Release acceptance stays an independent macOS and Windows install, including packaging and cross-platform regression tests. `just verify-release` runs `python -m tools.quality.commands verify-release`, which fails while a stage is unbuilt. That command is not the packaging run. A skipped check is not a pass. Hooks can be bypassed; CI keeps the milestone script and the Quality workflow.
+Release acceptance stays an independent macOS and Windows install, including packaging and cross-platform regression tests. `just verify-release` runs every check that one computer can, and fails until Studio's pictures are approved. See [release readiness](release-readiness.md). That command is not the packaging run. A skipped check is not a pass. Hooks can be bypassed; CI keeps the milestone script and the Quality workflow.

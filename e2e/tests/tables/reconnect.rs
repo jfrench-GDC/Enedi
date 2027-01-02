@@ -257,8 +257,8 @@ pub fn two_players_and_a_gm_keep_their_table_through_a_failed_save_and_a_restart
         assert_eq!(desk::state(page)["seat"], name);
     }
     ada.wait(15, &mark);
-    ada.press_for(&Query::role_like("button", "LOG"), &Query::words(line));
-    ada.press(&Query::role_like("button", "NARRATIVE"));
+    ada.press_for(&Query::role_like("tab", "^Log$"), &Query::words(line));
+    ada.press(&Query::role_like("tab", "^Story$"));
     gm.wait(15, &prompt);
     see(&ada, &bram);
     assert_eq!(desk::state(&ada)["turn_order"], json!(["ada", "bram"]));

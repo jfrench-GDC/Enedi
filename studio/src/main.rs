@@ -57,11 +57,14 @@ mod pack_browser;
 mod pack_import;
 mod pages;
 mod paper;
+mod parts;
 mod pickers;
 mod pictures;
 mod pinned_checks;
 mod platform;
 mod play;
+#[cfg(not(target_arch = "wasm32"))]
+mod problems;
 mod procedure_ui;
 #[cfg(feature = "native")]
 mod recording;
@@ -125,22 +128,24 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     }
     cx.zoom(zoom);
     let k = shell::theme();
+    // The bar, the toolbar and the side panel are ink. The page between them is paper.
+    let page = shell::paper_kit();
     cx.help_look(shell::help_look(&k));
     let mut layer = Vec::new();
     let (sidebar, main, inspector) = match s.surface {
         model::Surface::Home => home::panes(s, &k),
-        model::Surface::Play => play::panes(s, &k),
+        model::Surface::Play => play::panes(s, &k, &page),
         model::Surface::Exchange => exchange::panes(s, &k),
         model::Surface::Library => library::panes(s, &k),
         model::Surface::Board => board::panes(s, &k, &mut layer),
         model::Surface::Rules => rules::panes(s, &k, &mut layer),
-        model::Surface::News => news::page(s, &k, &mut layer),
-        model::Surface::Custom => pages::custom(s, &k),
-        model::Surface::Assets => pages::assets(s, &k),
-        model::Surface::PackImport => pack_import::page(s, &k),
-        model::Surface::Account => account::page(s, &k, &mut layer),
+        model::Surface::News => news::page(s, &page, &mut layer),
+        model::Surface::Custom => pages::custom(s, &page),
+        model::Surface::Assets => pages::assets(s, &page),
+        model::Surface::PackImport => pack_import::page(s, &page),
+        model::Surface::Account => account::page(s, &page, &mut layer),
         model::Surface::Desk => desk::panes(s, &k, &mut layer),
-        model::Surface::Users => users::page(s, &k),
+        model::Surface::Users => users::page(s, &page),
         model::Surface::Review => review::page(s, &k, &mut layer),
     };
     if let Some(roll) = desk::roll_modal(s, &k, cx.window_size()) {
@@ -154,6 +159,9 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     if let Some(sheet) = rules::new_ruleset(s, cx.window_size()) {
         layer.push(sheet);
     }
+    if let Some(sheet) = board::question(s, cx.window_size()) {
+        layer.push(sheet);
+    }
     let mut menus = Vec::new();
     if let Some(sheet) = community::submit_sheet(s, &k, cx.window_size(), &mut menus) {
         layer.push(sheet);
@@ -164,6 +172,10 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     }
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(sheet) = backups::panel(s, &k, cx.window_size()) {
+        layer.push(sheet);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(sheet) = problems::panel(s, cx.window_size()) {
         layer.push(sheet);
     }
     if let Some(panel) = find::overlay(s, &k, cx.window_size()) {
@@ -240,6 +252,20 @@ fn on_key(s: &mut Studio, ev: &KeyEvent, tx: &mut Tx) -> bool {
         s.status = "The table start was cancelled.".into();
         return true;
     }
+    if matches!(&ev.key, rune::Key::Escape) && (s.ask_replay || s.new_scenario.is_some()) {
+        s.ask_replay = false;
+        s.new_scenario = None;
+        return true;
+    }
+    // While a place is being named, undo belongs to its name field.
+    if s.surface == model::Surface::Board && ev.is_command('z') && s.board_draft.is_none() {
+        if ev.mods.shift {
+            s.redo_board();
+        } else {
+            s.undo_board();
+        }
+        return true;
+    }
     if matches!(&ev.key, rune::Key::Escape) && s.asks_new_ruleset() {
         s.new_ruleset = false;
         return true;
@@ -312,6 +338,8 @@ fn on_quit_request(s: &mut Studio, _tx: &mut Tx) -> rune::QuitResponse {
 }
 
 fn poll(s: &mut Studio, _time: f64, tx: &mut Tx) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    problems::watch(&s.status);
     let flashed = s.promote_flash_status();
     let started = s.take_started_table() | s.check_host();
     let welcomed = s.take_welcome_check();
@@ -497,13 +525,18 @@ fn start_state() -> Studio {
     s
 }
 
+/// The window draws to its edges, with the Mac's three buttons over the bar.
+const CHROME: Chrome = Chrome {
+    full_size_content: true,
+    traffic_lights: Some((16.0, 25.0)),
+    drag_regions: true,
+};
+
 fn main() {
+    #[cfg(not(target_arch = "wasm32"))]
+    problems::start();
     crate::hold::seed_content();
-    let chrome = Chrome {
-        full_size_content: true,
-        traffic_lights: Some((16.0, 25.0)),
-        drag_regions: true,
-    };
+    let chrome = CHROME;
     rune::App::new(AppSpec {
         scenes: &[
             ("home", |s: &mut Studio| s.show_home()),
@@ -550,6 +583,8 @@ fn main() {
         families: ("Alegreya", "ui-monospace"),
         on_key: Some(on_key),
         setup: Some(|s, wake| {
+            #[cfg(not(target_arch = "wasm32"))]
+            s.ask_about_crash();
             s.stats_jobs.wake = Some(wake.clone());
             s.world_light.set_waker(wake.clone());
             crate::wave::set_waker(wake.clone());
@@ -563,7 +598,10 @@ fn main() {
     .on_quit_request(on_quit_request)
     .run();
     #[cfg(not(target_arch = "wasm32"))]
-    enedi_core::measure::finish();
+    {
+        enedi_core::measure::finish();
+        problems::finish();
+    }
 }
 
 #[cfg(test)]
@@ -574,8 +612,10 @@ mod tests {
     mod creation_editor;
     mod play_rules;
     mod seated;
+    mod short_routes;
     mod start_from;
     mod step_editor;
+    mod walk;
 
     fn studio() -> Runtime<Studio> {
         let env = Env {
@@ -8617,6 +8657,10 @@ mod tests {
             rt.add_font(font.to_vec());
         }
         rt.set_font_families("Alegreya", "ui-monospace");
+        // A Mac window keeps room for its three buttons. ENEDI_TOUR_FULL draws full screen.
+        if std::env::var("ENEDI_TOUR_FULL").is_err() {
+            rt.set_titlebar_inset(CHROME.titlebar_inset());
+        }
         rt.frame(0.0);
         let mut renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
         let target = Offscreen::new(&gpu.device, 2880, 1800);
@@ -10167,11 +10211,29 @@ mod tests {
             rt.find(&format!("gm-inspect-enemies-{foe}")).is_some(),
             "the place links to its foes"
         );
-        for stage in [
-            "table", "combat", "map", "battle", "notes", "tables", "sound", "show", "story",
+        // Five tabs hold the nine pages. A tab opens on its first page, and the others are
+        // one press away on the switch under the tabs.
+        for (tab, pages) in [
+            ("table", &["tables", "sound", "show", "table"][..]),
+            ("combat", &["battle", "combat"][..]),
+            ("map", &[][..]),
+            ("notes", &[][..]),
+            ("story", &[][..]),
         ] {
-            click(&mut rt, &format!("gm-stage-{stage}"));
-            assert_eq!(rt.state.gm.stage, stage);
+            click(&mut rt, &format!("gm-stage-{tab}"));
+            assert_eq!(rt.state.gm.stage, tab);
+            assert_eq!(
+                rt.find("gm-page-switch").is_some(),
+                !pages.is_empty(),
+                "only a tab with several pages shows a switch: {tab}"
+            );
+            for page in pages {
+                click(&mut rt, &format!("gm-page-{page}"));
+                assert_eq!(rt.state.gm.stage, *page);
+            }
+        }
+        for gone in ["battle", "tables", "sound", "show"] {
+            assert!(rt.find(&format!("gm-stage-{gone}")).is_none());
         }
     }
 
@@ -10468,6 +10530,56 @@ mod tests {
         click(&mut rt, "rail-hands");
         click(&mut rt, "fate-compel-0");
         assert!(rt.state.desk_line.text.contains("Fast on my feet"));
+    }
+
+    #[test]
+    fn the_full_skill_list_narrows_by_name() {
+        let mut rt = studio();
+        rt.state.surface = model::Surface::Desk;
+        rt.state.table_state = Some(serde_json::json!({
+            "pc":{"id":"finder","name":"Finder","skills":{
+                "Listen":45,"Library Use":70,"Dodge":30,"Spot Hidden":20,"Psychology":25,
+                "Stealth":35,"Persuade":40,"Medicine":66,"History":55,"Charm":5}},
+            "system":{"id":"house","family":"brp","sheet":"percentile",
+                "layout":{"player":{"play":["actions"]}}}
+        }));
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(
+            rt.find("checks-find").is_none(),
+            "the short list needs no find box"
+        );
+        click(&mut rt, "checks-more");
+        assert!(rt.find("checks-find").is_some());
+        assert!(rt.find("check-charm").is_some());
+        let find = "desk-checks-find:finder\u{1f}Finder";
+        rt.state.set_draft(find, "li");
+        rt.invalidate();
+        rt.frame(0.0);
+        for (skill, shown) in [("listen", true), ("library-use", true), ("charm", false)] {
+            assert_eq!(
+                rt.find(&format!("check-{skill}")).is_some(),
+                shown,
+                "{skill}"
+            );
+        }
+        assert!(rt.find("brp-sanity").is_none());
+        rt.state.set_draft(find, "san");
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(
+            rt.find("brp-sanity").is_some() && rt.find("checks-none").is_none(),
+            "Sanity is found by name like any skill"
+        );
+        rt.state.set_draft(find, "zz");
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(rt.find("checks-none").is_some());
+        assert!(
+            rt.find("checks-more").is_some(),
+            "the way back stays on show"
+        );
+        click(&mut rt, "checks-more");
     }
 
     #[test]
@@ -11224,6 +11336,25 @@ mod tests {
     }
 
     #[test]
+    fn a_passing_note_sits_low_and_covers_no_title_or_toolbar() {
+        let mut rt = studio();
+        rt.state.status = "Copied the link.".to_string();
+        rt.invalidate();
+        rt.frame(0.0);
+        let (note, _) = rt
+            .presented("flash-banner")
+            .expect("the note is on the window");
+        assert!(
+            note[1] > 760.0 / 2.0,
+            "the note keeps to the lower half, below every title and toolbar: {note:?}"
+        );
+        assert!(
+            note[1] + note[3] <= 760.0 - shell::FLASH_FOOT + 1.0,
+            "and stays clear of a message box or bar at the foot: {note:?}"
+        );
+    }
+
+    #[test]
     fn the_story_column_switches_and_the_editor_lists_every_tab() {
         let mut rt = studio();
         rt.state.surface = model::Surface::Desk;
@@ -11284,6 +11415,22 @@ mod tests {
         }
         assert!(rt.find("design-save").is_some());
         assert!(rt.find("design-close").is_some());
+        // The game stays on screen beside the editor: the story and the message box.
+        assert!(rt.find("desk-main").is_some(), "the story is hidden");
+        let (say, _) = rt.presented("desk-say").expect("the message box is hidden");
+        let (main, _) = rt.presented("desk-main").expect("the story");
+        assert!(main[2] >= 240.0, "the story has no room: {main:?}");
+        let (sheet, _) = rt.presented("design-sheet").expect("the editor");
+        assert!(
+            say[0] + say[2] <= sheet[0],
+            "the editor covers the message box"
+        );
+        // The editor's own buttons stay inside it.
+        let (close, _) = rt.presented("design-close").expect("the editor's Close");
+        assert!(
+            close[0] + close[2] <= sheet[0] + sheet[2] + 0.5,
+            "Close is cut off: {close:?} in {sheet:?}"
+        );
         assert!(rt.find("design-field-place.name").is_some());
         click(&mut rt, "design-tab-aims");
         assert!(rt.find("design-add-aim").is_some());

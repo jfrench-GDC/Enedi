@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use crate::journeys;
 
 /// Fields that hold no rule: names, credits and pictures.
-const DRESS: &[&str] = &[
+pub(crate) const DRESS: &[&str] = &[
     "art", "credit", "group", "image", "label", "portrait", "source", "sources", "version",
 ];
 /// The lists of a procedure document that a procedure can name a row of.
@@ -503,7 +503,9 @@ impl Words<'_> {
                 } else {
                     name
                 };
-                let whose = if given("target") {
+                let whose = if step["target"]["asked"].is_string() {
+                    format!("for {}, ", self.gave(&step["target"]))
+                } else if given("target") {
                     format!("{}'s ", text("target"))
                 } else {
                     String::new()
@@ -522,7 +524,9 @@ impl Words<'_> {
             "condition" => {
                 said.extend(["id", "target", "remove"]);
                 let name = self.name("condition", &step["id"]);
-                let who = if given("target") {
+                let who = if step["target"]["asked"].is_string() {
+                    self.gave(&step["target"])
+                } else if given("target") {
                     text("target")
                 } else {
                     "self".into()
@@ -535,7 +539,10 @@ impl Words<'_> {
             }
             "choice" => {
                 said.extend(["options", "prompt", "participant", "participants", "write"]);
-                let who = if given("participants") {
+                let who = if given("ask") {
+                    said.push("ask");
+                    self.seat_asked(&step["ask"])
+                } else if given("participants") {
                     text("participants")
                 } else if given("participant") {
                     text("participant")
@@ -767,6 +774,15 @@ impl Words<'_> {
                 said.push("ability");
                 format!("unlocks {}", text("ability"))
             }
+            "turn" => {
+                said.push("do");
+                match text("do").as_str() {
+                    "again" => "gives another turn".into(),
+                    "skip" => "takes the next turn away".into(),
+                    "end_phase" => "ends the phase after this turn".into(),
+                    _ => "ends the round after this turn".into(),
+                }
+            }
             "target" => {
                 said.push("who");
                 format!("chooses {} as the target", text("who"))
@@ -989,6 +1005,38 @@ impl Words<'_> {
         }
     }
 
+    /// Which seat a question goes to.
+    fn seat_asked(&self, ask: &Value) -> String {
+        let who = match ask["who"].as_str().unwrap_or("") {
+            "target" => "whoever this is aimed at".into(),
+            "next" => "the next seat".into(),
+            "previous" => "the seat before".into(),
+            "others" => "every other seat".into(),
+            _ => "every seat".to_string(),
+        };
+        let when = match &ask["when"] {
+            Value::Null => String::new(),
+            rule => format!(" with {}", self.value(rule)),
+        };
+        let none = match &ask["none"] {
+            Value::Null => String::new(),
+            answer => format!(" ({} if there is nobody)", listed(answer)),
+        };
+        format!("{who}{when}{none}")
+    }
+
+    /// The seats that gave an answer.
+    fn gave(&self, node: &Value) -> String {
+        match &node["gave"] {
+            Value::Null => format!("the seats asked {}", listed(&node["asked"])),
+            answer => format!(
+                "the seats that answered {} to {}",
+                listed(answer),
+                listed(&node["asked"])
+            ),
+        }
+    }
+
     /// A literal, a name, a reading of a roll, or arithmetic.
     fn value(&self, value: &Value) -> String {
         let Some(map) = value.as_object() else {
@@ -1010,6 +1058,9 @@ impl Words<'_> {
         }
         if let Some(roll) = map.get("read") {
             return format!("the {}", self.reading(roll, value));
+        }
+        if map.contains_key("asked") {
+            return format!("the number of {}", self.gave(value));
         }
         for (key, join) in [("all", " and "), ("any", " or ")] {
             if let Some(parts) = map.get(key).and_then(Value::as_array) {

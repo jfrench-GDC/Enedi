@@ -101,6 +101,14 @@ pub fn paper_kit() -> Kit {
         lg: 2.0,
         xl: 2.0,
     };
+    flat(kit)
+}
+
+/// Solid buttons are one flat colour, as printed ink is. The kit's own sheen and drop shadow
+/// read as smudges on paper.
+fn flat(mut kit: Kit) -> Kit {
+    kit.c.submit_highlight = kit.c.submit_highlight.alpha(0.0);
+    kit.elevation.button_contrast.clear();
     kit
 }
 
@@ -121,7 +129,7 @@ pub fn theme() -> Kit {
         lg: 2.0,
         xl: 2.0,
     };
-    kit
+    flat(kit)
 }
 
 /// Drawn, branded tips (not AppKit). Snappy show; bone on ink-deep plate.
@@ -154,7 +162,7 @@ fn has_inspector(s: &Studio) -> bool {
             _ => true,
         },
         Surface::Exchange => s.shop_pick.is_some(),
-        Surface::Board => s.shows_board_inspector(),
+        Surface::Board => s.shows_board_inspector() && !crate::board::about(s),
         Surface::Library => crate::library::inspects(s),
         Surface::Play | Surface::Home | Surface::Desk | Surface::Review => true,
         _ => false,
@@ -177,6 +185,23 @@ pub fn frame(s: &Studio, cx: &mut Cx<Studio>, k: &Kit, sidebar: El, main: El, in
         page = page.child(sidebar);
     }
     let mut trailing = actions(s, k);
+    let paper = matches!(
+        s.surface,
+        Surface::News
+            | Surface::Play
+            | Surface::Custom
+            | Surface::Assets
+            | Surface::PackImport
+            | Surface::Account
+            | Surface::Users
+    );
+    // On a phone the side panel can take the page's place, and it is drawn for ink.
+    let side_as_page = phone && attach_inspector && s.phone_side;
+    let main = if paper && !side_as_page {
+        main.fill(crate::paper::paper())
+    } else {
+        main
+    };
     let main = main.grow(1.0).min_h(0.0).min_w(0.0).clip_soft(0.0);
     let page = if phone && matches!(s.surface, Surface::Board | Surface::Rules) {
         // A document has more actions than a phone's toolbar holds, so they get their own lines.
@@ -194,7 +219,14 @@ pub fn frame(s: &Studio, cx: &mut Cx<Studio>, k: &Kit, sidebar: El, main: El, in
     } else {
         page.child(main)
     };
-    let title = match s.ruleset_crumb() {
+    let scenario = in_scenario(s);
+    let crumb = if scenario {
+        s.open_scenario()
+            .map(|scene| (scene.title.clone(), crate::board::page_name(s).to_string()))
+    } else {
+        s.ruleset_crumb()
+    };
+    let title = match crumb {
         Some((ruleset, page)) => {
             let mut trail = row().gap(8.0).center_y().min_w(0.0);
             if let Some(label) = crate::find::back_label(s) {
@@ -216,14 +248,20 @@ pub fn frame(s: &Studio, cx: &mut Cx<Studio>, k: &Kit, sidebar: El, main: El, in
             };
             trail = trail
                 .child(
-                    text("Rulesets".to_owned())
+                    text(if scenario { "Scenarios" } else { "Rulesets" }.to_owned())
                         .font(sans(k, 16.0))
                         .color(muted())
                         .selection_enabled(false)
                         .role("button")
                         .focusable(true)
                         .press_on_return()
-                        .on_press(|s: &mut Studio| s.show_my_rules())
+                        .on_press(move |s: &mut Studio| {
+                            if scenario {
+                                s.show_custom();
+                            } else {
+                                s.show_my_rules();
+                            }
+                        })
                         .key("toolbar-back"),
                 )
                 .child(slash());
@@ -283,8 +321,18 @@ pub fn frame(s: &Studio, cx: &mut Cx<Studio>, k: &Kit, sidebar: El, main: El, in
     };
     let mut nav = rune_kit::shell::PaneState::new(width).range(width, width);
     nav.set_open(s.sidebar.is_open());
+    // At the table and on a phone the navigation starts folded, so its toggle stays in reach.
+    let toggle = s.surface == Surface::Desk || phone;
+    let lift = Lift {
+        bar: !toggle && cx.titlebar_inset() == 0.0,
+        menu: !toggle,
+    };
     let mut split = SplitView::new(page)
-        .sidebar(&nav, |s: &mut Studio| &mut s.sidebar, system_nav(s, k))
+        .sidebar(
+            &nav,
+            |s: &mut Studio| &mut s.sidebar,
+            system_nav(s, k, lift),
+        )
         .toolbar(toolbar)
         .titlebar_inset(cx.titlebar_inset())
         .flat_main(true)
@@ -292,11 +340,10 @@ pub fn frame(s: &Studio, cx: &mut Cx<Studio>, k: &Kit, sidebar: El, main: El, in
         .reduced_motion(cx.is_reduced_motion());
     // A rule editor has a persistent inspector. Let the document toolbar
     // span it so a narrow step list cannot push Save into the inspector.
-    if s.surface != Surface::Rules || s.book.is_none() {
+    if !scenario && (s.surface != Surface::Rules || s.book.is_none()) {
         split = split.toolbar_in_panel();
     }
-    // At the table and on a phone the navigation starts folded, so its toggle stays in reach.
-    if s.surface != Surface::Desk && !phone {
+    if !toggle {
         split = split.hide_sidebar_toggle();
     }
     if let Some(inspector) = inspector {
@@ -313,19 +360,50 @@ pub const PROJECT_W: f32 = 212.0;
 const PROJECT_NARROW_W: f32 = 176.0;
 const NARROW_W: f32 = 1100.0;
 
-/// A ruleset is open, so its pages are listed beside the bar.
+/// A ruleset or a scenario is open, so its pages are listed beside the bar.
 pub fn in_project(s: &Studio) -> bool {
-    s.book.is_some() && matches!(s.surface, Surface::Rules | Surface::Desk)
+    (s.book.is_some() && matches!(s.surface, Surface::Rules | Surface::Desk)) || in_scenario(s)
 }
 
-fn system_nav(s: &Studio, k: &Kit) -> El {
+/// A scenario is open on its board.
+pub fn in_scenario(s: &Studio) -> bool {
+    s.surface == Surface::Board && s.open_scenario().is_some()
+}
+
+/// Which parts of the navigation start level with the page title. A Mac window keeps its
+/// three buttons above the bar; the open project's menu stands clear of them.
+#[derive(Clone, Copy)]
+struct Lift {
+    bar: bool,
+    menu: bool,
+}
+
+/// `content` from the top of the window when `lift`, otherwise from under the title row.
+fn from_top(content: El, lift: bool) -> El {
+    let top = if lift {
+        -rune_kit::shell::TOOLBAR_HEIGHT
+    } else {
+        0.0
+    };
+    col()
+        .h_full()
+        .min_h(0.0)
+        .child(content.pin(Some(0.0), Some(top), Some(0.0), Some(0.0)))
+}
+
+fn system_nav(s: &Studio, k: &Kit, lift: Lift) -> El {
     let nav = row().key("sidebar").w_full().h_full().min_h(0.0);
-    let nav = nav.child(app_rail(s, k).w(RAIL_W).shrink());
+    let nav = nav.child(from_top(app_rail(s, k), lift.bar).w(RAIL_W).shrink());
     if !in_project(s) {
         return nav;
     }
-    nav.child(
+    let menu = if in_scenario(s) {
+        scenario_nav(s, k)
+    } else {
         project_nav(s, k)
+    };
+    nav.child(
+        from_top(menu, lift.menu)
             .grow(1.0)
             .min_w(0.0)
             .border_sides([0.0, 0.0, 0.0, 1.0], k.c.border_muted),
@@ -429,14 +507,13 @@ fn app_rail(s: &Studio, k: &Kit) -> El {
     }
     col()
         .key("app-rail")
-        .h_full()
         .min_h(0.0)
         .items_center()
         .child(
             icon(&icons::ENEDI, 32.0)
                 .color(bone())
                 .center()
-                .size(72.0, 44.0)
+                .size(72.0, rune_kit::shell::TOOLBAR_HEIGHT)
                 .label("Enedi Engine, home")
                 .role("button")
                 .on_press(|s: &mut Studio| s.show_home())
@@ -550,21 +627,113 @@ fn project_nav(s: &Studio, k: &Kit) -> El {
         .open_book_doc()
         .map(|book| book.name.clone())
         .unwrap_or_default();
+    open_menu(
+        k,
+        &name,
+        "Change ruleset",
+        "Open this page on another ruleset",
+        "design-change",
+        |s| s.change_design_ruleset(),
+        list,
+    )
+}
+
+/// The open scenario: its name, its pages, then what is on the page in view.
+fn scenario_nav(s: &Studio, k: &Kit) -> El {
+    use crate::model::Section;
+    let Some(scene) = s.open_scenario() else {
+        return col();
+    };
+    let about = crate::board::about(s);
+    let mut pages = SidebarSection::new("Scenario").key("scenario-pages").row(
+        SidebarRow::new("About")
+            .icon(&icons::JOURNAL_SCENARIO)
+            .selected(about)
+            .on_select(|s: &mut Studio, _| s.edit_scenario())
+            .build(k)
+            .key("edit-scenario")
+            .press_on_return(),
+    );
+    for (section, name) in crate::board::PAGES {
+        let index = section.index();
+        let (mark, count) = match section {
+            Section::Locations => (&icons::MAP, scene.places.len()),
+            Section::People => (&icons::RAIL_YOU, scene.people.len()),
+            Section::Items => (
+                &icons::CHEST,
+                scene.items.iter().filter(|item| !item.is_gear()).count(),
+            ),
+            Section::Weapons => (
+                &icons::VAULT,
+                scene.items.iter().filter(|item| item.is_gear()).count(),
+            ),
+            Section::Flow => (
+                &icons::JOURNAL_EVIDENCE,
+                scene.facts.len() + scene.aims.len(),
+            ),
+            Section::Sheets => (&icons::SCROLL, scene.sheets.len()),
+            Section::Rules => (&icons::GEAR, 0),
+            Section::Stats => (&icons::OUTCOMES, 0),
+        };
+        let mut row = SidebarRow::new(*name)
+            .icon(mark)
+            .selected(!about && s.section == *section)
+            .on_select(move |s: &mut Studio, _| s.set_section(index));
+        if count > 0 {
+            row = row.detail(count.to_string());
+        }
+        pages = pages.row(
+            row.build(k)
+                .key(format!("section-{index}"))
+                .press_on_return(),
+        );
+    }
+    let mut list = col()
+        .key("sidebar-list")
+        .role("list")
+        .label("Scenario pages")
+        .w_full()
+        .px(8.0)
+        .pb(8.0)
+        .child(pages.build(k));
+    if !about {
+        list = list.children(crate::board::outline(s, k));
+    }
+    open_menu(
+        k,
+        &scene.title,
+        "Change scenario",
+        "Open another scenario",
+        "scenario-change",
+        |s| s.show_custom(),
+        list,
+    )
+}
+
+/// The menu beside the bar: the name of what is open, then its list.
+fn open_menu(
+    k: &Kit,
+    name: &str,
+    change: &str,
+    help: &'static str,
+    key: &str,
+    on_change: impl Fn(&mut Studio) + 'static,
+    list: El,
+) -> El {
     col()
         .key("project-nav")
-        .h_full()
         .min_h(0.0)
         .child(
             row()
                 .w_full()
                 .min_w(0.0)
-                .h(44.0)
+                .h(rune_kit::shell::TOOLBAR_HEIGHT)
                 .px(16.0)
                 .gap(6.0)
                 .center_y()
                 .hover_fill(ink_raise())
                 .child(
-                    text(name.clone())
+                    text(name.to_owned())
                         .font(serif(k, 20.0))
                         .color(bone())
                         .grow(1.0)
@@ -578,12 +747,12 @@ fn project_nav(s: &Studio, k: &Kit) -> El {
                         .a11y_hidden(),
                 )
                 .role("button")
-                .label(format!("{name}. Change ruleset"))
-                .help("Open this page on another ruleset")
+                .label(format!("{name}. {change}"))
+                .help(help)
                 .focusable(true)
                 .press_on_return()
-                .on_press(|s: &mut Studio| s.change_design_ruleset())
-                .key("design-change"),
+                .on_press(move |s: &mut Studio| on_change(s))
+                .key(key.to_owned()),
         )
         .child(
             col()
@@ -1407,6 +1576,39 @@ pub fn edge(k: &Kit) -> rune::Color {
     }
 }
 
+/// Type at full strength on the ground the Kit is drawn for.
+pub fn strong(k: &Kit) -> rune::Color {
+    if k.dark { bone() } else { crate::paper::ink() }
+}
+
+/// Secondary type on the same ground.
+pub fn quiet(k: &Kit) -> rune::Color {
+    if k.dark {
+        muted()
+    } else {
+        crate::paper::soft()
+    }
+}
+
+/// A card that sits on the page.
+pub fn plate(k: &Kit) -> rune::Color {
+    if k.dark { ink_deep() } else { bone_2() }
+}
+
+/// The edge of such a card, and an empty track.
+pub fn line(k: &Kit) -> rune::Color {
+    if k.dark {
+        ink_raise()
+    } else {
+        crate::paper::ink().alpha(0.22)
+    }
+}
+
+/// The page itself.
+pub fn ground(k: &Kit) -> rune::Color {
+    if k.dark { ink() } else { crate::paper::paper() }
+}
+
 /// A step under ink, for plates that sit on the page.
 pub fn ink_deep() -> rune::Color {
     color("#100E0C")
@@ -1491,7 +1693,7 @@ fn toolbar_note(s: &Studio, k: &Kit) -> Option<El> {
     Some(
         text(summary)
             .font(k.ty.small)
-            .color(status_color(status))
+            .color(status_color(k, status))
             .max_w(status_cap)
             .min_w(0.0)
             .truncate_fade()
@@ -1638,7 +1840,7 @@ fn actions(s: &Studio, k: &Kit) -> El {
     if s.surface == Surface::Desk {
         let open = s.editor_open;
         return band.child(
-            Button::new("Edit")
+            Button::new("Edit scenario")
                 .variant(if open {
                     ButtonVariant::Submit
                 } else {
@@ -1674,7 +1876,7 @@ fn actions(s: &Studio, k: &Kit) -> El {
             "new-scenario",
             true,
             false,
-            |s| s.new_scenario(),
+            |s| s.ask_new_scenario(),
         ));
     }
     if s.surface == Surface::Rules && s.rules_mine && !s.archived_view {
@@ -1691,14 +1893,41 @@ fn actions(s: &Studio, k: &Kit) -> El {
     if s.surface != Surface::Board {
         return band;
     }
-    // A catalog document is locked for everyone except the signed-in builder, who owns it.
-    let locked = match s.surface {
-        Surface::Rules => s.open_book_doc().is_some_and(|book| book.built_in) && !s.catalog_owner(),
-        Surface::Board => {
-            s.open_scenario().is_some_and(|scene| scene.built_in) && !s.catalog_owner()
-        }
-        _ => false,
-    };
+    // A catalog scenario is locked for everyone except the signed-in builder, who owns it.
+    let locked = s.open_scenario().is_some_and(|scene| scene.built_in) && !s.catalog_owner();
+    let play = crate::paper::command(k, "Play", "board-play", true, false, |s| s.play_board());
+    if locked {
+        let copy_id = s.scenario.clone().unwrap_or_default();
+        return band
+            .child(
+                Button::new("Make a copy")
+                    .variant(ButtonVariant::Submit)
+                    .help("Create an editable copy that keeps the original designer")
+                    .on_press(move |s: &mut Studio| s.duplicate_scenario(&copy_id))
+                    .build(k)
+                    .key("ownership-copy-toolbar"),
+            )
+            .child(play);
+    }
+    let band = band
+        .child(
+            Button::new("Undo")
+                .variant(ButtonVariant::Outline)
+                .help("Undo the last change to this scenario")
+                .disabled(!s.can_undo_board())
+                .on_press(|s: &mut Studio| s.undo_board())
+                .build(k)
+                .key("board-undo"),
+        )
+        .child(
+            Button::new("Redo")
+                .variant(ButtonVariant::Outline)
+                .help("Redo the change just undone")
+                .disabled(!s.can_redo_board())
+                .on_press(|s: &mut Studio| s.redo_board())
+                .build(k)
+                .key("board-redo"),
+        );
     let band = band.child(
         Button::new("Check")
             .variant(ButtonVariant::Outline)
@@ -1707,35 +1936,7 @@ fn actions(s: &Studio, k: &Kit) -> El {
             .build(k)
             .key("check"),
     );
-    let band = if s.surface == Surface::Board && s.scenario.is_some() {
-        band.child(export_button(k, "Export YAML", "yaml"))
-            .child(export_button(k, "Export JSON", "json"))
-    } else {
-        band
-    };
-    if locked {
-        let copy_id = match s.surface {
-            Surface::Rules => s.book.clone().unwrap_or_default(),
-            Surface::Board => s.scenario.clone().unwrap_or_default(),
-            _ => String::new(),
-        };
-        let rules = s.surface == Surface::Rules;
-        return band.child(
-            Button::new("Make a copy")
-                .variant(ButtonVariant::Submit)
-                .help("Create an editable copy that keeps the original designer")
-                .on_press(move |s: &mut Studio| {
-                    if rules {
-                        s.duplicate_ruleset(&copy_id);
-                    } else {
-                        s.duplicate_scenario(&copy_id);
-                    }
-                })
-                .build(k)
-                .key("ownership-copy-toolbar"),
-        );
-    }
-    let band = band.child(
+    band.child(
         Button::new("Save")
             .variant(ButtonVariant::Submit)
             .help("Write the draft to disk")
@@ -1743,29 +1944,8 @@ fn actions(s: &Studio, k: &Kit) -> El {
             .build(k)
             .key("save")
             .press_on_return(),
-    );
-    if s.surface == Surface::Rules && s.book.is_some() {
-        return band.child(crate::paper::command(
-            k,
-            "Try It",
-            "toolbar-try",
-            true,
-            false,
-            |studio| {
-                studio.show_try_it();
-            },
-        ));
-    }
-    band
-}
-
-fn export_button(k: &Kit, label: &'static str, encoding: &'static str) -> El {
-    Button::new(label)
-        .variant(ButtonVariant::Outline)
-        .help("Save this scenario as a file you can import again")
-        .on_press(move |s: &mut Studio| s.export_scenario(encoding))
-        .build(k)
-        .key(format!("export-{encoding}"))
+    )
+    .child(play)
 }
 
 /// Pending "New campaign?" confirm — toast + Play button label, never sticky chrome.
@@ -1773,7 +1953,7 @@ pub fn is_campaign_confirm(status: &str) -> bool {
     status.trim().starts_with("Start a new campaign?")
 }
 
-/// One-shot feedback that becomes a top-center flash pill, not page status.
+/// One-shot feedback that becomes the flash pill, not page status.
 pub fn is_flash_status(status: &str) -> bool {
     let status = status.trim();
     is_campaign_confirm(status)
@@ -1837,7 +2017,10 @@ pub fn visible_status(_surface: crate::model::Surface, status: &str) -> &str {
     status
 }
 
-/// Quiet top-center flash — same plate as HelpLook, not a carnival pill.
+/// How far the pill sits above the window's foot: clear of a message box or a bar of buttons.
+pub const FLASH_FOOT: f32 = 88.0;
+
+/// A quiet note low in the window, where it covers no title, toolbar or message box.
 pub fn flash_pill(s: &Studio, k: &Kit, window_w: f32) -> Option<El> {
     // Prefer the timed flash; fall back to pending flash status for the click frame
     // before poll promotes it.
@@ -1860,8 +2043,8 @@ pub fn flash_pill(s: &Studio, k: &Kit, window_w: f32) -> Option<El> {
         .py(6.0)
         .items_center()
         .radius(4.0)
-        .fill(color("#121A24"))
-        .border(1.0, cream().alpha(0.16))
+        .fill(ink_raise())
+        .border(1.0, bone().alpha(0.28))
         .opacity(opacity)
         .role("status")
         .child(
@@ -1875,8 +2058,8 @@ pub fn flash_pill(s: &Studio, k: &Kit, window_w: f32) -> Option<El> {
     Some(
         row()
             .key("flash-banner")
-            .absolute(0.0, 48.0)
-            .w(window_w.max(320.0))
+            // Low on the window, above any bar along its foot, so no title or toolbar is covered.
+            .pin(Some(0.0), None, Some(0.0), Some(FLASH_FOOT))
             .justify_center()
             .inert()
             .child(note),
@@ -1960,7 +2143,7 @@ pub fn toolbar_status(status: &str) -> String {
 }
 
 /// Green for quiet success; amber when warnings rode along; warm red for failures.
-pub fn status_color(status: &str) -> rune::Color {
+pub fn status_color(k: &Kit, status: &str) -> rune::Color {
     let lower = status.to_ascii_lowercase();
     if lower.contains("not written")
         || lower.contains("could not")
@@ -1982,7 +2165,7 @@ pub fn status_color(status: &str) -> rune::Color {
         || lower.contains("no scenario file")
         || lower.contains("has no scenario file")
     {
-        color("#c44a3a")
+        if k.dark { color("#c44a3a") } else { brass() }
     } else if lower.contains("warning") || lower.contains("unsaved") || lower.contains("hides") {
         color("#C6A15A")
     } else if lower.contains("saved")
@@ -1993,9 +2176,13 @@ pub fn status_color(status: &str) -> rune::Color {
         || lower.contains("up to date")
         || lower.starts_with("check ok")
     {
-        color("#3d7a52")
+        if k.dark {
+            color("#3d7a52")
+        } else {
+            color("#146b30")
+        }
     } else {
-        color("#B8B0A0")
+        quiet(k)
     }
 }
 
@@ -2027,7 +2214,8 @@ fn folk_hex(hex: &str) -> &str {
     } else if body.eq_ignore_ascii_case("F6E2A8") {
         "#E8C8C4"
     } else if body.eq_ignore_ascii_case("5A4010") || body.eq_ignore_ascii_case("1a0a00") {
-        "#3A1412"
+        // These were the inks for text on gold. Gold is now the red, so the ink is bone.
+        "#F5E8D0"
     } else if body.eq_ignore_ascii_case("C4B7A4")
         || body.eq_ignore_ascii_case("B8B0A0")
         || body.eq_ignore_ascii_case("BBB0A0")

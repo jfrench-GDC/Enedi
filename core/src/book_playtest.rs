@@ -205,6 +205,10 @@ impl Bot {
             let mut asked = |rank| add(rank, command.clone());
             match id {
                 "end-turn" => add(END, json!({"type": "end_turn", "schema": 1})),
+                "pass-turn" => add(
+                    END + 1,
+                    json!({"type": "end_turn", "schema": 1, "pass": true}),
+                ),
                 "cancel" => asked(END + 1),
                 _ if answers => asked(ANSWER),
                 _ => asked(ACT),

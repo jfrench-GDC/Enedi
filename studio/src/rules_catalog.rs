@@ -528,6 +528,13 @@ fn save_draft(draft: &Value, as_owner: bool) -> Result<Book, String> {
             Value::Null => json!([]),
             rows => rows.clone(),
         };
+        // The tests of this book's rules. Nothing that plays a game reads them.
+        if let Some(map) = profile.as_object_mut() {
+            match draft["cases"].as_array().filter(|rows| !rows.is_empty()) {
+                Some(rows) => map.insert("cases".into(), json!(rows)),
+                None => map.remove("cases"),
+            };
+        }
     }
     if let Some(wait) = draft.get("wait_lines") {
         profile["wait"] = wait.clone();
@@ -683,6 +690,7 @@ fn merge_overlay(profile: &mut Value, overlay: &Value) {
         "chapter_order",
         "chapter_words",
         "advice",
+        "cases",
         "layout",
         "rail",
         "rail_icons",
@@ -1052,6 +1060,7 @@ fn project(profile: &Value) -> Result<Book, String> {
         "kit": profile.get("kit").cloned().unwrap_or(json!({})),
         "world": profile.get("world").cloned().unwrap_or(json!({})),
         "advice": profile.get("advice").cloned().unwrap_or(json!([])),
+        "cases": profile.get("cases").cloned().unwrap_or(json!([])),
         "forked_from": profile.get("forked_from").cloned().unwrap_or(json!("")),
         "characters": profile.get("characters").cloned().unwrap_or(json!([])),
         "creation": profile.get("creation").cloned().unwrap_or(json!({})),
@@ -2545,6 +2554,34 @@ mod tests {
             assert_eq!(vampire["mechanics"]["ones_cancel"], true);
             let foes = &vampire["kit"]["kinds"].as_array().unwrap()[2]["fields"];
             assert!(foes.as_array().unwrap().contains(&json!("soak")), "{foes}");
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn saved_tests_of_a_rule_stay_with_the_book_and_can_be_cleared() {
+        let dir = std::env::temp_dir().join(format!("studio-cases-{}", std::process::id()));
+        in_overlay(&dir, || {
+            let blank = json!({"id": "case-house", "name": "Case House", "family": "blank"});
+            let made = save_draft(&blank, false).unwrap();
+            assert!(made.cases.is_empty());
+            let mut draft = serde_json::to_value(&made).unwrap();
+            let case = json!({"id": "one", "rule": "procedures.search",
+                "last": {"status": "passed", "basis": "abc"}});
+            draft["cases"] = json!([case]);
+            save_draft(&draft, false).unwrap();
+            let opened = || {
+                let (_, books, _) = load();
+                books
+                    .into_iter()
+                    .find(|book| book.id == "case-house")
+                    .unwrap()
+            };
+            assert_eq!(opened().cases, [case]);
+            let mut draft = serde_json::to_value(opened()).unwrap();
+            draft["cases"] = json!([]);
+            save_draft(&draft, false).unwrap();
+            assert!(opened().cases.is_empty());
         });
         let _ = std::fs::remove_dir_all(&dir);
     }

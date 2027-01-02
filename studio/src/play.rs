@@ -6,8 +6,9 @@ use rune_kit::{Button, ButtonVariant, Kit, SegmentedControl, TextInput};
 use crate::model::{Book, Company, Guide, Scenario, Studio};
 use crate::shell;
 
-pub fn panes(s: &Studio, k: &Kit) -> (El, El, El) {
-    (col().w(0.0), shelf(s, k), setup(s, k))
+/// The shelf is a paper page like the other shelves. The setup beside it is the ink side panel.
+pub fn panes(s: &Studio, k: &Kit, page: &Kit) -> (El, El, El) {
+    (col().w(0.0), shelf(s, page), setup(s, k))
 }
 
 fn shelf(s: &Studio, k: &Kit) -> El {
@@ -288,7 +289,7 @@ fn join_bar(s: &Studio, k: &Kit) -> El {
         .gap(8.0)
         .padding(16.0)
         .pl(shell::PAGE_INSET)
-        .border_sides([1.0, 0.0, 0.0, 0.0], shell::color("#E8DCC8").alpha(0.12))
+        .border_sides([1.0, 0.0, 0.0, 0.0], shell::strong(k).alpha(0.12))
         .key("play-join")
         .child(shell::kicker(k, "Join a table"))
         .child(
@@ -386,7 +387,7 @@ fn status(s: &Studio, k: &Kit) -> El {
     text(status.to_string())
         .key("status-line")
         .font(k.ty.small)
-        .color(shell::status_color(status))
+        .color(shell::status_color(k, status))
         .wrap()
         .w_full()
         .min_w(0.0)

@@ -25,6 +25,8 @@ toml = "Cargo manifests and settings"
 lock = "Pinned Rust packages"
 tsv = "The mechanics inventory"
 plist = "What macOS asks of an app"
+sqlite = "Games that earlier releases played, which must still open"
+iss = "What Inno Setup puts in the Windows installer"
 sql = "The store's schema and its test accounts"
 xz = "Recorded results of the Python rules"
 zip = "Recorded table rules"
@@ -41,6 +43,7 @@ wav = "Sound"
 mp4 = "Video"
 ttf = "Fonts"
 gitignore = "What Git leaves out"
+gitattributes = "Which files Git must not change"
 gitkeep = "Keeps an empty folder"
 example = "Example settings"
 
@@ -121,6 +124,8 @@ files = [
   ".github/actions/setup-acceptance/webkit.sh",
   "packaging/check-table.sh",
   "packaging/macos/build-app.sh",
+  "packaging/windows/build-installer.sh",
+  "packaging/windows/check-installer.ps1",
   "platform/services/build-wasm.sh",
   "studio/web/build.sh",
   "studio/web/ensure-wasm-clang.sh",

@@ -323,11 +323,15 @@ fn start_from(
     if let Some(stderr) = child.stderr.take() {
         let log = std::sync::Arc::clone(&log);
         thread::spawn(move || {
-            let mut stderr = stderr;
-            let mut buf = String::new();
-            let _ = stderr.read_to_string(&mut buf);
-            if let Ok(mut slot) = log.lock() {
-                *slot = buf;
+            // Read to the end whatever it says, or the host would stop at a full pipe.
+            for line in BufReader::new(stderr).split(b'\n').map_while(Result::ok) {
+                let line = String::from_utf8_lossy(&line);
+                let line = line.trim_end();
+                crate::problems::note(&format!("table: {line}"));
+                if let Ok(mut held) = log.lock() {
+                    held.push_str(line);
+                    held.push('\n');
+                }
             }
         });
     }

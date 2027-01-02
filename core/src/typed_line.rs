@@ -77,7 +77,8 @@ pub fn choices<'a>(table: impl Into<Seen<'a>>, seat: &str, line: &str) -> Vec<Ch
     for row in rows(&desk, "actions") {
         let id = text(row, "id");
         // While a question is open, only its answers can be given.
-        let answers = text(row, "blocked").is_empty() && id != "end-turn";
+        let turn = matches!(id, "end-turn" | "pass-turn");
+        let answers = text(row, "blocked").is_empty() && !turn;
         let talk = rows(&doc, "procedures")
             .find(|rule| rule["id"] == id)
             .and_then(crate::offers::spoken_to)
@@ -88,6 +89,9 @@ pub fn choices<'a>(table: impl Into<Seen<'a>>, seat: &str, line: &str) -> Vec<Ch
         let command = |target: Option<&str>| {
             if id == "end-turn" {
                 return json!({"type": "end_turn", "schema": 1, "actor": seat});
+            }
+            if id == "pass-turn" {
+                return json!({"type": "end_turn", "schema": 1, "actor": seat, "pass": true});
             }
             let mut command = json!({"type": "play", "schema": 1, "procedure": id,
                                      "actor": seat, "inputs": {}});

@@ -533,7 +533,7 @@ pub fn editor(s: &Studio, k: &Kit, layer: &mut Vec<El>, draft: &ListingDraft) ->
         body = body.child(
             text(draft.error.clone())
                 .font(k.ty.small)
-                .color(shell::status_color(&draft.error))
+                .color(shell::status_color(k, &draft.error))
                 .wrap()
                 .w_full()
                 .key("listing-error"),

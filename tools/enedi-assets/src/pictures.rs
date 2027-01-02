@@ -64,6 +64,67 @@ pub fn key_out(image: &RgbImage) -> RgbaImage {
 
 /// The app icon as a square PNG. The mark is ink with cut openings, so it sits on bone.
 pub fn icon(svg: &Path, png: &Path, size: u32) -> Result<(), String> {
+    folder_of(png)?;
+    drawn(svg, size)?
+        .save_png(png)
+        .map_err(|e| format!("{}: {e}", png.display()))
+}
+
+fn folder_of(file: &Path) -> Result<(), String> {
+    match file.parent() {
+        Some(folder) => {
+            fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))
+        }
+        None => Ok(()),
+    }
+}
+
+/// The app icon for Windows: one file with a drawing for each size that it shows.
+pub fn ico(svg: &Path, ico: &Path) -> Result<(), String> {
+    const SIZES: [u32; 5] = [16, 32, 48, 64, 256];
+    let mut pictures = Vec::new();
+    for size in SIZES {
+        let map = drawn(svg, size)?;
+        // Windows has always read the small ones as plain pixels and the largest as a PNG.
+        pictures.push(if size == 256 {
+            map.encode_png().map_err(|e| e.to_string())?
+        } else {
+            plain(&map)
+        });
+    }
+    let mut file = vec![0, 0, 1, 0, SIZES.len() as u8, 0];
+    let mut start = 6 + 16 * SIZES.len() as u32;
+    for (size, picture) in SIZES.iter().zip(&pictures) {
+        // 0 stands for 256.
+        let side = (size % 256) as u8;
+        file.extend([side, side, 0, 0, 1, 0, 32, 0]);
+        file.extend((picture.len() as u32).to_le_bytes());
+        file.extend(start.to_le_bytes());
+        start += picture.len() as u32;
+    }
+    file.extend(pictures.concat());
+    folder_of(ico)?;
+    fs::write(ico, file).map_err(|e| format!("{}: {e}", ico.display()))
+}
+
+/// Blue, green, red and alpha from the bottom line up, then an empty mask.
+fn plain(map: &Pixmap) -> Vec<u8> {
+    let (width, height) = (map.width(), map.height());
+    let mut out = Vec::new();
+    for word in [40, width, height * 2, 1 | 32 << 16, 0, 0, 0, 0, 0, 0] {
+        out.extend(word.to_le_bytes());
+    }
+    for line in map.pixels().chunks(width as usize).rev() {
+        for pixel in line {
+            let c = pixel.demultiply();
+            out.extend([c.blue(), c.green(), c.red(), c.alpha()]);
+        }
+    }
+    out.resize(out.len() + (width.div_ceil(32) * 4 * height) as usize, 0);
+    out
+}
+
+fn drawn(svg: &Path, size: u32) -> Result<Pixmap, String> {
     if !svg.is_file() {
         return Err(format!("missing app icon source: {}", svg.display()));
     }
@@ -83,11 +144,7 @@ pub fn icon(svg: &Path, png: &Path, size: u32) -> Result<(), String> {
         size as f32 / tree.size().height(),
     );
     resvg::render(&tree, fit, &mut map.as_mut());
-    if let Some(folder) = png.parent() {
-        fs::create_dir_all(folder).map_err(|e| format!("{}: {e}", folder.display()))?;
-    }
-    map.save_png(png)
-        .map_err(|e| format!("{}: {e}", png.display()))
+    Ok(map)
 }
 
 #[cfg(test)]
@@ -151,5 +208,33 @@ mod tests {
         let back = image::load_from_memory(&bytes).unwrap().to_rgb8();
         assert_eq!(back.dimensions(), (40, 20));
         assert!(back.get_pixel(20, 10).0[0].abs_diff(90) < 6);
+    }
+
+    #[test]
+    fn a_windows_icon_holds_each_size_where_its_list_says() {
+        let tmp = Scratch::new();
+        let path = tmp.path().join("made/Enedi.ico");
+        ico(&crate::root().join("brand/enedi/app-icon.svg"), &path).unwrap();
+        let file = fs::read(&path).unwrap();
+        assert_eq!(file[..6], [0, 0, 1, 0, 5, 0]);
+        let word = |at: usize| u32::from_le_bytes(file[at..at + 4].try_into().unwrap()) as usize;
+        let mut end = 6 + 16 * 5;
+        for (n, size) in [16, 32, 48, 64, 0].into_iter().enumerate() {
+            let entry = 6 + 16 * n;
+            assert_eq!(file[entry], size);
+            assert_eq!(word(entry + 12), end);
+            end += word(entry + 8);
+            if size > 0 {
+                let side = usize::from(size);
+                // A heading, the pixels, and a mask whose lines end on four bytes.
+                let mask = side.div_ceil(32) * 4 * side;
+                assert_eq!(word(entry + 8), 40 + side * side * 4 + mask);
+                // The corner is the bone ground: blue, green, red, alpha.
+                let corner = word(entry + 12) + 40;
+                assert_eq!(file[corner..corner + 4], [208, 232, 245, 255]);
+            }
+        }
+        assert_eq!(end, file.len());
+        assert!(file[word(6 + 64 + 12)..].starts_with(b"\x89PNG"));
     }
 }

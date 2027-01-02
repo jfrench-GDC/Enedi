@@ -1,0 +1,304 @@
+//! M11 part A. Authored rounds and phases, with whose turn it is kept by the rules.
+
+use serde_json::{json, Value};
+
+use crate::projects::{
+    action, adjust, book, branch, lit, published, ref_to, refused_publication, resource, Project,
+};
+use crate::table::*;
+
+fn three_seats(book: &Value) -> Project {
+    let seats = ["ada", "bo", "cy"].map(|seat| json!({"id": seat, "name": capital(seat), "hp": 9}));
+    published(book, Dice::Seed(1), &json!(seats), &Value::Null)
+}
+
+/// Each player trades in turn, then all of them rest at once.
+fn market() -> Value {
+    let yes_or_no = json!([{"id": "yes", "label": "Yes", "value": true},
+        {"id": "no", "label": "No", "value": false}]);
+    let sell = json!([
+        json!({"op": "choice", "as": "deal", "prompt": "Will you buy?", "type": "boolean",
+            "ask": {"who": "target"}, "options": yes_or_no}),
+        branch(
+            ref_to("deal"),
+            json!([
+                adjust("coin", 1, json!({})),
+                adjust(
+                    "coin",
+                    -1,
+                    json!({"target": {"asked": "deal", "gave": "yes"}})
+                )
+            ]),
+            json!([])
+        ),
+    ]);
+    let mark = json!([json!({"op": "condition", "id": "tired", "duration": {"rounds": 1}})]);
+    book(
+        "market",
+        json!([
+            action("sell", sell, json!({})),
+            action("nap", mark, json!({}))
+        ]),
+        json!({
+            "resources": [resource("coin", 3, 9, "personal", json!({"other_write": true}))],
+            "conditions": [{"id": "tired", "label": "Tired"}],
+            "turns": {"phases": [
+                {"id": "trade", "label": "Trade", "who": "each", "actions": ["sell"]},
+                {"id": "rest", "label": "Rest", "who": "everyone", "actions": ["nap"]},
+            ]},
+        }),
+    )
+}
+
+fn acting(table: &Project) -> Vec<String> {
+    let shown = table.view("ada")["turn"]["acting"].clone();
+    let rows = shown.as_array().cloned().unwrap_or_default();
+    rows.iter().map(|row| row["name"].s().to_string()).collect()
+}
+
+#[test]
+fn three_seats_take_turns_and_only_the_asked_one_answers() {
+    let table = three_seats(&market());
+    assert_eq!(acting(&table), ["Ada"]);
+    assert_eq!(table.blocked("sell", "bo"), "It is Ada's turn");
+    assert_eq!(table.blocked("end-turn", "bo"), "It is Ada's turn");
+    assert_eq!(table.blocked("nap", "ada"), "Not in the Trade phase");
+    table.refuse("end-turn", "bo", json!({}));
+    table.refuse("sell", "bo", json!({"target": "cy"}));
+    table.refuse("nap", "ada", json!({}));
+
+    table.play("sell", "ada", json!({"target": "cy"}));
+    table.reload();
+    table.refuse("end-turn", "ada", json!({}));
+    let answers = table.answers("cy");
+    assert_eq!(table.answers("bo"), json!({}));
+    table.refuse(answers["Yes"].s(), "bo", json!({}));
+    table.answer("Yes", "cy");
+    assert_eq!(table.balance("coin", "ada"), 4);
+    assert_eq!(table.balance("coin", "cy"), 2);
+
+    // Answering on somebody else's turn does not pass the turn.
+    assert_eq!(acting(&table), ["Ada"]);
+    table.play("end-turn", "ada", json!({}));
+    table.reload();
+    assert_eq!(acting(&table), ["Bo"]);
+    table.refuse("end-turn", "ada", json!({}));
+    table.play("sell", "bo", json!({"target": "ada"}));
+    table.answer("No", "ada");
+    table.play("end-turn", "bo", json!({}));
+    table.play("end-turn", "cy", json!({}));
+    table.proof();
+}
+
+#[test]
+fn everyone_acts_in_a_shared_phase_and_a_round_ends_once() {
+    let table = three_seats(&market());
+    for seat in ["ada", "bo", "cy"] {
+        table.play("end-turn", seat, json!({}));
+    }
+    assert_eq!(acting(&table), ["Ada", "Bo", "Cy"]);
+    let says = table.view("ada")["turn"]["says"].clone();
+    assert_eq!(says, "Round 1 · Rest · Ada, Bo, Cy to finish");
+    table.play("nap", "cy", json!({}));
+    table.play("end-turn", "cy", json!({}));
+    assert_eq!(
+        table.blocked("nap", "cy"),
+        "Waiting for the other players to finish"
+    );
+    table.refuse("end-turn", "cy", json!({}));
+    table.reload();
+    table.play("end-turn", "ada", json!({}));
+    let tired = |table: &Project| table.state()["conditions"].as_array().map_or(0, Vec::len);
+    assert_eq!(tired(&table), 1, "the round is not over yet");
+    table.play("end-turn", "bo", json!({}));
+    assert_eq!(tired(&table), 0, "a round has passed");
+    assert_eq!(table.view("bo")["turn"]["round"], 2);
+    assert_eq!(acting(&table), ["Ada"]);
+    table.proof();
+}
+
+#[test]
+fn a_game_with_other_words_plays_by_its_own_order() {
+    let authored = book(
+        "choir",
+        json!([action(
+            "sing",
+            json!([json!({"op": "advance", "track": "volume", "amount": 1})]),
+            json!({})
+        )]),
+        json!({"tracks": [{"id": "volume", "label": "Volume", "min": 0, "max": 9, "initial": 0}],
+            "turns": {"phases": [{"id": "verse", "who": "each"}]}}),
+    );
+    let table = three_seats(&authored);
+    for seat in ["ada", "bo", "cy", "ada"] {
+        table.play("sing", seat, json!({}));
+        table.play("end-turn", seat, json!({}));
+    }
+    assert_eq!(acting(&table), ["Bo"]);
+    assert_eq!(table.view("bo")["turn"]["phase"], "verse");
+    table.proof();
+}
+
+#[test]
+fn a_book_without_turns_still_ends_one_turn_for_the_table() {
+    let mut plain = market();
+    let removed = plain["procedures"]
+        .as_object_mut()
+        .map(|doc| doc.remove("turns"));
+    assert!(removed.flatten().is_some());
+    let table = three_seats(&plain);
+    assert!(table.view("ada")["turn"].is_null());
+    table.play("end-turn", "cy", json!({}));
+    table.play("nap", "bo", json!({}));
+    table.play("end-turn", "ada", json!({}));
+    table.proof();
+}
+
+#[test]
+fn a_round_that_cannot_be_played_is_not_published() {
+    let mut broken = market();
+    broken["procedures"]["turns"]["phases"][0]["actions"] = json!(["fly"]);
+    let said = text(refused_publication(&broken));
+    assert!(said.contains("choose an action players can take"), "{said}");
+}
+
+#[test]
+fn the_fastest_acts_first_and_a_phase_runs_until_all_have_passed() {
+    let speeds = json!([
+        json!({"op": "roll", "as": "speed", "sides": 20, "count": lit(1), "mode": "sum"}),
+        json!({"op": "adjust", "resource": "speed", "set": {"read": "speed", "reading": "sum"}}),
+    ]);
+    let shout = json!([adjust("noise", 1, json!({}))]);
+    let authored = book(
+        "race",
+        json!([
+            action("dash", speeds, json!({})),
+            action("shout", shout, json!({}))
+        ]),
+        json!({
+            "resources": [resource("speed", 0, 20, "personal", json!({})),
+                resource("noise", 0, 9, "personal", json!({}))],
+            "turns": {"phases": [
+                {"id": "start", "label": "Start", "who": "everyone", "actions": ["dash"]},
+                {"id": "lap", "label": "Lap", "who": "each", "actions": ["shout"],
+                    "order": {"by": {"ref": "resource.speed"}}, "until": "passed"},
+            ]},
+        }),
+    );
+    let table = three_seats(&authored);
+    for seat in ["ada", "bo", "cy"] {
+        table.play("dash", seat, json!({}));
+        table.play("end-turn", seat, json!({}));
+    }
+    let speed = |seat: &&str| table.balance("speed", seat).as_i64().unwrap();
+    let mut order = ["ada", "bo", "cy"];
+    order.sort_by_key(|seat| -speed(seat));
+    assert_eq!(acting(&table), [capital(order[0])]);
+    table.reload();
+    table.refuse("pass-turn", order[1], json!({}));
+    table.play("shout", order[0], json!({}));
+    table.play("end-turn", order[0], json!({}));
+    table.play("pass-turn", order[1], json!({}));
+    table.play("end-turn", order[2], json!({}));
+    assert_eq!(acting(&table), [capital(order[0])], "round again");
+    table.play("pass-turn", order[0], json!({}));
+    table.reload();
+    assert_eq!(table.blocked("shout", order[1]), "You have passed");
+    table.play("pass-turn", order[2], json!({}));
+    assert_eq!(table.view("ada")["turn"]["round"], 2);
+    assert_eq!(table.view("ada")["turn"]["phase"], "Start");
+    table.proof();
+}
+
+/// Each action here moves somebody's turn, in a game about nothing else.
+fn parlour() -> Value {
+    let turn = |does: &str, more: Value| {
+        let mut step = json!({"op": "turn", "do": does});
+        for (key, value) in more.as_object().into_iter().flatten() {
+            step[key] = value.clone();
+        }
+        json!([step])
+    };
+    let yes = json!([{"id": "yes", "label": "Yes", "value": true},
+        {"id": "no", "label": "No", "value": false}]);
+    let sit = json!([
+        {"op": "choice", "as": "out", "prompt": "Sit out?", "type": "boolean",
+            "ask": {"who": "others"}, "options": yes},
+        {"op": "turn", "do": "skip", "target": {"asked": "out", "gave": "yes"}},
+    ]);
+    book(
+        "parlour",
+        json!([
+            action("encore", turn("again", json!({})), json!({})),
+            action("hush", turn("skip", json!({"target": "other"})), json!({})),
+            action("curtain", turn("end_phase", json!({})), json!({})),
+            action("lights", turn("end_round", json!({})), json!({})),
+            action("offer", sit, json!({})),
+            action(
+                "nap",
+                json!([{"op": "condition", "id": "tired", "duration": {"rounds": 1}}]),
+                json!({})
+            ),
+        ]),
+        json!({
+            "conditions": [{"id": "tired", "label": "Tired"}],
+            "turns": {"phases": [
+                {"id": "act", "label": "Act", "who": "each"},
+                {"id": "supper", "label": "Supper", "who": "everyone"},
+            ]},
+        }),
+    )
+}
+
+#[test]
+fn a_rule_gives_a_turn_takes_one_away_and_ends_a_phase_or_a_round() {
+    let table = three_seats(&parlour());
+    let says = |table: &Project| table.view("ada")["turn"]["says"].s().to_string();
+
+    // Ada goes again, and Bo misses the turn that would have come next.
+    table.play("encore", "ada", json!({}));
+    table.play("hush", "ada", json!({"target": "bo"}));
+    table.refuse("hush", "bo", json!({"target": "cy"}));
+    table.play("end-turn", "ada", json!({}));
+    table.reload();
+    assert_eq!(acting(&table), ["Ada"]);
+    table.play("end-turn", "ada", json!({}));
+    assert_eq!(acting(&table), ["Cy"]);
+
+    // A phase ends with the turn it was ended in, and so does a round.
+    table.play("end-turn", "cy", json!({}));
+    assert_eq!(acting(&table), ["Ada", "Bo", "Cy"]);
+    table.play("curtain", "bo", json!({}));
+    table.reload();
+    table.play("end-turn", "bo", json!({}));
+    assert_eq!(says(&table), "Round 2 · Act · Ada's turn");
+    table.play("lights", "ada", json!({}));
+    table.play("end-turn", "ada", json!({}));
+    assert_eq!(says(&table), "Round 3 · Act · Ada's turn");
+
+    // Whoever agrees sits out, and the one who does not plays on.
+    table.play("offer", "ada", json!({}));
+    table.answer("Yes", "bo");
+    table.answer("No", "cy");
+    table.play("end-turn", "ada", json!({}));
+    assert_eq!(acting(&table), ["Cy"]);
+    table.proof();
+}
+
+#[test]
+fn a_turn_step_needs_turns_to_change() {
+    let mut broken = parlour();
+    broken["procedures"]
+        .as_object_mut()
+        .unwrap()
+        .remove("turns");
+    let said = text(refused_publication(&broken));
+    assert!(
+        said.contains("add a phase on the Turns page first"),
+        "{said}"
+    );
+    let mut broken = parlour();
+    broken["procedures"]["procedures"][0]["steps"][0]["do"] = json!("dance");
+    let said = text(refused_publication(&broken));
+    assert!(said.contains("choose what happens to the turn"), "{said}");
+}

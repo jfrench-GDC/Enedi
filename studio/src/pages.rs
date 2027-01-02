@@ -14,9 +14,18 @@ pub fn custom(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
         let id = scene.id.clone();
         let file = scene.file.clone();
         let on = s.scenario.as_deref() == Some(scene.id.as_str());
+        // The ruleset is shown by its name, as on Play, not by its file's id.
+        let ruleset = s
+            .books
+            .iter()
+            .find(|book| book.id == scene.ruleset)
+            .map(|book| book.name.trim())
+            // A ruleset with no name yet is still told apart by its id.
+            .filter(|name| !name.is_empty())
+            .map_or_else(|| scene.ruleset.clone(), str::to_owned);
         let foot = match crate::community::store_foot(s, "scenario", &scene.id) {
-            Some(status) => format!("{} · {status}", scene.ruleset),
-            None => scene.ruleset.clone(),
+            Some(status) => format!("{ruleset} · {status}"),
+            None => ruleset,
         };
         let archived = s.archived_view;
         let restore_file = file.clone();
@@ -95,7 +104,7 @@ pub fn custom(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
                     } else {
                         text(status.to_string())
                             .font(k.ty.small)
-                            .color(shell::status_color(status))
+                            .color(shell::status_color(k, status))
                             .wrap()
                             .w_full()
                             .min_w(0.0)
@@ -237,8 +246,8 @@ pub fn assets(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
                         .gap(8.0)
                         .padding(14.0)
                         .radius(2.0)
-                        .fill(shell::color("#121A24"))
-                        .border(1.0, shell::color("#243447"))
+                        .fill(shell::plate(k))
+                        .border(1.0, shell::line(k))
                         .key(format!("filed-{}-{}", file.file, file.name))
                         .child(shell::stack_title(k, &file.name))
                         .child(shell::kicker(k, &file.scenario))
@@ -264,7 +273,7 @@ pub fn assets(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
                 page = page.child(
                     text(status.to_string())
                         .font(k.ty.small)
-                        .color(shell::status_color(status))
+                        .color(shell::status_color(k, status))
                         .wrap()
                         .w_full()
                         .min_w(0.0)
@@ -384,8 +393,8 @@ pub(crate) fn audio_card(k: &rune_kit::Kit, s: &Studio, file: &crate::assets::Fi
         .padding(14.0)
         .gap(8.0)
         .radius(2.0)
-        .fill(shell::color("#121A24"))
-        .border(1.0, shell::color("#243447"))
+        .fill(shell::plate(k))
+        .border(1.0, shell::line(k))
         .key(format!("filed-{}-{}", file.file, file.name))
         .child(
             row()
@@ -412,7 +421,7 @@ pub(crate) fn audio_card(k: &rune_kit::Kit, s: &Studio, file: &crate::assets::Fi
                         .child(
                             text(title)
                                 .font(k.ty.body_medium)
-                                .color(shell::cream())
+                                .color(shell::strong(k))
                                 .wrap()
                                 .w_full()
                                 .min_w(0.0),
@@ -433,7 +442,7 @@ pub(crate) fn audio_card(k: &rune_kit::Kit, s: &Studio, file: &crate::assets::Fi
                 .child(
                     text(clock(at, duration))
                         .font(k.ty.small)
-                        .color(shell::color("#C4B7A4")),
+                        .color(shell::quiet(k)),
                 ),
         )
         .child(
@@ -511,11 +520,7 @@ pub(crate) fn audio_card(k: &rune_kit::Kit, s: &Studio, file: &crate::assets::Fi
                     .w_full()
                     .gap(10.0)
                     .items_center()
-                    .child(
-                        text("Crossfade")
-                            .font(k.ty.small)
-                            .color(shell::color("#C4B7A4")),
-                    )
+                    .child(text("Crossfade").font(k.ty.small).color(shell::quiet(k)))
                     .child(
                         Slider::new(format!("crossfade-{}-{}", file.file, file.name), crossfade)
                             .label("Crossfade")
@@ -543,7 +548,7 @@ pub(crate) fn audio_card(k: &rune_kit::Kit, s: &Studio, file: &crate::assets::Fi
                     .child(
                         text(format!("{crossfade:.1} s"))
                             .font(k.ty.small)
-                            .color(shell::cream()),
+                            .color(shell::strong(k)),
                     ),
             )
             .child(
@@ -626,7 +631,7 @@ pub(crate) fn audio_card(k: &rune_kit::Kit, s: &Studio, file: &crate::assets::Fi
             card = card.child(
                 text(listed)
                     .font(k.ty.small)
-                    .color(shell::color("#C4B7A4"))
+                    .color(shell::quiet(k))
                     .wrap()
                     .w_full()
                     .min_w(0.0),
@@ -728,11 +733,10 @@ fn filter_controls(
         (crate::audio::ToneFilter::High, "High pass", "high"),
         (crate::audio::ToneFilter::Band, "Band", "band"),
     ];
-    let mut choices_row = row().gap(8.0).items_center().child(
-        text("Filter")
-            .font(k.ty.small)
-            .color(shell::color("#C4B7A4")),
-    );
+    let mut choices_row = row()
+        .gap(8.0)
+        .items_center()
+        .child(text("Filter").font(k.ty.small).color(shell::quiet(k)));
     for (tone, label, slug) in choices {
         let path = filter_path.clone();
         let selected = filter == tone;
@@ -820,7 +824,7 @@ fn span_slider(
     row()
         .gap(10.0)
         .items_center()
-        .child(text(label).font(k.ty.small).color(shell::color("#C4B7A4")))
+        .child(text(label).font(k.ty.small).color(shell::quiet(k)))
         .child(
             Slider::new(key, value)
                 .label(label)
@@ -845,7 +849,7 @@ fn span_slider(
                 })
                 .build(k),
         )
-        .child(text(shown).font(k.ty.small).color(shell::cream()))
+        .child(text(shown).font(k.ty.small).color(shell::strong(k)))
 }
 
 fn clock(at: f64, duration: f64) -> String {

@@ -42,6 +42,8 @@ jobs:
         run: bash studio/web/build.sh
       - name: Acceptance record
         run: cargo enedi quality verify-acceptance
+      - name: Every book that a release shipped still opens
+        run: cargo enedi quality verify-older
       - name: The website
         run: bash web/build.sh
       - name: The crate that drives the browsers
@@ -69,7 +71,7 @@ jobs:
           - name: Two players and a GM in Chromium, Firefox and WebKit
             tests: tables
           - name: Studio's library, board and rules in the three browsers
-            tests: studio_pages
+            tests: studio_pages --test desks_axe
     # The build of WebKit that can run Studio is made for this Ubuntu.
     runs-on: ubuntu-24.04
     timeout-minutes: 30

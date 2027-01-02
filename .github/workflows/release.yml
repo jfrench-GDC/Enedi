@@ -1,7 +1,7 @@
 name: Release
 
-# Puts the newest Mac app that passed every check on main on the Releases page, by itself.
-# It builds nothing: it publishes the file the Studio workflow already packaged.
+# Puts the newest Mac and Windows apps that passed every check on main on the Releases page,
+# by itself. It builds nothing: it publishes the files the Studio workflow already packaged.
 # "Run workflow" does the same by hand, for a release that failed.
 on:
   workflow_run:
@@ -18,7 +18,7 @@ concurrency:
   group: release
 
 jobs:
-  mac:
+  publish:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -55,9 +55,16 @@ jobs:
             exit 0
           fi
           gh run download "$run" --name Enedi-macOS --dir dist
+          gh run download "$run" --name Enedi-Windows --dir dist
+          # A build from before the installer has the bare folder under that name.
+          if [ ! -f dist/Enedi-Windows-Setup.exe ]; then
+            echo "::notice::Build $number has no Windows installer."
+            exit 0
+          fi
           dmg=$(ls dist/Enedi-*.dmg)
           version=$(basename "$dmg" .dmg)
           mv "$dmg" dist/Enedi-macOS.dmg
+          (cd dist && sha256sum Enedi-macOS.dmg Enedi-Windows-Setup.exe > SHA256SUMS.txt)
           {
             echo "sha=$sha"
             echo "tag=v${version#Enedi-}-build.$number"
@@ -74,7 +81,11 @@ jobs:
           **To install or update on a Mac:** quit Enedi, open `Enedi-macOS.dmg` and drag Enedi into Applications, replacing the old one. Your saved games stay where they are.
 
           This app isn't signed with an Apple developer account. If macOS blocks it the first time, choose Open Anyway in System Settings, Privacy & Security.
+
+          **To install or update on Windows 10 or 11:** quit Enedi and open `Enedi-Windows-Setup.exe`. It needs no administrator, and your saved games stay where they are.
+
+          The installer isn't signed either. If Windows says it protected your PC, choose More info, then Run anyway.
           NOTES
-          gh release create "$TAG" dist/Enedi-macOS.dmg --target "$SHA" --title "Enedi $TAG" \
+          gh release create "$TAG" dist/Enedi-macOS.dmg dist/Enedi-Windows-Setup.exe dist/SHA256SUMS.txt --target "$SHA" --title "Enedi $TAG" \
             --notes-file notes.md --generate-notes --latest
           echo "https://github.com/$GH_REPO/releases/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"

@@ -20,7 +20,7 @@
 | --- | --- |
 | Ignored `shoot_*` tests | Look at native Studio after a UI change |
 | Browser tests (`e2e/`) | Light marketing page, the site demo, Studio's pages and live tables in three browsers, axe fixture. The Quality workflow runs them. |
-| axe-core | `e2e/tests/axe.rs` fails a nameless button. Full desk pages are not gated yet |
+| axe-core | `e2e/tests/axe.rs` fails a nameless button. `desks_axe.rs` reads the desks and Studio, and the `live-tables` job runs it |
 | `cargo-mutants` | Tests that still pass when the behaviour is broken |
 | `proptest` | Combinations of rules state the examples miss |
 | cargo-llvm-cov | Untested Rust after a mechanic lands |
@@ -36,18 +36,27 @@ Semgrep and markdownlint are optional later. They are not a reason to block a fe
 
 | Command | What a passing run means |
 | --- | --- |
-| `verify` | `cargo enedi quality verify`: acceptance, contrast, the tests of `tools/enedi-check`, `cargo test` for `core/`, and the website's browser tests passed. Six commands below are listed as `unbuilt` and do not turn this green. `just verify` is this bundle. `just check` is the fast `enedi-check` pass and is not this bundle. |
-| `verify-release` | Every stage in the command bundle passed, and the six unbuilt commands passed too. An unbuilt stage fails it. It is not green today. The Quality workflow does not run it. Independent macOS and Windows packaging is still a separate release requirement. |
+| `verify` | Acceptance, contrast, architecture, the tests of `tools/enedi-check`, `cargo test` for `core/`, and the website's browser tests passed. `just verify` is this bundle. `just check` is the fast `enedi-check` pass and is not this bundle. |
+| `verify-release` | Every stage that one computer can run passed: the three builds the browsers need, the books of every release, acceptance, contrast, architecture, the whole milestone gate (requirement 50's nine cases are in it), all browser tests, accessibility, and Studio's pictures. It takes about an hour. The Studio workflow builds and plays the packages on macOS and Windows, and the Quality workflow does not run this. |
 | `verify-acceptance` | The quality unit tests, the acceptance register, and the contrast pairs |
 | `verify-engine` | `cargo test --locked` for `core/` |
-| `verify-browser` | `site.rs` and `axe.rs` in `e2e/`, in the three browsers. The `live-tables` job runs `studio_pages.rs` and `tables/` |
+| `verify-browser` | `site.rs`, `axe.rs`, `banner.rs` and `drift.rs` in `e2e/`. The `live-tables` job runs `studio_pages.rs`, `desks_axe.rs` and `tables/` |
+| `verify-studio` | Studio's tests (`cargo enedi gate --studio`) |
+| `verify-older` | Every game and rulebook that a release shipped is ready to play on today's table host. It reads the release tags, so it needs a full clone. The `standards` job runs it. Saved games are `core/tests/kept_games.rs`; see [save-versions.md](../save-versions.md) |
+| `verify-regression` | Requirement 50's nine cases, CP-01 to CP-09, each ran at least one test and none failed. Run it on a milestone and copy the result into [release readiness](../release-readiness.md). The Tests workflow plays the same tests for every pull request |
+| `verify-architecture` | Studio and the website change no game and open no save, the core depends on no screen or sound crate, only the store's files write a campaign, and no crate that the port removed is back |
+| `verify-accessibility` | axe-core found no new fault on the player's desk, the same desk on a phone, the GM's desk and Studio. It reads what Studio mirrors for screen readers. Colours are on the canvas, where `contrast` checks the design's pairs |
+| `capture-studio` | Studio drew its 26 pages into `build/quality/studio` |
+| `verify-visual` | Those pages look as they do in `design/baselines/studio`. It fails while nobody has approved any |
+| `approve-studio` | Takes the last pictures as the approved ones, at a quarter of their size. Look at them first |
+| `compare-reference` | Each page's ground is a colour of the design, and every screen of the [v1.3 reference](../../design/references/README.md) lies beside Studio's page in `build/quality/reference`, for a person to judge |
 | `review` | Prints every requirement that is not `complete`, and exits non-zero while any remain. A real completion is allowed |
 
-`verify-studio`, `verify-visual`, `verify-accessibility`, `verify-architecture`, `capture-studio`, and `compare-reference` exit 1. The Studio inspection CLI, approved application screenshots, axe scans of the player and GM desks, and an architecture gate are not built. Their JSON status is `unbuilt`, not `passed`.
+**Known faults that these checks pass over.** `desks_axe.rs` names them in `KNOWN`. There is one: Studio's web page stops a phone from zooming.
 
 `cargo enedi diff BASE HEAD` runs the same fast checks on the commits between two revisions, as the `enedi-check` job does for a pull request.
 
-`just verify` is `cargo enedi quality verify`. `just check` is the fast `enedi-check` pass. The Quality workflow runs `verify-acceptance`, `verify-browser`, a Linux `enedi-check` job, the shop and social-sync function tests, and the design-system token and lab checks. The `enedi-check` job checks a pull request from its base to its head, and a direct push from the previous tip to the pushed commit. It reads the acceptance record of each commit without running the evidence tests (`cargo enedi acceptance --record-only`). The `standards` job runs those once for the change. A separate `dependency-audit` job runs `cargo audit` on the Rust lockfiles. The Rules core workflow runs the Rust tests on macOS and Windows. The Tests workflow runs the engine and Studio tests on Linux for every pull request, with the engine suite shared between four machines (`--engine --part 1/4`), and checks `cargo fmt` on `studio/`. The Studio workflow runs the same tests on macOS and packages the app (`engine`, `studio` and `package`), and the Rules core workflow runs the Rust tests on macOS. Those Mac jobs run once a change is in `main`, because GitHub lends five Macs at a time. Start the Studio workflow by hand to try a branch on a Mac or to get its app. Campaign SQLite stays native. Studio Clippy is not a required check: `cargo clippy --locked --all-targets -- -D warnings` currently reports existing Studio warnings. Milestone verification is `just verify-milestone` (`cargo enedi gate`). `just verify-release` runs `cargo enedi quality verify-release` and fails while any of those six stages is still unbuilt. It does not by itself install on macOS and Windows.
+`just verify` is `cargo enedi quality verify`. `just check` is the fast `enedi-check` pass. The Quality workflow runs `verify-acceptance`, `verify-browser`, a Linux `enedi-check` job, the shop and social-sync function tests, and the design-system token and lab checks. The `enedi-check` job checks a pull request from its base to its head, and a direct push from the previous tip to the pushed commit. It reads the acceptance record of each commit without running the evidence tests (`cargo enedi acceptance --record-only`). The `standards` job runs those once for the change. A separate `dependency-audit` job runs `cargo audit` on the Rust lockfiles. The Rules core workflow runs the Rust tests on macOS and Windows. The Tests workflow runs the engine and Studio tests on Linux for every pull request, with the engine suite shared between four machines (`--engine --part 1/4`), and checks `cargo fmt` on `studio/`. The Studio workflow runs the same tests on macOS and packages the app (`engine`, `studio` and `package`), and the Rules core workflow runs the Rust tests on macOS. Those Mac jobs run once a change is in `main`, because GitHub lends five Macs at a time. Start the Studio workflow by hand to try a branch on a Mac or to get its app. Campaign SQLite stays native. Studio Clippy is not a required check: `cargo clippy --locked --all-targets -- -D warnings` currently reports existing Studio warnings. Milestone verification is `just verify-milestone` (`cargo enedi gate`). `just verify-release` runs `cargo enedi quality verify-release`. It does not by itself install on macOS and Windows.
 
 `just setup` points a normal clone at `.githooks` and checks that the hook scripts are executable. Run it after a fresh clone. A Cursor linked worktree shares local git config with the main checkout, so setup there does not write `core.hooksPath`. Run setup once in the main checkout; the worktree then uses those hooks.
 
@@ -66,7 +75,7 @@ The acceptance checker reads `origin/main` (the pull-request base on GitHub). A 
 
 Code-owner review is named in CODEOWNERS. With one human maintainer, requiring that review either blocks their own pull requests or accepts their own approval. Leave it off until a second person can approve.
 
-`cargo enedi visual-diff before.png after.png --report diff.json` writes a pixel count. It does not compare the Studio application with `design/references/workbench-v1.3/`. Those captures are the approved mockup. Application baselines are not stored, and `verify-visual` stays unbuilt until they are.
+`cargo enedi visual-diff before.png after.png --report diff.json` writes a pixel count. It does not compare the Studio application with `design/references/workbench-v1.3/`. Those captures are the approved mockup. Approved pictures of the application belong in `design/baselines/studio`. None are stored while Studio is being redesigned, so `verify-visual` fails until then.
 
 ## Agent tools
 
