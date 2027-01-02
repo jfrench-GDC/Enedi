@@ -352,11 +352,17 @@ impl Table {
 
     /// Take one step of a way that was checked before, if it can still be taken.
     /// Returns where it led and what that step cost.
-    pub fn take(&mut self, token: &str, mover: &Mover, step: &Step) -> Result<Arrival, String> {
+    pub fn take(
+        &mut self,
+        token: &str,
+        mover: &Mover,
+        step: &Step,
+        last: bool,
+    ) -> Result<Arrival, String> {
         let row = self.kept.pieces.iter_mut().find(|row| row.id == token);
         let row = row.ok_or("That piece is not on this board")?;
         let from = row.at.clone().ok_or("That piece is not on this board")?;
-        let taken = self.map.cross(mover, &from, step);
+        let taken = self.map.cross(mover, &from, step, last);
         let taken = taken.map_err(|why| why.message)?;
         row.at = Some(Position::Place(taken.place.clone()));
         Ok(taken)

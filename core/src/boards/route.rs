@@ -451,10 +451,16 @@ impl Map {
         self.follow(mover, from, path, true)
     }
 
-    /// One crossing on the way to somewhere else, so the piece need not be able
-    /// to stop where it leads.
-    pub fn cross(&self, mover: &Mover, from: &Position, step: &Step) -> Result<Arrival, Refusal> {
-        self.follow(mover, from, std::slice::from_ref(step), false)
+    /// One crossing of a longer way. The piece need only be able to stop where
+    /// the last one leads.
+    pub fn cross(
+        &self,
+        mover: &Mover,
+        from: &Position,
+        step: &Step,
+        last: bool,
+    ) -> Result<Arrival, Refusal> {
+        self.follow(mover, from, std::slice::from_ref(step), last)
     }
 
     fn follow(
