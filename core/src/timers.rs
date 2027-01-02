@@ -295,7 +295,10 @@ pub fn due(
             if gone != (clock["away"] == true) {
                 let mut command = json!({"do": if gone { "left" } else { "back" }, "seat": seat});
                 if gone {
-                    // Nobody was seen since the clock began, so none of it counts.
+                    // Nobody was seen since the clock began, or since the table
+                    // was opened again. It can't tell how long it was closed or
+                    // when the player was last there, so the player gets the
+                    // time since then back.
                     command["seen"] = json!(last.unwrap_or(0));
                 }
                 return Some(command);

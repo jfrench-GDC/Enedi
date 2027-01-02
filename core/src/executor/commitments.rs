@@ -103,7 +103,13 @@ impl Runner {
                     self.pause = self.offer(&json!({}), pause);
                     self.top_mut().map.insert("waiting_key".into(), json!(key));
                     self.wind(step)?;
-                    return Ok("wait");
+                    let Some(rows) = commitments::complete(&self.pause) else {
+                        return Ok("wait");
+                    };
+                    // Those who had answered have won the race already.
+                    self.spend_time()?;
+                    self.pause = Value::Null;
+                    self.mem_set(&key, "value", rows);
                 }
             }
         }

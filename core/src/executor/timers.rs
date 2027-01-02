@@ -27,7 +27,20 @@ impl Runner {
             time["question"] = step["as"].clone();
         }
         self.pause["time"] = time;
+        // Some seats had answered before the question was put.
+        let mut pause = self.pause.take();
+        self.stop_answered(&mut pause);
+        self.pause = pause;
         Ok(())
+    }
+
+    /// Stop the clock of every seat that has answered, and end a race that is won.
+    fn stop_answered(&self, pause: &mut Value) {
+        let given = pause["answers"].as_object().cloned().unwrap_or_default();
+        for seat in given.keys() {
+            timers::stop(&mut pause["time"], seat, self.now, false);
+        }
+        timers::race_over(pause, self.now);
     }
 
     /// Refuse an answer that comes too late, and stop the clock of one that
@@ -80,11 +93,7 @@ impl Runner {
     /// Go on with a question to several seats, as far as the answers reach.
     pub(super) fn settle_together(&mut self, mut pause: Value) -> Result<Value, String> {
         if pause["time"].is_object() {
-            let given = pause["answers"].as_object().cloned().unwrap_or_default();
-            for seat in given.keys() {
-                timers::stop(&mut pause["time"], seat, self.now, false);
-            }
-            timers::race_over(&mut pause, self.now);
+            self.stop_answered(&mut pause);
         }
         let value = if pause["sealed"].is_object() {
             commitments::complete(&pause)
@@ -188,5 +197,38 @@ impl Runner {
             }
         }
         self.settle_together(pause)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two seats are asked at 1000, and the first had its answer ready.
+    fn asked(time: Value) -> Value {
+        let document = json!({"version": 1, "binding_version": 2, "revision": "one",
+            "values": [], "tracks": [], "resources": [],
+            "procedures": [{"id": "vote", "label": "Vote", "actor": "self", "player_action": true,
+                "automation_level": "automated", "inputs": [], "outputs": [],
+                "steps": [{"op": "choice", "as": "vote", "prompt": "In?", "type": "text",
+                    "options": [{"id": "in", "label": "In"}, {"id": "out", "label": "Out"}],
+                    "ask": {"who": "everyone"}, "sealed": {}, "time": time}]}]});
+        let session = json!({"document": document, "seats": ["ada", "bo"],
+            "queue": [{"actor": "ada", "option": "in"}]});
+        let command = json!({"schema": 1, "type": "play", "procedure": "vote", "actor": "ada",
+            "inputs": {"actor": "ada"}, "facts": [], "now": 1000});
+        let body = apply_command(&session.to_string(), &command.to_string()).unwrap();
+        serde_json::from_str(&body).unwrap()
+    }
+
+    #[test]
+    fn an_answer_that_was_ready_takes_no_time() {
+        let body = asked(json!({"limit": {"lit": 10}}));
+        let clocks = &body["session"]["pause"]["time"]["clocks"];
+        assert_eq!(clocks["ada"]["used"], 0, "{clocks}");
+        assert!(clocks["bo"]["used"].is_null(), "{clocks}");
+        // It also wins a race, and then nobody else is waited for.
+        let body = asked(json!({"limit": {"lit": 10}, "first": 1}));
+        assert!(body["session"]["pause"].is_null(), "{body}");
     }
 }

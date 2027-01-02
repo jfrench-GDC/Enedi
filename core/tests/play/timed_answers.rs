@@ -216,6 +216,40 @@ fn the_host_ends_a_question_when_nobody_sends_anything() {
     assert!(over, "{}", host.table()["campaigns"][id]);
 }
 
+#[test]
+fn every_way_in_gets_the_hosts_time() {
+    for op in ["submit", "apply"] {
+        // Nobody has sat down yet, so Ada's seat is free for this connection.
+        let seats = THREE.map(|seat| json!({"id": seat, "name": capital(seat), "hp": 10}));
+        let table = published(&vase(json!({})), Dice::Seed(1), &json!(seats), &Value::Null);
+        let (file, id) = (table.engine.file.to_str().unwrap(), &table.engine.key);
+        let host = NativeHost::open(file, id, json!({})).unwrap();
+        host.set_clock(Some(START));
+        let join = json!({"op": "join", "connection_id": "ada", "seat": "ada", "claim_id": "a",
+            "token": "guest-token"});
+        let joined = host.request(join).unwrap();
+        assert_eq!(joined["ok"], true, "{joined}");
+        let send = |command: Value| {
+            let request = json!({"op": op, "connection_id": "ada", "command": command,
+                "connection_token": joined["connection_token"]});
+            let said = host.client_request(request).unwrap();
+            assert_eq!(said["code"], "APPLIED", "{op}: {said}");
+        };
+        send(
+            json!({"schema": 1, "type": "play", "id": "one", "procedure": "reach",
+            "actor": "ada", "inputs": {}}),
+        );
+        host.set_clock(Some(START + 4_000));
+        // What the browser says about the time counts for nothing.
+        send(
+            json!({"schema": 1, "type": "answer", "id": "two", "actor": "ada", "now": 1,
+            "choice": {"option": "catch"}}),
+        );
+        let held = host.snapshot()["campaigns"][id]["session"]["values"].clone();
+        assert_eq!(held[crate::table::cell("ada", "took")], 4, "{op}: {held}");
+    }
+}
+
 /// The first of the others to answer takes it.
 fn race() -> Value {
     let time = json!({"limit": lit(10), "first": 1});

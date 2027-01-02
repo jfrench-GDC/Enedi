@@ -816,7 +816,7 @@ impl NativeHost {
     }
 
     fn apply(&self, body: Value, client: bool) -> Result<Value, String> {
-        if client && body["op"] == "submit" {
+        if client && presses(&body) {
             self.wait_in_line();
         }
         let mut state = locked(&self.state);
@@ -838,7 +838,7 @@ impl NativeHost {
                 self.saw(connection);
             }
         }
-        if request["op"] == "submit" {
+        if presses(&request) {
             self.stamp(state, &mut request["command"]);
         }
         if request.get("campaign_id").is_none() {
@@ -984,6 +984,11 @@ fn persist(path: &str, campaign_id: &str, state: &Value) -> Result<(), String> {
 
 fn call(request: Value) -> Result<Value, String> {
     session_host_value(request)
+}
+
+/// Whether a request puts something to the rules, so that its moment counts.
+fn presses(request: &Value) -> bool {
+    matches!(request["op"].as_str(), Some("submit" | "apply"))
 }
 
 fn strip_client_fields(request: &mut Value) {
