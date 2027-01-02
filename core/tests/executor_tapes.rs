@@ -1,6 +1,8 @@
 use enedi_core::executor::{replay_start, resume_value, tape_digests};
 use serde_json::{json, Value};
 
+/// Requirement 01 asks that the 461 reference tapes match. Its other clause is a run of
+/// `cargo enedi gate` on the product owner's Mac, which docs/plan.md records under M8.
 #[test]
 fn plain_procedure_tapes_match_the_python_runner() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

@@ -317,7 +317,8 @@ mod tests {
     fn review_lists_open_requirements_without_forbidding_completion() {
         let found = review(&repo(), true);
         assert_eq!(found.status, "failed");
-        assert!(found.detail.contains("01\tpartial\t"), "{}", found.detail);
+        assert!(found.detail.contains("54\topen\t"), "{}", found.detail);
+        assert!(!found.detail.contains("01\t"), "{}", found.detail);
         assert!(!found.detail.contains("P1A-12\t"));
         assert!(found.detail.contains("requirements are not complete"));
     }
