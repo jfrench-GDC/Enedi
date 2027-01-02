@@ -35,6 +35,7 @@ rulesets/fitd.json
 rulesets/fourth.json
 rulesets/gumshoe.json
 rulesets/gurps.json
+rulesets/gutterlight-duel.json
 rulesets/icrpg.json
 rulesets/lantern-struggle.json
 rulesets/ore.json

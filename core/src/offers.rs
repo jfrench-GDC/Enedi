@@ -689,6 +689,10 @@ fn blocked(view: &Value, actor: &str, row: &Value) -> Result<String, String> {
     if let Some(reason) = crate::commitments::blocked(&view["sealed"], row, actor) {
         return Ok(reason.into());
     }
+    let unfinished = view["unfinished"].as_array().into_iter().flatten();
+    if unfinished.into_iter().any(|stuck| *stuck == id) {
+        return Ok(crate::whole::NO_WAY.into());
+    }
     if nothing_to_pick(view, actor, row) {
         return Ok("You have nothing to choose here".into());
     }
@@ -1396,6 +1400,11 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
             check_reroll(&steps, step)?;
         } else if op == "effect" {
             check_effect(view, step)?;
+        } else if matches!(
+            op,
+            "token_draw" | "token_face" | "token_return" | "token_transfer"
+        ) {
+            // Tokens are in the book's own piles, which every table holds.
         } else if !matches!(
             op,
             "roll"
@@ -1414,6 +1423,7 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
                 | "recheck"
                 | "contest"
                 | "grade"
+                | "spin"
                 | "pay"
                 | "pot"
                 | "respond"
@@ -1677,6 +1687,19 @@ fn eval(view: &Value, actor: &str, row: &Value, node: &Value) -> Result<Value, S
         }
         let rounding = map.get("round").and_then(Value::as_str).unwrap_or("floor");
         return calc(text(map.get("calc")).as_str(), &args, rounding);
+    }
+    if map.contains_key("done") {
+        let seats = view["seats"].as_array().into_iter().flatten();
+        let seats: Vec<String> = seats.map(|row| text(row.get("id"))).collect();
+        let seats = crate::history::whose(node, actor, &seats);
+        let kept = &view["values"][crate::history::key()];
+        return Ok(crate::history::read(
+            kept,
+            node,
+            seats.as_deref(),
+            view,
+            &view["seating"],
+        ));
     }
     if map.contains_key("pot") {
         return Ok(of_pot(view, actor, node));
