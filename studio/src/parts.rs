@@ -79,7 +79,12 @@ pub fn line(k: &Kit) -> Color {
 
 /// The outline of a control. Stronger than [`line`], so a button reads as a button.
 fn outline(k: &Kit) -> Color {
-    ink(k).alpha(0.45)
+    ink(k).alpha(outline_alpha(k))
+}
+
+/// Paper needs more ink than the table does for an edge to reach 3 to 1.
+fn outline_alpha(k: &Kit) -> f32 {
+    if k.dark { 0.45 } else { 0.6 }
 }
 
 /// A faint wash for hover and for the selected row.
@@ -215,6 +220,7 @@ pub fn tabs(
         .flex_wrap()
         .border_sides([0.0, 0.0, 1.0, 0.0], line(k))
         .role("tablist")
+        .focus_group()
         .key(format!("{key}-bar"));
     for (id, name) in tabs {
         let on = *id == current;
@@ -228,6 +234,7 @@ pub fn tabs(
                 .label(*name)
                 .checked(on)
                 .focusable(true)
+                .focus_selected(on)
                 .press_on_return()
                 .focus_ring(2.0, 2.0, focus(k))
                 .key(format!("{key}-{id}"))
@@ -256,17 +263,20 @@ pub fn switch(
     current: &str,
     pick: impl Fn(&mut Studio, &str) + Clone + 'static,
 ) -> El {
+    // The edge is drawn over the rail, so the cells are inset by its width.
     let mut rail = row()
         .h(CONTROL_H)
+        .padding(1.0)
         .border(1.0, outline(k))
         .role("radiogroup")
+        .focus_group()
         .key(format!("{key}-switch"));
     for (id, name) in options {
         let on = *id == current;
         let chosen = (*id).to_string();
         let action = pick.clone();
         let mut cell = row()
-            .h(CONTROL_H)
+            .h(CONTROL_H - 2.0)
             .px(12.0)
             .center_y()
             .justify_center()
@@ -274,6 +284,7 @@ pub fn switch(
             .label(*name)
             .checked(on)
             .focusable(true)
+            .focus_selected(on)
             .press_on_return()
             .focus_ring(2.0, -2.0, focus(k))
             .key(format!("{key}-{id}"))
@@ -342,7 +353,13 @@ pub fn list_row(
         .items_stretch()
         .border_sides([0.0, 0.0, 1.0, 0.0], line(k))
         .role("listitem")
-        .label(name.to_owned())
+        .label(
+            [name, note, end]
+                .into_iter()
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join(", "),
+        )
         .checked(selected)
         .focusable(true)
         .press_on_return()
@@ -590,6 +607,16 @@ mod tests {
                     k.dark
                 );
             }
+            // A control's edge is told from its ground at 3 to 1.
+            let a = outline_alpha(&k);
+            let (i, gr) = (ink(&k), g);
+            let mixed = Color {
+                r: i.r * a + gr.r * (1.0 - a),
+                g: i.g * a + gr.g * (1.0 - a),
+                b: i.b * a + gr.b * (1.0 - a),
+                ..gr
+            };
+            assert!(contrast(mixed, g) >= 3.0, "outline, dark {}", k.dark);
             // The switch's chosen cell is the ground's colour on the ink colour.
             assert!(contrast(ground(&k), ink(&k)) >= 7.0);
         }

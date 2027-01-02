@@ -653,7 +653,8 @@ fn stage(s: &Studio, k: &Kit, world: &Value, layer: &mut Vec<El>) -> El {
         .gap(24.0)
         .flex_wrap()
         .border_sides([0.0, 0.0, 1.0, 0.0], crate::parts::line(k))
-        .role("tablist");
+        .role("tablist")
+        .focus_group();
     for (id, label) in STAGES {
         let on = s.gm.stage == id;
         tabs = tabs.child(
@@ -664,6 +665,7 @@ fn stage(s: &Studio, k: &Kit, world: &Value, layer: &mut Vec<El>) -> El {
                 .label(label)
                 .checked(on)
                 .focusable(true)
+                .focus_selected(on)
                 .press_on_return()
                 .child(el().h(3.0))
                 .child(
@@ -763,6 +765,10 @@ fn top_bar(s: &Studio, k: &Kit, world: &Value, layer: &mut Vec<El>) -> El {
             .map(|(minutes, label)| (minutes.to_string(), label.to_string()))
             .collect(),
         |s: &mut Studio, minutes: &str| {
+            // Like every other table action, time waits its turn.
+            if crate::table::busy() {
+                return;
+            }
             if let Ok(minutes) = minutes.parse::<i64>() {
                 s.gm_act(json!({"op": "time", "minutes": minutes}));
             }

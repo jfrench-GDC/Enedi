@@ -7,7 +7,6 @@
 use rune::{Align, El, Family, ScrollSpec, Shape, SurfaceFit, TextStyle, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, Field, Kit, Slider, TextInput};
 use serde_json::Value;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use std::cell::Cell;
 
@@ -964,13 +963,13 @@ fn foe_cards(s: &Studio, k: &Kit, state: &Value) -> Option<El> {
             "enemy:{}",
             if template.is_empty() { &id } else { &template }
         );
-        let hp = foe.get("hp").and_then(Value::as_i64).unwrap_or(0);
-        let max = foe
-            .get("max_hp")
+        // Health is shown only when the table gives both numbers: a foe without them
+        // is not a foe at nought.
+        let health = foe
+            .get("hp")
             .and_then(Value::as_i64)
-            .unwrap_or(hp)
-            .max(1);
-        let part = (hp.max(0) as f32 / max as f32).clamp(0.0, 1.0);
+            .zip(foe.get("max_hp").and_then(Value::as_i64))
+            .filter(|(_, max)| *max > 0);
         let tier = string(&foe, "tier");
         let mut chip = col()
             .w(200.0)
@@ -992,34 +991,39 @@ fn foe_cards(s: &Studio, k: &Kit, state: &Value) -> Option<El> {
                     .color(shell::dark_kicker()),
             );
         }
-        chip = chip
-            .child(
-                text(string(&foe, "name"))
-                    .font(TextStyle {
-                        size: 15.0,
-                        weight: 650.0,
-                        ..k.ty.body
-                    })
-                    .color(shell::bone())
-                    .wrap()
-                    .w_full(),
-            )
-            .child(
+        chip = chip.child(
+            text(string(&foe, "name"))
+                .font(TextStyle {
+                    size: 15.0,
+                    weight: 650.0,
+                    ..k.ty.body
+                })
+                .color(shell::bone())
+                .wrap()
+                .w_full(),
+        );
+        let mut said = string(&foe, "name");
+        if let Some((hp, max)) = health {
+            let part = (hp.max(0) as f32 / max as f32).clamp(0.0, 1.0);
+            said = format!("{said}, {hp} of {max} health");
+            chip = chip.child(
                 row()
                     .w_full()
                     .gap(8.0)
                     .items_center()
                     .child(
-                        el().grow(1.0)
+                        // The filled share and the empty share split the track between them.
+                        row()
+                            .grow(1.0)
+                            .min_w(0.0)
                             .h(6.0)
-                            .radius(3.0)
                             .fill(shell::ink_deep())
                             .child(
-                                el().pin(Some(0.0), Some(0.0), None, Some(0.0))
-                                    .w(176.0 * 0.72 * part)
-                                    .radius(3.0)
+                                el().grow(part.max(0.0001))
+                                    .h(6.0)
                                     .fill(shell::color("#7DDBA0")),
-                            ),
+                            )
+                            .child(el().grow((1.0 - part).max(0.0001)).h(6.0)),
                     )
                     .child(
                         text(format!("{hp} / {max}"))
@@ -1031,10 +1035,11 @@ fn foe_cards(s: &Studio, k: &Kit, state: &Value) -> Option<El> {
                             .color(shell::muted()),
                     ),
             );
+        }
         line = line.child(
             chip.on_press(move |s: &mut Studio| s.open_journal_entry("enemies", &entry))
                 .help("Open this foe's card in the journal")
-                .label(format!("{}, {hp} of {max} health", string(&foe, "name")))
+                .label(said)
                 .key(format!("foe-card-{id}")),
         );
     }
@@ -1894,6 +1899,7 @@ fn story_switch(k: &Kit, log: bool) -> El {
         .gap(24.0)
         .border_sides([0.0, 0.0, 1.0, 0.0], crate::parts::line(k))
         .role("tablist")
+        .focus_group()
         .child(story_mode(k, "Story", !log, "narrative"))
         .child(story_mode(k, "Log", log, "log"))
 }
@@ -1907,6 +1913,7 @@ fn story_mode(k: &Kit, label: &str, on: bool, mode: &'static str) -> El {
         .label(label.to_owned())
         .checked(on)
         .focusable(true)
+        .focus_selected(on)
         .press_on_return()
         .child(el().h(3.0))
         .child(
@@ -4454,7 +4461,8 @@ fn actions_block(s: &Studio, k: &Kit, state: &Value) -> Option<El> {
             let rows: Vec<_> = rows.into_iter().take(limit).collect();
             // A long sheet shows what this character is best at, and the rest on request.
             let total = rows.len();
-            let fold = total > FOLD_OVER && !ALL_CHECKS.load(Ordering::Relaxed);
+            let sheet_of = string(&pc, "id") + "\u{1f}" + &string(&pc, "name");
+            let fold = total > FOLD_OVER && !all_checks_open(&sheet_of);
             let rows = if fold {
                 best_checks(rows, FOLD_TO)
             } else {
@@ -4514,9 +4522,7 @@ fn actions_block(s: &Studio, k: &Kit, state: &Value) -> Option<El> {
                         crate::parts::Rank::Quiet,
                         &label,
                         "checks-more",
-                        |_: &mut Studio| {
-                            ALL_CHECKS.fetch_xor(true, Ordering::Relaxed);
-                        },
+                        move |_: &mut Studio| toggle_all_checks(&sheet_of),
                     )
                     .w_full(),
                 );
@@ -5102,8 +5108,25 @@ fn primary_enemy(state: &Value) -> Option<Value> {
 /// A sheet with more checks than this is folded to its best few.
 const FOLD_OVER: usize = 8;
 const FOLD_TO: usize = 6;
-/// Whether the player has opened the whole list. It is a view choice, not table state.
-static ALL_CHECKS: AtomicBool = AtomicBool::new(false);
+/// The character whose whole list the player has opened. It is a view choice, not table
+/// state, and it belongs to that one sheet: another character starts folded.
+static ALL_CHECKS: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+fn all_checks_open(sheet: &str) -> bool {
+    ALL_CHECKS
+        .lock()
+        .is_ok_and(|open| !open.is_empty() && *open == sheet)
+}
+
+fn toggle_all_checks(sheet: &str) {
+    if let Ok(mut open) = ALL_CHECKS.lock() {
+        if *open == sheet {
+            open.clear();
+        } else {
+            *open = sheet.to_string();
+        }
+    }
+}
 
 /// The checks with the highest values, in the sheet's own order.
 fn best_checks(rows: Vec<(String, String)>, keep: usize) -> Vec<(String, String)> {
@@ -8230,6 +8253,7 @@ fn icon_rail(
         .px(12.0)
         .border_sides([0.0, 0.0, 1.0, 0.0], crate::parts::line(k))
         .role("tablist")
+        .focus_group()
         .key("rail-tabs");
     for (id, label, icon_ref) in tabs {
         let tab = id.clone();
@@ -8275,6 +8299,7 @@ fn icon_rail(
                 .role("tab")
                 .checked(on)
                 .focusable(true)
+                .focus_selected(on)
                 .press_on_return()
                 .label(label.clone()),
         );
