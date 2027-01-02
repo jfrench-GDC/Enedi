@@ -100,6 +100,7 @@ mod voice;
 mod wave;
 mod welcome;
 mod world_edit;
+mod written_down;
 
 use model::Studio;
 use rune::{AppSpec, Chrome, Cx, El, KeyEvent, Keybind, Tx};

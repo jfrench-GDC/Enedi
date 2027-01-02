@@ -84,6 +84,27 @@ fn a_correction_asks_for_the_same_thing_once_more() {
     assert_eq!(step["corrects"], first["as"]);
     assert_eq!(step["reason"], true);
     assert_ne!(step["as"], first["as"]);
+    // The same step can take the last correction back. Nobody gives a result then.
+    let rt = &mut a.0;
+    rt.set_viewport((1200.0, 760.0), 1.0);
+    settle(rt);
+    press_on(rt, &format!("{fix}/takes_back"));
+    for gone in ["prompt", "range", "by"] {
+        assert!(rt.find(&format!("{fix}/{gone}")).is_none(), "{gone}");
+    }
+    choose(rt, &format!("{fix}/whose"), "target");
+    choose(rt, &format!("{fix}/shown"), "asked");
+    a.shot(1280, 1400, "/tmp/measured-back.png");
+    let step = steps(&a)[at + 1].clone();
+    assert_eq!(step["takes_back"], true, "{step}");
+    assert_eq!(
+        (&step["whose"], &step["shown"]),
+        (&json!("target"), &json!("asked"))
+    );
+    assert!(
+        enedi_core::table_talk::faults(&step, &[&first]).is_empty(),
+        "{step}"
+    );
 }
 
 #[test]

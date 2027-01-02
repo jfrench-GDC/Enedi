@@ -3048,6 +3048,7 @@ fn screen(k: &Kit, panel: &Value) -> El {
     lines.extend(panel["turn"]["says"].as_str().map(str::to_string));
     lines.extend(rows_of(&panel["signals"]).filter_map(|row| row.as_str().map(str::to_string)));
     lines.extend(crate::score_sheet::lines(&panel["score"]));
+    lines.extend(crate::written_down::lines(&panel["written_down"]));
     lines.extend(rows_of(&panel["table"]).map(|row| crate::desk::place_line(row, &pretty)));
     let journey = &panel["journey"];
     if let Some(place) = journey["place"]["name"].as_str() {

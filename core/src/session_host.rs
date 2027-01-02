@@ -847,15 +847,16 @@ fn apply_attached(
             false => seen["actor"].as_str().unwrap_or("").to_string(),
         };
         let target = seen["target"].as_str().unwrap_or("").to_string();
-        if campaign["scenario"].is_object() && scenario_play::seats(campaign).contains(&actor) {
-            // An answer may come from another seat. What the action may still reach
-            // is checked for the character whose action it is.
-            let asker = campaign["pending"]["session"]["pause"]
-                .is_object()
-                .then(|| crate::questions::asker(&campaign["pending"]["session"]))
-                .flatten()
-                .filter(|_| seen["type"] == "answer")
-                .unwrap_or(&actor);
+        // An answer may come from another seat or from the GM. What the action may
+        // still reach is checked for the character whose action it is.
+        let asker = campaign["pending"]["session"]["pause"]
+            .is_object()
+            .then(|| crate::questions::asker(&campaign["pending"]["session"]))
+            .flatten()
+            .filter(|_| seen["type"] == "answer")
+            .unwrap_or(&actor);
+        let sits = |seat: &str| scenario_play::seats(campaign).iter().any(|id| id == seat);
+        if campaign["scenario"].is_object() && sits(asker) {
             match seat_view::command_view(campaign, asker, &target) {
                 Ok(view) => seen["view"] = view,
                 Err(err) => {

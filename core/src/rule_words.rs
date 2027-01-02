@@ -735,6 +735,7 @@ impl Words<'_> {
                 said.extend([
                     "prompt", "type", "unit", "range", "by", "agree", "judge", "corrects", "reason",
                 ]);
+                said.extend(["takes_back", "whose", "shown"]);
                 self.observed(step)
             }
             "each_answer" => {
@@ -1486,11 +1487,19 @@ impl Words<'_> {
             Some(_) => self.seat_asked(ask),
         };
         let mut line = match step["corrects"].as_str() {
+            Some(name) if step["takes_back"] == true => {
+                format!("takes back the last correction of the result {name}")
+            }
             Some(name) => format!("has {} correct the result {name}", who(&step["by"])),
             None => format!("has {} write down a result", who(&step["by"])),
         };
         line.push_str(&format!(" \u{201c}{}\u{201d}", listed(&step["prompt"])));
-        if step["type"] == "boolean" {
+        if step["whose"] == "target" {
+            line.push_str(", written down for the target");
+        }
+        if step["takes_back"] == true {
+            // Nobody gives a new result.
+        } else if step["type"] == "boolean" {
             line.push_str(", yes or no");
         } else {
             line.push_str(&format!(
@@ -1520,6 +1529,9 @@ impl Words<'_> {
                 line.push_str(", taken again if they do not agree");
             }
             None => {}
+        }
+        if step["shown"] == "asked" {
+            line.push_str(", which only those who are asked can read");
         }
         line
     }

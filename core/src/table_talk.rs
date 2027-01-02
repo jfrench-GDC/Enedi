@@ -13,9 +13,27 @@
 use serde_json::{json, Map, Value};
 
 /// The fields of an `observe` step.
-pub const KEYS: [&str; 10] = [
-    "as", "prompt", "type", "unit", "range", "by", "agree", "judge", "corrects", "reason",
+pub const KEYS: [&str; 13] = [
+    "as",
+    "prompt",
+    "type",
+    "unit",
+    "range",
+    "by",
+    "agree",
+    "judge",
+    "corrects",
+    "takes_back",
+    "whose",
+    "reason",
+    "shown",
 ];
+/// Whose result a correction is about.
+pub const WHOSE: [&str; 2] = ["self", "target"];
+/// Who can read a result: everybody, or only those who had a say in it.
+pub const SHOWN: [&str; 2] = ["all", "asked"];
+/// How many earlier results are kept behind the one that counts.
+pub const MOST_BEFORE: usize = 20;
 pub const KINDS: [&str; 2] = ["number", "boolean"];
 /// Who settles a result that not everybody agrees on.
 pub const JUDGES: [&str; 5] = ["gm", "self", "target", "next", "previous"];
@@ -26,6 +44,7 @@ pub const MOST_WORDS: i64 = 200;
 /// How often a result is taken again before a rule that names no judge gives up.
 pub const MOST_TRIES: i64 = 5;
 pub const NOTHING: &str = "Nothing has been written down yet";
+pub const NOT_CORRECTED: &str = "There is no correction to take back";
 
 /// Under which name a step keeps its result.
 pub fn name(step: &Value) -> &str {
@@ -64,7 +83,11 @@ pub fn verdict() -> Value {
 /// One result, and everything the table has to know about where it came from.
 pub fn record(step: &Value, notes: &Value, before: &Value) -> Value {
     let mut row = json!({"value": notes["value"], "unit": step["unit"], "said": notes["said"],
-        "agreed": notes["agreed"], "objected": notes["objected"]});
+        "agreed": notes["agreed"], "objected": notes["objected"],
+        "what": step["label"].as_str().map_or(&step["prompt"], |_| &step["label"])});
+    if step["takes_back"] == true {
+        row["takes_back"] = json!(true);
+    }
     for key in ["judge", "why"] {
         if !notes[key].is_null() {
             row[key] = notes[key].clone();
@@ -73,8 +96,68 @@ pub fn record(step: &Value, notes: &Value, before: &Value) -> Value {
     if before.is_object() {
         // The result before this one, with its own sources. Nothing is rubbed out.
         row["before"] = before.clone();
+        let mut last = &mut row;
+        for _ in 0..MOST_BEFORE {
+            if !last["before"].is_object() {
+                return row;
+            }
+            last = &mut last["before"];
+        }
+        if let Some(last) = last.as_object_mut() {
+            last.remove("before");
+        }
     }
     row
+}
+
+/// The record that the value now rests on. A correction that was refused changed
+/// nothing, and one that was taken back gave way to the one before it.
+fn standing(row: &Value) -> Option<&Value> {
+    let before = &row["before"];
+    if !before.is_object() {
+        return (row["takes_back"] != true).then_some(row);
+    }
+    if before["value"] == row["value"] {
+        return standing(before);
+    }
+    match row["takes_back"] == true {
+        true => earlier(before),
+        false => Some(row),
+    }
+}
+
+/// What counted before the last correction that still stands.
+pub fn earlier(row: &Value) -> Option<&Value> {
+    let last = standing(row)?;
+    standing(Some(&last["before"]).filter(|before| before.is_object())?)
+}
+
+/// Everything that was written down for this seat to read, the latest first within
+/// each result, with who said what and what was corrected.
+pub fn log(kept: &Value, seat: Option<&str>, name: impl Fn(&str) -> String) -> Vec<Value> {
+    let mut out = vec![];
+    for rows in kept.as_object().into_iter().flat_map(Map::values) {
+        for (of, row) in rows.as_object().into_iter().flatten() {
+            if seat.is_some_and(|seat| !readable(row, seat)) {
+                continue;
+            }
+            let (mut lines, mut at) = (vec![], row);
+            while at.is_object() {
+                let mut said = at.clone();
+                said["was"] = at["before"]["value"].clone();
+                lines.extend(line(&said, &name));
+                at = &at["before"];
+            }
+            out.push(json!({"of": name(of), "lines": lines}));
+        }
+    }
+    out
+}
+
+/// Whether this seat had a say in a result that only those seats may read.
+fn readable(row: &Value, seat: &str) -> bool {
+    let to = row["to"].as_array();
+    to.is_none_or(|to| to.iter().any(|name| name == seat))
 }
 
 /// What somebody is asked, with what the others said so far. `about` is what the
@@ -82,7 +165,13 @@ pub fn record(step: &Value, notes: &Value, before: &Value) -> Value {
 pub fn prompt(about: &Value, name: impl Fn(&str) -> String) -> String {
     let words = |key: &str| about[key].as_str().unwrap_or("").trim().to_string();
     let mut lines = vec![words("words")];
-    if !about["was"].is_null() {
+    if !about["again"].is_null() {
+        lines.push(format!(
+            "Take back the last correction? It is {} and would be {} again.",
+            says(about, &about["was"]),
+            says(about, &about["again"])
+        ));
+    } else if !about["was"].is_null() {
         lines.push(format!("It was {}.", says(about, &about["was"])));
     }
     for (seat, value) in about["said"].as_object().into_iter().flatten() {
@@ -117,12 +206,26 @@ pub fn name_prompt(pause: &mut Value, name: impl Fn(&str) -> String) {
 /// The line that the table hears when a result is settled.
 pub fn told(event: &Value, name: impl Fn(&str) -> String) -> Option<String> {
     let said = event["payload"].as_object().map(|_| &event["payload"])?;
+    if let Some(to) = said["to"].as_array() {
+        // Everybody hears this line, so it gives nothing away.
+        let names: Vec<String> = to.iter().filter_map(Value::as_str).map(&name).collect();
+        let what = said["what"].as_str().unwrap_or("A result");
+        return Some(format!(
+            "{what}: settled. Only {} can read it.",
+            names.join(", ")
+        ));
+    }
+    line(said, &name)
+}
+
+/// One result in words: what it is, who said so and who settled it.
+fn line(said: &Value, name: &impl Fn(&str) -> String) -> Option<String> {
     let what = said["what"].as_str().unwrap_or("The result");
     let words = |value: &Value| says(said, value);
     let list = |rows: &Value| {
         let rows = rows.as_array().into_iter().flatten();
         let names = rows.filter_map(Value::as_str);
-        let names: Vec<String> = names.map(|seat| called(seat, &name)).collect();
+        let names: Vec<String> = names.map(|seat| called(seat, name)).collect();
         names.join(", ")
     };
     let mut line = match said["was"].is_null() {
@@ -132,12 +235,15 @@ pub fn told(event: &Value, name: impl Fn(&str) -> String) -> Option<String> {
         }
         false => {
             let (was, now) = (words(&said["was"]), words(&said["value"]));
-            format!("{what} is corrected from {was} to {now}.")
+            match said["takes_back"] == true {
+                true => format!("{what} is {now} again. The correction to {was} is taken back."),
+                false => format!("{what} is corrected from {was} to {now}."),
+            }
         }
     };
     let sources = said["said"].as_object().into_iter().flatten();
     let sources: Vec<String> = sources
-        .map(|(seat, value)| format!("{} says {}", called(seat, &name), words(value)))
+        .map(|(seat, value)| format!("{} says {}", called(seat, name), words(value)))
         .collect();
     if !sources.is_empty() {
         line.push_str(&format!(" {}.", sources.join(", ")));
@@ -153,12 +259,25 @@ pub fn told(event: &Value, name: impl Fn(&str) -> String) -> Option<String> {
         }
     }
     if let Some(judge) = said["judge"].as_str() {
-        line.push_str(&format!(" {} settles it.", called(judge, &name)));
+        line.push_str(&format!(" {} settles it.", called(judge, name)));
     }
     if let Some(why) = said["why"].as_str() {
         line.push_str(&format!(" \u{201c}{why}\u{201d}"));
     }
     Some(line)
+}
+
+/// Whether somebody this step asks or tells is whoever the action is aimed at.
+pub fn needs_aim(step: &Value) -> bool {
+    let target = |who: &Value| who == "target";
+    match step["op"].as_str() {
+        Some("observe") => {
+            let asked = ["by", "agree"].iter().any(|key| target(&step[*key]["who"]));
+            asked || target(&step["whose"]) || target(&step["judge"])
+        }
+        Some("choice") => target(&step["tell"]["who"]),
+        _ => false,
+    }
 }
 
 /// Every step under this node that writes down a new result.
@@ -187,8 +306,19 @@ pub fn blocked(kept: &Value, procedure: &Value, subject: &str) -> Option<String>
     let steps = procedure["steps"].as_array().into_iter().flatten();
     let missing = steps
         .filter(|step| step["op"] == "observe" && step["corrects"].is_string())
-        .any(|step| !kept[name(step)][subject].is_object());
-    missing.then(|| NOTHING.to_string())
+        .find_map(|step| {
+            let rows = &kept[name(step)];
+            let rows: Vec<&Value> = match step["whose"] == "target" {
+                true => rows.as_object().into_iter().flat_map(Map::values).collect(),
+                false => vec![&rows[subject]],
+            };
+            if !rows.iter().any(|row| row.is_object()) {
+                return Some(NOTHING);
+            }
+            let back = step["takes_back"] == true && rows.iter().all(|row| earlier(row).is_none());
+            back.then_some(NOT_CORRECTED)
+        });
+    missing.map(str::to_string)
 }
 
 /// What is wrong with an `observe` step, and where.
@@ -245,8 +375,28 @@ pub fn faults(step: &Value, known: &[&Value]) -> Vec<(String, &'static str)> {
             _ => {}
         }
     }
-    if !step["reason"].is_null() && !step["reason"].is_boolean() {
-        fault("reason", "this is on or off");
+    for key in ["reason", "takes_back"] {
+        if !step[key].is_null() && !step[key].is_boolean() {
+            fault(key, "this is on or off");
+        }
+    }
+    if step["corrects"].is_null() {
+        for key in ["takes_back", "whose"] {
+            if !step[key].is_null() {
+                fault(
+                    key,
+                    "only a correction has this, so choose what it corrects",
+                );
+            }
+        }
+    }
+    for (key, allowed, words) in [
+        ("whose", WHOSE, "choose whose result is corrected"),
+        ("shown", SHOWN, "choose who can read the result"),
+    ] {
+        if !step[key].is_null() && !allowed.iter().any(|one| step[key] == *one) {
+            fault(key, words);
+        }
     }
     out
 }
@@ -343,6 +493,24 @@ fn meant_for(row: &Value, seat: &str) -> bool {
 pub fn hide(value: &mut Value, seat: &str) {
     match value {
         Value::Object(map) => {
+            if let Some(all) = map.get_mut("observed").and_then(Value::as_object_mut) {
+                for rows in all.values_mut().filter_map(Value::as_object_mut) {
+                    rows.retain(|_, row| readable(row, seat));
+                }
+            }
+            if map.get("id").is_some_and(|id| id == "observed") && !readable(&map["payload"], seat)
+            {
+                let all = &map["payload"];
+                let left = json!({"what": all["what"], "to": all["to"]});
+                map.insert("payload".into(), left);
+            }
+            if map.get("talk").is_some_and(|talk| !readable(talk, seat)) {
+                map.insert("talk".into(), Value::Null);
+                map.insert(
+                    "prompt".into(),
+                    json!("Others settle something between them."),
+                );
+            }
             if let Some(rows) = map.get_mut("signals").and_then(Value::as_array_mut) {
                 rows.retain(|row| meant_for(row, seat));
             }

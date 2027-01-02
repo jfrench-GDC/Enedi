@@ -56,7 +56,7 @@ fn throws(least: i64, more: Value) -> Value {
                 json!({})
             ),
         ]),
-        json!({"resources": [resource("points", 0, 99, "personal", json!({}))]}),
+        json!({"resources": [resource("points", 0, 99, "personal", json!({"other_write": true}))]}),
     )
 }
 
@@ -200,4 +200,128 @@ fn a_judgement_that_nobody_can_settle_is_not_published() {
     assert!(faults(json!({"range": null})).contains("lowest and the highest"));
     assert!(faults(json!({"corrects": "jump"})).contains("another step writes down"));
     assert!(faults(json!({"agree": {"who": "someone"}})).contains("which seats are asked"));
+}
+
+/// The throws book with a referee's rules: correct another player's throw, and take
+/// back the last correction once the table or the GM says so.
+fn refereed(back: Value, shown: Value) -> Value {
+    let mut made = throws(100, shown);
+    let point = |amount: i64| json!([adjust("points", amount, json!({"target": "other"}))]);
+    let settle = |fix: Value, name: &str| {
+        let was = format!("{name}.was");
+        json!([
+            fix,
+            branch(far_enough(&was, 100), point(-1), json!([])),
+            branch(far_enough(name, 100), point(1), json!([])),
+        ])
+    };
+    let at = json!({"corrects": "throw", "whose": "target"});
+    let rows = made["procedures"]["procedures"].as_array_mut().unwrap();
+    rows.push(action(
+        "overrule",
+        settle(observe("ruled", at.clone()), "ruled"),
+        json!({}),
+    ));
+    let undo = merged(
+        merged(at, json!({"takes_back": true, "reason": true})),
+        back,
+    );
+    rows.push(action(
+        "undo",
+        settle(observe("undone", undo), "undone"),
+        json!({}),
+    ));
+    made
+}
+
+#[test]
+fn a_ruling_is_taken_back_and_what_it_changed_follows() {
+    let agreed = json!({"agree": {"who": "others"}});
+    let table = seated(&refereed(agreed, json!({})));
+    let at = json!({"target": "ada"});
+    table.play("throw", "ada", json!({}));
+    say(&table, "ada", "142");
+    assert_eq!(points(&table, "ada"), 1);
+    assert_eq!(
+        table.blocked("undo", "bo"),
+        "There is no correction to take back"
+    );
+    table.play("overrule", "bo", at.clone());
+    say(&table, "bo", "42");
+    assert_eq!(points(&table, "ada"), 0);
+    let undo = |last: &str| {
+        table.play("undo", "cy", at.clone());
+        say(&table, "cy", "The tape had slipped");
+        let asks = text(&table.view("bo")["waiting"]);
+        assert!(
+            asks.contains("It is 42 cm and would be 142 cm again."),
+            "{asks}"
+        );
+        assert!(asks.contains("The tape had slipped"), "{asks}");
+        table.reload();
+        table.answer("I agree", "ada");
+        table.answer(last, "bo");
+    };
+    undo("I do not agree");
+    assert_eq!(points(&table, "ada"), 0);
+    // A refused proposal changed nothing, so the same ruling can still go.
+    undo("I agree");
+    assert_eq!(points(&table, "ada"), 1);
+    assert!(
+        heard(&table).contains("The throw is 142 cm again. The correction to 42 cm is taken back.")
+    );
+    assert_eq!(
+        table.blocked("undo", "cy"),
+        "There is no correction to take back"
+    );
+    let log = text(&table.view("cy")["written_down"]);
+    for line in [
+        "142 cm again",
+        "stays at 42 cm",
+        "corrected from 142 cm to 42 cm",
+        "Ada says 142 cm",
+    ] {
+        assert!(log.contains(line), "{line} is not in {log}");
+    }
+    table.proof();
+}
+
+#[test]
+fn the_gm_can_settle_whether_a_ruling_goes() {
+    let table = seated(&refereed(
+        json!({"agree": {"who": "next"}, "judge": "gm"}),
+        json!({}),
+    ));
+    let at = json!({"target": "ada"});
+    table.play("throw", "ada", json!({}));
+    say(&table, "ada", "42");
+    table.play("overrule", "bo", at.clone());
+    say(&table, "bo", "142");
+    for (ruling, left) in [("I do not agree", 1), ("I agree", 0)] {
+        table.play("undo", "bo", at.clone());
+        say(&table, "bo", "I was wrong");
+        table.answer("I do not agree", "cy");
+        rule(&table, json!(ruling));
+        assert_eq!(points(&table, "ada"), left, "{ruling}");
+    }
+    table.proof();
+}
+
+#[test]
+fn a_result_for_those_who_were_asked_stays_with_them() {
+    let private = json!({"shown": "asked", "agree": {"who": "next"}});
+    let table = seated(&refereed(json!({}), private));
+    table.play("throw", "ada", json!({}));
+    say(&table, "ada", "142");
+    let hidden = |when: &str| {
+        let seen = text(table.engine.ask("cy", "/api/state"));
+        assert!(!seen.contains("142"), "{when}: {seen}");
+    };
+    hidden("while it is settled");
+    assert!(text(&table.view("bo")["waiting"]).contains("Ada says 142 cm."));
+    table.answer("I agree", "bo");
+    hidden("once it is settled");
+    assert!(heard(&table).contains("The throw: settled. Only Ada, Bo can read it."));
+    assert!(text(&table.view("ada")["written_down"]).contains("142 cm"));
+    table.proof();
 }

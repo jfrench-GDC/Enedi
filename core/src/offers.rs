@@ -41,6 +41,11 @@ pub fn offers(view: &str) -> Result<String, String> {
     if !told.is_empty() {
         body["signals"] = json!(told);
     }
+    let reads = (view["kind"] != "gm").then(|| view["actor"].as_str().unwrap_or(""));
+    let log = crate::table_talk::log(&view["observed"], reads, |seat| name_of(view, seat));
+    if !log.is_empty() {
+        body["written_down"] = json!(log);
+    }
     if let Some(turn) = turn(view) {
         body["turn"] = turn.shown(&view["seats"]);
     }
@@ -544,6 +549,7 @@ pub(crate) fn target_use(doc: &Value, row: &Value) -> TargetUse {
                     || (op == Some("respond") && node["who"] == "target")
                     || (matches!(op, Some("choice" | "select" | "pay"))
                         && node["ask"]["who"] == "target")
+                    || crate::table_talk::needs_aim(node)
                     || crate::selection::needs_aim(node)
                     || node["ref"]
                         .as_str()

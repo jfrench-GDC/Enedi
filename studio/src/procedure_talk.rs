@@ -35,6 +35,12 @@ const fn row(key: &'static str, label: &'static str, input: Input) -> Entry {
 
 const ENTRIES: &[Entry] = &[
     row("corrects", "What it is for", Input::Special),
+    row(
+        "takes_back",
+        "Take back the last correction",
+        Input::Flag(false),
+    ),
+    row("whose", "Whose result", Input::Special),
     row("prompt", "What somebody measures or looks at", Input::Words),
     row("type", "What they write down", Input::Special),
     row("unit", "Counted in", Input::Words),
@@ -43,6 +49,7 @@ const ENTRIES: &[Entry] = &[
     row("reason", "They give a reason", Input::Flag(false)),
     row("agree", "Who can object", Input::Special),
     row("judge", "If they do not agree", Input::Special),
+    row("shown", "Who can read it", Input::Special),
     row("as", "Name of the result", Input::Name),
 ];
 
@@ -52,10 +59,13 @@ pub(super) fn entries() -> &'static [Entry] {
 
 pub(super) fn matters(step: &Value, key: &str) -> bool {
     match key {
-        "unit" | "range" => kind(step) == "number",
+        "takes_back" | "whose" => step["corrects"].is_string(),
+        // Taking a correction back asks nobody for a new result.
+        "prompt" | "type" | "by" if backs(step) => false,
+        "unit" | "range" => kind(step) == "number" && !backs(step),
         "judge" => disputed(step),
         // The GM's desk has no box for words.
-        "reason" => step["by"]["who"] != table_talk::GM,
+        "reason" => backs(step) || step["by"]["who"] != table_talk::GM,
         _ => true,
     }
 }
@@ -81,7 +91,11 @@ fn asked(who: &str) -> Value {
 
 /// Whether two people can say different things, so that somebody settles it.
 fn disputed(step: &Value) -> bool {
-    !step["agree"].is_null() || seats::several(through(&step["by"], "who"))
+    !step["agree"].is_null() || !backs(step) && seats::several(through(&step["by"], "who"))
+}
+
+fn backs(step: &Value) -> bool {
+    step["takes_back"] == true
 }
 
 /// What a step asks until an author words it.
@@ -95,8 +109,8 @@ fn usual(kind: &str) -> &'static str {
 /// Drop what the rest of the step leaves no use for.
 fn mend(step: &mut serde_json::Map<String, Value>) {
     let now = Value::Object(step.clone());
-    for key in ["unit", "range", "judge", "reason"] {
-        if !matters(&now, key) {
+    for key in ["unit", "range", "judge", "reason", "takes_back", "whose"] {
+        if !matters(&now, key) && !(backs(&now) && matches!(key, "unit" | "range")) {
             step.remove(key);
         }
     }
@@ -131,6 +145,10 @@ pub(super) fn bind(step: &Value, known: &mut Bindings) {
 pub(crate) fn sentence(step: &Value) -> String {
     let words = through(step, "prompt");
     match (step["corrects"].is_string(), words.is_empty()) {
+        (true, _) if backs(step) => {
+            let what = pretty(through(step, "corrects"));
+            format!("Take back the last correction of {what}")
+        }
         (true, _) => format!("Correct {}", pretty(through(step, "corrects"))),
         (false, true) => "Write down what happened at the table".into(),
         (false, false) => words.into(),
@@ -195,7 +213,9 @@ impl Editor<'_> {
                             return;
                         };
                         let Some(first) = first else {
-                            step.remove("corrects");
+                            for key in ["corrects", "takes_back", "whose"] {
+                                step.remove(key);
+                            }
                             return;
                         };
                         // A correction asks for the same thing once more.
@@ -208,6 +228,23 @@ impl Editor<'_> {
                         step.insert("corrects".into(), first["as"].clone());
                     })
                 })
+            }
+            "whose" => {
+                let rows = choices(&[
+                    ("", "The acting player's"),
+                    ("target", "That of whoever this is aimed at"),
+                ]);
+                pick(&rows, through(step, "whose"), some_id)
+            }
+            "shown" => {
+                let rows = choices(&[
+                    ("", "Everyone at the table"),
+                    (
+                        "asked",
+                        "Only those who write, object or settle it, and the GM",
+                    ),
+                ]);
+                pick(&rows, through(step, "shown"), some_id)
             }
             "type" => pick(&choices(KINDS), kind(step), |id| json!(id)),
             "by" => pick(&choices(WRITERS), through(&step["by"], "who"), asked),
@@ -382,6 +419,13 @@ impl Editor<'_> {
             ));
         }
         panel
+    }
+}
+
+fn some_id(id: &str) -> Value {
+    match id {
+        "" => Value::Null,
+        id => json!(id),
     }
 }
 

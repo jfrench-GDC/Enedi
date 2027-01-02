@@ -26,6 +26,12 @@ impl Runner {
         about: &Value,
         open: &Value,
     ) -> Result<Option<Value>, String> {
+        let mut about = about.clone();
+        if let Some(subject) = about["to"][0].as_str().map(str::to_string) {
+            // By now whoever is asked next is known too.
+            about["to"] = json!(self.had_a_say(key, &subject));
+        }
+        let about = &about;
         let prompt = table_talk::prompt(about, str::to_string);
         let waits = self.mem_get(key, "asking") == Some(&json!(true));
         if let Some(given) = self.mem_get(key, "value").filter(|_| waits).cloned() {
@@ -91,7 +97,11 @@ impl Runner {
         if self.mem_phase(&key) == "done" {
             return Ok("next");
         }
-        let subject = json_str(&self.top().map["actor"]);
+        let subject = match step["whose"] == "target" {
+            true => self.asked_seats(&json!({"who": "target"}))?.pop(),
+            false => Some(json_str(&self.top().map["actor"])),
+        };
+        let subject = subject.ok_or("There is nobody to ask")?;
         let name = table_talk::name(step).to_string();
         let before = self.observed.get(&name).map(|rows| rows[&subject].clone());
         let before = before.filter(Value::is_object);
@@ -102,16 +112,42 @@ impl Runner {
             true => before.as_ref().map(|row| row["value"].clone()),
             false => None,
         };
+        // Taking back the last correction asks for no result: the one before it counts.
+        let again = match step["takes_back"] == true {
+            true => Some(
+                (before.as_ref().and_then(table_talk::earlier))
+                    .map(|row| row["value"].clone())
+                    .ok_or(table_talk::NOT_CORRECTED)?,
+            ),
+            false => None,
+        };
         let mut range = [0, 0];
         for (end, side) in range.iter_mut().zip(["from", "to"]) {
             *end = int_or_zero(&self.eval_maybe(step["range"].get(side))?);
         }
         let open = table_talk::open(step, range);
-        let about = json!({"words": step["prompt"], "unit": step["unit"]});
+        let mut about = json!({"words": step["prompt"], "unit": step["unit"]});
+        if step["shown"] == "asked" {
+            about["to"] = json!([subject]);
+        }
+        if let Some(again) = &again {
+            about["was"] = was.clone().unwrap_or(Value::Null);
+            about["again"] = again.clone();
+        }
         loop {
             let at = json_str(self.mem_get(&key, "at").unwrap_or(&json!("say")));
             let mut notes = self.mem_get(&key, "notes").cloned().unwrap_or(json!({}));
             match at.as_str() {
+                "say" if again.is_some() => {
+                    notes["said"] = json!({});
+                    notes["value"] = again.clone().unwrap_or(Value::Null);
+                    let next = if step["reason"] == true {
+                        "why"
+                    } else {
+                        "check"
+                    };
+                    self.go_on(&key, next, notes);
+                }
                 "say" => {
                     let asked = self.held_seats(&key, "say", &step["by"])?;
                     if matches!(&asked, Asked::Seats(seats) if seats.is_empty()) {
@@ -142,8 +178,12 @@ impl Runner {
                 }
                 // Whoever wrote it down says why, before the others judge it.
                 "why" => {
-                    let writer = self.held_seats(&key, "say", &step["by"])?;
-                    let about = json!({"words": step["prompt"], "ask": "Why?"});
+                    let by = match again.is_some() {
+                        true => &Value::Null,
+                        false => &step["by"],
+                    };
+                    let writer = self.held_seats(&key, "say", by)?;
+                    let about = merged_words(&about, "Why?");
                     let why = self.reason(&key, writer, &about)?;
                     let Some(why) = why else {
                         return Ok("wait");
@@ -211,23 +251,34 @@ impl Runner {
                         Asked::Seats(seats) if seats.is_empty() => Asked::Gm,
                         found => found,
                     };
-                    let about = reported(&about, &notes, "What counts?");
-                    let Some(given) = self.talk(&key, &asked, &about, &open)? else {
+                    let (ask, answers) = match &again {
+                        Some(_) => ("", table_talk::verdict()),
+                        None => ("What counts?", open.clone()),
+                    };
+                    let about = reported(&about, &notes, ask);
+                    let Some(given) = self.talk(&key, &asked, &about, &answers)? else {
                         return Ok("wait");
                     };
                     let (judge, value) = (given.as_object().into_iter().flatten())
                         .next()
                         .ok_or("Unknown option")?;
                     notes["judge"] = json!(judge);
-                    notes["value"] = value.clone();
+                    notes["value"] = match (&again, *value == true) {
+                        (Some(again), true) => again.clone(),
+                        (Some(_), false) => was.clone().unwrap_or(Value::Null),
+                        (None, _) => value.clone(),
+                    };
                     self.go_on(&key, "done", notes);
                 }
                 _ => {
-                    let row = table_talk::record(
+                    let mut row = table_talk::record(
                         step,
                         &notes,
                         was.as_ref().and(before.as_ref()).unwrap_or(&Value::Null),
                     );
+                    if step["shown"] == "asked" {
+                        row["to"] = json!(self.had_a_say(&key, &subject));
+                    }
                     self.settle_talk(step, &name, &subject, row, was);
                     self.mem_set(&key, "phase", json!("done"));
                     for part in ["at", "notes", "seats"] {
@@ -237,6 +288,22 @@ impl Runner {
                 }
             }
         }
+    }
+
+    /// Whoever this result is about, writes it down, can object or settles it.
+    fn had_a_say(&self, key: &str, subject: &str) -> Vec<String> {
+        let mut seats = vec![json_str(&self.top().map["actor"])];
+        let held = self.mem_get(key, "seats").and_then(Value::as_object);
+        let held = held.into_iter().flat_map(Obj::values);
+        for seat in held
+            .flat_map(|rows| arr_strings(Some(rows)))
+            .chain([subject.to_string()])
+        {
+            if !seats.contains(&seat) {
+                seats.push(seat);
+            }
+        }
+        seats
     }
 
     fn go_on(&mut self, key: &str, at: &str, notes: Value) {
@@ -286,12 +353,6 @@ impl Runner {
         let mut told = row.clone();
         if let Some(told) = told.as_object_mut() {
             told.remove("before");
-            told.insert(
-                "what".into(),
-                step["label"]
-                    .as_str()
-                    .map_or(step["prompt"].clone(), |words| json!(words)),
-            );
             told.insert("was".into(), was.clone().unwrap_or(Value::Null));
         }
         let procedure = self.top().map.get("id").cloned().unwrap_or(Value::Null);
@@ -300,11 +361,13 @@ impl Runner {
             "payload": told}),
         );
         if let Some(own) = step["as"].as_str().map(str::to_string) {
-            let value = row["value"].clone();
-            self.bind(&own, value, &kind, "procedure", "temporary", "public");
-            if let Some(was) = was {
-                let old = format!("{own}.was");
-                self.bind(&old, was, &kind, "procedure", "temporary", "public");
+            let old = was.map(|was| (format!("{own}.was"), was));
+            for (id, value) in [(own, row["value"].clone())].into_iter().chain(old) {
+                self.bind(&id, value, &kind, "procedure", "temporary", "public");
+                if row["to"].is_array() {
+                    self.top_mut().map["locals_meta"][id.as_str()]["told"] =
+                        json!({"from": row["to"][0], "to": row["to"]});
+                }
             }
         }
         let rows = self.observed.entry(name.to_string()).or_insert(json!({}));
@@ -386,6 +449,13 @@ fn reported(about: &Value, notes: &Value, ask: &str) -> Value {
     let mut about = about.clone();
     about["said"] = notes["said"].clone();
     about["why"] = notes["why"].clone();
+    about["ask"] = json!(ask);
+    about
+}
+
+/// The same question, asked for something else.
+fn merged_words(about: &Value, ask: &str) -> Value {
+    let mut about = about.clone();
     about["ask"] = json!(ask);
     about
 }

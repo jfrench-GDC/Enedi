@@ -4083,6 +4083,9 @@ fn authored_actions(s: &Studio, k: &Kit, state: &Value, authored: &Value, previe
     if let Some(score) = crate::score_sheet::panel(k, &authored["score"]) {
         column = column.child(score);
     }
+    if let Some(log) = crate::written_down::panel(k, &authored["written_down"]) {
+        column = column.child(log);
+    }
     if let Some(places) = authored_places(s, k, state, authored) {
         column = column.child(places);
     }
