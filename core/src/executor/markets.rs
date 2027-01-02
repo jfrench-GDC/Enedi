@@ -56,7 +56,11 @@ impl Runner {
         let market = markets::market(&self.doc, &json_str(&step["market"])).cloned();
         let market = market.ok_or("That market is gone")?;
         let selling = step["do"] == "sell";
-        let want = self.whole(&step["amount"], 1)?.clamp(0, markets::MOST);
+        let limit = match step["choose"] == true {
+            true => markets::PICKED,
+            false => markets::MOST,
+        };
+        let want = self.whole(&step["amount"], 1)?.clamp(0, limit);
         let least = if step["choose"] == true { 1 } else { want };
         let mut open = vec![];
         for good in markets::goods(&market, step) {
@@ -109,7 +113,7 @@ impl Runner {
                 }
                 _ if given.is_null() => {
                     let mut options = vec![];
-                    for count in 1..=most.min(MOST_ROWS) {
+                    for count in 1..=most {
                         let deal = self.price_for(&market, &good, count, selling)?;
                         let label = self.trade_words(&Value::Null, count, &deal);
                         options.push(json!({"id": count.to_string(), "label": label}));
@@ -293,9 +297,6 @@ impl Runner {
         Err(nothing_here(step).into())
     }
 }
-
-/// The most rows that one question shows for a count.
-const MOST_ROWS: i64 = 50;
 
 fn count_of(given: &Value) -> i64 {
     let text = given.as_str().and_then(|text| text.parse().ok());

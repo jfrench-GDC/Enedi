@@ -204,6 +204,9 @@ fn calling_it_off_gives_everything_back() {
         assert_eq!(table.balance("lamps", "ada"), left);
         let give = table.offers("ada").to_string().contains("give-lamp");
         assert_eq!(give, left == 0);
+        // Nothing else was written down by calling it off.
+        let kept = table.state()["values"].clone();
+        assert!(kept.get("[]").is_none(), "{kept}");
     }
     table.proof();
 }

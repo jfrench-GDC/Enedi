@@ -3816,6 +3816,8 @@ impl Runner {
             if self.mutations[index].get("copy").is_some() {
                 let handed = self.mutations[index].clone();
                 self.return_item(&handed);
+                self.mutations[index]["refunded"] = json!(true);
+                continue;
             }
             let key = self.mutations[index]
                 .get("key")

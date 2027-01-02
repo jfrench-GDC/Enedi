@@ -128,6 +128,17 @@ impl<'a> Flow<'a> {
         }
     }
 
+    /// How private the numbers are that a step hands out or uses up.
+    fn provided(&self, step: &Value) -> Seen {
+        let rows = ["takes", "gives"].map(|key| step[key].as_array());
+        let rows = rows.into_iter().flatten().flatten();
+        let seen = rows.map(|row| {
+            let id = row["resource"].as_str().unwrap_or("");
+            declared(self.row("resources", id), false)
+        });
+        seen.max().unwrap_or_default()
+    }
+
     /// The strictest value mentioned anywhere under this node, nested steps aside.
     fn mentions(&self, node: &Value, names: &Names) -> Seen {
         match node {
@@ -163,6 +174,16 @@ impl<'a> Flow<'a> {
             let read = self.mentions(step, names);
             self.contest = false;
             let mut level = guard.max(read).max(declared(Some(step), false));
+            if op == "provide" {
+                level = level.max(self.provided(step));
+                // It looks at everybody's own number, so it is not one player's.
+                if level == Seen::Actor {
+                    level = Seen::Gm;
+                }
+                if let Some(name) = step["as"].as_str() {
+                    raise(names, &crate::economy::short(name), level);
+                }
+            }
             if matches!(op, "draw" | "search" | "token_draw")
                 || (op == "reveal" && map.get("reveal") == Some(&Value::Bool(false)))
                 || (map.contains_key("participant") && !map.contains_key("visibility"))
@@ -463,6 +484,26 @@ mod tests {
         );
         assert_eq!(split["table"], json!({}));
         assert_eq!(split["actor"], json!({}));
+    }
+
+    #[test]
+    fn who_went_short_is_as_hidden_as_what_ran_out_or_was_asked_for() {
+        for (uses, asks, table) in [
+            ("open", "open", true),
+            ("secret", "open", false),
+            ("mine", "open", false),
+            ("open", "mine", false),
+        ] {
+            let times = json!({"item": format!("resource.{asks}")});
+            let split = seen(
+                json!([{"op": "provide", "as": "fed", "from": "everyone", "times": times,
+                    "takes": [{"resource": uses, "amount": {"lit": 1}}]}]),
+                &["fed", "fed.short"],
+            );
+            let shown = split["table"].as_object().unwrap().len();
+            assert_eq!(shown, if table { 2 } else { 0 }, "{uses} {asks}");
+            assert_eq!(split["actor"], json!({}), "{uses} {asks}");
+        }
     }
 
     #[test]

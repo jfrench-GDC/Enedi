@@ -21,6 +21,8 @@ pub const KEYS: [&str; 9] = [
 pub const REPRICE: [&str; 2] = ["each", "all"];
 /// The most of one good that changes hands at a time.
 pub const MOST: i64 = 1000;
+/// The most that a player picks from when they say how many, each with its price.
+pub const PICKED: i64 = 50;
 /// What a step leaves when nothing was traded.
 pub const NOTHING: &str = "nothing";
 
@@ -500,6 +502,10 @@ pub fn faults(book: &Value, step: &Value) -> Faults {
     }
     if step["do"] == "sell" && goods(market, step).is_empty() {
         fault("do", "nothing in this market can be sold back yet");
+    }
+    let most = step["amount"]["lit"].as_i64().unwrap_or(1);
+    if step["choose"] == true && most > PICKED {
+        fault("amount", "a player can pick up to 50 at once");
     }
     out
 }
