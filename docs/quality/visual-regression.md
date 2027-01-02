@@ -16,7 +16,7 @@ cargo test shoot_every_rules_page -- --ignored
 
 PNGs land in `/tmp/nav`, `/tmp/shots`, `/tmp/engine`, and `/tmp/rules`. Open the ones for the screen you changed. `shoot_ruleset_nav` is the closest to a desktop workspace (1280×800 view, 2560×1600 image).
 
-Pixel baselines of the Studio application are not stored yet. When you have a before and after PNG, `cargo enedi visual-diff before.png after.png --report diff.json` exits non-zero if any pixel differs and writes the count. Its test in `tools/enedi-check/src/quality/visual_diff.rs` proves a one-pixel change is caught. The v1.3 files under `design/references/workbench-v1.3/` are captures of the approved mockup, not of Studio. `verify-visual` stays unbuilt until application baselines exist. Viewports and states still to automate are listed in `design/baselines/README.md`.
+Approved pictures of the Studio application are not stored yet. When you have a before and after PNG, `cargo enedi visual-diff before.png after.png --report diff.json` exits non-zero if any pixel differs and writes the count. Its test in `tools/enedi-check/src/quality/visual_diff.rs` proves a one-pixel change is caught. The v1.3 files under `design/references/workbench-v1.3/` are captures of the approved mockup, not of Studio. `cargo enedi quality verify-visual` compares Studio with the pictures in `design/baselines/studio`, and fails until somebody approves some. Viewports and states still to automate are listed in `design/baselines/README.md`.
 
 ## Browser
 
