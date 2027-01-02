@@ -231,10 +231,17 @@ fn section_head(
         .center_y()
         .border_sides([0.0, 0.0, 1.0, 0.0], line(k))
         .child(words(k, Type::Body, if open { "▾" } else { "▸" }))
-        .child(words(k, Type::Heading, name).grow(1.0).min_w(0.0));
+        .child(words(k, Type::Heading, name));
     if !kind.is_empty() {
-        // The kind gives way first when the page is narrow.
-        face = face.child(quiet_words(k, Type::Label, kind).min_w(0.0).truncate());
+        // The name keeps its width. The kind has what is left, and is cut short first.
+        face = face.child(
+            row()
+                .w(0.0)
+                .grow(1.0)
+                .min_w(0.0)
+                .justify_end()
+                .child(quiet_words(k, Type::Label, kind).min_w(0.0).truncate()),
+        );
     }
     let spoken = if kind.is_empty() {
         name.to_owned()
