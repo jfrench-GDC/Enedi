@@ -233,10 +233,16 @@ fn section_head(
         .child(words(k, Type::Body, if open { "▾" } else { "▸" }))
         .child(words(k, Type::Heading, name).grow(1.0).min_w(0.0));
     if !kind.is_empty() {
-        face = face.child(quiet_words(k, Type::Label, kind));
+        // The kind gives way first when the page is narrow.
+        face = face.child(quiet_words(k, Type::Label, kind).min_w(0.0).truncate());
     }
+    let spoken = if kind.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{name}, {kind}")
+    };
     face.role("button")
-        .label(name.to_owned())
+        .label(spoken)
         .expanded(open)
         .focusable(true)
         .press_on_return()
