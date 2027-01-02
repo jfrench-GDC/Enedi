@@ -446,6 +446,7 @@ pub fn answer(pause: &Value, command: &Value) -> Option<Value> {
 pub fn hide(value: &mut Value, seat: &str) {
     match value {
         Value::Object(map) => {
+            hide_workings(map);
             for key in ["pause", "waiting"] {
                 let pause = map.get_mut(key).filter(|pause| pause["pick"].is_object());
                 if let Some(pause) = pause.filter(|pause| pause["recipient"] != seat) {
@@ -459,6 +460,20 @@ pub fn hide(value: &mut Value, seat: &str) {
         }
         Value::Array(rows) => rows.iter_mut().for_each(|row| hide(row, seat)),
         _ => {}
+    }
+}
+
+/// Take out what an unfinished rule has worked out so far. It names the cards
+/// somebody looked at or picked, and no player's table reads it.
+fn hide_workings(map: &mut serde_json::Map<String, Value>) {
+    let Some(frames) = map.get_mut("frames").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for frame in frames.iter_mut().filter_map(Value::as_object_mut) {
+        frame.retain(|key, _| matches!(key.as_str(), "procedure" | "actor" | "began"));
+    }
+    for key in ["projection", "snapshots", "tape"] {
+        map.remove(key);
     }
 }
 

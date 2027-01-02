@@ -334,4 +334,92 @@ mod tests {
         let worn = json!({"id": "a", "exhausted": true});
         assert_eq!(plain(worn.clone()), worn);
     }
+
+    #[test]
+    fn what_somebody_looks_at_and_keeps_is_in_nothing_another_seat_is_sent() {
+        let name = format!("enedi-look-{}.sqlite", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        let path = path.to_str().unwrap();
+        let _ = std::fs::remove_file(path);
+        let send = |cards: Value, from: &str, to: &str| json!({"op": "send", "cards": cards, "from": from, "to": to});
+        let pick = |name: &str| {
+            json!({"op": "select", "as": name, "prompt": "Pick", "from": "zone.eyes",
+            "least": {"lit": 1}, "most": {"lit": 1}})
+        };
+        let steps = json!([
+            send(json!({"first": {"lit": 3}}), "stock", "eyes"),
+            pick("kept"),
+            send(json!({"picked": "kept"}), "eyes", "hand"),
+            pick("back"),
+            send(json!({"picked": "back"}), "eyes", "stock"),
+        ]);
+        let ids = ["ash", "birch", "cedar", "dogwood"];
+        let cards = ids.map(|id| json!({"id": id, "label": id.to_uppercase()}));
+        let campaign = json!({"id": "t", "seats": ["ada", "bo"], "document": {
+            "version": 1, "cards": cards, "journeys": {"version": 1},
+            "procedures": [{"id": "look", "label": "Look", "player_action": true, "steps": steps}],
+            "zones": [
+                {"id": "stock", "owner": "shared", "visibility": "gm", "initial": ids},
+                {"id": "hand", "owner": "personal", "visibility": "owner"},
+                {"id": "eyes", "owner": "personal", "visibility": "owner"}]}});
+        let host = crate::native_host::NativeHost::open(path, "t", campaign).unwrap();
+        host.request(json!({"op": "tokens", "host_token": "h", "guest_token": "g"}))
+            .unwrap();
+        let ask = |seat: &str, mut request: Value, token: &Value| {
+            request["connection_token"] = token.clone();
+            request["connection_id"] = json!(seat);
+            request["seat"] = json!(seat);
+            host.client_request(request).unwrap()
+        };
+        let joined = |seat| {
+            ask(seat, json!({"op": "join", "token": "g"}), &Value::Null)["connection_token"].clone()
+        };
+        let (ada, bo) = (joined("ada"), joined("bo"));
+        let command = |id: &str, more: Value| {
+            let mut command = json!({"schema": 1, "id": id, "actor": "ada"});
+            for (key, value) in more.as_object().unwrap() {
+                command[key] = value.clone();
+            }
+            json!({"op": "submit", "command": command})
+        };
+        let said = ask(
+            "ada",
+            command("c1", json!({"type": "play", "procedure": "look"})),
+            &ada,
+        );
+        assert_eq!(said["ok"], true, "{said}");
+        let pause = || host.table()["campaigns"]["t"]["pending"]["decision"].clone();
+        let sent = |seat: &str, token: &Value| {
+            let mut said = ask(seat, json!({"op": "view"}), token);
+            assert_eq!(said["ok"], true, "{said}");
+            written(&mut said);
+            said.to_string()
+        };
+        assert!(sent("ada", &ada).contains("birch"));
+        for (id, card) in [("c2", "birch"), ("c3", "cedar")] {
+            let seen = sent("bo", &bo);
+            assert!(ids.iter().all(|card| !seen.contains(card)), "{seen}");
+            let choice = json!({"type": "answer", "decision": pause(),
+                "choice": {"picked": [{"id": card}]}});
+            let said = ask("ada", command(id, choice), &ada);
+            assert_eq!(said["ok"], true, "{said}");
+        }
+        let seen = sent("bo", &bo);
+        assert!(ids.iter().all(|card| !seen.contains(card)), "{seen}");
+        let hand = host.table()["campaigns"]["t"]["session"]["zones"]["ada/hand"].clone();
+        assert_eq!(hand, json!(["birch"]));
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// Take out the book itself, which every player has.
+    fn written(value: &mut Value) {
+        match value {
+            Value::Object(map) => {
+                map.remove("document");
+                map.values_mut().for_each(written);
+            }
+            Value::Array(rows) => rows.iter_mut().for_each(written),
+            _ => {}
+        }
+    }
 }
