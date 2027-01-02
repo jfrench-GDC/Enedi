@@ -4463,11 +4463,55 @@ fn actions_block(s: &Studio, k: &Kit, state: &Value) -> Option<El> {
             let total = rows.len();
             let sheet_of = string(&pc, "id") + "\u{1f}" + &string(&pc, "name");
             let fold = total > FOLD_OVER && !all_checks_open(&sheet_of);
+            // The whole list is long, so it comes with a box that narrows it by name.
+            let finding = total > FOLD_OVER && !fold;
+            // Each sheet keeps its own search, as it keeps its own open list.
+            let find_key = format!("{CHECKS_FIND}:{sheet_of}");
+            let named = |name: &str, sought: &str| {
+                sought.is_empty() || name.to_lowercase().contains(sought)
+            };
+            let sought = if finding {
+                s.drafts
+                    .get(find_key.as_str())
+                    .map(|edit| edit.text.trim().to_lowercase())
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
             let rows = if fold {
                 best_checks(rows, FOLD_TO)
             } else {
-                rows
+                rows.into_iter()
+                    .filter(|(name, _)| named(name, &sought))
+                    .collect()
             };
+            let no_find = rune::TextEdit::new("");
+            // Luck and Sanity are in the list too, so the search finds them by name.
+            let luck = pc.get("luck").filter(|value| !value.is_null());
+            let luck_shown = percentile && luck.is_some() && named("Luck", &sought);
+            let sanity_shown =
+                percentile && (named("Face the unnatural", &sought) || named("Sanity", &sought));
+            if finding {
+                any = true;
+                column = column.child(
+                    TextInput::new(s.drafts.get(find_key.as_str()).unwrap_or(&no_find))
+                        .label("Find a skill")
+                        .placeholder("Find a skill…")
+                        .width(None)
+                        .on_edit(move |s: &mut Studio| s.draft_mut(&find_key))
+                        .build(k)
+                        .key("checks-find"),
+                );
+                if rows.is_empty() && !luck_shown && !sanity_shown {
+                    column = column.child(
+                        text(format!("No skill is named \u{201c}{sought}\u{201d}."))
+                            .font(crate::parts::Type::Label.style(k))
+                            .color(shell::muted())
+                            .wrap()
+                            .key("checks-none"),
+                    );
+                }
+            }
             for (name, value) in rows {
                 any = true;
                 let hint = if value.is_empty() {
@@ -4491,9 +4535,9 @@ fn actions_block(s: &Studio, k: &Kit, state: &Value) -> Option<El> {
                         .key(format!("check-{}", slug(&name))),
                 );
             }
-            if percentile {
+            if luck_shown {
                 any = true;
-                if let Some(luck) = pc.get("luck").filter(|value| !value.is_null()) {
+                if let Some(luck) = luck {
                     checks.push(
                     play_chip(k, "Luck", &format!("{}%", value_text(luck)), true)
                         .on_press(|s: &mut Studio| s.desk_act("/api/act",
@@ -4501,6 +4545,9 @@ fn actions_block(s: &Studio, k: &Kit, state: &Value) -> Option<El> {
                         .key("brp-luck"),
                 );
                 }
+            }
+            if sanity_shown {
+                any = true;
                 checks.push(prompt_chip(
                     k,
                     "Face the unnatural",
@@ -5106,6 +5153,8 @@ fn primary_enemy(state: &Value) -> Option<Value> {
 /// Checks the sheet actually carries. Attribute lists stay on the You page
 /// unless this ruleset's play strip is the attribute component.
 /// A sheet with more checks than this is folded to its best few.
+/// The draft that holds what is typed into the skill list's find box.
+const CHECKS_FIND: &str = "desk-checks-find";
 const FOLD_OVER: usize = 8;
 const FOLD_TO: usize = 6;
 /// The character whose whole list the player has opened. It is a view choice, not table
