@@ -127,6 +127,22 @@ fn points(line: &Value, counts: &[Option<i64>]) -> Vec<i64> {
     ranked.iter().map(of).collect()
 }
 
+/// Of the lines in one group only the best one counts. These are the others, among
+/// the lines that are looked at.
+fn spares(lines: &[Value], low: bool, own: &[i64], looked: impl Fn(usize) -> bool) -> Vec<usize> {
+    let mut best: BTreeMap<&str, usize> = BTreeMap::new();
+    let grouped = |slot: &usize| looked(*slot) && !words(&lines[*slot], "group").is_empty();
+    for slot in (0..lines.len()).filter(grouped) {
+        let held = best.entry(words(&lines[slot], "group")).or_insert(slot);
+        let (new, old) = (own[slot], own[*held]);
+        if if low { new < old } else { new > old } {
+            *held = slot;
+        }
+    }
+    let spare = |slot: &usize| best[words(&lines[*slot], "group")] != *slot;
+    (0..lines.len()).filter(grouped).filter(spare).collect()
+}
+
 /// Every seat's points by line, its total and its place. Seats in the same place
 /// could not be parted. `tie` names the last rule that parted first from second.
 pub fn sheet(document: &Value, seats: &[Seat]) -> Value {
@@ -142,28 +158,11 @@ pub fn sheet(document: &Value, seats: &[Seat]) -> Value {
     let low = document["scoring"]["wins"] == "low";
     let mut found = Vec::new();
     for (at, seat) in seats.iter().enumerate() {
-        // Of the lines in one group only the best one counts.
-        let mut best: BTreeMap<&str, usize> = BTreeMap::new();
-        for (slot, line) in lines.iter().enumerate() {
-            let group = words(line, "group");
-            if group.is_empty() {
-                continue;
-            }
-            let held = best.entry(group).or_insert(slot);
-            let (new, old) = (given[slot][at], given[*held][at]);
-            if if low { new < old } else { new > old } {
-                *held = slot;
-            }
-        }
-        let spare = |slot: &usize| {
-            let group = words(&lines[*slot], "group");
-            best.get(group).is_some_and(|kept| kept != slot)
-        };
-        let spares: Vec<usize> = (0..lines.len()).filter(spare).collect();
+        let own: Vec<i64> = given.iter().map(|line| line[at]).collect();
+        let spares = spares(lines, low, &own, |_| true);
         let counted = (0..lines.len()).filter(|slot| !spares.contains(slot));
-        let total = counted.fold(0i64, |sum, slot| sum.saturating_add(given[slot][at]));
-        let parts: Vec<i64> = given.iter().map(|line| line[at]).collect();
-        let mut row = json!({"seat": seat.id, "parts": parts, "total": total});
+        let total = counted.fold(0i64, |sum, slot| sum.saturating_add(own[slot]));
+        let mut row = json!({"seat": seat.id, "parts": own, "total": total});
         if !spares.is_empty() {
             row["spare"] = json!(spares);
         }
@@ -325,7 +324,8 @@ fn begin(ending: &Value, met: &[String], seats: &[String], rounds: u64, since: &
     let whole = since.turn.is_some_and(|over| over > 0);
     let mut last = json!({"ending": ending["id"], "met": met});
     if ending["last"] == "turn" {
-        let by = match since.turn.is_some() || met.contains(&since.seat) {
+        // Whoever acted set it off, also when it is somebody else who meets it.
+        let by = match seats.contains(&since.seat) {
             true => &since.seat,
             false => met.first().unwrap_or(&since.seat),
         };
@@ -445,31 +445,37 @@ pub fn shown(
         .iter()
         .filter_map(Value::as_str)
         .collect();
+    let low = document["scoring"]["wins"] == "low";
     let mut out = Vec::new();
     for row in rows(sheet, "rows") {
         let id = words(row, "seat");
-        let (mut parts, mut total, mut kept_back) = (Vec::new(), 0i64, None::<i64>);
+        let own: Vec<i64> = (0..lines.len())
+            .map(|at| row["parts"][at].as_i64().unwrap_or(0))
+            .collect();
+        let others = seat.is_some_and(|seat| seat != id);
+        let kept_back = |at: usize| others && closed(&lines[at]);
+        // A better line that is kept back is not given away by the one it beats.
+        let spares = spares(lines, low, &own, |at| !kept_back(at));
+        let (mut parts, mut total) = (Vec::new(), 0i64);
         for (at, line) in lines.iter().enumerate() {
-            let points = row["parts"][at].as_i64().unwrap_or(0);
-            let spare = rows(row, "spare").iter().any(|slot| *slot == at);
-            let counts = if spare { 0 } else { points };
-            if closed(line) && seat.is_some_and(|seat| seat != id) {
-                let sum = kept_back.unwrap_or(0).saturating_add(counts);
-                kept_back = Some(sum);
+            if kept_back(at) {
                 continue;
             }
-            total = total.saturating_add(counts);
-            let mut part = json!({"label": named(line), "points": points});
-            if spare {
+            let mut part = json!({"label": named(line), "points": own[at]});
+            if spares.contains(&at) {
                 part["spare"] = json!(true);
+            } else {
+                total = total.saturating_add(own[at]);
             }
             if closed(line) {
                 part["hidden"] = json!(true);
             }
             parts.push(part);
         }
-        if let Some(points) = kept_back.filter(|_| over) {
-            total = total.saturating_add(points);
+        if over && (0..lines.len()).any(kept_back) {
+            let whole = row["total"].as_i64().unwrap_or(0);
+            let points = whole.saturating_sub(total);
+            total = whole;
             parts.push(json!({"label": "Kept secret", "points": points}));
         }
         let mut told =
@@ -811,6 +817,59 @@ mod tests {
             &since("bo", Some(1), &["ada", "bo"]),
         );
         assert!(over.is_some());
+    }
+
+    #[test]
+    fn whoever_acted_set_off_the_last_turns_also_when_another_seat_meets_it() {
+        let book = json!({"scoring": {"endings": [{"id": "e", "last": "turn", "gives": "those"}]}});
+        let all = ["ada", "bo"].map(str::to_string);
+        let met = vec![vec!["bo".to_string()]];
+        let since = |seat: &str, turn: Option<u64>, next: &str| Since {
+            seat: seat.into(),
+            turn,
+            next: vec![next.into()],
+            ..Since::default()
+        };
+        // Ada's move empties Bo's purse, and it is Bo who has a turn left.
+        let (kept, _) = look(&book, &Value::Null, &all, &met, &since("ada", None, "ada"));
+        assert_eq!(kept["last"]["by"], "ada");
+        let (kept, over) = look(&book, &kept, &all, &met, &since("ada", Some(0), "bo"));
+        assert!(over.is_none());
+        let (_, over) = look(&book, &kept, &all, &met, &since("bo", Some(1), "ada"));
+        assert_eq!(over.unwrap().1, ["bo"]);
+    }
+
+    #[test]
+    fn a_line_kept_back_does_not_show_through_the_one_it_beats() {
+        for (when, secret) in [("end", false), ("secret", true)] {
+            let book = json!({"scoring": {"lines": [
+                {"id": "open", "label": "Open", "group": "g"},
+                {"id": "shut", "label": "Shut", "group": "g", "shown": when}
+            ]}});
+            let seats = ["ada", "bo"].map(|id| Seat {
+                id: id.into(),
+                counts: vec![Some(2), Some(5)],
+                ties: Vec::new(),
+            });
+            let now = sheet(&book, &seats);
+            let bo = |kept: &Value, seat| {
+                let told = shown(&book, kept, &now, &Value::Null, seat);
+                let rows = told["rows"].as_array().unwrap().iter();
+                rows.cloned().find(|row| row["id"] == "bo").unwrap()
+            };
+            let open = json!([{"label": "Open", "points": 2}]);
+            let told = bo(&Value::Null, Some("ada"));
+            assert_eq!((&told["parts"], &told["total"]), (&open, &json!(2)));
+            let own = bo(&Value::Null, Some("bo"));
+            assert_eq!(own["parts"][0]["spare"], true);
+            assert_eq!(own["total"], 5);
+            let kept = json!({"settled": settle(&book, now.clone(), &Value::Null, &[])});
+            let told = bo(&kept, Some("ada"));
+            assert_eq!(told["total"], 5);
+            let names = told["parts"][1]["label"].clone();
+            assert_eq!(names, if secret { "Kept secret" } else { "Shut" });
+            assert_eq!(told["parts"][0]["spare"] == true, !secret);
+        }
     }
 
     #[test]
