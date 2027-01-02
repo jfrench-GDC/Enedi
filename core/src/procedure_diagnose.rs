@@ -139,6 +139,7 @@ const DOC_KEYS: &[&str] = &[
     "instruments",
     "journeys",
     "turns",
+    "scoring",
     "setup",
     "table",
     "derived",
@@ -635,6 +636,7 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
             }
         }
     }
+    scoring(document, &mut diags);
     let events = crate::responses::events(document);
     let named: BTreeSet<&str> = (procedures.iter())
         .filter(|row| !row["responds"].is_null())
@@ -975,6 +977,58 @@ const STORYTELLER_ROLL: &[&str] = &[
 /// What a step names outside itself: the condition it may put on another
 /// character, the balance that lowers a strike, and the two rolls that belong
 /// to one family. Only a book with no binding version may still use those.
+/// Whether a sum gives away a number or a pile that players cannot see. How many
+/// cards are in a pile is never a secret.
+fn reads_private(node: &Value, private: &BTreeSet<String>) -> bool {
+    match node {
+        Value::Array(rows) => rows.iter().any(|row| reads_private(row, private)),
+        Value::Object(map) => {
+            let name = node["ref"].as_str().filter(|_| node["reading"] != "count");
+            name.is_some_and(|name| private.contains(name))
+                || map.values().any(|child| reads_private(child, private))
+        }
+        _ => false,
+    }
+}
+
+/// The score lines and endings, and the numbers they count.
+fn scoring(document: &Value, diags: &mut Vec<Diagnostic>) {
+    for (at, text) in crate::scoring::faults(document) {
+        diags.push(diag(&at, text));
+    }
+    let mut numbers: BTreeMap<String, String> = BTreeMap::new();
+    let mut private = BTreeSet::new();
+    for (list, name, kind) in [
+        ("resources", "resource", "number"),
+        ("tracks", "track", "number"),
+        ("values", "value", "number"),
+        ("zones", "zone", "collection"),
+    ] {
+        for row in rows(document, list) {
+            let Some(id) = row["id"].as_str() else {
+                continue;
+            };
+            let name = format!("{name}.{id}");
+            // What one player keeps from the others, their score may show: the line
+            // itself says who sees it. What only the GM sees stays off it.
+            if row["visibility"] == "gm" {
+                private.insert(name.clone());
+            }
+            numbers.insert(name, kind.into());
+        }
+    }
+    for (at, count, open) in crate::scoring::counted(document) {
+        if value_type(count, &numbers, &at, diags) != "number" {
+            diags.push(diag(&at, "a score counts a number"));
+        }
+        if open && reads_private(count, &private) {
+            let text =
+                "players cannot see this number, so show the line at the end or keep it secret";
+            diags.push(diag(&at, text));
+        }
+    }
+}
+
 fn named_targets(document: &Value, diags: &mut Vec<Diagnostic>) {
     for (index, row) in rows(document, "conditions").iter().enumerate() {
         if row

@@ -17,6 +17,8 @@ use rune::TextEdit;
 mod cards;
 #[path = "procedure_changes.rs"]
 mod changes;
+#[path = "procedure_endings.rs"]
+mod endings;
 #[path = "procedure_rounds.rs"]
 mod rounds;
 #[path = "procedure_teams.rs"]
@@ -1078,6 +1080,7 @@ fn blank_defeat() -> Value {
 const TOPICS: &[(&str, &str)] = &[
     ("turns", "Setup and turns"),
     ("teams", "Teams and roles"),
+    ("scoring", "Scoring"),
     ("changes", "Changing values"),
     ("travel", "Travel"),
     ("growth", "Growth"),
@@ -1297,7 +1300,7 @@ fn write(s: &mut Studio, path: &str, value: Option<Value>) {
     put(&mut doc, &steps, value);
     if !matches!(
         steps[0],
-        "turns" | "setup" | "table" | "tricks" | "groups" | "climbs" | "layouts"
+        "turns" | "scoring" | "setup" | "table" | "tricks" | "groups" | "climbs" | "layouts"
     ) {
         doc["journeys"]["version"] = json!(journeys::VERSION);
     }
@@ -2568,6 +2571,8 @@ pub(super) fn page(s: &Studio, k: &Kit) -> El {
         body = body.child(try_it(s, k, &doc));
     } else if open == "turns" {
         body = body.child(rounds::page(s, k, &doc));
+    } else if open == "scoring" {
+        body = body.child(endings::page(s, k, &doc));
     } else if open == "teams" {
         body = body.child(teams::page(s, k));
     } else if open == "changes" {
@@ -3025,6 +3030,7 @@ fn offer_row(s: &Studio, k: &Kit, seat: &str, offer: &Value) -> El {
 fn screen(k: &Kit, panel: &Value) -> El {
     let mut lines: Vec<String> = Vec::new();
     lines.extend(panel["turn"]["says"].as_str().map(str::to_string));
+    lines.extend(crate::score_sheet::lines(&panel["score"]));
     lines.extend(rows_of(&panel["table"]).map(|row| crate::desk::place_line(row, &pretty)));
     let journey = &panel["journey"];
     if let Some(place) = journey["place"]["name"].as_str() {

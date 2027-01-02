@@ -1140,6 +1140,9 @@ fn ending_line(state: &Value, title: &str) -> String {
 
 fn terminal_controls(s: &Studio, k: &Kit, state: &Value, title: &str) -> El {
     let detail = ending_line(state, title);
+    // A score says how the game ended, so it stands in for the usual line.
+    let score =
+        authored_panel(state).and_then(|panel| crate::score_sheet::panel(k, &panel["score"]));
     col()
         .w_full()
         .max_w(608.0)
@@ -1152,8 +1155,9 @@ fn terminal_controls(s: &Studio, k: &Kit, state: &Value, title: &str) -> El {
                 .min_w(0.0)
                 .gap(8.0)
                 .child(shell::stack_title(k, title).align(Align::Center))
-                .child(narrative_block(k, &detail, false)),
+                .children(score.is_none().then(|| narrative_block(k, &detail, false))),
         )
+        .children(score)
         .child(terminal_actions(s, k, state))
 }
 
@@ -4031,6 +4035,9 @@ fn authored_actions(s: &Studio, k: &Kit, state: &Value, authored: &Value, previe
     }
     if let Some(turn) = authored["turn"]["says"].as_str() {
         column = column.child(shell::prose(k, turn).key("authored-turn"));
+    }
+    if let Some(score) = crate::score_sheet::panel(k, &authored["score"]) {
+        column = column.child(score);
     }
     if let Some(places) = authored_places(s, k, state, authored) {
         column = column.child(places);

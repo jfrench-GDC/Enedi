@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 mod card_deals;
 mod card_groups;
+mod scoring;
 mod sealed;
 mod teams_and_roles;
 mod tricks;
