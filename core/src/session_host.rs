@@ -2873,6 +2873,7 @@ fn visible_result(applied: &Value, campaign: &Value, seat: &str, role: &str) -> 
     let mut result = redact_value(applied, seat, &catalog);
     hide_gm_pause(&mut result);
     crate::questions::hide(&mut result, seat);
+    crate::scoring::hide(&mut result);
     crate::teams::hide(&mut result, campaign, seat);
     crate::commitments::hide(&mut result, seat);
     crate::selection::hide(&mut result, seat);
@@ -3002,6 +3003,7 @@ pub(crate) fn project_campaign(campaign: &Value, seat: &str, role: &str) -> Valu
     let catalog = fact_catalog(campaign, campaign);
     let mut view = redact_value(campaign, seat, &catalog);
     crate::questions::hide(&mut view, seat);
+    crate::scoring::hide(&mut view);
     crate::teams::hide(&mut view, campaign, seat);
     crate::commitments::hide(&mut view, seat);
     crate::selection::hide(&mut view, seat);

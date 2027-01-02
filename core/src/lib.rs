@@ -102,6 +102,7 @@ pub mod scenario_play;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod scenario_seed;
 pub mod scene_graph;
+pub mod scoring;
 pub mod seat_view;
 pub mod seats;
 pub mod selection;

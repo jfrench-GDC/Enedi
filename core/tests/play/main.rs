@@ -85,6 +85,7 @@ mod requirement_15_timing;
 mod requirement_18_dice;
 mod requirement_50_regression;
 mod requirements_16_17_19_20;
+mod scores;
 mod sealed_answers;
 mod set_up;
 mod sheet_and_offers;

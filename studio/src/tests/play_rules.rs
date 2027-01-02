@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 mod bids;
 mod claims;
 mod deals;
+mod scoring;
 mod sealed;
 mod stakes;
 mod teams_and_roles;
