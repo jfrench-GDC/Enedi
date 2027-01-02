@@ -19,7 +19,10 @@ pub fn custom(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
             .books
             .iter()
             .find(|book| book.id == scene.ruleset)
-            .map_or_else(|| scene.ruleset.clone(), |book| book.name.clone());
+            .map(|book| book.name.trim())
+            // A ruleset with no name yet is still told apart by its id.
+            .filter(|name| !name.is_empty())
+            .map_or_else(|| scene.ruleset.clone(), str::to_owned);
         let foot = match crate::community::store_foot(s, "scenario", &scene.id) {
             Some(status) => format!("{ruleset} · {status}"),
             None => ruleset,
