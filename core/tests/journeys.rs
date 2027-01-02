@@ -1538,3 +1538,42 @@ fn a_struck_foe_answers_and_the_last_to_fall_ends_the_game() {
     let found = json!(diagnose(&doc)).to_string();
     assert!(found.contains("result that doubles this"), "{found}");
 }
+
+/// A life gate wrapped in front of an authored journey guard still hides that
+/// action and still gives the author's reason.
+#[test]
+fn a_life_gate_keeps_an_authored_journey_guard() {
+    let guarded = |quiet: bool| {
+        let mut doc = base(json!({
+            "version": 1,
+            "body": {"health": "coin", "keeps": ["grit"]}
+        }));
+        doc["procedures"].as_array_mut().unwrap().push(json!({
+            "id": "whisper",
+            "label": "Whisper",
+            "player_action": true,
+            "available": {"journey": {
+                "quiet": quiet,
+                "needs": [{"is": "fact", "fact": "key"}]
+            }},
+            "steps": [{"op": "adjust", "resource": "store", "amount": {"lit": 1}}]
+        }));
+        doc
+    };
+
+    let quiet = Desk::new(guarded(true));
+    assert!(
+        quiet.offer("ada", "whisper").is_none(),
+        "the author's quiet guard still hides the action"
+    );
+    let mut heard = Desk::new(guarded(true));
+    heard.facts.push("key".into());
+    assert_eq!(heard.blocked("ada", "whisper"), "");
+
+    let told = Desk::new(guarded(false));
+    assert_eq!(
+        told.blocked("ada", "whisper"),
+        "You have not learned enough yet"
+    );
+    assert_eq!(told.blocked("ada", "signal"), "");
+}
