@@ -104,6 +104,7 @@ const OPS: &[&str] = &[
     "recheck",
     "contest",
     "grade",
+    "spin",
     "pay",
     "pot",
     "respond",
@@ -1295,6 +1296,7 @@ fn reading(s: &Studio, k: &Kit, rows: &[Value], proc: &Value) -> El {
                     .child(wave3::played_in_answer(s, k, proc))
                     .child(when_editor(s, k, proc))
                     .child(wave3::availability(s, k, proc))
+                    .child(wave3::to_finish(s, k, proc))
                     .child(cost_editor(s, k, proc))
                     .child(author::details(s, k, proc))
             }
@@ -3463,6 +3465,7 @@ pub(crate) fn step_sentence(step: &Value) -> String {
         "recheck" => "Check a pick again".into(),
         "contest" => "Several characters roll against each other".into(),
         "grade" => "Turn a number into a result".into(),
+        "spin" => "Turn a spinner".into(),
         "respond" => match step["label"].as_str().filter(|words| !words.is_empty()) {
             Some(words) => format!("Let others answer: {words}"),
             None => "Let others answer before it happens".into(),

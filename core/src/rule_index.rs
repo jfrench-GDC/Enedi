@@ -1058,6 +1058,14 @@ impl Reader {
             }
             Value::Object(map) => {
                 self.field(from, how, &["pots"], node, "pot", path);
+                let done = under(path, "done");
+                for (at, id) in rows(node, "done") {
+                    let id = id.as_str().unwrap_or("");
+                    self.to(from, how, &["procedures"], id, &under(&done, at));
+                }
+                let since = under(path, "since");
+                let since = (&node["since"], &since);
+                self.field(from, how, &["procedures"], since.0, "played", since.1);
                 if map.contains_key("pot") || map.contains_key("amount") {
                     // A price, or what a pot holds of one thing.
                     self.field(from, how, &["resources"], node, "resource", path);
@@ -1282,6 +1290,10 @@ impl Reader {
                     self.to(from, How::Reads, &[list], name, &under(&at, "name"));
                 }
             }
+        }
+        let most = under(&under(path, "whole"), "most");
+        for (at, node) in rows(&row["whole"], "most") {
+            self.expression(from, How::Reads, node, &under(&most, at));
         }
         let to = under(&under(path, "responds"), "to");
         for (at, event) in rows(&row["responds"], "to") {
