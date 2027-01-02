@@ -218,7 +218,7 @@ fn rows_added_on_the_board_are_there_when_it_opens_again(kind: Kind) {
     page.press(&menu_row("Facts and aims"));
     page.wait(
         10,
-        &Query::role_like("listitem", "The tide turns at nine\\."),
+        &Query::role_like("listitem", "^(Known|GM only) The tide turns at nine\\."),
     );
     page.wait(10, &aim);
     page.press(&menu_row("People"));
