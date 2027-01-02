@@ -24,14 +24,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{json, Value};
 
-use crate::{seats, teams};
+use crate::{opponents, seats, teams};
 
 /// The fields of `turns`, and of one phase.
 pub const TURN_KEYS: [&str; 2] = ["phases", "kinds"];
-pub const PHASE_KEYS: [&str; 8] = [
+pub const PHASE_KEYS: [&str; 9] = [
     "id",
     "label",
     "who",
+    "opponents",
     "actions",
     "order",
     "until",
@@ -44,8 +45,10 @@ pub const SPANS: [&str; 3] = ["turn", "phase", "round"];
 /// A phase that goes round ends when everyone is out, or when all pass in a row.
 /// One that is `ended` goes round until a `turn` step ends it.
 pub const UNTILS: [&str; 3] = ["passed", "in_a_row", "ended"];
-/// Who acts in a phase: one seat after another, or all of them.
-pub const ACTS: [&str; 2] = ["each", "everyone"];
+/// Who acts in a phase: one seat after another, all of them, or the opponents that
+/// play by rules. A phase for each seat can take the `opponents` into its order too.
+pub const ACTS: [&str; 3] = ["each", "everyone", OPPONENTS];
+pub const OPPONENTS: &str = "opponents";
 /// Orders that only need to know how the seats sit. Another is `{"by": number}`.
 /// `choosers` has whoever chose the phase act first.
 pub const ORDERS: [&str; 3] = ["reverse", "rotate", "choosers"];
@@ -79,6 +82,9 @@ pub struct Now<'a> {
     passed: Vec<String>,
     /// How the seats sit, and the order they act in here.
     seats: Vec<String>,
+    /// The opponents in play, and what each is called.
+    foes: Vec<String>,
+    called: Value,
     order: Vec<String>,
     /// What a rule worked the order out as when this phase began.
     ranked: Value,
@@ -172,6 +178,8 @@ pub fn now<'a>(book: &'a Value, seating: &Value, seats: &[String]) -> Option<Now
         passed: names(&kept["passed"]),
         order: Vec::new(),
         seats,
+        foes: opponents::here(seating),
+        called: json!(opponents::roster(seating)),
         ranked: kept["order"].clone(),
         up: kept["up"].as_str().map(str::to_string),
         extra: names(&kept["extra"]),
@@ -210,7 +218,13 @@ impl Now<'_> {
     /// Put the seats in the order they act in during this phase. Whoever leads
     /// is the first of them, and the others follow as they sit.
     fn sit(&mut self) {
-        let mut order = self.seats.clone();
+        let mut order = match self.phase["who"] == OPPONENTS {
+            true => Vec::new(),
+            false => self.seats.clone(),
+        };
+        if self.phase["who"] == OPPONENTS || self.phase["opponents"] == true {
+            order.extend(self.foes.iter().cloned());
+        }
         if self.phase["order"] == "reverse" {
             order.reverse();
         }
@@ -449,6 +463,23 @@ impl Now<'_> {
         label(self.phase)
     }
 
+    /// A character by its name here, or an opponent by its own.
+    fn named<'b>(&'b self, seat: &'b str, names: &'b Value) -> &'b str {
+        match name_of(seat, names) {
+            id if id == seat => name_of(seat, &self.called),
+            name => name,
+        }
+    }
+
+    /// The opponent that acts now, if it is not a player's turn.
+    pub fn opponent(&self) -> Option<&str> {
+        let first = self.acting().first().copied()?;
+        self.foes
+            .iter()
+            .map(String::as_str)
+            .find(|name| *name == first)
+    }
+
     fn is_out(&self, seat: &str) -> bool {
         self.out.iter().any(|name| name == seat)
     }
@@ -469,7 +500,7 @@ impl Now<'_> {
             return Some("Waiting for the other players to finish".into());
         }
         let first = acting.first().copied().unwrap_or("");
-        Some(format!("It is {}'s turn", name_of(first, names)))
+        Some(format!("It is {}'s turn", self.named(first, names)))
     }
 
     /// Why this seat may not take this action now, if it may not.
@@ -591,7 +622,7 @@ impl Now<'_> {
     fn again_or_next(&mut self) {
         let out = |seat: &String| self.passed.contains(seat);
         let ended = self.phase["until"] == "ended";
-        if ended || (self.passes() && !self.order.iter().all(out)) {
+        if !self.order.is_empty() && (ended || (self.passes() && !self.order.iter().all(out))) {
             self.done.clear();
             self.lead();
             self.sit();
@@ -682,12 +713,12 @@ impl Now<'_> {
         let acting = self.acting();
         let who: Vec<Value> = acting
             .iter()
-            .map(|seat| json!({"id": seat, "name": name_of(seat, names)}))
+            .map(|seat| json!({"id": seat, "name": self.named(seat, names)}))
             .collect();
         let whose = match (self.phase["who"] == "everyone", acting.as_slice()) {
-            (false, [seat]) => format!("{}'s turn", name_of(seat, names)),
+            (false, [seat]) => format!("{}'s turn", self.named(seat, names)),
             _ => {
-                let names: Vec<&str> = acting.iter().map(|seat| name_of(seat, names)).collect();
+                let names: Vec<&str> = acting.iter().map(|seat| self.named(seat, names)).collect();
                 format!("{} to finish", names.join(", "))
             }
         };
@@ -700,7 +731,7 @@ impl Now<'_> {
             }
         }
         let chose: Vec<&str> = (self.choosers().into_iter())
-            .map(|seat| name_of(seat, names))
+            .map(|seat| self.named(seat, names))
             .collect();
         if !chose.is_empty() {
             says += &format!(" · chosen by {}", chose.join(", "));
@@ -828,6 +859,14 @@ pub fn faults(document: &Value, actions: &BTreeSet<String>) -> Vec<(String, &'st
         if !phase["who"].as_str().is_some_and(|who| ACTS.contains(&who)) {
             fault(format!("{at}.who"), "choose who acts in this phase");
         }
+        let mixed = &phase["opponents"];
+        if !mixed.is_null() && (!mixed.is_boolean() || phase["who"] != "each") {
+            let text = "only a phase with one player after another can have opponents among them";
+            fault(format!("{at}.opponents"), text);
+        }
+        if (mixed == true || phase["who"] == OPPONENTS) && !opponents::used(document) {
+            fault(format!("{at}.who"), "add an opponent to this book first");
+        }
         let order = &phase["order"];
         let listed = order.as_str().is_some_and(|name| ORDERS.contains(&name));
         if !order.is_null() && !listed && !order["by"].is_object() {
@@ -871,6 +910,17 @@ pub fn faults(document: &Value, actions: &BTreeSet<String>) -> Vec<(String, &'st
                     fault(format!("{at}.{key}.{n}"), text);
                 }
             }
+        }
+    }
+    if !phases(document).is_empty() {
+        let for_players = |row: &Value| row["who"] != OPPONENTS && row["when"].is_null();
+        if !phases(document).iter().any(for_players) {
+            let text = "a round needs a phase that players always act in";
+            fault("turns.phases".into(), text);
+        }
+        let acts = |row: &Value| row["who"] == OPPONENTS || row["opponents"] == true;
+        if opponents::used(document) && !phases(document).iter().any(acts) {
+            fault("opponents".into(), "no phase gives the opponents a turn");
         }
     }
     let (mut seen, mut sorted) = (BTreeSet::new(), BTreeSet::new());

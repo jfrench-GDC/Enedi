@@ -307,6 +307,7 @@ pub fn session(campaign: &Value, session: &Value) -> Result<Value, String> {
     if teams
         || crate::questions::used(document)
         || crate::turns::used(document)
+        || crate::opponents::used(document)
         || crate::scoring::used(document)
         || crate::selection::used(document)
     {
@@ -316,6 +317,9 @@ pub fn session(campaign: &Value, session: &Value) -> Result<Value, String> {
         let mut seating = crate::seats::seating(&session["seating"], &seats);
         crate::teams::start(&session["document"], &mut seating, &seed, &seats);
         crate::teams::mark_piles(&mut session["document"], &seating);
+        let party = rows(&campaign["scenario"], "party");
+        let names = party.filter_map(|row| Some((row["id"].as_str()?, row["name"].as_str()?)));
+        crate::opponents::name_seats(&session["document"], &mut seating, names);
         session["seating"] = seating;
     }
     if crate::boards::play::used(&session["document"]) {
@@ -375,13 +379,15 @@ pub fn view(campaign: &Value, seat: &str, kind: &str, pending: &Value) -> Result
     crate::staged::dice(&document, &mut dice, seat);
     crate::staged::pool(&document, &mut pool, seat);
     crate::staged::blows(&document, &mut blows, seat);
-    let people = people(campaign);
+    let here = stood(campaign, seat);
+    let mut people = people(campaign);
+    // Opponents face whoever is looking, wherever they stand.
+    people.extend(crate::opponents::people(&kept["seating"], &here));
     // A blow may be aimed at an enemy, so those stand beside the party here.
     let seats: Vec<&Value> = people.iter().filter(|row| row["kind"] != "npc").collect();
     let present = seats
         .iter()
         .any(|row| row["id"] == seat && row["kind"] == "pc");
-    let here = stood(campaign, seat);
     let resources = by_id(&document, "resources");
     let profile: Map<String, Value> = by_id(&document, "values")
         .into_iter()
@@ -421,7 +427,11 @@ pub fn view(campaign: &Value, seat: &str, kind: &str, pending: &Value) -> Result
     if crate::turns::used(&document) {
         view["turns"] = document["turns"].clone();
     }
-    if crate::turns::used(&document) || crate::teams::used(&document) {
+    let opponents = crate::opponents::used(&document);
+    if opponents {
+        view["opponents"] = document["opponents"].clone();
+    }
+    if crate::turns::used(&document) || crate::teams::used(&document) || opponents {
         view["table"] = document["table"].clone();
         view["seating"] = match kind {
             "gm" => kept["seating"].clone(),

@@ -317,7 +317,7 @@ pub(super) fn dice_picks(known: &Bindings) -> Vec<(String, String)> {
 
 /// A rule about each thing of a collection can read what that thing holds.
 /// `of` names the pick it came from, when it has one.
-fn each(known: &Bindings, kind: &'static str, of: &str) -> Bindings {
+pub(super) fn each(known: &Bindings, kind: &'static str, of: &str) -> Bindings {
     let mut inside = known.clone();
     inside.insert(
         selection::ITEM.into(),

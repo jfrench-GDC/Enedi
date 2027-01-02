@@ -4047,6 +4047,9 @@ fn authored_actions(s: &Studio, k: &Kit, state: &Value, authored: &Value, previe
             pick,
         ));
     }
+    if let Some(opponents) = crate::opponent_list::panel(k, &authored["opponents"]) {
+        column = column.child(opponents);
+    }
     if let Some(score) = crate::score_sheet::panel(k, &authored["score"]) {
         column = column.child(score);
     }

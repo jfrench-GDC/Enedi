@@ -52,6 +52,7 @@ mod native_table;
 mod net;
 mod news;
 mod odds;
+mod opponent_list;
 #[cfg(target_arch = "wasm32")]
 mod pack_browser;
 mod pack_import;

@@ -3,7 +3,7 @@
 use super::*;
 
 /// Reach a control with the Tab key alone, and press it.
-fn by_keyboard(a: &mut Author, key: &str) {
+pub(super) fn by_keyboard(a: &mut Author, key: &str) {
     for _ in 0..400 {
         if a.0.presented_focus_key() == Some(key) {
             press(&mut a.0, rune::Key::Enter);
@@ -16,7 +16,7 @@ fn by_keyboard(a: &mut Author, key: &str) {
 }
 
 /// A book where one action earns a coin, open on its play rules.
-fn earning() -> Author {
+pub(super) fn earning() -> Author {
     let mut a = super::who_answers::asking();
     let at = "w3-asking-action-1/add-step";
     for key in [at.to_string(), format!("{at}/adjust")] {

@@ -7,6 +7,7 @@ use super::*;
 const WHO: &[(&str, &str)] = &[
     ("each", "One player after another"),
     ("everyone", "Everyone at once"),
+    ("opponents", "The opponents, by their own rules"),
 ];
 
 /// The order players act in. The last two go by a number each of them has.
@@ -316,7 +317,11 @@ fn card(
     let name = phase["label"].as_str().unwrap_or("");
     let who = phase["who"].as_str().unwrap_or("each");
     let mut acts = row().w_full().gap(6.0).flex_wrap();
+    let opposed = enedi_core::opponents::used(doc);
     for (id, name) in WHO {
+        if *id == "opponents" && !opposed && who != *id {
+            continue;
+        }
         let (to, at_phase) = (format!("{path}/who"), path.clone());
         acts = acts.child(press(
             k,
@@ -325,11 +330,14 @@ fn card(
             *id == who,
             move |s| {
                 write(s, &to, Some(json!(id)));
-                if *id == "everyone" {
-                    // Nobody waits for a turn here, so there is no order to keep.
-                    for part in ["order", "until", "after_pass"] {
-                        write(s, &format!("{at_phase}/{part}"), None);
-                    }
+                // Nobody waits for a turn here, so there is no order to keep.
+                let parts: &[&str] = match *id {
+                    "each" => &[],
+                    "everyone" => &["order", "until", "after_pass", "opponents"],
+                    _ => &["until", "after_pass", "actions", "opponents"],
+                };
+                for part in parts {
+                    write(s, &format!("{at_phase}/{part}"), None);
                 }
             },
         ));
@@ -368,8 +376,20 @@ fn card(
         }
     }
     body = body.child(paper::label(k, "Who acts")).child(acts);
+    if opposed && who == "each" {
+        let (to, on) = (format!("{path}/opponents"), phase["opponents"] == true);
+        body = body.child(pickers::switch(
+            k,
+            "Opponents take turns among the players",
+            &key_of(&to),
+            on,
+            move |s| write(s, &to, (!on).then(|| json!(true))),
+        ));
+    }
     if who != "everyone" {
         body = body.child(order(k, doc, phase, &path));
+    }
+    if who == "each" {
         body = body.child(one_of(
             k,
             "It is over when",
@@ -380,20 +400,22 @@ fn card(
     }
     let chosen = ids(&phase["actions"]);
     let (to, held) = (format!("{path}/actions"), chosen.clone());
-    body = body
-        .child(chips(
-            k,
-            &to.clone(),
-            "Only these actions",
-            open,
-            &chosen,
-            "No player actions yet. Add one on the Engine page.",
-            move |s, id| write(s, &to, toggle(&held, id)),
-        ))
-        .child(paper::support(
-            k,
-            "With none chosen, a player can take any action in this phase.",
-        ));
+    if who != "opponents" {
+        body = body
+            .child(chips(
+                k,
+                &to.clone(),
+                "Only these actions",
+                open,
+                &chosen,
+                "No player actions yet. Add one on the Engine page.",
+                move |s, id| write(s, &to, toggle(&held, id)),
+            ))
+            .child(paper::support(
+                k,
+                "With none chosen, a player can take any action in this phase.",
+            ));
+    }
     if matches!(phase["until"].as_str(), Some("passed" | "in_a_row")) {
         let chosen = ids(&phase["after_pass"]);
         let (to, held) = (format!("{path}/after_pass"), chosen.clone());

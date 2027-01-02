@@ -1631,6 +1631,19 @@ pub(super) fn rule_at(
     node: &Value,
     kind: &'static str,
 ) -> El {
+    rule_about(s, k, path, (field, title), node, kind, false)
+}
+
+/// The same, for a rule that looks at one character after another when `each` is on.
+pub(super) fn rule_about(
+    s: &Studio,
+    k: &Kit,
+    path: &str,
+    (field, title): (&'static str, &str),
+    node: &Value,
+    kind: &'static str,
+    each: bool,
+) -> El {
     if !s.book_editable() {
         return column();
     }
@@ -1641,7 +1654,26 @@ pub(super) fn rule_at(
     };
     let none = Value::Null;
     let editor = Editor::new(s, k, &none, false);
-    editor.expression(&site, field, title, node, &Bindings::new(), kind, 0)
+    let known = match each {
+        true => compose::each(&Bindings::new(), "seat", ""),
+        false => Bindings::new(),
+    };
+    editor.expression(&site, field, title, node, &known, kind, 0)
+}
+
+/// A number kept under a name the author's own rows give it, such as a balance.
+pub(super) fn number_under(s: &Studio, k: &Kit, path: &str, title: &str, node: &Value) -> El {
+    if !s.book_editable() {
+        return column();
+    }
+    let site = Site {
+        procedure: BOOK.into(),
+        prefix: format!("w3-{}-", s.book.as_deref().unwrap_or("")),
+        path: format!("/{path}"),
+    };
+    let none = Value::Null;
+    let editor = Editor::new(s, k, &none, false);
+    editor.expr(&site, node, title, &Bindings::new(), "number", 0, None)
 }
 
 pub(super) use answers::played_in_answer;

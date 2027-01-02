@@ -24,7 +24,14 @@ pub const TEAM: &str = "team";
 /// Why a character that has left the game can do nothing.
 pub const OUT: &str = "You are out of the game";
 /// What is kept of this beside the order and the turn.
-pub const KEPT: [&str; 5] = ["out", "team", "role", "shown", "control"];
+pub const KEPT: [&str; 6] = [
+    "out",
+    "team",
+    "role",
+    "shown",
+    "control",
+    crate::opponents::KEPT,
+];
 
 fn rows<'a>(node: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
     node[key].as_array().into_iter().flatten()

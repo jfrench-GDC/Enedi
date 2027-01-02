@@ -751,6 +751,7 @@ impl Runner {
             if row["group"] != "cost"
                 || row["source"] == BOOST
                 || row["refunded"] == true
+                || row["closed"] == true
                 || !wanted.contains(&resource)
             {
                 continue;

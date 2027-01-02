@@ -56,6 +56,7 @@ mod older_rulebooks;
 mod older_rulebooks_restart;
 mod on_boards;
 mod open_pool;
+mod opponents;
 mod opposed;
 mod ore_resolve;
 mod osr_save;

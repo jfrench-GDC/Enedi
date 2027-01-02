@@ -33,6 +33,10 @@ pub fn offers(view: &str) -> Result<String, String> {
     if let Some(boards) = crate::boards::play::shown(view) {
         body["boards"] = boards;
     }
+    let opponents = crate::opponents::shown(view);
+    if !opponents.is_empty() {
+        body["opponents"] = json!(opponents);
+    }
     if view["score"].is_object() {
         body["score"] = view["score"].clone();
     }
@@ -391,8 +395,11 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
         .any(|row| row.get("id").and_then(Value::as_str) == Some(END_TURN))
     {
         let turn = turn(view);
+        // Nobody can act before an opponent that goes first, so anyone says go on.
+        let theirs = turn.as_ref().and_then(|now| now.opponent());
         let waits = turn
             .as_ref()
+            .filter(|_| theirs.is_none())
             .and_then(|now| now.waits(&actor, &view["seats"]));
         let closes = |pass| turn.clone().is_none_or(|now| now.end(&actor, pass).1 > 0);
         let blocked = |pass: bool| {
@@ -400,6 +407,8 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
                 TURN_BLOCKED.to_string()
             } else if let Some(waits) = &waits {
                 waits.clone()
+            } else if theirs.is_some() {
+                String::new()
             } else if let Some(owed) = turn.as_ref().and_then(|now| owed(view, &actor, now, pass)) {
                 owed
             } else if closes(pass) && crate::journeys::offer::foe_waits(view) {
@@ -408,8 +417,13 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
                 String::new()
             }
         };
-        actions.push(chip(END_TURN, "End turn", json!({}), &blocked(false)));
-        if turn.as_ref().is_some_and(|now| now.passes()) {
+        let says = if theirs.is_some() {
+            "Go on"
+        } else {
+            "End turn"
+        };
+        actions.push(chip(END_TURN, says, json!({}), &blocked(false)));
+        if theirs.is_none() && turn.as_ref().is_some_and(|now| now.passes()) {
             actions.push(chip(PASS, "Pass", json!({}), &blocked(true)));
         }
     }

@@ -14,6 +14,7 @@ mod commitments;
 mod contests;
 mod history;
 mod journey;
+mod opponents;
 mod payments;
 mod questions;
 mod responses;
@@ -485,6 +486,7 @@ pub fn apply_command(session: &str, command: &str) -> Result<String, String> {
         other => return Err(format!("unknown command {other}")),
     };
     let body = end_with_action(body)?;
+    let body = opponents::follow(body, command["actor"].as_str().unwrap_or(""))?;
     require_known_facts(&body, &command)?;
     Ok(finish_command(body, &session_value, &command).to_string())
 }
@@ -496,6 +498,7 @@ pub fn complete_command(body: &str, command: &str) -> Result<String, String> {
     require_schema(&command)?;
     // An action that stopped for a roll is complete only now.
     let body = end_with_action(body)?;
+    let body = opponents::follow(body, "")?;
     require_known_facts(&body, &command)?;
     let mut finished = with_receipt(body, &command);
     if let Some(rolls) = command.get("rolls") {
@@ -732,7 +735,14 @@ fn end_turn_body(session: &str, command: &Value) -> Result<Value, String> {
         return Err(crate::teams::OUT.into());
     }
     let mut whose = actor.to_string();
+    let acts_after =
+        !crate::turns::used(&session["document"]) && opponents::all_due(&mut session, actor);
     let over = match turns_of(&session) {
+        // Nobody's turn ends here: an opponent goes first, and somebody says go on.
+        Some(now) if now.opponent().is_some() => {
+            let mut runner = Runner::from_session(session)?;
+            return Ok(settled(&mut runner));
+        }
         Some(now) => {
             if let Some(reason) = now.waits(actor, &command["view"]["seats"]) {
                 return Err(reason);
@@ -751,6 +761,8 @@ fn end_turn_body(session: &str, command: &Value) -> Result<Value, String> {
             session["seating"]["turn"] = turn;
             over
         }
+        // The opponents still act in this round, and it is over after them.
+        None if acts_after => 0,
         None => 1,
     };
     // What lasts for rounds counts down when the round is over, not before.
@@ -774,18 +786,24 @@ fn end_with_action(mut body: Value) -> Result<Value, String> {
         return Ok(body);
     };
     let seat = now.over().unwrap_or("").to_string();
-    let (turn, over) = now.end(&seat, false);
+    let folds = table["seating"]["turn"]["folds"] == true;
+    let (turn, over) = now.end(&seat, folds);
     body["session"]["seating"]["turn"] = turn.clone();
     if over == 0 && !crate::scoring::used(&table["document"]) {
         return Ok(body);
     }
     table["seating"]["turn"] = turn;
+    rounds_over(body, table, &seat, over)
+}
+
+/// What lasts for rounds counts down after an action, which came to what it did.
+fn rounds_over(mut body: Value, table: Value, seat: &str, over: u64) -> Result<Value, String> {
     let mut runner = Runner::from_session(table)?;
     for _ in 0..over {
         runner.journey_turn()?;
         runner.tick();
     }
-    runner.judge(&seat, Some(over));
+    runner.judge(seat, Some(over));
     let mut ended = settled(&mut runner);
     for key in [
         "trace",
@@ -804,7 +822,9 @@ fn end_with_action(mut body: Value) -> Result<Value, String> {
 }
 
 /// Work out the order of a phase that goes by a number, once, as it begins.
-pub fn rank_turn(mut session: Value) -> Result<Value, String> {
+/// The opponents a game begins with are at the table by then.
+pub fn rank_turn(session: Value) -> Result<Value, String> {
+    let mut session = opponents::arrive(session)?;
     let Some(now) = turns_of(&session).filter(|now| now.unranked().is_some()) else {
         return Ok(session);
     };
@@ -1166,7 +1186,13 @@ fn require_aim(view: &Value, session: &Value, procedure: &str, aim: &str) -> Res
 }
 
 fn resume_body(session: &str, command: &Value, kind: &str) -> Result<Value, String> {
-    let session_value: Value = serde_json::from_str(session).map_err(|e| e.to_string())?;
+    let mut session_value: Value = serde_json::from_str(session).map_err(|e| e.to_string())?;
+    opponents::forget_lead(&mut session_value);
+    let session = &session_value.to_string();
+    let theirs = opponents::in_hand(&session_value);
+    if theirs && kind == "cancel" {
+        return Err("This question needs an answer".into());
+    }
     let mut choice = if kind == "cancel" {
         let mut choice = json!({"option": "cancel"});
         if let Some(actor) = command
@@ -1191,7 +1217,7 @@ fn resume_body(session: &str, command: &Value, kind: &str) -> Result<Value, Stri
         if let Some(aim) = aimed
             .or_else(|| session_value.get("aim"))
             .and_then(Value::as_str)
-            .filter(|id| !id.is_empty())
+            .filter(|id| !id.is_empty() && !theirs)
         {
             let procedure = session_value
                 .pointer("/frames/0/id")
@@ -1622,6 +1648,12 @@ pub fn resume_value(
     } else {
         session
     };
+    let by = json_str(&data["frames"][0]["actor"]);
+    let done = resumed(data, choice, break_after_pay)?;
+    opponents::follow(done, &by)
+}
+
+fn resumed(data: Value, choice: &Value, break_after_pay: bool) -> Result<Value, String> {
     let pause = data.get("pause").cloned().unwrap_or(Value::Null);
     let mut token = format!(
         "{}:{}:{}",
@@ -3806,7 +3838,8 @@ impl Runner {
                 .map(json_str)
                 .unwrap_or_default();
             let refunded = self.mutations[index].get("refunded") == Some(&json!(true));
-            if refunded || !group_set.iter().any(|g| g == &group) {
+            let closed = self.mutations[index]["closed"] == true;
+            if refunded || closed || !group_set.iter().any(|g| g == &group) {
                 continue;
             }
             let key = self.mutations[index]

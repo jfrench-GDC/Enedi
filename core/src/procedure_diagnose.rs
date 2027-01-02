@@ -148,6 +148,7 @@ const DOC_KEYS: &[&str] = &[
     "derived",
     "modifiers",
     "pots",
+    "opponents",
     "tricks",
     "groups",
     "climbs",
@@ -645,6 +646,7 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
         }
     }
     scoring(document, &mut diags);
+    opponents(document, &mut diags);
     let events = crate::responses::events(document);
     let named: BTreeSet<&str> = (procedures.iter())
         .filter(|row| !row["responds"].is_null())
@@ -1055,6 +1057,37 @@ fn scoring(document: &Value, diags: &mut Vec<Diagnostic>) {
             let text =
                 "players cannot see this number, so show the line at the end or keep it secret";
             diags.push(diag(&at, text));
+        }
+    }
+}
+
+/// The opponents that play by rules, and every condition and number they go by.
+fn opponents(document: &Value, diags: &mut Vec<Diagnostic>) {
+    for (at, text) in crate::opponents::faults(document) {
+        diags.push(diag(&at, text));
+    }
+    let mut known = always_there(document);
+    for row in rows(document, "resources") {
+        let id = text_of(&row["id"]);
+        known.insert(format!("aim.resource.{id}"), "number".into());
+    }
+    for row in rows(document, "zones") {
+        known.insert(format!("zone.{}", text_of(&row["id"])), "collection".into());
+    }
+    let table = crate::teams::names(document).into_iter();
+    for (name, _) in table.chain(crate::turns::refs(document)) {
+        known.insert(name, "number".into());
+    }
+    known.insert("seats.in".into(), "number".into());
+    for (at, node, want, each) in crate::opponents::read_in(document) {
+        let mut env = known.clone();
+        if each {
+            env.insert(crate::selection::ITEM.into(), "seat".into());
+        } else {
+            env.retain(|name, _| !name.starts_with("aim."));
+        }
+        if value_type(node, &env, &at, diags) != want {
+            diags.push(diag(&at, &format!("this needs a {want}")));
         }
     }
 }
