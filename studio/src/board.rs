@@ -1905,21 +1905,33 @@ fn paint_card(s: &Studio, k: &Kit, card: Card, place_hits: &[(String, f32, f32, 
                 .min_w(0.0),
         );
     }
-    if let Press::Place(id) | Press::Keep(id) | Press::Enter(id) = &card.press {
-        let here = s
+    let here = match &card.press {
+        Press::Place(id) | Press::Keep(id) | Press::Enter(id) => s
             .open_scenario()
-            .map(|scene| here_line(scene, id))
-            .unwrap_or_default();
-        if !here.is_empty() {
-            body = body.child(el().grow(1.0)).child(
-                text(here)
+            .map(|scene| (id.clone(), here_line(scene, id)))
+            .filter(|(_, line)| !line.is_empty()),
+        _ => None,
+    };
+    // Keep the occupancy line on the card. Title and description may clip; the count may not.
+    let body = if let Some((id, line)) = here {
+        col()
+            .w_full()
+            .min_w(0.0)
+            .min_h(0.0)
+            .grow(1.0)
+            .gap(2.0)
+            .child(body.grow(1.0).min_h(0.0).clip_soft(0.0))
+            .child(
+                text(line)
                     .font(k.ty.small)
                     .color(shell::color("#6B4A1E"))
                     .w_full()
-                    .min_w(0.0),
-            );
-        }
-    }
+                    .min_w(0.0)
+                    .key(format!("place-count-{id}")),
+            )
+    } else {
+        body
+    };
     let mut node = col()
         .absolute(card.x, card.y)
         .size(card.w, card.h)
@@ -2836,5 +2848,79 @@ mod tests {
         let k = crate::shell::theme();
         let _ = crate::stats::sidebar(&s, &k);
         let _ = crate::stats::canvas(&s, &k);
+    }
+
+    #[test]
+    fn a_place_card_keeps_its_occupancy_count_inside_the_card() {
+        use rune::{Env, Runtime};
+
+        let mut neighbour = place("the-causeway", &["the-dock"], &[]);
+        neighbour.name = "The Causeway".into();
+        neighbour.description =
+            "Stone stairs up from the water, still in the red mist. A ruined kiosk stands at the end."
+                .into();
+        let mut dock = place("the-dock", &["the-causeway"], &[]);
+        dock.name = "The Slipway".into();
+        dock.description =
+            "Weathered planks under a dock lamp, the hull knocking the pilings.".into();
+        let mut s = Studio::sample();
+        s.scenarios = vec![Scenario {
+            items: vec![
+                crate::model::Item {
+                    id: "receipt".into(),
+                    name: "Lodging Receipt".into(),
+                    at: "the-causeway".into(),
+                    ..Default::default()
+                },
+                crate::model::Item {
+                    id: "key".into(),
+                    name: "Kiosk Door Key".into(),
+                    at: "the-causeway".into(),
+                    ..Default::default()
+                },
+            ],
+            people: vec![crate::model::Person {
+                id: "hale".into(),
+                name: "Hale".into(),
+                place: "the-dock".into(),
+                ..Default::default()
+            }],
+            starting: "the-dock".into(),
+            ending: "the-causeway".into(),
+            ..scene(vec![dock, neighbour])
+        }];
+        s.choose_scenario(&s.scenarios[0].id.clone());
+        s.enter_place("the-dock");
+        let mut rt = Runtime::new(
+            s,
+            |s, _| {
+                let k = Kit::neutral(false);
+                let mut layer = vec![];
+                panes(s, &k, &mut layer).1
+            },
+            (1100.0, 800.0),
+            Env {
+                system_dark: true,
+                scale: 1.0,
+            },
+        );
+        rt.frame(0.0);
+        let (card, _) = rt
+            .presented("graph-place-the-causeway")
+            .expect("the neighbour place card is drawn");
+        let (count, _) = rt
+            .presented("place-count-the-causeway")
+            .expect("the neighbour card shows who and what is there");
+        let card_bottom = card[1] + card[3];
+        let count_bottom = count[1] + count[3];
+        assert!(
+            count[1] >= card[1] && count_bottom <= card_bottom + 0.5,
+            "occupancy {count:?} stays inside card {card:?}"
+        );
+        assert!(
+            count[3] > 8.0,
+            "the occupancy line is fully drawn, height {}",
+            count[3]
+        );
     }
 }

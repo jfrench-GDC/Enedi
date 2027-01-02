@@ -2126,7 +2126,8 @@ fn draft_select(
         .map(|edit| edit.text.as_str())
         .unwrap_or_default();
     let write = key.to_string();
-    let control = select(
+    // A choice in the panel shows its name above it, as a line or an area does.
+    select(
         k,
         s,
         layer,
@@ -2135,13 +2136,29 @@ fn draft_select(
         current,
         options,
         move |s, value| s.set_draft(&write, value),
-    );
-    // A choice in the panel shows its name above it, as a line or an area does.
-    // Pages that title their own choices call `select` and get it bare.
-    Field::new().label(label).control(control).build(k)
+    )
 }
 
+/// A choice with its name above it. Pages that already title the control call [`select_bare`].
 fn select(
+    k: &Kit,
+    s: &Studio,
+    layer: &mut Vec<El>,
+    label: &str,
+    id: &str,
+    current: &str,
+    options: Vec<(String, String)>,
+    choose: impl Fn(&mut Studio, &str) + Clone + 'static,
+) -> El {
+    let control = select_bare(k, s, layer, label, id, current, options, choose);
+    Field::new()
+        .label(label)
+        .control(control)
+        .build(k)
+        .key(format!("inspect-field-{id}"))
+}
+
+fn select_bare(
     k: &Kit,
     s: &Studio,
     layer: &mut Vec<El>,
@@ -2792,5 +2809,126 @@ mod tests {
         }
         rt.state.commit_selection();
         assert_eq!(routes(&rt).knife, crate::model::KnifeRoutes::default());
+    }
+
+    #[test]
+    fn bare_inspector_choices_keep_their_names() {
+        let mut rt = runtime();
+        rt.state
+            .open_scenario_mut()
+            .unwrap()
+            .people
+            .push(crate::model::Person {
+                id: "maren".into(),
+                name: "Maren".into(),
+                place: "here".into(),
+                ..Default::default()
+            });
+        rt.state.select_person("maren");
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+        let (portrait, _) = rt
+            .presented("inspect-field-portrait")
+            .expect("Portrait keeps its name above the choice");
+        assert!(
+            portrait[3] > 40.0,
+            "Portrait field is labelled, height {}",
+            portrait[3]
+        );
+
+        rt.state.select_place("here");
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+        press(&mut rt, "inspector-tab-Doors");
+        let (connect, _) = rt
+            .presented("inspect-field-exit:here")
+            .expect("Connect to keeps its name above the choice");
+        assert!(
+            connect[3] > 40.0,
+            "Connect to field is labelled, height {}",
+            connect[3]
+        );
+    }
+
+    #[test]
+    fn a_narrow_character_sheet_names_its_row_choices() {
+        let mut s = Studio::sample();
+        s.scenarios = vec![Scenario {
+            id: "sheet-test".into(),
+            title: "Sheet test".into(),
+            ruleset: String::new(),
+            file: String::new(),
+            source_yaml: String::new(),
+            source_journal: None,
+            play: Default::default(),
+            description: String::new(),
+            setup: String::new(),
+            voice: String::new(),
+            credit: Default::default(),
+            built_in: false,
+            art: String::new(),
+            starting: "here".into(),
+            ending: String::new(),
+            places: vec![Place {
+                id: "here".into(),
+                name: "Here".into(),
+                ..Default::default()
+            }],
+            items: vec![],
+            people: vec![
+                crate::model::Person {
+                    id: "wren".into(),
+                    name: "Wren".into(),
+                    place: "here".into(),
+                    sheet: crate::model::CharacterSheet {
+                        rows: [(
+                            "knows".into(),
+                            vec![[("person".into(), "halven".into())].into()],
+                        )]
+                        .into(),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+                crate::model::Person {
+                    id: "halven".into(),
+                    name: "Halven".into(),
+                    place: "here".into(),
+                    ..Default::default()
+                },
+            ],
+            facts: vec![],
+            aims: vec![],
+            threats: vec![],
+            sheets: vec![],
+            reactions: Vec::new(),
+        }];
+        s.choose_scenario("sheet-test");
+        s.open_character_sheet("wren");
+        s.sheet_width = 400.0;
+        let mut rt = Runtime::new(
+            s,
+            |s, _| {
+                let mut layer = vec![];
+                crate::inspect::character::page(s, &mut layer)
+                    .unwrap_or_else(col)
+                    .children(layer)
+            },
+            (400.0, 2400.0),
+            Env {
+                system_dark: true,
+                scale: 1.0,
+            },
+        );
+        rt.frame(0.0);
+        let key = crate::model::cell_key("knows", 0, "person");
+        let (field, _) = rt
+            .presented(&format!("inspect-field-{key}"))
+            .expect("a narrow sheet names the Person choice");
+        assert!(
+            field[3] > 40.0,
+            "Person choice is labelled on a narrow sheet, height {}",
+            field[3]
+        );
     }
 }

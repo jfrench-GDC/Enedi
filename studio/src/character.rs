@@ -9,7 +9,7 @@ use enedi_core::character_brief::{Brief, Part, brief};
 use rune::{El, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, Kit, SidebarRow, SidebarSection, TextArea, TextInput};
 
-use super::{pair, portrait_choice, select};
+use super::{pair, portrait_choice, select, select_bare};
 use crate::model::{Person, Scenario, SheetRow, Studio, cell_key, place_key, word_key};
 use crate::{icons, paper, shell};
 
@@ -212,7 +212,7 @@ impl Page<'_> {
                 ]))
                 .child(self.across(vec![
                     self.area("In short", "short_description", ""),
-                    self.titled("Portrait", portrait_choice(&self.k, self.s, layer)),
+                    portrait_choice(&self.k, self.s, layer),
                 ])),
             "looks" => part
                 .child(self.note("Anyone who can see {them} knows this."))
@@ -340,16 +340,9 @@ impl Page<'_> {
             let sheets = self.scene.sheets.iter();
             options.extend(sheets.map(|row| (row.id.clone(), format!("{} (player)", row.name))));
             let key = cell_key("knows", at, "person");
-            let who = select(
-                &self.k,
-                self.s,
-                layer,
-                "Person",
-                &key,
-                chosen,
-                options,
-                move |s, id| s.set_character_cells("knows", at, &[("person", id)]),
-            );
+            let who = self.pick(layer, "Person", &key, chosen, options, move |s, id| {
+                s.set_character_cells("knows", at, &[("person", id)])
+            });
             let theirs = if self.scene.people.iter().any(|row| row.id == chosen) {
                 self.cell("They feel", "knows", at, "theirs")
             } else if chosen.is_empty() {
@@ -557,9 +550,7 @@ impl Page<'_> {
                 ("stored", at) if !at.is_empty() => format!("stored {at}"),
                 (kept, _) => kept.to_string(),
             };
-            let spot = select(
-                &self.k,
-                self.s,
+            let spot = self.pick(
                 layer,
                 "Where",
                 &cell_key("hidden_things", at, "where"),
@@ -683,7 +674,7 @@ impl Page<'_> {
         options[0] = pair("", "Nowhere yet");
         self.titled(
             label,
-            select(
+            select_bare(
                 &self.k,
                 self.s,
                 layer,
@@ -706,9 +697,7 @@ impl Page<'_> {
         options: Vec<(String, String)>,
     ) -> El {
         let now = self.rows(list).get(at).map_or("", |row| cell(row, field));
-        select(
-            &self.k,
-            self.s,
+        self.pick(
             layer,
             label,
             &cell_key(list, at, field),
@@ -716,6 +705,23 @@ impl Page<'_> {
             options,
             move |s, id| s.set_character_cells(list, at, &[(field, id)]),
         )
+    }
+
+    /// A row choice. Wide pages name the columns above; a narrow page has no headings.
+    fn pick(
+        &self,
+        layer: &mut Vec<El>,
+        label: &str,
+        id: &str,
+        current: &str,
+        options: Vec<(String, String)>,
+        choose: impl Fn(&mut Studio, &str) + Clone + 'static,
+    ) -> El {
+        if self.narrow {
+            select(&self.k, self.s, layer, label, id, current, options, choose)
+        } else {
+            select_bare(&self.k, self.s, layer, label, id, current, options, choose)
+        }
     }
 
     fn cell(&self, label: &str, list: &str, at: usize, field: &str) -> El {
