@@ -1077,6 +1077,8 @@ const TOPICS: &[(&str, &str)] = &[
     ("fight", "Fight"),
     ("cards", "Card play"),
     ("tricks", "Tricks"),
+    ("groups", "Groups"),
+    ("deals", "Deals"),
     ("try", "Try it"),
 ];
 
@@ -1283,7 +1285,10 @@ fn write(s: &mut Studio, path: &str, value: Option<Value>) {
     }
     let mut doc = Value::Object(document_map(s));
     put(&mut doc, &steps, value);
-    if !matches!(steps[0], "turns" | "tricks") {
+    if !matches!(
+        steps[0],
+        "turns" | "tricks" | "groups" | "climbs" | "layouts"
+    ) {
         doc["journeys"]["version"] = json!(journeys::VERSION);
     }
     if let Some(map) = doc.as_object_mut() {
@@ -2553,6 +2558,10 @@ pub(super) fn page(s: &Studio, k: &Kit) -> El {
         body = body.child(rounds::page(s, k, &doc));
     } else if open == "tricks" {
         body = body.child(cards::page(s, k, &doc));
+    } else if open == "groups" {
+        body = body.child(cards::groups::page(s, k, &doc));
+    } else if open == "deals" {
+        body = body.child(cards::deals::page(s, k, &doc));
     } else if open == "travel" {
         body = body.child(travel(s, k, &doc));
     } else {
@@ -3041,7 +3050,10 @@ fn screen(k: &Kit, panel: &Value) -> El {
         let mut line = if cards.is_empty() {
             format!("{name}: {} cards", pile["count"])
         } else {
-            format!("{name}: {}", cards.join(", "))
+            format!(
+                "{name}: {}",
+                enedi_core::card_layouts::line(&pile["cards"], &cards)
+            )
         };
         if let Some(says) = pile["says"].as_str() {
             line.push_str(&format!(" · {says}"));

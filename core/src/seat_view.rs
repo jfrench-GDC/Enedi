@@ -381,9 +381,7 @@ pub fn view(campaign: &Value, seat: &str, kind: &str, pending: &Value) -> Result
         view["turns"] = document["turns"].clone();
         view["seating"] = kept["seating"].clone();
     }
-    if crate::card_play::used(&document) {
-        view["tricks"] = document["tricks"].clone();
-    }
+    crate::card_play::carry(&document, &mut view);
     for part in ["seats", "scene_actors"] {
         for at in 0..view[part].as_array().map_or(0, Vec::len) {
             let row = &view[part][at];

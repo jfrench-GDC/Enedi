@@ -1053,6 +1053,13 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
             if !named && step["new"] != true {
                 return Err("Unavailable card".into());
             }
+        } else if op == "shuffle" {
+            for key in ["zone", "into"] {
+                let zone = step[key].as_str();
+                if zone.is_some_and(|zone| pile(view, zone).is_none()) {
+                    return Err("Missing card zone".into());
+                }
+            }
         } else if op == "draw" || op == "move" {
             // A picked card can be taken from wherever it lies.
             let anywhere = op == "move" && picked(&step["card"]) && step["from"].is_null();
@@ -1197,6 +1204,9 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
                 | "journey"
                 | "turn"
                 | "trick"
+                | "send"
+                | "climb"
+                | "lay"
                 | "gather"
                 | "select"
                 | "recheck"

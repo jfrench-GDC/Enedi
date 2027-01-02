@@ -5,6 +5,13 @@
 use super::*;
 use crate::procedure_ui::piles::{icon_options, pile_name};
 
+#[path = "procedure_card_deals.rs"]
+pub(super) mod deals;
+#[path = "procedure_card_groups.rs"]
+pub(super) mod groups;
+
+/// What a list of marks says while the cards have none.
+const NO_MARKS: &str = "Cards have no marks yet. Make a set of cards below.";
 const FOLLOW: &[(&str, &str)] = &[
     ("suit", "The suit that was led"),
     ("trump", "The suit that was led, or else a trump"),
@@ -303,10 +310,7 @@ fn card(s: &Studio, k: &Kit, doc: &Value, row: &Value, at: usize) -> El {
     };
     let (held, path_suits) = (suits.clone(), to("suits"));
     let low = row["low"] == true;
-    let (to_low, no_marks) = (
-        to("low"),
-        "Cards have no marks yet. Make a set of cards below.",
-    );
+    let (to_low, no_marks) = (to("low"), NO_MARKS);
     let mut body = pickers::card(k, name, &key_of(&path))
         .child(typed(s, k, &to("label"), "Name", name))
         .child(chips(

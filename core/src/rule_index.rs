@@ -795,6 +795,9 @@ impl Reader {
             "cards",
             "tokens",
             "tricks",
+            "groups",
+            "climbs",
+            "layouts",
             "facts",
             "procedures",
             "ends",
@@ -1108,6 +1111,16 @@ impl Reader {
                 self.field(from, Changes, &["conditions"], step, key, path);
             }
             "call" | "wait" => link(self, "procedure", Calls, &["procedures"]),
+            "send" => {
+                link(self, "from", Changes, ZONES);
+                link(self, "to", Changes, ZONES);
+                self.card(from, Reads, step, "beside", path);
+            }
+            "climb" => link(self, "of", Changes, &["climbs"]),
+            "lay" => {
+                link(self, "of", Changes, &["layouts"]);
+                self.card(from, Reads, step, "onto", path);
+            }
             "trick" => {
                 link(self, "trick", Changes, &["tricks"]);
                 self.card(from, Reads, step, "card", path);
@@ -1518,6 +1531,20 @@ impl Reader {
                 let at = under(&under(&under(doc, list), at), "when");
                 self.field(&from, Needs, &["resources"], &row["when"], "resource", &at);
                 self.field(&from, Needs, &["tracks"], &row["when"], "track", &at);
+            }
+        }
+        for list in ["climbs", "layouts"] {
+            for (at, row) in rows(document, list) {
+                let from = format!("{list}.{}", named(row, "id").unwrap_or(""));
+                let at = under(&under(doc, list), at);
+                for key in ["hand", "table", "taken"] {
+                    self.field(&from, Changes, &["zones"], row, key, &at);
+                }
+                let shapes = under(&at, "groups");
+                for (n, shape) in row["groups"].as_array().into_iter().flatten().enumerate() {
+                    let id = shape.as_str().unwrap_or("");
+                    self.to(&from, Reads, &["groups"], id, &under(&shapes, n));
+                }
             }
         }
         for (at, row) in rows(document, "tricks") {

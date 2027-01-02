@@ -294,3 +294,24 @@ fn a_hand_that_starts_empty_can_be_dealt_to_at_once() {
     let left: Vec<&Value> = left.map(|row| &row["count"]).collect();
     assert_eq!(left, [1, 1], "{panel}");
 }
+
+#[test]
+fn a_hand_used_for_playing_groups_is_shown_to_its_player() {
+    let steps = json!([
+        {"op": "select", "as": "cards", "prompt": "Which?", "from": "zone.hand"},
+        {"op": "climb", "of": "round", "cards": {"picked": "cards"}}]);
+    let mut doc = book(
+        steps,
+        json!({
+            "cards": [{"id": "map", "label": "A torn map", "icons": {"rank": 1}}],
+            "zones": [
+                {"id": "desk", "visibility": "public", "owner": "shared", "initial": []},
+                {"id": "won", "visibility": "public", "owner": "personal", "initial": []},
+                {"id": "hand", "visibility": "owner", "owner": "personal", "initial": ["map"]}],
+            "groups": [{"id": "one", "like": "same", "rank": "rank", "most": 1}],
+            "climbs": [{"id": "round", "hand": "hand", "table": "desk", "taken": "won",
+                "groups": ["one"]}]}),
+    );
+    doc.as_object_mut().unwrap().remove("journeys");
+    assert_eq!(pile(&sit(&doc), "hand"), ["A torn map"]);
+}

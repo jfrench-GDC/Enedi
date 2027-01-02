@@ -108,7 +108,10 @@ pub(super) const STEPS: &[(&str, &str)] = &[
     ("exchange", "Swap two cards"),
     ("exhaust", "Exhaust a card"),
     ("ready", "Ready a card"),
+    ("send", "Send cards to a pile"),
     ("trick", "Play a card to a trick"),
+    ("climb", "Play cards in a climb, or pass"),
+    ("lay", "Lay cards down in a group"),
     ("token_draw", "Draw a token"),
     ("token_transfer", "Give a token to someone"),
     ("token_face", "Turn a token to a face"),
@@ -259,6 +262,35 @@ pub(super) fn entries(op: &str) -> &'static [Entry] {
             entry!("ability", "Ability", Name),
             entry!("target", "Who gains it", Special),
         ],
+        "send" => &[
+            entry!("from", "Take cards from", Pick(Of::Zones)),
+            entry!("cards", "Which cards", Special),
+            entry!("to", "Put them in", Pick(Of::Zones)),
+            entry!("seat", "Whose pile", Special),
+            entry!(
+                "at",
+                "Where in the pile",
+                First(&[
+                    ("last", "Drawn last"),
+                    ("next", "Drawn next"),
+                    ("before", "Before a card"),
+                    ("after", "After a card"),
+                ])
+            ),
+            entry!("beside", "Which card", Special),
+            entry!("turned", "Turn their order round", Flag(false)),
+        ],
+        "climb" => &[
+            entry!("of", "Which climb", Special),
+            entry!("pass", "The player passes", Flag(false)),
+            entry!("cards", "Cards to play", Special),
+            entry!("as", "Name of the winner", Name),
+        ],
+        "lay" => &[
+            entry!("of", "Where", Special),
+            entry!("cards", "Cards to lay down", Special),
+            entry!("onto", "Add them to the group with", Special),
+        ],
         "trick" => &[
             entry!("trick", "Which trick", Special),
             entry!("card", "Card to play", Special),
@@ -333,6 +365,8 @@ fn matters(step: &Value, key: &str) -> bool {
         }
         ("gather" | "select", _) => compose::matters(step, key),
         ("place", "as") => step["new"] == true,
+        ("send", "beside") => matches!(through(step, "at"), "before" | "after"),
+        ("climb", "cards") => step["pass"] != true,
         ("amend", "as") => false,
         // The words come from an earlier answer.
         ("place" | "amend", "label") => !step["label"]["ref"].is_string(),
@@ -478,6 +512,13 @@ pub(super) fn fresh(
         "branch" => json!({"op":"branch", "when":literal("boolean",0), "then":[], "else":[]}),
         "repeat" => json!({"op":"repeat", "max":2, "steps":[]}),
         "turn" => json!({"op":"turn", "do":"again"}),
+        "send" => {
+            json!({"op":"send", "cards":{"first":literal("number",1)}, "from":zone, "to":other})
+        }
+        "climb" => {
+            json!({"op":"climb", "of":first("climbs"), "cards":{"picked":""}, "as":name})
+        }
+        "lay" => json!({"op":"lay", "of":first("layouts"), "cards":{"picked":""}}),
         "trick" => {
             json!({"op":"trick", "trick":first("tricks"), "card":{"ref":""}, "as":name})
         }
@@ -1320,6 +1361,12 @@ impl Editor<'_> {
             }
             ("turn", "do") => self.turn_does(site, step, label),
             ("turn", "target") => self.turn_of(site, step, label, known),
+            ("climb" | "lay", "of") => self.played_in(site, step, label),
+            ("climb" | "lay", "cards") => self.picked_cards(site, step, label, known),
+            ("lay", "onto") => self.onto(site, step, label, known),
+            ("send", "cards") => self.sent_cards(site, step, label, known),
+            ("send", "seat") => self.sent_to(site, step, label, known),
+            ("send", "beside") => self.beside(site, step, label, known),
             ("trick", "trick") => self.trick_played(site, step, label),
             ("trick", "card") => self.trick_card(site, step, label, known),
             ("token_transfer", "to") | ("unlock", "target") => {
@@ -2129,6 +2176,7 @@ mod tests {
                 | "target"
                 | "token_draw"
                 | "trick"
+                | "climb"
                 | "gather"
                 | "select"
         )

@@ -222,9 +222,10 @@ impl Desk {
             "known_facts": self.known(actor), "scenario_facts": self.story_facts(),
             "done_procs": kept("done_procs", json!([])), "dice": self.dice(),
             "journeys": self.document["journeys"], "journey": self.journey(),
-            "turns": self.document["turns"], "tricks": self.document["tricks"],
+            "turns": self.document["turns"],
             "seating": {"order": self.seats(), "turn": self.turn()},
         });
+        crate::card_play::carry(&self.document, &mut view);
         if let Some(open) = &self.open {
             let mut open = open.clone();
             if open["pause"]["pick"].is_object() {
