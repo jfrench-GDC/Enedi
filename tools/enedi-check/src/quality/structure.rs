@@ -51,8 +51,10 @@ fn dependencies(manifest: &toml::Table) -> Vec<String> {
                 let real = value.get("package").and_then(toml::Value::as_str);
                 real.unwrap_or(name).to_string()
             }));
-        } else if key == "target" || key.starts_with("cfg(") {
-            names.extend(dependencies(table));
+        } else if key == "target" {
+            // A system by its name, such as x86_64-pc-windows-msvc, or by a cfg(...) rule.
+            let systems = table.values().filter_map(toml::Value::as_table);
+            names.extend(systems.flat_map(dependencies));
         }
     }
     names
@@ -154,6 +156,15 @@ mod tests {
     #[test]
     fn this_repository_keeps_the_rules_in_the_core() {
         assert_eq!(faults(&repo()), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn a_dependency_of_one_system_is_read() {
+        let manifest = "[dependencies]\na = \"1\"\n[target.'cfg(unix)'.dependencies]\nb = \"1\"\n\
+            [target.x86_64-pc-windows-msvc.dependencies]\nc = { package = \"rune\" }\n\
+            [dev-dependencies]\nd = \"1\"\n";
+        let names = dependencies(&manifest.parse().unwrap());
+        assert_eq!(names, ["a", "b", "rune"]);
     }
 
     #[test]
