@@ -799,6 +799,8 @@ impl Reader {
             "modifiers",
             "pots",
             "surfaces",
+            "canvases",
+            "props",
             "conditions",
             "zones",
             "dice",
@@ -1143,6 +1145,8 @@ impl Reader {
             }
             "advance" => link(self, "track", Changes, &["tracks"]),
             "launch" => link(self, "surface", Changes, &["surfaces"]),
+            "sketch" => link(self, "canvas", Changes, &["canvases"]),
+            "physical" => link(self, "thing", Changes, &["props"]),
             "pot" => {
                 link(self, "pot", Changes, &["pots"]);
                 link(self, "resource", Changes, RES);

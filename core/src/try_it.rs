@@ -250,6 +250,7 @@ fn scene(document: &Value, procedure: &str, actor: &str, target: &str) -> Value 
         "profile": profile,
         "derived": rows("derived"), "modifiers": rows("modifiers"),
         "pots": rows("pots"), "surfaces": rows("surfaces"),
+        "canvases": rows("canvases"), "props": rows("props"),
         "conditions": [],
         "values": {},
     })

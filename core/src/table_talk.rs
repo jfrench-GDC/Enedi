@@ -155,7 +155,7 @@ pub fn log(kept: &Value, seat: Option<&str>, name: impl Fn(&str) -> String) -> V
 }
 
 /// Whether this seat had a say in a result that only those seats may read.
-fn readable(row: &Value, seat: &str) -> bool {
+pub(crate) fn readable(row: &Value, seat: &str) -> bool {
     let to = row["to"].as_array();
     to.is_none_or(|to| to.iter().any(|name| name == seat))
 }
@@ -267,14 +267,25 @@ fn line(said: &Value, name: &impl Fn(&str) -> String) -> Option<String> {
     Some(line)
 }
 
+/// Whether any step under this node is like that.
+pub fn any_step(node: &Value, like: impl Fn(&Value) -> bool + Copy) -> bool {
+    match node {
+        Value::Object(map) => {
+            (map.contains_key("op") && like(node))
+                || map.values().any(|child| any_step(child, like))
+        }
+        Value::Array(rows) => rows.iter().any(|row| any_step(row, like)),
+        _ => false,
+    }
+}
+
 /// Whether somebody this step asks or tells is whoever the action is aimed at.
 pub fn needs_aim(step: &Value) -> bool {
     let target = |who: &Value| who == "target";
+    let asks = |step: &Value| ["by", "agree"].iter().any(|key| target(&step[*key]["who"]));
     match step["op"].as_str() {
-        Some("observe") => {
-            let asked = ["by", "agree"].iter().any(|key| target(&step[*key]["who"]));
-            asked || target(&step["whose"]) || target(&step["judge"])
-        }
+        Some("observe") => asks(step) || target(&step["whose"]) || target(&step["judge"]),
+        Some("sketch" | "physical") => asks(step),
         Some("choice") => target(&step["tell"]["who"]),
         _ => false,
     }
@@ -419,6 +430,8 @@ pub fn lines(applied: &Value, heard: usize, name: impl Fn(&str) -> String) -> Ve
         .filter_map(|event| match event["id"].as_str()? {
             "observed" => told(event, &name),
             "launched" => crate::skill_tests::told(event, &name),
+            "sketched" => crate::sketches::told(event, &name),
+            "stood" => crate::props::told(event, &name),
             "signalled" => {
                 let to = event["payload"]["to"].as_array()?.iter();
                 let to: Vec<String> = to.filter_map(Value::as_str).map(&name).collect();
@@ -504,6 +517,7 @@ pub fn hide(value: &mut Value, seat: &str) {
                 let left = json!({"what": all["what"], "to": all["to"]});
                 map.insert("payload".into(), left);
             }
+            crate::sketches::hide(map, seat);
             if map.get("talk").is_some_and(|talk| !readable(talk, seat)) {
                 map.insert("talk".into(), Value::Null);
                 map.insert(

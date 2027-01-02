@@ -36,6 +36,17 @@ pub fn offers(view: &str) -> Result<String, String> {
     if let Some(journey) = crate::journeys::offer::summary(view) {
         body["journey"] = journey;
     }
+    let sees = (view["kind"] != "gm").then(|| view["actor"].as_str().unwrap_or(""));
+    let drawings = crate::sketches::shown(&view["canvases"], &view["drawings"], sees, |seat| {
+        name_of(view, seat)
+    });
+    if !drawings.is_empty() {
+        body["drawings"] = json!(drawings);
+    }
+    let things = crate::props::lines(view, &view["physical"], |seat| name_of(view, seat));
+    if !things.is_empty() {
+        body["things"] = json!(things);
+    }
     let told = view["actor"].as_str().unwrap_or("").to_string();
     let told = crate::table_talk::shown(&view["signals"], &told, |seat| name_of(view, seat));
     if !told.is_empty() {
@@ -325,7 +336,7 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
         if let Some(rows) = crate::commitments::offers(&pause, &actor, &decision) {
             actions.extend(rows.iter().map(|row| {
                 let mut press = chip(&text(row.get("id")), &text(row.get("label")), json!({}), "");
-                for key in ["write", "number"] {
+                for key in ["write", "number", "sketch"] {
                     if !row[key].is_null() {
                         press[key] = row[key].clone();
                     }
@@ -744,6 +755,11 @@ fn blocked(view: &Value, actor: &str, row: &Value) -> Result<String, String> {
     }
     if let Some(reason) = crate::commitments::blocked(&view["sealed"], row, actor) {
         return Ok(reason.into());
+    }
+    if let Some(reason) = crate::props::blocked(view, &view["physical"], row)
+        .or_else(|| crate::sketches::blocked(&view["drawings"], row, actor))
+    {
+        return Ok(reason);
     }
     if let Some(reason) = crate::table_talk::blocked(&view["observed"], row, actor) {
         return Ok(reason);
@@ -1475,6 +1491,8 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
                 | "unseal"
                 | "observe"
                 | "launch"
+                | "physical"
+                | "sketch"
                 | "trick"
                 | "gather"
                 | "select"

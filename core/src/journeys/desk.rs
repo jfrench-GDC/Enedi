@@ -283,6 +283,12 @@ impl Desk {
         view["observed"] = kept("observed", Value::Null);
         view["signals"] = kept("signals", Value::Null);
         view["boards"] = kept("boards", Value::Null);
+        for part in ["drawings", "physical"] {
+            view[part] = kept(part, Value::Null);
+        }
+        for part in ["canvases", "props"] {
+            view[part] = self.document[part].clone();
+        }
         view["surfaces"] = self.document["surfaces"].clone();
         if let Some(open) = &self.open {
             let mut open = open.clone();
@@ -530,7 +536,10 @@ impl Desk {
                 .rsplit('-')
                 .next()
                 .and_then(|at| at.parse::<usize>().ok());
-            let pressed = json!({"actor": actor, "text": words});
+            let mut pressed = json!({"actor": actor, "text": words});
+            if action.ends_with("-sketch") {
+                pressed["picked"] = serde_json::from_str(words).unwrap_or(Value::Null);
+            }
             let sealed = crate::commitments::pressed(&open["pause"], "try", action, &pressed);
             let choice = if let Some(choice) = sealed {
                 choice

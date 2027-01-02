@@ -2991,6 +2991,8 @@ const PROCEDURE_OPS: &[&str] = &[
     "each_answer",
     "observe",
     "launch",
+    "physical",
+    "sketch",
     "wait",
     "call",
     "repeat",

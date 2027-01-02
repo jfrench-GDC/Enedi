@@ -14,10 +14,12 @@ mod contests;
 mod history;
 mod journey;
 mod payments;
+mod props;
 mod questions;
 mod responses;
 mod scores;
 mod selection;
+mod sketches;
 mod skill_tests;
 mod spinners;
 mod table_talk;
@@ -255,6 +257,10 @@ struct Runner {
     observed: Obj,
     /// The pieces that lie on each board of the book.
     boards: Obj,
+    /// The marks on each drawing of the book.
+    drawings: Obj,
+    /// How the things on people's own tables stand.
+    physical: Obj,
     /// The messages that seats sent each other.
     signals: Vec<Value>,
     /// What time the host says it is, in milliseconds.
@@ -1814,6 +1820,8 @@ impl Runner {
         runner.sealed = data["sealed"].as_object().cloned().unwrap_or_default();
         runner.observed = data["observed"].as_object().cloned().unwrap_or_default();
         runner.boards = data["boards"].as_object().cloned().unwrap_or_default();
+        runner.drawings = data["drawings"].as_object().cloned().unwrap_or_default();
+        runner.physical = data["physical"].as_object().cloned().unwrap_or_default();
         runner.signals = data["signals"].as_array().cloned().unwrap_or_default();
         runner.now = data["now"].as_i64().unwrap_or(0);
         runner.effects = data
@@ -2009,6 +2017,8 @@ impl Runner {
             sealed: Obj::new(),
             observed: Obj::new(),
             boards: Obj::new(),
+            drawings: Obj::new(),
+            physical: Obj::new(),
             signals: vec![],
             now: 0,
             profile,
@@ -2657,6 +2667,8 @@ impl Runner {
             "each_answer" => self.op_each_answer(step),
             "observe" => self.op_observe(step),
             "launch" => self.op_launch(step),
+            "sketch" => self.op_sketch(step),
+            "physical" => self.op_physical(step),
             "choice" => self.op_choice(step),
             "wait" => self.op_wait(step),
             "call" => self.op_call(step),
@@ -6960,6 +6972,12 @@ impl Runner {
         }
         if !self.boards.is_empty() {
             session["boards"] = json!(self.boards);
+        }
+        if !self.drawings.is_empty() {
+            session["drawings"] = json!(self.drawings);
+        }
+        if !self.physical.is_empty() {
+            session["physical"] = json!(self.physical);
         }
         if !self.signals.is_empty() {
             session["signals"] = json!(self.signals);

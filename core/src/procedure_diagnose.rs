@@ -49,6 +49,8 @@ pub const OPS: &[&str] = &[
     "each_answer",
     "observe",
     "launch",
+    "physical",
+    "sketch",
     "wait",
     "call",
     "repeat",
@@ -146,6 +148,8 @@ const DOC_KEYS: &[&str] = &[
     "modifiers",
     "pots",
     "surfaces",
+    "canvases",
+    "props",
     "tricks",
 ];
 const PROC_KEYS: &[&str] = &[
@@ -1659,6 +1663,39 @@ fn walk_steps(
                     tracks,
                 );
             }
+            "sketch" => {
+                let canvas = step["canvas"].as_str().unwrap_or("");
+                let known = env.contains_key(&format!("canvas.{canvas}"));
+                let layered = (step["layer"].as_str())
+                    .is_none_or(|layer| env.contains_key(&format!("layer.{canvas}.{layer}")));
+                for (field, text) in crate::sketches::faults(step, known, layered) {
+                    diags.push(diag(&format!("{at}.{field}"), text));
+                }
+                if let Some(rule) = step["by"].get("when") {
+                    value_type(rule, env, &format!("{at}.by.when"), diags);
+                }
+                if let Some(name) = step["as"].as_str().filter(|name| !name.is_empty()) {
+                    for (part, kind) in crate::sketches::results(step) {
+                        env.insert(format!("{name}{part}"), (*kind).into());
+                        assigned.insert(format!("{name}{part}"));
+                    }
+                }
+            }
+            "physical" => {
+                let thing = format!("prop.{}", step["thing"].as_str().unwrap_or(""));
+                for (field, text) in crate::props::faults(step, env.contains_key(&thing)) {
+                    diags.push(diag(&format!("{at}.{field}"), text));
+                }
+                for key in ["by", "agree"] {
+                    if let Some(rule) = step[key].get("when") {
+                        value_type(rule, env, &format!("{at}.{key}.when"), diags);
+                    }
+                }
+                if let Some(name) = step["as"].as_str().filter(|name| !name.is_empty()) {
+                    env.insert(name.to_string(), "boolean".into());
+                    assigned.insert(name.to_string());
+                }
+            }
             "launch" => {
                 let board = format!("surface.{}", step["surface"].as_str().unwrap_or(""));
                 for (field, text) in crate::skill_tests::faults(step, env.contains_key(&board)) {
@@ -2295,6 +2332,7 @@ fn selection_step(
 /// What any rule can read, whichever action it belongs to.
 fn always_there(document: &Value) -> BTreeMap<String, String> {
     let mut env = BTreeMap::new();
+    let mut layers = vec![];
     let mut add = |list: &str, name: &str, kind: &dyn Fn(&Value) -> &'static str| {
         for row in rows(document, list) {
             if let Some(id) = row["id"].as_str().or(row.as_str()) {
@@ -2313,6 +2351,15 @@ fn always_there(document: &Value) -> BTreeMap<String, String> {
     add("conditions", "condition", &|_| "boolean");
     add("pots", "pot", &|_| "pot");
     add("surfaces", "surface", &|_| "surface");
+    add("canvases", "canvas", &|_| "canvas");
+    add("props", "prop", &|_| "prop");
+    for canvas in rows(document, "canvases") {
+        for layer in rows(canvas, "layers") {
+            if let (Some(id), Some(layer)) = (canvas["id"].as_str(), layer["id"].as_str()) {
+                layers.push(format!("layer.{id}.{layer}"));
+            }
+        }
+    }
     for name in ["derived", "aim.derived"] {
         add("derived", name, &|row| {
             if row["type"] == "boolean" {
@@ -2322,6 +2369,7 @@ fn always_there(document: &Value) -> BTreeMap<String, String> {
             }
         });
     }
+    env.extend(layers.into_iter().map(|name| (name, "layer".to_string())));
     env
 }
 
@@ -2363,7 +2411,10 @@ fn derived_rules(document: &Value, diags: &mut Vec<Diagnostic>) {
     for (at, text) in crate::modifiers::faults(document) {
         diags.push(diag(&at, &text));
     }
-    for (at, text) in crate::skill_tests::surface_faults(document) {
+    for (at, text) in (crate::skill_tests::surface_faults(document).into_iter())
+        .chain(crate::sketches::canvas_faults(document))
+        .chain(crate::props::prop_faults(document))
+    {
         diags.push(diag(&at, &text));
     }
     let known: BTreeSet<&str> = rows(document, "procedures")
@@ -2853,6 +2904,8 @@ pub fn step_keys(op: &str) -> Vec<&'static str> {
         "unseal" => &["asked", "whose", "next"],
         "observe" => &crate::table_talk::KEYS,
         "launch" => &crate::skill_tests::KEYS,
+        "sketch" => &crate::sketches::KEYS,
+        "physical" => &crate::props::KEYS,
         "each_answer" => &["asked", "order", "low_first", "rounds", "steps"],
         "wait" => &["kind", "procedure", "optional", "prompt"],
         "call" => &["procedure", "inputs", "max_depth"],

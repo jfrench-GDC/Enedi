@@ -29,6 +29,10 @@ fn waits(step: &Value) -> bool {
         "choice" => !for_gm(&step["participant"]),
         "observe" => !for_gm(&step["by"]["who"]) || step["agree"].is_object(),
         "launch" => matches!(step["do"].as_str(), None | Some("push")),
+        "sketch" => step["do"] != "count",
+        "physical" => ["set_up", "stop", "resume"]
+            .iter()
+            .any(|does| step["do"] == *does),
         "select" | "recheck" => true,
         "pay" => step["ways"].as_array().is_some_and(|ways| ways.len() > 1) || step["may"] == true,
         "wait" => step["optional"] != true,

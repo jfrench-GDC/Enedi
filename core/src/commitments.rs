@@ -115,6 +115,10 @@ fn picked(open: &Value, choice: &Value) -> Result<Value, String> {
         }
         return Ok(json!({"id": words, "label": words, "value": words}));
     }
+    if open["sketch"].is_object() {
+        let marks = crate::sketches::drawn(&open["sketch"], &choice["marks"])?;
+        return Ok(json!({"id": "marks", "label": "your marks", "value": marks}));
+    }
     if let (Some(from), Some(to)) = (open["from"].as_i64(), open["to"].as_i64()) {
         let typed = choice["text"].as_str().map(str::trim);
         let number = match typed {
@@ -259,6 +263,10 @@ pub fn offers(pause: &Value, seat: &str, decision: &str) -> Option<Vec<Value>> {
                 prompt
             };
             found.push(json!({"id": id("write".into()), "label": asks, "write": most}));
+        } else if open["sketch"].is_object() {
+            found.push(
+                json!({"id": id("sketch".into()), "label": prompt, "sketch": open["sketch"]}),
+            );
         } else if let (Some(from), Some(to)) = (open["from"].as_i64(), open["to"].as_i64()) {
             let asks = if prompt.is_empty() {
                 "Your number"
@@ -309,6 +317,7 @@ pub fn pressed(pause: &Value, decision: &str, pressed: &str, command: &Value) ->
     let mut choice = json!({"at": at.parse::<i64>().ok()?, "actor": seat});
     match press {
         "write" => choice["text"] = command["text"].clone(),
+        "sketch" => choice["marks"] = command["picked"]["marks"].clone(),
         "lock" | "back" => choice["do"] = json!(press),
         index => {
             let options = &sealed["open"][seat]["options"];
@@ -331,6 +340,10 @@ pub fn stand_in(pause: &Value, seat: &str, option: Option<&str>) -> Option<Value
         let most = open["write"].as_i64().unwrap_or(1).max(1) as usize;
         let words: String = "Yes".chars().take(most).collect();
         return Some(json!({"text": words, "actor": seat}));
+    }
+    if open["sketch"].is_object() {
+        let marks = crate::sketches::simplest(&open["sketch"]);
+        return Some(json!({"marks": marks, "actor": seat}));
     }
     if let Some(most) = open["to"].as_i64() {
         return Some(json!({"option": most, "actor": seat}));

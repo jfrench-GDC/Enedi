@@ -30,6 +30,8 @@ const NAMED: &[&str] = &[
     "derived",
     "pots",
     "surfaces",
+    "canvases",
+    "props",
     "tricks",
 ];
 
@@ -705,6 +707,63 @@ impl Words<'_> {
                     "every"
                 };
                 format!("opens {whose} {next}sealed answer to {}", text("asked"))
+            }
+            "sketch" => {
+                said.extend([
+                    "do", "canvas", "layer", "by", "most", "whose", "quiet", "prompt", "none",
+                ]);
+                let mut on = text("canvas");
+                if let Some(layer) = step["layer"].as_str() {
+                    on.push_str(&format!(", on the layer {layer}"));
+                }
+                let whose = match step["whose"].as_str() {
+                    Some("own") => "of the player\u{2019}s own",
+                    Some("others") => "of somebody else",
+                    _ => "of anyone",
+                };
+                let mut line = match step["do"].as_str().unwrap_or("draw") {
+                    "choose" => format!("has the player point at a mark {whose} on {on}"),
+                    "remove" => format!("has the player take a mark {whose} off {on}"),
+                    "restore" => format!("has the player put a mark {whose} back on {on}"),
+                    "count" => format!("counts the marks {whose} on {on}"),
+                    _ => {
+                        let who = match step["by"]["who"].as_str() {
+                            None => "the player".to_string(),
+                            Some(_) => self.seat_asked(&step["by"]),
+                        };
+                        let most = step["most"].as_i64().unwrap_or(1);
+                        let words = match step["quiet"] == true {
+                            true => ", without saying what it is",
+                            false => "",
+                        };
+                        format!("has {who} draw up to {most} on {on}{words}")
+                    }
+                };
+                if step["none"] == "skip" {
+                    line.push_str(", or goes on when there is no mark");
+                }
+                line
+            }
+            "physical" => {
+                said.extend(["do", "thing", "by", "agree", "prompt"]);
+                let what = text("thing");
+                let who = match step["by"]["who"].as_str() {
+                    None | Some("self") => "the player".to_string(),
+                    Some("gm") => "the GM".into(),
+                    Some(_) => self.seat_asked(&step["by"]),
+                };
+                let mut line = match step["do"].as_str().unwrap_or("") {
+                    "set_up" => format!("has {who} set up {what}"),
+                    "stop" => format!("has {who} put {what} aside and describe how it stands"),
+                    "resume" => format!("has {who} say whether {what} stands as it was left"),
+                    "fall" => format!("loses {what}, until it is set up again"),
+                    _ => format!("needs {what} on the table"),
+                };
+                if !step["agree"].is_null() {
+                    let agree = self.seat_asked(&step["agree"]);
+                    line.push_str(&format!(", and {agree} can object"));
+                }
+                line
             }
             "launch" => {
                 said.extend(["do", "surface", "prompt", "wobble", "whose", "none"]);

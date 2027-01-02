@@ -4,7 +4,7 @@ use super::*;
 use crate::{commitments, table_talk};
 
 /// Who answers the next question of an `observe` step.
-enum Asked {
+pub(super) enum Asked {
     Gm,
     Seats(Vec<String>),
 }
@@ -19,7 +19,7 @@ impl Runner {
     }
 
     /// Put one question of the step, or give back what was answered to it.
-    fn talk(
+    pub(super) fn talk(
         &mut self,
         key: &str,
         asked: &Asked,
@@ -66,10 +66,28 @@ impl Runner {
             self.mem_set(key, "value", value);
             return self.talk(key, asked, about, open);
         };
-        let each: Obj = seats
-            .iter()
+        let each: Obj = (seats.iter())
             .map(|seat| (seat.clone(), open.clone()))
             .collect();
+        self.ask_each(key, seats, each, &prompt, about)
+    }
+
+    /// Put a question to several seats at once, each with its own answers to choose
+    /// from, and give back what every one of them said once all have.
+    pub(super) fn ask_each(
+        &mut self,
+        key: &str,
+        seats: &[String],
+        each: Obj,
+        prompt: &str,
+        about: &Value,
+    ) -> Result<Option<Value>, String> {
+        let waits = self.mem_get(key, "asking") == Some(&json!(true));
+        if let Some(given) = self.mem_get(key, "value").filter(|_| waits).cloned() {
+            self.mem_remove(key, "value");
+            self.mem_remove(key, "asking");
+            return Ok(Some(Value::Object(table_talk::given(&given))));
+        }
         let mut pause = json!({
             "kind": "waiting_choice", "options": [], "answers": {}, "participant": null,
             "prompt": prompt, "procedure": self.top().map["id"].clone(),
@@ -84,7 +102,7 @@ impl Runner {
         self.mem_set(key, "asking", json!(true));
         if let Some(rows) = commitments::complete(&pause) {
             self.mem_set(key, "value", rows);
-            return self.talk(key, asked, about, open);
+            return self.ask_each(key, seats, Obj::new(), prompt, about);
         }
         self.pause = self.offer(&json!({}), pause);
         self.top_mut().map.insert("waiting_key".into(), json!(key));
@@ -306,13 +324,13 @@ impl Runner {
         seats
     }
 
-    fn go_on(&mut self, key: &str, at: &str, notes: Value) {
+    pub(super) fn go_on(&mut self, key: &str, at: &str, notes: Value) {
         self.mem_set(key, "at", json!(at));
         self.mem_set(key, "notes", notes);
     }
 
     /// The seats a question goes to. They stay the same while it is open.
-    fn held_seats(&mut self, key: &str, at: &str, ask: &Value) -> Result<Asked, String> {
+    pub(super) fn held_seats(&mut self, key: &str, at: &str, ask: &Value) -> Result<Asked, String> {
         let held = self.mem_get(key, "seats").map(|held| held[at].clone());
         if let Some(seats) = held.filter(Value::is_array) {
             return Ok(Asked::Seats(arr_strings(Some(&seats))));
