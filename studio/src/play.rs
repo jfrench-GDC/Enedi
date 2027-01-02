@@ -193,19 +193,15 @@ fn start_button(s: &Studio, k: &Kit) -> El {
     } else {
         "Play"
     };
-    Button::new(label)
-        .variant(ButtonVariant::Submit)
-        .disabled(scene.is_none() || missing_file || starting)
-        .help(if missing_file {
-            "No scenario file"
-        } else if scene.is_none() {
-            "Choose a scenario first"
-        } else {
-            "Start or resume"
-        })
-        .on_press(|s: &mut Studio| s.play_table())
-        .build(k)
-        .key("set-table")
+    // The one thing this page is for, so it has the page's one red button.
+    crate::parts::button_gated(
+        k,
+        crate::parts::Rank::Main,
+        label,
+        "set-table",
+        !(scene.is_none() || missing_file || starting),
+        |s: &mut Studio| s.play_table(),
+    )
 }
 
 fn table_options(s: &Studio, k: &Kit) -> El {

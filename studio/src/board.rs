@@ -1617,6 +1617,15 @@ fn row_words(scene: &crate::model::Scenario, note: &Note) -> (String, String, St
                 None => String::new(),
             };
             let about = item.map(|item| brief(&item.note)).unwrap_or_default();
+            // The kind the author chose: a clue, a document, a weapon.
+            let kind = item
+                .and_then(|item| {
+                    item.kinds()
+                        .iter()
+                        .find(|(id, _)| *id == item.kind)
+                        .map(|(_, label)| (*label).to_owned())
+                })
+                .unwrap_or(kind);
             (note.title.clone(), join_words(&at, &about), kind)
         }
         // A fact has no name of its own, so its text leads.
@@ -1643,6 +1652,8 @@ fn plain_list(s: &Studio, k: &Kit, scene: &crate::model::Scenario, notes: Vec<No
         .min_w(0.0)
         .role("list")
         .label(name.to_owned())
+        // The arrow keys move along the rows.
+        .focus_group()
         .key("board-list");
     if notes.is_empty() {
         list = list.child(crate::parts::empty(
