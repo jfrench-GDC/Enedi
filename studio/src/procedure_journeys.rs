@@ -2855,8 +2855,9 @@ fn try_it(s: &Studio, k: &Kit, doc: &Value) -> El {
         .iter()
         .filter(|row| row.kind == "pc")
         .collect();
-    let asked = desk.asking().map(str::to_string);
-    let picked = asked.unwrap_or_else(|| focus(s, TRY_SEAT));
+    let chosen = focus(s, TRY_SEAT);
+    let asked = desk.asking().filter(|_| !desk.waits_for(&chosen));
+    let picked = asked.map_or(chosen.clone(), str::to_string);
     let Some(seat) = seats
         .iter()
         .find(|row| row.id == picked)

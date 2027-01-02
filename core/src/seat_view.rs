@@ -386,6 +386,9 @@ pub fn view(campaign: &Value, seat: &str, kind: &str, pending: &Value) -> Result
         view["turns"] = document["turns"].clone();
         view["seating"] = kept["seating"].clone();
     }
+    if kept["sealed"].is_object() {
+        view["sealed"] = crate::commitments::left(&kept["sealed"]);
+    }
     if crate::card_play::used(&document) {
         view["tricks"] = document["tricks"].clone();
     }
