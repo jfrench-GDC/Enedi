@@ -315,8 +315,7 @@ impl Studio {
                 if !self.node_moving {
                     self.node_moving = true;
                     self.node_pos.entry(key.clone()).or_insert((x, y));
-                    self.end_board_step();
-                    self.remember_board();
+                    self.begin_card_move();
                 }
                 let z = self.graph_zoom.max(0.05);
                 self.node_pos.insert(key, (x + d.dx / z, y + d.dy / z));
@@ -328,7 +327,7 @@ impl Studio {
                     }
                 }
                 if std::mem::take(&mut self.node_moving) {
-                    self.end_board_step();
+                    self.end_card_move(d.cancelled());
                 }
                 self.node_grab = None;
             }

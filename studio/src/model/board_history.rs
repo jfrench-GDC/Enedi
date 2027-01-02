@@ -18,6 +18,8 @@ pub(crate) struct BoardSnap {
 pub(crate) struct BoardHistory {
     undo: Vec<BoardSnap>,
     redo: Vec<BoardSnap>,
+    /// What Redo held when a card began to move, for a drag that is cancelled.
+    held: Option<Vec<BoardSnap>>,
     last: Option<(Selection, Instant)>,
 }
 
@@ -85,6 +87,30 @@ impl Studio {
             history.undo.remove(0);
         }
         history.undo.push(snap);
+    }
+
+    /// A card starts to move: one step, whatever came just before.
+    pub(crate) fn begin_card_move(&mut self) {
+        let redo = std::mem::take(&mut self.board_history.redo);
+        let steps = self.board_history.undo.len();
+        self.end_board_step();
+        self.remember_board();
+        if self.board_history.undo.len() > steps {
+            self.board_history.held = Some(redo);
+        } else {
+            self.board_history.redo = redo;
+        }
+    }
+
+    /// The move ended. A cancelled one leaves Undo and Redo as they were before it.
+    pub(crate) fn end_card_move(&mut self, cancelled: bool) {
+        if let Some(redo) = self.board_history.held.take()
+            && cancelled
+        {
+            self.board_history.undo.pop();
+            self.board_history.redo = redo;
+        }
+        self.end_board_step();
     }
 
     /// The next edit is its own step, however soon it follows.

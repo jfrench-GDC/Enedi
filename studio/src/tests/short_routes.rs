@@ -181,6 +181,28 @@ fn undo_covers_the_about_page_and_moved_cards() {
 }
 
 #[test]
+fn a_cancelled_drag_keeps_what_redo_held() {
+    let mut author = Author::at_board("ember-hollow");
+    author.press("board-stamp-place");
+    type_into(&mut author.rt, "Mill");
+    author.press("board-draft-commit");
+    author.press("board-undo");
+    assert!(author.rt.state.can_redo_board());
+    let (place, _) = author.rt.state.place_spots()[0].clone();
+    let (x, y) = author.rt.find(&format!("graph-place-{place}")).unwrap();
+    author.rt.pointer_down(x, y);
+    author.rt.pointer_move(x + 60.0, y);
+    author.rt.frame(1.0 / 60.0);
+    press(&mut author.rt, rune::Key::Escape);
+    author.rt.pointer_up(x + 60.0, y);
+    settle(&mut author.rt);
+    assert!(
+        author.rt.state.can_redo_board(),
+        "the cancelled move cost Redo"
+    );
+}
+
+#[test]
 fn undo_leaves_the_last_change_alone_while_a_place_is_named() {
     let mut author = Author::at_board("ember-hollow");
     author.press("board-stamp-place");
