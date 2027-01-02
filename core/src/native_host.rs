@@ -158,6 +158,7 @@ impl NativeHost {
                 state = saved.get("state").cloned().unwrap_or(state);
             }
         }
+        crate::session_host::draw_lot(&mut state["campaigns"][campaign_id])?;
         persist(path, campaign_id, &state)?;
         let past = Past::split(&mut state);
         let graph =
@@ -597,7 +598,9 @@ impl NativeHost {
             "saved": saved,
         }))?;
         if reply.get("ok") == Some(&json!(true)) {
-            Ok(reply["state"].clone())
+            let mut next = reply["state"].clone();
+            crate::session_host::draw_lot(&mut next["campaigns"][&self.campaign_id])?;
+            Ok(next)
         } else {
             Err(reply["message"]
                 .as_str()
@@ -1723,6 +1726,55 @@ mod tests {
             "op": "join", "connection_id": "ada", "token": "g", "seat": "ada",
         }));
         assert_eq!(joined.unwrap()["ok"], true);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn a_game_draws_its_own_chance_and_tells_no_player_what_it_was() {
+        let name = format!("enedi-lot-{}.sqlite", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        let path = path.to_str().unwrap();
+        let campaign = json!({"id": "t", "seats": ["ada", "bo"], "document": {
+            "version": 1,
+            "procedures": [{"id": "roll", "label": "Roll", "player_action": true,
+                "steps": [{"op": "roll", "as": "die", "sides": 20}]}],
+            "table": {"roles": [{"id": "spy", "secret": true}, {"id": "guard", "secret": true}],
+                "role_by": "random"},
+            "journeys": {"version": 1}}});
+        let open = || NativeHost::open(path, "t", campaign.clone()).unwrap();
+        let lot = |state: &Value| state["campaigns"]["t"]["lot"].as_str().unwrap().to_string();
+        let drawn = lot(&open().table());
+        let host = open();
+        assert_eq!(lot(&host.table()), drawn, "a restart keeps it");
+        host.request(json!({"op": "tokens", "host_token": "h", "guest_token": "g"}))
+            .unwrap();
+        let ask = |mut request: Value, token: &Value| {
+            request["connection_token"] = token.clone();
+            request["connection_id"] = json!("ada");
+            request["seat"] = json!("ada");
+            let said = host.client_request(request).unwrap();
+            assert_eq!(said["ok"], true, "{said}");
+            said
+        };
+        let token =
+            ask(json!({"op": "join", "token": "g"}), &Value::Null)["connection_token"].clone();
+        let played = ask(
+            json!({"op": "submit", "command": {"schema": 1, "id": "c1", "type": "play",
+            "procedure": "roll", "actor": "ada"}}),
+            &token,
+        );
+        let kept = host.table()["campaigns"]["t"]["session"].clone();
+        assert_eq!(kept["journey"]["seed"], drawn.as_str(), "{kept}");
+        let dice = kept["seed_state"]["state"].to_string();
+        for said in [played, ask(json!({"op": "view"}), &token)] {
+            let said = said.to_string();
+            for hidden in [drawn.as_str(), &dice, "seed_state"] {
+                assert!(!said.contains(hidden), "{hidden} in {said}");
+            }
+        }
+        let state = host.table();
+        let next = host.next_state(&state, campaign.clone(), Launch::NewGame);
+        assert_ne!(lot(&next.unwrap()), drawn, "the next game draws again");
         let _ = std::fs::remove_file(path);
     }
 }
