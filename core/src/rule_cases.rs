@@ -604,19 +604,24 @@ fn check(
             "place" => (json!(row.id), got.unwrap_or(Value::Null)),
             "fact" | "condition" => {
                 let hope = row.value != json!(false);
-                let got = match (row.is.as_str(), row.who.as_str()) {
-                    // Known to anyone at the table.
-                    ("fact", "") => out.after.values().any(|all| all.contains_key(&what)),
-                    _ => got.is_some(),
+                let got = if row.who.is_empty() {
+                    // Known to, or on, anyone at the table.
+                    out.after.values().any(|all| all.contains_key(&what))
+                } else {
+                    got.is_some()
                 };
                 (json!(hope), json!(got))
             }
             "item" => {
-                let worn = (out.after.get(&row.who))
-                    .and_then(|all| all.get(&format!("worn.{}", row.id)))
-                    .and_then(Value::as_i64)
-                    .unwrap_or(0);
-                let loose = got.and_then(|got| got.as_i64()).unwrap_or(0);
+                // With no name given, every holder at the table counts.
+                let count = |what: String| -> i64 {
+                    (out.after.iter())
+                        .filter(|(who, _)| row.who.is_empty() || **who == row.who)
+                        .filter_map(|(_, all)| all.get(&what)?.as_i64())
+                        .sum()
+                };
+                let worn = count(format!("worn.{}", row.id));
+                let loose = count(what.clone());
                 match row.value.as_i64() {
                     Some(many) => (json!(many), json!(worn + loose)),
                     None if row.value == "worn" => (json!(true), json!(worn > 0)),
@@ -625,7 +630,8 @@ fn check(
             }
             _ => (row.value.clone(), got.unwrap_or(Value::Null)),
         };
-        let ok = hope == got;
+        // What the table does not have is never what was expected.
+        let ok = hope == got && !got.is_null();
         let who = if row.who.is_empty() {
             String::new()
         } else {

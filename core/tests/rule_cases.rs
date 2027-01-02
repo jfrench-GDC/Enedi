@@ -355,6 +355,29 @@ fn an_attack_needs_its_item_and_lands_on_the_target() {
     assert_eq!(out.before["guest"]["resource.calm"], 3);
     assert_eq!(out.before["waiter"]["resource.calm"], 6);
 
+    // With nobody named, the whole table is asked.
+    let anyone = |after: Value| {
+        let case = Case {
+            expect: serde_json::from_value(json!({"after": after})).unwrap(),
+            ..hit.clone()
+        };
+        run(&kitchen(), &case).status
+    };
+    let there =
+        json!([{"is": "item", "id": "pan", "value": 1}, {"is": "condition", "id": "soaked"}]);
+    assert_eq!(anyone(there), Status::Passed);
+    for gone in ["item", "condition"] {
+        let id = if gone == "item" { "pan" } else { "soaked" };
+        let none = json!([{"is": gone, "id": id, "value": false}]);
+        assert_eq!(anyone(none), Status::Failed, "{gone}");
+    }
+
+    // A number this table does not have is a slip, and no match for an empty value.
+    assert_eq!(
+        anyone(json!([{"is": "resource", "id": "clam"}])),
+        Status::Failed
+    );
+
     // Nobody here holds the pan.
     let bare = diner(json!({"target": "guest", "expect": {"refused": ""}}));
     assert_eq!(run(&kitchen(), &bare).status, Status::Passed);
