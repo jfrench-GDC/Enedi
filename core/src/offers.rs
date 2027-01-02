@@ -1071,7 +1071,10 @@ fn zone_rows(view: &Value) -> Vec<Value> {
 }
 
 fn waiting(pending: &Value, actor: &str) -> String {
-    let pause = pending.get("pause").cloned().unwrap_or(json!({}));
+    // A player is not shown what the GM is asked, only that the GM is.
+    let Some(pause) = pending.get("pause").filter(|pause| pause.is_object()) else {
+        return "Waiting for the GM".into();
+    };
     if pause.get("participant").and_then(Value::as_str) == Some("gm") {
         return "Waiting for the GM".into();
     }

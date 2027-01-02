@@ -84,6 +84,7 @@ mod shell;
 mod stats;
 mod stats_jobs;
 mod store;
+mod story_lines;
 mod table;
 mod table_board;
 #[cfg(not(feature = "native"))]

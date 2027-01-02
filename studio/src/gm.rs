@@ -33,7 +33,7 @@ const STAGES: [(&str, &[(&str, &str)]); 5] = [
 ];
 
 /// Every collection in the world, the kind it opens as, and its browser title.
-const SECTIONS: [(&str, &str); 12] = [
+const SECTIONS: [(&str, &str); 13] = [
     ("party", "Party"),
     ("locations", "Places"),
     ("npcs", "People"),
@@ -43,6 +43,7 @@ const SECTIONS: [(&str, &str); 12] = [
     ("facts", "Secrets and facts"),
     ("objectives", "Objectives"),
     ("clocks", "Clocks"),
+    ("bonds", "Bonds"),
     ("bestiary", "Bestiary"),
     ("library", "NPC library"),
     ("kit_items", "Item catalog"),
@@ -466,12 +467,16 @@ fn browser(s: &Studio, k: &Kit, world: &Value) -> El {
                 .child(line(k, &st(prompt, "actor")))
                 .child(line(k, &st(prompt, "prompt")));
             if let Some(options) = prompt["allowed"].as_array().filter(|a| !a.is_empty()) {
-                for value in options {
+                for option in options {
+                    // An answer can carry a name of its own.
+                    let value = option.get("value").unwrap_or(option);
+                    let name = option.get("label").unwrap_or(value);
+                    let name = name
+                        .as_str()
+                        .map_or_else(|| name.to_string(), str::to_string);
                     decision = decision.child(act(
                         k,
-                        &value
-                            .as_str()
-                            .map_or_else(|| value.to_string(), str::to_string),
+                        &name,
                         format!("{key}-{value}"),
                         json!({"op":"procedure_answer","decision":token,"value":value}),
                     ));
@@ -617,6 +622,7 @@ fn browser_row(s: &Studio, k: &Kit, world: &Value, kind: &'static str, item: &Va
                 meta = name_of(world, &holder);
             }
         }
+        "bonds" => meta = st(item, "amount"),
         "bestiary" => meta = st(item, "tier"),
         _ => {}
     }
@@ -916,6 +922,7 @@ fn inspector(s: &Studio, k: &Kit, world: &Value, layer: &mut Vec<El>) -> El {
                 "facts" => page.child(fact_inspector(k, world, row)),
                 "objectives" => page.child(objective_inspector(k, row)),
                 "clocks" => page.child(clock_inspector(k, world, row)),
+                "bonds" => page.child(bond_inspector(k, row)),
                 "bestiary" => page.child(bestiary_inspector(s, k, world, row)),
                 "library" => page.child(library_inspector(s, k, world, row)),
                 "kit_items" => page.child(catalog_item_inspector(s, k, world, row)),
@@ -948,6 +955,7 @@ fn kind_label(kind: &str) -> &'static str {
         "facts" => "Fact",
         "objectives" => "Objective",
         "clocks" => "Clock",
+        "bonds" => "Bond",
         "bestiary" => "Bestiary",
         "library" => "NPC library",
         "kit_items" => "Item catalog",
@@ -2006,6 +2014,32 @@ fn clock_inspector(k: &Kit, world: &Value, row: &Value) -> El {
         page = page.child(section(k, "Beats")).child(list);
     }
     page
+}
+
+/// What one character holds over another, which the GM can change or end.
+fn bond_inspector(k: &Kit, row: &Value) -> El {
+    let amount = num(row, "amount").unwrap_or(0);
+    let change = |more: Value| {
+        let mut command = json!({"op": "bond", "bond": row["bond"], "target": row["by"],
+            "about": row["to"]});
+        for (key, value) in more.as_object().into_iter().flatten() {
+            command[key] = value.clone();
+        }
+        command
+    };
+    let press =
+        |label: &str, key: &str, more: Value| act(k, label, format!("gm-bond-{key}"), change(more));
+    let mut buttons = wrap().child(press("One more", "more", json!({"amount": 1})));
+    if amount > 0 {
+        buttons = buttons
+            .child(press("One less", "less", json!({"amount": -1})))
+            .child(press("End it", "end", json!({"end": true})));
+    }
+    col()
+        .w_full()
+        .gap(12.0)
+        .child(faint(k, &format!("Worth {amount}")))
+        .child(buttons)
 }
 
 fn bestiary_inspector(s: &Studio, k: &Kit, world: &Value, row: &Value) -> El {

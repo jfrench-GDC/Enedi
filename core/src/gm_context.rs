@@ -1066,6 +1066,11 @@ fn people(lines: &mut Vec<String>, campaign: &Value, graph: &SceneGraph, person:
         ));
     }
     acquainted(lines, graph, person);
+    let bonds = graph.notes_of(person, "bonds");
+    if !bonds.is_empty() {
+        lines.push(format!("What there is between {name} and the players:"));
+        lines.extend(bonds.iter().map(|line| format!("  - {line}")));
+    }
     let behind = graph.sees_behind(person);
     if !behind.is_empty() {
         lines.push(format!(

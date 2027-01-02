@@ -645,11 +645,15 @@ impl Draft {
             label => label,
         };
         let total = number(&budget["total"], &self.sheet, 0);
-        self.budgets
-            .push(json!({"label": label, "used": spent, "total": total, "section": section}));
+        let party = budget["party"] == true;
+        let mut row = json!({"label": label, "used": spent, "total": total, "section": section});
+        if party {
+            row["party"] = json!(true);
+        }
+        self.budgets.push(row);
         if spent > total {
             self.issue(format!("{label}: {spent} spent of {total}."));
-        } else if spent < total && budget["spare"] != true {
+        } else if spent < total && budget["spare"] != true && !party {
             self.issue(format!("{label}: {} still to spend.", total - spent));
         }
     }
@@ -879,7 +883,7 @@ fn offered(plan: &Value, section: &Value, sheet: &Value) -> Vec<String> {
     }
 }
 
-fn applies(section: &Value, sheet: &Value) -> bool {
+pub(crate) fn applies(section: &Value, sheet: &Value) -> bool {
     section["when"].is_null() || truth(&section["when"], sheet).unwrap_or(false)
 }
 
@@ -1388,7 +1392,10 @@ pub fn faults(plan: &Value) -> Vec<Diagnostic> {
                     "choose text, long text, a choice or a number",
                 );
             }
-            if shape == "choice" && rows(field, "options").is_empty() {
+            if shape == "choice"
+                && rows(field, "options").is_empty()
+                && word(field, "from").is_empty()
+            {
                 fault(&format!("{path}.options"), "add something to choose");
             }
             for key in ["when", "min", "max", "start"] {
@@ -1461,6 +1468,9 @@ pub fn faults(plan: &Value) -> Vec<Diagnostic> {
             }
             formulas.push((format!("{path}.must"), &rule["must"]));
         }
+    }
+    for (path, message) in crate::creation_party::faults(plan) {
+        fault(&path, message);
     }
     for (path, list) in lists_read {
         if !known.contains(list) {

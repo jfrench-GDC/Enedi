@@ -147,8 +147,9 @@ const READABLE: &[&str] = &[
     "fields",
 ];
 const JOURNEY_LISTS: &[&str] = &[
-    "rewards", "topics", "doings", "climates", "statuses", "tokens", "alarms", "beats", "tables",
-    "slots", "items",
+    "rewards", "topics", "doings", "attempts", "scenes", "climates", "statuses", "tokens",
+    "alarms", "beats", "tables", "slots", "items", "spots", "injuries", "heirs", "bonds", "claims",
+    "dues", "factions", "careers", "advances", "studies", "powers", "crafts",
 ];
 const FIGHT_LISTS: &[&str] = &["attacks", "defences", "foes"];
 const CARD_LISTS: &[&str] = &["draws", "plays", "markets", "commits", "passes", "triggers"];
@@ -895,6 +896,7 @@ impl Reader {
         for (list, home) in [
             ("defeat", &play["fight"]["defeat"]),
             ("travel", &play["travel"]),
+            ("body", &play["body"]),
         ] {
             if home.is_object() {
                 let path = if list == "defeat" {
@@ -902,7 +904,11 @@ impl Reader {
                 } else {
                     under(&at, list)
                 };
-                let title = if list == "defeat" { "Defeat" } else { "Travel" };
+                let title = match list {
+                    "defeat" => "Defeat",
+                    "body" => "Dying",
+                    _ => "Travel",
+                };
                 self.entry_as(format!("journeys.{list}"), list, list, title, path, home);
             }
         }
@@ -1348,6 +1354,17 @@ impl Reader {
                 "clock" => link("track", Changes, "tracks"),
                 "learn" => link("fact", Changes, "facts"),
                 "status" => link("status", Changes, "conditions"),
+                "injure" => {
+                    link("spot", Changes, "spots");
+                    link("injury", Changes, "injuries")
+                }
+                "bond" => {
+                    link("about", Changes, "factions");
+                    link("bond", Changes, "bonds")
+                }
+                "mark" => link("study", Changes, "studies"),
+                "teach" => link("power", Unlocks, "powers"),
+                "break" => link("power", Changes, "powers"),
                 "go" => link("place", Calls, "places"),
                 "climate" => {
                     link("climate", Changes, "climates");
@@ -1381,6 +1398,22 @@ impl Reader {
             "item" => ("item", "items"),
             "reward" => ("reward", "rewards"),
             "token" => ("token", "tokens"),
+            "said" => {
+                let said = need["said"].as_str().unwrap_or("");
+                let scene = said.split('/').next().unwrap_or("");
+                return self.to(from, How::Needs, &["scenes"], scene, &under(path, "said"));
+            }
+            "hurt" => {
+                self.field(from, How::Needs, &["spots"], need, "spot", path);
+                ("injury", "injuries")
+            }
+            "bond" => {
+                self.field(from, How::Needs, &["factions"], need, "about", path);
+                ("bond", "bonds")
+            }
+            "career" => ("career", "careers"),
+            "advance" => ("advance", "advances"),
+            "power" => ("power", "powers"),
             "tag" => {
                 let tag = &need["tag"];
                 let tagged: Vec<String> = (self.index.rows.iter())
@@ -1476,6 +1509,98 @@ impl Reader {
                 }
             }
             "doings" => self.field(from, Needs, &["places"], row, "place", path),
+            "attempts" => {
+                self.field(from, Needs, &["places"], row, "place", path);
+                for (at, test) in rows(row, "tests") {
+                    let at = under(&under(path, "tests"), at);
+                    self.check(from, &test["check"], &under(&at, "check"));
+                }
+                for (at, stakes) in rows(row, "stakes") {
+                    self.deed(from, stakes, &under(&under(path, "stakes"), at));
+                }
+            }
+            "spots" => {
+                for (at, hurt) in rows(row, "hurts") {
+                    let at = under(&under(path, "hurts"), at);
+                    self.field(from, Changes, &["injuries"], hurt, "injury", &at);
+                }
+            }
+            "injuries" => {
+                self.field(from, Changes, &["injuries"], row, "leaves", path);
+                self.deed(from, &row["care"], &under(path, "care"));
+            }
+            "careers" => {
+                for key in ["joins", "serves", "leaves"] {
+                    self.deed(from, &row[key], &under(path, key));
+                }
+                for (key, how, list) in [
+                    ("requires", Needs, "advances"),
+                    ("exits", Unlocks, "careers"),
+                ] {
+                    for (at, id) in rows(row, key) {
+                        let at = under(&under(path, key), at);
+                        self.to(from, how, &[list], id.as_str().unwrap_or(""), &at);
+                    }
+                }
+            }
+            "advances" => {
+                for (at, id) in rows(row, "careers") {
+                    let at = under(&under(path, "careers"), at);
+                    self.to(from, Needs, &["careers"], id.as_str().unwrap_or(""), &at);
+                }
+            }
+            "powers" => {
+                for key in ["learns", "prepares"] {
+                    self.deed(from, &row[key], &under(path, key));
+                }
+                self.field(from, Reads, &["resources"], row, "room", path);
+                self.effects(from, &row["broken"], &under(path, "broken"));
+                let at = under(path, "holds");
+                let hold = &row["holds"];
+                for (index, cost) in rows(hold, "upkeep") {
+                    let at = under(&under(&at, "upkeep"), index);
+                    self.field(from, Changes, &["resources"], cost, "resource", &at);
+                }
+                for (index, need) in rows(hold, "needs") {
+                    self.need(from, need, &under(&under(&at, "needs"), index));
+                }
+                for key in ["each_turn", "falls"] {
+                    self.effects(from, &hold[key], &under(&at, key));
+                }
+            }
+            "crafts" => {
+                self.deed(from, &row["works_out"], &under(path, "works_out"));
+                for key in ["pays", "covers"] {
+                    self.field(from, Reads, &["resources"], row, key, path);
+                }
+                for (index, part) in rows(row, "parts") {
+                    let at = under(&under(path, "parts"), index);
+                    for (index, one) in rows(part, "options") {
+                        let at = under(&under(&at, "options"), index);
+                        self.field(from, Reads, &["resources"], one, "adds", &at);
+                        self.effects(from, &one["gives"], &under(&at, "gives"));
+                        for (index, need) in rows(one, "needs") {
+                            self.need(from, need, &under(&under(&at, "needs"), index));
+                        }
+                    }
+                }
+            }
+            "studies" => self.field(from, Reads, &["resources"], row, "ability", path),
+            "bonds" => self.deed(from, &row["made"], &under(path, "made")),
+            "claims" => {
+                self.field(from, Needs, &["bonds"], row, "bond", path);
+                for (at, pick) in rows(row, "answers") {
+                    let at = under(&under(path, "answers"), at);
+                    self.effects(from, &pick["gives"], &under(&at, "gives"));
+                }
+            }
+            "dues" => self.field(from, Reads, &["bonds"], row, "bond", path),
+            "scenes" => {
+                self.field(from, Needs, &["places"], row, "place", path);
+                for (at, add) in rows(row, "adds") {
+                    self.deed(from, add, &under(&under(path, "adds"), at));
+                }
+            }
             "alarms" => self.field(from, Reads, &["tracks"], row, "track", path),
             "tables" => {
                 for (at, band) in rows(row, "rows") {
@@ -1724,6 +1849,19 @@ impl Reader {
             "resource",
             &path,
         );
+        let dying = under(&at, "body");
+        let rules = &play["body"];
+        self.field(
+            "journeys.body",
+            Needs,
+            &["resources"],
+            rules,
+            "health",
+            &dying,
+        );
+        for key in ["help", "revive"] {
+            self.deed("journeys.body", &rules[key], &under(&dying, key));
+        }
         let travel = under(&at, "travel");
         self.field(
             "journeys.travel",
@@ -1895,6 +2033,18 @@ impl Reader {
                 let list = match kind {
                     "talk" => "topics",
                     "do" => "doings",
+                    "attempt" | "again" => "attempts",
+                    "scene" | "reword" => "scenes",
+                    "care" => "injuries",
+                    "bind" => "bonds",
+                    "claim" => "claims",
+                    "due" => "dues",
+                    "join" | "serve" | "leave" => "careers",
+                    "advance" => "advances",
+                    "study" => "studies",
+                    "learn" | "ready" | "power" | "drop" => "powers",
+                    "craft" | "work" => "crafts",
+                    "follow" | "help" | "revive" => return self.body_row(),
                     "reward" => "rewards",
                     "attack" => "attacks",
                     "draw" => "draws",
@@ -1912,6 +2062,14 @@ impl Reader {
             .and_then(|entry| Some((key, entry.paths.first()?.clone())))
             .into_iter()
             .collect()
+    }
+
+    /// What happens as health runs out is one page, whoever it is about.
+    fn body_row(&self) -> Vec<(String, String)> {
+        let key = "journeys.body".to_string();
+        let entry = self.index.entries.get(&key);
+        let path = entry.and_then(|entry| entry.paths.first()).cloned();
+        path.map(|path| (key, path)).into_iter().collect()
     }
 
     /// The connection behind one way out of a place. A way back is made from the

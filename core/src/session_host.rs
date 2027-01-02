@@ -2884,7 +2884,7 @@ fn refuse_bound_connection(
     }
 }
 
-fn visible_result(applied: &Value, campaign: &Value, seat: &str, role: &str) -> Value {
+pub(crate) fn visible_result(applied: &Value, campaign: &Value, seat: &str, role: &str) -> Value {
     if role == "gm" {
         return applied.clone();
     }
@@ -2895,6 +2895,7 @@ fn visible_result(applied: &Value, campaign: &Value, seat: &str, role: &str) -> 
     crate::questions::hide(&mut result, seat);
     crate::scoring::hide(&mut result);
     crate::teams::hide(&mut result, campaign, seat);
+    crate::bonds::hide(&mut result, campaign, seat);
     crate::commitments::hide(&mut result, seat);
     crate::selection::hide(&mut result, seat);
     crate::boards::unseen::hide(&mut result, seat);
@@ -3038,6 +3039,8 @@ pub(crate) fn project_campaign(campaign: &Value, seat: &str, role: &str) -> Valu
     // The desk shows the dice through `native_desk`, which leaves out what a seat may not see.
     if let Some(all) = campaign.as_object_mut() {
         all.remove("last_rolls");
+        // What characters are made from holds the dice of everyone's forms.
+        all.remove("making");
         all.remove("lately");
         all.remove("seed");
         all.remove(LOT);
@@ -3049,6 +3052,7 @@ pub(crate) fn project_campaign(campaign: &Value, seat: &str, role: &str) -> Valu
     crate::questions::hide(&mut view, seat);
     crate::scoring::hide(&mut view);
     crate::teams::hide(&mut view, campaign, seat);
+    crate::bonds::hide(&mut view, campaign, seat);
     crate::commitments::hide(&mut view, seat);
     crate::selection::hide(&mut view, seat);
     crate::boards::unseen::hide(&mut view, seat);

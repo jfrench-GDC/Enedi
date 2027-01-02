@@ -27,6 +27,14 @@ mod selection;
 mod spinners;
 mod watch;
 
+mod body;
+mod bonds;
+mod careers;
+mod crafts;
+mod powers;
+mod scenes;
+mod telling;
+
 pub(crate) use ahead::can_finish;
 pub(crate) use journey::FOE_WAITS;
 pub use scores::score_now;
@@ -1210,7 +1218,9 @@ fn resume_body(session: &str, command: &Value, kind: &str) -> Result<Value, Stri
                 .flatten()
                 .find(|row| row.get("id").and_then(Value::as_str) == procedure);
             // A topic names its own person, so the player's choice is not checked again.
-            if row.and_then(crate::offers::spoken_to).is_none() {
+            // Nor is whoever a bond is with, who may be elsewhere or a faction.
+            let named = row.is_some_and(crate::bonds::names_its_own);
+            if !named && row.and_then(crate::offers::spoken_to).is_none() {
                 let actor = session_value
                     .pointer("/frames/0/actor")
                     .and_then(Value::as_str)
@@ -3552,8 +3562,9 @@ impl Runner {
             }
         };
         if self.top().map["procedure"].get("journey").is_some() {
+            // What a player writes, and what a GM settles, is checked above.
             let offered = step.get("options").and_then(Value::as_array);
-            if !offered.into_iter().flatten().any(|row| row["id"] == value) {
+            if offered.is_some_and(|rows| !rows.iter().any(|row| row["id"] == value)) {
                 return Err("Unknown option".into());
             }
         }
