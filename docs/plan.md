@@ -350,6 +350,8 @@ The [procedure audit](procedure-audit.md) says what exists for each of the 60 ca
 - [ ] A second, unrelated use of each new step works after renaming its labels.
 - [ ] At least one shipped or example game uses the new steps, so a designer can open it and learn from it.
 - [ ] `cargo enedi gate` passes on the recorded revision, and the limits are written down.
+- [ ] `just verify-regression` passes on it, with a line added to [release readiness](release-readiness.md).
+- [ ] If the form of the save file changed, a game in the new form is kept. `core/tests/kept_games.rs` fails until one is. See [save forms](save-versions.md).
 
 Sign-off stays with Justin.
 
@@ -584,11 +586,13 @@ Example games can start as soon as their parts exist. A dungeon card crawl needs
 
 **Part A, now. Owns** the release tools, `packaging/`, the release workflow and `docs/release-readiness.md`. It changes no feature.
 
-- [ ] Build the unfinished stages of `just verify-release`.
-- [ ] A Windows installer and a repeatable release build for both systems. Downloads stay unsigned for now, as Justin chose.
-- [ ] Keep requirement 50 green as milestones land, with the nine CP cases run against each one.
-- [ ] Logs a person can find, a crash report they choose to send, and a way to report a problem.
-- [ ] Automatic checks that older books and campaigns still open.
+- [x] Build the unfinished stages of `just verify-release`. [PR 123](https://github.com/jfrench-GDC/Enedi/pull/123).
+- [x] A Windows installer and a repeatable release build for both systems. Downloads stay unsigned for now, as Justin chose. [PR 127](https://github.com/jfrench-GDC/Enedi/pull/127).
+- [x] A way to keep requirement 50 green as milestones land: the nine CP cases run on every pull request and with `just verify-regression`. [PR 133](https://github.com/jfrench-GDC/Enedi/pull/133).
+- [x] Logs a person can find, a crash report they choose to send, and a way to report a problem. [PR 133](https://github.com/jfrench-GDC/Enedi/pull/133).
+- [x] Automatic checks that older books and campaigns still open. [PR 133](https://github.com/jfrench-GDC/Enedi/pull/133).
+
+Limit: `just verify-release` has not been run from end to end. It fails on purpose until Studio's pictures are approved, which waits for the redesign in M10. M23 is not signed off.
 
 **Part B, last.**
 
