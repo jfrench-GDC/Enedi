@@ -167,7 +167,7 @@ impl Runner {
             }
             self.drawings.insert(id, held);
         }
-        self.sketched(does, actor, canvas, &[mark.clone()], &mark["to"]);
+        self.sketched(does, actor, canvas, std::slice::from_ref(mark), &mark["to"]);
         Ok(true)
     }
 

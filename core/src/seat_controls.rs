@@ -43,7 +43,7 @@ fn waits(step: &Value) -> bool {
 fn first_question(node: &Value) -> Option<&Value> {
     match node {
         Value::Array(rows) => rows.iter().find_map(first_question),
-        Value::Object(map) if waits(node) => Some(node).filter(|_| !map.is_empty()),
+        Value::Object(map) if waits(node) => (!map.is_empty()).then_some(node),
         Value::Object(map) => map.values().find_map(first_question),
         _ => None,
     }

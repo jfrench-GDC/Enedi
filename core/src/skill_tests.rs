@@ -286,7 +286,7 @@ fn knock(a: &mut Body, b: &mut Body, across: i128) {
 
 /// The part of the board that a place lies in. Where two overlap, the one that
 /// comes first in the book counts.
-pub fn zone<'a>(surface: &'a Value, x: i64, y: i64) -> Option<&'a Value> {
+pub fn zone(surface: &Value, x: i64, y: i64) -> Option<&Value> {
     rows(&surface["zones"]).find(|zone| match zone["ring"].as_i64() {
         Some(ring) => {
             let dx = x - whole(&zone["across"], width(surface) / 2);
