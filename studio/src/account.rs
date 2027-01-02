@@ -678,7 +678,21 @@ fn local_fields(s: &Studio, k: &Kit) -> Vec<El> {
                 ),
         );
     }
-    fields.push(shell::kicker(k, "Advanced"));
+    // Advanced settings stay closed until asked.
+    fields.push(row().child(crate::parts::button(
+        k,
+        crate::parts::Rank::Quiet,
+        if s.account_advanced {
+            "Hide advanced settings"
+        } else {
+            "Advanced settings"
+        },
+        "account-advanced",
+        |s: &mut Studio| s.account_advanced = !s.account_advanced,
+    )));
+    if !s.account_advanced {
+        return fields;
+    }
     fields.push(named_field(
         k,
         "Ollama address",
