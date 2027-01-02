@@ -1108,6 +1108,7 @@ fn resume_body(session: &str, command: &Value, kind: &str) -> Result<Value, Stri
             }
         }
         choice = accept_answer(&session_value, choice)?;
+        crate::questions::require_answer(&session_value["pause"], &choice)?;
     }
     let break_after_pay = command
         .get("break_after_pay")
@@ -1133,6 +1134,9 @@ fn check_live_pause(
     }
     if pause["kind"] == "waiting_roll" {
         return Err("Waiting for the roll".into());
+    }
+    if kind == "cancel" && crate::questions::put_to_seats(pause) {
+        return Err("This question needs an answer".into());
     }
     if crate::questions::together(pause) {
         return check_simultaneous_pause(pause, command, choice, kind);

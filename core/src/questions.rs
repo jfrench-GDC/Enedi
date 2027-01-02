@@ -79,6 +79,26 @@ pub fn require_seat(pause: &Value, command: &Value, choice: &Value) -> Result<()
     }
 }
 
+/// Whether a rule chose who answers. Their answer is the only way on: they
+/// cannot call off an action that belongs to somebody else.
+pub fn put_to_seats(pause: &Value) -> bool {
+    asked(pause).is_some() || pause["chosen"] == true
+}
+
+/// A seat that a rule chose picks one of the answers it was given.
+pub fn require_answer(pause: &Value, choice: &Value) -> Result<(), String> {
+    let options = pause["options"].as_array().filter(|rows| !rows.is_empty());
+    let Some(options) = options.filter(|_| put_to_seats(pause)) else {
+        return Ok(());
+    };
+    let picked = choice.get("option").unwrap_or(choice);
+    if options.iter().any(|row| row["id"] == *picked) {
+        Ok(())
+    } else {
+        Err("Unknown option".into())
+    }
+}
+
 /// Whether this seat still has to answer. `None` when no rule chose who answers.
 pub fn waits_for(pause: &Value, seat: &str) -> Option<bool> {
     if let Some(asked) = asked(pause) {

@@ -203,6 +203,34 @@ fn a_seat_cannot_answer_in_the_name_of_another() {
 }
 
 #[test]
+fn whoever_is_asked_cannot_get_out_of_answering() {
+    for who in ["next", "others"] {
+        let table = json!({"document": vote(who)["procedures"], "seats": ["ada", "bo"],
+            "seating": {"order": ["ada", "bo"]}});
+        let send = |session: &Value, command: Value| {
+            let sent = enedi_core::executor::apply_command(&text(session), &text(&command));
+            sent.map(|body| serde_json::from_str::<Value>(&body).unwrap()["session"].clone())
+        };
+        let play = json!({"schema": 1, "type": "play", "procedure": "propose", "actor": "ada"});
+        let open = send(&table, play).unwrap();
+        let call_off = json!({"schema": 1, "type": "cancel", "actor": "bo"});
+        assert_eq!(
+            send(&open, call_off).unwrap_err(),
+            "This question needs an answer"
+        );
+        for given in ["cancel", "maybe"] {
+            let answer = json!({"schema": 1, "type": "answer", "actor": "bo",
+                "choice": {"option": given, "actor": "bo"}});
+            assert_eq!(
+                send(&open, answer).unwrap_err(),
+                "Unknown option",
+                "{given}"
+            );
+        }
+    }
+}
+
+#[test]
 fn the_answer_for_nobody_stands_whatever_the_asker_has() {
     let mut authored = vote("next");
     let step = &mut authored["procedures"]["procedures"][0]["steps"][0];
