@@ -500,6 +500,9 @@ pub struct Scenario {
     /// The variant of the rules this adventure is played in. Empty for the plain game.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub variant: String,
+    /// The modules of the rules this adventure is played with.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub modules: Vec<String>,
     pub places: Vec<Place>,
     pub people: Vec<Person>,
     pub items: Vec<Item>,

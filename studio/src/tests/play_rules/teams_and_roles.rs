@@ -2,7 +2,7 @@
 //! whom from the Teams and roles page, and the table plays by them.
 use super::*;
 
-fn on_screen(a: &Author) -> String {
+pub(super) fn on_screen(a: &Author) -> String {
     a.0.a11y_json()
 }
 

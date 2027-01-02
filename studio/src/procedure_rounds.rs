@@ -90,7 +90,7 @@ fn one_of(
 }
 
 /// Add an action to a list, or take it out. An empty list is not kept.
-fn toggle(held: &[String], id: &str) -> Option<Value> {
+pub(super) fn toggle(held: &[String], id: &str) -> Option<Value> {
     let mut next = held.to_vec();
     match next.iter().position(|row| row == id) {
         Some(at) => drop(next.remove(at)),
@@ -535,7 +535,7 @@ pub(super) fn page(s: &Studio, k: &Kit, doc: &Value) -> El {
     }
     body = body.child(press(k, "Add a phase", "play-turns-add", true, add));
     if rows.is_empty() {
-        return body.child(start(s, k));
+        return body.child(start(s, k)).child(modules::page(s, k, doc));
     }
     let rows = kinds(s);
     body = body.child(paper::label(k, "Kinds of action"));
@@ -556,4 +556,5 @@ pub(super) fn page(s: &Studio, k: &Kit, doc: &Value) -> El {
         add_kind,
     ))
     .child(start(s, k))
+    .child(modules::page(s, k, doc))
 }

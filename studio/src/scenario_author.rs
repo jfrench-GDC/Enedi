@@ -188,6 +188,7 @@ fn board_changes(current: &Value, before: &Value, after: &Value) -> Result<Value
         "credit",
         "built_in",
         "play",
+        "modules",
     ];
     fields(
         &mut posted,
@@ -228,6 +229,10 @@ fn board_changes(current: &Value, before: &Value, after: &Value) -> Result<Value
                 json!(after.get(field).and_then(Value::as_str).unwrap_or("")),
             );
         }
+    }
+    if before.get("modules") != after.get("modules") {
+        let held = after.get("modules").cloned().unwrap_or(json!([]));
+        posted.insert("modules".into(), held);
     }
     if before.get("credit") != after.get("credit") {
         let credit = after.get("credit").cloned().unwrap_or(json!({}));
@@ -1940,6 +1945,18 @@ mod tests {
         assert_eq!(changed["variant"], "quick");
         let cleared = board_changes(&current, &quick, &plain).unwrap();
         assert_eq!(cleared["variant"], "");
+    }
+
+    #[test]
+    fn a_scenarios_modules_are_written_and_cleared() {
+        let current = json!({"title": "Test", "starting_location": "dock", "ruleset": "dicebound"});
+        let plain = board(&quay(), json!([]));
+        let mut more = plain.clone();
+        more["modules"] = json!(["storm"]);
+        let changed = board_changes(&current, &plain, &more).unwrap();
+        assert_eq!(changed["modules"], json!(["storm"]));
+        let cleared = board_changes(&current, &more, &plain).unwrap();
+        assert_eq!(cleared["modules"], json!([]));
     }
 
     #[test]

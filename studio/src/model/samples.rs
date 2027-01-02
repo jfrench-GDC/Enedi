@@ -40,6 +40,7 @@ pub(super) fn vestry_lamp() -> Scenario {
         starting: "vestry".into(),
         ending: String::new(),
         variant: String::new(),
+        modules: Vec::new(),
         places: vec![Place {
             id: "vestry".into(),
             name: "Vestry".into(),

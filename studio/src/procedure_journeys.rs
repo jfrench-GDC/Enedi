@@ -25,6 +25,8 @@ mod changes;
 mod endings;
 #[path = "procedure_hands.rs"]
 mod hands;
+#[path = "procedure_modules.rs"]
+pub(crate) mod modules;
 #[path = "procedure_moments.rs"]
 mod recall;
 #[path = "procedure_rounds.rs"]
@@ -66,6 +68,7 @@ enum From {
     Encounters,
     Cast,
     Variants,
+    Modules,
     /// Actions that roll, by the id they play under.
     Rolls,
 }
@@ -686,6 +689,7 @@ const DEAL: &[Field] = &[
     Maybe("least", "Only with this many players or more", 1, 20),
     Maybe("most", "Only with this many players or fewer", 1, 20),
     One("variant", "Only in this variant", From::Variants, true),
+    One("module", "Only with this module", From::Modules, true),
 ];
 fn blank_deal() -> Value {
     json!({"from": "", "to": "", "count": 1})
@@ -1383,6 +1387,7 @@ fn options(s: &Studio, doc: &Value, from: From) -> Vec<(String, String)> {
         From::Tracks => named(&doc["tracks"]),
         From::Facts => named(&doc["facts"]),
         From::Variants => enedi_core::setup::variants(doc),
+        From::Modules => enedi_core::modules::names(doc),
         From::Statuses => named(&doc["conditions"]),
         From::Climates if story(s).is_some() => named(&play["climates"]),
         From::Climates => {
@@ -1477,6 +1482,7 @@ fn home(from: From) -> &'static str {
         From::Facts => "No facts yet. Add one on the Tracks tab.",
         From::Statuses => "No statuses yet. Name one under World.",
         From::Variants => "No variants yet. Add one under Setup and turns.",
+        From::Modules => "No modules yet. Add one under Setup and turns.",
         From::Climates => "No climates yet. Name one under World.",
         From::Places => "No places yet. Name one under Travel.",
         From::Items => "No items yet. Name one under Kit.",
@@ -2668,6 +2674,7 @@ pub(super) fn inspector(s: &Studio, k: &Kit) -> El {
 
 const TRY_SEED: &str = "@engine.play.seed";
 const TRY_VARIANT: &str = "@engine.play.variant";
+const TRY_MODULES: &str = "@engine.play.modules";
 const TRY_SEAT: &str = "@engine.play.seat";
 const TRY_TOLD: &str = "@engine.play.told";
 
@@ -2772,6 +2779,16 @@ pub(crate) fn dealt(s: &Studio, mut doc: Value) -> Value {
     doc
 }
 
+/// The modules picked for the table, without any that the book has lost since.
+fn tried_modules(s: &Studio, doc: &Value) -> Vec<String> {
+    let held = focus(s, TRY_MODULES);
+    let known = enedi_core::modules::names(doc);
+    held.split_whitespace()
+        .filter(|id| known.iter().any(|row| row.0 == *id))
+        .map(str::to_string)
+        .collect()
+}
+
 fn start_table(s: &mut Studio) {
     let doc = document(s);
     let seed = focus(s, TRY_SEED);
@@ -2782,7 +2799,9 @@ fn start_table(s: &mut Studio) {
         .into_iter()
         .find(|(id, _)| *id == picked)
         .map_or(String::new(), |(id, _)| id);
-    let opened = Desk::new(&doc, cast(s, &doc), seed).and_then(|desk| desk.set_up(&variant));
+    let modules = tried_modules(s, &doc);
+    let opened =
+        Desk::new(&doc, cast(s, &doc), seed).and_then(|desk| desk.set_up(&variant, &modules));
     match opened {
         Ok(desk) => {
             keep_table(s, &doc.to_string(), &desk);
@@ -2892,6 +2911,21 @@ fn try_it(s: &Studio, k: &Kit, doc: &Value) -> El {
             },
         ));
     }
+    let players = cast(s, doc).iter().filter(|who| who.kind == "pc").count();
+    let picked = tried_modules(s, doc);
+    body = body.children(modules::choice(
+        k,
+        doc,
+        "play-try-modules",
+        &picked,
+        players,
+        |s, next| {
+            remember(s, TRY_MODULES, &next.join(" "));
+            if !focus(s, &try_key(s)).is_empty() {
+                start_table(s);
+            }
+        },
+    ));
     if !doc["journeys"]["travel"].is_null() {
         let places = named(&s.world_view()["places"]);
         for who in cast(s, doc).iter().filter(|who| who.kind != "pc") {

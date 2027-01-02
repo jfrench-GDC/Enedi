@@ -766,6 +766,11 @@ fn parse_scenario(path: &std::path::Path, text: &str, journal: Option<&str>) -> 
         starting,
         ending: field(map, "ending_location"),
         variant: field(map, "variant"),
+        modules: (map.get("modules").and_then(Value::as_sequence))
+            .into_iter()
+            .flatten()
+            .filter_map(|id| id.as_str().map(str::to_string))
+            .collect(),
         places,
         people: people_of(map.get(Value::String("npcs".into()))),
         items: items_of(map.get(Value::String("items".into()))),

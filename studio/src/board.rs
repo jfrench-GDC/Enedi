@@ -2385,6 +2385,7 @@ mod tests {
             starting: "a".into(),
             ending: "d".into(),
             variant: String::new(),
+            modules: Vec::new(),
             places,
             people: vec![],
             items: vec![],
