@@ -291,14 +291,18 @@ pub fn session(campaign: &Value, session: &Value) -> Result<Value, String> {
     if !session["document"]["journeys"].is_null() {
         session["journey"] = journey(campaign, &session, &people(campaign));
     }
-    if crate::questions::used(&session["document"]) || crate::turns::used(&session["document"]) {
+    let document = &session["document"];
+    if crate::questions::used(document)
+        || crate::turns::used(document)
+        || crate::selection::used(document)
+    {
         let seats = scenario_play::seats(campaign);
         session["seating"] = crate::seats::seating(&session["seating"], &seats);
     }
     if !session["pause"].is_object() {
         session = crate::executor::rank_turn(session)?;
     }
-    Ok(session)
+    Ok(crate::executor::fresh_question(session))
 }
 
 /// The view the rules check an action against. Only the enemy it is aimed at may
@@ -369,6 +373,9 @@ pub fn view(campaign: &Value, seat: &str, kind: &str, pending: &Value) -> Result
     if !document["journeys"].is_null() {
         view["journeys"] = document["journeys"].clone();
         view["journey"] = kept["journey"].clone();
+    }
+    if view["pending"]["pause"]["pick"].is_object() && kept["pause"]["pick"].is_object() {
+        view["pending"]["pause"] = kept["pause"].clone();
     }
     if crate::turns::used(&document) {
         view["turns"] = document["turns"].clone();

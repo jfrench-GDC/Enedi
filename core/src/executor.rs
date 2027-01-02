@@ -9,8 +9,11 @@ use std::rc::Rc;
 
 mod journey;
 mod questions;
+mod selection;
 mod watch;
+
 pub(crate) use journey::FOE_WAITS;
+pub(crate) use selection::fresh_question;
 
 type Obj = Map<String, Value>;
 
@@ -195,6 +198,8 @@ struct Runner {
     blows: Obj,
     wounds: Obj,
     aim: String,
+    /// What a rule is looking at while it goes through a collection.
+    item: Vec<Value>,
     /// Numbers a sheet should give and does not, by character. Reading one is refused.
     unread: Obj,
     #[allow(dead_code)]
@@ -1111,7 +1116,10 @@ fn resume_body(session: &str, command: &Value, kind: &str) -> Result<Value, Stri
             }
         }
         choice = accept_answer(&session_value, choice)?;
-        crate::questions::require_answer(&session_value["pause"], &choice)?;
+        // What was picked from a collection is checked against what is there now.
+        if session_value["pause"]["pick"].is_null() {
+            crate::questions::require_answer(&session_value["pause"], &choice)?;
+        }
     }
     let break_after_pay = command
         .get("break_after_pay")
@@ -1844,6 +1852,7 @@ impl Runner {
             blows: Obj::new(),
             wounds: Obj::new(),
             aim: String::new(),
+            item: vec![],
             unread: Obj::new(),
             tokens: vec![],
             effects: vec![],
@@ -2464,6 +2473,9 @@ impl Runner {
             "adjust" | "advance" | "condition" | "turn" if step["target"]["asked"].is_string() => {
                 self.for_each_answer(op, step)
             }
+            "adjust" | "advance" | "condition" | "turn" if step["target"]["picked"].is_string() => {
+                self.for_each_picked(op, step)
+            }
             "roll" => self.op_roll(step),
             "read" => self.op_read(step),
             "compare" => self.op_compare(step),
@@ -2503,6 +2515,9 @@ impl Runner {
             "unlock" => self.op_unlock(step),
             "target" => self.op_target(step),
             "turn" => self.op_turn(step),
+            "gather" => self.op_gather(step),
+            "select" => self.op_select(step),
+            "recheck" => self.op_recheck(step),
             "reroll" => self.op_reroll(step),
             "journey" => self.op_journey(step),
             _ => Err(format!("unknown operation {op}")),
@@ -5336,6 +5351,12 @@ impl Runner {
         }
         if object.contains_key("asked") {
             return Ok(json!(self.answered(node).len()));
+        }
+        if let Some(field) = object.get("item").and_then(Value::as_str) {
+            return self.of_item(field);
+        }
+        if object.contains_key("picked") {
+            return self.over_picked(node);
         }
         Ok(node.clone())
     }
