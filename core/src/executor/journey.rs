@@ -1072,7 +1072,7 @@ impl Runner {
         let Some(chosen) = defences.into_iter().find(|row| row.deed.id == picked) else {
             return Ok("next");
         };
-        self.pay(book, &chosen.deed.cost, actor)?;
+        self.pay_costs(book, &chosen.deed.cost, actor)?;
         if chosen.deed.limit > 0 {
             self.op_journey(&json!({"do": "count", "deed": chosen.deed.id}))?;
         }
@@ -1088,7 +1088,7 @@ impl Runner {
         costs.iter().filter(due).collect()
     }
 
-    pub(super) fn pay(
+    pub(super) fn pay_costs(
         &mut self,
         book: &Journeys,
         costs: &[Cost],

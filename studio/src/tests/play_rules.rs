@@ -4,12 +4,16 @@ use super::*;
 use rune::TextEdit;
 use serde_json::{Value, json};
 
-mod attempts;
-mod scenes_told;
 mod tricks;
+mod what_changes;
+mod what_is_answered;
 mod what_is_picked;
+mod what_it_costs;
 mod who_answers;
 mod whose_turn;
+
+mod attempts;
+mod scenes_told;
 
 /// One pressed control at a time, on a window tall enough to hold a form.
 const VIEW: (f32, f32) = (1280.0, 1000.0);

@@ -1,6 +1,6 @@
 //! M16. A blank book lets players add to the story, and something they agree on
 //! opens an action, all written with the controls of the Scenes page.
-use super::who_answers::by_key;
+use super::who_answers::reach_and;
 use super::*;
 
 const AT: &str = "play-journeys-scenes-0";
@@ -41,8 +41,8 @@ fn players_tell_of_a_city_and_what_they_agree_on_opens_an_action() {
     a.click(&format!("{AT}-adds-1-needs-add-said"));
     a.click(&format!("{AT}-adds-1-gives-add-change"));
     let space = rune::Key::Text(" ".into());
-    by_key(&mut a.0, &format!("{AT}-round"), space.clone());
-    by_key(&mut a.0, &format!("{AT}-agrees-next"), space);
+    reach_and(&mut a.0, &format!("{AT}-round"), space.clone());
+    reach_and(&mut a.0, &format!("{AT}-agrees-next"), space);
     a.shot(1280, 1700, "/tmp/scenes-told-page.png");
     a.topic("world");
     a.name("play-journeys-doings", "Accuse");

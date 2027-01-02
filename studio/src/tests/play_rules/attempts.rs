@@ -1,6 +1,6 @@
 //! M16. A blank book says what an attempt nobody wrote a rule for may become,
 //! and its try-out table plays one from the player's words to the result.
-use super::who_answers::by_key;
+use super::who_answers::reach_and;
 use super::*;
 
 const AT: &str = "play-journeys-attempts-0";
@@ -74,8 +74,8 @@ fn a_new_attempt_is_ready_for_a_gm_and_the_author_can_play_both_sides() {
 #[test]
 fn an_author_writes_tests_difficulties_and_stakes_by_pointer_and_keyboard() {
     let (mut a, coin) = trying();
-    by_key(&mut a.0, &format!("{AT}-ruled-player"), space());
-    by_key(&mut a.0, &format!("{AT}-kept"), space());
+    reach_and(&mut a.0, &format!("{AT}-ruled-player"), space());
+    reach_and(&mut a.0, &format!("{AT}-kept"), space());
     a.click(&format!("{AT}-tests-add"));
     a.words(&format!("{AT}-tests-1-label"), "Nerve");
     a.click(&format!("{AT}-tests-1-check-plus-{coin}"));

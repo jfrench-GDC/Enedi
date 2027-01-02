@@ -16,6 +16,14 @@ pub fn offers(view: &str) -> Result<String, String> {
         "resources": resource_rows(view),
         "tracks": track_rows(view),
     });
+    let worked = derived_rows(view);
+    if !worked.is_empty() {
+        body["derived"] = json!(worked);
+    }
+    let pots = pot_rows(view);
+    if !pots.is_empty() {
+        body["pots"] = json!(pots);
+    }
     if let Some(journey) = crate::journeys::offer::summary(view) {
         body["journey"] = journey;
     }
@@ -92,7 +100,7 @@ pub fn action_blocked(view: &Value, action_id: &str) -> Result<String, String> {
     else {
         return Ok("Unknown action".into());
     };
-    if row.get("player_action") != Some(&Value::Bool(true)) {
+    if !to_start(&row) {
         return Ok("Unknown action".into());
     }
     // The editor report publishes player procedures on player faces only.
@@ -106,6 +114,11 @@ pub fn action_blocked(view: &Value, action_id: &str) -> Result<String, String> {
         return Ok("That is not possible here".into());
     }
     blocked(view, text(view.get("actor")).as_str(), &row)
+}
+
+/// Whether a player can start this. An answer is played only when something asks for it.
+fn to_start(row: &Value) -> bool {
+    row["player_action"] == true && row["responds"].is_null()
 }
 
 /// `None` when this view has no layout. `true` when both action controls are off the screen.
@@ -123,6 +136,31 @@ fn layout_hides_actions(view: &Value) -> bool {
                     .any(|item| matches!(item.as_str(), Some("actions" | "authored_actions")))
             })
     })
+}
+
+/// A number or permission of this character, worked out now.
+fn derived(view: &Value, actor: &str, id: &str) -> Result<crate::modifiers::Worked, String> {
+    crate::modifiers::value(view, id, &mut |node, rule| match rule {
+        true => Ok(json!(truth(view, actor, &Value::Null, node)?)),
+        false => eval(view, actor, &Value::Null, node),
+    })
+}
+
+/// The worked out values the author shows players, each with how it came about.
+/// One that cannot be worked out for this seat is left out.
+fn derived_rows(view: &Value) -> Vec<Value> {
+    let actor = text(view.get("actor"));
+    let rows = view["derived"].as_array().into_iter().flatten();
+    let shown = rows.filter(|row| row["shown"] == true);
+    let told = shown.filter_map(|row| {
+        let id = row["id"].as_str()?;
+        let worked = derived(view, &actor, id).ok()?;
+        Some(
+            json!({"id": id, "label": row["label"].as_str().unwrap_or(id),
+            "current": worked.value, "why": crate::modifiers::says(&worked)}),
+        )
+    });
+    told.collect()
 }
 
 fn resource_rows(view: &Value) -> Vec<Value> {
@@ -296,10 +334,7 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
         .unwrap_or_default();
     let gm = view.get("kind").and_then(Value::as_str) == Some("gm");
     if !gm && !layout_hides_actions(view) {
-        for row in procedures
-            .iter()
-            .filter(|row| row.get("player_action") == Some(&json!(true)))
-        {
+        for row in procedures.iter().filter(|row| to_start(row)) {
             if crate::journeys::offer::hidden(view, &actor, row) {
                 continue;
             }
@@ -411,19 +446,22 @@ pub(crate) fn target_use(doc: &Value, row: &Value) -> TargetUse {
                 if op == Some("strike") {
                     usage.another = true;
                 }
-                if (matches!(op, Some("advance" | "condition" | "turn"))
+                if (matches!(op, Some("advance" | "condition" | "turn" | "respond"))
                     && node["target"] == "other")
-                    || (matches!(op, Some("choice" | "select")) && node["ask"]["who"] == "target")
+                    || (op == Some("respond") && node["who"] == "target")
+                    || (matches!(op, Some("choice" | "select" | "pay"))
+                        && node["ask"]["who"] == "target")
+                    || crate::selection::needs_aim(node)
                     || node["ref"]
                         .as_str()
                         .is_some_and(|r| r.starts_with("aim.zone."))
                 {
                     usage.another = true;
                 }
-                if (op == Some("adjust") && node["target"] == "other")
-                    || node["ref"]
-                        .as_str()
-                        .is_some_and(|r| r.starts_with("aim.resource."))
+                if (matches!(op, Some("adjust" | "pot")) && node["target"] == "other")
+                    || node["ref"].as_str().is_some_and(|r| {
+                        r.starts_with("aim.resource.") || r.starts_with("aim.derived.")
+                    })
                 {
                     usage.another = true;
                     usage.sheet = true;
@@ -605,6 +643,9 @@ fn blocked(view: &Value, actor: &str, row: &Value) -> Result<String, String> {
     if nothing_to_pick(view, actor, row) {
         return Ok("You have nothing to choose here".into());
     }
+    if let Some(reason) = cannot_settle(view, actor, row) {
+        return Ok(reason);
+    }
     if let Err(reason) = check_path(view, row, &[], &json!({})) {
         if reason.starts_with("Bind the input ")
             || reason.starts_with("a face may hold")
@@ -631,6 +672,113 @@ fn blocked(view: &Value, actor: &str, row: &Value) -> Result<String, String> {
         return Ok("Add a step in Studio".into());
     }
     shortage(view, actor, row)
+}
+
+/// Why the first payment of an action cannot be made, before anything else in it
+/// could change that. A payment it only makes later is settled when it comes.
+fn cannot_settle(view: &Value, actor: &str, row: &Value) -> Option<String> {
+    let steps = row["steps"].as_array()?;
+    let step = steps.iter().find(|step| step["op"] != "commit")?;
+    let named = arr_row(&view["pots"], &step["pot"]);
+    let label = named["label"].as_str().or(step["pot"].as_str());
+    let label = label.unwrap_or("").to_string();
+    let amount = |node: &Value| Ok(i64_of(&eval(view, actor, row, node)?).unwrap_or(0));
+    let short = |price: &std::collections::BTreeMap<String, i64>| {
+        price.iter().any(|(id, need)| {
+            let least = i64_of(&view["resources"][id]["min"]).unwrap_or(0);
+            *need > 0 && self::amount(view, id, actor) - need < least
+        })
+    };
+    if step["op"] == "pay" {
+        let own = step["ask"].is_null() && step["none"] != "skip" && step["may"] != true;
+        // A rule this page cannot read yet is settled when the action runs.
+        let closed = |way: &Value| {
+            let shut = matches!(truth(view, actor, row, &way["when"]), Ok(false));
+            let price = crate::payments::price(&way["costs"], amount);
+            (!way["when"].is_null() && shut) || price.is_ok_and(|price| short(&price))
+        };
+        let ways = step["ways"].as_array()?;
+        return (own && ways.iter().all(closed)).then(|| "You cannot pay for this".into());
+    }
+    if step["op"] != "pot" {
+        return None;
+    }
+    let pot = text(step.get("pot"));
+    let held = crate::payments::shares(view["values"].as_object()?, &pot);
+    let locked = pot_locked(view, &pot);
+    match step["do"].as_str()? {
+        "add" | "take_back" | "lock" if locked => Some(format!("{label} is locked")),
+        "add" if step["target"].is_null() || step["target"] == "self" => {
+            let need = match &step["amount"] {
+                Value::Null => 1,
+                node => amount(node).ok()?,
+            };
+            let price = [(text(step.get("resource")), need)].into();
+            (need < 1 || short(&price)).then(|| format!("There is not enough to put into {label}"))
+        }
+        "take_back" if crate::payments::total(&held, None, Some(actor)) == 0 => {
+            Some(format!("You have nothing in {label}"))
+        }
+        "settle" => {
+            let price = crate::payments::price(&step["costs"], amount).ok()?;
+            let under =
+                |(id, need): (&String, &i64)| crate::payments::total(&held, Some(id), None) < *need;
+            if held.is_empty() {
+                return Some(format!("There is nothing in {label}"));
+            }
+            (price.iter().any(under)).then(|| format!("There is not enough in {label}"))
+        }
+        _ => None,
+    }
+}
+
+fn arr_row<'a>(rows: &'a Value, id: &Value) -> &'a Value {
+    let mut rows = rows.as_array().into_iter().flatten();
+    rows.find(|row| row["id"] == *id).unwrap_or(&Value::Null)
+}
+
+fn pot_locked(view: &Value, pot: &str) -> bool {
+    let key = py_key(&crate::payments::lock(pot));
+    i64_of(&view["values"][&key]).unwrap_or(0) > 0
+}
+
+/// What a rule reads from a pot.
+fn of_pot(view: &Value, actor: &str, node: &Value) -> Value {
+    let pot = text(node.get("pot"));
+    if node["locked"] == true {
+        return json!(pot_locked(view, &pot));
+    }
+    let none = Map::new();
+    let held = crate::payments::shares(view["values"].as_object().unwrap_or(&none), &pot);
+    let own = (node["of"] == "own").then_some(actor);
+    json!(crate::payments::total(
+        &held,
+        node["resource"].as_str(),
+        own
+    ))
+}
+
+/// The pots that hold something, with who put in what.
+fn pot_rows(view: &Value) -> Vec<Value> {
+    let (Some(pots), Some(values)) = (view["pots"].as_array(), view["values"].as_object()) else {
+        return vec![];
+    };
+    let told = pots.iter().map(|pot| {
+        let id = pot["id"].as_str().unwrap_or("");
+        let held = crate::payments::shares(values, id);
+        let held = held
+            .iter()
+            .filter(|row| !for_the_gm(&view["resources"][&row.resource]));
+        let rows = held.map(|row| {
+            let who = &arr_row(&view["scene_actors"], &json!(row.who))["name"];
+            let what = &view["resources"][&row.resource]["label"];
+            json!({"who": who.as_str().unwrap_or(&row.who), "amount": row.amount,
+                "what": what.as_str().unwrap_or(&row.resource)})
+        });
+        json!({"id": id, "label": pot["label"].as_str().unwrap_or(id),
+            "locked": pot_locked(view, id), "rows": rows.collect::<Vec<_>>()})
+    });
+    told.filter(|pot| pot["rows"] != json!([])).collect()
 }
 
 /// Whether the first thing an action asks is which of the character's own numbers to
@@ -702,9 +850,16 @@ fn unread_reason(view: &Value, actor: &str, row: &Value) -> Option<String> {
             .iter()
             .map(|part| &row[*part])
             .collect();
+        let mut worked = std::collections::BTreeSet::new();
         while let Some(node) = nodes.pop() {
             match node {
                 Value::Object(map) if !map.contains_key("lit") => {
+                    if let Some(name) = (node["ref"].as_str())
+                        .and_then(|name| name.strip_prefix("derived."))
+                        .filter(|name| worked.insert(name.to_string()))
+                    {
+                        nodes.extend(crate::modifiers::rests_on(view, name));
+                    }
                     if let Some(name) = node["ref"]
                         .as_str()
                         .and_then(|name| name.strip_prefix("resource."))
@@ -1203,6 +1358,12 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
                 | "gather"
                 | "select"
                 | "recheck"
+                | "contest"
+                | "grade"
+                | "pay"
+                | "pot"
+                | "respond"
+                | "affect"
         ) {
             return Err("This step needs another table adapter".into());
         }
@@ -1463,6 +1624,9 @@ fn eval(view: &Value, actor: &str, row: &Value, node: &Value) -> Result<Value, S
         let rounding = map.get("round").and_then(Value::as_str).unwrap_or("floor");
         return calc(text(map.get("calc")).as_str(), &args, rounding);
     }
+    if map.contains_key("pot") {
+        return Ok(of_pot(view, actor, node));
+    }
     if map.contains_key("fact") {
         return Ok(json!(known_fact(view, text(map.get("fact")).as_str())));
     }
@@ -1478,6 +1642,14 @@ fn resolve(view: &Value, actor: &str, row: &Value, reference: &str) -> Result<Va
     }
     if let Some(name) = reference.strip_prefix("resource.") {
         return Ok(json!(amount(view, name, actor)));
+    }
+    if let Some(name) = reference.strip_prefix("derived.") {
+        return Ok(derived(view, actor, name)?.value);
+    }
+    if let Some(name) = reference.strip_prefix("condition.") {
+        let mut held = view["conditions"].as_array().into_iter().flatten();
+        let has = held.any(|row| row["id"] == name && row["owner"] == actor);
+        return Ok(json!(has));
     }
     if let Some(name) = reference.strip_prefix("value.") {
         return view

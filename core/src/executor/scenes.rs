@@ -167,7 +167,7 @@ impl Runner {
             Some("yes") => {}
             Some(_) => return self.leave_off("You left it"),
         }
-        self.pay(book, costs, actor)?;
+        self.pay_costs(book, costs, actor)?;
         Ok("next")
     }
 }

@@ -99,6 +99,12 @@ const OPS: &[&str] = &[
     "gather",
     "select",
     "recheck",
+    "contest",
+    "grade",
+    "pay",
+    "pot",
+    "respond",
+    "affect",
 ];
 
 pub fn pane(s: &Studio) -> String {
@@ -1283,6 +1289,7 @@ fn reading(s: &Studio, k: &Kit, rows: &[Value], proc: &Value) -> El {
                 page.child(who_editor(s, k, proc))
                     .child(acts_on_editor(s, k, proc))
                     .child(automation_editor(k, proc))
+                    .child(wave3::played_in_answer(s, k, proc))
                     .child(when_editor(s, k, proc))
                     .child(wave3::availability(s, k, proc))
                     .child(cost_editor(s, k, proc))
@@ -3436,6 +3443,26 @@ pub(crate) fn step_sentence(step: &Value) -> String {
             None => "Ask a player to pick".into(),
         },
         "recheck" => "Check a pick again".into(),
+        "contest" => "Several characters roll against each other".into(),
+        "grade" => "Turn a number into a result".into(),
+        "respond" => match step["label"].as_str().filter(|words| !words.is_empty()) {
+            Some(words) => format!("Let others answer: {words}"),
+            None => "Let others answer before it happens".into(),
+        },
+        "affect" => match step["do"].as_str().unwrap_or("") {
+            "make" => "Change how much of it there is".into(),
+            "counter" => "Stop all of what this answers".into(),
+            "redirect" => "Turn what this answers on somebody else".into(),
+            _ => "Stop some of what this answers".into(),
+        },
+        "pay" => "Pay a price, one way or another".into(),
+        "pot" => match step["do"].as_str().unwrap_or("") {
+            "take_back" => "Take a share back out of a pot".into(),
+            "return" => "Give a pot back to everyone".into(),
+            "lock" => "Lock a pot".into(),
+            "settle" => "Settle a pot".into(),
+            _ => "Put something into a pot".into(),
+        },
         other => pretty(other),
     }
 }
