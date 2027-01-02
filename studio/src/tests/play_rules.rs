@@ -4,11 +4,15 @@ use super::*;
 use rune::TextEdit;
 use serde_json::{Value, json};
 
+mod bids;
 mod card_deals;
 mod card_groups;
+mod claims;
+mod deals;
 mod on_a_board;
 mod scoring;
 mod sealed;
+mod stakes;
 mod teams_and_roles;
 mod tricks;
 mod what_changes;

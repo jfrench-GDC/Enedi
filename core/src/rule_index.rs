@@ -1157,8 +1157,16 @@ impl Reader {
                 link(self, "resource", Changes, RES);
                 link(self, "track", Changes, &["tracks"]);
             }
+            "auction" => link(self, "resource", Changes, RES),
+            "trade" => {
+                told.push("goods");
+                for (at, good) in step["goods"].as_array().into_iter().flatten().enumerate() {
+                    let at = under(&under(path, "goods"), at);
+                    self.to(from, Changes, RES, good.as_str().unwrap_or(""), &at);
+                }
+            }
             "advance" => link(self, "track", Changes, &["tracks"]),
-            "pot" => {
+            "pot" | "stake" | "share_out" => {
                 link(self, "pot", Changes, &["pots"]);
                 link(self, "resource", Changes, RES);
             }

@@ -9,7 +9,7 @@ pub(super) const NO_ANSWER: &str = "No answer is open here";
 
 impl Runner {
     /// Work something out as another seat.
-    fn as_seat<T>(&mut self, seat: &str, run: impl FnOnce(&mut Self) -> T) -> T {
+    pub(super) fn as_seat<T>(&mut self, seat: &str, run: impl FnOnce(&mut Self) -> T) -> T {
         self.ensure_actor(seat);
         let own = self.top().map["actor"].clone();
         self.top_mut().map.insert("actor".into(), json!(seat));
@@ -69,28 +69,24 @@ impl Runner {
         Ok(Some(json!({ "options": options })))
     }
 
-    /// Put a sealed question to its seats, and go on when all have locked in.
-    pub(super) fn op_sealed(&mut self, step: &Value) -> Result<&'static str, String> {
-        let key = self.key_of(self.stack.len() - 1);
-        if self.mem_phase(&key) == "done" {
-            return Ok("next");
-        }
-        if self.mem_get(&key, "value").is_none() {
-            let mut open = Obj::new();
-            let mut seats = vec![];
-            for seat in self.asked_seats(&step["ask"])? {
-                if let Some(own) = self.as_seat(&seat, |all| all.own_answers(step))? {
-                    open.insert(seat.clone(), own);
-                    seats.push(seat);
-                }
-            }
+    /// Put a question to several seats at once, and wait until they are done.
+    /// Gives back what they answered, or nothing while the table still waits.
+    pub(super) fn joint(
+        &mut self,
+        step: &Value,
+        key: &str,
+        put: impl FnOnce(&mut Self) -> Result<Value, String>,
+    ) -> Result<Option<Value>, String> {
+        if self.mem_get(key, "value").is_none() {
             let mut pause = json!({
                 "kind": "waiting_choice", "options": [], "answers": {}, "participant": null,
+                "participants": [], "chosen": true, "key": key,
                 "prompt": step["prompt"].as_str().unwrap_or(""),
                 "procedure": self.top().map["id"].clone(),
-                "participants": seats, "chosen": true, "key": key,
-                "sealed": commitments::opened(step, open),
             });
+            if let (Some(pause), Some(more)) = (pause.as_object_mut(), put(self)?.as_object()) {
+                pause.extend(more.clone());
+            }
             // Answers given ahead of time are taken as if they had been pressed.
             while commitments::complete(&pause).is_none() && !self.queue.is_empty() {
                 let choice = self.queue.remove(0);
@@ -98,18 +94,47 @@ impl Runner {
                 pause = commitments::take(&pause, &seat, &choice)?;
             }
             match commitments::complete(&pause) {
-                Some(rows) => self.mem_set(&key, "value", rows),
+                Some(rows) => self.mem_set(key, "value", rows),
                 None => {
                     self.pause = self.offer(&json!({}), pause);
                     self.top_mut().map.insert("waiting_key".into(), json!(key));
-                    return Ok("wait");
+                    return Ok(None);
                 }
             }
         }
-        let rows = self.mem_get(&key, "value").cloned().unwrap_or(Value::Null);
+        let rows = self.mem_get(key, "value").cloned().unwrap_or(Value::Null);
         // The step's memory is part of what other seats are sent.
-        self.mem_set(&key, "value", json!(true));
-        self.mem_set(&key, "phase", json!("done"));
+        self.mem_set(key, "value", json!(true));
+        self.mem_set(key, "phase", json!("done"));
+        Ok(Some(rows))
+    }
+
+    /// A sealed question, with what each of these seats may pick from.
+    pub(super) fn sealed_for(&mut self, step: &Value, seats: Vec<String>) -> Result<Value, String> {
+        let mut open = Obj::new();
+        let mut asked = vec![];
+        for seat in seats {
+            if let Some(own) = self.as_seat(&seat, |all| all.own_answers(step))? {
+                open.insert(seat.clone(), own);
+                asked.push(seat);
+            }
+        }
+        Ok(json!({"participants": asked, "sealed": commitments::opened(step, open)}))
+    }
+
+    /// Put a sealed question to its seats, and go on when all have locked in.
+    pub(super) fn op_sealed(&mut self, step: &Value) -> Result<&'static str, String> {
+        let key = self.key_of(self.stack.len() - 1);
+        if self.mem_phase(&key) == "done" {
+            return Ok("next");
+        }
+        let put = |all: &mut Self| {
+            let seats = all.asked_seats(&step["ask"])?;
+            all.sealed_for(step, seats)
+        };
+        let Some(rows) = self.joint(step, &key, put)? else {
+            return Ok("wait");
+        };
         let question = step["as"].as_str().unwrap_or("").to_string();
         if commitments::keeps(step) {
             self.sealed.insert(question, json!({ "rows": rows }));
@@ -123,6 +148,11 @@ impl Runner {
     pub(super) fn resume_sealed(&mut self, choice: &Value) -> Result<Value, String> {
         let seat = crate::questions::named_seat(&Value::Null, choice).ok_or("Wrong seat")?;
         let pause = commitments::take(&self.pause, seat, choice)?;
+        if pause["said"]["does"].is_string() {
+            self.tell_bargain(&pause["said"]);
+        } else if !pause["said"].is_null() {
+            self.tell_opened(&pause["said"]);
+        }
         let Some(rows) = commitments::complete(&pause) else {
             self.pause = pause;
             let frame = self.top().clone_frame();
@@ -143,7 +173,7 @@ impl Runner {
         self.tell_opened(rows);
     }
 
-    fn tell_opened(&mut self, rows: &Value) {
+    pub(super) fn tell_opened(&mut self, rows: &Value) {
         let procedure = self.top().map.get("id").cloned().unwrap_or(Value::Null);
         self.events.push(
             json!({"id": "revealed", "for": "table", "procedure": procedure,
@@ -177,7 +207,7 @@ impl Runner {
         Ok("next")
     }
 
-    fn bind_answer(&mut self, name: &str, value: Value) {
+    pub(super) fn bind_answer(&mut self, name: &str, value: Value) {
         let kind = match &value {
             Value::Number(_) => "number",
             Value::Bool(_) => "boolean",
@@ -188,7 +218,7 @@ impl Runner {
 
     /// The answers a step goes through: the ones this action has opened, or a set
     /// the table still keeps sealed.
-    fn answers_to(&mut self, question: &str) -> Result<(Value, bool), String> {
+    pub(super) fn answers_to(&mut self, question: &str) -> Result<(Value, bool), String> {
         let name = commitments::rows_name(question);
         let open = &self.top().map["locals"][name.as_str()];
         if open.is_array() {
@@ -260,19 +290,13 @@ impl Runner {
             None => (None, false),
         };
         let own = self.mem_get(&key, "own").cloned().unwrap_or(Value::Null);
-        let frame = self.top_mut();
         let Some(row) = row else {
-            if frame.map.get("began") == Some(&own) {
-                frame.map.remove("began");
-            }
-            frame.map.insert("actor".into(), own);
+            self.act_as_self(&own);
             self.sealed.remove(&run);
             self.mem_set(&key, "phase", json!("done"));
             return Ok("next");
         };
-        frame.map.entry("began").or_insert(own);
-        frame.map.insert("actor".into(), row["seat"].clone());
-        self.ensure_actor(row["seat"].as_str().unwrap_or(""));
+        self.act_as(&own, row["seat"].as_str().unwrap_or(""));
         if kept {
             self.tell_opened(&json!([{"seat": row["seat"], "picks": [row["pick"]]}]));
         }

@@ -360,7 +360,8 @@ impl Desk {
             json!({"who": who, "prompt": pause["prompt"], "rule": pause["procedure"],
             "options": options, "writes": listed["write"].is_i64(),
             "approval": pause["automation"].is_string(),
-            "number": pause["external"].is_object() || own["to"].is_i64()}),
+            "number": pause["external"].is_object() || own["to"].is_i64()
+                || pause["auction"]["style"] == "rising"}),
         )
     }
 
@@ -410,7 +411,7 @@ impl Desk {
         if let Some(pick) = choice["option"].as_str() {
             let listed = question["options"].as_array().into_iter().flatten();
             // The rules say what may be picked in a sealed question.
-            let known = pause["sealed"].is_object()
+            let known = crate::commitments::joint(pause)
                 || listed.into_iter().any(|row| row["id"] == pick)
                 || pause["handles"]
                     .as_array()

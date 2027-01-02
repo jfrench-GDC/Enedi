@@ -32,6 +32,14 @@ pub fn rows_name(question: &str) -> String {
     format!("sealed.{question}")
 }
 
+/// Whether an open question is one of these: sealed answers, an auction,
+/// a trade or a chance to object.
+pub fn joint(pause: &Value) -> bool {
+    ["sealed", "auction", "trade", "window", "stakes"]
+        .iter()
+        .any(|part| pause[*part].is_object())
+}
+
 /// Whether a step seals its answers.
 pub fn seals(step: &Value) -> bool {
     step["op"] == "choice" && step["sealed"].is_object()
@@ -73,6 +81,11 @@ fn moves(sealed: &Value, seat: &str) -> i64 {
 /// How many times any seat has changed an open question. Two answers from one
 /// seat are two requests, and this tells them apart.
 pub fn stamp(pause: &Value) -> String {
+    for part in ["auction", "trade", "window", "stakes"] {
+        if let Some(moves) = pause[part]["moves"].as_i64() {
+            return format!(":{moves}");
+        }
+    }
     let moves = pause["sealed"]["moves"].as_object();
     let all: i64 = moves
         .into_iter()
@@ -140,6 +153,48 @@ pub fn take(pause: &Value, seat: &str, choice: &Value) -> Result<Value, String> 
     if !rows(&pause["participants"]).any(|name| name == seat) {
         return Err("Wrong seat".into());
     }
+    if pause["auction"].is_object() {
+        let (auction, said) = crate::auctions::take(&pause["auction"], seat, choice)?;
+        let mut next = pause.clone();
+        let turn: Vec<&str> = crate::auctions::bidder(&auction).into_iter().collect();
+        next["participants"] = json!(turn);
+        next["said"] = json!([{"seat": seat, "picks": [{"label": said}]}]);
+        next["auction"] = auction;
+        return Ok(next);
+    }
+    if pause["stakes"].is_object() {
+        let (stakes, said) = crate::pots::take(&pause["stakes"], seat, choice)?;
+        let mut next = pause.clone();
+        let front: Vec<&str> = crate::pots::speaker(&stakes).into_iter().collect();
+        next["participants"] = json!(front);
+        next["said"] = json!([{"seat": seat, "picks": [{"label": said}]}]);
+        next["stakes"] = stakes;
+        return Ok(next);
+    }
+    if pause["window"].is_object() {
+        let (window, said) = crate::claims::take(&pause["window"], seat, choice)?;
+        let mut next = pause.clone();
+        next["participants"] = json!(crate::claims::waiting(&window));
+        next["said"] = json!([{"seat": seat, "picks": [{"label": said}]}]);
+        next["window"] = window;
+        return Ok(next);
+    }
+    if pause["trade"].is_object() {
+        let (trade, did) = crate::agreements::take(&pause["trade"], seat, choice)?;
+        let mut next = pause.clone();
+        let front: Vec<&str> = crate::agreements::speaker(&trade).into_iter().collect();
+        next["participants"] = json!(front);
+        let terms = match did == Some("send") && trade["private"] != true {
+            true => trade["terms"].clone(),
+            false => json!([]),
+        };
+        next["said"] = match did {
+            Some(does) => json!({"does": does, "seat": seat, "terms": terms}),
+            None => Value::Null,
+        };
+        next["trade"] = trade;
+        return Ok(next);
+    }
     if !pause["answers"][seat].is_null() {
         return Err(ANSWERED.into());
     }
@@ -188,6 +243,25 @@ pub fn take(pause: &Value, seat: &str, choice: &Value) -> Result<Value, String> 
 
 /// What every seat picked, once all of them have locked in.
 pub fn complete(pause: &Value) -> Option<Value> {
+    if pause["auction"].is_object() {
+        let over = crate::auctions::bidder(&pause["auction"]).is_none();
+        return over.then(|| {
+            let bids = crate::auctions::bids(&pause["auction"]).into_iter();
+            bids.map(|(seat, bid)| json!({"seat": seat, "picks": [{"value": bid}]}))
+                .collect()
+        });
+    }
+    if pause["stakes"].is_object() {
+        let over = crate::pots::speaker(&pause["stakes"]).is_none();
+        return over.then(|| pause["stakes"].clone());
+    }
+    if pause["window"].is_object() {
+        let over = crate::claims::waiting(&pause["window"]).is_empty();
+        return over.then(|| pause["window"].clone());
+    }
+    if pause["trade"].is_object() {
+        return crate::agreements::result(&pause["trade"]);
+    }
     let locked = |seat: &&Value| pause["answers"][seat.as_str().unwrap_or("")] == true;
     let seats: Vec<&Value> = rows(&pause["participants"]).collect();
     let all = seats.iter().all(locked);
@@ -216,7 +290,24 @@ pub fn ledger(rows: &Value, several: bool) -> Value {
 
 /// What this seat may press while the question is open: a list of rows with an
 /// `id`, a `label`, and `write` or `number` where the player types.
-pub fn offers(pause: &Value, seat: &str, decision: &str) -> Option<Vec<Value>> {
+pub fn offers(
+    pause: &Value,
+    seat: &str,
+    decision: &str,
+    name: &dyn Fn(&str) -> String,
+) -> Option<Vec<Value>> {
+    if pause["stakes"].is_object() {
+        return Some(crate::pots::offers(pause, seat, decision));
+    }
+    if pause["window"].is_object() {
+        return Some(crate::claims::offers(pause, seat, decision));
+    }
+    if pause["trade"].is_object() {
+        return Some(crate::agreements::offers(pause, seat, decision, name));
+    }
+    if pause["auction"].is_object() {
+        return Some(crate::auctions::offers(pause, seat, decision));
+    }
     let sealed = pause["sealed"].as_object().map(|_| &pause["sealed"])?;
     let asked = rows(&pause["participants"]).any(|name| name == seat);
     if !asked || !pause["answers"][seat].is_null() {
@@ -279,16 +370,25 @@ pub fn offers(pause: &Value, seat: &str, decision: &str) -> Option<Vec<Value>> {
 /// not sealed or the press belongs to another one.
 pub fn pressed(pause: &Value, decision: &str, pressed: &str, command: &Value) -> Option<Value> {
     let seat = command["actor"].as_str()?;
-    let sealed = pause["sealed"].as_object().map(|_| &pause["sealed"])?;
+    let sealed = joint(pause).then(|| &pause["sealed"])?;
     let rest = pressed
         .strip_prefix("answer-")?
         .strip_prefix(decision)?
         .strip_prefix("-s")?;
     let (at, press) = rest.split_once('-')?;
-    let mut choice = json!({"at": at.parse::<i64>().ok()?, "actor": seat});
+    let at = at.parse::<i64>().ok()?;
+    if pause["trade"].is_object() {
+        let mut choice = crate::agreements::press(press, &command["text"])?;
+        choice["at"] = json!(at);
+        choice["actor"] = json!(seat);
+        return Some(choice);
+    }
+    let mut choice = json!({"at": at, "actor": seat});
     match press {
         "write" => choice["text"] = command["text"].clone(),
-        "lock" | "back" => choice["do"] = json!(press),
+        "lock" | "back" | "pass" | "take" | "yes" | "no" | "match" | "fold" => {
+            choice["do"] = json!(press)
+        }
         index => {
             let options = &sealed["open"][seat]["options"];
             choice["option"] = options.get(index.parse::<usize>().ok()?)?["id"].clone();
@@ -300,6 +400,18 @@ pub fn pressed(pause: &Value, decision: &str, pressed: &str, command: &Value) ->
 /// What a stand-in presses next in a sealed question, when an author tries a rule
 /// with nobody at the table. It gives the answer named, or the first one open.
 pub fn stand_in(pause: &Value, seat: &str, option: Option<&str>) -> Option<Value> {
+    if pause["auction"].is_object() {
+        return Some(crate::auctions::stand_in(&pause["auction"], seat));
+    }
+    if pause["stakes"].is_object() {
+        return Some(crate::pots::stand_in(seat));
+    }
+    if pause["window"].is_object() {
+        return Some(crate::claims::stand_in(seat, option));
+    }
+    if pause["trade"].is_object() {
+        return Some(crate::agreements::stand_in(&pause["trade"], seat));
+    }
     let sealed = pause["sealed"].as_object().map(|_| &pause["sealed"])?;
     let (open, mine) = (&sealed["open"][seat], &sealed["picked"][seat]);
     let held = rows(mine).count();
@@ -334,6 +446,14 @@ pub fn hide(value: &mut Value, seat: &str) {
                 if let Some(pause) = map.get_mut(key).filter(|row| row["sealed"].is_object()) {
                     hide_question(pause, seat);
                 }
+                if let Some(pause) = map.get_mut(key) {
+                    crate::auctions::hide(pause, seat);
+                    crate::agreements::hide(pause, seat);
+                    crate::pots::hide(pause, seat);
+                }
+            }
+            if let Some(list) = map.get_mut("promises") {
+                crate::agreements::hide_promises(list, seat);
             }
             if let Some(sets) = map.get_mut("sealed").and_then(Value::as_object_mut) {
                 sets.retain(|_, set| set["run"].is_null());
@@ -366,18 +486,29 @@ fn hide_question(pause: &mut Value, seat: &str) {
 /// The words the table hears when sealed answers are opened.
 pub fn told(applied: &Value, said: usize, name: impl Fn(&str) -> String) -> Vec<String> {
     let new = rows(&applied["events"]).skip(said);
-    new.filter(|event| event["id"] == "revealed")
-        .filter_map(|event| {
-            let said = rows(&event["payload"]["rows"]).filter_map(|row| {
-                let labels = rows(&row["picks"]).filter_map(|pick| pick["label"].as_str());
-                let labels: Vec<&str> = labels.collect();
-                let who = name(row["seat"].as_str()?);
-                (!labels.is_empty()).then(|| format!("{who}: {}.", labels.join(", ")))
-            });
-            let said: Vec<String> = said.collect();
-            (!said.is_empty()).then(|| said.join(" "))
-        })
-        .collect()
+    new.filter_map(|event| {
+        if event["id"] == "tallied" {
+            return Some(crate::ballots::told(event));
+        }
+        if event["id"] == "bargained" {
+            return crate::agreements::told(event, &name);
+        }
+        if event["id"] == "shared_out" {
+            return crate::pots::told(event, &name);
+        }
+        if event["id"] != "revealed" {
+            return None;
+        }
+        let said = rows(&event["payload"]["rows"]).filter_map(|row| {
+            let labels = rows(&row["picks"]).filter_map(|pick| pick["label"].as_str());
+            let labels: Vec<&str> = labels.collect();
+            let who = name(row["seat"].as_str()?);
+            (!labels.is_empty()).then(|| format!("{who}: {}.", labels.join(", ")))
+        });
+        let said: Vec<String> = said.collect();
+        (!said.is_empty()).then(|| said.join(" "))
+    })
+    .collect()
 }
 
 /// Open the next answer of each seat named, or all of theirs. Gives back what was
@@ -508,7 +639,7 @@ fn blocked_in(left: &Value, procedure: &Value, steps: &Value, seat: &str) -> Opt
         match step["op"].as_str() {
             Some("unseal") => {}
             // The answers come from this same action, so they will be there.
-            Some("each_answer") if !asks(&procedure["steps"], question) => {}
+            Some("each_answer" | "tally") if !asks(&procedure["steps"], question) => {}
             _ => continue,
         }
         if asks(&procedure["steps"], question) {
@@ -530,12 +661,17 @@ pub const RANKED: [&str; 3] = ["number", "boolean", "face"];
 pub const NOTHING: &str = "Nothing is sealed yet";
 pub const NOTHING_OWN: &str = "You have nothing sealed";
 
+/// The steps that put a question to other seats.
+pub const ASKS: [&str; 5] = ["choice", "auction", "trade", "challenge", "stake"];
+
 /// Whether any of these steps puts this question.
 fn asks(node: &Value, question: &str) -> bool {
     match node {
         Value::Array(rows) => rows.iter().any(|row| asks(row, question)),
         Value::Object(map) => {
-            (node["op"] == "choice" && node["as"] == question && !question.is_empty())
+            (ASKS.contains(&node["op"].as_str().unwrap_or(""))
+                && node["as"] == question
+                && !question.is_empty())
                 || (!map.contains_key("lit") && map.values().any(|row| asks(row, question)))
         }
         _ => false,
@@ -556,7 +692,8 @@ pub fn asked_by<'a>(node: &'a Value, question: &str) -> Option<&'a Value> {
     match node {
         Value::Array(rows) => rows.iter().find_map(|row| asked_by(row, question)),
         Value::Object(map) => {
-            if node["op"] == "choice" && node["ask"].is_object() && node["as"] == question {
+            let asks = ASKS.contains(&node["op"].as_str().unwrap_or(""));
+            if asks && node["ask"].is_object() && node["as"] == question {
                 return Some(node);
             }
             let open = !map.contains_key("lit");
@@ -568,8 +705,14 @@ pub fn asked_by<'a>(node: &'a Value, question: &str) -> Option<&'a Value> {
 
 /// The kind of value a question's answers have.
 pub fn kind(step: &Value) -> &str {
-    if step["sealed"]["amount"].is_object() {
+    if step["sealed"]["amount"].is_object() || step["op"] == "auction" {
         return "number";
+    }
+    if step["op"] == "stake" {
+        return "number";
+    }
+    if step["op"] == "trade" || step["op"] == "challenge" {
+        return "boolean";
     }
     step["type"].as_str().unwrap_or("boolean")
 }
@@ -730,7 +873,7 @@ mod tests {
     }
 
     fn labels(pause: &Value, seat: &str) -> Vec<String> {
-        let rows = offers(pause, seat, "d").unwrap();
+        let rows = offers(pause, seat, "d", &str::to_string).unwrap();
         let label = |row: &Value| row["label"].as_str().unwrap().to_string();
         rows.iter().map(label).collect()
     }
@@ -782,7 +925,7 @@ mod tests {
     #[test]
     fn a_press_from_an_older_screen_is_refused() {
         let open = asked(json!({"change": true}));
-        let row = offers(&open, "ada", "d.1").unwrap()[1].clone();
+        let row = offers(&open, "ada", "d.1", &str::to_string).unwrap()[1].clone();
         let id = row["id"].as_str().unwrap();
         let command = json!({"actor": "ada"});
         let choice = pressed(&open, "d.1", id, &command).unwrap();

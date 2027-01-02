@@ -273,7 +273,9 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
         let acting = pending.get("actor").and_then(Value::as_str) == Some(actor.as_str());
         let acting = crate::questions::waits_for(&pause, &actor).unwrap_or(acting);
         let decision = text(pending.get("decision"));
-        if let Some(rows) = crate::commitments::offers(&pause, &actor, &decision) {
+        if let Some(rows) = crate::commitments::offers(&pause, &actor, &decision, &|seat| {
+            crate::questions::named(&view["seats"], seat)
+        }) {
             actions.extend(rows.iter().map(|row| {
                 let mut press = chip(&text(row.get("id")), &text(row.get("label")), json!({}), "");
                 for key in ["write", "number"] {
@@ -504,8 +506,7 @@ pub(crate) fn target_use(doc: &Value, row: &Value) -> TargetUse {
                 ) && node["target"] == "other")
                     || (op == Some("seat") && (node["do"] == "give" || node["do"] == "take"))
                     || (op == Some("respond") && node["who"] == "target")
-                    || (matches!(op, Some("choice" | "select" | "pay"))
-                        && node["ask"]["who"] == "target")
+                    || node["ask"]["who"] == "target"
                     || crate::selection::needs_aim(node)
                     || node["ref"]
                         .as_str()
@@ -839,9 +840,15 @@ fn pot_rows(view: &Value) -> Vec<Value> {
             .iter()
             .filter(|row| !for_the_gm(&view["resources"][&row.resource]));
         let rows = held.map(|row| {
-            let who = &arr_row(&view["scene_actors"], &json!(row.who))["name"];
+            let who = match row.who.as_str() {
+                "" => "Left from before",
+                id => {
+                    let named = &arr_row(&view["scene_actors"], &json!(id))["name"];
+                    named.as_str().unwrap_or(id)
+                }
+            };
             let what = &view["resources"][&row.resource]["label"];
-            json!({"who": who.as_str().unwrap_or(&row.who), "amount": row.amount,
+            json!({"who": who, "amount": row.amount,
                 "what": what.as_str().unwrap_or(&row.resource)})
         });
         json!({"id": id, "label": pot["label"].as_str().unwrap_or(id),
@@ -1183,8 +1190,9 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
                 return Err("Check the loop limit".into());
             }
             check_nested(view, row, path, bindings, step.get("steps"))?;
-        } else if op == "each_answer" {
+        } else if op == "each_answer" || op == "collect" || op == "obey" {
             check_nested(view, row, path, bindings, step.get("steps"))?;
+            check_nested(view, row, path, bindings, step.get("fails"))?;
         } else if op == "call" {
             let inputs = step.get("inputs").cloned().unwrap_or(json!({}));
             let procedure = text(step.get("procedure"));
@@ -1441,6 +1449,15 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
                 | "board"
                 | "seat"
                 | "unseal"
+                | "auction"
+                | "tally"
+                | "trade"
+                | "collect"
+                | "challenge"
+                | "prove"
+                | "stake"
+                | "share_out"
+                | "obey"
                 | "trick"
                 | "send"
                 | "climb"

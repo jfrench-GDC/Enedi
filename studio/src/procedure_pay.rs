@@ -267,7 +267,7 @@ impl Editor<'_> {
     }
 
     /// Which pot a step is about. A new one is made and named right here.
-    fn which_pot(&self, site: &Site, step: &Value) -> El {
+    pub(super) fn which_pot(&self, site: &Site, step: &Value) -> El {
         let pots = self.named("pots");
         let now = through(step, "pot").to_owned();
         let place = site.clone();

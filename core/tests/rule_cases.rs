@@ -760,3 +760,35 @@ fn a_case_locks_in_sealed_answers_and_acts_on_them_in_order() {
     assert_eq!(out.changes.len(), 1, "{out:#?}");
     assert_eq!(change(&out, "bo", "resource.picks"), (&json!(2), &json!(6)));
 }
+
+#[test]
+fn a_case_bids_in_turn_and_counts_a_vote() {
+    let mut book = book();
+    let row = |id: &str, steps: Value| {
+        json!({"id": id, "label": id, "actor": "self", "player_action": true, "inputs": [],
+            "automation_level": "automated", "outputs": [], "steps": steps})
+    };
+    let sale =
+        json!([{"op": "auction", "as": "sale", "ask": {"who": "everyone"}, "resource": "picks"}]);
+    let vote = json!([
+        {"op": "choice", "as": "ballot", "type": "text", "prompt": "Open it?", "ask": {"who": "everyone"},
+         "sealed": {"keep": true}, "options": [{"id": "yes", "label": "Yes"}, {"id": "no", "label": "No"}]},
+        {"op": "tally", "asked": "ballot", "as": "vote", "needs": "all"},
+        {"op": "branch", "when": {"ref": "vote.passed"},
+         "then": [{"op": "adjust", "resource": "open", "amount": {"ref": "vote.votes"}}], "else": []}]);
+    let rows = book.pointer_mut("/mechanics/procedures/procedures");
+    let rows = rows.and_then(Value::as_array_mut).unwrap();
+    rows.extend([row("sell", sale), row("vote", vote)]);
+    let out = run(
+        &book,
+        &case(json!({"rule": "procedures.sell", "answers": [
+            {"who": "ada", "value": 1}, {"who": "bo", "value": 2}, {"who": "ada", "option": "pass"}]})),
+    );
+    assert_eq!(change(&out, "bo", "resource.picks"), (&json!(2), &json!(0)));
+    let out = run(
+        &book,
+        &case(json!({"rule": "procedures.vote",
+            "answers": [{"who": "bo", "option": "yes"}, {"who": "ada", "option": "yes"}]})),
+    );
+    assert_eq!(change(&out, "", "resource.open"), (&json!(0), &json!(2)));
+}

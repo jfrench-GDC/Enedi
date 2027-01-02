@@ -301,6 +301,11 @@ fn kind_of(source: &str, known: &Bindings) -> Option<&'static str> {
     }
 }
 
+/// What the first of these collections holds.
+pub(super) fn of_sources(from: &Value, known: &Bindings) -> Option<&'static str> {
+    kind_of(sources(from).first()?, known)
+}
+
 /// Everything picked so far, by name.
 fn picked(known: &Bindings) -> impl Iterator<Item = (&str, &Binding)> {
     known

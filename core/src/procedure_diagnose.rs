@@ -47,6 +47,15 @@ pub const OPS: &[&str] = &[
     "choice",
     "unseal",
     "each_answer",
+    "auction",
+    "tally",
+    "trade",
+    "collect",
+    "challenge",
+    "prove",
+    "stake",
+    "share_out",
+    "obey",
     "wait",
     "call",
     "repeat",
@@ -1632,6 +1641,269 @@ fn walk_steps(
                     tracks,
                 );
             }
+            "auction" => {
+                let paid = |id: &str| {
+                    let row = resources.get(id).copied().unwrap_or(&Value::Null);
+                    let owner = row["owner"].as_str().unwrap_or("personal");
+                    row.is_object() && owner == "personal" && row["each"] != true
+                };
+                let mut faults = crate::auctions::faults(step, paid);
+                faults.extend(crate::questions::faults(step));
+                for (field, text) in faults {
+                    diags.push(diag(&format!("{at}.{field}"), text));
+                }
+                if let Some(rule) = step["ask"].get("when") {
+                    value_type(rule, env, &format!("{at}.ask.when"), diags);
+                }
+                for (key, needed) in crate::auctions::numbers(step) {
+                    let path = format!("{at}.{key}");
+                    match &step[key] {
+                        Value::Null if needed => diags.push(diag(&path, "give a number")),
+                        Value::Null => {}
+                        node if value_type(node, env, &path, diags) != "number" => {
+                            diags.push(diag(&path, "give a number"));
+                        }
+                        _ => {}
+                    }
+                }
+                let name = step["as"].as_str().unwrap_or("");
+                for (name, kind) in [
+                    (name.to_string(), "number"),
+                    (format!("{name}.sold"), "boolean"),
+                    (crate::commitments::rows_name(name), "number"),
+                    (crate::questions::ledger(name), crate::questions::ANSWERS),
+                ] {
+                    env.insert(name.clone(), kind.into());
+                    assigned.insert(name);
+                }
+            }
+            "trade" => {
+                let held = |id: &str| {
+                    let row = resources.get(id).copied().unwrap_or(&Value::Null);
+                    let owner = row["owner"].as_str().unwrap_or("personal");
+                    row.is_object() && owner == "personal" && row["each"] != true
+                };
+                let mut faults = crate::agreements::faults(step, held);
+                faults.extend(crate::questions::faults(step));
+                for (field, text) in faults {
+                    diags.push(diag(&format!("{at}.{field}"), text));
+                }
+                if let Some(rule) = step["ask"].get("when") {
+                    value_type(rule, env, &format!("{at}.ask.when"), diags);
+                }
+                let path = format!("{at}.due");
+                if !step["due"].is_null() && value_type(&step["due"], env, &path, diags) != "number"
+                {
+                    diags.push(diag(&path, "give a number"));
+                }
+                let name = step["as"].as_str().unwrap_or("");
+                for (name, kind) in [
+                    (name.to_string(), "boolean"),
+                    (crate::commitments::rows_name(name), "boolean"),
+                    (crate::questions::ledger(name), crate::questions::ANSWERS),
+                ] {
+                    env.insert(name.clone(), kind.into());
+                    assigned.insert(name);
+                }
+            }
+            "stake" | "share_out" => {
+                let owned = |id: &str| {
+                    let row = resources.get(id).copied().unwrap_or(&Value::Null);
+                    let owner = row["owner"].as_str().unwrap_or("personal");
+                    row.is_object() && owner == "personal" && row["each"] != true
+                };
+                let pot = format!("pot.{}", step["pot"].as_str().unwrap_or(""));
+                let mut faults = crate::pots::faults(step, env.contains_key(&pot), owned);
+                if op == "stake" {
+                    faults.extend(crate::questions::faults(step));
+                }
+                for (field, text) in faults {
+                    diags.push(diag(&format!("{at}.{field}"), text));
+                }
+                if let Some(rule) = step["ask"].get("when") {
+                    value_type(rule, env, &format!("{at}.ask.when"), diags);
+                }
+                for key in crate::pots::NUMBERS {
+                    let path = format!("{at}.{key}");
+                    if !step[key].is_null() && value_type(&step[key], env, &path, diags) != "number"
+                    {
+                        diags.push(diag(&path, "give a number"));
+                    }
+                }
+                if let Some(name) = step["as"].as_str().filter(|name| !name.is_empty()) {
+                    let more = match op == "stake" {
+                        true => format!("{name}.{}", crate::pots::LEFT),
+                        false => crate::commitments::rows_name(name),
+                    };
+                    for (name, kind) in [
+                        (name.to_string(), "number"),
+                        (more, "number"),
+                        (crate::questions::ledger(name), crate::questions::ANSWERS),
+                    ] {
+                        env.insert(name.clone(), kind.into());
+                        assigned.insert(name);
+                    }
+                }
+            }
+            "obey" => {
+                for (field, text) in crate::duties::faults(step) {
+                    diags.push(diag(&format!("{at}.{field}"), text));
+                }
+                let (_, faults) = crate::selection::faults(
+                    &serde_json::json!({"op": "gather", "as": step["as"], "from": step["from"]}),
+                    env,
+                );
+                for (field, text) in faults.into_iter().filter(|(field, _)| field != "as") {
+                    diags.push(diag(&format!("{at}.{field}"), &text));
+                }
+                let kinds = crate::selection::sources(&step["from"]).into_iter();
+                let kind = kinds
+                    .filter_map(|source| crate::selection::kind_of(source, env))
+                    .next()
+                    .unwrap_or_else(|| "card".into());
+                if !step["able"].is_null() {
+                    let mut each = env.clone();
+                    each.insert(crate::selection::ITEM.into(), kind);
+                    let path = format!("{at}.able");
+                    if value_type(&step["able"], &each, &path, diags) != "boolean" {
+                        diags.push(diag(&path, "say when it can be done"));
+                    }
+                }
+                let name = step["as"].as_str().unwrap_or("").to_string();
+                env.insert(name.clone(), "entity".into());
+                assigned.insert(name.clone());
+                for (part, kind) in crate::duties::PARTS {
+                    env.insert(format!("{name}.{part}"), kind.into());
+                    assigned.insert(format!("{name}.{part}"));
+                }
+                for field in ["steps", "fails"] {
+                    walk_steps(
+                        step[field].as_array().map_or(&[], Vec::as_slice),
+                        env,
+                        assigned,
+                        calls,
+                        &format!("{at}.{field}"),
+                        diags,
+                        resources,
+                        procedures,
+                        tracks,
+                    );
+                }
+            }
+            "challenge" => {
+                let mut faults = crate::claims::faults(step);
+                faults.extend(crate::questions::faults(step));
+                for (field, text) in faults {
+                    diags.push(diag(&format!("{at}.{field}"), text));
+                }
+                if let Some(rule) = step["ask"].get("when") {
+                    value_type(rule, env, &format!("{at}.ask.when"), diags);
+                }
+                let name = step["as"].as_str().unwrap_or("");
+                for (name, kind) in [
+                    (name.to_string(), "boolean"),
+                    (crate::commitments::rows_name(name), "boolean"),
+                    (crate::questions::ledger(name), crate::questions::ANSWERS),
+                ] {
+                    env.insert(name.clone(), kind.into());
+                    assigned.insert(name);
+                }
+            }
+            "prove" => {
+                let question = step["asked"].as_str().unwrap_or("");
+                let kept = procedures
+                    .values()
+                    .find_map(|row| crate::commitments::asked_by(&row["steps"], question))
+                    .is_some_and(crate::commitments::keeps);
+                let list = crate::selection::ledger(step["picked"].as_str().unwrap_or(""));
+                let found = env.get(&list).is_some_and(|kind| kind == "card");
+                for (field, text) in crate::claims::proof_faults(step, kept, found) {
+                    diags.push(diag(&format!("{at}.{field}"), text));
+                }
+                if !step["is"].is_null() {
+                    value_type(&step["is"], env, &format!("{at}.is"), diags);
+                }
+                let path = format!("{at}.needs");
+                if !step["needs"].is_null()
+                    && value_type(&step["needs"], env, &path, diags) != "number"
+                {
+                    diags.push(diag(&path, "give a number"));
+                }
+                if let Some(name) = step["as"].as_str().filter(|name| !name.is_empty()) {
+                    env.insert(name.to_string(), "boolean".into());
+                    assigned.insert(name.to_string());
+                }
+            }
+            "collect" => {
+                let trade = step["asked"].as_str().unwrap_or("");
+                let made = procedures
+                    .values()
+                    .find_map(|row| crate::agreements::made_by(&row["steps"], trade));
+                if made.is_none_or(|made| made["later"].is_null()) {
+                    diags.push(diag(
+                        &format!("{at}.asked"),
+                        "choose a trade where players can promise something for later",
+                    ));
+                }
+                let name = step["as"].as_str().unwrap_or("");
+                if name.is_empty() {
+                    let path = format!("{at}.as");
+                    diags.push(diag(&path, "name what is owed so later steps can read it"));
+                }
+                if !step["keep"].is_null() && !step["keep"].is_boolean() {
+                    diags.push(diag(&format!("{at}.keep"), "this is on or off"));
+                }
+                env.insert(name.to_string(), "number".into());
+                assigned.insert(name.to_string());
+                if !step["when"].is_null() {
+                    let path = format!("{at}.when");
+                    if value_type(&step["when"], env, &path, diags) != "boolean" {
+                        diags.push(diag(&path, "say when a promise holds"));
+                    }
+                }
+                let ledger = crate::questions::ledger(name);
+                env.insert(ledger.clone(), crate::questions::ANSWERS.into());
+                assigned.insert(ledger);
+                walk_steps(
+                    step["steps"].as_array().map_or(&[], Vec::as_slice),
+                    env,
+                    assigned,
+                    calls,
+                    &format!("{at}.steps"),
+                    diags,
+                    resources,
+                    procedures,
+                    tracks,
+                );
+            }
+            "tally" => {
+                let question = step["asked"].as_str().unwrap_or("");
+                let found = procedures
+                    .values()
+                    .find_map(|row| crate::commitments::asked_by(&row["steps"], question))
+                    .filter(|found| found["op"] == "choice");
+                let readable = found.is_some_and(crate::commitments::keeps)
+                    || env.contains_key(&crate::commitments::rows_name(question));
+                for (field, text) in crate::ballots::faults(step, found, readable) {
+                    diags.push(diag(&format!("{at}.{field}"), text));
+                }
+                for key in ["weight", "at_least"] {
+                    let path = format!("{at}.{key}");
+                    if !step[key].is_null() && value_type(&step[key], env, &path, diags) != "number"
+                    {
+                        diags.push(diag(&path, "give a number"));
+                    }
+                }
+                if let Some(name) = step["as"].as_str().filter(|name| !name.is_empty()) {
+                    let kind = found.map_or("text", crate::commitments::kind);
+                    env.insert(name.to_string(), kind.into());
+                    assigned.insert(name.to_string());
+                    for (part, kind) in crate::ballots::PARTS {
+                        env.insert(format!("{name}.{part}"), kind.into());
+                        assigned.insert(format!("{name}.{part}"));
+                    }
+                }
+            }
             "unseal" | "each_answer" => {
                 let question = step["asked"].as_str().unwrap_or("");
                 let found = procedures
@@ -2876,6 +3148,20 @@ pub fn step_keys(op: &str) -> Vec<&'static str> {
         ],
         "unseal" => &["asked", "whose", "next"],
         "each_answer" => &["asked", "order", "low_first", "rounds", "steps"],
+        "auction" => &[
+            "prompt", "ask", "style", "resource", "most", "from", "raise", "reserve", "price",
+            "tie", "rounds", "back", "change",
+        ],
+        "trade" => &[
+            "prompt", "ask", "goods", "rounds", "private", "later", "due",
+        ],
+        "challenge" => &["prompt", "ask", "order", "yes", "no"],
+        "prove" => &["asked", "is", "picked", "needs", "shows"],
+        "stake" => &["ask", "resource", "pot", "first", "raise", "most", "grows"],
+        "share_out" => &["pot", "resource", "by", "low", "keep"],
+        "obey" => &["prompt", "from", "order", "able", "steps", "fails"],
+        "collect" => &["asked", "when", "keep", "steps"],
+        "tally" => &["asked", "weight", "at_least", "abstain", "needs", "tie"],
         "wait" => &["kind", "procedure", "optional", "prompt"],
         "call" => &["procedure", "inputs", "max_depth"],
         "repeat" => &["max", "steps", "stop_when", "over"],

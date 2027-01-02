@@ -5,7 +5,7 @@ use super::who_answers::{AT, asking, choose, press_on, reach_and, reopen_and_pla
 use super::*;
 
 /// The offers in front of one seat that belong to the sealed question.
-fn mine(a: &mut Author, seat: &str) -> Vec<String> {
+pub(super) fn mine(a: &mut Author, seat: &str) -> Vec<String> {
     a.click(&format!("play-try-seat-{seat}"));
     let found = offers(a);
     found
@@ -14,14 +14,14 @@ fn mine(a: &mut Author, seat: &str) -> Vec<String> {
         .collect()
 }
 
-fn press_ending(a: &mut Author, seat: &str, end: &str) {
+pub(super) fn press_ending(a: &mut Author, seat: &str, end: &str) {
     let open = mine(a, seat);
     let key = open.iter().find(|key| key.ends_with(end));
     a.click(key.unwrap_or_else(|| panic!("{seat} has no {end}: {open:?}")));
     assert!(!told(a).contains("Refused"), "{}", told(a));
 }
 
-fn give_number(a: &mut Author, seat: &str, number: &str) {
+pub(super) fn give_number(a: &mut Author, seat: &str, number: &str) {
     let open = mine(a, seat);
     let key = open.iter().find(|key| key.ends_with("-write")).unwrap();
     let action = key.strip_prefix("play-offer-").unwrap();
@@ -29,7 +29,7 @@ fn give_number(a: &mut Author, seat: &str, number: &str) {
     a.click(key);
 }
 
-fn number(rt: &mut Runtime<Studio>, key: &str, value: &str) {
+pub(super) fn number(rt: &mut Runtime<Studio>, key: &str, value: &str) {
     press_on(rt, key);
     press(rt, rune::Key::End);
     for _ in 0..6 {

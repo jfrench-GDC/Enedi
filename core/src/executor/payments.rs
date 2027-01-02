@@ -118,17 +118,17 @@ impl Runner {
         Err("Nobody here can pay for this".into())
     }
 
-    fn shares_of(&self, pot: &str) -> Vec<Share> {
+    pub(super) fn shares_of(&self, pot: &str) -> Vec<Share> {
         payments::shares(&self.values, pot)
     }
 
-    fn locked(&self, pot: &str) -> bool {
+    pub(super) fn locked(&self, pot: &str) -> bool {
         let key = py_key(&payments::lock(pot));
         self.values.get(&key).and_then(i64_of).unwrap_or(0) > 0
     }
 
     /// Change what a pot holds, so that calling the action off puts it back.
-    fn put(&mut self, slot: Vec<Value>, now: i64) {
+    pub(super) fn put(&mut self, slot: Vec<Value>, now: i64) {
         let key = py_key(&slot);
         let before = self.values.get(&key).and_then(i64_of).unwrap_or(0);
         self.values.insert(key, json!(now));
@@ -136,7 +136,8 @@ impl Runner {
     }
 
     fn return_shares(&mut self, pot: &str, rows: &[Share]) -> Result<(), String> {
-        for row in rows {
+        // What was left over from before is nobody's, and stays where it is.
+        for row in rows.iter().filter(|row| !row.who.is_empty()) {
             let held = self.shares_of(pot);
             let held = payments::total(&held, Some(&row.resource), Some(&row.who));
             let slot = payments::share(pot, &row.who, &row.resource);

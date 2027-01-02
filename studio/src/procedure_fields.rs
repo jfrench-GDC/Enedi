@@ -104,6 +104,15 @@ pub(super) const STEPS: &[(&str, &str)] = &[
     ("seat", "Change a character's team, role or player"),
     ("unseal", "Open sealed answers"),
     ("each_answer", "Go through the answers"),
+    ("auction", "Hold an auction"),
+    ("tally", "Count votes"),
+    ("trade", "Let players trade"),
+    ("collect", "Call in promises"),
+    ("challenge", "Let others challenge a claim"),
+    ("prove", "Prove a claim"),
+    ("stake", "Put stakes into a pot"),
+    ("share_out", "Pay a pot by what each put in"),
+    ("obey", "Work through duties"),
     ("commit", "Commit changes"),
     ("cancel", "Cancel the action"),
     ("emit", "Teach a fact or announce an event"),
@@ -336,6 +345,63 @@ pub(super) fn entries(op: &str) -> &'static [Entry] {
             entry!("asked", "Answers to", Special),
             entry!("whose", "Whose answers", Special),
             entry!("as", "Name of the answer", Name),
+        ],
+        "auction" => &[
+            entry!("as", "Name of the auction", Name),
+            entry!("prompt", "Words the bidders see", Words),
+            entry!("ask", "Who can bid", Special),
+            entry!("resource", "Bids are paid in", Special),
+            entry!("style", "How they bid", Special),
+        ],
+        "tally" => &[
+            entry!("asked", "Votes on", Special),
+            entry!("as", "Name of the result", Name),
+            entry!("needs", "What decides it", Special),
+        ],
+        "trade" => &[
+            entry!("as", "Name of the trade", Name),
+            entry!("prompt", "Words the players see", Words),
+            entry!("ask", "Who they trade with", Special),
+            entry!("goods", "What can change hands", Special),
+            entry!("later", "What is given later", Special),
+        ],
+        "collect" => &[
+            entry!("asked", "Promises made in", Special),
+            entry!("as", "Name for what is owed", Name),
+            entry!("when", "When a promise holds", Special),
+            entry!("steps", "What happens when one is broken", Special),
+        ],
+        "challenge" => &[
+            entry!("as", "Name of the challenge", Name),
+            entry!("prompt", "Words the other players see", Words),
+            entry!("ask", "Who can object", Special),
+            entry!("order", "Who is heard", Special),
+        ],
+        "prove" => &[
+            entry!("asked", "Check it against", Special),
+            entry!("as", "Name of the result", Name),
+            entry!("shows", "If true, all see", Special),
+        ],
+        "stake" => &[
+            entry!("pot", "Which pot", Special),
+            entry!("resource", "What they put in", Special),
+            entry!("ask", "Who takes part", Special),
+            entry!("raise", "Limits", Special),
+            entry!("as", "Name of the round", Name),
+        ],
+        "share_out" => &[
+            entry!("pot", "Which pot", Special),
+            entry!("resource", "What is paid out", Special),
+            entry!("by", "Who wins", Special),
+            entry!("as", "Name of the payment", Name),
+        ],
+        "obey" => &[
+            entry!("from", "What has to be done for", Special),
+            entry!("as", "Name of the current one", Name),
+            entry!("order", "Who orders them", Special),
+            entry!("able", "When one can be done", Special),
+            entry!("steps", "What is done for each", Special),
+            entry!("fails", "At the first that cannot be done", Special),
         ],
         "each_answer" => &[
             entry!("asked", "Answers to", Special),
@@ -582,6 +648,18 @@ pub(super) fn fresh(
         "seat" => json!({"op":"seat", "do":"out"}),
         "unseal" => json!({"op":"unseal", "asked":""}),
         "each_answer" => json!({"op":"each_answer", "asked":"", "as":name, "steps":[]}),
+        "auction" => super::bids::auction(name, doc),
+        "trade" => return super::deals::trade(name, doc),
+        "collect" => json!({"op":"collect", "asked":"", "as":name, "steps":[]}),
+        "challenge" => json!({"op":"challenge", "as":name, "prompt":"Do you believe it?",
+            "ask":{"who":"others"}}),
+        "prove" => json!({"op":"prove", "asked":"", "as":name}),
+        "stake" | "share_out" => return super::stakes::fresh(op, name, doc, &first("pots")),
+        "obey" => match first("zones").as_str() {
+            "" => json!({"op":"obey", "as":name, "from":"others", "steps":[]}),
+            zone => json!({"op":"obey", "as":name, "from":format!("zone.{zone}"), "steps":[]}),
+        },
+        "tally" => json!({"op":"tally", "asked":"", "as":name}),
         "trick" => {
             json!({"op":"trick", "trick":first("tricks"), "card":{"ref":""}, "as":name})
         }
@@ -923,7 +1001,7 @@ impl Editor<'_> {
         });
         let known = known.clone();
         let doc = self.doc.clone();
-        let joint: Vec<Value> = ["unseal", "each_answer"]
+        let joint: Vec<Value> = ["unseal", "each_answer", "tally", "collect", "prove"]
             .into_iter()
             .filter_map(|op| fresh(op, &name, &self.doc, None))
             .map(|new| self.aimed(new, &known))
@@ -941,6 +1019,9 @@ impl Editor<'_> {
     pub(super) fn learn(&self, step: &Value, known: &mut Bindings) {
         if step["op"] == "unseal" {
             return self.learn_opened(step, known);
+        }
+        if step["op"] == "tally" {
+            return super::bids::bind_result(step, self.vote_kind(step), known);
         }
         bind(step, known);
         let id = through(step, "as");
@@ -1453,6 +1534,33 @@ impl Editor<'_> {
             }
             ("board", "do") => self.on_board(site, step, known),
             ("turn", "do") => self.turn_does(site, step, label),
+            ("unseal" | "each_answer" | "tally", "asked") => {
+                self.whose_answers(site, step, label, known)
+            }
+            ("auction", "ask") => self.bidders(site, step, label, known),
+            ("auction", "resource") => self.paid_in(site, step, label),
+            ("auction", "style") => self.bidding(site, step, label, known),
+            ("trade", "ask") => self.partners(site, step, label, known),
+            ("trade", "goods") => self.goods(site, step, label),
+            ("trade", "later") => self.haggling(site, step, label, known),
+            ("challenge", "ask") => self.doubters(site, step, label, known),
+            ("challenge", "order") => self.objecting(site, step, label),
+            ("prove", "asked") => self.evidence(site, step, label, known),
+            ("prove", "shows") => self.shown(site, step, label),
+            ("stake" | "share_out", "pot") => self.which_pot(site, step),
+            ("stake" | "share_out", "resource") => self.staked(site, step, label),
+            ("stake", "ask") => self.stakers(site, step, label, known),
+            ("stake", "raise") => self.stake_limits(site, step, known),
+            ("share_out", "by") => self.winning(site, step, known),
+            ("obey", "from") => self.composing(site, step, "from", label, known),
+            ("obey", "order") => self.duty_order(site, step, label),
+            ("obey", "able") => self.duty_able(site, step, known),
+            ("obey", "steps") => self.duty_steps(site, step, "steps", label, known),
+            ("obey", "fails") => self.duty_steps(site, step, "fails", label, known),
+            ("collect", "asked") => self.whose_promises(site, step, label),
+            ("collect", "when") => self.holds(site, step, known),
+            ("collect", "steps") => self.unpaid(site, step, label, known),
+            ("tally", "needs") => self.deciding(site, step, label, known),
             ("climb" | "lay", "of") => self.played_in(site, step, label),
             ("climb" | "lay", "cards") => self.picked_cards(site, step, label, known),
             ("lay", "onto") => self.onto(site, step, label, known),
@@ -1461,7 +1569,6 @@ impl Editor<'_> {
             ("send", "beside") => self.beside(site, step, label, known),
             ("turn" | "seat", "target") => self.turn_of(site, step, label, known),
             ("seat", "do") => self.seat_does(site, step, label),
-            ("unseal" | "each_answer", "asked") => self.whose_answers(site, step, label, known),
             ("unseal", "whose") => self.opens(site, step, label),
             ("each_answer", "order") => self.answer_order(site, step, label, known),
             ("each_answer", "steps") => self.for_each_answer(site, step, label, known),
@@ -2244,6 +2351,17 @@ mod tests {
                 "sealed",
             ],
             "unseal" => &["next"],
+            "auction" => &[
+                "most", "from", "raise", "reserve", "price", "tie", "rounds", "back", "change",
+            ],
+            "trade" => &["rounds", "private", "due"],
+            "collect" => &["keep"],
+            "challenge" => &["yes", "no"],
+            "prove" => &["is", "picked", "needs"],
+            "stake" => &["first", "raise", "most", "grows"],
+            "share_out" => &["low", "keep"],
+            "obey" => &["prompt", "fails"],
+            "tally" => &["weight", "at_least", "abstain", "tie"],
             "each_answer" => &["low_first", "rounds"],
             "wait" => &["kind", "procedure", "optional"],
             "call" => &["procedure"],
@@ -2294,6 +2412,15 @@ mod tests {
                 | "repeat"
                 | "unseal"
                 | "each_answer"
+                | "auction"
+                | "tally"
+                | "trade"
+                | "collect"
+                | "challenge"
+                | "prove"
+                | "stake"
+                | "share_out"
+                | "obey"
                 | "reroll"
                 | "target"
                 | "token_draw"

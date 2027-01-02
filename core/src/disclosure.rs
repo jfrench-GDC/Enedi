@@ -100,7 +100,8 @@ impl<'a> Flow<'a> {
     /// What a pot holds is open to the table, except what only the GM sees of it.
     fn pot(&self, node: &Value) -> Seen {
         fn put_in(node: &Value, pot: &str, found: &mut Vec<String>) {
-            if node["op"] == "pot" && node["pot"] == pot {
+            let fills = node["op"] == "pot" || node["op"] == "stake";
+            if fills && node["pot"] == pot {
                 found.extend(node["resource"].as_str().map(str::to_string));
             }
             match node {

@@ -701,6 +701,196 @@ impl Words<'_> {
                 };
                 format!("opens {whose} {next}sealed answer to {}", text("asked"))
             }
+            "auction" => {
+                said.extend([
+                    "prompt", "ask", "style", "resource", "most", "from", "raise", "reserve",
+                    "price", "tie", "rounds", "back", "change",
+                ]);
+                let mut line = format!("auctions to {}", self.seat_asked(&step["ask"]));
+                line.push_str(match crate::auctions::style(step) {
+                    "sealed" => " by secret bids",
+                    "falling" => " at a falling price",
+                    _ => " by rising bids",
+                });
+                if given("resource") {
+                    line.push_str(&format!(" paid in {}", text("resource")));
+                }
+                for (key, words) in [
+                    ("most", "up to"),
+                    ("from", "starting at"),
+                    ("raise", "in steps of"),
+                    ("reserve", "sold for at least"),
+                ] {
+                    if given(key) {
+                        line.push_str(&format!(", {words} {}", amount(key)));
+                    }
+                }
+                line.push_str(match step["price"].as_str() {
+                    Some("second") => ", the winner pays the second highest bid",
+                    Some("all") => ", everyone pays their bid",
+                    _ => "",
+                });
+                if step["tie"] == "nobody" {
+                    line.push_str(", nobody wins a tie");
+                }
+                if given("rounds") {
+                    line.push_str(&format!(", {} times round the table", text("rounds")));
+                }
+                if step["back"] == true {
+                    line.push_str(", a player who passed can bid again");
+                }
+                if step["change"] == true {
+                    line.push_str(", changing bids until they lock in");
+                }
+                line
+            }
+            "tally" => {
+                said.extend(["asked", "weight", "at_least", "abstain", "needs", "tie"]);
+                let mut line = format!("counts the votes on {}", text("asked"));
+                if given("weight") {
+                    line.push_str(&format!(", each worth {}", amount("weight")));
+                }
+                if given("abstain") {
+                    line.push_str(&format!(", not counting {}", text("abstain")));
+                }
+                if given("at_least") {
+                    line.push_str(&format!(", with at least {} votes", amount("at_least")));
+                }
+                line.push_str(match step["needs"].as_str() {
+                    Some("half") => ", more than half decides",
+                    Some("two_thirds") => ", two thirds decide",
+                    Some("all") => ", all must agree",
+                    _ => ", the most votes decide",
+                });
+                line.push_str(match step["tie"].as_str() {
+                    Some("self") => ", the actor breaks a tie",
+                    Some("first") => ", the first answer listed wins a tie",
+                    _ => "",
+                });
+                line
+            }
+            "trade" => {
+                said.extend([
+                    "prompt", "ask", "goods", "rounds", "private", "later", "due",
+                ]);
+                let goods = step["goods"].as_array().into_iter().flatten();
+                let goods: Vec<&str> = goods.filter_map(Value::as_str).collect();
+                let mut line = format!(
+                    "trades {} with {}",
+                    goods.join(" and "),
+                    self.seat_asked(&step["ask"])
+                );
+                if given("rounds") {
+                    line.push_str(&format!(", {} counter-offers", text("rounds")));
+                }
+                line.push_str(match step["later"].as_str() {
+                    Some("promise") => ", with promises for later",
+                    Some("deposit") => ", with deposits for later",
+                    _ => "",
+                });
+                if given("due") {
+                    line.push_str(&format!(", due at call {}", amount("due")));
+                }
+                if step["private"] == true {
+                    line.push_str(", keeping the terms to themselves");
+                }
+                line
+            }
+            "challenge" => {
+                said.extend(["prompt", "ask", "order", "yes", "no"]);
+                let who = self.seat_asked(&step["ask"]);
+                let first = match step["order"] == "turn" {
+                    true => "asking each in turn",
+                    false => "and the first to do so is heard",
+                };
+                format!("lets {who} object, {first}")
+            }
+            "prove" => {
+                said.extend(["asked", "is", "picked", "needs", "shows"]);
+                let mut line = match step["asked"].as_str() {
+                    Some(question) => format!(
+                        "checks that the sealed answer to {question} is {}",
+                        amount("is")
+                    ),
+                    None => format!("checks that {} were found", text("picked")),
+                };
+                if given("needs") {
+                    line.push_str(&format!(", at least {}", amount("needs")));
+                }
+                line.push_str(match step["shows"] == "nothing" {
+                    true => ", and shows only whether that is so",
+                    false => ", and shows what proves it",
+                });
+                line
+            }
+            "stake" => {
+                said.extend(["ask", "pot", "resource", "first", "raise", "most", "grows"]);
+                let what = self.name("resource", &step["resource"]);
+                let who = self.seat_asked(&step["ask"]);
+                let mut line = format!("{who} put {what} into {} in turn", text("pot"));
+                line.push_str(", until all have matched the highest or dropped out");
+                for (key, words) in [
+                    ("first", "starting with"),
+                    ("raise", "raising by at least"),
+                    ("most", "up to"),
+                ] {
+                    if given(key) {
+                        line.push_str(&format!(", {words} {}", amount(key)));
+                    }
+                }
+                if step["grows"] == true {
+                    line.push_str(", each raise at least as big as the last");
+                }
+                line
+            }
+            "share_out" => {
+                said.extend(["pot", "resource", "by", "low", "keep"]);
+                let what = self.name("resource", &step["resource"]);
+                let end = if step["low"] == true {
+                    "lowest"
+                } else {
+                    "highest"
+                };
+                let mut line = format!(
+                    "pays the {what} in {} to the {end} {} among those who matched each part",
+                    text("pot"),
+                    amount("by")
+                );
+                if step["keep"] == true {
+                    line.push_str(", and keeps what does not divide");
+                }
+                line
+            }
+            "obey" => {
+                said.extend(["prompt", "from", "order", "able", "steps", "fails"]);
+                let chosen = match step["order"] == "chosen" {
+                    true => "in an order the actor chooses",
+                    false => "in order",
+                };
+                let mut line = format!("for each of {}, {chosen}", self.collection(step));
+                if given("able") {
+                    line.push_str(&format!(", while {}", self.value(&step["able"])));
+                }
+                line.push_str(&format!(", ({})", self.steps(&step["steps"])));
+                if given("fails") {
+                    line.push_str(&format!(
+                        " and at the first that cannot be done ({})",
+                        self.steps(&step["fails"])
+                    ));
+                }
+                line
+            }
+            "collect" => {
+                said.extend(["asked", "when", "keep", "steps"]);
+                let mut line = format!("calls in the promises of {}", text("asked"));
+                if given("when") {
+                    line.push_str(&format!(" that hold while {}", self.value(&step["when"])));
+                }
+                if step["keep"] == true {
+                    line.push_str(", and what is not paid stays owed");
+                }
+                line
+            }
             "each_answer" => {
                 said.extend(["asked", "order", "low_first", "rounds", "steps"]);
                 let low = step["low_first"] == true;
