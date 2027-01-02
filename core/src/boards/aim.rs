@@ -53,7 +53,20 @@ pub struct Area {
     /// The place that stands for it: the middle of a burst, or the first place of
     /// a line or a cone.
     pub place: String,
+    /// Where it starts, when another area has the same first place and covers
+    /// other places.
+    pub from: Option<String>,
     pub places: Vec<String>,
+}
+
+impl Area {
+    /// What an answer names it by.
+    pub fn id(&self) -> String {
+        match &self.from {
+            Some(from) => format!("{} from {from}", self.place),
+            None => self.place.clone(),
+        }
+    }
 }
 
 impl Arc {
@@ -299,6 +312,7 @@ impl Table {
             return Ok(middles
                 .map(|at| Area {
                     place: at.to_string(),
+                    from: None,
                     places: within(at),
                 })
                 .collect());
@@ -336,12 +350,21 @@ impl Table {
                     }
                 };
                 places.retain(|place| seen(start, place));
-                if out.iter().all(|area| area.place != first) {
+                let same = |area: &Area| area.place == first && area.places == places;
+                if !out.iter().any(same) {
                     out.push(Area {
                         place: first,
+                        from: Some(start.clone()),
                         places,
                     });
                 }
+            }
+        }
+        // Where it starts is said only where the first place alone is not enough.
+        let firsts: Vec<String> = out.iter().map(|area| area.place.clone()).collect();
+        for area in &mut out {
+            if firsts.iter().filter(|first| **first == area.place).count() == 1 {
+                area.from = None;
             }
         }
         Ok(out)

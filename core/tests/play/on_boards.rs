@@ -1184,6 +1184,27 @@ fn a_blast_and_a_cone_hit_everyone_in_them() {
     table.proof();
 }
 
+/// Two of a player's pieces can send a line through the same first place from two
+/// sides. Both lines are offered, and each says where it starts.
+#[test]
+fn two_lines_through_one_place_are_two_choices() {
+    let mut board = field();
+    board["pieces"] = json!([{"id": "tank", "name": "Tank", "each": 2,
+        "start": ["f/1,3", "f/2,4", "f/5,5", "f/4,5"]}]);
+    let line = json!({"area": "line", "spaces": lit(2), "whose": "anyone",
+        "to": {"near": {"of": "tank", "least": 1, "most": 1}}});
+    let steps = json!([on_field("sweep", line)]);
+    let table = two_seats(&crossing(json!([action("fire", steps, json!({}))]), board));
+    table.play("fire", "ada", json!({}));
+    let asked = keys(&table.answers("ada")).to_string();
+    for way in ["B3 from A3 · hits nothing", "B3 from B4 · hits nothing"] {
+        assert!(asked.contains(way), "{way}: {asked}");
+    }
+    table.reload();
+    table.answer("B3 from B4 · hits nothing", "ada");
+    table.proof();
+}
+
 #[test]
 fn a_piece_drives_a_set_way_until_something_stops_it() {
     let drive = |parts: Value| on_field("drive", json!({"piece": "tank", "way": parts}));

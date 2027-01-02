@@ -165,6 +165,7 @@ impl Runner {
         };
         let none = Area {
             place: String::new(),
+            from: None,
             places: vec![],
         };
         let area = match areas.as_slice() {
@@ -173,14 +174,18 @@ impl Runner {
             [one] if !stay => one,
             _ if given.is_null() => {
                 let rows = areas.iter().map(|area| {
-                    let name = play::place_name(&table.board, &area.place);
+                    let mut name = play::place_name(&table.board, &area.place);
+                    if let Some(from) = &area.from {
+                        let from = play::place_name(&table.board, from);
+                        name = format!("{name} from {from}");
+                    }
                     let label = aim::label(&name, view.hit(step, area, actor).len());
-                    json!({"id": area.place, "label": label, "to": area.place})
+                    json!({"id": area.id(), "label": label, "to": area.place})
                 });
                 return Ok(self.ask_way(step, key, rows.collect(), "Where to?", stay));
             }
             _ => {
-                let area = areas.iter().find(|area| given == area.place.as_str());
+                let area = areas.iter().find(|area| given == area.id());
                 area.ok_or("Unknown option")?
             }
         };
