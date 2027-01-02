@@ -65,8 +65,9 @@ pub fn sheet(s: &Studio, k: &Kit, story: El) -> El {
         .w_full()
         .h_full()
         .min_h(0.0)
-        .child(story.grow(1.0).min_w(360.0))
-        .child(panel(s, k).w(520.0).shrink().min_w(320.0).h_full())
+        // Both give way as the window narrows, the editor first.
+        .child(story.grow(1.0).min_w(240.0))
+        .child(panel(s, k).w(520.0).shrink().min_w(280.0).h_full())
 }
 
 fn panel(s: &Studio, k: &Kit) -> El {

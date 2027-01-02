@@ -1043,6 +1043,7 @@ fn action_bar(k: &Kit) -> El {
         .key("chargen-actions")
         .w_full()
         .gap(12.0)
+        .flex_wrap()
         .padding(16.0)
         .pl(shell::PAGE_INSET)
         .pr(24.0)
@@ -1563,7 +1564,9 @@ fn actions(s: &Studio, k: &Kit, state: &Value) -> El {
             .disabled(busy)
             .on_press(move |s: &mut Studio| choose(s, body.clone()))
             .build(k)
-            .min_w(MAIN_W)
+            .w(MAIN_W)
+            .shrink()
+            .min_w(160.0)
             .h(48.0)
             .key("chargen-play"),
         );
@@ -1615,7 +1618,9 @@ fn actions(s: &Studio, k: &Kit, state: &Value) -> El {
             choose(s, json!({ "mode": "build", "sheet": sheet.clone() }))
         })
         .build(k)
-        .min_w(MAIN_W)
+        .w(MAIN_W)
+        .shrink()
+        .min_w(160.0)
         .h(48.0)
         .key("chargen-build-play"),
     )
