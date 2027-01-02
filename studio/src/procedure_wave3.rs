@@ -10,6 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 mod fields;
 #[cfg(test)]
 pub(crate) use fields::{fresh_step, keys as step_fields};
+#[path = "procedure_card_steps.rs"]
+mod card_steps;
 #[path = "procedure_compose.rs"]
 mod compose;
 #[path = "procedure_joint.rs"]
@@ -178,6 +180,7 @@ fn bind(step: &Value, known: &mut Bindings) {
         {
             return joint::bind_answers(step, known);
         }
+        Some("trick") => ("answers", None),
         Some("set" | "choice") => match step["type"].as_str() {
             Some("boolean") => ("boolean", None),
             Some("text") => ("text", None),

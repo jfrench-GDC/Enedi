@@ -2235,6 +2235,8 @@ fn host_ops() -> &'static [&'static str] {
         "adjust",
         "condition",
         "choice",
+        "unseal",
+        "each_answer",
         "wait",
         "call",
         "repeat",
@@ -2267,8 +2269,7 @@ fn host_ops() -> &'static [&'static str] {
         "target",
         "reroll",
         "turn",
-        "unseal",
-        "each_answer",
+        "trick",
     ]
 }
 

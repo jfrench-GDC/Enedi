@@ -183,6 +183,18 @@ impl Editor<'_> {
     fn answered(&self, known: &Bindings) -> Vec<Answered> {
         let questions = self.questions(known);
         let mut found = vec![];
+        let steps = self.proc["steps"].as_array().map(Vec::as_slice);
+        all_steps(steps.unwrap_or_default(), &mut |step| {
+            let id = through(step, "as");
+            if step["op"] == "trick" && known.contains_key(id) {
+                let node = json!({"asked": id});
+                found.push(Answered {
+                    key: key_of(&node),
+                    label: format!("Whoever won the trick · {}", pretty(id)),
+                    node,
+                });
+            }
+        });
         for step in &questions {
             let id = through(step, "as");
             // These sit on one line, so a question is named only to tell two apart.

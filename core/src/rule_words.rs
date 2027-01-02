@@ -27,6 +27,7 @@ const NAMED: &[&str] = &[
     "tokens",
     "values",
     "instruments",
+    "tricks",
 ];
 
 /// The definition an owner such as `procedures.search` or `kit.items.lamp`
@@ -564,6 +565,9 @@ impl Words<'_> {
                         {
                             return format!("a card in {}", self.name("zone", &json!(pile)));
                         }
+                        if option.get("each").is_some_and(crate::card_play::each) {
+                            return "a card the trick allows".into();
+                        }
                         if let Some(table) = option.get("each") {
                             return format!("any of {}", self.name("resource", table));
                         }
@@ -819,6 +823,11 @@ impl Words<'_> {
                     "end_phase" => "ends the phase after this turn".into(),
                     _ => "ends the round after this turn".into(),
                 }
+            }
+            "trick" => {
+                said.extend(["trick", "card"]);
+                let trick = self.name("trick", &step["trick"]);
+                format!("plays {} to {trick}", self.card(&step["card"]))
             }
             "gather" => {
                 said.extend([

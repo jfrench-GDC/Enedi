@@ -110,6 +110,7 @@ pub(super) const STEPS: &[(&str, &str)] = &[
     ("exchange", "Swap two cards"),
     ("exhaust", "Exhaust a card"),
     ("ready", "Ready a card"),
+    ("trick", "Play a card to a trick"),
     ("token_draw", "Draw a token"),
     ("token_transfer", "Give a token to someone"),
     ("token_face", "Turn a token to a face"),
@@ -259,6 +260,11 @@ pub(super) fn entries(op: &str) -> &'static [Entry] {
         "unlock" => &[
             entry!("ability", "Ability", Name),
             entry!("target", "Who gains it", Special),
+        ],
+        "trick" => &[
+            entry!("trick", "Which trick", Special),
+            entry!("card", "Card to play", Special),
+            entry!("as", "Name of the winner", Name),
         ],
         "turn" => &[
             entry!("do", "What happens", Special),
@@ -489,6 +495,9 @@ pub(super) fn fresh(
         "turn" => json!({"op":"turn", "do":"again"}),
         "unseal" => json!({"op":"unseal", "asked":""}),
         "each_answer" => json!({"op":"each_answer", "asked":"", "as":name, "steps":[]}),
+        "trick" => {
+            json!({"op":"trick", "trick":first("tricks"), "card":{"ref":""}, "as":name})
+        }
         "target" => json!({"op":"target", "as":name, "who":"self", "of":list}),
         "cancel" => json!({"op":"cancel", "refund":["cost", "staged"]}),
         "emit" => {
@@ -1341,6 +1350,8 @@ impl Editor<'_> {
             ("unseal", "whose") => self.opens(site, step, label),
             ("each_answer", "order") => self.answer_order(site, step, label, known),
             ("each_answer", "steps") => self.for_each_answer(site, step, label, known),
+            ("trick", "trick") => self.trick_played(site, step, label),
+            ("trick", "card") => self.trick_card(site, step, label, known),
             ("token_transfer", "to") | ("unlock", "target") => {
                 let mut people = character_seats(self.s);
                 people.insert(0, (String::new(), "The acting character".into()));
@@ -1670,19 +1681,14 @@ impl Editor<'_> {
             let at = list.child(i);
             let place = at.clone();
             if kind == "card" && !option["each"].is_null() {
-                let now = option["each"].as_str().unwrap_or("");
-                let now = now.strip_prefix("zone.").unwrap_or(now);
-                panel = panel.child(self.pick(
+                panel = panel.child(chooser(
+                    self.s,
+                    self.k,
                     &at.key("each"),
                     "Any card in",
-                    Of::Zones,
-                    now,
-                    known,
-                    None,
-                    move |s, id| {
-                        let id = id.as_str().unwrap_or("").to_owned();
-                        place.put(s, "each", json!(format!("zone.{id}")))
-                    },
+                    &self.card_sources(),
+                    option["each"].as_str().unwrap_or(""),
+                    move |s, id| place.put(s, "each", json!(id)),
                 ));
             } else if kind == "face" && !option["each"].is_null() {
                 panel = panel.child(self.shows(&at, option));
@@ -2168,6 +2174,7 @@ mod tests {
                 | "reroll"
                 | "target"
                 | "token_draw"
+                | "trick"
                 | "gather"
                 | "select"
         )
