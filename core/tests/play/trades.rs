@@ -277,6 +277,21 @@ fn what_is_not_paid_can_stay_owed() {
 }
 
 #[test]
+fn a_trade_is_offered_to_the_player_picked_for_it() {
+    let ask = json!({"ask": {"who": "target"}});
+    let table = seated(&market(["coin", "wood"], ask, json!({})));
+    let why = table.refuse("haggle", "ada", json!({}));
+    assert!(why.contains("no target"), "{why}");
+    table.play("haggle", "ada", json!({"target": "cy"}));
+    table.reload();
+    write(&table, "ada", "Ada gives Cy: Coin", "2");
+    press(&table, "ada", "Offer this");
+    press(&table, "cy", "Agree");
+    assert_eq!(has(&table, "coin"), json!([3, 5, 7]));
+    table.proof();
+}
+
+#[test]
 fn what_the_taker_has_no_room_for_stays_with_the_giver() {
     for (later, left) in [("promise", 5), ("deposit", 2)] {
         let _case = in_case(json!(later));

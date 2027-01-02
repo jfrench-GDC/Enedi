@@ -462,8 +462,7 @@ pub(crate) fn target_use(doc: &Value, row: &Value) -> TargetUse {
                 if (matches!(op, Some("advance" | "condition" | "turn" | "respond"))
                     && node["target"] == "other")
                     || (op == Some("respond") && node["who"] == "target")
-                    || (matches!(op, Some("choice" | "select" | "pay"))
-                        && node["ask"]["who"] == "target")
+                    || node["ask"]["who"] == "target"
                     || crate::selection::needs_aim(node)
                     || node["ref"]
                         .as_str()
