@@ -694,6 +694,11 @@ fn seed_of(state: &State) -> String {
         .unwrap_or_default()
 }
 
+fn str_at_state(state: &State, key: &str) -> String {
+    let text = state.get(key).and_then(Value::as_str);
+    text.unwrap_or("").to_string()
+}
+
 /// The part of a table an opening writes to.
 pub(crate) struct Opening<'a> {
     pub state: &'a mut State,
@@ -720,8 +725,20 @@ pub(crate) fn open(book: &Journeys, doc: &Value, at: &mut Opening) {
             }
         }
     };
-    let deal = |zones: &mut Map<String, Value>, actor: &str, whole_table: bool| {
-        for row in &cards.deals {
+    let variant = str_at_state(at.state, "variant");
+    let players = (at.state.get("cast").and_then(Value::as_object)).map_or(0, |cast| {
+        cast.values().filter(|row| row["kind"] == "pc").count()
+    });
+    let team = |zone: &str| crate::piles::zone_meta(doc, zone).is_some_and(crate::piles::of_team);
+    let deal = |zones: &mut Map<String, Value>, actor: &str, whole_table: bool, teams: bool| {
+        for row in cards
+            .deals
+            .iter()
+            .filter(|row| row.applies(players, &variant))
+        {
+            if teams != (team(&row.to) || team(&row.from)) {
+                continue;
+            }
             if whole_table == personal(&row.to) || (whole_table && personal(&row.from)) {
                 continue;
             }
@@ -750,7 +767,7 @@ pub(crate) fn open(book: &Journeys, doc: &Value, at: &mut Opening) {
         for zone in cards.shuffled.iter().filter(|zone| !personal(zone)) {
             shuffle(at.zones, zone);
         }
-        deal(at.zones, "", true);
+        deal(at.zones, "", true, false);
         push_unique(at.state, "opened", "");
     }
     let mut everyone: Vec<String> = at
@@ -769,7 +786,19 @@ pub(crate) fn open(book: &Journeys, doc: &Value, at: &mut Opening) {
             for zone in cards.shuffled.iter().filter(|zone| personal(zone)) {
                 shuffle(at.zones, &format!("{actor}/{zone}"));
             }
-            deal(at.zones, &actor, false);
+            deal(at.zones, &actor, false, false);
+            // A team's pile is dealt once, as the first of them is seen.
+            if let Some(mates) = crate::piles::team_of(doc, &actor) {
+                if !listed(at.state, "opened", &mates) {
+                    for zone in cards.shuffled.iter().filter(|zone| team(zone)) {
+                        shuffle(at.zones, &format!("{mates}/{zone}"));
+                    }
+                    deal(at.zones, &actor, true, true);
+                    push_unique(at.state, "opened", &mates);
+                }
+                // Each of them then takes what is dealt out of it.
+                deal(at.zones, &actor, false, true);
+            }
             for item in &book.items {
                 for start in &item.starts {
                     if start.who.is_empty() || start.who == actor {

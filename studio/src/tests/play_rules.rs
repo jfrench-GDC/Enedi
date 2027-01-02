@@ -5,6 +5,7 @@ use rune::TextEdit;
 use serde_json::{Value, json};
 
 mod sealed;
+mod teams_and_roles;
 mod tricks;
 mod what_changes;
 mod what_is_answered;

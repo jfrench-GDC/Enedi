@@ -195,7 +195,13 @@ impl Runner {
         let order = seats::order(&self.seating, &self.seats);
         let who = step["who"].as_str().unwrap_or("everyone");
         // An answer can be answered by anyone who could have answered the event.
-        let mut open = seats::meant(who, &order, &self.acting_seat(), &self.aim);
+        let mut open = seats::meant(
+            who,
+            &order,
+            &self.acting_seat(),
+            &self.aim,
+            &self.seating["team"],
+        );
         if !seats::several(who) {
             open.truncate(1);
         }

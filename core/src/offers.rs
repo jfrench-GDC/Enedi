@@ -30,6 +30,10 @@ pub fn offers(view: &str) -> Result<String, String> {
     if let Some(turn) = turn(view) {
         body["turn"] = turn.shown(&view["seats"]);
     }
+    if crate::teams::used(view) {
+        let actor = view["actor"].as_str().unwrap_or("");
+        body["table"] = json!(crate::teams::shown(view, &view["seating"], actor));
+    }
     serde_json::to_string(&body).map_err(|err| err.to_string())
 }
 
@@ -376,11 +380,13 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
             .as_ref()
             .and_then(|now| now.waits(&actor, &view["seats"]));
         let closes = |pass| turn.clone().is_none_or(|now| now.end(&actor, pass).1 > 0);
-        let blocked = |pass| {
+        let blocked = |pass: bool| {
             if pending.is_some() {
                 TURN_BLOCKED.to_string()
             } else if let Some(waits) = &waits {
                 waits.clone()
+            } else if let Some(owed) = turn.as_ref().and_then(|now| owed(view, &actor, now, pass)) {
+                owed
             } else if closes(pass) && crate::journeys::offer::foe_waits(view) {
                 crate::executor::FOE_WAITS.to_string()
             } else {
@@ -393,6 +399,26 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
         }
     }
     Ok(actions)
+}
+
+/// What this seat must do before its turn is over, if the rules let it.
+pub(crate) fn owed(
+    view: &Value,
+    actor: &str,
+    now: &crate::turns::Now<'_>,
+    pass: bool,
+) -> Option<String> {
+    let view = crate::journeys::offer::seat(view).ok()?;
+    let view: &Value = &view;
+    now.owes(actor, pass, |id| {
+        let mut rows = view["procedures"].as_array().into_iter().flatten();
+        rows.find(|row| row["id"] == id).is_some_and(|row| {
+            let target = target_use(view, row);
+            let aims = !target.another || !aimable(view, row, target.audience).is_empty();
+            // The same answer a press gets, so an action nobody is shown is not owed.
+            aims && matches!(action_blocked(view, id), Ok(reason) if reason.is_empty())
+        })
+    })
 }
 
 /// Who an action may aim at.
@@ -457,15 +483,18 @@ pub(crate) fn target_use(doc: &Value, row: &Value) -> TargetUse {
                 if op == Some("strike") {
                     usage.another = true;
                 }
-                if (matches!(op, Some("advance" | "condition" | "turn" | "respond"))
-                    && node["target"] == "other")
+                if (matches!(
+                    op,
+                    Some("advance" | "condition" | "turn" | "seat" | "respond")
+                ) && node["target"] == "other")
+                    || (op == Some("seat") && (node["do"] == "give" || node["do"] == "take"))
                     || (op == Some("respond") && node["who"] == "target")
                     || (matches!(op, Some("choice" | "select" | "pay"))
                         && node["ask"]["who"] == "target")
                     || crate::selection::needs_aim(node)
                     || node["ref"]
                         .as_str()
-                        .is_some_and(|r| r.starts_with("aim.zone."))
+                        .is_some_and(|r| r.starts_with("aim.zone.") || r.starts_with("aim.seat."))
                 {
                     usage.another = true;
                 }
@@ -623,6 +652,9 @@ fn blocked(view: &Value, actor: &str, row: &Value) -> Result<String, String> {
     let alive = alive || (view["down"] == true && asks_about_health(view, row));
     if !present || kind != "pc" || !alive || view.get("ended") == Some(&json!(true)) {
         return Ok("Actor unavailable".into());
+    }
+    if !crate::teams::plays_on(&view["seating"], actor) {
+        return Ok(crate::teams::OUT.into());
     }
     let id = text(row.get("id"));
     if let Some(reason) = turn(view).and_then(|now| now.refuses(actor, &id, &view["seats"])) {
@@ -1368,6 +1400,7 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
                 | "cancel"
                 | "journey"
                 | "turn"
+                | "seat"
                 | "unseal"
                 | "trick"
                 | "gather"
@@ -1682,7 +1715,10 @@ fn resolve(view: &Value, actor: &str, row: &Value, reference: &str) -> Result<Va
     if let Some(name) = reference.strip_prefix("track.") {
         return Ok(json!(track_value(view, name)));
     }
-    Err(format!("missing reference {reference}"))
+    crate::teams::read(&view["seating"], reference, actor, "")
+        .or_else(|| turn(view)?.read(reference, actor))
+        .map(|number| json!(number))
+        .ok_or_else(|| format!("missing reference {reference}"))
 }
 
 fn calc(op: &str, args: &[Value], rounding: &str) -> Result<Value, String> {
@@ -1952,6 +1988,30 @@ mod tests {
             .iter()
             .map(|row| row["id"].as_str().unwrap().to_string())
             .collect()
+    }
+
+    #[test]
+    fn a_must_that_the_seat_is_not_shown_does_not_hold_its_turn() {
+        let owes = |change: &dyn Fn(&mut Value)| {
+            let mut view = seat(None, None);
+            view["seats"] = json!([{"id": "pc", "kind": "pc", "name": "Ada"}]);
+            view["seating"] = json!({"order": ["pc"]});
+            view["turns"] = json!({
+                "phases": [{"id": "go", "label": "Go", "who": "each"}],
+                "kinds": [{"id": "main", "label": "Main", "actions": ["mark"],
+                    "limit": 1, "must": true}],
+            });
+            change(&mut view);
+            let now = turn(&view).unwrap();
+            owed(&view, "pc", &now, false)
+        };
+        assert_eq!(owes(&|_| {}).as_deref(), Some("Take a Main first"));
+        assert_eq!(
+            owes(&|view| view["layout"] = json!({"off": ["actions"]})),
+            None
+        );
+        let helper = |view: &mut Value| view["procedures"][0]["player_action"] = json!(false);
+        assert_eq!(owes(&helper), None);
     }
 
     #[test]

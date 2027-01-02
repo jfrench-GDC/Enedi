@@ -99,6 +99,7 @@ pub(super) const STEPS: &[(&str, &str)] = &[
     ("respond", "Let others answer before it happens"),
     ("affect", "Change what this answers"),
     ("turn", "Change whose turn comes next"),
+    ("seat", "Change a character's team, role or player"),
     ("unseal", "Open sealed answers"),
     ("each_answer", "Go through the answers"),
     ("commit", "Commit changes"),
@@ -275,6 +276,10 @@ pub(super) fn entries(op: &str) -> &'static [Entry] {
         "turn" => &[
             entry!("do", "What happens", Special),
             entry!("target", "Whose turn", Special),
+        ],
+        "seat" => &[
+            entry!("do", "What happens", Special),
+            entry!("target", "Which character", Special),
         ],
         "unseal" => &[
             entry!("asked", "Answers to", Special),
@@ -511,6 +516,7 @@ pub(super) fn fresh(
         "branch" => json!({"op":"branch", "when":literal("boolean",0), "then":[], "else":[]}),
         "repeat" => json!({"op":"repeat", "max":2, "steps":[]}),
         "turn" => json!({"op":"turn", "do":"again"}),
+        "seat" => json!({"op":"seat", "do":"out"}),
         "unseal" => json!({"op":"unseal", "asked":""}),
         "each_answer" => json!({"op":"each_answer", "asked":"", "as":name, "steps":[]}),
         "trick" => {
@@ -1372,7 +1378,8 @@ impl Editor<'_> {
                 panel
             }
             ("turn", "do") => self.turn_does(site, step, label),
-            ("turn", "target") => self.turn_of(site, step, label, known),
+            ("turn" | "seat", "target") => self.turn_of(site, step, label, known),
+            ("seat", "do") => self.seat_does(site, step, label),
             ("unseal" | "each_answer", "asked") => self.whose_answers(site, step, label, known),
             ("unseal", "whose") => self.opens(site, step, label),
             ("each_answer", "order") => self.answer_order(site, step, label, known),
@@ -2166,6 +2173,8 @@ mod tests {
             "place" => &["card", "new", "zone", "text", "cites", "keep_cites", "gap"],
             "amend" => &["card", "text", "cites", "keep_cites", "gap"],
             "reveal" | "search" => &["card", "zone"],
+            "turn" => &["kind", "amount", "phase"],
+            "seat" => &["team", "role"],
             _ => &[],
         }
     }

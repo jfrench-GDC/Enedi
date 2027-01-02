@@ -422,6 +422,12 @@ impl<'a> Editor<'a> {
         {
             refs.push(("fight.foes".into(), "Foes still standing here".into()));
         }
+        if let Some(table) = self.doc.get("table").filter(|_| kind == "number") {
+            refs.extend(enedi_core::teams::names(&json!({"table": table})));
+        }
+        if let Some(turns) = self.doc.get("turns").filter(|_| kind == "number") {
+            refs.extend(enedi_core::turns::refs(&json!({"turns": turns})));
+        }
         for input in self.proc["inputs"].as_array().into_iter().flatten() {
             if let Some(name) = input["name"].as_str().filter(|_| input["type"] == kind) {
                 refs.push((
