@@ -94,6 +94,7 @@ const OPS: &[&str] = &[
     "unlock",
     "target",
     "reroll",
+    "turn",
 ];
 
 pub fn pane(s: &Studio) -> String {
@@ -3418,6 +3419,12 @@ pub(crate) fn step_sentence(step: &Value) -> String {
         "token_return" => "Return a token".into(),
         "effect" => "Keep an effect for later procedures".into(),
         "unlock" => "Unlock an ability".into(),
+        "turn" => match step["do"].as_str().unwrap_or("") {
+            "skip" => "Miss the next turn".into(),
+            "end_phase" => "End the phase after this turn".into(),
+            "end_round" => "End the round after this turn".into(),
+            _ => "Give another turn".into(),
+        },
         other => pretty(other),
     }
 }
@@ -4285,7 +4292,9 @@ fn step_controls(s: &Studio, k: &Kit, at: usize, step: &Value) -> El {
         }
         "choice" => {
             // A player who writes or picks from their own things answers alone.
-            if !matches!(step["type"].as_str(), Some("text" | "card" | "face")) {
+            if step["ask"].is_null()
+                && !matches!(step["type"].as_str(), Some("text" | "card" | "face"))
+            {
                 panel = panel.child(choice_seats(s, k, at, step));
             }
         }
