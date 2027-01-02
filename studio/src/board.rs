@@ -1684,8 +1684,8 @@ fn plain_list(s: &Studio, k: &Kit, scene: &crate::model::Scenario, notes: Vec<No
                 _ => {}
             },
         );
-        // A row says its kind first, as its card did.
-        let line = line.label(
+        // A row says its kind first, as its card did. Tab lands on the open row.
+        let line = line.focus_selected(note.selected).label(
             [format!("{kind} {title}"), about.clone()]
                 .into_iter()
                 .filter(|part| !part.is_empty())
