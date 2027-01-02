@@ -2,6 +2,7 @@
 use serde_json::{json, Map, Value};
 
 const END_TURN: &str = "end-turn";
+const PASS: &str = "pass-turn";
 const TURN_BLOCKED: &str = "Resolve the open choice before the turn ends";
 
 pub fn offers(view: &str) -> Result<String, String> {
@@ -18,7 +19,15 @@ pub fn offers(view: &str) -> Result<String, String> {
     if let Some(journey) = crate::journeys::offer::summary(view) {
         body["journey"] = journey;
     }
+    if let Some(turn) = turn(view) {
+        body["turn"] = turn.shown(&view["seats"]);
+    }
     serde_json::to_string(&body).map_err(|err| err.to_string())
+}
+
+/// Where the table stands in its round, when the book says whose turn it is.
+fn turn(view: &Value) -> Option<crate::turns::Now<'_>> {
+    crate::turns::now(view, &view["seating"], &[])
 }
 
 /// What a seat reads off the table, without what it may do.
@@ -191,6 +200,7 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
             .as_object()
             .is_some_and(|rows| rows.contains_key(&actor));
         let acting = pending.get("actor").and_then(Value::as_str) == Some(actor.as_str());
+        let acting = crate::questions::waits_for(&pause, &actor).unwrap_or(acting);
         if (acting && !voted) || simultaneous {
             let pause = pending.get("pause").cloned().unwrap_or(json!({}));
             if pause.get("kind").and_then(Value::as_str) == Some("waiting_reaction") {
@@ -287,14 +297,26 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
         .iter()
         .any(|row| row.get("id").and_then(Value::as_str) == Some(END_TURN))
     {
-        let blocked = if pending.is_some() {
-            TURN_BLOCKED
-        } else if crate::journeys::offer::foe_waits(view) {
-            crate::executor::FOE_WAITS
-        } else {
-            ""
+        let turn = turn(view);
+        let waits = turn
+            .as_ref()
+            .and_then(|now| now.waits(&actor, &view["seats"]));
+        let closes = |pass| turn.clone().is_none_or(|now| now.end(&actor, pass).1 > 0);
+        let blocked = |pass| {
+            if pending.is_some() {
+                TURN_BLOCKED.to_string()
+            } else if let Some(waits) = &waits {
+                waits.clone()
+            } else if closes(pass) && crate::journeys::offer::foe_waits(view) {
+                crate::executor::FOE_WAITS.to_string()
+            } else {
+                String::new()
+            }
         };
-        actions.push(chip(END_TURN, "End turn", json!({}), blocked));
+        actions.push(chip(END_TURN, "End turn", json!({}), &blocked(false)));
+        if turn.as_ref().is_some_and(|now| now.passes()) {
+            actions.push(chip(PASS, "Pass", json!({}), &blocked(true)));
+        }
     }
     Ok(actions)
 }
@@ -361,7 +383,9 @@ pub(crate) fn target_use(doc: &Value, row: &Value) -> TargetUse {
                 if op == Some("strike") {
                     usage.another = true;
                 }
-                if (matches!(op, Some("advance" | "condition")) && node["target"] == "other")
+                if (matches!(op, Some("advance" | "condition" | "turn"))
+                    && node["target"] == "other")
+                    || (op == Some("choice") && node["ask"]["who"] == "target")
                     || node["ref"]
                         .as_str()
                         .is_some_and(|r| r.starts_with("aim.zone."))
@@ -513,7 +537,8 @@ fn cancel_row(pending: Option<&Value>, actor: &str) -> Option<Value> {
 
 fn blocked(view: &Value, actor: &str, row: &Value) -> Result<String, String> {
     if let Some(pending) = view.get("pending").filter(|row| row.is_object()) {
-        return Ok(waiting(pending, actor));
+        let others = crate::questions::waiting(&pending["pause"], actor, &view["seats"]);
+        return Ok(others.unwrap_or_else(|| waiting(pending, actor)));
     }
     let present = view.get("present") == Some(&json!(true));
     let alive = view.get("alive") == Some(&json!(true));
@@ -521,6 +546,10 @@ fn blocked(view: &Value, actor: &str, row: &Value) -> Result<String, String> {
     let alive = alive || (view["down"] == true && asks_about_health(view, row));
     if !present || kind != "pc" || !alive || view.get("ended") == Some(&json!(true)) {
         return Ok("Actor unavailable".into());
+    }
+    let id = text(row.get("id"));
+    if let Some(reason) = turn(view).and_then(|now| now.refuses(actor, &id, &view["seats"])) {
+        return Ok(reason);
     }
     let target = target_use(view, row);
     if target.another && aimable(view, row, target.audience).is_empty() {
@@ -915,7 +944,7 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
             match step.get("target") {
                 None | Some(Value::Null) => {}
                 Some(target) if target == "self" || target == "party" => {}
-                Some(target) if target == "other" => {
+                Some(target) if target == "other" || target["asked"].is_string() => {
                     let (field, section) = if op == "advance" {
                         ("track", "tracks")
                     } else if step.get("track").is_none() {
@@ -1092,7 +1121,7 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
             match step.get("target") {
                 None | Some(Value::Null) => {}
                 Some(target) if target == "self" => {}
-                Some(target) if target == "other" => {
+                Some(target) if target == "other" || target["asked"].is_string() => {
                     let id = text(step.get("id").or_else(|| step.get("as")));
                     if !permits_other_condition(&view["condition_meta"], &id) {
                         return Err("This condition cannot be changed by another seat".into());
@@ -1127,7 +1156,7 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
             check_effect(view, step)?;
         } else if !matches!(
             op,
-            "roll" | "read" | "compare" | "set" | "commit" | "cancel" | "journey"
+            "roll" | "read" | "compare" | "set" | "commit" | "cancel" | "journey" | "turn"
         ) {
             return Err("This step needs another table adapter".into());
         }

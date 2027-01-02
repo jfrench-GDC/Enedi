@@ -13,6 +13,9 @@ use enedi_core::journeys::{
 };
 use rune::TextEdit;
 
+#[path = "procedure_rounds.rs"]
+mod rounds;
+
 const TOPIC: &str = "@engine.play.topic";
 const OPEN_ROW: &str = "@engine.play.open";
 const OWN_TOPIC: &str = "@story.play.topic";
@@ -1063,6 +1066,7 @@ fn blank_defeat() -> Value {
 }
 
 const TOPICS: &[(&str, &str)] = &[
+    ("turns", "Turns"),
     ("travel", "Travel"),
     ("growth", "Growth"),
     ("talk", "Talk"),
@@ -1276,7 +1280,9 @@ fn write(s: &mut Studio, path: &str, value: Option<Value>) {
     }
     let mut doc = Value::Object(document_map(s));
     put(&mut doc, &steps, value);
-    doc["journeys"]["version"] = json!(journeys::VERSION);
+    if steps[0] != "turns" {
+        doc["journeys"]["version"] = json!(journeys::VERSION);
+    }
     if let Some(map) = doc.as_object_mut() {
         // Places come from the World page each time, so none are kept here.
         if let Some(section) = map.get_mut("journeys").and_then(Value::as_object_mut) {
@@ -2540,6 +2546,8 @@ pub(super) fn page(s: &Studio, k: &Kit) -> El {
     }
     if open == "try" {
         body = body.child(try_it(s, k, &doc));
+    } else if open == "turns" {
+        body = body.child(rounds::page(s, k, &doc));
     } else if open == "travel" {
         body = body.child(travel(s, k, &doc));
     } else {
@@ -2931,6 +2939,7 @@ fn offer_row(s: &Studio, k: &Kit, seat: &str, offer: &Value) -> El {
 
 fn screen(k: &Kit, panel: &Value) -> El {
     let mut lines: Vec<String> = Vec::new();
+    lines.extend(panel["turn"]["says"].as_str().map(str::to_string));
     let journey = &panel["journey"];
     if let Some(place) = journey["place"]["name"].as_str() {
         let climate = journey["climate"]["label"].as_str();

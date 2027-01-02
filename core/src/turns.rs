@@ -1,0 +1,705 @@
+//! Rounds, phases and whose turn it is.
+//!
+//! A book that wants more than one shared End turn button lists its phases in
+//! `turns.phases`. A round runs them in order. In a phase for each player the
+//! seats act one after another, and in a phase for everyone they all act until
+//! each has finished. Seats act in the order they sit, in reverse, with the first
+//! player moving on each round, or by a number each of them has. A phase can go
+//! round until everyone has passed, and it can name the only actions it allows. When
+//! the last phase is over a new round begins, and what lasts for rounds counts down.
+//! A `turn` step gives a seat another turn, takes its next one away, or ends the
+//! phase or the round once the turn being played is over.
+//! A book with no `turns` plays as it always has.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde_json::{json, Value};
+
+use crate::seats;
+
+/// The fields of `turns`, and of one phase.
+pub const TURN_KEYS: [&str; 1] = ["phases"];
+pub const PHASE_KEYS: [&str; 6] = ["id", "label", "who", "actions", "order", "until"];
+/// Who acts in a phase: one seat after another, or all of them.
+pub const ACTS: [&str; 2] = ["each", "everyone"];
+/// Orders that only need to know how the seats sit. Another is `{"by": number}`.
+pub const ORDERS: [&str; 2] = ["reverse", "rotate"];
+
+/// What a `turn` step can do. The first two are about one seat.
+pub const DOES: [&str; 4] = ["again", "skip", "end_phase", "end_round"];
+
+/// Where a table stands in its round.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Now<'a> {
+    pub round: u64,
+    at: usize,
+    phase: &'a Value,
+    rows: &'a [Value],
+    /// Seats that have had their turn, this time round.
+    done: Vec<String>,
+    /// Seats that are out until the phase is over.
+    passed: Vec<String>,
+    /// How the seats sit, and the order they act in here.
+    seats: Vec<String>,
+    order: Vec<String>,
+    /// What a rule worked the order out as when this phase began.
+    ranked: Value,
+    /// The seat playing a turn a rule gave it, and the seats still owed one.
+    up: Option<String>,
+    extra: Vec<String>,
+    /// Seats that miss their next turn, once for each time they are here.
+    skip: Vec<String>,
+    /// What is over once a seat ends its turn: the `phase` or the whole `round`.
+    stop: BTreeMap<String, String>,
+    /// Rounds that were over because seats left, and are not counted yet.
+    owed: u64,
+}
+
+fn names(rows: &Value) -> Vec<String> {
+    let rows = rows.as_array().into_iter().flatten();
+    rows.filter_map(Value::as_str).map(str::to_string).collect()
+}
+
+fn phases(document: &Value) -> &[Value] {
+    let rows = document["turns"]["phases"].as_array();
+    rows.map_or(&[], Vec::as_slice)
+}
+
+/// Whether this book says whose turn it is.
+pub fn used(document: &Value) -> bool {
+    !phases(document).is_empty()
+}
+
+/// Where the table stands. `None` for a book that sets no turns, and for a
+/// table with nobody at it. `book` is a document or a seat's view of one.
+pub fn now<'a>(book: &'a Value, seating: &Value, seats: &[String]) -> Option<Now<'a>> {
+    let rows = phases(book);
+    let seats = seats::order(seating, seats);
+    if rows.is_empty() || seats.is_empty() {
+        return None;
+    }
+    let kept = &seating["turn"];
+    let at = kept["phase"].as_str();
+    let at = at.and_then(|id| rows.iter().position(|row| row["id"] == id));
+    // A phase that is gone from the book starts the round's first one.
+    let kept = at.map_or(&Value::Null, |_| kept);
+    let at = at.unwrap_or(0);
+    let phase = &rows[at];
+    let round = seating["turn"]["round"].as_u64().unwrap_or(1).max(1);
+    let mut now = Now {
+        round,
+        at,
+        phase,
+        rows,
+        done: names(&kept["done"]),
+        passed: names(&kept["passed"]),
+        order: order(phase, &seats, round, &kept["order"]),
+        seats,
+        ranked: kept["order"].clone(),
+        up: kept["up"].as_str().map(str::to_string),
+        extra: names(&kept["extra"]),
+        skip: names(&kept["skip"]),
+        stop: serde_json::from_value(kept["stop"].clone()).unwrap_or_default(),
+        owed: seating["turn"]["owed"].as_u64().unwrap_or(0),
+    };
+    now.up = now.up.filter(|seat| now.order.contains(seat));
+    if now.acting().is_empty() {
+        // Whoever still had to act has left the table, so the phase goes on without them.
+        now.settle();
+        now.owed += now.round - round;
+    }
+    Some(now)
+}
+
+/// The order the seats act in during this phase.
+fn order(phase: &Value, seats: &[String], round: u64, ranked: &Value) -> Vec<String> {
+    let mut order = seats.to_vec();
+    match phase["order"].as_str() {
+        Some("reverse") => order.reverse(),
+        Some("rotate") => {
+            let by = (round - 1) % order.len() as u64;
+            order.rotate_left(by as usize);
+        }
+        _ => {
+            // A seat that joined since the order was worked out acts last.
+            let ranked = names(ranked);
+            let place = |seat: &String| ranked.iter().position(|name| name == seat);
+            order.sort_by_key(|seat| place(seat).unwrap_or(ranked.len()));
+        }
+    }
+    order
+}
+
+impl Now<'_> {
+    /// The number that puts this phase's seats in order, while it is not worked out.
+    pub fn unranked(&self) -> Option<&Value> {
+        let by = &self.phase["order"]["by"];
+        (!by.is_null() && self.ranked.is_null()).then_some(by)
+    }
+
+    /// Put the seats in order by the number each has. Equal ones act as they sit.
+    pub fn rank(mut self, mut numbers: Vec<i64>) -> Value {
+        if self.phase["order"]["low"] != true {
+            numbers.iter_mut().for_each(|n| *n = n.saturating_neg());
+        }
+        let mut rows: Vec<(i64, String)> = numbers.into_iter().zip(self.order.clone()).collect();
+        rows.sort_by_key(|(number, _)| *number);
+        let order: Vec<String> = rows.into_iter().map(|(_, seat)| seat).collect();
+        self.ranked = json!(order);
+        self.order = order;
+        // Somebody always begins a phase that goes by a number.
+        while self.left().count() > 1 && self.misses() {}
+        self.kept()
+    }
+
+    /// Do what a `turn` step says, and give back what the table keeps.
+    pub fn give(mut self, does: &str, seat: &str) -> Result<Value, String> {
+        let about = matches!(does, "again" | "skip");
+        if about && !self.order.iter().any(|name| name == seat) {
+            return Err("Only a player can gain or miss a turn".into());
+        }
+        match does {
+            "again" => self.extra.push(seat.to_string()),
+            "skip" => self.skip.push(seat.to_string()),
+            "end_phase" => {
+                let stop = self.stop.entry(seat.to_string());
+                stop.or_insert_with(|| "phase".into());
+            }
+            "end_round" => drop(self.stop.insert(seat.to_string(), "round".into())),
+            _ => return Err("Choose what happens to the turn".into()),
+        }
+        Ok(self.kept())
+    }
+
+    /// Whether the seat whose turn comes next misses it.
+    fn misses(&mut self) -> bool {
+        let Some(seat) = self.acting().first().map(|seat| seat.to_string()) else {
+            return false;
+        };
+        let Some(at) = self.skip.iter().position(|name| *name == seat) else {
+            return false;
+        };
+        self.skip.remove(at);
+        match self.up.is_some() {
+            true => self.up = None,
+            false => self.done.push(seat),
+        }
+        true
+    }
+
+    /// The characters in this phase, in the order they act.
+    pub fn order(&self) -> &[String] {
+        &self.order
+    }
+
+    /// Whether this phase goes round until every player has passed.
+    pub fn passes(&self) -> bool {
+        self.phase["until"] == "passed" && self.phase["who"] != "everyone"
+    }
+
+    fn left(&self) -> impl Iterator<Item = &String> {
+        let out = |seat: &&String| !self.done.contains(seat) && !self.passed.contains(seat);
+        self.order.iter().filter(out)
+    }
+
+    /// The seats that may act, in the order they act.
+    pub fn acting(&self) -> Vec<&str> {
+        if let Some(seat) = &self.up {
+            return vec![seat];
+        }
+        let left = self.left();
+        let most = match self.phase["who"] == "everyone" {
+            true => self.order.len(),
+            false => 1,
+        };
+        left.take(most).map(String::as_str).collect()
+    }
+
+    pub fn phase(&self) -> &str {
+        let id = self.phase["id"].as_str().unwrap_or("");
+        self.phase["label"]
+            .as_str()
+            .filter(|label| !label.trim().is_empty())
+            .unwrap_or(id)
+    }
+
+    /// Why this seat may not end its turn or act at all, if it may not.
+    pub fn waits(&self, seat: &str, names: &Value) -> Option<String> {
+        let acting = self.acting();
+        if acting.contains(&seat) || !self.order.iter().any(|name| name == seat) {
+            return None;
+        }
+        if self.passed.iter().any(|name| name == seat) {
+            return Some("You have passed".into());
+        }
+        if self.phase["who"] == "everyone" {
+            return Some("Waiting for the other players to finish".into());
+        }
+        let first = acting.first().copied().unwrap_or("");
+        Some(format!("It is {}'s turn", name_of(first, names)))
+    }
+
+    /// Why this seat may not take this action now, if it may not.
+    pub fn refuses(&self, seat: &str, action: &str, names: &Value) -> Option<String> {
+        if let Some(reason) = self.waits(seat, names) {
+            return Some(reason);
+        }
+        let allowed = self.phase["actions"].as_array()?;
+        (!allowed.iter().any(|id| id == action))
+            .then(|| format!("Not in the {} phase", self.phase()))
+    }
+
+    /// This seat has finished, or passes. What the table keeps, and how many
+    /// rounds are over: more than one only where nobody had a turn in between.
+    pub fn end(mut self, seat: &str, pass: bool) -> (Value, u64) {
+        // Whoever runs the table can end the turn of a seat that does not.
+        let seat = match self.order.iter().any(|name| name == seat) {
+            true => seat.to_string(),
+            false => self.acting().first().copied().unwrap_or("").to_string(),
+        };
+        let stop = self.stops(&seat);
+        let given = self.up.take().is_some();
+        match pass && self.passes() {
+            true => self.passed.push(seat),
+            // A turn on top of their own leaves their own as it was.
+            false if given => {}
+            false => self.done.push(seat),
+        }
+        let began = self.round;
+        match stop.as_deref() {
+            Some("round") => self.next_phase(true),
+            Some(_) => self.next_phase(false),
+            None => self.follow(),
+        }
+        self.settle();
+        let over = self.round - began + std::mem::take(&mut self.owed);
+        (self.kept(), over)
+    }
+
+    /// Go on until a seat has a turn: past those who miss theirs, and past a
+    /// phase with nobody left in it.
+    fn settle(&mut self) {
+        loop {
+            if self.acting().is_empty() {
+                self.again_or_next();
+            } else if self.unranked().is_some() || !self.misses_any() {
+                return;
+            }
+        }
+    }
+
+    /// What ends with this seat's turn. What another seat asked for waits for
+    /// that seat, unless it has no turn to end.
+    fn stops(&mut self, seat: &str) -> Option<String> {
+        let waiting: Vec<String> = self.acting().into_iter().map(str::to_string).collect();
+        let due = |by: &String| by == seat || !waiting.contains(by);
+        let ends = self.stop.iter().filter(|(by, _)| due(by));
+        let ends = ends.map(|(_, what)| what.clone()).max()?;
+        self.stop.retain(|by, _| !due(by));
+        Some(ends)
+    }
+
+    /// The next turn a rule gave somebody, before the order goes on.
+    fn follow(&mut self) {
+        if self.phase["who"] == "everyone" {
+            // Whoever has not finished yet keeps what is owed until then.
+            let done = &mut self.done;
+            self.extra.retain(|seat| {
+                let at = done.iter().position(|name| name == seat);
+                at.map(|at| done.remove(at)).is_none()
+            });
+            return;
+        }
+        while !self.extra.is_empty() {
+            let seat = self.extra.remove(0);
+            if !self.passed.contains(&seat) && self.order.contains(&seat) {
+                self.up = Some(seat);
+                return;
+            }
+        }
+    }
+
+    /// Everyone acts at once, so each one who misses this phase is out of it.
+    fn misses_any(&mut self) -> bool {
+        if self.phase["who"] != "everyone" {
+            return self.misses();
+        }
+        let waiting: Vec<String> = self.left().cloned().collect();
+        let Some((at, seat)) = (self.skip.iter().enumerate())
+            .find(|(_, seat)| waiting.contains(seat))
+            .map(|(at, seat)| (at, seat.clone()))
+        else {
+            return false;
+        };
+        self.skip.remove(at);
+        self.done.push(seat);
+        true
+    }
+
+    /// Nobody is left to act: whoever has not passed goes round again, or the
+    /// phase is over.
+    fn again_or_next(&mut self) {
+        let out = |seat: &String| self.passed.contains(seat);
+        if self.passes() && !self.order.iter().all(out) {
+            self.done.clear();
+            return;
+        }
+        self.next_phase(false);
+    }
+
+    fn next_phase(&mut self, round: bool) {
+        self.done.clear();
+        self.passed.clear();
+        self.extra.clear();
+        self.stop.clear();
+        self.up = None;
+        self.ranked = Value::Null;
+        self.at += 1;
+        if round || self.at >= self.rows.len() {
+            self.at = 0;
+            self.round += 1;
+        }
+        self.phase = &self.rows[self.at];
+        self.order = order(self.phase, &self.seats, self.round, &Value::Null);
+    }
+
+    fn kept(&self) -> Value {
+        let mut kept = json!({"round": self.round, "phase": self.phase["id"], "done": self.done});
+        for (key, rows) in [
+            ("passed", &self.passed),
+            ("extra", &self.extra),
+            ("skip", &self.skip),
+        ] {
+            if !rows.is_empty() {
+                kept[key] = json!(rows);
+            }
+        }
+        if let Some(up) = &self.up {
+            kept["up"] = json!(up);
+        }
+        if !self.stop.is_empty() {
+            kept["stop"] = json!(self.stop);
+        }
+        if self.owed > 0 {
+            kept["owed"] = json!(self.owed);
+        }
+        if !self.ranked.is_null() {
+            kept["order"] = self.ranked.clone();
+        }
+        kept
+    }
+
+    /// What every seat sees of it.
+    pub fn shown(&self, names: &Value) -> Value {
+        let acting = self.acting();
+        let who: Vec<Value> = acting
+            .iter()
+            .map(|seat| json!({"id": seat, "name": name_of(seat, names)}))
+            .collect();
+        let whose = match (self.phase["who"] == "everyone", acting.as_slice()) {
+            (false, [seat]) => format!("{}'s turn", name_of(seat, names)),
+            _ => {
+                let names: Vec<&str> = acting.iter().map(|seat| name_of(seat, names)).collect();
+                format!("{} to finish", names.join(", "))
+            }
+        };
+        json!({"round": self.round, "phase": self.phase(), "acting": who,
+            "says": format!("Round {} · {} · {whose}", self.round, self.phase())})
+    }
+}
+
+fn name_of<'a>(seat: &'a str, names: &'a Value) -> &'a str {
+    let mut rows = names.as_array().into_iter().flatten();
+    rows.find(|row| row["id"] == seat)
+        .and_then(|row| row["name"].as_str())
+        .unwrap_or(seat)
+}
+
+/// What is wrong with the steps that change a turn, and where.
+pub fn step_faults(document: &Value) -> Vec<(String, &'static str)> {
+    fn walk(used: bool, steps: &Value, path: &str, out: &mut Vec<(String, &'static str)>) {
+        for (index, step) in steps.as_array().into_iter().flatten().enumerate() {
+            let at = format!("{path}.{index}");
+            if step["op"] == "turn" {
+                if !step["do"].as_str().is_some_and(|does| DOES.contains(&does)) {
+                    out.push((format!("{at}.do"), "choose what happens to the turn"));
+                }
+                if !used {
+                    out.push((at.clone(), "add a phase on the Turns page first"));
+                }
+            }
+            for key in ["steps", "then", "else"] {
+                walk(used, &step[key], &format!("{at}.{key}"), out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for row in document["procedures"].as_array().into_iter().flatten() {
+        let id = row["id"].as_str().unwrap_or("?");
+        let path = format!("procedures.{id}.steps");
+        walk(used(document), &row["steps"], &path, &mut out);
+    }
+    out
+}
+
+/// What is wrong with the turns an author wrote, and where.
+pub fn faults(document: &Value, actions: &BTreeSet<String>) -> Vec<(String, &'static str)> {
+    let mut out = Vec::new();
+    let Some(turns) = document["turns"].as_object() else {
+        if document.get("turns").is_some_and(|turns| !turns.is_null()) {
+            out.push(("turns".into(), "list the phases of a round"));
+        }
+        return out;
+    };
+    let mut fault = |at: String, text: &'static str| out.push((at, text));
+    for key in turns
+        .keys()
+        .filter(|key| !TURN_KEYS.contains(&key.as_str()))
+    {
+        fault(format!("turns.{key}"), "turns have no such field");
+    }
+    if phases(document).is_empty() {
+        fault("turns.phases".into(), "a round needs at least one phase");
+    }
+    let mut seen = BTreeSet::new();
+    for (index, phase) in phases(document).iter().enumerate() {
+        let at = format!("turns.phases.{index}");
+        for key in phase.as_object().into_iter().flatten().map(|(key, _)| key) {
+            if !PHASE_KEYS.contains(&key.as_str()) {
+                fault(format!("{at}.{key}"), "a phase has no such field");
+            }
+        }
+        let id = phase["id"].as_str().unwrap_or("").trim();
+        if id.is_empty() || !seen.insert(id) {
+            fault(format!("{at}.id"), "each phase needs an id of its own");
+        }
+        if !phase["who"].as_str().is_some_and(|who| ACTS.contains(&who)) {
+            fault(format!("{at}.who"), "choose who acts in this phase");
+        }
+        let order = &phase["order"];
+        let listed = order.as_str().is_some_and(|name| ORDERS.contains(&name));
+        if !order.is_null() && !listed && !order["by"].is_object() {
+            fault(format!("{at}.order"), "choose the order players act in");
+        }
+        let until = &phase["until"];
+        if !until.is_null() && (until != "passed" || phase["who"] == "everyone") {
+            fault(
+                format!("{at}.until"),
+                "only a phase with one player after another can go round until all have passed",
+            );
+        }
+        if phase["actions"].is_null() {
+            continue;
+        }
+        let rows = phase["actions"].as_array();
+        if rows.is_none_or(Vec::is_empty) {
+            fault(
+                format!("{at}.actions"),
+                "choose an action, or allow every one",
+            );
+        }
+        for (n, id) in rows.into_iter().flatten().enumerate() {
+            if !id.as_str().is_some_and(|id| actions.contains(id)) {
+                fault(
+                    format!("{at}.actions.{n}"),
+                    "choose an action players can take",
+                );
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn seats() -> Vec<String> {
+        ["ada", "bo", "cy"].map(str::to_string).to_vec()
+    }
+
+    fn book() -> Value {
+        json!({"turns": {"phases": [
+            {"id": "trade", "label": "Trade", "who": "each", "actions": ["sell"]},
+            {"id": "rest", "who": "everyone"}]}})
+    }
+
+    #[test]
+    fn seats_take_turns_then_everyone_acts_and_a_round_ends() {
+        let (book, seats, names) = (book(), seats(), json!([{"id": "bo", "name": "Bo"}]));
+        let mut kept = json!({});
+        let mut ended = Vec::new();
+        for seat in ["ada", "bo", "cy", "cy", "ada", "bo"] {
+            let now = now(&book, &kept, &seats).unwrap();
+            assert_eq!(now.waits(seat, &names), None, "{seat}");
+            let (turn, over) = now.end(seat, false);
+            kept["turn"] = turn;
+            ended.push(over);
+        }
+        assert_eq!(ended, [0, 0, 0, 0, 0, 1]);
+        assert_eq!(
+            kept["turn"],
+            json!({"round": 2, "phase": "trade", "done": []})
+        );
+        kept["turn"]["done"] = json!(["ada"]);
+        let now = now(&book, &kept, &seats).unwrap();
+        assert_eq!(now.waits("ada", &names).unwrap(), "It is Bo's turn");
+        assert_eq!(now.refuses("bo", "sell", &names), None);
+        let other = now.refuses("bo", "sing", &names);
+        assert_eq!(other.unwrap(), "Not in the Trade phase");
+    }
+
+    #[test]
+    fn a_book_without_turns_has_none() {
+        assert!(now(&json!({}), &json!({}), &seats()).is_none());
+        assert!(now(&book(), &json!({}), &[]).is_none());
+    }
+
+    #[test]
+    fn whoever_runs_the_table_ends_the_turn_of_the_seat_that_has_it() {
+        let (book, seats) = (book(), seats());
+        let (turn, _) = now(&book, &json!({}), &seats).unwrap().end("", false);
+        assert_eq!(turn["done"], json!(["ada"]));
+    }
+
+    #[test]
+    fn seats_act_in_the_order_the_phase_gives() {
+        let who = |order: Value, kept: Value| -> Vec<String> {
+            let book = json!({"turns": {"phases": [{"id": "go", "who": "each", "order": order}]}});
+            now(&book, &kept, &seats()).unwrap().order().to_vec()
+        };
+        assert_eq!(who(json!("reverse"), json!({})), ["cy", "bo", "ada"]);
+        let third = json!({"turn": {"round": 3, "phase": "go"}});
+        assert_eq!(who(json!("rotate"), third), ["cy", "ada", "bo"]);
+
+        let by = json!({"by": {"ref": "resource.speed"}});
+        let book = json!({"turns": {"phases": [{"id": "go", "who": "each", "order": by.clone()}]}});
+        let open = now(&book, &json!({}), &seats()).unwrap();
+        assert!(open.unranked().is_some());
+        let turn = open.rank(vec![1, 4, 4]);
+        assert_eq!(turn["order"], json!(["bo", "cy", "ada"]));
+        assert_eq!(who(by, json!({"turn": turn})), ["bo", "cy", "ada"]);
+    }
+
+    #[test]
+    fn a_phase_goes_round_until_all_have_passed() {
+        let phase = json!({"id": "bid", "who": "each", "until": "passed"});
+        let book = json!({"turns": {"phases": [phase]}});
+        let mut kept = json!({});
+        let mut ended = Vec::new();
+        for (seat, pass) in [
+            ("ada", false),
+            ("bo", true),
+            ("cy", false),
+            ("ada", true),
+            ("cy", false),
+            ("cy", true),
+        ] {
+            let now = now(&book, &kept, &seats()).unwrap();
+            assert_eq!(now.acting(), [seat]);
+            let (turn, over) = now.end(seat, pass);
+            kept["turn"] = turn;
+            ended.push(over);
+        }
+        assert_eq!(ended, [0, 0, 0, 0, 0, 1]);
+        assert_eq!(
+            kept["turn"],
+            json!({"round": 2, "phase": "bid", "done": []})
+        );
+    }
+
+    #[test]
+    fn a_phase_goes_on_when_whoever_it_waited_for_leaves() {
+        let (book, seats) = (book(), seats());
+        let (ada, left) = (&seats[..1], &seats[..2]);
+        let kept = json!({"turn": {"round": 1, "phase": "trade", "done": ["ada", "bo"]}});
+        let open = now(&book, &kept, left).unwrap();
+        assert_eq!((open.phase(), open.acting()), ("rest", vec!["ada", "bo"]));
+        // The round that ended with them still counts, once the next turn is over.
+        let kept = json!({"turn": {"round": 1, "phase": "rest", "done": ["ada"]}});
+        let open = now(&book, &kept, ada).unwrap();
+        assert_eq!((open.round, open.acting()), (2, vec!["ada"]));
+        assert_eq!(open.end("ada", false).1, 1);
+        let given = json!({"turn": {"round": 1, "phase": "trade", "done": ["ada"], "up": "cy"}});
+        assert_eq!(now(&book, &given, left).unwrap().acting(), ["bo"]);
+    }
+
+    #[test]
+    fn a_rule_gives_a_turn_takes_one_and_ends_a_phase_or_a_round() {
+        let book = json!({"turns": {"phases": [
+            {"id": "go", "who": "each"}, {"id": "rest", "who": "everyone"}]}});
+        let seats = seats();
+        let give = |kept: &Value, does: &str, seat: &str| {
+            let now = now(&book, kept, &seats).unwrap();
+            json!({"turn": now.give(does, seat).unwrap()})
+        };
+        let end = |kept: &Value, seat: &str| {
+            let now = now(&book, kept, &seats).unwrap();
+            assert_eq!(now.waits(seat, &Value::Null), None, "{seat}");
+            let (turn, over) = now.end(seat, false);
+            (json!({"turn": turn}), over)
+        };
+        let acting = |kept: &Value| -> Vec<String> {
+            let now = now(&book, kept, &seats).unwrap();
+            now.acting().into_iter().map(str::to_string).collect()
+        };
+        // Cy goes next on a turn of their own, and Bo misses the one after.
+        let kept = give(&give(&json!({}), "again", "cy"), "skip", "bo");
+        let (kept, _) = end(&kept, "ada");
+        assert_eq!(acting(&kept), ["cy"]);
+        let (kept, _) = end(&kept, "cy");
+        assert_eq!(acting(&kept), ["cy"], "the turn Cy had anyway");
+        let (kept, _) = end(&kept, "cy");
+        assert_eq!(kept["turn"]["phase"], "rest");
+
+        // Everyone acts here. Two more turns are two more, and what Ada ends
+        // waits for Ada.
+        let kept = give(&give(&kept, "again", "bo"), "again", "bo");
+        let (kept, _) = end(&give(&kept, "end_phase", "ada"), "cy");
+        let (kept, _) = end(&kept, "bo");
+        let (kept, _) = end(&kept, "bo");
+        assert_eq!(acting(&kept), ["ada", "bo"]);
+        let (kept, over) = end(&kept, "ada");
+        assert_eq!((over, &kept["turn"]["round"]), (1, &json!(2)));
+        let (kept, over) = end(&give(&kept, "end_round", "ada"), "ada");
+        assert_eq!((over, acting(&kept)), (1, vec!["ada".to_string()]));
+        assert_eq!(kept["turn"], json!({"round": 3, "phase": "go", "done": []}));
+
+        // A lone player who misses a whole round has it counted.
+        let alone = ["ada".to_string()];
+        let mut kept = json!({});
+        for _ in 0..2 {
+            let now = now(&book, &kept, &alone).unwrap();
+            kept = json!({"turn": now.give("skip", "ada").unwrap()});
+        }
+        let now = now(&book, &kept, &alone).unwrap();
+        let (turn, over) = now.end("ada", false);
+        assert_eq!((over, &turn["phase"]), (1, &json!("rest")));
+        assert!(now_refuses(&book, &seats));
+    }
+
+    fn now_refuses(book: &Value, seats: &[String]) -> bool {
+        let open = || now(book, &Value::Null, seats).unwrap();
+        open().give("skip", "goblin").is_err() && open().give("dance", "ada").is_err()
+    }
+
+    #[test]
+    fn a_phase_that_cannot_be_played_says_why() {
+        let can = BTreeSet::from(["sell".to_string()]);
+        assert!(faults(&book(), &can).is_empty());
+        assert!(faults(&json!({}), &can).is_empty());
+        let mut bad = book();
+        bad["turns"]["phases"][0]["actions"] = json!(["fly"]);
+        bad["turns"]["phases"][1]["id"] = json!("trade");
+        bad["turns"]["phases"][1]["who"] = json!("nobody");
+        let at: Vec<String> = faults(&bad, &can).into_iter().map(|(at, _)| at).collect();
+        assert_eq!(
+            at,
+            [
+                "turns.phases.0.actions.0",
+                "turns.phases.1.id",
+                "turns.phases.1.who"
+            ]
+        );
+    }
+}
