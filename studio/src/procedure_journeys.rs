@@ -21,6 +21,8 @@ mod cards;
 mod changes;
 #[path = "procedure_endings.rs"]
 mod endings;
+#[path = "procedure_linked.rs"]
+mod linked;
 #[path = "procedure_rounds.rs"]
 mod rounds;
 #[path = "procedure_teams.rs"]
@@ -1306,6 +1308,7 @@ fn write(s: &mut Studio, path: &str, value: Option<Value>) {
         "turns"
             | "boards"
             | "scoring"
+            | "linked"
             | "setup"
             | "table"
             | "tricks"
@@ -2585,7 +2588,9 @@ pub(super) fn page(s: &Studio, k: &Kit) -> El {
     } else if open == "boards" {
         body = body.child(boards::page(s, k, &doc));
     } else if open == "scoring" {
-        body = body.child(endings::page(s, k, &doc));
+        body = body
+            .child(endings::page(s, k, &doc))
+            .child(linked::section(s, k, &doc));
     } else if open == "teams" {
         body = body.child(teams::page(s, k));
     } else if open == "changes" {

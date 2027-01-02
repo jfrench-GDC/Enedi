@@ -130,7 +130,7 @@ fn count(k: &Kit, doc: &Value, path: &str, label: &str, held: &Value) -> El {
 }
 
 /// One choice of several, where the first often stands for nothing written.
-fn choose(
+pub(super) fn choose(
     k: &Kit,
     path: &str,
     label: &str,

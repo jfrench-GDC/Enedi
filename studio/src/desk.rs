@@ -1161,6 +1161,12 @@ fn terminal_controls(s: &Studio, k: &Kit, state: &Value, title: &str) -> El {
                 .children(score.is_none().then(|| narrative_block(k, &detail, false))),
         )
         .children(score)
+        .children(crate::linked_panel::panel(
+            s,
+            k,
+            state,
+            s.desk_face == DeskFace::Gm,
+        ))
         .child(terminal_actions(s, k, state))
 }
 
@@ -2145,6 +2151,11 @@ fn rail(s: &Studio, k: &Kit) -> El {
         if let Some(pass) = state.and_then(|state| crate::handover::panel(s, k, state)) {
             body = body.child(pass);
         }
+    }
+    let linked = state
+        .and_then(|state| crate::linked_panel::panel(s, k, state, s.desk_face == DeskFace::Gm));
+    if let Some(linked) = linked {
+        body = body.child(linked);
     }
     let zone = if current == "you" {
         "hero"

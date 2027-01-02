@@ -101,7 +101,15 @@ impl NativeHost {
     /// Something the GM does with the tables as a whole.
     pub(crate) fn linked_act(&self, id: &str, body: &Value) -> Result<String, String> {
         match body["do"].as_str() {
-            Some("deal") => return self.deal(),
+            Some("deal") => {
+                // Names that the GM typed last are seated before anything is dealt.
+                for seat in body["names"].as_array().into_iter().flatten().take(200) {
+                    let mut seat = seat.clone();
+                    seat["do"] = json!("name");
+                    self.linked_act("", &seat)?;
+                }
+                return self.deal();
+            }
             Some("alone") => return self.play_alone(),
             _ => {}
         }
