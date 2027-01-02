@@ -1345,6 +1345,7 @@ impl Words<'_> {
                 said.extend(["part", "id", "move"]);
                 match step["part"].as_str().unwrap_or("") {
                     "begin" => "begins the conflict",
+                    "now" => "holds on to the conflict this is about",
                     "which" => "asks which one to come into",
                     "enter" => "comes into the conflict",
                     "move" => "moves the conflict nearer either end",

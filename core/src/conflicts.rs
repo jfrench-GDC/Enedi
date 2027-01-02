@@ -197,13 +197,17 @@ pub(crate) fn enter(book: &Journeys, state: &State, row: &mut Running, actor: &s
 
 /// Begin one with whoever started it, and with everyone who is there if it
 /// takes them all. Somebody who is in another stays in that one.
-pub(crate) fn begin(book: &Journeys, state: &mut State, conflict: &Conflict, actor: &str) {
+pub(crate) fn begin(book: &Journeys, state: &mut State, conflict: &Conflict, actor: &str) -> bool {
     if of(state, actor).is_some() {
-        return;
+        return false;
     }
     let mut rows = running(state);
+    // A number is never used again, so nothing meant for one that is over can
+    // reach the next.
+    let n = (state.get("conflicts_begun").and_then(Value::as_i64)).unwrap_or(0) + 1;
+    state.insert("conflicts_begun".into(), json!(n));
     let mut row = Running {
-        n: rows.iter().map(|row| row.n).max().unwrap_or(0) + 1,
+        n,
         conflict: conflict.id.clone(),
         win: conflict.win.from,
         lose: conflict.lose.as_ref().map_or(0, |row| row.from),
@@ -219,6 +223,7 @@ pub(crate) fn begin(book: &Journeys, state: &mut State, conflict: &Conflict, act
     }
     rows.push(row);
     keep(state, &rows);
+    true
 }
 
 /// Those of this kind that somebody here could come into.

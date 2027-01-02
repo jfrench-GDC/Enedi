@@ -107,6 +107,10 @@ impl Runner {
         projects::release(&mut self.journey);
         let party = state::party(&self.journey);
         self.happens_to(book, &row.each_part, &party)?;
+        // What happened may have ended it already.
+        if projects::away(&self.journey).is_none() {
+            return Ok(());
+        }
         if row.parts > 0 && now.part >= row.parts {
             return self.away_by_rule(book, true);
         }

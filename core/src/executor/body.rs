@@ -229,7 +229,6 @@ impl Runner {
         for key in ["wounds", "abilities", "done", "careers", "marks"] {
             *state::nested(&mut self.journey, key, actor) = Value::Null;
         }
-        crate::conflicts::forget(&mut self.journey, actor);
         crate::projects::forget(&mut self.journey, actor);
         crate::powers::forget(&mut self.journey, actor);
         if let Some(held) = state::nested(&mut self.journey, "tokens", actor).as_object_mut() {
@@ -239,6 +238,7 @@ impl Runner {
             rows.retain(|row| row["owner"] != actor || row["item"].as_str().is_some_and(kept));
         }
         self.tell(&format!("{name} follows {was}"));
-        Ok(())
+        // Giving it up is not what the successor did.
+        self.conflict_without(book, actor, &[])
     }
 }

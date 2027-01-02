@@ -139,6 +139,42 @@ fn a_helper_who_leaves_helps_no_more_and_a_slip_gives_nothing_twice() {
     table.replays();
 }
 
+/// A stage can bring the same project on, and every stage is still reached
+/// once.
+#[test]
+fn a_stage_that_brings_the_work_on_gives_nothing_twice() {
+    let on = json!({"do": "project", "project": "wall", "by": 3});
+    let section = json!({"projects": [
+        {"id": "wall", "label": "Raise a wall", "length": 5, "adds": 2,
+         "work": {"label": "Lay stones"},
+         "stages": [{"at": 1, "label": "Begun", "gives": [on]},
+                    {"at": 2, "label": "Knee high", "gives": [change("coin", 1, "self")]},
+                    {"at": 4, "label": "Head high", "gives": [change("coin", 1, "self")]}],
+         "finished": [change("grit", 1, "self")]}]});
+    let table = open(section, Dice::from([]));
+    table.play("ada", "labour-wall", &[]);
+    assert_eq!(
+        shown(&table, "ada", "projects"),
+        json!(["Raise a wall, finished"])
+    );
+    assert_eq!(table.value("ada", "coin"), 5);
+    assert_eq!(table.value("ada", "grit"), 7);
+    table.replays();
+}
+
+#[test]
+fn time_away_that_a_part_ends_stays_ended() {
+    let mut section = winter();
+    section["time_away"]["each_part"] = json!([{"do": "away", "ends": true}]);
+    let table = open(section, Dice::from([]));
+    table.play("ada", "away-time", &[]);
+    table.play("ada", "rest-time", &[]);
+    table.play("bo", "rest-time", &[]);
+    assert!(shown(&table, "ada", "away").is_null());
+    assert_eq!(table.value("ada", "coin"), 2);
+    table.replays();
+}
+
 #[test]
 fn work_that_cannot_be_done_is_not_published() {
     for (path, more, why) in [

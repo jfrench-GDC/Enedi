@@ -133,6 +133,121 @@ fn a_catch_and_an_escape_at_once_go_as_the_author_says() {
     }
 }
 
+/// Whatever nobody in particular caused counts once for each chase, however
+/// many are in it.
+#[test]
+fn what_is_shared_moves_a_chase_once_for_everyone_in_it() {
+    let nearer = json!({"do": "conflict", "conflict": "chase", "wins": 1});
+    let table = open(chase(json!({"each_turn": [nearer]})), Dice::from([]));
+    table.play("ada", "begin-chase", &[]);
+    table.play("bo", "enter-chase", &[]);
+    table.end_turn();
+    assert_eq!(
+        told(&table),
+        json!(["The chase: Ada, Bo. Ahead by 1, to 4. Behind you 2, to 0"])
+    );
+    table.replays();
+}
+
+/// A move that ends one and begins another of the same kind leaves the new
+/// one as it begins.
+#[test]
+fn a_move_never_counts_in_the_chase_that_follows() {
+    let again = json!([{"do": "conflict", "conflict": "chase", "wins": 4},
+        {"do": "conflict", "conflict": "chase", "begin": true}]);
+    let begun = json!(["The chase: Ada. Ahead by 0, to 4. Behind you 3, to 0"]);
+    for (more, way) in [
+        (
+            json!({"moves": [{"id": "roof", "label": "Over the roofs", "wins": 1, "gives": again}]}),
+            "move-chase-roof",
+        ),
+        (
+            json!({"leaves": {"label": "Hide", "gives": again}}),
+            "quit-chase",
+        ),
+        (
+            json!({"yields": {"label": "Stop", "gives": again}}),
+            "yield-chase",
+        ),
+    ] {
+        let table = open(chase(more), Dice::from([]));
+        table.play("ada", "begin-chase", &[]);
+        table.play("ada", way, &[]);
+        assert_eq!(told(&table), begun, "{way}");
+        assert_eq!(table.value("ada", "coin"), 3, "{way}");
+        table.replays();
+    }
+}
+
+/// What it takes to join can lead elsewhere, and then nobody joins.
+#[test]
+fn nobody_joins_a_chase_they_are_no_longer_beside() {
+    let away = json!({"do": "go", "place": "hill"});
+    let own = json!({"do": "conflict", "conflict": "chase", "begin": true});
+    for (gives, all) in [
+        (away, vec!["The chase: Ada"]),
+        (own, vec!["The chase: Ada", "The chase: Bo"]),
+    ] {
+        let more = json!({"joins": {"label": "Run with them", "gives": [gives]}});
+        let table = open(chase(more), Dice::from([]));
+        table.play("ada", "begin-chase", &[]);
+        table.play("bo", "enter-chase", &[]);
+        let rows = told(&table).rows().to_vec();
+        assert_eq!(rows.len(), all.len());
+        for (row, starts) in rows.iter().zip(all) {
+            assert!(row.s().starts_with(&format!("{starts}. ")), "{row}");
+        }
+        table.replays();
+    }
+}
+
+/// The dead are out of it, back where they were, and a successor neither
+/// leads it nor is charged for giving it up.
+#[test]
+fn whoever_falls_is_taken_back_and_the_last_one_ends_it() {
+    let section = || {
+        let up = json!([{"do": "go", "place": "hill"}]);
+        let more = json!({"returns": true, "once": false, "left": [change("store", 1, "self"),
+            change("coin", -1, "self")],
+            "moves": [{"id": "climb", "label": "Climb", "wins": 1, "loses": 1, "gives": up}]});
+        merged(
+            chase(more),
+            json!({"body": {"health": "coin"}, "heirs": [{"id": "child", "label": "Their child"}],
+            "doings": [{"id": "fall", "label": "Fall", "gives": [change("coin", -9, "self")]}]}),
+        )
+    };
+    let follow = |table: &Table| {
+        table.play("ada", "follow-heir", &["Wren"]);
+        assert!(!table.offer("ada", "travel-quay-hill").is_null());
+        assert_eq!(table.value("ada", "coin"), 3);
+    };
+
+    // Alone: it ends as the successor comes.
+    let table = open(section(), Dice::from([]));
+    table.play("ada", "begin-chase", &[]);
+    table.play("ada", "move-chase-climb", &[]);
+    table.play("ada", "do-fall", &[]);
+    follow(&table);
+    assert!(told(&table).is_null());
+    assert_eq!(table.value("ada", "store"), 6);
+    table.replays();
+
+    // Beside somebody: the turn takes the fallen out, and the other runs on.
+    let table = open(section(), Dice::from([]));
+    table.play("ada", "begin-chase", &[]);
+    table.play("bo", "enter-chase", &[]);
+    table.play("ada", "move-chase-climb", &[]);
+    table.play("ada", "do-fall", &[]);
+    table.end_turn();
+    assert_eq!(
+        told(&table),
+        json!(["The chase: Bo. Ahead by 1, to 4. Behind you 1, to 0"])
+    );
+    follow(&table);
+    assert_eq!(table.value("ada", "store"), 5);
+    table.replays();
+}
+
 /// An argument that everyone there is in, which ends where it began.
 #[test]
 fn an_argument_runs_out_of_time_and_everyone_goes_back() {

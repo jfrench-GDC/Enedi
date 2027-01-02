@@ -1488,7 +1488,9 @@ impl Runner {
     ) -> Result<(), String> {
         for effect in list {
             let one = std::slice::from_ref(effect);
-            if shared_effect(self, effect) {
+            if matches!(effect, Effect::Conflict { .. }) {
+                self.conflict_for_all(book, effect, party)?;
+            } else if shared_effect(self, effect) {
                 let actor = party.first().cloned().unwrap_or_else(|| "table".into());
                 self.as_actor(&actor, |runner| {
                     runner.apply_effects(book, one, &actor, None, 1)

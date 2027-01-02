@@ -1025,6 +1025,12 @@ fn conflicts(book: &Journeys, out: &mut Vec<Value>) {
             }));
         };
         let whole = |deed: &Deed, hit| body(book, deed, false, hit, &mut Names::default());
+        // Which one this is about is settled before anything happens in it.
+        let within = |rest: Vec<Value>| {
+            let mut steps = vec![part("now", id)];
+            steps.extend(rest);
+            steps
+        };
         if let Some(deed) = &conflict.begins {
             made("begin", "", deed, whole(deed, vec![part("begin", id)]));
         }
@@ -1038,13 +1044,23 @@ fn conflicts(book: &Journeys, out: &mut Vec<Value>) {
             let mut step = part("move", id);
             step["move"] = json!(one.deed.id);
             steps.push(step);
-            made("move", &one.deed.id, &one.deed, steps);
+            made("move", &one.deed.id, &one.deed, within(steps));
         }
         if let Some(deed) = &conflict.leaves {
-            made("quit", "", deed, whole(deed, vec![part("quit", id)]));
+            made(
+                "quit",
+                "",
+                deed,
+                within(whole(deed, vec![part("quit", id)])),
+            );
         }
         if let Some(deed) = &conflict.yields {
-            made("yield", "", deed, whole(deed, vec![part("yield", id)]));
+            made(
+                "yield",
+                "",
+                deed,
+                within(whole(deed, vec![part("yield", id)])),
+            );
         }
     }
 }
