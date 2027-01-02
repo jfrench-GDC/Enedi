@@ -133,21 +133,23 @@ pub(crate) fn refusal(view: &Value, actor: &str, node: &Value) -> Result<Option<
     ))
 }
 
-/// The reach of a row: its own guard, or the grant in front of an authored one.
-fn guard_of(row: &Value) -> Option<&Value> {
-    row.pointer("/available/journey")
-        .or_else(|| row.pointer("/available/all/0/journey"))
+/// The reach of a row: its own guard, and what stands in front of an authored
+/// one, such as a grant or being alive.
+fn guards_of(row: &Value) -> impl Iterator<Item = &Value> {
+    let node = &row["available"];
+    let parts = node["all"].as_array().into_iter().flatten();
+    std::iter::once(node)
+        .chain(parts)
+        .filter_map(|node| node.get("journey"))
 }
 
 pub(crate) fn hidden(view: &Value, actor: &str, row: &Value) -> bool {
-    guard_of(row).is_some_and(|guard| {
-        !matches!(refusal(view, actor, guard), Ok(None))
-            && matches!(refusal(view, actor, guard), Ok(Some(reason)) if reason.is_empty())
-    })
+    guards_of(row)
+        .any(|guard| matches!(refusal(view, actor, guard), Ok(Some(reason)) if reason.is_empty()))
 }
 
 pub(crate) fn reason(view: &Value, actor: &str, row: &Value) -> Option<String> {
-    refusal(view, actor, guard_of(row)?).ok().flatten()
+    guards_of(row).find_map(|guard| refusal(view, actor, guard).ok().flatten())
 }
 
 /// Whether this row may be aimed at that actor. Rows that are not from a

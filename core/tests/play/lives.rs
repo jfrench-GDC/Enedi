@@ -314,3 +314,23 @@ fn rules_about_lives_that_cannot_work_are_not_published() {
         assert!(found.contains(why), "{why}: {found}");
     }
 }
+
+/// A rule of the book's own keeps its need where nobody dying may act either.
+#[test]
+fn an_authored_need_is_told_beside_being_alive() {
+    let need = |quiet: bool| json!({"journey": {"quiet": quiet, "needs": [{"is": "hurt", "injury": "fever"}]}});
+    for quiet in [false, true] {
+        let shelf = Shelf::new();
+        let mut doc = harbour(json!({}));
+        doc["procedures"][0]["available"] = need(quiet);
+        let world = json!({"places": {"quay": {"name": "The quay"}}});
+        let id = publish(&shelf, "book", &doc, json!({"world": world}));
+        let table = at_quay(&shelf, &id, json!({}), Dice::from([]));
+        let offer = table.offer("ada", "signal");
+        assert_eq!(offer.is_null(), quiet, "{offer}");
+        assert!(quiet || offer["blocked"].s().contains("Fever"), "{offer}");
+        table.refuses(|| table.play("ada", "signal", &[]));
+        table.play("ada", "do-drink", &[]);
+        table.play("ada", "signal", &[]);
+    }
+}
