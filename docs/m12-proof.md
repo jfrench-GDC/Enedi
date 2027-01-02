@@ -8,6 +8,9 @@ cd core && cargo test --locked --test play -- picked_things contested_checks cha
 cd studio && cargo test --locked -- play_rules
 ```
 
+**Source revision:** 3586efc9. `cargo enedi gate` passed on it on 2 January 2027, with Studio's browser
+build in place. Later commits bring in other milestones' work, which GitHub's checks cover.
+
 Sign-off stays with Justin.
 
 ## The table tests of 0b, 0c, 0d, 0f and 0h
