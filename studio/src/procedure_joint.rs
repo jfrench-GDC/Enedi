@@ -155,8 +155,11 @@ impl Editor<'_> {
     /// The questions a step that goes through answers can name.
     fn readable(&self, known: &Bindings) -> Vec<Value> {
         let mut found = self.questions(known);
-        let kept = self.kept().into_iter();
-        found.extend(kept.filter(|step| !known.contains_key(through(step, "as"))));
+        for step in self.kept() {
+            if !found.iter().any(|other| other["as"] == step["as"]) {
+                found.push(step);
+            }
+        }
         found
     }
 
