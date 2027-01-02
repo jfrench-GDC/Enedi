@@ -318,15 +318,15 @@ The [procedure audit](procedure-audit.md) says what exists for each of the 60 ca
 | M10 | Studio design and usability | P2: 45–47. P3: 37–40, 42, 48, 49 and the eight workspaces | Nothing. Already being built from the UI review | 1 |
 | M11 | Turns, phases and who answers | 0a, 0e | Nothing | 1 |
 | M12 | Rule composition and timing | 0b, 0c, 0d, 0f, 0h | M11 part A | 2 |
-| M13 | Cards and piles | 1a, 1e–1n, 8k | M11 part A. Drafts also need M14 part A | 2 |
-| M14 | Joint decisions and hidden information | 1b, 1c, 1d, 0g | M11 part A | 2 |
+| M13 | Cards and piles | 1a, 1e–1n, 8k | M11 part A. Drafts also need M14 part A. 8k also needs the campaign carryover from M19 | 2 |
+| M14 | Joint decisions and hidden information | 1b, 1c, 1d, 0g | M11 part A. 0g also needs M12 | 2 |
 | M15 | Boards, pieces and movement | Rows 2, 3, 4, 4a–4d | Part A nothing. Part B M11 part A | 1 |
 | M16 | Characters, scenes and investigation | Rows 1 and 5, 5a–5g, 8j | M11 part A | 2 |
-| M17 | Opponents and the living world | M2.1, rows 6 and 8, 6a–6d, 8h | M12. Movement cases need M15 part B | 3 |
+| M17 | Opponents and the living world | M2.1, rows 6 and 8, 6a–6d, 8h | M12. Movement cases need M15 part B. 6d also needs drafts from M13. 8h also needs M14 | 3 |
 | M18 | Production, trade and supply | Row 7, 7a–7c | M12. Routes need M15 part B | 3 |
 | M19 | Scoring, endings and campaigns | 8b, 8f, 8g, 8i | M11 part A. 8f also needs M17 | 2 |
 | M20 | Real time, communication and seat controls | 8a, 8c, 8d, 8e | M14 part A | 3 |
-| M21 | Wargames and miniatures | 1o, 4e–4h, 6e–6h, 7d, 8l | M12, M15, M17 and M18 | 4 |
+| M21 | Wargames and miniatures | 1o, 4e–4h, 6e–6h, 7d, 8l | M12, M15, M17 and M18. 8l also needs M19 | 4 |
 | M22 | Complete games from empty books | Row 9 and every full playthrough | The milestones each game uses | 4 |
 | M23 | Release | P4: 50–52, 54 and [release readiness](release-readiness.md) | Part A nothing. Part B everything else | 1 and last |
 
