@@ -171,6 +171,8 @@ pub struct Studio {
     /// Pack Import source (Drive URL/id or local path).
     pub pack_source: TextEdit,
     pub pack_ruleset: String,
+    /// Whether the Account page shows its advanced model settings.
+    pub account_advanced: bool,
     pub pack_session: Option<crate::pack_import::PackSession>,
     /// Review row id currently open for Remap controls.
     pub pack_remap_row: Option<String>,
@@ -574,6 +576,7 @@ impl Studio {
             google_drive_token,
             pack_source: TextEdit::new(""),
             pack_ruleset,
+            account_advanced: false,
             pack_session: None,
             pack_remap_row: None,
             found_models: Vec::new(),

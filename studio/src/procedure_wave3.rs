@@ -10,12 +10,16 @@ use std::collections::{BTreeMap, BTreeSet};
 mod fields;
 #[cfg(test)]
 pub(crate) use fields::{fresh_step, keys as step_fields};
+#[path = "procedure_answers.rs"]
+mod answers;
 #[path = "procedure_card_steps.rs"]
 mod card_steps;
 #[path = "procedure_compose.rs"]
 mod compose;
 #[path = "procedure_joint.rs"]
 pub(crate) mod joint;
+#[path = "procedure_pay.rs"]
+mod pay;
 #[path = "procedure_turns.rs"]
 mod turns;
 
@@ -69,6 +73,9 @@ struct Site {
     path: String,
 }
 
+/// The name of a site that sits beside the actions, not inside one.
+const BOOK: &str = "@book";
+
 impl Site {
     fn new(s: &Studio, proc: &Value, path: String) -> Self {
         Self {
@@ -90,10 +97,23 @@ impl Site {
     }
 
     fn edit(&self, s: &mut Studio, edit: impl FnOnce(&mut Value)) {
-        if !s.book_editable() || open_id(s) != self.procedure {
+        let whole = self.procedure == BOOK;
+        if !s.book_editable() || (!whole && open_id(s) != self.procedure) {
             return;
         }
         let mut doc = document_map(s);
+        if whole {
+            let mut all = Value::Object(doc);
+            let Some(node) = all.pointer_mut(&self.path) else {
+                return;
+            };
+            snapshot(s);
+            edit(node);
+            if let Value::Object(doc) = all {
+                save_document(s, doc);
+            }
+            return;
+        }
         let Some(node) = doc
             .get_mut("procedures")
             .and_then(Value::as_array_mut)
@@ -167,8 +187,17 @@ fn bind(step: &Value, known: &mut Bindings) {
         }));
         return;
     }
-    if matches!(through(step, "op"), "gather" | "select") {
+    if matches!(
+        through(step, "op"),
+        "gather" | "select" | "contest" | "grade"
+    ) {
         return compose::bind(step, known);
+    }
+    if step["op"] == "pay" {
+        return pay::bind(step, known);
+    }
+    if step["op"] == "respond" {
+        return answers::bind(step, known);
     }
     let (kind, capture) = match step["op"].as_str() {
         Some("roll") => ("number", Some("roll")),
@@ -322,7 +351,8 @@ fn expr_form(node: &Value) -> &str {
         op
     } else {
         [
-            "all", "any", "not", "fact", "after", "asked", "item", "picked",
+            "all", "any", "not", "fact", "after", "asked", "item", "event", "pot", "picked",
+            "graded",
         ]
         .into_iter()
         .find(|key| node.get(*key).is_some())
@@ -355,13 +385,31 @@ impl<'a> Editor<'a> {
             ("resources", "resource", "Resource"),
             ("tracks", "track", "Track"),
             ("values", "value", "Engine value"),
+            ("derived", "derived", "Changing value"),
+            ("conditions", "condition", "While they are"),
         ] {
             for item in self.definitions(group) {
                 let id = pid(item);
-                if !id.is_empty() && item["type"].as_str().unwrap_or("number") == kind {
+                let sort = match item["type"].as_str() {
+                    _ if group == "conditions" => "boolean",
+                    Some("switch") => "boolean",
+                    sort => sort.unwrap_or("number"),
+                };
+                if !id.is_empty() && sort == kind {
                     refs.push((
                         format!("{prefix}.{id}"),
                         format!("{source} · {}", label_of(item)),
+                    ));
+                }
+            }
+        }
+        // Reading this is what makes an action aim at someone.
+        if !self.offer && self.proc.is_object() {
+            for item in self.definitions("derived") {
+                if item["type"].as_str().unwrap_or("number") == kind {
+                    refs.push((
+                        format!("aim.derived.{}", pid(item)),
+                        format!("The one aimed at · {}", label_of(item)),
                     ));
                 }
             }
@@ -555,8 +603,11 @@ impl<'a> Editor<'a> {
         let form = expr_form(node);
         let refs = self.references(known, kind);
         let first_count = self.first_count(known);
-        let first_held = self.first_held(known);
+        let first_held = self.first_held(known, kind);
         let first_sum = self.first_sum(known);
+        let first_grade = self.first_grade(known);
+        let first_pot = self.first_pot(kind);
+        let first_event = self.first_event(known, kind);
         let mut forms = choices(&[(
             kind,
             if kind == "boolean" {
@@ -578,6 +629,12 @@ impl<'a> Editor<'a> {
             if !self.doc.get("facts").is_none_or(Value::is_null) || form == "fact" {
                 forms.extend(choices(&[("fact", "Known fact")]));
             }
+            if first_held.is_some() || form == "item" {
+                forms.extend(choices(&[("item", "What is true of each one")]));
+            }
+            if first_grade.is_some() || form == "graded" {
+                forms.extend(choices(&[("graded", "Which result came up")]));
+            }
             if self.offer {
                 forms.extend(choices(&[("after", "After another procedure")]));
             }
@@ -595,6 +652,12 @@ impl<'a> Editor<'a> {
                 forms.extend(choices(&[("picked", "Over what was picked")]));
             }
             forms.extend(choices(if self.offer { &MATH[..2] } else { MATH }));
+        }
+        if first_pot.is_some() || form == "pot" {
+            forms.extend(choices(&[("pot", "What a pot holds")]));
+        }
+        if first_event.is_some() || form == "event" {
+            forms.extend(choices(&[("event", "About what can be answered")]));
         }
         let first_ref = refs.first().map(|(id, _)| id.clone());
         let first_capture = known
@@ -636,6 +699,9 @@ impl<'a> Editor<'a> {
                     "asked" => first_count.clone().unwrap_or_else(|| literal(kind, default)),
                     "item" => first_held.clone().unwrap_or_else(|| literal(kind, default)),
                     "picked" => first_sum.clone().unwrap_or_else(|| literal(kind, default)),
+                    "graded" => first_grade.clone().unwrap_or_else(|| literal(kind, default)),
+                    "pot" => first_pot.clone().unwrap_or_else(|| literal(kind, default)),
+                    "event" => first_event.clone().unwrap_or_else(|| literal(kind, default)),
                     "fact" => json!({"fact": first_fact.as_deref().unwrap_or("")}),
                     "after" => json!({"after": first_proc.as_deref().unwrap_or("")}),
                     "all" | "any" => json!({(next): [old.as_object().map(|_| old.clone()).unwrap_or_else(|| literal("boolean",0)), literal("boolean",0)]}),
@@ -759,7 +825,10 @@ impl<'a> Editor<'a> {
             }
             "read" => panel = panel.child(self.reading(site, node, known, "read", false)),
             "asked" => panel = panel.child(self.count_of(site, node, known, store)),
-            "item" => panel = panel.child(self.of_each(site, node, known, store)),
+            "item" => panel = panel.child(self.of_each(site, node, known, kind, store)),
+            "graded" => panel = panel.child(self.which_result(site, node, known, store)),
+            "pot" => panel = panel.child(self.of_pot(site, node, kind, store)),
+            "event" => panel = panel.child(self.of_event(site, node, known, kind, store)),
             "picked" => panel = panel.child(self.sum_of(site, node, known, store)),
             "fact" | "after" => {
                 let field = if form == "fact" { "fact" } else { "after" };
@@ -886,7 +955,7 @@ impl<'a> Editor<'a> {
 
 impl Editor<'_> {
     fn captures_before(&self, at: usize) -> Bindings {
-        let mut known = Bindings::new();
+        let mut known = answers::at_the_start(self.proc);
         for before in self.proc["steps"].as_array().into_iter().flatten().take(at) {
             self.learn(before, &mut known);
         }
@@ -1524,6 +1593,31 @@ pub(super) fn add_controls(s: &Studio, k: &Kit, proc: &Value) -> El {
     )
 }
 
+/// The editor for a value or a rule that belongs to the book, not to one action.
+/// `path` names the row that holds it.
+pub(super) fn rule_at(
+    s: &Studio,
+    k: &Kit,
+    path: &str,
+    (field, title): (&'static str, &str),
+    node: &Value,
+    kind: &'static str,
+) -> El {
+    if !s.book_editable() {
+        return column();
+    }
+    let site = Site {
+        procedure: BOOK.into(),
+        prefix: format!("w3-{}-", s.book.as_deref().unwrap_or("")),
+        path: format!("/{path}"),
+    };
+    let none = Value::Null;
+    let editor = Editor::new(s, k, &none, false);
+    editor.expression(&site, field, title, node, &Bindings::new(), kind, 0)
+}
+
+pub(super) use answers::played_in_answer;
+
 pub(super) fn availability(s: &Studio, k: &Kit, proc: &Value) -> El {
     let mut panel = column();
     if !s.book_editable() || proc["reference"] == true {
@@ -1537,7 +1631,7 @@ pub(super) fn availability(s: &Studio, k: &Kit, proc: &Value) -> El {
             "available",
             "Offer only when",
             node,
-            &Bindings::new(),
+            &answers::at_the_start(proc),
             "boolean",
             0,
         ));

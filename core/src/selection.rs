@@ -25,7 +25,7 @@ pub const GONE: [&str; 3] = ["drop", "again", "stop"];
 /// What a sum over picked things can work out.
 pub const DOES: [&str; 4] = ["count", "sum", "highest", "lowest"];
 /// The characters a collection can hold, by where they stand.
-pub const PEOPLE: [&str; 3] = ["others", "everyone", "foes"];
+pub const PEOPLE: [&str; 5] = ["others", "everyone", "foes", "self", "target"];
 /// The most things one question puts in front of a player.
 pub const MOST: usize = 200;
 /// The name that stands for the thing a rule is looking at.
@@ -44,7 +44,7 @@ pub fn used(document: &Value) -> bool {
             Value::Object(map) => {
                 matches!(
                     map.get("op").and_then(Value::as_str),
-                    Some("select" | "gather")
+                    Some("select" | "gather" | "contest")
                 ) || (!map.contains_key("lit") && map.values().any(picks))
             }
             _ => false,
@@ -55,7 +55,16 @@ pub fn used(document: &Value) -> bool {
 
 /// Whether a step changes the characters that another step found.
 pub fn finds_seats(target: &Value) -> bool {
-    target["asked"].is_string() || target["picked"].is_string()
+    ["asked", "picked", "event"]
+        .iter()
+        .any(|found| target[*found].is_string())
+}
+
+/// Whether a step picks from whoever the action is aimed at.
+pub fn needs_aim(step: &Value) -> bool {
+    ["from", "without"]
+        .iter()
+        .any(|field| sources(&step[*field]).contains(&"target"))
 }
 
 /// The collections a step picks from, in the order the author named them.
@@ -73,6 +82,10 @@ pub fn kind_of(source: &str, known: &BTreeMap<String, String>) -> Option<String>
     }
     let (sort, name) = source.split_once('.')?;
     match sort {
+        "asked" => {
+            let question = name.split('.').next().unwrap_or("");
+            (known.contains_key(&crate::questions::ledger(question))).then(|| "seat".into())
+        }
         "zone" => known.contains_key(source).then(|| "card".into()),
         "roll" => known
             .get(name)
@@ -87,11 +100,18 @@ pub fn kind_of(source: &str, known: &BTreeMap<String, String>) -> Option<String>
 pub fn field_type(kind: &str, field: &str) -> Option<&'static str> {
     match field {
         "self" => return Some("entity"),
-        "amount" => return Some("number"),
+        "amount" | "place" => return Some("number"),
         _ => {}
     }
+    if kind == "seat" && field.starts_with("condition.") {
+        return Some("boolean");
+    }
     let found = match kind {
-        "seat" => field.starts_with("resource.") || field.starts_with("track."),
+        "seat" => {
+            field.starts_with("derived.")
+                || field.starts_with("resource.")
+                || field.starts_with("track.")
+        }
         "card" => field.starts_with("icon."),
         "die" => matches!(field, "face" | "sides") || field.starts_with("symbol."),
         _ => false,

@@ -82,6 +82,12 @@ pub const OPS: &[&str] = &[
     "gather",
     "select",
     "recheck",
+    "contest",
+    "grade",
+    "pay",
+    "pot",
+    "respond",
+    "affect",
 ];
 const MODES: &[&str] = &["sum", "highest", "lowest", "successes", "pool"];
 const ROUNDS: &[&str] = &["floor", "ceil", "nearest", "even", "zero"];
@@ -128,6 +134,9 @@ const DOC_KEYS: &[&str] = &[
     "instruments",
     "journeys",
     "turns",
+    "derived",
+    "modifiers",
+    "pots",
     "tricks",
 ];
 const PROC_KEYS: &[&str] = &[
@@ -147,6 +156,7 @@ const PROC_KEYS: &[&str] = &[
     "when",
     "sources",
     "target",
+    "responds",
 ];
 const STEP_COMMON: &[&str] = &[
     "op",
@@ -586,6 +596,7 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
     for (at, text) in tricks.chain(crate::turns::step_faults(document)) {
         diags.push(diag(&at, text));
     }
+    derived_rules(document, &mut diags);
     if document.get("turns").is_some() {
         let whole = crate::journeys::expand(document).unwrap_or_else(|_| document.clone());
         let listed = rows(&whole, "procedures");
@@ -594,19 +605,7 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
         for (at, text) in crate::turns::faults(document, &actions.collect()) {
             diags.push(diag(&at, text));
         }
-        let mut numbers: BTreeMap<String, String> = BTreeMap::new();
-        for (list, name) in [
-            ("resources", "resource"),
-            ("tracks", "track"),
-            ("values", "value"),
-        ] {
-            for id in rows(document, list)
-                .iter()
-                .filter_map(|row| row["id"].as_str())
-            {
-                numbers.insert(format!("{name}.{id}"), "number".into());
-            }
-        }
+        let numbers = always_there(document);
         for (index, phase) in rows(&document["turns"], "phases").iter().enumerate() {
             let by = &phase["order"]["by"];
             let at = format!("turns.phases.{index}.order.by");
@@ -615,6 +614,11 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
             }
         }
     }
+    let events = crate::responses::events(document);
+    let named: BTreeSet<&str> = (procedures.iter())
+        .filter(|row| !row["responds"].is_null())
+        .filter_map(|row| row["id"].as_str())
+        .collect();
     let mut by_id = BTreeSet::new();
     let mut calls: BTreeMap<String, Vec<(String, bool)>> = BTreeMap::new();
     for (index, proc) in procedures.iter().enumerate() {
@@ -690,7 +694,7 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
                 "these conditions contradict each other",
             ));
         }
-        let mut env: BTreeMap<String, String> = BTreeMap::new();
+        let mut env = always_there(document);
         for inp in proc
             .get("inputs")
             .and_then(Value::as_array)
@@ -795,6 +799,12 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
                 .or_else(|| card.get("id").and_then(Value::as_str))
             {
                 env.insert(format!("card.{id}"), "card".into());
+            }
+        }
+        if proc.get("responds").is_some() {
+            env.insert(crate::responses::ledger(""), "event".into());
+            for (field, text) in crate::responses::procedure_faults(proc, &events, &named) {
+                diags.push(diag(&format!("{path}.{field}"), &text));
             }
         }
         if proc.get("player_action").and_then(Value::as_bool) == Some(true) {
@@ -1062,13 +1072,21 @@ fn walk_steps(
                 ));
             }
         }
+        if step["target"]["event"].is_string() {
+            event_target(&step["target"], env, &format!("{at}.target"), diags);
+        }
         // A change to each picked character can read what that one was given.
         env.remove(crate::selection::ITEM);
         if step["target"]["picked"].is_string() {
             env.insert(crate::selection::ITEM.into(), "seat".into());
         }
         match op {
-            "gather" | "select" | "recheck" => selection_step(step, env, assigned, &at, diags),
+            "gather" | "select" | "recheck" | "contest" => {
+                selection_step(step, env, assigned, &at, diags)
+            }
+            "grade" => grade_step(step, env, assigned, &at, diags),
+            "pay" | "pot" => payment_step(step, env, assigned, &at, diags),
+            "respond" | "affect" => response_step(step, env, assigned, &at, diags),
             "roll" => {
                 let count = step
                     .get("count")
@@ -1231,6 +1249,8 @@ fn walk_steps(
                 }
                 if let Some(name) = step.get("as").and_then(Value::as_str) {
                     env.insert(name.to_string(), "number".into());
+                    // Its margin and its two sides can be read back, as a roll's can.
+                    env.insert(format!("compared.{name}"), "number".into());
                     assigned.insert(name.to_string());
                 }
             }
@@ -1824,6 +1844,152 @@ fn text_of(node: &Value) -> String {
     node.as_str().unwrap_or("").to_string()
 }
 
+/// A step that turns a number into one of the author's results.
+fn grade_step(
+    step: &Value,
+    env: &mut BTreeMap<String, String>,
+    assigned: &mut BTreeSet<String>,
+    at: &str,
+    diags: &mut Vec<Diagnostic>,
+) {
+    for (field, text) in crate::contests::faults(step) {
+        diags.push(diag(&format!("{at}.{field}"), &text));
+    }
+    let mut holds = |node: &Value, field: &str, want: &str| {
+        let path = format!("{at}.{field}");
+        if !node.is_null() && value_type(node, env, &path, diags) != want {
+            diags.push(diag(&path, &format!("this needs a {want}")));
+        }
+    };
+    holds(&step["value"], "value", "number");
+    for (index, band) in rows(step, "bands").into_iter().enumerate() {
+        holds(&band["from"], &format!("bands.{index}.from"), "number");
+        holds(&band["when"], &format!("bands.{index}.when"), "boolean");
+    }
+    match step["as"].as_str().filter(|name| !name.is_empty()) {
+        Some(name) => {
+            env.insert(name.into(), "text".into());
+            crate::contests::known_bands(step, env);
+            assigned.insert(name.into());
+        }
+        None => diags.push(diag(
+            &format!("{at}.as"),
+            "name the result so later steps can use it",
+        )),
+    }
+}
+
+/// A step that lets others answer an event, or that changes the one it answers.
+fn response_step(
+    step: &Value,
+    env: &mut BTreeMap<String, String>,
+    assigned: &mut BTreeSet<String>,
+    at: &str,
+    diags: &mut Vec<Diagnostic>,
+) {
+    for (field, text) in crate::responses::faults(step) {
+        diags.push(diag(&format!("{at}.{field}"), &text));
+    }
+    if step["op"] == "affect" && !env.contains_key("event.") {
+        diags.push(diag(
+            at,
+            "only a procedure that answers something can do this",
+        ));
+    }
+    if !step["to"].is_null() {
+        event_target(&step["to"], env, &format!("{at}.to"), diags);
+    }
+    let amount = &step["amount"];
+    let path = format!("{at}.amount");
+    if !amount.is_null() && value_type(amount, env, &path, diags) != "number" {
+        diags.push(diag(&path, "this needs a number"));
+    }
+    if let Some(name) = step["as"].as_str().filter(|name| !name.is_empty()) {
+        if step["op"] == "respond" {
+            env.insert(name.into(), "number".into());
+            env.insert(crate::responses::ledger(name), "event".into());
+            assigned.insert(name.into());
+        }
+    }
+}
+
+/// Whoever an event is about, or someone an earlier step picked.
+fn event_target(
+    target: &Value,
+    env: &BTreeMap<String, String>,
+    at: &str,
+    diags: &mut Vec<Diagnostic>,
+) {
+    if let Some(name) = target["event"].as_str() {
+        if !env.contains_key(&crate::responses::ledger(name)) {
+            diags.push(diag(at, "choose something an earlier step announced"));
+        }
+    }
+    if let Some(name) = target["picked"].as_str() {
+        let kind = env.get(&crate::selection::ledger(name));
+        if kind.map(String::as_str) != Some("seat") {
+            diags.push(diag(at, "choose characters an earlier step picked"));
+        }
+    }
+}
+
+/// A step that pays, or that puts into a pot and settles it.
+fn payment_step(
+    step: &Value,
+    env: &mut BTreeMap<String, String>,
+    assigned: &mut BTreeSet<String>,
+    at: &str,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let pots = env.keys().filter_map(|name| name.strip_prefix("pot."));
+    for (field, text) in crate::payments::faults(step, &pots.collect()) {
+        diags.push(diag(&format!("{at}.{field}"), &text));
+    }
+    let costs = |rows: &Value, field: String, diags: &mut Vec<Diagnostic>| {
+        for (index, cost) in rows.as_array().into_iter().flatten().enumerate() {
+            let path = format!("{at}.{field}.{index}");
+            let name = text_of(&cost["resource"]);
+            if !name.is_empty() && !env.contains_key(&format!("resource.{name}")) {
+                diags.push(diag(&format!("{path}.resource"), "choose what this costs"));
+            }
+            let amount = &cost["amount"];
+            if !amount.is_null() && value_type(amount, env, &path, diags) != "number" {
+                diags.push(diag(&path, "this needs a number"));
+            }
+        }
+    };
+    costs(&step["costs"], "costs".into(), diags);
+    for (index, way) in rows(step, "ways").into_iter().enumerate() {
+        costs(&way["costs"], format!("ways.{index}.costs"), diags);
+        let path = format!("{at}.ways.{index}.when");
+        let when = &way["when"];
+        if !when.is_null() && value_type(when, env, &path, diags) != "boolean" {
+            diags.push(diag(&path, "this needs a boolean"));
+        }
+    }
+    if step["op"] == "pot" {
+        let name = text_of(&step["resource"]);
+        if !name.is_empty() && !env.contains_key(&format!("resource.{name}")) {
+            diags.push(diag(
+                &format!("{at}.resource"),
+                "choose what goes into the pot",
+            ));
+        }
+        let amount = &step["amount"];
+        let path = format!("{at}.amount");
+        if !amount.is_null() && value_type(amount, env, &path, diags) != "number" {
+            diags.push(diag(&path, "this needs a number"));
+        }
+    }
+    if let Some(name) = step["as"].as_str().filter(|name| !name.is_empty()) {
+        if step["op"] == "pay" {
+            env.insert(name.into(), "text".into());
+            crate::payments::known_ways(step, env);
+            assigned.insert(name.into());
+        }
+    }
+}
+
 /// A step that picks from a collection, and the name it leaves behind.
 fn selection_step(
     step: &Value,
@@ -1842,7 +2008,24 @@ fn selection_step(
     };
     let mut each = env.clone();
     each.insert(selection::ITEM.into(), kind.clone());
-    for (field, want) in [("where", "boolean"), ("by", "number"), ("same", "")] {
+    if step["op"] == "contest" {
+        if kind != "seat" {
+            diags.push(diag(&format!("{at}.from"), "only characters throw dice"));
+        }
+        for (field, text) in crate::contests::faults(step) {
+            diags.push(diag(&format!("{at}.{field}"), &text));
+        }
+    }
+    for (field, want) in [
+        ("where", "boolean"),
+        ("by", "number"),
+        ("same", ""),
+        ("count", "number"),
+        ("sides", "number"),
+        ("success_at", "number"),
+        ("bonus", "number"),
+        ("against", "number"),
+    ] {
         if let Some(node) = step.get(field) {
             let path = format!("{at}.{field}");
             if value_type(node, &each, &path, diags) != want && !want.is_empty() {
@@ -1873,6 +2056,89 @@ fn selection_step(
         env.insert(name.to_string(), "collection".into());
         env.insert(selection::ledger(name), kind);
         assigned.insert(name.to_string());
+    }
+}
+
+/// What any rule can read, whichever action it belongs to.
+fn always_there(document: &Value) -> BTreeMap<String, String> {
+    let mut env = BTreeMap::new();
+    let mut add = |list: &str, name: &str, kind: &dyn Fn(&Value) -> &'static str| {
+        for row in rows(document, list) {
+            if let Some(id) = row["id"].as_str().or(row.as_str()) {
+                env.insert(format!("{name}.{id}"), kind(row).to_string());
+            }
+        }
+    };
+    add("resources", "resource", &|_| "number");
+    add("tracks", "track", &|_| "number");
+    add("values", "value", &|row| match row["type"].as_str() {
+        Some("switch") => "boolean",
+        Some("list" | "table") => "collection",
+        Some("dice") => "entity",
+        _ => "number",
+    });
+    add("conditions", "condition", &|_| "boolean");
+    add("pots", "pot", &|_| "pot");
+    for name in ["derived", "aim.derived"] {
+        add("derived", name, &|row| {
+            if row["type"] == "boolean" {
+                "boolean"
+            } else {
+                "number"
+            }
+        });
+    }
+    env
+}
+
+/// What is wrong with the values a book works out, and with what changes them.
+fn derived_rules(document: &Value, diags: &mut Vec<Diagnostic>) {
+    for (at, text) in crate::modifiers::faults(document) {
+        diags.push(diag(&at, &text));
+    }
+    let mut seen = BTreeSet::new();
+    for (at, row) in rows(document, "pots").iter().enumerate() {
+        let id = row["id"].as_str().unwrap_or("");
+        if id.is_empty() || !seen.insert(id) {
+            diags.push(diag(
+                &format!("pots.{at}.id"),
+                "give this pot a name of its own",
+            ));
+        }
+    }
+    let mut env = always_there(document);
+    env.retain(|name, _| !name.starts_with("aim."));
+    if !document["journeys"]["fight"].is_null() {
+        env.insert(crate::journeys::FOES_NEAR.into(), "number".into());
+    }
+    let mut holds = |node: &Value, at: String, want: &str| {
+        if !node.is_null() && value_type(node, &env, &at, diags) != want {
+            let text = match want {
+                "number" => "this must be a number",
+                _ => "this must be a rule that is true or false",
+            };
+            diags.push(diag(&at, text));
+        }
+    };
+    for (at, row) in rows(document, "derived").iter().enumerate() {
+        let want = match row["type"] == "boolean" {
+            true => "boolean",
+            false => "number",
+        };
+        holds(&row["base"], format!("derived.{at}.base"), want);
+    }
+    for (at, row) in rows(document, "modifiers").iter().enumerate() {
+        holds(&row["by"], format!("modifiers.{at}.by"), "number");
+        holds(&row["when"], format!("modifiers.{at}.when"), "boolean");
+    }
+    for (at, row) in rows(document, "derived").iter().enumerate() {
+        let id = row["id"].as_str().unwrap_or("");
+        if row["shown"] == true && crate::disclosure::derived_for_the_gm(document, id) {
+            diags.push(diag(
+                &format!("derived.{at}.shown"),
+                "this would show players a number that only the GM sees",
+            ));
+        }
     }
 }
 
@@ -1978,11 +2244,52 @@ fn value_type(
         let kind = env.get(crate::selection::ITEM);
         let field = field.as_str().unwrap_or("");
         let found = kind.and_then(|kind| crate::selection::field_type(kind, field));
-        let named = field.starts_with("resource.") || field.starts_with("track.");
+        let named = ["resource.", "track.", "derived.", "condition."]
+            .iter()
+            .any(|start| field.starts_with(start));
         if found.is_none() || (named && !env.contains_key(field)) {
             diags.push(diag(path, "choose something each of these has"));
         }
-        return found.unwrap_or("number").into();
+        let held = env.get(field).filter(|_| named && found.is_some());
+        return held.map_or(found.unwrap_or("number"), |kind| kind).into();
+    }
+    if let Some(name) = map.get("event") {
+        if !env.contains_key(&crate::responses::ledger(&text_of(name))) {
+            diags.push(diag(path, "choose something an earlier step announced"));
+        }
+        let what = map.get("what").map_or("amount".into(), text_of);
+        let found = crate::responses::READS.iter().find(|(id, _)| *id == what);
+        if found.is_none() {
+            diags.push(diag(path, "choose what to read about it"));
+        }
+        let number = found.is_none_or(|(_, number)| *number);
+        return if number { "number" } else { "boolean" }.into();
+    }
+    if let Some(name) = map.get("pot") {
+        if !env.contains_key(&format!("pot.{}", text_of(name))) {
+            diags.push(diag(path, "choose a pot this book has"));
+        }
+        let of = text_of(&map.get("resource").cloned().unwrap_or_default());
+        if !of.is_empty() && !env.contains_key(&format!("resource.{of}")) {
+            diags.push(diag(path, "choose something the pot can hold"));
+        }
+        let locked = map.get("locked").is_some_and(|on| *on == true);
+        return if locked { "boolean" } else { "number" }.into();
+    }
+    if let Some(name) = map.get("graded") {
+        let bands = env.get(&crate::contests::ledger(&text_of(name)));
+        let bands: Vec<String> = bands
+            .and_then(|bands| serde_json::from_str(bands).ok())
+            .unwrap_or_default();
+        let asked = match &map.get("is") {
+            Some(Value::Array(rows)) => rows.iter().map(text_of).collect(),
+            Some(one) => vec![text_of(one)],
+            None => vec![],
+        };
+        if asked.is_empty() || asked.iter().any(|band| !bands.contains(band)) {
+            diags.push(diag(path, "choose a result an earlier step can give"));
+        }
+        return "boolean".into();
     }
     if let Some(name) = map.get("picked") {
         let Some(kind) = env.get(&crate::selection::ledger(&text_of(name))) else {
@@ -2008,7 +2315,9 @@ fn value_type(
         if have != Some("roll") && !have.is_some_and(|kind| kind.starts_with("roll")) {
             if !env.contains_key(roll) {
                 diags.push(diag(path, &format!("missing reference {roll}")));
-            } else if !matches!(have, Some("roll" | "card" | "token")) {
+            } else if !matches!(have, Some("roll" | "card" | "token"))
+                && !env.contains_key(&format!("compared.{roll}"))
+            {
                 diags.push(diag(path, &format!("{roll} is not a captured result")));
             }
         }
@@ -2363,6 +2672,35 @@ pub fn step_keys(op: &str) -> Vec<&'static str> {
             "ask",
         ],
         "recheck" => &["of", "gone"],
+        "contest" => &[
+            "from",
+            "without",
+            "where",
+            "count",
+            "sides",
+            "mode",
+            "success_at",
+            "bonus",
+            "lower_wins",
+            "keep",
+            "against",
+            "ties",
+        ],
+        "grade" => &["value", "bands"],
+        "respond" => &[
+            "event",
+            "amount",
+            "target",
+            "who",
+            "target_first",
+            "hide",
+            "prompt",
+        ],
+        "affect" => &["do", "amount", "to"],
+        "pay" => &["ways", "may", "none", "prompt", "ask"],
+        "pot" => &[
+            "do", "pot", "resource", "amount", "target", "costs", "extra",
+        ],
         "reroll" => &["roll", "count", "indices", "success_at", "sides"],
         _ => &[],
     };

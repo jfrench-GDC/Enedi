@@ -16,13 +16,14 @@ pub(super) fn choose(rt: &mut Runtime<Studio>, key: &str, id: &str) {
 
 /// Reach a control with the Tab key alone, and press it.
 pub(super) fn by_keyboard(rt: &mut Runtime<Studio>, key: &str) {
-    by_key(rt, key, rune::Key::Enter);
+    reach_and(rt, key, rune::Key::Enter);
 }
 
-pub(super) fn by_key(rt: &mut Runtime<Studio>, key: &str, pressed: rune::Key) {
+/// Reach a control with the Tab key alone, and press another key on it.
+pub(super) fn reach_and(rt: &mut Runtime<Studio>, key: &str, with: rune::Key) {
     for _ in 0..400 {
         if rt.presented_focus_key() == Some(key) {
-            press(rt, pressed);
+            press(rt, with);
             settle(rt);
             return;
         }
@@ -156,6 +157,13 @@ fn a_question_for_everyone_drops_what_only_one_seat_could_answer() {
 
 /// Publish, open the saved book again, and press the action at its table.
 pub(super) fn reopen_and_play(a: &mut Author, answer: impl Fn(&mut Author)) {
+    reopen_at_the_table(a);
+    a.click("play-offer-action-1");
+    answer(a);
+}
+
+/// Save the book, open it again and sit down at its try-out table.
+pub(super) fn reopen_at_the_table(a: &mut Author) {
     let saved = save_book(a.0.state.open_book_doc().unwrap());
     assert_eq!(saved["compiled"]["ok"], true, "{}", saved["compiled"]);
     a.0.set_viewport(VIEW, 1.0);
@@ -167,6 +175,4 @@ pub(super) fn reopen_and_play(a: &mut Author, answer: impl Fn(&mut Author)) {
     a.topic("try");
     assert_eq!(a.problems(), 0, "{:?}", a.keys("play-problem"));
     a.click("play-try-start");
-    a.click("play-offer-action-1");
-    answer(a);
 }

@@ -1,7 +1,7 @@
 //! M14 part A. A blank book gets a sealed question from the steps page, by pointer
 //! and by keyboard. Each seat answers out of the others' sight, and the steps after
 //! it act on the answers in order.
-use super::who_answers::{AT, asking, by_key, choose, press_on, reopen_and_play, steps};
+use super::who_answers::{AT, asking, choose, press_on, reach_and, reopen_and_play, steps};
 use super::*;
 
 /// The offers in front of one seat that belong to the sealed question.
@@ -50,10 +50,10 @@ fn a_blank_book_takes_sealed_bids_and_pays_the_highest() {
     choose(rt, &format!("{AT}/add-step"), "choice");
     press_on(rt, &format!("engine-step-{at}"));
     choose(rt, &format!("{ask}/participant"), "everyone");
-    by_key(rt, &format!("{ask}/sealed"), rune::Key::Text(" ".into()));
+    reach_and(rt, &format!("{ask}/sealed"), rune::Key::Text(" ".into()));
     choose(rt, &format!("{ask}/sealed/gives"), "number");
     number(rt, &format!("{ask}/sealed/amount/to/number"), "6");
-    by_key(
+    reach_and(
         rt,
         &format!("{ask}/sealed/change"),
         rune::Key::Text(" ".into()),
