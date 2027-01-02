@@ -45,7 +45,8 @@ impl Runner {
         }
         if self.mem_get(key, "value").is_none() {
             let may = step["may"] == true;
-            if open.len() == 1 && !may {
+            // An opponent has nobody to ask, so it pays the first way it can.
+            if (open.len() == 1 && !may) || crate::opponents::is(&self.seating, &who) {
                 self.mem_set(key, "value", json!({"option": open[0].0["id"]}));
             } else if !self.queue.is_empty() {
                 let value = self.queue.remove(0);

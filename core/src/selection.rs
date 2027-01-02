@@ -25,7 +25,7 @@ pub const GONE: [&str; 3] = ["drop", "again", "stop"];
 /// What a sum over picked things can work out.
 pub const DOES: [&str; 4] = ["count", "sum", "highest", "lowest"];
 /// The characters a collection can hold, by where they stand.
-pub const PEOPLE: [&str; 5] = ["others", "everyone", "foes", "self", "target"];
+pub const PEOPLE: [&str; 6] = ["others", "everyone", "foes", "opponents", "self", "target"];
 /// The most things one question puts in front of a player.
 pub const MOST: usize = 200;
 /// The name that stands for the thing a rule is looking at.

@@ -836,6 +836,12 @@ impl Reader {
             let path = under(&under(&under(doc, "turns"), "phases"), at);
             self.entry("phases", id, title, path, row);
         }
+        for (at, row) in rows(document, "opponents") {
+            let id = named(row, "id").unwrap_or("");
+            let title = named(row, "label").unwrap_or(id);
+            let path = under(&under(doc, "opponents"), at);
+            self.entry("opponents", id, title, path, row);
+        }
         for (at, row) in rows(document, "boards") {
             let id = named(row, "id").unwrap_or("");
             let title = named(row, "name").unwrap_or(id);
@@ -1600,6 +1606,10 @@ impl Reader {
             }
         }
         self.phases(document, &under(&under(doc, "turns"), "phases"));
+        for (at, row) in rows(document, "opponents") {
+            let from = format!("opponents.{}", named(row, "id").unwrap_or(""));
+            self.opponent(&from, row, &under(&under(doc, "opponents"), at));
+        }
         for (at, row) in rows(document, "boards") {
             let board = format!("boards.{}", named(row, "id").unwrap_or(""));
             let path = under(&under(doc, "boards"), at);
@@ -1770,6 +1780,44 @@ impl Reader {
 
     /// A phase puts players in order by a number, and a rule that players can use
     /// waits for a phase that allows it.
+    /// What an opponent does, and the numbers it goes by.
+    fn opponent(&mut self, from: &str, row: &Value, at: &str) {
+        let actions = &["procedures"];
+        for key in ["falls", "otherwise"] {
+            self.field(from, How::Calls, actions, row, key, at);
+        }
+        for key in ["count", "acts"] {
+            self.expression(from, How::Reads, &row[key], &under(at, key));
+        }
+        let falls = under(at, "out_at");
+        self.field(
+            from,
+            How::Needs,
+            &["resources"],
+            &row["out_at"],
+            "resource",
+            &falls,
+        );
+        let starts = under(at, "starts");
+        for (id, number) in members(row, "starts") {
+            let at = under(&starts, id);
+            self.to(from, How::Changes, &["resources"], id, &at);
+            self.expression(from, How::Reads, number, &at);
+        }
+        let shows = under(at, "shows");
+        for (slot, id) in rows(row, "shows") {
+            let id = id.as_str().unwrap_or("");
+            self.to(from, How::Reads, &["resources"], id, &under(&shows, slot));
+        }
+        let rules = under(at, "rules");
+        for (slot, rule) in rows(row, "rules") {
+            let at = under(&rules, slot);
+            self.field(from, How::Calls, actions, rule, "does", &at);
+            self.expression(from, How::Needs, &rule["when"], &under(&at, "when"));
+            self.expression(from, How::Reads, &rule["aims"], &under(&at, "aims"));
+        }
+    }
+
     fn phases(&mut self, document: &Value, at: &str) {
         for (slot, row) in rows(&document["turns"], "phases") {
             let phase = format!("phases.{}", named(row, "id").unwrap_or(""));

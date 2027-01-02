@@ -1394,7 +1394,7 @@ fn a_hidden_piece_leaves_no_sign_wherever_it_goes() {
 
 /// What the table's own address answers a player who sends it one action, and
 /// the same one again.
-fn answered(table: &Project, seat: &str, action: &str) -> [Value; 2] {
+pub fn answered(table: &Project, seat: &str, action: &str) -> [Value; 2] {
     let folder = Folder::new();
     let path = folder.path().join("table.sqlite");
     let campaign = table.engine.campaign();

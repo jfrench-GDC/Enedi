@@ -184,6 +184,9 @@ impl Desk {
         let kept = self.state.get("seating").unwrap_or(&Value::Null);
         let mut seating = crate::seats::seating(kept, &seats);
         crate::teams::start(&self.document, &mut seating, &self.seed, &seats);
+        let people = self.people.iter();
+        let names = people.map(|person| (person.id.as_str(), person.name.as_str()));
+        crate::opponents::name_seats(&self.document, &mut seating, names);
         seating
     }
 
@@ -229,7 +232,7 @@ impl Desk {
     }
 
     fn view(&self, actor: &str) -> Value {
-        let people: Vec<Value> = self
+        let mut people: Vec<Value> = self
             .people
             .iter()
             .map(|person| {
@@ -239,8 +242,14 @@ impl Desk {
             .collect();
         let here = self.people.iter().find(|person| person.id == actor);
         let kept = |key: &str, empty: Value| self.state.get(key).cloned().unwrap_or(empty);
-        let mut seating = crate::teams::seen(&self.document, &self.seating(), actor);
-        seating["turn"] = self.turn();
+        let ready = self.ready();
+        let mut seating = crate::teams::seen(&self.document, &ready["seating"], actor);
+        let place = here.map(|person| self.place(person)).unwrap_or_default();
+        people.extend(crate::opponents::people(&seating, &place));
+        // A book without turns keeps none, whatever an older try-out left.
+        if !crate::turns::used(&self.document) {
+            seating["turn"] = Value::Null;
+        }
         let mut marked = json!({"zones": self.list("zones")});
         crate::teams::mark_piles(&mut marked, &self.seating());
         // Before a character's first action they hold what the rules give them.
@@ -251,20 +260,21 @@ impl Desk {
             "actor": actor, "kind": here.map_or("", |person| &person.kind), "present": here.is_some(),
             "alive": true, "ended": self.state.get("ended").is_some_and(|ended| !ended.is_null()),
             "location": here.map(|person| self.place(person)).unwrap_or_default(),
-            "seats": people.iter().filter(|row| row["kind"] == "pc").collect::<Vec<_>>(),
+            "seats": people.iter().filter(|row| row["kind"] == "pc" || row["opponent"] == true).collect::<Vec<_>>(),
             "scene_actors": people,
             "procedures": self.document["procedures"], "instruments": self.list("instruments"),
             "resources": self.by_id("resources"), "tracks": self.by_id("tracks"),
             "zones": piles, "zone_meta": marked["zones"],
             "cards": crate::piles::seed_cards(&crate::piles::live_doc(&self.document, &kept("cards", Value::Null))),
             "presents": self.document["presents"],
-            "values": kept("values", json!({})), "conditions": kept("conditions", json!([])),
+            "values": ready["values"].as_object().cloned().unwrap_or_default(), "conditions": kept("conditions", json!([])),
             "condition_meta": self.list("conditions"), "profile": {},
             "known_facts": self.known(actor), "scenario_facts": self.story_facts(),
             "done_procs": kept("done_procs", json!([])), "dice": self.dice(),
             "journeys": self.document["journeys"], "journey": self.journey(),
             "turns": self.document["turns"], "tricks": self.document["tricks"],
             "table": self.document["table"], "seating": seating,
+            "opponents": self.document["opponents"],
         });
         if crate::boards::play::used(&self.document) {
             view["boards"] = self.document["boards"].clone();
@@ -296,13 +306,10 @@ impl Desk {
         crate::boards::play::deal(&self.document, kept, &seats)
     }
 
-    /// Where this table stands in its round, with the order worked out.
-    fn turn(&self) -> Value {
-        if !crate::turns::used(&self.document) {
-            return Value::Null;
-        }
-        let session = crate::executor::rank_turn(self.session(""));
-        session.map_or(Value::Null, |session| session["seating"]["turn"].clone())
+    /// The table with its opponents there and the order of this phase worked out.
+    fn ready(&self) -> Value {
+        let session = self.session("");
+        crate::executor::rank_turn(session.clone()).unwrap_or(session)
     }
 
     /// The seat's own screen: its offers, balances, piles and journey.

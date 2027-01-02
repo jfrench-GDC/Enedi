@@ -173,7 +173,7 @@ impl Desk {
 
     /// Who sits here and where the round stands, with its order worked out.
     fn round(&self) -> Value {
-        self.at_turn(self.turn())
+        self.at_turn(self.ready()["seating"]["turn"].clone())
     }
 
     fn at_turn(&self, turn: Value) -> Value {

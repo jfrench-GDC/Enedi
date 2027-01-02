@@ -83,6 +83,16 @@ impl Runner {
                 book.map(|book| crate::journeys::state::foes_beside(book, &self.journey, &actor));
             return Ok(foes.unwrap_or_default().iter().map(seat).collect());
         }
+        if source == crate::opponents::COLLECTION {
+            let here = crate::opponents::here(&self.seating).into_iter();
+            let others = here.filter(|name| *name != actor);
+            return Ok(others
+                .map(|name| {
+                    let label = crate::opponents::called(&self.seating, &name);
+                    json!({"id": name, "value": name, "label": label, "kind": "seat"})
+                })
+                .collect());
+        }
         if source == "self" {
             self.ensure_actor(&actor);
             return Ok(vec![seat(&actor)]);
