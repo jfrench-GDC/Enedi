@@ -3,7 +3,7 @@
 use super::who_answers::{by_keyboard, choose, press_on};
 use super::*;
 
-fn values(a: &mut Author) {
+pub(super) fn values(a: &mut Author) {
     a.0.set_viewport(VIEW, 1.0);
     a.0.state.show_engine_values();
     a.0.state.inspector.set_open(false);
@@ -11,7 +11,7 @@ fn values(a: &mut Author) {
     settle(&mut a.0);
 }
 
-fn open_action(a: &mut Author, id: &str) {
+pub(super) fn open_action(a: &mut Author, id: &str) {
     a.0.set_viewport((1200.0, 760.0), 1.0);
     a.0.state.open_named_procedure(id);
     a.0.state.inspector.set_open(true);
@@ -127,7 +127,7 @@ fn a_blank_book_makes_its_cards_and_plays_a_trick() {
 }
 
 /// What the open table keeps under this name.
-fn held(a: &Author, key: &str) -> Value {
+pub(super) fn held(a: &Author, key: &str) -> Value {
     let mut tables = a.0.state.drafts.values().filter_map(|edit| {
         let kept: Value = serde_json::from_str(&edit.text).ok()?;
         kept["desk"]

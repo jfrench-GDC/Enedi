@@ -5,6 +5,8 @@ use rune::TextEdit;
 use serde_json::{Value, json};
 
 mod at_a_market;
+mod card_deals;
+mod card_groups;
 mod on_a_board;
 mod running_short;
 mod scoring;

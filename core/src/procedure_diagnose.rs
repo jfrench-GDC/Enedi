@@ -82,6 +82,9 @@ pub const OPS: &[&str] = &[
     "board",
     "seat",
     "trick",
+    "send",
+    "climb",
+    "lay",
     "gather",
     "select",
     "recheck",
@@ -149,6 +152,9 @@ const DOC_KEYS: &[&str] = &[
     "pots",
     "markets",
     "tricks",
+    "groups",
+    "climbs",
+    "layouts",
 ];
 const PROC_KEYS: &[&str] = &[
     "id",
@@ -618,6 +624,8 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
         diags.push(diag(&at, text));
     }
     let tricks = crate::card_play::faults(document).into_iter();
+    let tricks = tricks.chain(crate::card_layouts::faults(document));
+    let tricks = tricks.chain(crate::card_moves::faults(document));
     for (at, text) in tricks.chain(crate::turns::step_faults(document)) {
         diags.push(diag(&at, text));
     }
@@ -1923,6 +1931,60 @@ fn walk_steps(
                     }
                 }
             }
+            "send" => {
+                let cards = &step["cards"];
+                let kind = |name: &Value| env.get(&crate::selection::ledger(&text_of(name)));
+                if !cards["picked"].is_null() && kind(&cards["picked"]).is_none_or(|k| k != "card")
+                {
+                    diags.push(diag(
+                        &format!("{at}.cards"),
+                        "choose cards that an earlier step picked",
+                    ));
+                }
+                if let Some(first) = cards.get("first") {
+                    let path = format!("{at}.cards.first");
+                    if value_type(first, env, &path, diags) != "number" {
+                        diags.push(diag(&path, "this needs a number"));
+                    }
+                }
+                let seat = &step["seat"];
+                let unread = match (&seat["asked"], &seat["picked"]) {
+                    (Value::String(_), _) => crate::questions::unread(seat, env).is_some(),
+                    (_, Value::String(_)) => kind(&seat["picked"]).is_none_or(|k| k != "seat"),
+                    _ => false,
+                };
+                if unread {
+                    diags.push(diag(
+                        &format!("{at}.seat"),
+                        "choose players that an earlier step found",
+                    ));
+                }
+                let beside = format!("{at}.beside");
+                if !step["beside"].is_null()
+                    && value_type(&step["beside"], env, &beside, diags) != "card"
+                {
+                    diags.push(diag(&beside, "choose an earlier card"));
+                }
+            }
+            "climb" | "lay" => {
+                let name = text_of(&step["cards"]["picked"]);
+                let kind = env.get(&crate::selection::ledger(&name));
+                if step["pass"] != true && kind.is_none_or(|kind| kind != "card") {
+                    diags.push(diag(
+                        &format!("{at}.cards"),
+                        "choose cards that an earlier step picked",
+                    ));
+                }
+                let onto = format!("{at}.onto");
+                if !step["onto"].is_null() && value_type(&step["onto"], env, &onto, diags) != "card"
+                {
+                    diags.push(diag(&onto, "choose an earlier card"));
+                }
+                if let Some(name) = step["as"].as_str().filter(|_| op == "climb") {
+                    let kind = crate::questions::ANSWERS;
+                    env.insert(crate::questions::ledger(name), kind.into());
+                }
+            }
             "trick" => {
                 if value_type(&step["card"], env, &format!("{at}.card"), diags) != "card" {
                     diags.push(diag(&format!("{at}.card"), "choose an earlier card"));
@@ -3027,6 +3089,9 @@ pub fn step_keys(op: &str) -> Vec<&'static str> {
         "turn" => &["do", "target", "kind", "amount", "phase"],
         "seat" => &["do", "target", "team", "role"],
         "trick" => &["trick", "card"],
+        "send" => &crate::card_moves::KEYS,
+        "climb" => &["of", "cards", "pass"],
+        "lay" => &["of", "cards", "onto"],
         "gather" => &[
             "from", "without", "where", "same", "size", "by", "order", "take", "ties",
         ],
