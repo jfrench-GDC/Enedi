@@ -250,10 +250,14 @@ fn value_chip(k: &Kit, value: &str) -> El {
         .pl(8.0)
         .pr(8.0)
         .radius(2.0)
-        .border(1.0, shell::ink_raise())
-        .fill(shell::ink_deep())
+        .border(1.0, shell::line(k))
+        .fill(shell::plate(k))
         .shrink()
-        .child(text(value.to_owned()).font(k.ty.small).color(shell::bone()))
+        .child(
+            text(value.to_owned())
+                .font(k.ty.small)
+                .color(shell::strong(k)),
+        )
 }
 
 fn meta_line(k: &Kit, listing: &Listing) -> El {
@@ -263,7 +267,7 @@ fn meta_line(k: &Kit, listing: &Listing) -> El {
         size(listing.package_bytes)
     ))
     .font(k.ty.small)
-    .color(shell::muted())
+    .color(shell::quiet(k))
     .key("community-meta")
 }
 
@@ -317,8 +321,8 @@ pub(crate) fn sheet_body(
     col()
         .w_full()
         .h_full()
-        .fill(shell::color("#121A24"))
-        .border_sides([0.0, 0.0, 0.0, 1.0], shell::cream().alpha(0.10))
+        .fill(shell::plate(k))
+        .border_sides([0.0, 0.0, 0.0, 1.0], shell::strong(k).alpha(0.10))
         .key(format!("{key}-panel"))
         .child(
             row()
@@ -350,14 +354,14 @@ pub(crate) fn sheet_body(
         .child(
             footer
                 .padding(16.0)
-                .border_sides([1.0, 0.0, 0.0, 0.0], shell::cream().alpha(0.10)),
+                .border_sides([1.0, 0.0, 0.0, 0.0], shell::strong(k).alpha(0.10)),
         )
 }
 
 pub(crate) fn note(k: &Kit, value: &str, key: &str) -> El {
     text(value.to_owned())
         .font(k.ty.small)
-        .color(shell::status_color(value))
+        .color(shell::status_color(k, value))
         .wrap()
         .w_full()
         .min_w(0.0)

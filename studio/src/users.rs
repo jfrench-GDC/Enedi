@@ -566,7 +566,7 @@ pub fn page(s: &Studio, k: &Kit) -> (El, El, El) {
 fn note(k: &Kit, value: &str) -> El {
     text(value.to_owned())
         .font(k.ty.small)
-        .color(shell::status_color(value))
+        .color(shell::status_color(k, value))
         .wrap()
         .w_full()
         .min_w(0.0)
@@ -578,36 +578,40 @@ fn chip(k: &Kit, value: &str) -> El {
         .pl(8.0)
         .pr(8.0)
         .radius(2.0)
-        .border(1.0, shell::ink_raise())
-        .fill(shell::ink_deep())
+        .border(1.0, shell::line(k))
+        .fill(shell::plate(k))
         .shrink()
-        .child(text(value.to_owned()).font(k.ty.small).color(shell::bone()))
+        .child(
+            text(value.to_owned())
+                .font(k.ty.small)
+                .color(shell::strong(k)),
+        )
 }
 
 fn meta(k: &Kit, value: &str) -> El {
     text(value.to_owned())
         .font(k.ty.small)
-        .color(shell::muted())
+        .color(shell::quiet(k))
 }
 
-fn card() -> El {
+fn card(k: &Kit) -> El {
     col()
         .min_w(0.0)
         .padding(14.0)
         .gap(6.0)
         .radius(2.0)
-        .fill(shell::color("#121A24"))
-        .border(1.0, shell::color("#243447"))
+        .fill(shell::plate(k))
+        .border(1.0, shell::line(k))
 }
 
 fn stat(k: &Kit, label: &str, value: i64, key: &str) -> El {
-    card()
+    card(k)
         .w(150.0)
         .key(key.to_string())
         .child(
             text(value.to_string())
                 .font(shell::serif(k, 26.0))
-                .color(shell::bone()),
+                .color(shell::strong(k)),
         )
         .child(meta(k, label))
 }
@@ -648,13 +652,13 @@ fn stats(s: &Studio, k: &Kit) -> El {
     let reviews = stats.pending_reviews;
     let reports = stats.open_reports;
     line = line.child(
-        card()
+        card(k)
             .w(150.0)
             .key("users-stat-review")
             .child(
                 text(format!("{reviews} · {reports}"))
                     .font(shell::serif(k, 26.0))
-                    .color(shell::bone()),
+                    .color(shell::strong(k)),
             )
             .child(meta(k, "To review · reports"))
             .on_press(|s: &mut Studio| s.show_review()),
@@ -765,7 +769,7 @@ fn list(s: &Studio, k: &Kit) -> El {
                         row()
                             .gap(8.0)
                             .items_center()
-                            .child(text(name).font(k.ty.body).color(shell::bone()))
+                            .child(text(name).font(k.ty.body).color(shell::strong(k)))
                             .child(badges(k, user)),
                     )
                     .child(meta(k, &user.email)),
@@ -780,13 +784,13 @@ fn list(s: &Studio, k: &Kit) -> El {
                     ))
                     .child(meta(k, &active)),
             );
-        let mut item = card()
+        let mut item = card(k)
             .w_full()
             .key(format!("user-{}", user.id))
             .child(line)
             .on_press(move |s: &mut Studio| s.select_user(&id));
         if on {
-            item = item.border(1.0, shell::cream().alpha(0.5));
+            item = item.border(1.0, shell::strong(k).alpha(0.5));
         }
         column = column.child(item);
     }
@@ -830,7 +834,7 @@ fn line(k: &Kit, label: &str, value: &str) -> El {
         .child(
             text(value.to_owned())
                 .font(k.ty.body)
-                .color(shell::cream())
+                .color(shell::strong(k))
                 .wrap()
                 .w_full()
                 .min_w(0.0)
@@ -863,7 +867,7 @@ fn detail(s: &Studio, k: &Kit) -> Option<El> {
     let now = platform::now();
     let me = s.is_me(&user.id);
     let busy = users.working;
-    let mut panel = card()
+    let mut panel = card(k)
         .w(360.0)
         .gap(12.0)
         .key("user-detail")
@@ -903,7 +907,7 @@ fn detail(s: &Studio, k: &Kit) -> Option<El> {
         .child(
             text(format!("Account id {}", user.id))
                 .font(k.ty.small)
-                .color(shell::muted())
+                .color(shell::quiet(k))
                 .selection_enabled(true)
                 .key("user-detail-id"),
         );
@@ -943,7 +947,7 @@ fn detail(s: &Studio, k: &Kit) -> Option<El> {
                         .child(
                             text(device(session.user_agent.as_deref().unwrap_or_default()))
                                 .font(k.ty.small)
-                                .color(shell::cream()),
+                                .color(shell::strong(k)),
                         )
                         .child(meta(
                             k,
@@ -1145,7 +1149,7 @@ fn detail(s: &Studio, k: &Kit) -> Option<El> {
         .child(
             el().w_full()
                 .h(1.0)
-                .fill(shell::cream().alpha(0.1))
+                .fill(shell::strong(k).alpha(0.1))
                 .a11y_hidden(),
         )
         .child(actions);

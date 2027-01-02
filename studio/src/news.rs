@@ -106,7 +106,7 @@ fn header(s: &Studio, k: &Kit) -> El {
         .child(
             text(status)
                 .font(k.ty.small)
-                .color(shell::muted())
+                .color(shell::quiet(k))
                 .grow(1.0)
                 .min_w(0.0)
                 .key("news-updated"),
@@ -139,7 +139,7 @@ fn header(s: &Studio, k: &Kit) -> El {
 fn note(k: &Kit, value: &str) -> El {
     text(value.to_owned())
         .font(k.ty.small)
-        .color(shell::status_color(value))
+        .color(shell::status_color(k, value))
         .wrap()
         .w_full()
         .min_w(0.0)
@@ -149,7 +149,7 @@ fn section(k: &Kit, title: &str, key: &str, action: Option<El>) -> El {
     let mut head = row().w_full().gap(8.0).items_center().child(
         text(title.to_owned())
             .font(shell::serif(k, 20.0))
-            .color(shell::bone())
+            .color(shell::strong(k))
             .grow(1.0)
             .min_w(0.0),
     );
@@ -172,15 +172,15 @@ fn add_button(k: &Kit, label: &str, key: &str, on: impl Fn(&mut Studio) + 'stati
         .key(key.to_string())
 }
 
-fn card() -> El {
+fn card(k: &Kit) -> El {
     col()
         .w_full()
         .min_w(0.0)
         .padding(16.0)
         .gap(8.0)
         .radius(2.0)
-        .fill(shell::color("#121A24"))
-        .border(1.0, shell::color("#243447"))
+        .fill(shell::plate(k))
+        .border(1.0, shell::line(k))
 }
 
 /// A small label chip. Hugs its text.
@@ -190,16 +190,20 @@ fn chip(k: &Kit, value: &str) -> El {
         .pl(8.0)
         .pr(8.0)
         .radius(2.0)
-        .border(1.0, shell::ink_raise())
-        .fill(shell::ink_deep())
+        .border(1.0, shell::line(k))
+        .fill(shell::plate(k))
         .shrink()
-        .child(text(value.to_owned()).font(k.ty.small).color(shell::bone()))
+        .child(
+            text(value.to_owned())
+                .font(k.ty.small)
+                .color(shell::strong(k)),
+        )
 }
 
 fn meta(k: &Kit, value: &str) -> El {
     text(value.to_owned())
         .font(k.ty.small)
-        .color(shell::muted())
+        .color(shell::quiet(k))
 }
 
 fn picture(url: &str, width: f32) -> Option<rune::Pixels> {
@@ -259,7 +263,7 @@ fn posts(s: &Studio, k: &Kit, feed: &platform::Feed, editing: bool, layer: &mut 
 
 fn post_card(s: &Studio, k: &Kit, post: &platform::NewsPost, editing: bool) -> El {
     let open = s.platform.open_post.as_deref() == Some(post.id.as_str());
-    let mut card = card().key(format!("news-post-{}", post.id));
+    let mut card = card(k).key(format!("news-post-{}", post.id));
     if let Some(pixels) = picture(&post.image_url, READING_W) {
         card = card.child(banner(&pixels));
     }
@@ -289,7 +293,7 @@ fn post_card(s: &Studio, k: &Kit, post: &platform::NewsPost, editing: bool) -> E
         card = card.child(
             text(shell::reflow(post.body.trim()))
                 .font(k.ty.body)
-                .color(shell::cream())
+                .color(shell::strong(k))
                 .wrap()
                 .w_full()
                 .min_w(0.0)
@@ -502,7 +506,7 @@ fn releases(s: &Studio, k: &Kit, feed: &platform::Feed, editing: bool, layer: &m
         let mut words = col().grow(1.0).min_w(0.0).gap(6.0).child(tags).child(
             text(release.title.clone())
                 .font(k.ty.body_medium)
-                .color(shell::cream())
+                .color(shell::strong(k))
                 .wrap()
                 .w_full()
                 .min_w(0.0),
@@ -514,7 +518,7 @@ fn releases(s: &Studio, k: &Kit, feed: &platform::Feed, editing: bool, layer: &m
         if let Some(pixels) = picture(&release.image_url, THUMB) {
             line = line.child(thumb(&pixels));
         }
-        let mut item = card()
+        let mut item = card(k)
             .key(format!("news-release-{}", release.id))
             .child(line.child(words))
             .child(
@@ -632,7 +636,7 @@ fn social(s: &Studio, k: &Kit, feed: &platform::Feed, editing: bool, layer: &mut
         let mut words = col().grow(1.0).min_w(0.0).gap(6.0).child(tags).child(
             text(headline)
                 .font(k.ty.body)
-                .color(shell::cream())
+                .color(shell::strong(k))
                 .wrap()
                 .max_lines(3)
                 .w_full()
@@ -642,7 +646,7 @@ fn social(s: &Studio, k: &Kit, feed: &platform::Feed, editing: bool, layer: &mut
             words = words.child(
                 text(rest)
                     .font(k.ty.small)
-                    .color(shell::muted())
+                    .color(shell::quiet(k))
                     .wrap()
                     .max_lines(4)
                     .w_full()
@@ -680,7 +684,7 @@ fn social(s: &Studio, k: &Kit, feed: &platform::Feed, editing: bool, layer: &mut
             line = line.child(thumb(&pixels));
         }
         column = column.child(
-            card()
+            card(k)
                 .key(format!("news-social-{}", post.id))
                 .child(line.child(words)),
         );
@@ -720,7 +724,7 @@ fn channels(s: &Studio, k: &Kit, feed: &platform::Feed) -> El {
         let flip = id.to_string();
         let edit = id.to_string();
         column = column.child(
-            card().key(format!("news-channel-{id}")).child(
+            card(k).key(format!("news-channel-{id}")).child(
                 row()
                     .w_full()
                     .min_w(0.0)
@@ -742,9 +746,9 @@ fn channels(s: &Studio, k: &Kit, feed: &platform::Feed) -> El {
                                 text(status)
                                     .font(k.ty.small)
                                     .color(if account.last_error.is_empty() {
-                                        shell::muted()
+                                        shell::quiet(k)
                                     } else {
-                                        shell::status_color("Could not")
+                                        shell::status_color(k, "Could not")
                                     })
                                     .wrap()
                                     .w_full()
@@ -777,7 +781,7 @@ fn channels(s: &Studio, k: &Kit, feed: &platform::Feed) -> El {
 fn channel_editor(s: &Studio, k: &Kit, name: &str) -> El {
     let draft = &s.platform.draft;
     let (_, hint) = platform::source_hint(&draft.platform);
-    let mut form = card()
+    let mut form = card(k)
         .gap(12.0)
         .key("news-editor")
         .child(shell::kicker(k, &format!("{name} channel")))
@@ -952,7 +956,7 @@ fn editor(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
     } else {
         format!("New {}", table.noun().to_lowercase())
     };
-    let mut form = card()
+    let mut form = card(k)
         .gap(12.0)
         .key("news-editor")
         .child(shell::kicker(k, &heading));
@@ -1282,7 +1286,7 @@ fn activity(s: &Studio, k: &Kit) -> Option<El> {
             line = line.child(
                 text(format!("Reviewer: {}", sub.review_note.trim()))
                     .font(k.ty.small)
-                    .color(shell::muted())
+                    .color(shell::quiet(k))
                     .wrap()
                     .w_full()
                     .min_w(0.0),
@@ -1331,7 +1335,7 @@ pub fn account_section(s: &Studio, k: &Kit) -> El {
             .child(
                 text(format!("Account id {}", session.user_id))
                     .font(k.ty.small)
-                    .color(shell::muted())
+                    .color(shell::quiet(k))
                     .selection_enabled(true)
                     .key("enedi-account-id"),
             )

@@ -479,7 +479,14 @@ see `docs/open-questions.md` O-007 for the staffing question.
 - **Decision:** one fixed bar that never changes, a second menu beside it while a ruleset or a scenario is open, and a paper page everywhere except the play table. A side panel shows only when something is selected. Questions such as New ruleset are dialogs over the page.
 - **Why:** you can tell where you are, and the way back is always in the same place.
 - **Links:** `design/DESIGN.md` (Studio layouts); `studio/src/shell.rs`; Studio tests `the_bar_stays_the_same_and_a_ruleset_adds_its_own_menu`, `new_ruleset_is_a_question_over_the_shelf`.
-- **Not done:** the scenario board does not have its menu yet, and the Shop, Scenarios, Assets, News, Play and Account pages are still dark.
+- **Not done:** the Play and Shop shelves and the sign-in page are still dark.
+
+### D-041 — Short routes are tested
+- **Status:** accepted (2027-01-02)
+- **Finding:** trying the scenario you were building took three presses through another page, a linked place took five and moved the rest of the map, a new scenario got whichever ruleset came first, and nothing on the board could be undone.
+- **Decision:** the board plays, undoes and redoes from its toolbar. A new place joins the selected one and leaves the others where they are. A new scenario asks for its name and ruleset in a dialog. Each route has a test that counts presses.
+- **Why:** a page can look right and still take too many steps, and only a count notices when one is added.
+- **Links:** `design/DESIGN.md` (Studio layouts); `studio/src/tests/short_routes.rs`; `studio/src/model/board_history.rs`.
 
 ---
 

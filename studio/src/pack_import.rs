@@ -309,7 +309,7 @@ pub fn page(s: &Studio, k: &Kit) -> (El, El, El) {
         body = body.child(
             text(status.to_string())
                 .font(k.ty.small)
-                .color(shell::status_color(status))
+                .color(shell::status_color(k, status))
                 .wrap()
                 .w_full()
                 .min_w(0.0)

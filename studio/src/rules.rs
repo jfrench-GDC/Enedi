@@ -248,7 +248,7 @@ fn shop_detail(s: &Studio, k: &Kit) -> El {
         column = column.child(
             text(status.to_string())
                 .font(k.ty.small)
-                .color(shell::status_color(status))
+                .color(shell::status_color(k, status))
                 .wrap()
                 .w_full()
                 .min_w(0.0)
@@ -1044,7 +1044,7 @@ fn scenario_page(s: &Studio, _k: &Kit) -> El {
             true,
             false,
             |studio| {
-                studio.new_scenario();
+                studio.ask_new_scenario();
             },
         ));
     }
@@ -1293,60 +1293,15 @@ pub fn new_ruleset(s: &Studio, window: (f32, f32)) -> Option<El> {
     }
     let k = &shell::paper_kit();
     let pick = |id: &str, name: &str, says: &str| {
-        let on = s.draft_family == id;
         let chosen = id.to_string();
-        let mut words = col().grow(1.0).min_w(0.0).gap(1.0).child(
-            text(name.to_string())
-                .font(shell::serif(k, 19.0))
-                .color(paper::ink())
-                .wrap()
-                .min_w(0.0),
-        );
-        if !says.trim().is_empty() {
-            words = words.child(
-                text(says.trim().to_string())
-                    .font(shell::sans(k, 14.0))
-                    .color(paper::soft())
-                    .wrap()
-                    .w_full()
-                    .min_w(0.0),
-            );
-        }
-        let mut dot = rune::el()
-            .size(16.0, 16.0)
-            .shrink()
-            .radius(8.0)
-            .border(1.0, if on { shell::brass() } else { paper::soft() })
-            .center();
-        if on {
-            dot = dot.child(rune::el().size(8.0, 8.0).radius(4.0).fill(shell::brass()));
-        }
-        row()
-            .w_full()
-            .min_w(0.0)
-            .gap(12.0)
-            .center_y()
-            .px(12.0)
-            .py(9.0)
-            .radius(2.0)
-            .border(
-                1.0,
-                if on {
-                    shell::brass()
-                } else {
-                    paper::ink().alpha(0.16)
-                },
-            )
-            .hover_fill(shell::color("#FBF3E4"))
-            .child(dot)
-            .child(words)
-            .role("radio")
-            .label(name.to_string())
-            .checked(on)
-            .focusable(true)
-            .press_on_return()
-            .on_press(move |s: &mut Studio| s.draft_family = chosen.clone())
-            .key(format!("start-from-{id}"))
+        paper::choice(
+            k,
+            format!("start-from-{id}"),
+            name,
+            says,
+            s.draft_family == id,
+            move |s: &mut Studio| s.draft_family = chosen.clone(),
+        )
     };
     let mut starts = col().gap(6.0).w_full().min_w(0.0).key("start-from");
     starts = starts.child(pick(
@@ -3193,7 +3148,7 @@ fn status(s: &Studio, k: &Kit) -> El {
     text(status.to_string())
         .key("status-line")
         .font(k.ty.small)
-        .color(shell::status_color(status))
+        .color(shell::status_color(k, status))
         .wrap()
         .w_full()
         .min_w(0.0)

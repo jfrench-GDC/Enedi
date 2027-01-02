@@ -177,7 +177,13 @@ impl Studio {
             self.status = self.check_report();
         } else {
             if let Some(reloaded) = crate::catalog::read_scenario(&path) {
-                if let Some(scene) = self.open_scenario_mut() {
+                // Reading the saved file back is not an edit, so undo and redo stay as they are.
+                let open = self.scenario.clone();
+                if let Some(scene) = self
+                    .scenarios
+                    .iter_mut()
+                    .find(|scene| Some(&scene.id) == open.as_ref())
+                {
                     *scene = reloaded;
                 }
                 self.load_fields();
@@ -488,15 +494,70 @@ impl Studio {
     }
 
     /// A blank scenario for the open ruleset. The shelf falls back to a catalog ruleset.
-    pub fn new_scenario(&mut self) {
+    /// The New scenario button. It asks for a name and a ruleset before it writes a file.
+    pub fn ask_new_scenario(&mut self) {
+        let books = self.scenario_books();
+        let has = |id: &str| books.iter().any(|(book, _, _)| book == id);
+        let open = self
+            .book
+            .clone()
+            .filter(|id| self.surface == Surface::Rules && has(id));
+        let start = open
+            .or_else(|| has("dicebound").then(|| "dicebound".to_string()))
+            .or_else(|| books.first().map(|(id, _, _)| id.clone()));
+        let Some(start) = start else {
+            self.status = "Make a ruleset that runs first. A scenario needs one.".into();
+            return;
+        };
+        self.status.clear();
+        self.draft_name = TextEdit::new("");
+        self.scenario_start = start.clone();
+        self.new_scenario = Some(start);
+    }
+
+    /// Rulesets a scenario can run on: id, name and its line.
+    pub fn scenario_books(&self) -> Vec<(String, String, String)> {
+        self.books
+            .iter()
+            .filter(|book| book.runs && !self.book_archived(&book.id))
+            .map(|book| {
+                let name = if book.name.trim().is_empty() {
+                    book.id.clone()
+                } else {
+                    book.name.clone()
+                };
+                // An empty book's line would say that nothing is written yet.
+                let says = if book.family == "blank" {
+                    String::new()
+                } else {
+                    book.says.clone()
+                };
+                (book.id.clone(), name, says)
+            })
+            .collect()
+    }
+
+    pub fn write_scenario(&mut self) {
+        let Some(ruleset) = self.new_scenario.clone() else {
+            return;
+        };
+        let typed = self.draft_name.text.trim().to_string();
+        let base = if typed.is_empty() {
+            "Untitled scenario".to_string()
+        } else {
+            typed
+        };
         let mut n = 1;
         let (id, title) = loop {
             let title = if n == 1 {
-                "Untitled scenario".to_string()
+                base.clone()
             } else {
-                format!("Untitled scenario {n}")
+                format!("{base} {n}")
             };
-            let id = slug(&title);
+            let id = match slug(&title) {
+                id if id.is_empty() => format!("scenario-{n}"),
+                id => id,
+            };
             if !self
                 .scenarios
                 .iter()
@@ -506,17 +567,6 @@ impl Studio {
             }
             n += 1;
         };
-        let ruleset = self
-            .book
-            .clone()
-            .filter(|id| !id.is_empty())
-            .unwrap_or_else(|| {
-                if self.books.iter().any(|book| book.id == "dicebound") {
-                    "dicebound".into()
-                } else {
-                    "ember-lite".into()
-                }
-            });
         if cfg!(test) {
             self.status = "Not written. Use an isolated scenario folder to test creating.".into();
             return;
@@ -530,9 +580,9 @@ impl Studio {
                 let new_id = scene.id.clone();
                 self.scenarios.push(scene);
                 self.archived_view = false;
+                self.new_scenario = None;
                 self.open_scenario_board(&new_id);
-                self.status = format!("{title} created. Name it in the inspector, then Save.");
-                self.show_flash("New scenario created.");
+                self.show_flash(&format!("{title} created."));
             }
             Err(error) => self.status = format!("Could not create a scenario. {error}"),
         }
@@ -605,6 +655,7 @@ impl Studio {
     }
 
     pub(crate) fn open_scenario_mut(&mut self) -> Option<&mut Scenario> {
+        self.remember_board();
         let id = self.scenario.clone()?;
         self.scenarios.iter_mut().find(|s| s.id == id)
     }

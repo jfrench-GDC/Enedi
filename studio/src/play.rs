@@ -288,7 +288,7 @@ fn join_bar(s: &Studio, k: &Kit) -> El {
         .gap(8.0)
         .padding(16.0)
         .pl(shell::PAGE_INSET)
-        .border_sides([1.0, 0.0, 0.0, 0.0], shell::color("#E8DCC8").alpha(0.12))
+        .border_sides([1.0, 0.0, 0.0, 0.0], shell::strong(k).alpha(0.12))
         .key("play-join")
         .child(shell::kicker(k, "Join a table"))
         .child(
@@ -386,7 +386,7 @@ fn status(s: &Studio, k: &Kit) -> El {
     text(status.to_string())
         .key("status-line")
         .font(k.ty.small)
-        .color(shell::status_color(status))
+        .color(shell::status_color(k, status))
         .wrap()
         .w_full()
         .min_w(0.0)

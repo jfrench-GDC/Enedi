@@ -79,7 +79,7 @@ const ALLOWED: &[(&str, Why, &str, &str)] = &[
     ("studio/src/main.rs", Sample, "opens a shipped book as the example", "ember-lite"),
     ("studio/src/model/engine.rs", Older, "edits the engine settings an older book was saved with", "quorum"),
     ("studio/src/model/entities.rs", Older, "asks for `older_family`, which is empty in a book that plays by steps", "dicebound"),
-    ("studio/src/model/files.rs", Sample, "the shipped book a new scenario starts from", "dicebound ember-lite"),
+    ("studio/src/model/files.rs", Sample, "the shipped book a new scenario starts from", "dicebound"),
     ("studio/src/model/kit.rs", Older, "asks for `older_family`, which is empty in a book that plays by steps", "storyteller"),
     ("studio/src/model/kit_rows.rs", Older, "asks for `older_family`, which is empty in a book that plays by steps", "storyteller"),
     ("studio/src/model/mod.rs", Sample, "the shipped books offered first", "dicebound ember-lite"),

@@ -16,7 +16,13 @@ pub struct BoardDraft {
     pub x: f32,
     pub y: f32,
     pub name: TextEdit,
+    /// The place the new one joins, both ways.
+    pub joins: Option<String>,
 }
+
+/// The size a place is drawn at on the map.
+pub const PLACE_W: f32 = 248.0;
+pub const PLACE_H: f32 = 92.0;
 
 /// Saved camera for one scenario.
 #[derive(Clone, Debug)]
@@ -305,6 +311,12 @@ impl Studio {
                 if key != self.pos_key(node) {
                     return;
                 }
+                // The first move of a drag keeps where the card was. The whole drag is one step.
+                if !self.node_moving {
+                    self.node_moving = true;
+                    self.node_pos.entry(key.clone()).or_insert((x, y));
+                    self.begin_card_move();
+                }
                 let z = self.graph_zoom.max(0.05);
                 self.node_pos.insert(key, (x + d.dx / z, y + d.dy / z));
             }
@@ -313,6 +325,9 @@ impl Studio {
                     if let Some((key, x, y)) = self.node_grab.clone() {
                         self.node_pos.insert(key, (x, y));
                     }
+                }
+                if std::mem::take(&mut self.node_moving) {
+                    self.end_card_move(d.cancelled());
                 }
                 self.node_grab = None;
             }
@@ -496,17 +511,23 @@ impl Studio {
         if self.refuse_locked_scenario() {
             return;
         }
-        let (x, y) = at.unwrap_or_else(|| self.drop_point());
-        self.board_draft = Some(BoardDraft {
-            x,
-            y,
-            name: TextEdit::new("New place"),
-        });
+        // A spot the author pointed at is kept as it is. From the button, the new place
+        // lands next to the selected one and joins it.
+        let joins = match &self.selection {
+            Selection::Place(id) if at.is_none() => Some(id.clone()),
+            _ => None,
+        };
+        let (x, y) = at.unwrap_or_else(|| self.open_spot(joins.as_deref()));
+        // Ready to type: the name is the only thing asked.
+        let mut name = TextEdit::new("");
+        name.focused = true;
+        self.board_draft = Some(BoardDraft { x, y, name, joins });
         self.board_connect = None;
         self.graph_edge = None;
         self.section = Section::Locations;
         self.focus_stack.clear();
         self.focus.clear();
+        self.pan_into_view((x, y));
     }
 
     pub fn board_draft_mut(&mut self) -> Option<&mut TextEdit> {
@@ -528,6 +549,10 @@ impl Studio {
             name
         };
         let id = {
+            if self.open_scenario_mut().is_none() {
+                return;
+            }
+            self.pin_places();
             let Some(scene) = self.open_scenario_mut() else {
                 return;
             };
@@ -539,17 +564,92 @@ impl Studio {
                     .collect::<Vec<_>>(),
                 "place",
             );
-            scene.places.push(Place {
+            let mut place = Place {
                 id: id.clone(),
                 name,
                 ..Default::default()
-            });
+            };
+            if let Some(from) = draft
+                .joins
+                .as_deref()
+                .and_then(|from| scene.places.iter_mut().find(|row| row.id == from))
+            {
+                from.exits.push(id.clone());
+                place.exits.push(from.id.clone());
+            }
+            scene.places.push(place);
             id
         };
         self.node_pos
             .insert(self.pos_key(&format!("place:{id}")), (draft.x, draft.y));
         self.dirty = true;
         self.select_place(&id);
+    }
+
+    /// Every place on the map with the spot it is drawn at.
+    pub(crate) fn place_spots(&self) -> Vec<(String, (f32, f32))> {
+        let Some(scene) = self.open_scenario() else {
+            return Vec::new();
+        };
+        let cols = (scene.places.len() as f32).sqrt().ceil().max(1.0) as usize;
+        scene
+            .places
+            .iter()
+            .enumerate()
+            .map(|(index, place)| {
+                let laid = (
+                    20.0 + (index % cols) as f32 * (PLACE_W + 48.0),
+                    20.0 + (index / cols) as f32 * (PLACE_H + 36.0),
+                );
+                let at = self.node_at(&format!("place:{}", place.id)).unwrap_or(laid);
+                (place.id.clone(), at)
+            })
+            .collect()
+    }
+
+    /// The grid depends on how many places there are. Hold each where it is before that changes.
+    pub(crate) fn pin_places(&mut self) {
+        for (id, at) in self.place_spots() {
+            let key = self.pos_key(&format!("place:{id}"));
+            self.node_pos.entry(key).or_insert(at);
+        }
+    }
+
+    /// Free room for a new place: beside `near`, or else around the middle of the view.
+    fn open_spot(&self, near: Option<&str>) -> (f32, f32) {
+        let spots = self.place_spots();
+        let (step_x, step_y) = (PLACE_W + 48.0, PLACE_H + 36.0);
+        let free = |at: (f32, f32)| {
+            spots.iter().all(|(_, other)| {
+                (at.0 - other.0).abs() >= PLACE_W + 8.0 || (at.1 - other.1).abs() >= PLACE_H + 8.0
+            })
+        };
+        let middle = near
+            .and_then(|id| spots.iter().find(|(place, _)| place == id))
+            .map(|(_, at)| *at)
+            .unwrap_or_else(|| self.drop_point());
+        if free(middle) {
+            return middle;
+        }
+        for ring in 1..12 {
+            let far = ring as f32;
+            for (dx, dy) in [
+                (far, 0.0),
+                (0.0, far),
+                (-far, 0.0),
+                (0.0, -far),
+                (far, far),
+                (-far, far),
+                (far, -far),
+                (-far, -far),
+            ] {
+                let at = (middle.0 + dx * step_x, middle.1 + dy * step_y);
+                if free(at) {
+                    return at;
+                }
+            }
+        }
+        middle
     }
 
     pub fn stamp_place_at_center(&mut self) {
@@ -691,6 +791,10 @@ impl Studio {
         if places.is_empty() {
             return;
         }
+        self.pin_places();
+        self.end_board_step();
+        self.remember_board();
+        self.end_board_step();
         let cols = (places.len() as f32).sqrt().ceil().max(1.0) as usize;
         const COL_W: f32 = 248.0;
         const GAP_X: f32 = 48.0;
@@ -714,17 +818,20 @@ impl Studio {
             Selection::Item(id) => format!("item:{id}"),
             _ => return,
         };
-        let Some((x, y)) = self.node_at(&id) else {
-            return;
-        };
+        if let Some(at) = self.node_at(&id) {
+            self.pan_into_view(at);
+        }
+    }
+
+    fn pan_into_view(&mut self, (x, y): (f32, f32)) {
         let z = self.graph_zoom.max(0.05);
         let view_w = self.graph_view[2].max(1.0);
         let view_h = self.graph_view[3].max(1.0);
         let screen_x = x * z + self.graph_pan.0;
         let screen_y = y * z + self.graph_pan.1;
         let pad = 24.0;
-        let card_w = 248.0 * z;
-        let card_h = 92.0 * z;
+        let card_w = PLACE_W * z;
+        let card_h = PLACE_H * z;
         let mut pan = self.graph_pan;
         if screen_x < pad {
             pan.0 += pad - screen_x;

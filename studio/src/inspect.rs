@@ -420,46 +420,15 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
             .child(line(k, s, "Cost in dice points, such as Brawn 1", "cost"))
             .child(line(k, s, "Defence", "defence"))
             .child(area(k, s, "Text", "text")),
-        (_, "Opening") => body
-            .child(place_choice(k, s, layer, "Starting location", "starting"))
-            .child(area(k, s, "Opening, read aloud", "setup"))
-            .child(area(k, s, "Narration voice", "voice")),
-        _ => {
-            let mut basics = body;
-            if let Some(scene) = s.open_scenario() {
-                if scene.built_in && !s.catalog_owner() {
-                    basics = basics
-                        .child(shell::prose(k, &scene.title).key("scenario-title-locked"))
-                        .child(shell::shop_credit_pills(k, &scene.credit))
-                        .child(scenario_art(s, k, layer))
-                        .child(area(k, s, "Description", "description"))
-                        .child(scenario_ruleset(s, k, layer));
-                } else {
-                    basics = basics
-                        .child(line(k, s, "Title", "name"))
-                        .child(shell::credit_editor(k, s, "scenario", |s, role, value| {
-                            s.set_scenario_credit_field(role, value);
-                        }))
-                        .child(scenario_art(s, k, layer))
-                        .child(area(k, s, "Description", "description"))
-                        .child(scenario_ruleset(s, k, layer));
-                }
-            } else {
-                basics = basics
-                    .child(line(k, s, "Title", "name"))
-                    .child(scenario_art(s, k, layer))
-                    .child(area(k, s, "Description", "description"))
-                    .child(scenario_ruleset(s, k, layer));
-            }
-            basics
-        }
+        (_, "Opening") => opening(body, s, k, layer),
+        _ => basics(body, s, k, layer),
     };
     page = page.child(body);
     if steps && !older_tabs(title).is_empty() {
         page = page.child(
             shell::prose(
                 k,
-                "What players can do here, and what comes of it, is written on the Rules tab.",
+                "What players can do here, and what comes of it, is written on the Rules page.",
             )
             .key("inspect-rules-hint"),
         );
@@ -485,6 +454,77 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         .min_w(0.0)
         .child(tab_rail(k, &tabs, tab))
         .child(page.grow(1.0).min_w(0.0))
+}
+
+/// The scenario's own page: what it is, how it opens and who made it.
+pub fn about(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
+    let Some(scene) = s.open_scenario() else {
+        return col();
+    };
+    let part = || col().w_full().max_w(760.0).gap(12.0);
+    let body = col()
+        .w_full()
+        .min_w(0.0)
+        .gap(28.0)
+        .child(basics(part(), s, k, layer))
+        .child(opening(
+            part().child(crate::paper::section_title(k, "How it opens")),
+            s,
+            k,
+            layer,
+        ));
+    crate::paper::page(k, "scenario-about", "Scenario / About", &scene.title, body)
+}
+
+fn opening(body: El, s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
+    body.child(place_choice(k, s, layer, "Starting location", "starting"))
+        .child(area(k, s, "Opening, read aloud", "setup"))
+        .child(area(k, s, "Narration voice", "voice"))
+}
+
+fn basics(body: El, s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
+    let mut basics = body;
+    if let Some(scene) = s.open_scenario() {
+        if scene.built_in && !s.catalog_owner() {
+            basics = basics
+                .child(shell::prose(k, &scene.title).key("scenario-title-locked"))
+                .child(shell::shop_credit_pills(k, &scene.credit))
+                .child(scenario_art(s, k, layer))
+                .child(area(k, s, "Description", "description"))
+                .child(scenario_ruleset(s, k, layer));
+        } else {
+            basics = basics
+                .child(line(k, s, "Title", "name"))
+                .child(area(k, s, "Description", "description"))
+                .child(scenario_ruleset(s, k, layer))
+                .child(scenario_art(s, k, layer))
+                .child(shell::kicker(k, "Credits"))
+                .child(shell::credit_editor(k, s, "scenario", |s, role, value| {
+                    s.set_scenario_credit_field(role, value);
+                }));
+        }
+    } else {
+        basics = basics
+            .child(line(k, s, "Title", "name"))
+            .child(scenario_art(s, k, layer))
+            .child(area(k, s, "Description", "description"))
+            .child(scenario_ruleset(s, k, layer));
+    }
+    basics.child(shell::kicker(k, "Save as a file")).child(
+        row()
+            .gap(8.0)
+            .child(export_button(k, "YAML", "yaml"))
+            .child(export_button(k, "JSON", "json")),
+    )
+}
+
+fn export_button(k: &Kit, label: &'static str, encoding: &'static str) -> El {
+    Button::new(label)
+        .variant(ButtonVariant::Outline)
+        .help("Save this scenario as a file you can import again")
+        .on_press(move |s: &mut Studio| s.export_scenario(encoding))
+        .build(k)
+        .key(format!("export-{encoding}"))
 }
 
 fn item_kinds(s: &Studio, id: &str) -> Vec<(String, String)> {

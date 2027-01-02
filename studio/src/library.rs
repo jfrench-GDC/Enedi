@@ -83,7 +83,7 @@ fn status_line(k: &Kit, status: &str) -> El {
     }
     text(status.to_owned())
         .font(k.ty.small)
-        .color(shell::status_color(status))
+        .color(shell::status_color(k, status))
         .wrap()
         .w_full()
         .min_w(0.0)

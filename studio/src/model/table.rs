@@ -61,6 +61,47 @@ impl Studio {
         self.open_table(false);
     }
 
+    /// Play on the board: save, then sit down at this scenario. A game already under way on it
+    /// was made from the older file, so ask which one is meant.
+    pub fn play_board(&mut self) {
+        let Some(id) = self.scenario.clone() else {
+            return;
+        };
+        if self.dirty {
+            self.save();
+            if self.dirty {
+                return;
+            }
+        }
+        self.table.scenario = Some(id.clone());
+        if self.has_saved_game(&id) {
+            self.ask_replay = true;
+        } else {
+            self.open_table(false);
+        }
+    }
+
+    pub fn replay_board(&mut self, fresh: bool) {
+        self.ask_replay = false;
+        self.open_table(fresh);
+    }
+
+    fn has_saved_game(&self, id: &str) -> bool {
+        if self
+            .desk
+            .as_ref()
+            .is_some_and(|desk| desk.scenario_id == id)
+        {
+            return true;
+        }
+        // A page cannot see the host's saves, so it asks.
+        #[cfg(target_arch = "wasm32")]
+        return true;
+        #[cfg(not(target_arch = "wasm32"))]
+        return !cfg!(test)
+            && enedi_core::campaign_backup::has_campaign(&crate::table::campaign_database(), id);
+    }
+
     pub fn new_campaign(&mut self) {
         let Some(id) = self.table.scenario.clone() else {
             self.status = "Pick a scenario for the table.".into();
