@@ -14,9 +14,15 @@ pub fn custom(s: &Studio, k: &rune_kit::Kit) -> (El, El, El) {
         let id = scene.id.clone();
         let file = scene.file.clone();
         let on = s.scenario.as_deref() == Some(scene.id.as_str());
+        // The ruleset is shown by its name, as on Play, not by its file's id.
+        let ruleset = s
+            .books
+            .iter()
+            .find(|book| book.id == scene.ruleset)
+            .map_or_else(|| scene.ruleset.clone(), |book| book.name.clone());
         let foot = match crate::community::store_foot(s, "scenario", &scene.id) {
-            Some(status) => format!("{} · {status}", scene.ruleset),
-            None => scene.ruleset.clone(),
+            Some(status) => format!("{ruleset} · {status}"),
+            None => ruleset,
         };
         let archived = s.archived_view;
         let restore_file = file.clone();

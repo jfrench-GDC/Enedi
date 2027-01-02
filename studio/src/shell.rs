@@ -188,6 +188,7 @@ pub fn frame(s: &Studio, cx: &mut Cx<Studio>, k: &Kit, sidebar: El, main: El, in
     let paper = matches!(
         s.surface,
         Surface::News
+            | Surface::Play
             | Surface::Custom
             | Surface::Assets
             | Surface::PackImport
