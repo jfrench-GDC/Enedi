@@ -1185,6 +1185,37 @@ fn a_blast_and_a_cone_hit_everyone_in_them() {
     table.proof();
 }
 
+/// What stands on a board can score, and can bring the game to its end.
+#[test]
+fn a_score_counts_the_pieces_on_a_board() {
+    let mut board = field();
+    board["pieces"][0]["each"] = json!(2);
+    board["pieces"][0]["start"] = json!(["f/1,3", "f/5,3", "f/1,1", "f/5,5"]);
+    let all = |whose: &str| json!({"pieces": {"board": "field", "piece": "tank", "whose": whose}});
+    let lose = on_field("take", json!({"piece": "tank", "all": true}));
+    let mut authored = crossing(json!([action("lose", json!([lose]), json!({}))]), board);
+    authored["procedures"]["scoring"] = json!({
+        "lines": [{"id": "tanks", "label": "Tanks", "count": all("own"), "worth": 3}],
+        "endings": [{"id": "routed", "label": "A side is routed",
+            "needs": [{"count": all("own"), "is": "at_most", "than": 0}]}],
+    });
+    let table = two_seats(&authored);
+    let totals = || -> Vec<Value> {
+        let score = table.view("ada")["score"]["rows"].clone();
+        score
+            .rows()
+            .iter()
+            .map(|row| row["total"].clone())
+            .collect()
+    };
+    assert_eq!(totals(), [6, 6]);
+    table.play("lose", "ada", json!({}));
+    let score = table.view("bo")["score"].clone();
+    assert_eq!(score["over"], true, "{score}");
+    assert_eq!(by_id(&score["rows"], "ada")["total"], 0);
+    assert_eq!(by_id(&score["rows"], "bo")["won"], true);
+}
+
 /// Two of a player's pieces can send a line through the same first place from two
 /// sides. Both lines are offered, and each says where it starts.
 #[test]

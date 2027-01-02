@@ -77,6 +77,7 @@ mod rules;
 mod rules_catalog;
 mod scenario_author;
 mod scenario_exchange;
+mod score_sheet;
 mod sheet_parts;
 mod shelf_files;
 mod shell;

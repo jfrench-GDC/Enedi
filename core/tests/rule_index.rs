@@ -343,6 +343,22 @@ fn roads_between_places_with_dashes_keep_their_own_field() {
 }
 
 #[test]
+fn a_number_that_scores_reaches_its_line_and_the_ending_that_needs_it() {
+    let mut book = book();
+    let grain = json!({"ref": "resource.coins"});
+    book["mechanics"]["procedures"]["scoring"] = json!({
+        "lines": [{"id": "carts", "label": "Carts", "count": grain}],
+        "ties": [{"label": "stores", "count": grain}],
+        "endings": [{"id": "full", "label": "The barn is full",
+            "needs": [{"count": grain, "is": "at_least", "than": 3}]}],
+    });
+    let changed = set(&book, "/mechanics/procedures/resources/1/max", json!(12));
+    for key in ["score_lines.carts", "ties.0", "endings.full"] {
+        assert!(found(&changed, key).is_some(), "{key} is not reached");
+    }
+}
+
+#[test]
 fn what_nothing_reads_is_listed() {
     let unread = Index::of(&book()).unread();
     let keys: Vec<&str> = unread.iter().map(|row| row.key.as_str()).collect();

@@ -33,6 +33,9 @@ pub fn offers(view: &str) -> Result<String, String> {
     if let Some(boards) = crate::boards::play::shown(view) {
         body["boards"] = boards;
     }
+    if view["score"].is_object() {
+        body["score"] = view["score"].clone();
+    }
     if crate::teams::used(view) {
         let actor = view["actor"].as_str().unwrap_or("");
         body["table"] = json!(crate::teams::shown(view, &view["seating"], actor));
