@@ -556,6 +556,12 @@ fn no_shipped_game_has_a_name_the_index_overlooks() {
             if !kinds.contains_key(name) && !kinds.contains_key(bare) {
                 continue;
             }
+            // A rule that names itself, as one played once a turn does, goes with itself.
+            let own = path.strip_prefix("/procedures/procedures/");
+            let own = own.and_then(|path| path.split('/').next()?.parse::<usize>().ok());
+            if own.is_some_and(|at| book["procedures"]["procedures"][at]["id"] == *text) {
+                continue;
+            }
             seen += 1;
             if !linked.contains(path.as_str()) {
                 overlooked.push(format!("{game}{path} = {text}"));

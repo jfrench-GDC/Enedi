@@ -286,6 +286,50 @@ fn each_die_gets_one_job() {
     }
 }
 
+/// Keep some dice and throw the others again, as many times as the author allows.
+#[test]
+fn the_dice_a_player_picks_are_thrown_again() {
+    let again = json!([
+        {"op": "select", "as": "loose", "prompt": "Throw which again?", "from": "roll.hand",
+            "least": lit(0), "most": lit(3)},
+        {"op": "reroll", "roll": "hand", "sides": 6, "picked": "loose"},
+    ]);
+    let steps = json!([
+        roll("hand", 6, 3, json!({})),
+        {"op": "repeat", "max": 2, "steps": again},
+        adjust("score", json!({"read": "hand", "reading": "sum"}), json!({})),
+    ]);
+    let authored = book(
+        "handful",
+        json!([action("try", steps, json!({}))]),
+        json!({"resources": [resource("score", 0, 99, "personal", json!({}))]}),
+    );
+    let table = published(
+        &authored,
+        [6, 1, 2, 5, 4].into(),
+        &Value::Null,
+        &Value::Null,
+    );
+    table.play("try", "ada", json!({}));
+    let first = question(&table, "ada");
+    table.refuse(first["id"].s(), "ada", json!({"picked": ["hand-4"]}));
+    table.play(
+        first["id"].s(),
+        "ada",
+        json!({"picked": ["hand-2", "hand-3"]}),
+    );
+    let second = question(&table, "ada");
+    assert_eq!(
+        things(&second),
+        json!(["6 on a d6", "5 on a d6", "4 on a d6"])
+    );
+    table.reload();
+    assert_eq!(question(&table, "ada"), second);
+    table.play(second["id"].s(), "ada", json!({"picked": []}));
+    assert_eq!(table.balance("score", "ada"), 15);
+    table.proof();
+}
+
 #[test]
 fn another_seat_picks_from_its_own_cards() {
     let authored = book(

@@ -456,6 +456,18 @@ pub fn view(campaign: &Value, seat: &str, kind: &str, pending: &Value) -> Result
         view["alive"] = json!(up);
         view["down"] = json!(!up);
     }
+    let mut whole = crate::whole::actions(&document).peekable();
+    if present && !kept["pause"].is_object() && whole.peek().is_some() {
+        // Only what this player can see of the table goes into what they are told.
+        kept["document"] = document.clone();
+        kept["seats"] = view["seats"].clone();
+        kept["facts"] = view["known_facts"].clone();
+        let stuck = whole.filter(|row| {
+            let alone = !crate::offers::target_use(&document, row).another;
+            alone && row["player_action"] == true && !crate::executor::can_finish(&kept, row, seat)
+        });
+        view["unfinished"] = stuck.map(|row| row["id"].clone()).collect();
+    }
     Ok(view)
 }
 

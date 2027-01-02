@@ -308,6 +308,13 @@ fn picked(known: &Bindings) -> impl Iterator<Item = (&str, &Binding)> {
         .filter_map(|(id, row)| Some((id.strip_prefix("picked.")?, row)))
 }
 
+/// The picks that hold dice, for a step that throws some of them again.
+pub(super) fn dice_picks(known: &Bindings) -> Vec<(String, String)> {
+    let dice = picked(known).filter(|(_, row)| row.kind == "die");
+    dice.map(|(id, row)| (id.to_owned(), row.label.clone()))
+        .collect()
+}
+
 /// A rule about each thing of a collection can read what that thing holds.
 /// `of` names the pick it came from, when it has one.
 fn each(known: &Bindings, kind: &'static str, of: &str) -> Bindings {
@@ -349,7 +356,7 @@ impl Editor<'_> {
         all_steps(steps.unwrap_or_default(), &mut |step| {
             if matches!(
                 through(step, "op"),
-                "select" | "gather" | "contest" | "grade" | "pay"
+                "select" | "gather" | "contest" | "grade" | "pay" | "spin"
             ) && step["as"] == name
             {
                 found = step.clone();
@@ -904,9 +911,10 @@ impl Editor<'_> {
         for (id, row) in known.iter().filter(|(_, row)| row.kind == "grade") {
             let name = id.strip_prefix("graded.").unwrap_or(id);
             let step = self.pick_step(name);
-            let results = match step["op"] == "pay" {
-                true => pay::ways(&step),
-                false => contests::bands(&step),
+            let results = match through(&step, "op") {
+                "pay" => pay::ways(&step),
+                "spin" => memory::came_up(&step),
+                _ => contests::bands(&step),
             };
             for (band, label) in results {
                 rows.push((

@@ -383,6 +383,17 @@ pub fn procedure(title: &str, row: &Value, mechanics: &Value) -> String {
         }
         parts.push(line);
     }
+    if crate::whole::wanted(&row["whole"]) {
+        let most = crate::whole::measures(&row["whole"]).into_iter();
+        let most: Vec<String> = most.map(|node| words.value(node)).collect();
+        parts.push(match most.is_empty() {
+            true => "starts only when it can be finished".into(),
+            false => format!(
+                "is finished in the way with the most {}",
+                most.join(", then the most ")
+            ),
+        });
+    }
     let costs: Vec<String> = rows(row, "cost")
         .map(|cost| {
             let price = match &cost["amount"] {
@@ -423,6 +434,7 @@ pub fn procedure(title: &str, row: &Value, mechanics: &Value) -> String {
         "when",
         "available",
         "responds",
+        "whole",
         "cost",
         "inputs",
         "steps",
@@ -498,8 +510,15 @@ impl Words<'_> {
                 format!("reads the {}", self.reading(&step["roll"], step))
             }
             "reroll" => {
-                said.push("roll");
-                format!("rolls {} again", text("roll"))
+                said.extend(["roll", "picked"]);
+                match step["picked"].is_string() {
+                    true => format!(
+                        "rolls the dice of {} in {} again",
+                        text("roll"),
+                        text("picked")
+                    ),
+                    false => format!("rolls {} again", text("roll")),
+                }
             }
             "compare" => {
                 said.extend(["left", "right", "lower_wins"]);
@@ -797,8 +816,20 @@ impl Words<'_> {
                 format!("{verb} {}", self.card(&step["card"]))
             }
             "token_draw" => {
-                said.push("from");
-                format!("draws a token from {}", self.name("zone", &step["from"]))
+                said.extend(["from", "keep_in", "empty", "refill"]);
+                let mut line = format!("draws a token from {}", self.name("zone", &step["from"]));
+                if step["keep_in"] == true {
+                    line.push_str(" and puts it straight back");
+                }
+                match step["empty"].as_str().unwrap_or("skip") {
+                    "refuse" => line.push_str(", and cannot when it is empty"),
+                    "refill" => {
+                        let from = self.name("zone", &step["refill"]);
+                        line.push_str(&format!(", filling it from {from} when it is empty"));
+                    }
+                    _ => {}
+                }
+                line
             }
             "token_transfer" => {
                 said.extend(["token", "to"]);
@@ -1038,6 +1069,23 @@ impl Words<'_> {
                     self.value(&step["value"]),
                     bands.join(", or ")
                 )
+            }
+            "spin" => {
+                said.push("parts");
+                let parts = step["parts"].as_array().into_iter().flatten();
+                let parts: Vec<String> = parts
+                    .map(|part| {
+                        let mut line = listed(part.get("label").unwrap_or(&part["id"]));
+                        if !part["width"].is_null() {
+                            line.push_str(&format!(" ({} wide)", self.value(&part["width"])));
+                        }
+                        if !part["worth"].is_null() {
+                            line.push_str(&format!(" worth {}", self.value(&part["worth"])));
+                        }
+                        line
+                    })
+                    .collect();
+                format!("spins for {}", parts.join(", or "))
             }
             "respond" => {
                 said.extend([
@@ -1499,6 +1547,42 @@ impl Words<'_> {
         }
     }
 
+    /// How often something was done, by whom and since when.
+    fn counted(&self, node: &Value) -> String {
+        let every = node["done"] == crate::history::ANY;
+        let what = match &node["done"] {
+            _ if every => "actions".to_string(),
+            Value::Array(rows) => {
+                let names = rows.iter().map(|id| self.name("procedure", id));
+                names.collect::<Vec<_>>().join(" or ")
+            }
+            one => self.name("procedure", one),
+        };
+        let different = if node["distinct"] == true {
+            "different "
+        } else {
+            ""
+        };
+        let who = match node["by"].as_str().unwrap_or("self") {
+            "others" => "the other players have",
+            "anyone" => "anyone has",
+            _ => "the player has",
+        };
+        let since = match &node["since"] {
+            Value::Object(since) => {
+                let id = since.get("played").unwrap_or(&Value::Null);
+                format!("since {} was last played", self.name("procedure", id))
+            }
+            since => match since.as_str().unwrap_or("game") {
+                "turn" => "this turn".into(),
+                "phase" => "this phase".into(),
+                "round" => "this round".into(),
+                _ => "this game".into(),
+            },
+        };
+        format!("the number of {different}{what} {who} finished {since}")
+    }
+
     /// A literal, a name, a reading of a roll, or arithmetic.
     fn value(&self, value: &Value) -> String {
         let Some(map) = value.as_object() else {
@@ -1543,6 +1627,9 @@ impl Words<'_> {
                 "by_me" => format!("the player brought about {named}"),
                 _ => format!("the amount of {named}"),
             };
+        }
+        if map.contains_key("done") {
+            return self.counted(value);
         }
         if let Some(name) = map.get("pot").and_then(Value::as_str) {
             let pot = spaced(name);

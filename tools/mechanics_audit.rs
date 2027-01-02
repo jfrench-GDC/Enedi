@@ -98,6 +98,7 @@ fn main() {
                     "lantern-struggle",
                     "fogbound",
                     "ash-ledger",
+                    "gutterlight-duel",
                     "relay-compact",
                     "world-of-darkness",
                     "contextbound",
