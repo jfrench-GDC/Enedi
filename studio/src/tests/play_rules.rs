@@ -4,7 +4,10 @@ use super::*;
 use rune::TextEdit;
 use serde_json::{Value, json};
 
+mod what_changes;
+mod what_is_answered;
 mod what_is_picked;
+mod what_it_costs;
 mod who_answers;
 mod whose_turn;
 

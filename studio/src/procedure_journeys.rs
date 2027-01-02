@@ -13,6 +13,8 @@ use enedi_core::journeys::{
 };
 use rune::TextEdit;
 
+#[path = "procedure_changes.rs"]
+mod changes;
 #[path = "procedure_rounds.rs"]
 mod rounds;
 
@@ -1067,6 +1069,7 @@ fn blank_defeat() -> Value {
 
 const TOPICS: &[(&str, &str)] = &[
     ("turns", "Turns"),
+    ("changes", "Changing values"),
     ("travel", "Travel"),
     ("growth", "Growth"),
     ("talk", "Talk"),
@@ -2548,6 +2551,8 @@ pub(super) fn page(s: &Studio, k: &Kit) -> El {
         body = body.child(try_it(s, k, &doc));
     } else if open == "turns" {
         body = body.child(rounds::page(s, k, &doc));
+    } else if open == "changes" {
+        body = body.child(changes::page(s, k));
     } else if open == "travel" {
         body = body.child(travel(s, k, &doc));
     } else {
