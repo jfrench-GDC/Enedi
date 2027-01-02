@@ -149,6 +149,27 @@ fn what_is_shared_moves_a_chase_once_for_everyone_in_it() {
     table.replays();
 }
 
+/// One that ends and begins again takes in somebody new, and what ended the
+/// first does not count in the second.
+#[test]
+fn what_is_shared_never_counts_in_the_chase_that_follows() {
+    let nearer = json!({"do": "conflict", "conflict": "chase", "wins": 4});
+    let again = json!({"do": "conflict", "conflict": "chase", "begin": true});
+    let mut section = chase(json!({"together": true, "presses": 0, "won": [again]}));
+    section["projects"] = json!([{"id": "gate", "label": "Open the gate", "common": true,
+        "length": 1, "work": {"label": "Push"}, "finished": [nearer]}]);
+    let table = open(section, Dice::from([]));
+    table.play("bo", "travel-quay-hill", &[]);
+    table.play("ada", "begin-chase", &[]);
+    table.play("bo", "travel-hill-quay", &[]);
+    table.play("bo", "labour-gate", &[]);
+    assert_eq!(
+        told(&table),
+        json!(["The chase: Ada, Bo. Ahead by 0, to 4. Behind you 3, to 0"])
+    );
+    table.replays();
+}
+
 /// A move that ends one and begins another of the same kind leaves the new
 /// one as it begins.
 #[test]

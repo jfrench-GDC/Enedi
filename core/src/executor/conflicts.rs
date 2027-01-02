@@ -150,19 +150,17 @@ impl Runner {
         let Some(conflict) = conflicts::conflict(book, id) else {
             return Ok(());
         };
-        let mut reached: Vec<String> = Vec::new();
+        // Which ones are meant is settled before any of them ends.
+        let mut meant: Vec<i64> = Vec::new();
         for actor in party {
-            if reached.contains(actor) {
-                continue;
-            }
             if *begin {
                 conflicts::begin(book, &mut self.journey, conflict, actor);
             }
             let row = conflicts::of(&self.journey, actor).filter(|row| row.conflict == *id);
-            if let Some(row) = row {
-                reached.extend(row.who);
-                self.conflict_steps(book, row.n, *wins, *loses)?;
-            }
+            meant.extend(row.map(|row| row.n).filter(|n| !meant.contains(n)));
+        }
+        for n in meant {
+            self.conflict_steps(book, n, *wins, *loses)?;
         }
         Ok(())
     }
