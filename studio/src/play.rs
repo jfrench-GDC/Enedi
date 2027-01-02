@@ -35,7 +35,7 @@ fn shelf(s: &Studio, k: &Kit) -> El {
     if yours.is_empty() {
         list = list.child(shell::prose(
             k,
-            "Nothing of your own yet. Make one in Custom Scenarios, or copy one below.",
+            "Nothing of your own yet. Make one in Scenarios, or copy one below.",
         ));
     } else {
         list = list.child(poster_grid(s, k, &yours, true));
@@ -114,14 +114,15 @@ fn setup(s: &Studio, k: &Kit) -> El {
             .find(|place| place.id == scene.starting)
             .map(|place| place.name.clone())
             .unwrap_or_else(|| scene.starting.clone());
-        let runs = if book.is_some_and(|book| book.runs) {
-            "Runs on this table"
+        // Only the exception is worth a line: most rulesets can be played.
+        let line = if book.is_some_and(|book| book.runs) {
+            ruleset_name
         } else {
-            "The engine does not roll it yet"
+            format!("{ruleset_name} · The table cannot roll for it yet")
         };
         head = head
             .child(shell::stack_title(k, &scene.title))
-            .child(shell::kicker(k, &format!("{ruleset_name} · {runs}")))
+            .child(shell::kicker(k, &line))
             .child(shell::prose(k, &format!("Starts at {start}.")));
     } else {
         head = head.child(shell::prose(k, "Choose a scenario."));
@@ -347,7 +348,7 @@ fn new_campaign_button(s: &Studio, k: &Kit) -> El {
     } else {
         "New campaign"
     })
-    .variant(ButtonVariant::Ghost)
+    .variant(ButtonVariant::Outline)
     .on_press(|s: &mut Studio| s.new_campaign())
     .build(k)
     .key("new-campaign")

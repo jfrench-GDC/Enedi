@@ -15,6 +15,8 @@ use rune::TextEdit;
 
 #[path = "procedure_cards.rs"]
 mod cards;
+#[path = "procedure_changes.rs"]
+mod changes;
 #[path = "procedure_endings.rs"]
 mod endings;
 #[path = "procedure_rounds.rs"]
@@ -1072,6 +1074,7 @@ fn blank_defeat() -> Value {
 const TOPICS: &[(&str, &str)] = &[
     ("turns", "Turns"),
     ("scoring", "Scoring"),
+    ("changes", "Changing values"),
     ("travel", "Travel"),
     ("growth", "Growth"),
     ("talk", "Talk"),
@@ -2556,6 +2559,8 @@ pub(super) fn page(s: &Studio, k: &Kit) -> El {
         body = body.child(rounds::page(s, k, &doc));
     } else if open == "scoring" {
         body = body.child(endings::page(s, k, &doc));
+    } else if open == "changes" {
+        body = body.child(changes::page(s, k));
     } else if open == "tricks" {
         body = body.child(cards::page(s, k, &doc));
     } else if open == "travel" {
@@ -2855,8 +2860,9 @@ fn try_it(s: &Studio, k: &Kit, doc: &Value) -> El {
         .iter()
         .filter(|row| row.kind == "pc")
         .collect();
-    let asked = desk.asking().map(str::to_string);
-    let picked = asked.unwrap_or_else(|| focus(s, TRY_SEAT));
+    let chosen = focus(s, TRY_SEAT);
+    let asked = desk.asking().filter(|_| !desk.waits_for(&chosen));
+    let picked = asked.map_or(chosen.clone(), str::to_string);
     let Some(seat) = seats
         .iter()
         .find(|row| row.id == picked)

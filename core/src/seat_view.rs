@@ -378,6 +378,11 @@ pub fn view(campaign: &Value, seat: &str, kind: &str, pending: &Value) -> Result
     if view["pending"]["pause"]["pick"].is_object() && kept["pause"]["pick"].is_object() {
         view["pending"]["pause"] = kept["pause"].clone();
     }
+    for part in ["derived", "modifiers", "pots"] {
+        if !document[part].is_null() {
+            view[part] = document[part].clone();
+        }
+    }
     if crate::turns::used(&document) {
         view["turns"] = document["turns"].clone();
         view["seating"] = kept["seating"].clone();
@@ -385,6 +390,9 @@ pub fn view(campaign: &Value, seat: &str, kind: &str, pending: &Value) -> Result
     if crate::scoring::used(&document) {
         let reads = (kind != "gm").then_some(seat);
         view["score"] = score(kept.clone(), &document, &view["seats"], reads)?;
+    }
+    if kept["sealed"].is_object() {
+        view["sealed"] = crate::commitments::left(&kept["sealed"]);
     }
     if crate::card_play::used(&document) {
         view["tricks"] = document["tricks"].clone();

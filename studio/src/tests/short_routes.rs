@@ -375,3 +375,18 @@ fn a_place_shows_who_is_there_and_opens_them() {
     assert_eq!(author.rt.state.section, Section::People);
     assert_eq!(author.rt.state.selection, Selection::Person(person.id));
 }
+
+#[test]
+fn advanced_model_settings_stay_closed_until_asked() {
+    let mut author = Author::at_board("ember-hollow");
+    // The fields belong to a local model, whatever this machine has saved.
+    author.rt.state.account.home = crate::account::ModelHome::Local;
+    author.rt.state.show_account();
+    author.rt.invalidate();
+    settle(&mut author.rt);
+    assert!(!author.rt.state.account_advanced);
+    author.press("account-advanced");
+    assert!(author.rt.state.account_advanced);
+    author.press("account-advanced");
+    assert!(!author.rt.state.account_advanced);
+}

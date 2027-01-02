@@ -378,7 +378,7 @@ pub fn page(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> (El, El, El) {
         .w_full()
         .min_w(0.0)
         .gap(10.0)
-        .child(shell::kicker(k, "You"))
+        .child(crate::paper::section_title(k, "Profile"))
         .child(named_field(
             k,
             "Name",
@@ -405,7 +405,7 @@ pub fn page(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> (El, El, El) {
         .w_full()
         .min_w(0.0)
         .gap(10.0)
-        .child(shell::kicker(k, "The GM"))
+        .child(crate::paper::section_title(k, "AI GM"))
         .child(shell::prose(k, &next_table(s)))
         .child(
             SegmentedControl::new(&["Local", "API", "Offline"], Some(home))
@@ -424,7 +424,7 @@ pub fn page(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> (El, El, El) {
         );
 
     gm = if crate::net::IN_BROWSER {
-        col().w_full().min_w(0.0).gap(10.0).child(shell::kicker(k, "The GM")).child(shell::prose(
+        col().w_full().min_w(0.0).gap(10.0).child(crate::paper::section_title(k, "AI GM")).child(shell::prose(
             k,
             "This table's GM, its model and any API keys are set on the computer hosting it. \
              Keys are never kept in a browser.",
@@ -433,7 +433,10 @@ pub fn page(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> (El, El, El) {
         match s.account.home {
             ModelHome::Local => gm.children(local_fields(s, k)),
             ModelHome::Api => gm.children(api_fields(s, k)),
-            ModelHome::Offline => gm.child(shell::prose(k, "Scripted GM. No model.")),
+            ModelHome::Offline => gm.child(shell::prose(
+                k,
+                "No AI. The GM follows the scenario as written.",
+            )),
         }
     };
     if !s.model_note.is_empty() {
@@ -453,13 +456,13 @@ pub fn page(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> (El, El, El) {
         .w_full()
         .min_w(0.0)
         .gap(10.0)
-        .child(shell::kicker(k, "Voice"))
+        .child(crate::paper::section_title(k, "Voice"))
         .child(shell::prose(k, &voice_status()).key("settings-voice"));
 
     let mut body = col()
         .w(560.0)
         .min_w(0.0)
-        .gap(22.0)
+        .gap(32.0)
         .child(crate::news::account_section(s, k))
         .child(identity)
         .child(gm)
@@ -624,21 +627,19 @@ fn local_name(s: &Studio, launch: &Launch) -> String {
 
 fn local_fields(s: &Studio, k: &Kit) -> Vec<El> {
     let mut fields = vec![
-        shell::prose(k, "Narrator speaks. Optional decider picks actions."),
-        named_field(
+        shell::prose(
             k,
-            "Ollama address",
-            "http://localhost:11434",
-            &s.ollama_url,
-            |s| &mut s.ollama_url,
-            false,
+            "The narrator model tells the story. A second, smaller model can decide what happens, and is optional.",
         ),
-        Button::new("Look for models")
-            .variant(ButtonVariant::Outline)
-            .disabled(s.model_discovery.is_some())
-            .on_press(|s: &mut Studio| s.look_for_models())
-            .build(k)
-            .key("look-models"),
+        // A button is as wide as its words.
+        row().child(
+            Button::new("Look for models")
+                .variant(ButtonVariant::Outline)
+                .disabled(s.model_discovery.is_some())
+                .on_press(|s: &mut Studio| s.look_for_models())
+                .build(k)
+                .key("look-models"),
+        ),
     ];
     if !s.found_models.is_empty() {
         fields.push(shell::kicker(k, "Models"));
@@ -677,6 +678,29 @@ fn local_fields(s: &Studio, k: &Kit) -> Vec<El> {
                 ),
         );
     }
+    // Advanced settings stay closed until asked.
+    fields.push(row().child(crate::parts::button(
+        k,
+        crate::parts::Rank::Quiet,
+        if s.account_advanced {
+            "Hide advanced settings"
+        } else {
+            "Advanced settings"
+        },
+        "account-advanced",
+        |s: &mut Studio| s.account_advanced = !s.account_advanced,
+    )));
+    if !s.account_advanced {
+        return fields;
+    }
+    fields.push(named_field(
+        k,
+        "Ollama address",
+        "http://localhost:11434",
+        &s.ollama_url,
+        |s| &mut s.ollama_url,
+        false,
+    ));
     fields.push(named_field(
         k,
         "Narrator",

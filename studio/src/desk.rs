@@ -3639,6 +3639,41 @@ fn authored_resources(k: &Kit, authored: &Value) -> El {
     if any {
         column = column.child(plates);
     }
+    for worked in array(authored, "derived") {
+        let now = match &worked["current"] {
+            Value::Bool(true) => "Yes".to_string(),
+            Value::Bool(false) => "No".to_string(),
+            now => now.to_string(),
+        };
+        let line = format!("{}: {now}", authored_label(&worked, "label"));
+        let why = string(&worked, "why");
+        let mut lines = col()
+            .w_full()
+            .gap(2.0)
+            .key(format!("authored-derived-{}", string(&worked, "id")))
+            .child(shell::prose(k, &line));
+        // One that nothing changes needs no account of itself.
+        if why.contains(',') {
+            lines = lines.child(shell::prose(k, &why));
+        }
+        column = column.child(lines);
+    }
+    for pot in array(authored, "pots") {
+        let held = array(&pot, "rows");
+        let held = held.iter().map(|row| {
+            let (who, what) = (string(row, "who"), string(row, "what"));
+            format!("{who} {} {what}", int_of(row, "amount"))
+        });
+        let held = held.collect::<Vec<_>>().join(", ");
+        let locked = if truth(&pot, "locked") {
+            " · Locked"
+        } else {
+            ""
+        };
+        let line = format!("{}{locked}: {held}", authored_label(&pot, "label"));
+        let key = format!("authored-pot-{}", string(&pot, "id"));
+        column = column.child(shell::prose(k, &line).key(key));
+    }
     let tracks = array(authored, "tracks");
     if !tracks.is_empty() {
         column = column.child(shell::kicker(k, "Tracks & clocks"));
@@ -3900,7 +3935,11 @@ fn authored_words(s: &Studio, k: &Kit, action: &Value, key: &str) -> El {
     let line = s.drafts.get(key).unwrap_or(&blank);
     let most = int_of(action, "write");
     let left = most - line.text.trim().chars().count() as i64;
-    let help = if left < 0 {
+    let limits = &action["number"];
+    let help = if limits.is_object() {
+        let (from, to) = (int_of(limits, "from"), int_of(limits, "to"));
+        format!("A whole number from {from} to {to}")
+    } else if left < 0 {
         format!("{} letters too long", -left)
     } else {
         format!("{left} letters left")

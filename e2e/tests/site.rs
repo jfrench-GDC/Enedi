@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 in_every_browser!(
     the_homepage_is_the_light_press,
     the_demo_opens_a_place_from_the_keyboard,
+    the_page_starts_when_a_background_start_never_ends,
     the_waitlist_opens_from_the_keyboard,
     reopening_the_waitlist_keeps_the_preview_invite,
     finishing_the_research_does_not_ask_for_the_email_again,
@@ -96,6 +97,33 @@ fn the_demo_opens_a_place_from_the_keyboard(kind: Kind) {
     let open = Query::css(&format!("{causeway}[aria-pressed=true]"));
     assert!(!page.has(&open));
     enter_for(&page, &Query::css(causeway), &open);
+}
+
+/// WebKitGTK sometimes never finishes starting a program in the background. Here that happens every time.
+fn the_page_starts_when_a_background_start_never_ends(kind: Kind) {
+    let page = homepage(kind);
+    page.eval(
+        "const ask = new XMLHttpRequest();
+         ask.open('GET', '/', false);
+         ask.send();
+         const frame = document.createElement('iframe');
+         frame.id = 'stalled';
+         frame.srcdoc = ask.responseText.replace('<head>', `<head><base href='/'><script>
+             WebAssembly.instantiate = WebAssembly.instantiateStreaming = () => new Promise(() => {});
+             document.documentElement.dataset.stalled = 'yes';
+         </script>`);
+         document.body.append(frame)",
+        json!([]),
+    );
+    until(20, "the page's program never started", || {
+        let started = page.eval(
+            "const inside = document.querySelector('#stalled').contentDocument;
+             return inside?.documentElement?.dataset.stalled === 'yes'
+                 && !!inside.querySelector('#minster-map [data-place=the-town-square][aria-pressed=true]')",
+            json!([]),
+        );
+        (started == true).then_some(())
+    });
 }
 
 fn the_waitlist_opens_from_the_keyboard(kind: Kind) {

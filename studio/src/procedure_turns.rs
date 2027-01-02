@@ -43,6 +43,13 @@ fn key_of(node: &Value) -> String {
 /// Hand a question to other seats. Its answers stay, unless they cannot be theirs.
 fn put_to(step: &mut serde_json::Map<String, Value>, who: &str) {
     let ruled = step.get("participant").is_some_and(|seat| seat == "gm");
+    if who == "gm" || who.is_empty() {
+        // One player picks from a list again, whatever each of them gave before.
+        if step.contains_key("sealed") {
+            joint::give(step, "one");
+            step.remove("sealed");
+        }
+    }
     if who == "gm" {
         step.remove("ask");
         step.remove("participants");
@@ -61,7 +68,7 @@ fn put_to(step: &mut serde_json::Map<String, Value>, who: &str) {
         return;
     }
     step.remove("participants");
-    let several = seats::several(who);
+    let several = seats::several(who) && !step.contains_key("sealed");
     let kind = step.get("type").and_then(Value::as_str);
     let listed = matches!(kind, Some("text" | "card" | "face"));
     if ruled || (several && listed) {
@@ -139,20 +146,28 @@ impl Editor<'_> {
         panel = panel.child(press(self.k, words, at.key("when"), false, move |s| {
             place.put(s, "when", rule.clone())
         }));
-        if several {
+        panel = panel.child(self.sealed(site, step, known));
+        if several && step["sealed"].is_null() {
             return panel.child(shell::prose(
                 self.k,
                 "Play goes on once each of them has answered. Nobody sees another answer before that.",
             ));
         }
-        let mut answers = choices(&[("", "Refuse the action")]);
+        if step["options"].is_null() {
+            return panel;
+        }
+        let (title, otherwise) = match step["sealed"].is_null() {
+            true => ("If there is nobody to ask", "Refuse the action"),
+            false => ("If a player has no answer to give", "They sit this one out"),
+        };
+        let mut answers = choices(&[("", otherwise)]);
         answers.extend(named_answers(step));
         let place = at.clone();
         panel.child(chooser(
             self.s,
             self.k,
             &at.key("none"),
-            "If there is nobody to ask",
+            title,
             &answers,
             through(ask, "none"),
             move |s, id| {
@@ -170,15 +185,9 @@ impl Editor<'_> {
 
     /// Each question an earlier step put to another seat, and each answer to it.
     fn answered(&self, known: &Bindings) -> Vec<Answered> {
-        let mut questions = vec![];
-        let steps = self.proc["steps"].as_array().map(Vec::as_slice);
-        all_steps(steps.unwrap_or_default(), &mut |step| {
-            let id = through(step, "as");
-            if step["op"] == "choice" && step["ask"].is_object() && known.contains_key(id) {
-                questions.push(step.clone());
-            }
-        });
+        let questions = self.questions(known);
         let mut found = vec![];
+        let steps = self.proc["steps"].as_array().map(Vec::as_slice);
         all_steps(steps.unwrap_or_default(), &mut |step| {
             let id = through(step, "as");
             if step["op"] == "trick" && known.contains_key(id) {
@@ -230,6 +239,7 @@ impl Editor<'_> {
     pub(super) fn answerers(&self, known: &Bindings) -> Vec<(String, String)> {
         let mut rows = self.counted(known);
         let picked = self.picked_seats(known).into_iter();
+        let picked = picked.chain(self.event_seats(known));
         rows.extend(picked.map(|(key, _, label)| (key, label)));
         rows
     }
@@ -287,6 +297,7 @@ impl Editor<'_> {
         match &step["target"] {
             node if node["asked"].is_string() => key_of(node),
             node if node["picked"].is_string() => compose::key_of(node).unwrap_or_default(),
+            node if node["event"].is_string() => answers::key_of(node).unwrap_or_default(),
             target => target.as_str().unwrap_or("self").to_owned(),
         }
     }
@@ -298,6 +309,7 @@ impl Editor<'_> {
             .into_iter()
             .map(|row| (row.key, row.node))
             .chain((self.picked_seats(known).into_iter()).map(|(key, node, _)| (key, node)))
+            .chain((self.event_seats(known).into_iter()).map(|(key, node, _)| (key, node)))
             .collect();
         move |pick| match pick {
             "other" => json!("other"),
@@ -346,4 +358,25 @@ fn named_answers(step: &Value) -> Vec<(String, String)> {
             ))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_secret_number_put_back_to_one_player_has_answers_again() {
+        for who in ["", "gm", "next"] {
+            let mut step = json!({"op": "choice", "as": "bid", "type": "boolean",
+                "prompt": "Bid", "ask": {"who": "everyone"}, "sealed": {},
+                "options": [{"id": "accept", "label": "Accept", "value": true}]});
+            let row = step.as_object_mut().unwrap();
+            joint::give(row, "number");
+            put_to(row, who);
+            let sealed = who == "next";
+            assert_eq!(row.contains_key("sealed"), sealed, "{who}: {row:?}");
+            let listed = row.get("options").is_some_and(Value::is_array);
+            assert_eq!(listed, !sealed, "{who}: {row:?}");
+        }
+    }
 }
