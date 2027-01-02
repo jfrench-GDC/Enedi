@@ -160,8 +160,6 @@ impl Studio {
     }
 
     pub fn show_library(&mut self) {
-        self.community_open = true;
-        self.shop_open = true;
         self.enter_surface(Surface::Library);
         self.shop_pick = None;
         if self.scenario.is_none() {
@@ -195,15 +193,17 @@ impl Studio {
         }
     }
 
+    /// The Shop's asset shelf.
     pub fn show_exchange(&mut self) {
-        self.community_open = true;
-        self.shop_open = true;
         self.enter_surface(Surface::Exchange);
     }
 
     pub fn show_shop(&mut self, section: ShopSection) {
-        self.show_exchange();
-        self.shop = section;
+        match section {
+            ShopSection::Scenarios => self.show_library(),
+            ShopSection::Rules => self.show_rules(),
+            ShopSection::Assets => self.show_exchange(),
+        }
         self.shop_pick = None;
     }
 
@@ -212,13 +212,11 @@ impl Studio {
     }
 
     pub fn show_news(&mut self) {
-        self.community_open = true;
         self.enter_surface(Surface::News);
         self.refresh_news(false);
     }
 
     pub fn show_custom(&mut self) {
-        self.stuff_open = true;
         self.enter_surface(Surface::Custom);
         if self.scenario.is_none() {
             self.scenario = self.scenarios.first().map(|scene| scene.id.clone());
@@ -226,12 +224,6 @@ impl Studio {
     }
 
     pub fn show_assets(&mut self, mine: bool, kind: AssetKind) {
-        if mine {
-            self.stuff_open = true;
-        } else {
-            self.community_open = true;
-            self.shop_open = true;
-        }
         self.enter_surface(Surface::Assets);
         self.assets_mine = mine;
         self.asset = kind;
@@ -241,7 +233,7 @@ impl Studio {
         if !self.keep_rules_draft() {
             return;
         }
-        self.stuff_open = true;
+        self.new_ruleset = false;
         self.enter_surface(Surface::Rules);
         self.rules_mine = true;
         self.book = None;
@@ -321,13 +313,36 @@ impl Studio {
         }
     }
 
+    /// The shelf's New ruleset button. The question sits over the shelf.
+    pub fn ask_new_ruleset(&mut self) {
+        self.show_my_rules();
+        if self.book.is_none() {
+            self.archived_view = false;
+            self.status.clear();
+            self.new_ruleset = true;
+        }
+    }
+
+    /// The question is open, and the shelf it belongs to is still on screen.
+    pub fn asks_new_ruleset(&self) -> bool {
+        self.new_ruleset && self.surface == Surface::Rules && self.rules_mine && self.book.is_none()
+    }
+
+    /// The shelf → a ruleset. It opens on its overview, or on the page the shelf was asked for.
+    pub fn open_ruleset(&mut self, id: &str) {
+        let asked = self.design_pick.is_some();
+        self.open_rules_book(id);
+        if !asked && self.book.as_deref() == Some(id) {
+            self.show_design(DesignTool::Overview);
+        }
+    }
+
     /// Sidebar → a ruleset-nav row. Keeps the ruleset that is open; otherwise the shelf asks which.
     pub fn show_design(&mut self, tool: DesignTool) {
         if self.book.is_none() {
             if !self.keep_rules_draft() {
                 return;
             }
-            self.stuff_open = true;
             self.enter_surface(Surface::Rules);
             self.rules_mine = true;
             self.archived_view = false;
@@ -343,11 +358,6 @@ impl Studio {
         }
         self.design_pick = None;
         self.rules_mine = true;
-        // Coming into a ruleset from elsewhere, the sidebar's own groups need the room.
-        // Moving between its pages never changes what the author left open.
-        if self.design_tool().is_none() {
-            self.community_open = false;
-        }
         self.open_design_tool(tool);
     }
 
@@ -692,7 +702,6 @@ impl Studio {
 
     pub fn open_board(&mut self) {
         self.focus.clear();
-        self.stuff_open = true;
         let Some(id) = self.scenario.clone() else {
             self.status = "Pick a scenario first.".into();
             return;
@@ -791,8 +800,6 @@ impl Studio {
         if !self.keep_rules_draft() {
             return;
         }
-        self.community_open = true;
-        self.shop_open = true;
         self.enter_surface(Surface::Rules);
         self.rules_mine = false;
         self.book = None;

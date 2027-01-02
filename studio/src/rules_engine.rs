@@ -2141,10 +2141,7 @@ mod tests {
         assert!(rt.find("engine-sources").is_some());
         // The back link names the group it returns to. A book-only ruleset has no starter tab.
         click(&mut rt, "engine-proc-back");
-        assert!(
-            rt.find("engine-group-Procedures").is_some(),
-            "the group pills show"
-        );
+        assert!(rt.find("engine-group-All").is_some(), "the group tabs show");
         assert!(rt.find("engine-pane-starter").is_none());
         assert!(rt.find("engine-start").is_none());
     }

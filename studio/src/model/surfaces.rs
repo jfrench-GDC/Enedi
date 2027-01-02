@@ -225,14 +225,8 @@ pub enum DesignTool {
 }
 
 impl DesignTool {
-    pub const ALL: [DesignTool; 4] = [
-        DesignTool::Table,
-        DesignTool::Kit,
-        DesignTool::Engine,
-        DesignTool::World,
-    ];
-
-    /// The twelve authoring destinations, in the order the rail shows them.
+    /// The twelve pages a ruleset has, in the order its menu shows them.
+    #[cfg(test)]
     pub const ORDER: [DesignTool; 12] = [
         DesignTool::Overview,
         DesignTool::Book,

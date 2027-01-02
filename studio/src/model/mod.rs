@@ -136,13 +136,11 @@ pub struct Studio {
     /// The last sample roll shown beside the Engine values.
     pub engine_sample: Option<String>,
     pub rule_size_edit: NumberFieldState,
-    /// Your Stuff → Rules, rather than the shop's rule sets.
+    /// Your own rulesets, rather than the shop's rule sets.
     pub rules_mine: bool,
     pub asset: AssetKind,
-    /// Your Stuff's asset library, rather than the shop's assets.
+    /// Your own asset library, rather than the shop's assets.
     pub assets_mine: bool,
-    /// Scenarios, rule sets, or assets inside the shop.
-    pub shop: ShopSection,
     /// The asset filter while the shop is on Assets.
     pub shop_asset: AssetKind,
     /// The shop work open in the side panel.
@@ -150,11 +148,8 @@ pub struct Studio {
     /// Rule / scenario / asset ids queued from Shop (local cart; nothing is charged).
     pub shop_cart: Vec<String>,
     /// The Community branch of the nav is open.
-    pub community_open: bool,
-    /// The Shop branch under Community is open (Scenarios / Rule Sets / Assets).
-    pub shop_open: bool,
-    /// The Your Stuff branch of the nav is open.
-    pub stuff_open: bool,
+    /// The New ruleset question is over the shelf.
+    pub new_ruleset: bool,
     /// Community Scenarios side panel is the guest-invite join form.
     /// Who sits at this machine, and which model the next table asks.
     pub account: crate::account::Account,
@@ -549,13 +544,10 @@ impl Studio {
             rules_mine: false,
             asset: AssetKind::Shelf,
             assets_mine: false,
-            shop: ShopSection::Scenarios,
             shop_asset: AssetKind::Shelf,
             shop_pick: None,
             shop_cart: Vec::new(),
-            community_open: true,
-            shop_open: true,
-            stuff_open: false,
+            new_ruleset: false,
             account,
             account_name,
             ollama_url,
@@ -751,11 +743,11 @@ impl Studio {
             Surface::Home => "Home".into(),
             Surface::Play => "Play".into(),
             Surface::Exchange => "Shop".into(),
-            Surface::Library => "Scenarios".into(),
+            Surface::Library => "Shop".into(),
             Surface::News => "News".into(),
-            Surface::Custom => "Custom Scenarios".into(),
+            Surface::Custom => "Scenarios".into(),
             Surface::Assets => "Assets".into(),
-            Surface::PackImport => "Pack Import".into(),
+            Surface::PackImport => "Import a scenario".into(),
             Surface::Account => "Account".into(),
             Surface::Users => "Users".into(),
             Surface::Review => "Store review".into(),
@@ -764,6 +756,7 @@ impl Studio {
                 .open_scenario()
                 .map(|s| s.title.clone())
                 .unwrap_or_else(|| "Scenario".into()),
+            Surface::Rules if !self.rules_mine => "Shop".into(),
             Surface::Rules => self
                 .open_book_doc()
                 .map(|b| b.name.clone())

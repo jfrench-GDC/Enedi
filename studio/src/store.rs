@@ -1414,7 +1414,7 @@ impl Studio {
             self.show_play();
         } else {
             self.show_my_rules();
-            self.open_rules_book(&row.local_id);
+            self.open_ruleset(&row.local_id);
         }
     }
 

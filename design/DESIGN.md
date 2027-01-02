@@ -31,8 +31,8 @@ Light is the public and reading surface. Dark is for play, inverted bands, and S
 
 | Surface | Ground | Type | Where it ships |
 | --- | --- | --- | --- |
-| Light press | Bone `#F5E8D0` plus `ui/paper-speckle.png` | Ink `#181511` | Marketing page, FAQ, privacy, Book column |
-| Dark ink | Ink `#181511` | Bone `#F5E8D0` | `.ink` bands, the playable demo, Studio rails and inspectors |
+| Light press | Bone `#F5E8D0` plus `ui/paper-speckle.png` | Ink `#181511` | Marketing page, FAQ, privacy, every Studio page except the play table |
+| Dark ink | Ink `#181511` | Bone `#F5E8D0` | `.ink` bands, the playable demo, the Studio bar, menu, toolbar and inspector, the play table |
 
 On bone, the nav is bone with a 1px ink rule. It is not a frosted navy bar.
 
@@ -61,8 +61,9 @@ Authoring chrome follows `design/references/workbench-v1.3/index.html`.
 
 | Element | Workbench |
 | --- | --- |
-| Desktop frame | 220px rail, fluid centre, inspector `clamp(315px, 25vw, 388px)` |
-| At 1200px and below | 183px rail, 296px inspector |
+| Desktop frame | 84px bar, 212px menu while a ruleset is open, fluid centre, inspector `clamp(315px, 25vw, 388px)` |
+| At 1100px and below | The menu is 176px |
+| At 1200px and below | 296px inspector |
 | At 1020px and below | The rail becomes the menu. The inspector column is 314px |
 | Narrow window | The inspector is a drawer, `min(93vw, 360px)` |
 | Buttons | `min-height: 36px`, 7px gap |
@@ -119,12 +120,21 @@ Taken from `body.press`:
 
 ## Studio layouts
 
-Work inside the layout the screen already has. Selection drives the inspector.
+One frame holds every page (D-040):
+
+- **The bar** is the same on every page: Play, Scenarios, Rulesets, Assets, Shop, News, then Account at the foot. An admin also has Users and Review. Opening something never moves, adds or removes a place on it.
+- **The menu** sits beside the bar only while a ruleset is open. It names the ruleset, changes it, and lists its pages. Nothing lists those pages while no ruleset is open.
+- **The toolbar** says where you are, and every step of the trail before the page is a link. It offers only what the page can do: a shelf has no Save.
+- **The inspector** shows only when something is selected. A panel that tells you to pick something is left out.
+- **A question** such as New ruleset is a paper dialog over the page (`shell::dialog`), not a standing panel. Escape and Cancel close it.
+- **The page** is paper. Only the play table stays dark. The Shop, Scenarios, Assets, News, Play and Account pages are still dark and move to paper next.
+
+Selection drives the inspector.
 
 | Screen | Layout |
 | --- | --- |
-| Overview | Health, authoring progress, dependencies, next action |
-| Engine | Procedure catalogue, procedure workspace, inspector |
+| Overview | Name, figures, next action, then what each value feeds. A broken link comes first |
+| Engine | Procedure catalogue with its filters above the list, procedure workspace, inspector once a procedure is open |
 | Engine values | Value library, definition, consumers, preview |
 | Characters | Library, sheet preview, field inspector |
 | Kit | Object library, definition, abilities and effects |
@@ -135,7 +145,7 @@ Work inside the layout the screen already has. Selection drives the inspector.
 | Try It | Starting state, execution, results, trace |
 | Review | Issue list, selected issue, repair |
 
-The Book column is a paper page: illustrated header, bone ground, reading ink. Tools stay on the dark rail, toolbar, and inspector. `paper.rs` is that shared page, not a one-off per screen.
+The Book column is a paper page: illustrated header, bone ground, reading ink. Tools stay on the dark bar, menu, toolbar, and inspector. `paper.rs` is that shared page, not a one-off per screen.
 
 ## What to refuse in new UI
 

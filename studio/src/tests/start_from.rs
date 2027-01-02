@@ -15,7 +15,7 @@ fn every_shipped_game_can_be_copied_renamed_tried_and_saved() {
     assert!(games.len() >= 24, "{}", games.len());
     for game in games {
         let mut rt = studio();
-        rt.state.show_my_rules();
+        rt.state.ask_new_ruleset();
         rt.state.draft_name = rune::TextEdit::new("Night Watch");
         rt.invalidate();
         settle(&mut rt);

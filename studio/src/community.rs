@@ -38,9 +38,9 @@ pub fn shelf(s: &Studio, k: &Kit, kind: &str) -> El {
         let empty = if store.loading {
             "Loading community work…"
         } else if kind == "scenario" {
-            "No community scenarios yet. Submit one from Your Stuff."
+            "No community scenarios yet. Submit one from Scenarios."
         } else {
-            "No community rule sets yet. Submit one from Your Stuff."
+            "No community rulesets yet. Submit one from Rulesets."
         };
         return column.child(shell::prose(k, empty));
     }
@@ -67,7 +67,7 @@ pub fn panel(s: &Studio, k: &Kit, kind: &str) -> Option<El> {
             if kind == "scenario" {
                 "Community scenario"
             } else {
-                "Community rule set"
+                "Community ruleset"
             },
         ));
     if let Some(art) = crate::store::cover(&listing.id, 248.0) {
@@ -110,7 +110,7 @@ pub fn panel(s: &Studio, k: &Kit, kind: &str) -> Option<El> {
                         Button::new(if kind == "scenario" {
                             "Open in Play"
                         } else {
-                            "Open in Your Stuff"
+                            "Open in Rulesets"
                         })
                         .variant(ButtonVariant::Submit)
                         .on_press(move |s: &mut Studio| s.open_installed(&key))

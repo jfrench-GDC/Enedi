@@ -232,6 +232,7 @@ impl Studio {
             .cloned();
         if let Some(source) = source {
             if self.keep_rules_draft() {
+                self.new_ruleset = false;
                 self.add_copy(source, id, name);
                 self.draft_name = TextEdit::new("");
                 self.show_design(DesignTool::Engine);
@@ -248,6 +249,7 @@ impl Studio {
         if !self.keep_rules_draft() {
             return;
         }
+        self.new_ruleset = false;
         self.engine_drafts.remove(&id);
         self.books.push(Book {
             id: id.clone(),
@@ -481,7 +483,7 @@ impl Studio {
         self.open_rules_book(&id);
         self.rules_mine = true;
         self.dirty = true;
-        self.status = "Editable copy created. Save to keep it.".into();
+        self.status = "Editable copy created.".into();
         self.show_flash("Editable copy created.");
     }
 

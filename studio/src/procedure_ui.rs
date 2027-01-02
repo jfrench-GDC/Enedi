@@ -112,7 +112,10 @@ pub fn pane(s: &Studio) -> String {
 /// The Procedures and Starter switch is for authors starting an engine. A reader of a
 /// finished ruleset goes straight to its procedures.
 pub fn shows_switch(s: &Studio) -> bool {
-    open_id(s).is_empty() && (s.book_editable() || procedures(s).is_empty())
+    // One tab is no choice: a ruleset that compiles from its own rules has only procedures.
+    open_id(s).is_empty()
+        && !s.compiles_from_rules()
+        && (s.book_editable() || procedures(s).is_empty())
 }
 
 pub fn pane_switch(s: &Studio, k: &Kit) -> El {
@@ -392,6 +395,32 @@ fn from_the_book(s: &Studio, k: &Kit) -> El {
     body
 }
 
+/// Which procedures the list shows: every one, the ones that run, or one group.
+fn group_tabs(s: &Studio, k: &Kit, rows: &[Value]) -> El {
+    let groups = grouped(rows);
+    let mut choices = vec!["All", "Runnable", "Reference"];
+    for (name, _) in &groups {
+        // One group holds everything, so its tab would repeat All.
+        if groups.len() > 1 && !choices.contains(&name.as_str()) {
+            choices.push(name);
+        }
+    }
+    let mode = list_mode(s);
+    let current = if mode.is_empty() || !choices.contains(&mode.as_str()) {
+        "All"
+    } else {
+        &mode
+    };
+    let tabs: Vec<(&str, &str)> = choices.iter().map(|name| (*name, *name)).collect();
+    crate::paper::underline_tabs(k, "engine-group", &tabs, current, show_group)
+}
+
+/// A procedure is open, so there are details to show beside it.
+pub fn inspects(s: &Studio) -> bool {
+    let open = open_id(s);
+    !open.is_empty() && procedures(s).iter().any(|row| pid(row) == open)
+}
+
 pub fn catalog(s: &Studio, k: &Kit) -> El {
     let rows = procedures(s);
     let open = open_id(s);
@@ -430,7 +459,7 @@ pub fn catalog(s: &Studio, k: &Kit) -> El {
             },
         ));
     }
-    page = page.child(procedures_bar);
+    page = page.child(procedures_bar).child(group_tabs(s, k, &rows));
     page = page.child(crate::pickers::text_line(
         k,
         s,
@@ -532,50 +561,7 @@ pub fn inspector(s: &Studio, k: &Kit) -> El {
         .padding(16.0)
         .gap(10.0);
     let Some(proc) = rows.iter().find(|row| pid(row) == open) else {
-        panel = panel
-            .child(shell::kicker(k, "Library"))
-            .child(crate::paper::side_title(k, "Groups"));
-        let groups = grouped(&rows);
-        let mode = list_mode(s);
-        let mut choices = vec![
-            "All".to_string(),
-            "Runnable".to_string(),
-            "Reference".to_string(),
-        ];
-        for (name, _) in &groups {
-            if !choices.iter().any(|have| have == name) {
-                choices.push(name.clone());
-            }
-        }
-        panel = panel
-            .child(shell::kicker(k, "Related editors"))
-            .child(follow(
-                k,
-                "engine-side-values".into(),
-                "Engine values",
-                |studio| {
-                    crate::find::remember(studio);
-                    studio.show_engine_values();
-                },
-            ));
-        for name in choices {
-            let on = mode == name || (mode.is_empty() && name == "All");
-            let jump = name.clone();
-            panel = panel.child(crate::paper::side_button(
-                k,
-                &name,
-                format!("engine-group-{name}"),
-                on,
-                move |studio| {
-                    show_group(studio, &jump);
-                },
-            ));
-        }
-        panel = panel.child(shell::prose(
-            k,
-            "Reference steps are editable prose. Add operations to run a procedure in this prototype.",
-        ));
-        return shell::scrolling(panel);
+        return panel;
     };
     let id = pid(proc);
     let ruleset = s.book.clone().unwrap_or_default();

@@ -86,7 +86,7 @@ pub fn panes(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> (El, El, El) {
             kit_view::inspector(s, k, layer),
         )
     } else if s.book.is_some() && s.design_tool() == Some(crate::model::DesignTool::Overview) {
-        (contents(s, k, layer), overview(s, k), overview_note(s, k))
+        (contents(s, k, layer), overview(s, k), col().w(0.0))
     } else if s.book.is_some() && s.design_tool() == Some(crate::model::DesignTool::Scenario) {
         (
             contents(s, k, layer),
@@ -103,10 +103,8 @@ pub fn panes(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> (El, El, El) {
             book_view::workspace(s, k),
             book_view::entry_inspector(s, k, layer),
         )
-    } else if s.rules_mine && s.design_pick.is_some() {
-        (col().w(0.0), shelf(s, k), design_pick_note(s, k))
     } else if s.rules_mine {
-        (col().w(0.0), shelf(s, k), new_ruleset(s, k))
+        (col().w(0.0), shelf(s, k), col().w(0.0))
     } else {
         (col().w(0.0), shelf(s, k), shop_detail(s, k))
     }
@@ -235,11 +233,11 @@ fn shop_detail(s: &Studio, k: &Kit) -> El {
     if owned {
         let key_id = open_id.clone();
         column = column.child(
-            Button::new("Open in Your Stuff")
+            Button::new("Open in Rulesets")
                 .variant(ButtonVariant::Outline)
                 .on_press(move |s: &mut Studio| {
                     s.show_my_rules();
-                    s.open_rules_book(&open_id);
+                    s.open_ruleset(&open_id);
                 })
                 .build(k)
                 .key(format!("shop-open-{key_id}")),
@@ -261,6 +259,8 @@ fn shop_detail(s: &Studio, k: &Kit) -> El {
 }
 
 fn shelf(s: &Studio, k: &Kit) -> El {
+    let paper_kit = shell::paper_kit();
+    let k = if s.rules_mine { &paper_kit } else { k };
     let books = s.books.iter().filter(|book| {
         let held = s.book_archived(&book.id);
         held == s.archived_view
@@ -269,6 +269,7 @@ fn shelf(s: &Studio, k: &Kit) -> El {
                 || (s.archived_view && s.catalog_ruleset(book)))
     });
     let mut cards = Vec::new();
+    let mut shipped = Vec::new();
     if let Some(struggle) = s
         .shop_card_struggle()
         .filter(|_| !s.rules_mine && !s.archived_view)
@@ -310,7 +311,7 @@ fn shelf(s: &Studio, k: &Kit) -> El {
         let pending = format!("book:{id}");
         let mine = s.rules_mine;
         let own_art = || crate::pictures::open_book_cover(&book.art, &book.id);
-        // Your Stuff names a rule set the way its own pages do.
+        // Your own shelf names a ruleset the way its own pages do.
         let (title, art) = if mine {
             (book.name.clone(), own_art())
         } else {
@@ -322,7 +323,7 @@ fn shelf(s: &Studio, k: &Kit) -> El {
             shell::cover_with_art(k, &title, &foot, on, art.as_ref())
                 .on_press(move |s: &mut Studio| {
                     if mine {
-                        s.open_rules_book(&id);
+                        s.open_ruleset(&id);
                     } else {
                         s.pick_shop_ruleset(&id);
                     }
@@ -332,7 +333,7 @@ fn shelf(s: &Studio, k: &Kit) -> El {
                 .press_on_return()
                 .key(format!("book-{}", book.id)),
         );
-        // Archive / delete belong on Your Stuff, not Community Rule Sets; and not while
+        // Archive and delete belong on your own shelf, not the Shop; and not while
         // a Design tool is only asking which ruleset to open.
         if s.rules_mine && s.design_pick.is_none() {
             let files = shell::file_actions(
@@ -362,7 +363,14 @@ fn shelf(s: &Studio, k: &Kit) -> El {
                     .child(files)
             });
         }
-        cards.push(card);
+        if mine && book.built_in {
+            shipped.push(card);
+        } else {
+            cards.push(card);
+        }
+    }
+    if s.rules_mine {
+        return my_shelf(s, k, cards, shipped);
     }
     let mut page = col()
         .w_full()
@@ -370,38 +378,92 @@ fn shelf(s: &Studio, k: &Kit) -> El {
         .pb(32.0)
         .pl(shell::PAGE_INSET)
         .gap(16.0);
-    if !s.rules_mine {
-        page = page.child(shell::kicker(k, "Catalog"));
-    }
-    if let Some(tool) = s.design_pick {
-        page = page
-            .child(shell::stack_title(k, tool.label()))
-            .child(shell::prose(k, tool.pick_line()));
-    }
-    page = page.child(shell::cover_rows(s, cards));
-    if !s.rules_mine && !s.archived_view {
+    page = page
+        .child(shell::shop_sections(s, k))
+        .child(shell::cover_rows(s, cards));
+    if !s.archived_view {
         page = page.child(crate::community::shelf(s, k, "ruleset"));
     }
     shell::scrolling(page.child(status(s, k)))
 }
 
-/// Side panel while a Design tool waits for a ruleset.
-fn design_pick_note(s: &Studio, k: &Kit) -> El {
-    let tool = s.design_pick.map(|tool| tool.label()).unwrap_or("Design");
-    col()
-        .key("design-pick-note")
-        .w(280.0)
-        .padding(16.0)
-        .gap(12.0)
-        .child(shell::stack_title(k, tool))
-        .child(shell::prose(
-            k,
-            if s.catalog_owner() {
-                "You own these rulesets. Open one to edit it. New rulesets start from Rules in Your Stuff."
+/// Your rulesets, then the ones Enedi ships.
+fn my_shelf(s: &Studio, k: &Kit, mut yours: Vec<El>, shipped: Vec<El>) -> El {
+    let mut page = col()
+        .key("my-rulesets")
+        .w_full()
+        .min_w(0.0)
+        .px(34.0)
+        .pt(26.0)
+        .pb(48.0)
+        .gap(18.0);
+    if let Some(tool) = s.design_pick {
+        page = page.child(paper::lead(k, tool.pick_line()));
+    }
+    if s.archived_view {
+        yours.extend(shipped);
+        page = page
+            .child(paper::section_title(k, "Archived"))
+            .child(if yours.is_empty() {
+                paper::support(k, "Nothing is archived.")
             } else {
-                "Built-in rulesets open read-only; make a copy from the Rules shelf to change one. New rulesets start from Rules in Your Stuff."
-            },
-        ))
+                shell::cover_rows(s, yours)
+            });
+    } else {
+        yours.push(new_ruleset_tile(k));
+        page = page
+            .child(paper::section_title(k, "Yours"))
+            .child(shell::cover_rows(s, yours));
+        if !shipped.is_empty() {
+            page = page
+                .child(paper::section_title(k, "Shipped with Enedi").pt(14.0))
+                .child(paper::support(
+                    k,
+                    if s.catalog_owner() {
+                        "You own these. Open one to edit it."
+                    } else {
+                        "Open one to read how it works. Make a copy to change it."
+                    },
+                ))
+                .child(shell::cover_rows(s, shipped));
+        }
+    }
+    col()
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .fill(paper::paper())
+        .child(shell::scrolling(page.child(status(s, k))))
+}
+
+/// The last place on your own shelf starts another ruleset.
+fn new_ruleset_tile(k: &Kit) -> El {
+    col()
+        .w(shell::COVER_CARD_W)
+        .h(shell::COVER_CARD_H)
+        .center()
+        .gap(6.0)
+        .radius(2.0)
+        .border(1.0, paper::ink().alpha(0.32))
+        .hover_fill(shell::color("#FBF3E4"))
+        .child(
+            text("+".to_owned())
+                .font(shell::serif(k, 40.0))
+                .color(shell::brass())
+                .a11y_hidden(),
+        )
+        .child(
+            text("New ruleset".to_owned())
+                .font(shell::serif(k, 19.0))
+                .color(paper::ink())
+                .selection_enabled(false),
+        )
+        .role("button")
+        .label("New ruleset")
+        .focusable(true)
+        .press_on_return()
+        .on_press(|s: &mut Studio| s.ask_new_ruleset())
+        .key("new-ruleset-tile")
 }
 
 /// The ruleset map: what it runs, the counts, and the scenario that uses it.
@@ -438,9 +500,39 @@ fn overview(s: &Studio, _k: &Kit) -> El {
         .unwrap_or(index.as_ref().map(|row| row.world).unwrap_or(0));
     let mut body = col().w_full().min_w(0.0).gap(14.0).key("overview-map");
     body = body.child(crate::compiler_status::notice(s, k, "overview"));
-    body = body.child(crate::procedure_ui::author::binding_report(
-        s, k, "overview",
-    ));
+    // A link to a value that is gone comes first. Otherwise the list of readers closes the page.
+    let broken = crate::procedure_ui::author::has_broken_links(s);
+    if broken {
+        body = body.child(crate::procedure_ui::author::binding_report(
+            s, k, "overview",
+        ));
+    }
+    let mut named = row().w_full().gap(12.0).items_end();
+    named = if s.book_editable() {
+        named.child(
+            crate::pickers::text_line(
+                k,
+                s,
+                "overview-ruleset-name",
+                "Ruleset name",
+                |studio, name| {
+                    studio.set_book_name(name);
+                },
+            )
+            .grow(1.0)
+            .min_w(0.0),
+        )
+    } else {
+        named.child(rune::el().grow(1.0))
+    };
+    body = body.child(named.child(paper::command(
+        k,
+        "Export draft",
+        "overview-export",
+        false,
+        false,
+        export_draft,
+    )));
     let (book_chapter, book_entry, book_title) = current_book_line(s);
     body = body.child(paper::entry(
         k,
@@ -596,6 +688,13 @@ fn overview(s: &Studio, _k: &Kit) -> El {
             ));
     }
 
+    if !broken {
+        body = body
+            .child(paper::section_title(k, "What each value feeds").pt(14.0))
+            .child(crate::procedure_ui::author::binding_report(
+                s, k, "overview",
+            ));
+    }
     paper::page(k, "overview-scroll", "Ruleset / Overview", &book.name, body)
 }
 
@@ -721,68 +820,6 @@ fn inspector_field(k: &Kit, label: &str, value: &str) -> El {
                 .color(shell::bone())
                 .shrink(),
         )
-}
-
-fn overview_note(s: &Studio, k: &Kit) -> El {
-    let Some(book) = s.open_book_doc() else {
-        return col().key("overview-note").w(280.0);
-    };
-    let changes = if s.dirty { "Unsaved changes" } else { "Saved" };
-    let mut note = col()
-        .key("overview-note")
-        .w_full()
-        .min_w(0.0)
-        .padding(18.0)
-        .gap(12.0)
-        .child(shell::kicker(k, "Project"))
-        .child(paper::side_title(k, "Working copy"));
-    if s.book_editable() {
-        note = note.child(crate::pickers::text_line(
-            k,
-            s,
-            "overview-ruleset-name",
-            "Ruleset name",
-            |studio, name| {
-                studio.set_book_name(name);
-            },
-        ));
-    } else {
-        note =
-            note.child(inspector_field(k, "Ruleset name", &book.name).key("overview-ruleset-name"));
-    }
-    note = note
-        .child(inspector_field(k, "Format", "Workbench 1.3"))
-        .child(inspector_field(k, "Changes", changes));
-    if s.book_editable() {
-        note = note.child(paper::command(
-            k,
-            "Save checkpoint",
-            "overview-save",
-            true,
-            true,
-            |studio| studio.save(),
-        ));
-    } else {
-        let source = book.id.clone();
-        note = note.child(paper::command(
-            k,
-            "Save checkpoint",
-            "overview-copy",
-            true,
-            true,
-            move |studio| {
-                studio.duplicate_ruleset(&source);
-            },
-        ));
-    }
-    note.child(paper::side_button(k, "Export draft", "overview-export", false, export_draft))
-        .child(paper::side_button(k, "Open or create", "overview-open", false, |studio| {
-            studio.show_my_rules();
-        }))
-        .child(shell::prose(
-            k,
-            "This is an offline authoring prototype. The source ruleset and native campaign stay separate.",
-        ))
 }
 
 fn export_draft(s: &mut Studio) {
@@ -1249,35 +1286,67 @@ fn review_note(s: &Studio, k: &Kit) -> El {
 }
 
 /// The form for a new ruleset: a name, and what it starts from.
-fn new_ruleset(s: &Studio, k: &Kit) -> El {
+/// The New ruleset question: a name, and what to start from.
+pub fn new_ruleset(s: &Studio, window: (f32, f32)) -> Option<El> {
+    if !s.asks_new_ruleset() {
+        return None;
+    }
+    let k = &shell::paper_kit();
     let pick = |id: &str, name: &str, says: &str| {
         let on = s.draft_family == id;
         let chosen = id.to_string();
-        let button = Button::new(name.to_string())
-            .variant(if on {
-                ButtonVariant::Submit
-            } else {
-                ButtonVariant::Outline
-            })
-            .on_press(move |s: &mut Studio| s.draft_family = chosen.clone())
-            .build(k)
-            .press_on_return()
-            .w_full()
-            .key(format!("start-from-{id}"));
-        let mut row = col().w_full().min_w(0.0).gap(4.0).child(button);
+        let mut words = col().grow(1.0).min_w(0.0).gap(1.0).child(
+            text(name.to_string())
+                .font(shell::serif(k, 19.0))
+                .color(paper::ink())
+                .wrap()
+                .min_w(0.0),
+        );
         if !says.trim().is_empty() {
-            row = row.child(
+            words = words.child(
                 text(says.trim().to_string())
-                    .font(k.ty.small)
-                    .color(shell::cream().alpha(if on { 0.85 } else { 0.55 }))
+                    .font(shell::sans(k, 14.0))
+                    .color(paper::soft())
                     .wrap()
                     .w_full()
-                    .min_w(0.0)
-                    .px(4.0)
-                    .pb(6.0),
+                    .min_w(0.0),
             );
         }
-        row
+        let mut dot = rune::el()
+            .size(16.0, 16.0)
+            .shrink()
+            .radius(8.0)
+            .border(1.0, if on { shell::brass() } else { paper::soft() })
+            .center();
+        if on {
+            dot = dot.child(rune::el().size(8.0, 8.0).radius(4.0).fill(shell::brass()));
+        }
+        row()
+            .w_full()
+            .min_w(0.0)
+            .gap(12.0)
+            .center_y()
+            .px(12.0)
+            .py(9.0)
+            .radius(2.0)
+            .border(
+                1.0,
+                if on {
+                    shell::brass()
+                } else {
+                    paper::ink().alpha(0.16)
+                },
+            )
+            .hover_fill(shell::color("#FBF3E4"))
+            .child(dot)
+            .child(words)
+            .role("radio")
+            .label(name.to_string())
+            .checked(on)
+            .focusable(true)
+            .press_on_return()
+            .on_press(move |s: &mut Studio| s.draft_family = chosen.clone())
+            .key(format!("start-from-{id}"))
     };
     let mut starts = col().gap(6.0).w_full().min_w(0.0).key("start-from");
     starts = starts.child(pick(
@@ -1294,43 +1363,67 @@ fn new_ruleset(s: &Studio, k: &Kit) -> El {
         };
         starts = starts.child(pick(&book.id, &book.name, says));
     }
-    shell::scrolling(
-        col()
-            .key("new-ruleset")
-            .w_full()
-            .min_w(0.0)
-            .padding(16.0)
-            .gap(14.0)
-            .child(shell::stack_title(k, "New ruleset"))
-            .child(shell::prose(
-                k,
-                "Name it, then start from an empty book or from a game that already plays. You get your own copy of that game, and can change every rule in it.",
-            ))
-            .child(
-                Field::new()
-                    .label("Name")
-                    .control(
-                        TextInput::new(&s.draft_name)
-                            .label("Name")
-                            .placeholder("e.g. Lantern Watch")
-                            .width(None)
-                            .on_edit(|s: &mut Studio| &mut s.draft_name)
-                            .build(k),
-                    )
-                    .build(k),
-            )
-            .child(shell::kicker(k, "Start from"))
-            .child(starts)
-            .child(
-                Button::new("Create")
-                    .variant(ButtonVariant::Submit)
-                    .on_press(|s: &mut Studio| s.write_ruleset())
-                    .build(k)
-                    .press_on_return()
-                    .w_full()
-                    .key("write-ruleset"),
-            ),
-    )
+    let mut body = col()
+        .key("new-ruleset")
+        .w_full()
+        .min_w(0.0)
+        .gap(14.0)
+        .child(paper::support(
+            k,
+            "Start from an empty book, or from a game that already plays. You get your own copy and can change every rule in it.",
+        ))
+        .child(
+            Field::new()
+                .label("Name")
+                .control(
+                    TextInput::new(&s.draft_name)
+                        .label("Name")
+                        .placeholder("e.g. Lantern Watch")
+                        .width(None)
+                        .on_edit(|s: &mut Studio| &mut s.draft_name)
+                        .build(k),
+                )
+                .build(k),
+        );
+    let problem = s.page_status();
+    if !problem.is_empty() {
+        body = body.child(
+            text(problem.to_string())
+                .font(shell::sans(k, 15.0))
+                .color(shell::brass())
+                .wrap()
+                .w_full()
+                .min_w(0.0)
+                .key("new-ruleset-problem"),
+        );
+    }
+    body = body.child(paper::label(k, "Start from")).child(starts);
+    let footer = row()
+        .gap(8.0)
+        .child(paper::command(
+            k,
+            "Cancel",
+            "new-ruleset-cancel",
+            false,
+            false,
+            |s| s.new_ruleset = false,
+        ))
+        .child(paper::command(
+            k,
+            "Create",
+            "write-ruleset",
+            true,
+            false,
+            |s| s.write_ruleset(),
+        ));
+    Some(shell::dialog(
+        "new-ruleset-dialog",
+        "New ruleset",
+        window,
+        body,
+        footer,
+        |s| s.new_ruleset = false,
+    ))
 }
 
 fn table_shown(s: &Studio, key: &str) -> bool {

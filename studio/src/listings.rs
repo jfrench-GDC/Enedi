@@ -250,7 +250,7 @@ impl Studio {
     }
 
     /// Whether an admin took this built-in item off the Shop's shelves. Only the
-    /// Shop asks: Play, Your Stuff and saved campaigns never do.
+    /// Shop asks: Play, your own shelves and saved campaigns never do.
     pub fn catalog_hidden(&self, kind: &str, id: &str) -> bool {
         self.catalog_row(kind, id).is_some_and(|row| row.hidden)
     }

@@ -7,7 +7,7 @@
 use rune::{
     Cx, El, Family, Icon, Pixels, SurfaceFit, TextEdit, TextStyle, col, el, icon, row, text,
 };
-use rune_kit::shell::{Sidebar, SidebarSection, SplitView, Toolbar};
+use rune_kit::shell::{SidebarSection, SplitView, Toolbar};
 
 use crate::icons;
 use rune_kit::{
@@ -139,20 +139,32 @@ pub fn help_look(k: &Kit) -> rune::HelpLook {
 /// Narrower than this, Studio shows one pane at a time.
 pub const PHONE_W: f32 = 720.0;
 
+/// A side panel shows only when there is something in it: a record, a listing, a step.
+fn has_inspector(s: &Studio) -> bool {
+    use crate::model::DesignTool;
+    match s.surface {
+        Surface::Rules if s.book.is_none() => {
+            !s.rules_mine && (s.shop_pick.is_some() || s.platform.store.pick.is_some())
+        }
+        Surface::Rules => match s.design_tool() {
+            Some(DesignTool::Overview) => false,
+            Some(DesignTool::Engine) => {
+                crate::procedure_ui::pane(s) != "procedures" || crate::procedure_ui::inspects(s)
+            }
+            _ => true,
+        },
+        Surface::Exchange => s.shop_pick.is_some(),
+        Surface::Board => s.shows_board_inspector(),
+        Surface::Library => crate::library::inspects(s),
+        Surface::Play | Surface::Home | Surface::Desk | Surface::Review => true,
+        _ => false,
+    }
+}
+
 pub fn frame(s: &Studio, cx: &mut Cx<Studio>, k: &Kit, sidebar: El, main: El, inspector: El) -> El {
     let phone = cx.window_size().0 < PHONE_W;
     s.phone.set(phone);
-    let attach_inspector = matches!(
-        s.surface,
-        Surface::Board
-            | Surface::Rules
-            | Surface::Play
-            | Surface::Exchange
-            | Surface::Home
-            | Surface::Library
-            | Surface::Desk
-            | Surface::Review
-    ) && s.shows_board_inspector();
+    let attach_inspector = has_inspector(s);
     let (main, inspector) = if phone && attach_inspector && s.phone_side {
         (inspector, None)
     } else if phone {
@@ -184,49 +196,59 @@ pub fn frame(s: &Studio, cx: &mut Cx<Studio>, k: &Kit, sidebar: El, main: El, in
     };
     let title = match s.ruleset_crumb() {
         Some((ruleset, page)) => {
-            let back = crate::find::back_label(s);
-            let mut leading = row().gap(8.0).center_y().min_w(0.0).child(
-                Button::new("‹")
-                    .variant(ButtonVariant::Outline)
-                    .help(
-                        back.clone()
-                            .map(|label| format!("Back to {label}"))
-                            .unwrap_or_else(|| "Back".into()),
-                    )
-                    .on_press(|studio: &mut Studio| {
-                        if crate::find::back_label(studio).is_some() {
-                            crate::find::back(studio);
-                        } else {
-                            studio.show_rules_book_or_shelf();
-                        }
-                    })
-                    .build(k)
-                    .key(if back.is_some() {
-                        "find-back"
-                    } else {
-                        "toolbar-back"
-                    }),
-            );
-            leading = leading
+            let mut trail = row().gap(8.0).center_y().min_w(0.0);
+            if let Some(label) = crate::find::back_label(s) {
+                trail = trail.child(
+                    Button::new("‹")
+                        .variant(ButtonVariant::Outline)
+                        .help(format!("Back to {label}"))
+                        .on_press(|studio: &mut Studio| crate::find::back(studio))
+                        .build(k)
+                        .key("find-back"),
+                );
+            }
+            let slash = || {
+                text("/".to_owned())
+                    .font(sans(k, 16.0))
+                    .color(muted().alpha(0.6))
+                    .selection_enabled(false)
+                    .a11y_hidden()
+            };
+            trail = trail
                 .child(
-                    text(ruleset)
-                        .font(serif(k, 21.0))
-                        .color(bone())
-                        .min_w(0.0)
-                        .truncate_fade()
+                    text("Rulesets".to_owned())
+                        .font(sans(k, 16.0))
+                        .color(muted())
                         .selection_enabled(false)
                         .role("button")
-                        .label("Change ruleset")
-                        .key("design-change")
-                        .on_press(|s: &mut Studio| s.change_design_ruleset()),
+                        .focusable(true)
+                        .press_on_return()
+                        .on_press(|s: &mut Studio| s.show_my_rules())
+                        .key("toolbar-back"),
                 )
-                .child(
-                    text(format!("/ {page}"))
-                        .font(serif(k, 18.0))
-                        .color(muted())
-                        .selection_enabled(false),
-                );
-            leading
+                .child(slash());
+            // The menu beside the bar names the ruleset. On a phone that menu is folded.
+            if phone || !s.sidebar.is_open() {
+                trail = trail
+                    .child(
+                        text(ruleset)
+                            .font(sans(k, 16.0))
+                            .color(muted())
+                            .min_w(0.0)
+                            .truncate_fade()
+                            .selection_enabled(false),
+                    )
+                    .child(slash());
+            }
+            trail.child(
+                text(page)
+                    .font(serif(k, 21.0))
+                    .color(bone())
+                    .min_w(0.0)
+                    .truncate_fade()
+                    .selection_enabled(false)
+                    .key("toolbar-page"),
+            )
         }
         None => text(s.toolbar_title())
             .font(serif(k, 18.0))
@@ -251,12 +273,18 @@ pub fn frame(s: &Studio, cx: &mut Cx<Studio>, k: &Kit, sidebar: El, main: El, in
         );
     }
     let toolbar = Toolbar::new().leading(title).trailing(trailing);
+    // The bar has one width. The open ruleset's menu adds its own beside it.
+    let width = if in_project(s) && cx.window_size().0 < NARROW_W {
+        RAIL_W + PROJECT_NARROW_W
+    } else if in_project(s) {
+        RAIL_W + PROJECT_W
+    } else {
+        RAIL_W
+    };
+    let mut nav = rune_kit::shell::PaneState::new(width).range(width, width);
+    nav.set_open(s.sidebar.is_open());
     let mut split = SplitView::new(page)
-        .sidebar(
-            &s.sidebar,
-            |s: &mut Studio| &mut s.sidebar,
-            system_nav(s, k),
-        )
+        .sidebar(&nav, |s: &mut Studio| &mut s.sidebar, system_nav(s, k))
         .toolbar(toolbar)
         .titlebar_inset(cx.titlebar_inset())
         .flat_main(true)
@@ -277,188 +305,208 @@ pub fn frame(s: &Studio, cx: &mut Cx<Studio>, k: &Kit, sidebar: El, main: El, in
     split.build(k)
 }
 
+/// The bar that never changes: the same places, in the same order, on every page.
+pub const RAIL_W: f32 = 84.0;
+/// The open ruleset's own menu, beside the bar.
+pub const PROJECT_W: f32 = 212.0;
+/// The same menu in a window narrower than `NARROW_W`, where the page needs the room.
+const PROJECT_NARROW_W: f32 = 176.0;
+const NARROW_W: f32 = 1100.0;
+
+/// A ruleset is open, so its pages are listed beside the bar.
+pub fn in_project(s: &Studio) -> bool {
+    s.book.is_some() && matches!(s.surface, Surface::Rules | Surface::Desk)
+}
+
 fn system_nav(s: &Studio, k: &Kit) -> El {
-    if s.book.is_some() && matches!(s.surface, Surface::Rules | Surface::Desk) {
-        return workbench_nav(s, k);
+    let nav = row().key("sidebar").w_full().h_full().min_h(0.0);
+    let nav = nav.child(app_rail(s, k).w(RAIL_W).shrink());
+    if !in_project(s) {
+        return nav;
     }
-    let shop_rules = s.surface == Surface::Rules && !s.rules_mine;
-    let design = s.design_tool();
-    let my_rules =
-        s.surface == Surface::Rules && s.rules_mine && s.book.is_none() && design.is_none();
-    let my_assets = s.surface == Surface::Assets && s.assets_mine;
-    let community_count = |kind: &str| {
-        s.platform
-            .store
-            .listings
-            .iter()
-            .filter(|row| row.kind == kind)
-            .count()
-    };
-    let scenario_count = (s.shop_offers().len()
-        + s.scenarios
-            .iter()
-            .filter(|scene| s.in_shop_scenario(scene) && !s.scenario_archived(&scene.file))
-            .count()
-        + community_count("scenario"))
-    .to_string();
-    let rules_count = (usize::from(!s.catalog_hidden("ruleset", "card-struggle"))
-        + s.books
-            .iter()
-            .filter(|book| s.in_shop_ruleset(book) && !s.book_archived(&book.id))
-            .count()
-        + community_count("ruleset"))
-    .to_string();
-    let mut community = SidebarSection::new("Community")
-        .collapsed(!s.community_open)
-        .on_toggle(|s: &mut Studio, _| s.toggle_community())
-        .row(nav_row(
+    nav.child(
+        project_nav(s, k)
+            .grow(1.0)
+            .min_w(0.0)
+            .border_sides([0.0, 0.0, 0.0, 1.0], k.c.border_muted),
+    )
+}
+
+/// Play, what you make, and the store. Account stays at the foot.
+fn app_rail(s: &Studio, k: &Kit) -> El {
+    let shop = matches!(s.surface, Surface::Exchange | Surface::Library)
+        || (s.surface == Surface::Rules && !s.rules_mine)
+        || (s.surface == Surface::Assets && !s.assets_mine);
+    let mut places = col()
+        .key("rail-places")
+        .role("list")
+        .label("Enedi")
+        .w_full()
+        .gap(4.0)
+        .items_center()
+        .child(rail_row(
+            k,
+            &icons::LANTERN,
+            if s.desk.is_some() { "Playing" } else { "Play" },
+            "nav-play",
+            s.surface == Surface::Play || (s.surface == Surface::Desk && !in_project(s)),
+            |s| s.show_play(),
+        ))
+        .child(rail_row(
+            k,
+            &icons::JOURNAL_SCENARIO,
+            "Scenarios",
+            "nav-custom",
+            matches!(
+                s.surface,
+                Surface::Custom | Surface::Board | Surface::PackImport
+            ),
+            |s| s.show_custom(),
+        ))
+        .child(rail_row(
+            k,
+            &icons::TOME,
+            "Rulesets",
+            "nav-my-rules",
+            (s.surface == Surface::Rules && s.rules_mine)
+                || (s.surface == Surface::Desk && in_project(s)),
+            |s| s.show_my_rules(),
+        ))
+        .child(rail_row(
+            k,
+            &icons::VAULT,
+            "Assets",
+            "nav-assets",
+            s.surface == Surface::Assets && s.assets_mine,
+            |s| s.show_assets(true, AssetKind::Shelf),
+        ))
+        .child(rail_row(
+            k,
+            &icons::CREST,
+            "Shop",
+            "open-exchange",
+            shop,
+            |s| s.show_library(),
+        ))
+        .child(rail_row(
             k,
             &icons::SEAL,
             "News",
             "nav-news",
-            0,
             s.surface == Surface::News,
-            |s, _| s.show_news(),
-        ))
-        .row(shop_branch(s, k));
-    if s.shop_open {
-        community = community
-            .row(
-                SidebarRow::new("Scenarios")
-                    .icon(&icons::MAP)
-                    .depth(1)
-                    .detail(scenario_count)
-                    .selected(s.surface == Surface::Library)
-                    .on_select(|s: &mut Studio, _| s.show_library())
-                    .build(k)
-                    .key("nav-scenarios"),
-            )
-            .row(
-                SidebarRow::new("Rule Sets")
-                    .icon(&icons::TOME)
-                    .depth(1)
-                    .detail(rules_count)
-                    .selected(shop_rules)
-                    .on_select(|s: &mut Studio, _| s.show_rules())
-                    .build(k)
-                    .key("nav-rules"),
-            )
-            .row(nav_row(
-                k,
-                &icons::CHEST,
-                "Assets",
-                "shop-assets",
-                1,
-                s.surface == Surface::Exchange && s.shop == crate::model::ShopSection::Assets,
-                |s, _| {
-                    s.show_shop(crate::model::ShopSection::Assets);
-                },
-            ));
-    }
-    let mut sidebar = Sidebar::new()
-        .label("Enedi")
-        .header(sidebar_brand(k))
-        .header_padding(0.0, 8.0)
-        .child({
-            let mut row = SidebarRow::new("Play")
-                .icon(&icons::LANTERN)
-                .selected(s.surface == Surface::Play || s.surface == Surface::Desk)
-                .on_select(|s: &mut Studio, _| s.show_play());
-            if s.desk.is_some() {
-                row = row.detail("Live".to_string());
-            }
-            row.build(k).key("nav-play")
-        })
-        .child(nav_divider(k, "nav-divider-play"))
-        .section(community)
-        .child(nav_divider(k, "nav-divider-stuff"))
-        .section(
-            SidebarSection::new("Your Stuff")
-                .collapsed(!s.stuff_open)
-                .on_toggle(|s: &mut Studio, _| s.toggle_stuff())
-                .row(nav_row(
-                    k,
-                    &icons::QUILL,
-                    "Custom Scenarios",
-                    "nav-custom",
-                    0,
-                    s.surface == Surface::Custom || s.surface == Surface::Board,
-                    |s, _| s.show_custom(),
-                ))
-                .row(nav_row(
-                    k,
-                    &icons::CHAINED_TOME,
-                    "Rules",
-                    "nav-my-rules",
-                    0,
-                    my_rules,
-                    |s, _| s.show_rules_book_or_shelf(),
-                ))
-                .row(nav_row(
-                    k,
-                    &icons::VAULT,
-                    "Asset Library",
-                    "nav-assets",
-                    0,
-                    my_assets,
-                    |s, _| s.show_assets(true, AssetKind::Shelf),
-                ))
-                .row(nav_row(
-                    k,
-                    &icons::RAIL_PACK,
-                    "Pack Import",
-                    "nav-pack-import",
-                    0,
-                    s.surface == Surface::PackImport,
-                    |s, _| s.show_pack_import(),
-                )),
-        );
-    // One section, so opening Your Stuff springs this block down with it. Loose rows
-    // sit on top of the rows that are opening and take the click.
-    sidebar = sidebar
-        .child(nav_divider(k, "nav-divider-design"))
-        .section(SidebarSection::new("Authoring").rows(authoring_rows(s, k)));
+            |s| s.show_news(),
+        ));
     if s.platform.admin {
         let pending = s.platform.store.pending_count() + s.platform.store.open_reports();
-        let mut review = SidebarRow::new("Store review")
-            .icon(&icons::QUILL_SEAL)
-            .selected(s.surface == Surface::Review)
-            .on_select(|s: &mut Studio, _| s.show_review());
-        if pending > 0 {
-            review = review.detail(pending.to_string());
-        }
-        sidebar = sidebar.child(nav_divider(k, "nav-divider-admin")).section(
-            SidebarSection::new("Admin")
-                .row(nav_row(
-                    k,
-                    &icons::RAIL_YOU,
-                    "Users",
-                    "nav-users",
-                    0,
-                    s.surface == Surface::Users,
-                    |s, _| s.show_users(),
-                ))
-                .row(review.build(k).key("nav-review")),
-        );
+        places = places
+            .child(
+                el().w(40.0)
+                    .h(1.0)
+                    .fill(k.c.border_muted)
+                    .a11y_hidden()
+                    .key("nav-divider-admin"),
+            )
+            .child(rail_row(
+                k,
+                &icons::RAIL_YOU,
+                "Users",
+                "nav-users",
+                s.surface == Surface::Users,
+                |s| s.show_users(),
+            ))
+            .child(rail_row(
+                k,
+                &icons::QUILL_SEAL,
+                &if pending > 0 {
+                    format!("Review {pending}")
+                } else {
+                    "Review".to_owned()
+                },
+                "nav-review",
+                s.surface == Surface::Review,
+                |s| s.show_review(),
+            ));
     }
-    sidebar
-        .footer({
-            let mut row = SidebarRow::new("Account")
-                .icon(&icons::GEAR)
-                .selected(s.surface == Surface::Account)
-                .on_select(|s: &mut Studio, _| s.show_account());
-            let name = s.account.name.trim();
-            if !name.is_empty() {
-                row = row.detail(name.to_string());
-            }
-            row.build(k).key("nav-account")
-        })
-        .build(k)
-        .w(220.0)
+    col()
+        .key("app-rail")
+        .h_full()
+        .min_h(0.0)
+        .items_center()
+        .child(
+            icon(&icons::ENEDI, 32.0)
+                .color(bone())
+                .center()
+                .size(72.0, 44.0)
+                .label("Enedi Engine, home")
+                .role("button")
+                .on_press(|s: &mut Studio| s.show_home())
+                .key("enedi-sidebar-brand"),
+        )
+        .child(
+            col()
+                .key("sidebar-scroll")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .pt(6.0)
+                .scroll(rune::ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(places),
+        )
+        .child(col().w_full().items_center().py(8.0).child(rail_row(
+            k,
+            &icons::GEAR,
+            "Account",
+            "nav-account",
+            s.surface == Surface::Account,
+            |s| s.show_account(),
+        )))
 }
 
-/// The authoring rail at 220px: four groups, then the workbench version and Project files.
-fn workbench_nav(s: &Studio, k: &Kit) -> El {
+/// One place on the bar: its mark over its name, so neither has to be guessed.
+fn rail_row(
+    k: &Kit,
+    mark: &'static Icon,
+    label: &str,
+    key: &str,
+    on: bool,
+    go: impl Fn(&mut Studio) + 'static,
+) -> El {
+    let ink = if on { bone() } else { muted() };
+    let place = col()
+        .size(72.0, 54.0)
+        .center()
+        .gap(4.0)
+        .radius(2.0)
+        .fill(if on {
+            brass()
+        } else {
+            rune::Color::TRANSPARENT
+        })
+        .hover_fill(if on { brass() } else { ink_raise() })
+        .child(icon(mark, 20.0).color(ink).a11y_hidden())
+        .child(
+            text(label.to_owned())
+                .font(sans(k, 13.0))
+                .color(ink)
+                .selection_enabled(false),
+        )
+        .role("button")
+        .label(label.to_owned())
+        .focusable(true)
+        .press_on_return()
+        .on_press(move |s: &mut Studio| go(s))
+        .key(key.to_owned());
+    if on {
+        place.current(rune::Current::Page)
+    } else {
+        place
+    }
+}
+
+/// The open ruleset: its name, then its pages in four groups.
+fn project_nav(s: &Studio, k: &Kit) -> El {
     use crate::model::DesignTool;
     const GROUPS: &[(&str, &[DesignTool])] = &[
         (
@@ -487,7 +535,7 @@ fn workbench_nav(s: &Studio, k: &Kit) -> El {
     let mut list = col()
         .key("sidebar-list")
         .role("list")
-        .label("Enedi")
+        .label("Ruleset pages")
         .w_full()
         .px(8.0)
         .pb(8.0);
@@ -498,22 +546,48 @@ fn workbench_nav(s: &Studio, k: &Kit) -> El {
         }
         list = list.child(section.build(k));
     }
+    let name = s
+        .open_book_doc()
+        .map(|book| book.name.clone())
+        .unwrap_or_default();
     col()
-        .key("sidebar")
-        .w_full()
+        .key("project-nav")
         .h_full()
         .min_h(0.0)
         .child(
-            col()
-                .key("sidebar-header")
+            row()
                 .w_full()
-                .px(8.0)
-                .pb(8.0)
-                .child(sidebar_brand(k)),
+                .min_w(0.0)
+                .h(44.0)
+                .px(16.0)
+                .gap(6.0)
+                .center_y()
+                .hover_fill(ink_raise())
+                .child(
+                    text(name.clone())
+                        .font(serif(k, 20.0))
+                        .color(bone())
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate_fade()
+                        .selection_enabled(false),
+                )
+                .child(
+                    icon(k.glyph.triangle_down, 12.0)
+                        .color(muted())
+                        .a11y_hidden(),
+                )
+                .role("button")
+                .label(format!("{name}. Change ruleset"))
+                .help("Open this page on another ruleset")
+                .focusable(true)
+                .press_on_return()
+                .on_press(|s: &mut Studio| s.change_design_ruleset())
+                .key("design-change"),
         )
         .child(
             col()
-                .key("sidebar-scroll")
+                .key("project-scroll")
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
@@ -522,37 +596,6 @@ fn workbench_nav(s: &Studio, k: &Kit) -> El {
                 })
                 .child(list),
         )
-        .child(
-            col()
-                .key("sidebar-footer")
-                .w_full()
-                .px(8.0)
-                .py(10.0)
-                .gap(8.0)
-                .child(
-                    text("Workbench · v1.3".to_owned())
-                        .font(k.ty.small)
-                        .color(muted()),
-                )
-                .child(nav_row(
-                    k,
-                    &icons::TOME,
-                    "Project files",
-                    "nav-my-rules",
-                    0,
-                    false,
-                    |s, _| s.show_rules_book_or_shelf(),
-                )),
-        )
-        .w(220.0)
-}
-
-/// Overview through Review, in authoring order. Counts come from the open revision.
-fn authoring_rows(s: &Studio, k: &Kit) -> Vec<El> {
-    crate::model::DesignTool::ORDER
-        .into_iter()
-        .map(|tool| design_row(s, k, tool))
-        .collect()
 }
 
 fn design_row(s: &Studio, k: &Kit, tool: crate::model::DesignTool) -> El {
@@ -592,56 +635,6 @@ fn ruleset_icon(tool: crate::model::DesignTool) -> &'static Icon {
     }
 }
 
-fn nav_row(
-    k: &Kit,
-    icon: &'static Icon,
-    label: &str,
-    key: &str,
-    depth: u8,
-    selected: bool,
-    on_select: impl Fn(&mut Studio, &mut rune::Tx) + 'static,
-) -> El {
-    SidebarRow::new(label)
-        .icon(icon)
-        .depth(depth)
-        .selected(selected)
-        .on_select(on_select)
-        .build(k)
-        .key(key)
-}
-
-/// Hairline between Play / Community / Your Stuff — inset to the label column.
-fn nav_divider(k: &Kit, key: &str) -> El {
-    el().key(key)
-        .w_full()
-        .h(17.0)
-        .px(8.0)
-        .center_y()
-        .child(el().w_full().h(1.0).fill(k.c.border_muted).a11y_hidden())
-}
-
-/// Shop row with disclosure; children sit at depth 1 when `shop_open`.
-fn shop_branch(s: &Studio, k: &Kit) -> El {
-    let glyph = if s.shop_open {
-        k.glyph.triangle_down
-    } else {
-        k.glyph.triangle_right
-    };
-    SidebarRow::new("Shop")
-        .icon(&icons::CREST)
-        .trailing(icon(glyph, 12.0).color(k.c.icon_faint).a11y_hidden())
-        .selected(s.surface == Surface::Exchange)
-        .on_select(|s: &mut Studio, _| {
-            if s.surface != Surface::Exchange {
-                s.show_exchange();
-                return;
-            }
-            s.toggle_shop();
-        })
-        .build(k)
-        .key("open-exchange")
-}
-
 pub fn name_field(k: &Kit, s: &Studio, label: &str) -> El {
     Field::new()
         .label(label)
@@ -672,6 +665,86 @@ pub fn body_field(k: &Kit, s: &Studio, label: &str) -> El {
         .build(k)
 }
 
+/// A question over the page: a paper card with its own title, body and buttons.
+pub fn dialog(
+    key: &str,
+    title: &str,
+    window: (f32, f32),
+    body: El,
+    footer: El,
+    on_close: impl Fn(&mut Studio) + Clone + 'static,
+) -> El {
+    let k = &paper_kit();
+    let outside = on_close.clone();
+    el().key(format!("{key}-scrim"))
+        .absolute(0.0, 0.0)
+        .w(window.0)
+        .h(window.1)
+        .fill(ink_deep().alpha(0.72))
+        .center()
+        .on_press(move |s: &mut Studio| outside(s))
+        .child(
+            col()
+                .key(key.to_owned())
+                .w((window.0 - 32.0).min(560.0))
+                .max_h((window.1 - 64.0).max(240.0))
+                .min_h(0.0)
+                .fill(crate::paper::paper())
+                .radius(2.0)
+                .clip_soft(0.0)
+                .on_press(|_: &mut Studio| {})
+                .modal(false, move |s: &mut Studio| on_close(s))
+                .role("dialog")
+                .label(title.to_owned())
+                .child(
+                    text(title.to_owned())
+                        .font(serif(k, 28.0))
+                        .color(crate::paper::ink())
+                        .px(28.0)
+                        .pt(24.0)
+                        .pb(12.0),
+                )
+                .child(
+                    col()
+                        .w_full()
+                        .max_h((window.1 - 220.0).max(160.0))
+                        .scroll(rune::ScrollSpec {
+                            stick_bottom: false,
+                        })
+                        .px(28.0)
+                        .child(body),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .justify_end()
+                        .gap(8.0)
+                        .px(28.0)
+                        .py(18.0)
+                        .child(footer),
+                ),
+        )
+}
+
+/// The shop's three shelves. The same control sits at the top of each.
+pub fn shop_sections(s: &Studio, k: &Kit) -> El {
+    let on = match s.surface {
+        Surface::Library => 0,
+        Surface::Rules => 1,
+        _ => 2,
+    };
+    rune_kit::SegmentedControl::new(&["Scenarios", "Rulesets", "Assets"], Some(on))
+        .label("Shop section")
+        .fit()
+        .on_pick(|s: &mut Studio, i, _| match i {
+            0 => s.show_shop(crate::model::ShopSection::Scenarios),
+            1 => s.show_shop(crate::model::ShopSection::Rules),
+            _ => s.show_shop(crate::model::ShopSection::Assets),
+        })
+        .build(k)
+        .key("shop-section")
+}
+
 /// A shelf cover. Grids wrap these to however many fit the width.
 pub fn cover(k: &Kit, title: &str, foot: &str, on: bool) -> El {
     cover_with_art(k, title, foot, on, None)
@@ -679,8 +752,20 @@ pub fn cover(k: &Kit, title: &str, foot: &str, on: bool) -> El {
 
 /// A shelf cover that shows scenario art when present, otherwise a monogram plate.
 pub fn cover_with_art(k: &Kit, title: &str, foot: &str, on: bool, pixels: Option<&Pixels>) -> El {
-    let border = if on { brass() } else { ink_raise() };
-    let fill = if on { ink_raise() } else { ink_deep() };
+    let (border, fill, name, note) = match (k.dark, on) {
+        (true, true) => (brass(), ink_raise(), bone(), muted()),
+        (true, false) => (ink_raise(), ink_deep(), bone(), muted()),
+        (false, _) => (
+            if on {
+                brass()
+            } else {
+                crate::paper::ink().alpha(0.22)
+            },
+            color("#FBF3E4"),
+            crate::paper::ink(),
+            color("#5C5348"),
+        ),
+    };
     let label = if foot.is_empty() {
         title.to_owned()
     } else {
@@ -699,7 +784,7 @@ pub fn cover_with_art(k: &Kit, title: &str, foot: &str, on: bool, pixels: Option
         .child(
             text(title.to_owned())
                 .font(cover_title(k))
-                .color(bone())
+                .color(name)
                 .wrap()
                 .w_full()
                 .min_w(0.0),
@@ -707,7 +792,7 @@ pub fn cover_with_art(k: &Kit, title: &str, foot: &str, on: bool, pixels: Option
         .child(
             text(foot.to_owned())
                 .font(k.ty.small)
-                .color(muted())
+                .color(note)
                 .wrap()
                 .w_full()
                 .min_w(0.0),
@@ -810,22 +895,8 @@ fn cover_placeholder(k: &Kit, title: &str, on: bool) -> El {
         )
         .child(
             text(cover_initials(title))
-                .font(serif(k, 32.0))
-                .color(color("#C6A15A").alpha(0.88)),
-        )
-        .child(
-            row()
-                .gap(4.0)
-                .center_y()
-                .child(
-                    el().size(12.0, 12.0)
-                        .child(icon(&icons::MAP, 12.0).color(color("#C4B7A4"))),
-                )
-                .child(
-                    text("Cover art".to_owned())
-                        .font(k.ty.small)
-                        .color(color("#C4B7A4")),
-                ),
+                .font(serif(k, 40.0))
+                .color(bone()),
         )
 }
 
@@ -1120,40 +1191,6 @@ pub fn kicker(k: &Kit, value: &str) -> El {
 }
 
 /// Sidebar identity. Stone ink and the ENEDI capitals are the same height, then centered.
-fn sidebar_brand(k: &Kit) -> El {
-    // Engraved mark viewBox is 24; the stones run y 3.78–20.08.
-    const MARK: f32 = 28.0;
-    const STONE: f32 = MARK * (20.08 - 3.78) / 24.0;
-    // Drawn cap ink of IM FELL English “ENEDI”, measured against the em.
-    const CAP: f32 = 0.749;
-    let size = STONE / CAP;
-    row()
-        .key("enedi-sidebar-brand")
-        .w_full()
-        .h(40.0)
-        .pl(8.0)
-        .pr(8.0)
-        .gap(8.0)
-        .center_y()
-        .child(icon(&icons::ENEDI, MARK).color(bone()).a11y_hidden())
-        .child(
-            text("ENEDI".to_owned())
-                .font(TextStyle {
-                    family: Family::Named("IM FELL English"),
-                    size,
-                    weight: 400.0,
-                    line_height: STONE,
-                    tracking: 0.03 * size,
-                    ..k.ty.body
-                })
-                .color(bone())
-                .mt(STONE * 0.125)
-                .key("enedi-name"),
-        )
-        .label("Enedi Engine, home")
-        .on_press(|s: &mut Studio| s.show_home())
-}
-
 /// Kicker for toolbars and other rows. The block `kicker` is `w_full` and will
 /// shove later siblings (zoom +, Fit, Check/Save) out of the band.
 pub fn kicker_inline(k: &Kit, value: &str) -> El {
@@ -1189,7 +1226,7 @@ pub fn shop_purchase_actions(
             Button::new("In library")
                 .variant(ButtonVariant::Outline)
                 .disabled(true)
-                .help("Already in Your Stuff")
+                .help("Already in your library")
                 .on_press(|_: &mut Studio| {})
                 .build(k)
                 .key(format!("shop-owned-{item_id}")),
@@ -1463,7 +1500,7 @@ fn toolbar_note(s: &Studio, k: &Kit) -> Option<El> {
     )
 }
 
-/// Toolbar for an open ruleset: status, Find, Undo, Redo, Project, Save, Try It.
+/// Toolbar for an open ruleset: status, Find, Undo, Redo, Save, Try It.
 fn workbench_actions(s: &Studio, k: &Kit) -> El {
     let mut band = row()
         .gap(8.0)
@@ -1472,16 +1509,13 @@ fn workbench_actions(s: &Studio, k: &Kit) -> El {
         .min_w(0.0)
         .clip_soft(0.0)
         .key("document-actions");
-    let label = if s.dirty { "Unsaved copy" } else { "Saved" };
-    band = band.child(
-        text(label.to_owned())
+    band = band.children(toolbar_note(s, k)).child(
+        text(if s.dirty { "Unsaved" } else { "Saved" }.to_owned())
             .font(label_style(k))
             .color(muted())
-            .min_w(0.0)
-            .truncate_fade()
+            .shrink()
             .key("toolbar-unsaved"),
     );
-    band = band.children(toolbar_note(s, k));
     if crate::find::available(s) {
         band = band.child(
             Button::new("Find")
@@ -1508,14 +1542,6 @@ fn workbench_actions(s: &Studio, k: &Kit) -> El {
                 .on_press(|studio: &mut Studio| studio.redo_book())
                 .build(k)
                 .key("toolbar-redo"),
-        )
-        .child(
-            Button::new("Project")
-                .variant(ButtonVariant::Outline)
-                .help("Open project files")
-                .on_press(|studio: &mut Studio| studio.show_rules_book_or_shelf())
-                .build(k)
-                .key("toolbar-project"),
         );
     let locked = s.open_book_doc().is_some_and(|book| book.built_in) && !s.catalog_owner();
     if locked {
@@ -1630,18 +1656,39 @@ fn actions(s: &Studio, k: &Kit) -> El {
     }
     if s.surface == Surface::Custom && !s.archived_view {
         band = band.child(
-            Button::new("New scenario")
-                .variant(ButtonVariant::Submit)
-                .help("Start a blank scenario on the Dicebound rules")
-                .on_press(|s: &mut Studio| s.new_scenario())
+            Button::new("Import")
+                .variant(ButtonVariant::Outline)
+                .help("Make a scenario from a PDF or a folder")
+                .on_press(|s: &mut Studio| s.show_pack_import())
                 .build(k)
-                .key("new-scenario"),
+                .key("nav-pack-import"),
         );
     }
     if archive && s.book.is_none() {
         band = band.child(archived_pill(k, s.archived_view));
     }
-    if !document {
+    if s.surface == Surface::Custom && !s.archived_view {
+        band = band.child(crate::paper::command(
+            k,
+            "New scenario",
+            "new-scenario",
+            true,
+            false,
+            |s| s.new_scenario(),
+        ));
+    }
+    if s.surface == Surface::Rules && s.rules_mine && !s.archived_view {
+        band = band.child(crate::paper::command(
+            k,
+            "New ruleset",
+            "new-ruleset-open",
+            true,
+            false,
+            |s| s.ask_new_ruleset(),
+        ));
+    }
+    // Check and Save belong to an open document. A shelf has none.
+    if s.surface != Surface::Board {
         return band;
     }
     // A catalog document is locked for everyone except the signed-in builder, who owns it.
@@ -1856,6 +1903,10 @@ pub fn toolbar_status(status: &str) -> String {
         .unwrap_or((status, None));
     // Audio / archive chatter stays on the page that produced it, not the toolbar.
     if is_flash_status(head) {
+        return String::new();
+    }
+    // Said once in the pill. "Unsaved" stays beside Save until it is kept.
+    if head == "Editable copy created." {
         return String::new();
     }
     // A Try It dump belongs on the procedure, not in the toolbar.

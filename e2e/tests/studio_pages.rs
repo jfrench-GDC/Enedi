@@ -125,7 +125,7 @@ impl Studio {
 
     fn open(&self, path: &str) {
         self.page.goto(&format!("{path}?k=host-token"));
-        self.page.wait(45, &button_like("^Enedi Engine"));
+        self.page.wait(45, &button_like("^Enedi"));
     }
 
     fn press(&self, name: &str) {
@@ -267,7 +267,7 @@ fn pictures_and_sounds_are_stored_played_and_removed(kind: Kind) {
         .decode(PIXEL)
         .expect("a picture");
     studio.open("/edit");
-    page.press(&row("Asset Library"));
+    studio.press("Assets");
     page.press(&Query::role("radio", "Icons"));
     page.next_files(&[("My pier (1).png", "image/png", &pixel)]);
     studio.press("Add");
@@ -300,6 +300,7 @@ fn a_chapter_added_to_a_shipped_ruleset_is_kept(kind: Kind) {
     let (page, file) = (&studio.page, "rulesets/ember-lite.json");
     studio.open("/rules");
     page.press(&button_like("^Ember-Lite\\."));
+    page.press(&row("Book"));
     let title = Query::field("Chapter title");
     // The new chapter is a button of the same name.
     page.press_for(&button("New chapter"), &Query::button("New chapter").nth(1));
@@ -318,6 +319,7 @@ fn a_chapter_added_to_a_shipped_ruleset_is_kept(kind: Kind) {
 
     studio.open("/rules");
     page.press(&button_like("^Ember-Lite\\."));
+    page.press(&row("Book"));
     // One is the chapter. The other adds another.
     until(10, "the chapter is not in the list", || {
         (page.count(&Query::button("New chapter")) == 2).then_some(())
@@ -386,9 +388,9 @@ fn studio_fits_a_laptop_window_and_a_phone(kind: Kind) {
     page.wait(10, &button("Show sidebar"));
     fills(390.0, 844.0);
     // The phone gives the board the whole screen, and the navigation is one press away.
-    page.wait_gone(10, &row("Overview"));
+    page.wait_gone(10, &button("News"));
     studio.press("Show sidebar");
-    page.wait(10, &row("Overview"));
+    page.wait(10, &button("News"));
 
     // A player on a phone can reach the line they type on.
     page.goto("/join?k=guest-token");
@@ -456,7 +458,7 @@ fn every_page_of_studio_opens(kind: Kind) {
     studio.open("/rules");
     page.press(&button_like("^Ember-Lite\\."));
     // The open ruleset has a list of pages of its own.
-    page.wait(10, &row("Project files"));
+    page.wait(10, &row("Review"));
     let names = page.names("listitem");
     assert!(names.iter().any(|n| n == "Try It"), "{names:?}");
     let folded = button("Show sidebar");
@@ -481,6 +483,19 @@ fn every_page_of_studio_opens(kind: Kind) {
             "await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));",
             json!([]),
         );
+        assert_eq!(page.errors(), Vec::<String>::new(), "{name}");
+    }
+    // The bar holds the same places whichever page is open.
+    let places = ["Scenarios", "Rulesets", "Assets", "Shop", "News", "Account"];
+    for name in places {
+        studio.press(name);
+        page.eval_later(
+            "await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));",
+            json!([]),
+        );
+        for other in places {
+            page.wait(10, &button(other));
+        }
         assert_eq!(page.errors(), Vec::<String>::new(), "{name}");
     }
 }
