@@ -194,8 +194,8 @@ pub fn take(pause: &Value, seat: &str, choice: &Value) -> Result<Value, String> 
 /// enough, or with the answer that stands for it. `false` when it has neither.
 pub fn time_up(pause: &mut Value, seat: &str, stands: &Value) -> bool {
     let sealed = &pause["sealed"];
-    let enough = rows(&sealed["picked"][seat]).count() >= least(sealed, seat);
-    if !enough {
+    let need = least(sealed, seat);
+    if rows(&sealed["picked"][seat]).count() < need {
         let given = match stands {
             Value::Null => return false,
             Value::Number(_) => json!({"option": stands}),
@@ -205,7 +205,11 @@ pub fn time_up(pause: &mut Value, seat: &str, stands: &Value) -> bool {
         let Ok(pick) = picked(&sealed["open"][seat], &given) else {
             return false;
         };
-        pause["sealed"]["picked"][seat] = json!([pick]);
+        // One stand-in can fill a list only when the same answer may be chosen again.
+        if need > 1 && sealed["repeat"] != true {
+            return false;
+        }
+        pause["sealed"]["picked"][seat] = json!(vec![pick; need]);
     }
     pause["answers"][seat] = json!(true);
     true
@@ -881,6 +885,47 @@ mod tests {
             low,
             ["cy7:1/1", "ada5:2/1", "bo7:3/1", "ada1:1/1", "bo1:2/1"]
         );
+    }
+
+    #[test]
+    fn timeout_locks_a_sealed_list_only_when_it_meets_least() {
+        // Timeout locks incomplete sealed answers: one stand-in is not a list.
+        let mut short = asked(json!({"change": true, "picks": 3, "least": 2, "repeat": true}));
+        short = take(&short, "ada", &pick("n")).unwrap();
+        assert!(short["answers"]["ada"].is_null());
+        assert!(!time_up(&mut short, "ada", &Value::Null));
+        assert!(short["answers"]["ada"].is_null());
+        assert_eq!(
+            short["sealed"]["picked"]["ada"].as_array().unwrap().len(),
+            1
+        );
+
+        let mut once = asked(json!({"picks": 2, "least": 2}));
+        assert!(!time_up(&mut once, "ada", &json!("n")));
+        assert!(once["answers"]["ada"].is_null());
+
+        let mut filled = asked(json!({"picks": 2, "least": 2, "repeat": true}));
+        assert!(time_up(&mut filled, "ada", &json!("n")));
+        assert_eq!(filled["answers"]["ada"], true);
+        let ids: Vec<Value> = rows(&filled["sealed"]["picked"]["ada"])
+            .map(|row| row["id"].clone())
+            .collect();
+        assert_eq!(ids, [json!("n"), json!("n")]);
+        assert!(complete(&filled).is_none());
+
+        let mut held = asked(json!({"change": true, "picks": 3, "least": 2, "repeat": true}));
+        held = take(&held, "bo", &pick("n")).unwrap();
+        held = take(&held, "bo", &pick("s")).unwrap();
+        assert!(time_up(&mut held, "bo", &json!("n")));
+        let kept: Vec<Value> = rows(&held["sealed"]["picked"]["bo"])
+            .map(|row| row["id"].clone())
+            .collect();
+        assert_eq!(kept, [json!("n"), json!("s")]);
+
+        let mut one = asked(json!({}));
+        assert!(time_up(&mut one, "ada", &json!("n")));
+        assert_eq!(one["sealed"]["picked"]["ada"][0]["id"], "n");
+        assert_eq!(one["answers"]["ada"], true);
     }
 
     #[test]

@@ -334,6 +334,26 @@ fn sealed_answers_run_out_one_by_one_without_telling_who_is_late() {
 }
 
 #[test]
+fn a_clock_does_not_lock_a_sealed_list_short_of_least() {
+    // Timeout locks incomplete sealed answers: later steps must not read a short list.
+    let mut ask = asked("plan", "everyone", json!({"limit": lit(10), "out": "drop"}));
+    ask["sealed"] = json!({"picks": 2, "repeat": true});
+    let counts = json!([adjust("held", 1, json!({}))]);
+    let each = json!({"op": "each_answer", "asked": "plan", "as": "one", "steps": counts});
+    let plan = book(
+        "plan",
+        json!([action("plan", json!([ask, each]), json!({}))]),
+        numbers(),
+    );
+    let table = seated(&plan);
+    table.play("plan", "ada", json!({}));
+    pass(&table, 0, 10_001, &THREE);
+    assert!(!waits(&table));
+    assert_eq!(THREE.map(|seat| end(&table, seat)[0]), [2, 2, 2]);
+    table.proof();
+}
+
+#[test]
 fn a_clock_that_cannot_end_is_not_published() {
     let faults = |more: Value| text(refused_publication(&vase(more)));
     assert!(faults(json!({"out": "nothing"})).contains("always offered"));
