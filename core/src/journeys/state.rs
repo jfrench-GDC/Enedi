@@ -47,6 +47,15 @@ pub(crate) struct Scope {
     /// A scene this character may add to now.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub speaks: Option<String>,
+    /// Somebody here has this injury.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tends: Option<String>,
+    /// Somebody here is dying, or dead.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fallen: Option<bool>,
+    /// Only for somebody who is dead. Everyone else has to be able to act.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub dead: bool,
     /// A scene this character has added to.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub spoke: Option<String>,
@@ -106,6 +115,7 @@ pub(crate) fn foe_waits(book: &Journeys, state: &State) -> bool {
     party(state)
         .iter()
         .filter(|actor| cast(state, actor).get("alive") != Some(&Value::Bool(false)))
+        .filter(|actor| crate::body::stopped(state, actor).is_none())
         .any(|actor| ready_foe(book, state, actor).is_some())
 }
 
@@ -404,6 +414,19 @@ pub(crate) fn in_scope(book: &Journeys, table: &dyn Table, actor: &str, scope: &
             return false;
         }
     }
+    if let Some(injury) = &scope.tends {
+        if crate::body::tended(book, state, actor, injury).is_empty() {
+            return false;
+        }
+    }
+    if let Some(dead) = scope.fallen {
+        if crate::body::fallen(book, state, actor, dead).is_empty() {
+            return false;
+        }
+    }
+    if scope.dead && crate::body::life(state, actor) != crate::body::Life::Dead {
+        return false;
+    }
     if let Some(scene) = &scope.speaks {
         if !crate::telling::may_speak(book, table, actor, scene) {
             return false;
@@ -478,6 +501,7 @@ pub(crate) fn met(
             }),
             *not,
         ),
+        Need::Hurt { injury, spot, not } => (crate::body::has(state, actor, injury, spot), *not),
         Need::Said { said, not } => (crate::telling::stands(state, said), *not),
         Need::Reward { reward, not } => (times(state, actor, reward) > 0, *not),
         Need::Token {
@@ -544,6 +568,13 @@ pub(crate) fn refusal(
 ) -> Option<String> {
     if !in_scope(book, table, actor, &guard.scope) {
         return Some(String::new());
+    }
+    if !guard.scope.dead {
+        if let Some(why) = crate::body::stopped(table.state(), actor) {
+            return Some(why.into());
+        }
+    } else if !book.heirs.is_empty() && crate::body::heirs(book, table, actor).is_empty() {
+        return Some("Nobody can follow".into());
     }
     if let Some(need) = guard
         .needs
@@ -637,6 +668,9 @@ pub(crate) fn bonuses(
         if table.afflicted(&row.id, actor) {
             add(&row.id, &row.id, &row.bonuses, 1);
         }
+    }
+    for (wound, row) in crate::body::hurting(book, state, actor) {
+        add(&crate::body::name(book, &wound), &row.id, &row.bonuses, 1);
     }
     for held in copies(state, actor).filter(|row| worn(row)) {
         if let Some(item) = book.item(str_at(held, "item")) {

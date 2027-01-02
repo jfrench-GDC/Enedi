@@ -1151,6 +1151,21 @@ impl Words<'_> {
                 }
                 .into()
             }
+            "body" => {
+                said.extend(["part", "injury"]);
+                match step["part"].as_str().unwrap_or("") {
+                    "injury" => "asks which injury is tended",
+                    "mend" => "takes the injury away",
+                    "dying" => "asks who is helped",
+                    "help" => "keeps them from dying",
+                    "dead" => "asks who is brought back",
+                    "revive" => "brings them back",
+                    "heir" => "asks who follows",
+                    "name" => "asks what they are called",
+                    _ => "hands on what is kept",
+                }
+                .into()
+            }
             "tell" => {
                 said.extend(["part", "scene"]);
                 match step["part"].as_str().unwrap_or("") {

@@ -148,7 +148,7 @@ const READABLE: &[&str] = &[
 ];
 const JOURNEY_LISTS: &[&str] = &[
     "rewards", "topics", "doings", "attempts", "scenes", "climates", "statuses", "tokens",
-    "alarms", "beats", "tables", "slots", "items",
+    "alarms", "beats", "tables", "slots", "items", "spots", "injuries", "heirs",
 ];
 const FIGHT_LISTS: &[&str] = &["attacks", "defences", "foes"];
 const CARD_LISTS: &[&str] = &["draws", "plays", "markets", "commits", "passes", "triggers"];
@@ -871,6 +871,7 @@ impl Reader {
         for (list, home) in [
             ("defeat", &play["fight"]["defeat"]),
             ("travel", &play["travel"]),
+            ("body", &play["body"]),
         ] {
             if home.is_object() {
                 let path = if list == "defeat" {
@@ -878,7 +879,11 @@ impl Reader {
                 } else {
                     under(&at, list)
                 };
-                let title = if list == "defeat" { "Defeat" } else { "Travel" };
+                let title = match list {
+                    "defeat" => "Defeat",
+                    "body" => "Dying",
+                    _ => "Travel",
+                };
                 self.entry_as(format!("journeys.{list}"), list, list, title, path, home);
             }
         }
@@ -1290,6 +1295,10 @@ impl Reader {
                 "clock" => link("track", Changes, "tracks"),
                 "learn" => link("fact", Changes, "facts"),
                 "status" => link("status", Changes, "conditions"),
+                "injure" => {
+                    link("spot", Changes, "spots");
+                    link("injury", Changes, "injuries")
+                }
                 "go" => link("place", Calls, "places"),
                 "climate" => {
                     link("climate", Changes, "climates");
@@ -1323,6 +1332,15 @@ impl Reader {
             "item" => ("item", "items"),
             "reward" => ("reward", "rewards"),
             "token" => ("token", "tokens"),
+            "said" => {
+                let said = need["said"].as_str().unwrap_or("");
+                let scene = said.split('/').next().unwrap_or("");
+                return self.to(from, How::Needs, &["scenes"], scene, &under(path, "said"));
+            }
+            "hurt" => {
+                self.field(from, How::Needs, &["spots"], need, "spot", path);
+                ("injury", "injuries")
+            }
             "tag" => {
                 let tag = &need["tag"];
                 let tagged: Vec<String> = (self.index.rows.iter())
@@ -1427,6 +1445,16 @@ impl Reader {
                 for (at, stakes) in rows(row, "stakes") {
                     self.deed(from, stakes, &under(&under(path, "stakes"), at));
                 }
+            }
+            "spots" => {
+                for (at, hurt) in rows(row, "hurts") {
+                    let at = under(&under(path, "hurts"), at);
+                    self.field(from, Changes, &["injuries"], hurt, "injury", &at);
+                }
+            }
+            "injuries" => {
+                self.field(from, Changes, &["injuries"], row, "leaves", path);
+                self.deed(from, &row["care"], &under(path, "care"));
             }
             "scenes" => {
                 self.field(from, Needs, &["places"], row, "place", path);
@@ -1650,6 +1678,19 @@ impl Reader {
             "resource",
             &path,
         );
+        let dying = under(&at, "body");
+        let rules = &play["body"];
+        self.field(
+            "journeys.body",
+            Needs,
+            &["resources"],
+            rules,
+            "health",
+            &dying,
+        );
+        for key in ["help", "revive"] {
+            self.deed("journeys.body", &rules[key], &under(&dying, key));
+        }
         let travel = under(&at, "travel");
         self.field(
             "journeys.travel",
@@ -1793,6 +1834,8 @@ impl Reader {
                     "do" => "doings",
                     "attempt" | "again" => "attempts",
                     "scene" | "reword" => "scenes",
+                    "care" => "injuries",
+                    "follow" | "help" | "revive" => return self.body_row(),
                     "reward" => "rewards",
                     "attack" => "attacks",
                     "draw" => "draws",
@@ -1810,6 +1853,14 @@ impl Reader {
             .and_then(|entry| Some((key, entry.paths.first()?.clone())))
             .into_iter()
             .collect()
+    }
+
+    /// What happens as health runs out is one page, whoever it is about.
+    fn body_row(&self) -> Vec<(String, String)> {
+        let key = "journeys.body".to_string();
+        let entry = self.index.entries.get(&key);
+        let path = entry.and_then(|entry| entry.paths.first()).cloned();
+        path.map(|path| (key, path)).into_iter().collect()
     }
 
     /// The connection behind one way out of a place. A way back is made from the

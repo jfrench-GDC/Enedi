@@ -42,6 +42,7 @@ mod lantern_icons;
 mod limits;
 mod live_dice;
 mod live_offers;
+mod lives;
 mod named_rules;
 mod nested_procedures;
 mod neutrality;

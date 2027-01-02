@@ -102,6 +102,20 @@ pub fn describe(doc: &Value, need: &Need) -> String {
             (_, true) => format!("Equip something {tag} first"),
             _ => format!("Needs something {tag}"),
         },
+        Need::Hurt { injury, spot, not } => {
+            let what = match injury.as_str() {
+                "" => "an injury".to_string(),
+                id => label(doc, "injuries", id),
+            };
+            let what = match spot.as_str() {
+                "" => what,
+                id => format!("{what} ({})", label(doc, "spots", id)),
+            };
+            match not {
+                true => format!("Not with {what}"),
+                false => format!("Only with {what}"),
+            }
+        }
         Need::Said { said, not } => {
             let name = crate::telling::label(doc, said);
             match not {
@@ -177,6 +191,18 @@ pub(crate) fn effect(doc: &Value, effect: &Value) -> Option<String> {
             let length = turns.map_or(String::new(), |turns| format!(" for {turns} turns"));
             format!("{verb} {name}{length}{}", on(&who))
         }
+        Effect::Injure { injury, spot, who } => {
+            let place = match spot.as_str() {
+                "" => String::new(),
+                id => format!(" ({})", label(doc, "spots", id)),
+            };
+            format!(
+                "leaves {}{place}{}",
+                label(doc, "injuries", &injury),
+                on(&who)
+            )
+        }
+        Effect::Die { who } => format!("ends a life{}", on(&who)),
         Effect::Go { place } => format!("goes to {}", label(doc, "places", &place)),
         Effect::Climate { climate, place } => {
             let at = match place.as_str() {

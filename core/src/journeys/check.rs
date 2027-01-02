@@ -49,6 +49,12 @@ impl Report<'_> {
             "tables" => ("roll table", "Name one under World"),
             "tokens" => ("token", "Name one under World"),
             "rewards" => ("reward", "Name one under Growth"),
+            "spots" => ("place on the body", "Name one under Injuries"),
+            "injuries" => ("injury", "Name one under Injuries"),
+            "handed" => (
+                "thing to hand on",
+                "Choose a number, a clock, a token or an item",
+            ),
             "said" => ("addition to the story", "Add one to a scene under Scenes"),
             "aims" => ("aim", "Add one to the adventure"),
             "foes" => ("foe", "Name one under Fights"),
@@ -135,6 +141,14 @@ impl Report<'_> {
             Need::Place { place, .. } => self.known(path, "places", place),
             Need::Item { item, .. } => self.known(path, "items", item),
             Need::Tag { tag, .. } => self.known(path, "tags", tag),
+            Need::Hurt { injury, spot, .. } => {
+                if !injury.is_empty() {
+                    self.known(path, "injuries", injury);
+                }
+                if !spot.is_empty() {
+                    self.known(path, "spots", spot);
+                }
+            }
             Need::Said { said, .. } => self.known(path, "said", said),
             Need::Reward { reward, .. } => self.known(path, "rewards", reward),
             Need::Token { token, .. } => self.known(path, "tokens", token),
@@ -148,6 +162,8 @@ impl Report<'_> {
             let who = match effect {
                 Effect::Change { who, .. }
                 | Effect::Status { who, .. }
+                | Effect::Injure { who, .. }
+                | Effect::Die { who }
                 | Effect::Gain { who, .. }
                 | Effect::Lose { who, .. }
                 | Effect::Token { who, .. } => *who,
@@ -181,6 +197,21 @@ impl Report<'_> {
                     }
                     if let Some(dice) = dice {
                         self.dice(&path, dice);
+                    }
+                }
+                Effect::Injure { injury, spot, .. } => {
+                    self.known(&path, "injuries", injury);
+                    if !spot.is_empty() {
+                        self.known(&path, "spots", spot);
+                    }
+                }
+                Effect::Die { .. } => {
+                    if self.doc["journeys"]["body"].is_null() {
+                        self.say(
+                            &path,
+                            "Nothing says what happens when somebody dies.",
+                            "Write it under Dying.",
+                        );
                     }
                 }
                 Effect::Clock { track, by } => {
@@ -437,6 +468,47 @@ impl Report<'_> {
         }
     }
 
+    fn body(&mut self, book: &Journeys) {
+        for (at, what, mend) in crate::body::faults(book) {
+            self.say(&at, what, mend);
+        }
+        for (index, spot) in book.spots.iter().enumerate() {
+            for (row, hurt) in spot.hurts.iter().enumerate() {
+                let at = format!("spots.{index}.hurts.{row}");
+                self.known(&at, "injuries", &hurt.injury);
+            }
+        }
+        for (index, injury) in book.injuries.iter().enumerate() {
+            let at = format!("injuries.{index}");
+            if !injury.leaves.is_empty() {
+                self.known(&format!("{at}.leaves"), "injuries", &injury.leaves);
+            }
+            if let Some(care) = &injury.care {
+                self.deed(&format!("{at}.care"), care, false, false);
+            }
+        }
+        for (index, heir) in book.heirs.iter().enumerate() {
+            // `faults` has already asked for the name.
+            let deed = Deed {
+                label: "Heir".into(),
+                needs: heir.needs.clone(),
+                gives: heir.gives.clone(),
+                ..Deed::default()
+            };
+            self.deed(&format!("heirs.{index}"), &deed, false, false);
+        }
+        let Some(body) = &book.body else { return };
+        self.known("body.health", "resources", &body.health);
+        for (at, deed) in [("help", &body.help), ("revive", &body.revive)] {
+            if let Some(deed) = deed {
+                self.deed(&format!("body.{at}"), deed, false, false);
+            }
+        }
+        for id in &body.keeps {
+            self.known("body.keeps", "handed", id);
+        }
+    }
+
     fn scene(&mut self, path: &str, scene: &crate::telling::Scene) {
         if !scene.place.is_empty() {
             self.known(path, "places", &scene.place);
@@ -564,6 +636,21 @@ pub(super) fn each_effect(book: &Journeys, see: &mut dyn FnMut(&str, &Effect)) {
     crate::scenes::each_effect(book, &mut |effect| see("attempts", effect));
     for add in book.scenes.iter().flat_map(|row| &row.adds) {
         list("scenes", &add.gives, see);
+    }
+    for row in &book.injuries {
+        list("injuries", &row.each_turn, see);
+        if let Some(care) = &row.care {
+            deed("injuries", care, see);
+        }
+    }
+    for row in &book.heirs {
+        list("heirs", &row.gives, see);
+    }
+    for row in (book.body.iter())
+        .flat_map(|row| [&row.help, &row.revive])
+        .flatten()
+    {
+        deed("body", row, see);
     }
     for row in &book.climates {
         list("climates", &row.each_turn, see);
@@ -700,6 +787,16 @@ pub fn diagnose(doc: &Value) -> Vec<Diagnostic> {
     known.insert("tables", own(&mut book.tables.iter().map(|row| &row.id)));
     known.insert("tokens", own(&mut book.tokens.iter().map(|row| &row.id)));
     known.insert("rewards", own(&mut book.rewards.iter().map(|row| &row.id)));
+    known.insert("spots", own(&mut book.spots.iter().map(|row| &row.id)));
+    known.insert(
+        "injuries",
+        own(&mut book.injuries.iter().map(|row| &row.id)),
+    );
+    let handed = ["resources", "tracks"].map(|list| ids(doc, list));
+    let mut handed: BTreeSet<String> = handed.into_iter().flatten().collect();
+    handed.extend(book.tokens.iter().map(|row| row.id.clone()));
+    handed.extend(book.items.iter().map(|row| row.id.clone()));
+    known.insert("handed", handed);
     known.insert("said", crate::telling::names(&book));
     known.insert("aims", own(&mut book.aims.iter()));
     known.insert(
@@ -802,6 +899,7 @@ pub fn diagnose(doc: &Value) -> Vec<Diagnostic> {
     for (index, scene) in book.scenes.iter().enumerate() {
         report.scene(&format!("scenes.{index}"), scene);
     }
+    report.body(&book);
     let untended = (book.alarms.iter().enumerate())
         .map(|(index, row)| (format!("alarms.{index}"), &row.gives))
         .chain(
@@ -839,6 +937,11 @@ pub fn diagnose(doc: &Value) -> Vec<Diagnostic> {
     };
     for (index, row) in book.climates.iter().enumerate() {
         let at = format!("climates.{index}");
+        bonus(&mut report, at.clone(), &row.bonuses);
+        report.effects(&format!("{at}.each_turn"), &row.each_turn, Site::Automatic);
+    }
+    for (index, row) in book.injuries.iter().enumerate() {
+        let at = format!("injuries.{index}");
         bonus(&mut report, at.clone(), &row.bonuses);
         report.effects(&format!("{at}.each_turn"), &row.each_turn, Site::Automatic);
     }

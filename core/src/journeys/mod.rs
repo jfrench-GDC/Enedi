@@ -78,6 +78,19 @@ pub enum Effect {
     Learn {
         fact: String,
     },
+    /// Hurts somebody. Without a place it is an injury of the whole body.
+    Injure {
+        injury: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        spot: String,
+        #[serde(default)]
+        who: Who,
+    },
+    /// Somebody's life ends, whatever health they had.
+    Die {
+        #[serde(default)]
+        who: Who,
+    },
     Status {
         status: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -233,6 +246,15 @@ pub enum Need {
     /// its scene and what was added, as `scene/addition`.
     Said {
         said: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        not: bool,
+    },
+    /// The character has this injury, or any, there or anywhere.
+    Hurt {
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        injury: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        spot: String,
         #[serde(default, skip_serializing_if = "is_false")]
         not: bool,
     },
@@ -890,6 +912,16 @@ pub struct Journeys {
     pub fight: Option<Fight>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cards: Option<Cards>,
+    /// Where blows land, what they leave, and what happens as health runs out.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub spots: Vec<crate::body::Spot>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub injuries: Vec<crate::body::Injury>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body: Option<crate::body::Body>,
+    /// Who a player can go on as once their character is dead.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub heirs: Vec<crate::body::Heir>,
     /// The adventure's aims by name, filled by [`bring`] for its own rules.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub aims: Vec<String>,
