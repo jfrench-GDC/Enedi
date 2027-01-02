@@ -13,6 +13,8 @@ pub mod book_plan;
 mod book_playtest;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod campaign_backup;
+pub mod card_layouts;
+pub mod card_moves;
 pub mod card_play;
 pub mod careers;
 #[cfg(not(target_arch = "wasm32"))]
