@@ -881,17 +881,8 @@ fn fold_world(source: &Value, rules: &mut Rules, faults: &mut Vec<Diagnostic>) {
     }
 }
 
-const PLAYED_CONTROLS: &[&str] = &["actions", "authored_actions"];
-
 fn zones_show_actions(zones: &Map<String, Value>) -> bool {
-    PLAYED_CONTROLS.iter().copied().any(|control| {
-        zones.iter().any(|(zone, items)| {
-            zone != "off"
-                && items
-                    .as_array()
-                    .is_some_and(|rows| rows.iter().any(|item| item.as_str() == Some(control)))
-        })
-    })
+    crate::seat_controls::shows(zones, &crate::seat_controls::ANSWERS)
 }
 
 /// Bind player procedures to the layout faces that show them.
@@ -1132,6 +1123,10 @@ pub fn compile_bundle(source: &Value) -> Value {
     fold_world(source, &mut ruleset.rules, &mut faults);
     fold_seats(source, &mut ruleset.rules);
     faults.extend(publish_played_seats(source, &mut ruleset));
+    faults.extend(crate::seat_controls::unanswered(
+        &source["procedures"],
+        &source["layout"],
+    ));
     fold_book(source, &mut ruleset);
     if !faults.is_empty() {
         return json!({

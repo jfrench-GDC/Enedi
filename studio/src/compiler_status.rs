@@ -11,12 +11,13 @@
 
 use enedi_core::diagnostic::{Diagnostic, INVALID};
 use enedi_core::document::compile_bundle;
+use enedi_core::seat_controls;
 use rune::{El, col};
-use rune_kit::Kit;
+use rune_kit::{Button, ButtonVariant, Kit};
 use serde_json::{Map, Value, json};
 use std::cell::RefCell;
 
-use crate::model::{Book, Studio};
+use crate::model::{Book, DeskFace, ScreenInsertion, Studio};
 use crate::shell;
 
 thread_local! {
@@ -66,6 +67,11 @@ impl From<Diagnostic> for Fault {
 
 /// What the open ruleset can tell the in-process compiler.
 pub fn view(s: &Studio) -> CompilerView {
+    read(s, true)
+}
+
+/// The same, and without the pages of the table unless `laid_out`.
+fn read(s: &Studio, laid_out: bool) -> CompilerView {
     let Some(book) = s.open_book_doc() else {
         return CompilerView::Unavailable;
     };
@@ -84,10 +90,10 @@ pub fn view(s: &Studio) -> CompilerView {
             .remove("journeys")
             .is_some_and(|held| !held.is_null())
         {
-            return with_journeys(s, compile(book, procedures, &whole));
+            return with_journeys(s, compile(book, procedures, &whole, laid_out));
         }
     }
-    compile(book, procedures, &whole)
+    compile(book, procedures, &whole, laid_out)
 }
 
 fn with_journeys(s: &Studio, rest: CompilerView) -> CompilerView {
@@ -129,8 +135,11 @@ fn with_journeys(s: &Studio, rest: CompilerView) -> CompilerView {
 }
 
 /// `whole` is the document with its journeys, which the checks of a written action read.
-fn compile(book: &Book, procedures: Value, whole: &Value) -> CompilerView {
-    let source = authored_source(book, &procedures);
+fn compile(book: &Book, procedures: Value, whole: &Value, laid_out: bool) -> CompilerView {
+    let mut source = authored_source(book, &procedures);
+    if let Some(source) = source.as_object_mut().filter(|_| !laid_out) {
+        source.remove("layout");
+    }
     let bundle = compile_bundle(&source);
     if bundle.get("ok").and_then(Value::as_bool) == Some(true) {
         if bundle.get("scope").and_then(Value::as_str) == Some("procedure_document") {
@@ -157,7 +166,8 @@ pub fn offered(s: &Studio) -> Option<Vec<(String, String)>> {
 ///
 /// Hiding the Actions control does not remove these. Seat offers are [`offered`].
 pub fn authored(s: &Studio) -> Option<Vec<(String, String)>> {
-    match view(s) {
+    // What the pages lack does not change which actions there are.
+    match read(s, false) {
         CompilerView::Ready { authored, .. } => Some(authored),
         _ => None,
     }
@@ -210,7 +220,44 @@ fn fault_column(k: &Kit, page: &str, faults: &[Fault]) -> El {
     for fault in faults {
         column = column.child(shell::prose(k, &fault.message).key(fault_key(page, fault)));
     }
+    if faults
+        .iter()
+        .any(|fault| fault.code == seat_controls::NO_CONTROL)
+    {
+        column = column.child(
+            Button::new("Put the answers back on a page")
+                .variant(ButtonVariant::Outline)
+                .on_press(answer_again)
+                .build(k)
+                .press_on_return()
+                .key(format!("{page}-answer-again")),
+        );
+    }
     column
+}
+
+/// Show the players' pages with the control that answers questions back on one.
+fn answer_again(s: &mut Studio) {
+    let Some(book) = s.open_book_doc() else {
+        return;
+    };
+    let zones = book.screens.player.iter().filter(|zone| zone.id != "off");
+    let pages: Vec<(String, usize)> = zones
+        .map(|zone| (zone.id.clone(), zone.blocks.len()))
+        .collect();
+    s.show_table_designer();
+    s.select_screen_face(DeskFace::Player);
+    for id in seat_controls::ANSWERS {
+        for (zone, index) in &pages {
+            let at = ScreenInsertion {
+                zone: zone.clone(),
+                index: *index,
+            };
+            if s.place_screen_block(DeskFace::Player, id, &at) {
+                return;
+            }
+        }
+    }
 }
 
 fn fault_key(page: &str, fault: &Fault) -> String {

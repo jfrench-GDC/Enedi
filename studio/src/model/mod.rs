@@ -260,6 +260,8 @@ pub struct Studio {
     pub desk_face: DeskFace,
     /// The last table state drawn on the desk.
     pub table_state: Option<serde_json::Value>,
+    /// Set once the screen has been handed to another player.
+    pub hand: crate::handover::Hand,
     pub desk_line: TextEdit,
     pub desk_invite: TextEdit,
     pub uploads: Vec<(crate::shelf_files::Reading, Upload)>,
@@ -638,6 +640,7 @@ impl Studio {
             desk: None,
             desk_face: DeskFace::Player,
             table_state: None,
+            hand: Default::default(),
             desk_line: TextEdit::new(""),
             desk_invite: TextEdit::new(""),
             uploads: Vec::new(),

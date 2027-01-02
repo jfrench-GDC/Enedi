@@ -1523,6 +1523,9 @@ fn desk_at(
     }
     if !seated && session.role != "gm" {
         state["seats"] = json!(party);
+    } else if session.role != "gm" && party.len() > 1 {
+        // Who else plays, for a screen that several of them share.
+        state["places"] = json!(party);
     }
     strip_secrets(&mut state, session.role == "gm");
     Ok((state, now))

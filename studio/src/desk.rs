@@ -47,6 +47,9 @@ pub fn panes(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> (El, El, El) {
     if s.desk_face == DeskFace::Gm && !s.editor_open {
         return crate::gm::panes(s, k, layer);
     }
+    if let Some(cover) = crate::handover::cover(s, k) {
+        return (col().w(0.0), cover, col().key("desk-cover-rail"));
+    }
     if let Some(state) = desk_state(s).filter(|_| s.desk_face == DeskFace::Player) {
         if crate::chargen::open(state) {
             return (
@@ -2135,6 +2138,9 @@ fn rail(s: &Studio, k: &Kit) -> El {
         if let Some(wait) = state.and_then(|state| roll_wait(k, state)) {
             body = body.child(wait);
         }
+        if let Some(pass) = state.and_then(|state| crate::handover::panel(s, k, state)) {
+            body = body.child(pass);
+        }
     }
     let zone = if current == "you" {
         "hero"
@@ -2183,6 +2189,10 @@ fn rail(s: &Studio, k: &Kit) -> El {
         if let Some(state) = state {
             if offer_standard_answer(s, state) {
                 body = body.child(standard_answer(s, k, state));
+            }
+            // A layout from before the check can lack the control that a question needs.
+            if let Some(authored) = authored.filter(|authored| asks_without_control(s, authored)) {
+                body = body.child(authored_actions(s, k, state, authored, false));
             }
         }
     }
@@ -3287,6 +3297,21 @@ fn reactions_placed(s: &Studio) -> bool {
         })
 }
 
+/// Whether the rules wait for this player and no page has the control to answer.
+fn asks_without_control(s: &Studio, authored: &Value) -> bool {
+    let asked = array(authored, "actions");
+    asked
+        .iter()
+        .any(|row| string(row, "id").starts_with("answer-"))
+        && !enedi_core::seat_controls::ANSWERS.iter().any(|id| {
+            player_tabs(s).iter().any(|(zone, _, _)| {
+                zone_blocks(s, DeskFace::Player, zone)
+                    .iter()
+                    .any(|block| block.id == *id)
+            })
+        })
+}
+
 /// The layout has no reaction control. The person the blow belongs to still gets one answer.
 fn offer_standard_answer(s: &Studio, state: &Value) -> bool {
     if s.desk_face != DeskFace::Player || !seated_can_answer(state) {
@@ -3992,7 +4017,7 @@ fn authored_places(s: &Studio, k: &Kit, state: &Value, authored: &Value) -> Opti
     if rows.is_empty() {
         return None;
     }
-    let seats = array(state, "seats");
+    let seats = [array(state, "seats"), array(state, "places")].concat();
     let name = |id: &str| {
         let seat = seats.iter().find(|seat| string(seat, "id") == id);
         let known = seat.map(|seat| string(seat, "name")).unwrap_or_default();

@@ -277,6 +277,7 @@ impl Studio {
         self.desk_terminal_dismissed = false;
         self.desk_reset_confirm = false;
         self.table_state = None;
+        self.hand = crate::handover::Hand::left();
         self.desk_at = None;
         self.forge_seeded = false;
         self.forge_hp = 15;
@@ -521,6 +522,7 @@ impl Studio {
         // roll already waiting before this press, stay with the Continue button.
         let throws = self.desk_face == DeskFace::Player
             && path != "/api/turn"
+            && path != "/api/seats/claim"
             && body["type"] != "continue_roll"
             && !self.roll_waits();
         let body = crate::commands::stamp(path, &body);
@@ -607,7 +609,10 @@ impl Studio {
         let notes = crate::table::take_notes();
         let any = !notes.is_empty();
         for note in notes {
-            if let Some(state) = note.state {
+            let shown = note
+                .state
+                .filter(|state| crate::handover::shows(self, state));
+            if let Some(state) = shown {
                 if self
                     .table_state
                     .as_ref()

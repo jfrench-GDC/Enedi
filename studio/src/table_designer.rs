@@ -1405,5 +1405,16 @@ mod tests {
         );
         assert_eq!(ids(&rt.state, DeskFace::Gm, "scene"), ["advance"]);
         assert_eq!(ids(&rt.state, DeskFace::Player, "off"), ["actions"]);
+        // The rules wait for that answer, so the book is not published like this. The
+        // problem leads to the control, and one press puts it back.
+        let told = rt.find("designer-compiler-NO_ANSWER_CONTROL");
+        assert!(told.is_some(), "the problem names the question");
+        let (x, y) = rt.find("designer-answer-again").expect("the repair");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+        assert_eq!(ids(&rt.state, DeskFace::Player, "play"), ["actions"]);
+        assert!(rt.find("designer-answer-again").is_none());
+        assert!(rt.find("designer-fallback").is_none());
     }
 }

@@ -32,6 +32,7 @@ mod exchange;
 mod find;
 mod gm;
 mod google;
+mod handover;
 mod hold;
 mod home;
 mod icons;
@@ -394,7 +395,9 @@ fn poll(s: &mut Studio, _time: f64, tx: &mut Tx) -> bool {
         let due = s
             .desk_at
             .is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(2));
-        if (s.table_state.is_none() || due) && s.refresh_desk() {
+        // A covered screen keeps no view, so its absence is no reason to ask again.
+        let missing = s.table_state.is_none() && s.hand.to.is_none();
+        if (missing || due) && s.refresh_desk() {
             s.desk_at = Some(web_time::Instant::now());
         }
         s.ensure_theater_tumble();

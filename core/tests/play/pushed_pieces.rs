@@ -191,3 +191,23 @@ fn a_board_that_cannot_be_played_is_not_published() {
     assert!(why(board(json!({})), json!({"surface": "other"})).contains("board that this book has"));
     assert!(why(board(json!({})), json!({"wobble": lit(3)})).contains("from 0 to 50"));
 }
+
+#[test]
+fn a_question_without_a_control_on_any_page_is_not_published() {
+    let paged = |zones: Value| {
+        let mut book = lane(board(json!({})), json!({}));
+        book["layout"] = json!({"player": zones, "gm": {"scene": ["advance"]}});
+        book
+    };
+    let hidden = paged(json!({"play": ["scene"], "off": ["authored_actions"]}));
+    let refused = enedi_core::document::compile_bundle(&hidden);
+    let why = serde_json::to_string(&refused["diagnostics"]).unwrap();
+    assert!(why.contains("Push a piece"), "{why}");
+    assert!(
+        why.contains("no page of the players can answer it"),
+        "{why}"
+    );
+    let table = seated(&paged(json!({"play": ["authored_actions"]})), 1);
+    push(&table, "ada", at(100, 100, 66));
+    assert_eq!(points(&table, "ada"), 5);
+}

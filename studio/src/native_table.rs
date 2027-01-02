@@ -1273,6 +1273,101 @@ pub mod tests {
         }
     }
 
+    /// Two players share one screen. Ada has half an answer and half a line on it when
+    /// she hands it on, and nothing of hers is there for Bram.
+    pub fn a_shared_screen_is_covered_until_the_next_player_has_it() {
+        let _desk = only_desk();
+        unsafe { std::env::set_var("ENEDI_HOST", host_bin()) };
+        let root = temp_root("studio-shared-screen");
+        let (scenario, db) = write_dock(&root);
+        let desk = start(
+            scenario.to_str().unwrap(),
+            "dock",
+            &launch(),
+            true,
+            db.to_str().unwrap(),
+        )
+        .expect("native host");
+        let studio = sit_down(desk);
+        use rune::{Env, Key, KeyEvent, Mods, Runtime, TextEdit};
+        let env = Env {
+            system_dark: true,
+            scale: 1.0,
+        };
+        let settle = |rt: &mut Runtime<crate::model::Studio>| {
+            for _ in 0..90 {
+                rt.frame(1.0 / 60.0);
+            }
+        };
+        let press = |rt: &mut Runtime<crate::model::Studio>, on: &str| {
+            let mods = Mods::default();
+            for _ in 0..400 {
+                if rt.presented_focus_key() == Some(on) {
+                    rt.key(KeyEvent {
+                        key: Key::Enter,
+                        mods,
+                    });
+                    return settle(rt);
+                }
+                rt.key(KeyEvent {
+                    key: Key::Tab,
+                    mods,
+                });
+                rt.frame(1.0 / 60.0);
+            }
+            panic!("the keyboard could not reach {on}");
+        };
+        let mut rt = Runtime::new(studio, crate::view, (1440.0, 900.0), env);
+        let seat = |s: &crate::model::Studio| {
+            (s.table_state.as_ref())
+                .and_then(|state| state["seat"].as_str().map(str::to_owned))
+                .unwrap_or_default()
+        };
+        rt.state
+            .desk_act("/api/seats/claim", json!({"seat": "ada"}));
+        read_desk(&mut rt.state, |s| seat(s) == "ada");
+        rt.state.desk_line = TextEdit::new("I hide the key");
+        rt.state.draft_mut("@pick:answer-1").text = "three".into();
+        rt.state.draft_mut("@authored-words:note").text = "the key".into();
+        rt.invalidate();
+        settle(&mut rt);
+        let on_screen = |rt: &Runtime<crate::model::Studio>| rt.find("desk-cover-here").is_some();
+        assert!(!on_screen(&rt));
+        // From the panel, by keyboard alone.
+        assert!(
+            rt.find("desk-pass-bram").is_some(),
+            "{:?}",
+            rt.state.table_state
+        );
+        press(&mut rt, "desk-pass-bram");
+        assert!(on_screen(&rt));
+        // Bram's view arrives and is not kept while Ada can still see the screen.
+        let started = Instant::now();
+        while crate::table::busy() || started.elapsed() < Duration::from_millis(600) {
+            rt.state.take_desk_note();
+            rt.state.refresh_desk();
+            assert!(rt.state.table_state.is_none());
+            thread::sleep(Duration::from_millis(30));
+        }
+        rt.invalidate();
+        settle(&mut rt);
+        assert!(on_screen(&rt));
+        assert!(rt.find("desk-pass").is_none());
+        assert_eq!(rt.state.desk_line.text, "");
+        let kept = rt.state.drafts.keys();
+        assert!(!kept.into_iter().any(|key| key.starts_with("@pick:")));
+        assert!(!rt.state.drafts.contains_key("@authored-words:note"));
+        press(&mut rt, "desk-cover-here");
+        read_desk(&mut rt.state, |s| s.table_state.is_some());
+        assert_eq!(seat(&rt.state), "bram");
+        rt.invalidate();
+        settle(&mut rt);
+        assert!(!on_screen(&rt));
+        assert!(rt.find("desk-pass-ada").is_some());
+        rt.state.desk = None;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// A number of the seated character's own, by the name the rulebook gives it.
     fn number(studio: &crate::model::Studio, id: &str) -> i64 {
         let state = studio.table_state.as_ref().unwrap();
