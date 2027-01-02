@@ -448,6 +448,22 @@ impl Map {
     /// Checks one path in order, exactly as it was given. It is never swapped for
     /// a cheaper one. A refusal names the step that failed.
     pub fn walk(&self, mover: &Mover, from: &Position, path: &[Step]) -> Result<Arrival, Refusal> {
+        self.follow(mover, from, path, true)
+    }
+
+    /// One crossing on the way to somewhere else, so the piece need not be able
+    /// to stop where it leads.
+    pub fn cross(&self, mover: &Mover, from: &Position, step: &Step) -> Result<Arrival, Refusal> {
+        self.follow(mover, from, std::slice::from_ref(step), false)
+    }
+
+    fn follow(
+        &self,
+        mover: &Mover,
+        from: &Position,
+        path: &[Step],
+        ends: bool,
+    ) -> Result<Arrival, Refusal> {
         let going = Going::new(self, mover)?;
         let mut at = self.start(from)?;
         if path.is_empty() {
@@ -501,9 +517,11 @@ impl Map {
             previous = Some(at);
             at = to;
         }
-        going
-            .stops(at)
-            .map_err(|refusal| refusal.at(path.len() - 1))?;
+        if ends {
+            going
+                .stops(at)
+                .map_err(|refusal| refusal.at(path.len() - 1))?;
+        }
         Ok(Arrival {
             place: self.places[at].id.clone(),
             cost: self.to_price(&going.kinds, &cost),

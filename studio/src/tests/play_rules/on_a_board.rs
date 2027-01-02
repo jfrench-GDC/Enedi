@@ -53,7 +53,12 @@ fn a_blank_book_moves_a_piece_and_shuts_a_crossing() {
     a.click("board-0-at-floor/1,1");
     a.click("play-boards-0-edge-floor-2,1");
     a.words("play-boards-0-edges-0-name", "Gate");
-    a.shot(1280, 1800, "/tmp/board-page.png");
+    a.words("play-board-place-tags", "door, mud");
+    a.click("play-boards-0-happens-add");
+    a.click("play-boards-0-happens-0-when-stops");
+    a.click("play-boards-0-happens-0-where-tag:mud");
+    by_keyboard(&mut a, "play-boards-0-happens-0-piece-piece");
+    a.shot(1280, 2400, "/tmp/board-page.png");
     let board = a.doc()["boards"][0].clone();
     assert_eq!(board["name"], "Yard");
     assert_eq!(
@@ -61,6 +66,14 @@ fn a_blank_book_moves_a_piece_and_shuts_a_crossing() {
         json!({"kind": "squares", "columns": 3, "rows": 2})
     );
     assert_eq!(board["edges"][0]["open"], false, "{board}");
+    assert_eq!(
+        board["happens"],
+        json!([{"id": "rule", "when": "stops", "tag": "mud", "piece": "piece",
+            "procedure": "action-1"}])
+    );
+    // Taken off again, it leaves nothing behind.
+    a.click("play-boards-0-happens-0-remove");
+    assert!(a.doc()["boards"][0]["happens"].is_null());
     assert!(a.doc()["journeys"].is_null(), "a board needs no journey");
 
     // One action moves the piece, and another opens and shuts the gate.

@@ -67,6 +67,39 @@ pub struct Board {
     /// The pieces a game starts with.
     #[serde(default)]
     pub pieces: Vec<Stock>,
+    /// The rules that a moving piece sets off.
+    #[serde(default)]
+    pub happens: Vec<Happening>,
+}
+
+/// A rule that runs when a piece moves somewhere. It looks at one place or one
+/// crossing, at every place with a tag, or, with neither, at all of them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Happening {
+    pub id: String,
+    pub when: When,
+    /// A place, or for `crosses` the id of an edge or a link.
+    #[serde(default)]
+    pub at: Option<String>,
+    /// A tag of the place, or for `crosses` a mark of the crossing.
+    #[serde(default)]
+    pub tag: Option<String>,
+    /// Only for this kind of piece.
+    #[serde(default)]
+    pub piece: Option<String>,
+    /// The procedure that runs, for the character whose piece it is.
+    pub procedure: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum When {
+    Leaves,
+    Crosses,
+    Enters,
+    /// It ends its move there.
+    Stops,
 }
 
 /// A kind of piece, and the ones each game starts with.

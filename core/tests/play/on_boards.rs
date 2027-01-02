@@ -243,3 +243,88 @@ fn a_board_that_cannot_be_played_is_refused_with_the_reason() {
         assert!(said.contains(why), "{why}: {said}");
     }
 }
+
+fn happens(when: &str, more: Value, procedure: &str) -> Value {
+    let row = json!({"id": format!("{when}-{procedure}"), "when": when, "procedure": procedure});
+    merged(row, more)
+}
+
+/// The yard with both ways open, where moving sets rules off.
+fn trapped(rows: Value, actions: Value) -> Value {
+    let mut board = yard();
+    board["layouts"][0]["spots"] = json!([{"id": "2,1", "tags": ["mud"]}]);
+    board["edges"][0]["marks"] = json!(["toll"]);
+    board["happens"] = rows;
+    crossing(actions, board)
+}
+
+fn walk_far() -> Value {
+    action("walk", json!([go(json!({"points": lit(2)}))]), json!({}))
+}
+
+fn tally(id: &str, by: i64) -> Value {
+    action(id, json!([adjust("tally", by, json!({}))]), json!({}))
+}
+
+#[test]
+fn a_piece_sets_off_rules_where_it_leaves_crosses_enters_and_stops() {
+    let authored = trapped(
+        json!([
+            happens("leaves", json!({"at": "floor/1,1"}), "one"),
+            happens("crosses", json!({"tag": "toll"}), "ten"),
+            happens("enters", json!({"tag": "mud"}), "hundred"),
+            happens("stops", json!({"piece": "pawn"}), "thousand"),
+        ]),
+        json!([
+            walk_far(),
+            tally("one", 1),
+            tally("ten", 2),
+            tally("hundred", 4),
+            tally("thousand", 8)
+        ]),
+    );
+    let table = two_seats(&authored);
+    table.play("walk", "ada", json!({}));
+    table.answer("C1 · 2 movement", "ada");
+    assert_eq!(stands(&table, "ada"), "C1");
+    assert_eq!(table.balance("tally", "ada"), 15);
+    // Bo starts elsewhere and passes neither the gate nor the mud.
+    table.play("walk", "bo", json!({}));
+    table.answer("B2 · 1 Coin", "bo");
+    assert_eq!(table.balance("tally", "bo"), 8);
+    table.proof();
+}
+
+#[test]
+fn a_rule_on_the_way_can_ask_and_can_end_the_move() {
+    let ask = json!({"op": "choice", "as": "force", "prompt": "Force the gate shut?",
+        "options": [{"id": "yes", "label": "Yes"}, {"id": "no", "label": "No"}]});
+    let authored = trapped(
+        json!([happens("leaves", json!({"at": "floor/1,1"}), "stop")]),
+        json!([
+            walk_far(),
+            action("stop", json!([ask, gate("close")]), json!({}))
+        ]),
+    );
+    let table = two_seats(&authored);
+    table.play("walk", "ada", json!({}));
+    table.answer("B1 by the gate · 1 movement", "ada");
+    assert_eq!(stands(&table, "ada"), "A1");
+    table.reload();
+    table.answer("Yes", "ada");
+    // The gate shut before the piece went through, so it stays and pays nothing.
+    assert_eq!(stands(&table, "ada"), "A1");
+    assert_eq!(table.answers("ada"), json!({}));
+    table.proof();
+}
+
+#[test]
+fn a_board_names_a_rule_that_is_missing() {
+    let authored = trapped(
+        json!([happens("crosses", json!({"at": "floor/1,1"}), "nothing")]),
+        json!([walk_far()]),
+    );
+    let said = refused_publication(&authored).to_string();
+    assert!(said.contains("choose the rule that runs"), "{said}");
+    assert!(said.contains("choose a crossing of this board"), "{said}");
+}

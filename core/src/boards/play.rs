@@ -314,16 +314,51 @@ impl Table {
         }
     }
 
-    /// Move a piece along a way, after checking every step of it once more.
-    pub fn go(&mut self, token: &str, mover: &Mover, path: &[Step]) -> Result<Arrival, String> {
-        let at = self.kept.pieces.iter().position(|row| row.id == token);
-        let at = at.ok_or("That piece is not on this board")?;
-        let from = self.kept.pieces[at].at.clone();
+    /// The rules a piece sets off by one step: the way it takes, and for the
+    /// other three the place it leaves, enters or stops on.
+    pub fn sets_off(&self, token: &Token, when: When, place: &str, by: Option<&str>) -> Vec<&str> {
+        let spot = self
+            .map
+            .place(place)
+            .ok()
+            .map(|at| &self.map.places[at].spot);
+        let links = || self.board.edges.iter().chain(&self.board.links);
+        let link = by.and_then(|by| links().find(|link| link.id == by));
+        let (id, tags) = match when {
+            When::Crosses => (by, link.map(|link| &link.marks)),
+            _ => (Some(place), spot.map(|spot| &spot.tags)),
+        };
+        let here = |row: &&Happening| {
+            row.when == when
+                && row.piece.as_ref().is_none_or(|piece| *piece == token.stock)
+                && row.at.as_deref().is_none_or(|at| Some(at) == id)
+                && (row.tag.as_ref()).is_none_or(|tag| tags.is_some_and(|tags| tags.contains(tag)))
+        };
+        let rows = self.board.happens.iter().filter(here);
+        rows.map(|row| row.procedure.as_str()).collect()
+    }
+
+    pub fn token(&self, id: &str) -> Option<&Token> {
+        self.kept.pieces.iter().find(|row| row.id == id)
+    }
+
+    /// Take one step of a way that was checked before, if it can still be taken.
+    /// Returns where it led and what that step cost.
+    pub fn take(&mut self, token: &str, mover: &Mover, step: &Step) -> Result<Arrival, String> {
+        let row = self.kept.pieces.iter_mut().find(|row| row.id == token);
+        let row = row.ok_or("That piece is not on this board")?;
+        let from = row.at.clone().ok_or("That piece is not on this board")?;
+        let taken = self.map.cross(mover, &from, step);
+        let taken = taken.map_err(|why| why.message)?;
+        row.at = Some(Position::Place(taken.place.clone()));
+        Ok(taken)
+    }
+
+    /// Check every step of a way once more, in order.
+    pub fn check(&self, token: &str, mover: &Mover, path: &[Step]) -> Result<Arrival, String> {
+        let from = self.token(token).and_then(|row| row.at.clone());
         let from = from.ok_or("That piece is not on this board")?;
-        let walked = self.map.walk(mover, &from, path);
-        let walked = walked.map_err(|why| why.message)?;
-        self.kept.pieces[at].at = Some(Position::Place(walked.place.clone()));
-        Ok(walked)
+        self.map.walk(mover, &from, path).map_err(|why| why.message)
     }
 
     /// Open a crossing, close it, or whichever it is not.
@@ -488,6 +523,9 @@ pub fn faults(document: &Value) -> Faults {
         }
         return out;
     };
+    let procedures: BTreeSet<&str> = rows(document, "procedures")
+        .filter_map(|row| row["id"].as_str())
+        .collect();
     let resources: BTreeSet<&str> = rows(document, "resources")
         .filter_map(|row| row["id"].as_str())
         .collect();
@@ -527,6 +565,31 @@ pub fn faults(document: &Value) -> Faults {
                 _ => continue,
             };
             out.push((at.clone(), text));
+        }
+        for (n, row) in board.happens.iter().enumerate() {
+            let at = format!("{at}.happens.{n}");
+            let mut wrong = |field: &str, text: &str| {
+                out.push((format!("{at}.{field}"), text.into()));
+            };
+            let mut links = board.edges.iter().chain(&board.links);
+            let found = row.at.as_ref().is_none_or(|id| match row.when {
+                When::Crosses => links.any(|link| link.id == *id),
+                _ => map.place(id).is_ok(),
+            });
+            if !found {
+                let text = match row.when {
+                    When::Crosses => "choose a crossing of this board",
+                    _ => "choose a place that is on this board",
+                };
+                wrong("at", text);
+            }
+            let stocks = || board.pieces.iter().map(|stock| &stock.id);
+            if (row.piece.as_ref()).is_some_and(|piece| !stocks().any(|id| id == piece)) {
+                wrong("piece", "choose a piece of this board");
+            }
+            if !procedures.contains(row.procedure.as_str()) {
+                wrong("procedure", "choose the rule that runs");
+            }
         }
         let mut kinds = BTreeSet::new();
         for (n, stock) in board.pieces.iter().enumerate() {
