@@ -47,8 +47,10 @@ pub const KEPT: &str = "opponents";
 pub const COLLECTION: &str = "opponents";
 /// The most that can be in play at once.
 pub const MOST: usize = 60;
-/// How often opponents may act before a player does.
+/// How much may happen in a row before a player does something, and how much more
+/// for each opponent in play.
 pub const IN_A_ROW: usize = 200;
+pub const FOR_EACH: usize = 40;
 
 type Faults = Vec<(String, &'static str)>;
 

@@ -155,7 +155,8 @@ pub(super) fn follow(mut body: Value, by: &str) -> Result<Value, String> {
     }
     stamp(&mut body, by);
     let mut by = by.to_string();
-    for _ in 0..opponents::IN_A_ROW {
+    let many = opponents::here(&body["session"]["seating"]).len() * opponents::FOR_EACH;
+    for _ in 0..opponents::IN_A_ROW + many {
         let status = body["status"].as_str().unwrap_or("");
         // An opponent whose action was called off still has its turn.
         let called_off = matches!(status, "cancelled" | "refused")
@@ -368,8 +369,9 @@ fn fall(table: &mut Value, name: &str, by: &str) -> Result<Option<Value>, String
     }
     let kind = opponents::kind_of(&table["document"], &table["seating"], name);
     let does = kind
-        .map(|kind| json_str(&kind["falls"]))
-        .unwrap_or_default();
+        .and_then(|kind| kind["falls"].as_str())
+        .unwrap_or("")
+        .to_string();
     close(table);
     let aim = if by == name { "" } else { by };
     table["aim"] = json!(aim);

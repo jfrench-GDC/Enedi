@@ -362,6 +362,29 @@ fn opponents_that_cannot_play_are_not_published() {
 }
 
 #[test]
+fn a_crowd_with_much_to_do_ends_its_phase_and_one_can_fall_without_a_word() {
+    let mut authored = gate();
+    let raider = &mut authored["procedures"]["opponents"][0];
+    raider.as_object_mut().unwrap().remove("falls");
+    raider["count"] = lit(30);
+    raider["acts"] = lit(10);
+    raider["rules"] = json!([{"id": "mend", "label": "Mend", "does": "mend"}]);
+    let table = three_seats(&authored);
+    for seat in ["ada", "bo", "cy"] {
+        table.play("end-turn", seat, json!({}));
+    }
+    assert_eq!(table.view("ada")["turn"]["round"], 2);
+    let mut less = gate();
+    let raider = &mut less["procedures"]["opponents"][0];
+    raider.as_object_mut().unwrap().remove("falls");
+    raider["starts"]["health"] = lit(3);
+    let table = three_seats(&less);
+    table.play("stab", "ada", json!({"target": "raider-1"}));
+    assert_eq!(names(&table), ["Raider 2"]);
+    assert_eq!(table.balance("gold", "ada"), 0);
+}
+
+#[test]
 fn opponents_that_never_stop_are_refused_and_nothing_changes() {
     let mut authored = gate();
     // The players are out of the order, and a raider's turn gives it another.
