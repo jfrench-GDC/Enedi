@@ -21,6 +21,8 @@ mod cards;
 mod changes;
 #[path = "procedure_endings.rs"]
 mod endings;
+#[path = "procedure_world.rs"]
+mod opposing;
 #[path = "procedure_rounds.rs"]
 mod rounds;
 #[path = "procedure_teams.rs"]
@@ -1083,6 +1085,7 @@ const TOPICS: &[(&str, &str)] = &[
     ("turns", "Setup and turns"),
     ("boards", "Boards"),
     ("teams", "Teams and roles"),
+    ("opponents", "Opponents"),
     ("scoring", "Scoring"),
     ("changes", "Changing values"),
     ("travel", "Travel"),
@@ -1301,7 +1304,7 @@ fn write(s: &mut Studio, path: &str, value: Option<Value>) {
     put(&mut doc, &steps, value);
     if !matches!(
         steps[0],
-        "turns" | "boards" | "scoring" | "tricks" | "setup" | "table"
+        "turns" | "boards" | "opponents" | "scoring" | "tricks" | "setup" | "table"
     ) {
         doc["journeys"]["version"] = json!(journeys::VERSION);
     }
@@ -2574,6 +2577,8 @@ pub(super) fn page(s: &Studio, k: &Kit) -> El {
         body = body.child(rounds::page(s, k, &doc));
     } else if open == "boards" {
         body = body.child(boards::page(s, k, &doc));
+    } else if open == "opponents" {
+        body = body.child(opposing::page(s, k, &doc));
     } else if open == "scoring" {
         body = body.child(endings::page(s, k, &doc));
     } else if open == "teams" {
@@ -3036,6 +3041,7 @@ fn offer_row(s: &Studio, k: &Kit, seat: &str, offer: &Value) -> El {
 fn screen(k: &Kit, panel: &Value) -> El {
     let mut lines: Vec<String> = Vec::new();
     lines.extend(panel["turn"]["says"].as_str().map(str::to_string));
+    lines.extend(crate::opponent_list::lines(&panel["opponents"]));
     lines.extend(crate::score_sheet::lines(&panel["score"]));
     lines.extend(rows_of(&panel["table"]).map(|row| crate::desk::place_line(row, &pretty)));
     let journey = &panel["journey"];
