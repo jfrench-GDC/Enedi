@@ -192,7 +192,7 @@ impl Runner {
             let held = row["held"] == true;
             if !holds {
                 if held {
-                    self.give(&good, &giver, amount)?;
+                    self.deliver(&row, None)?;
                 }
                 self.tell_trade(json!({"does": "over", "terms": terms}));
                 continue;
@@ -201,15 +201,7 @@ impl Runner {
             let stock = self.stock(std::slice::from_ref(&giver), &goods)?;
             let has = stock.values().next().map_or(0, |own| own.has);
             if held || has >= amount {
-                // What the taker has no room for stays with the giver.
-                let stock = self.stock(std::slice::from_ref(&taker), &goods)?;
-                let fits = stock.values().next().map_or(0, |own| own.room).min(amount);
-                let back = if held { amount - fits } else { -fits };
-                for (seat, amount) in [(&giver, back), (&taker, fits)] {
-                    if amount != 0 {
-                        self.give(&good, seat, amount)?;
-                    }
-                }
+                self.deliver(&row, Some(&taker))?;
                 self.tell_trade(json!({"does": "kept", "terms": terms}));
                 continue;
             }
@@ -226,6 +218,33 @@ impl Runner {
             }
             return Ok("push");
         }
+    }
+
+    /// Hand over what was promised or put down. What the taker has no room for stays
+    /// with the giver, and a deposit that neither has room for stays put down.
+    fn deliver(&mut self, row: &Value, taker: Option<&str>) -> Result<(), String> {
+        let (good, giver) = (json_str(&row["good"]), json_str(&row["from"]));
+        let goods = [json!({ "id": good })];
+        let held = row["held"] == true;
+        let mut left = row["n"].as_i64().unwrap_or(0);
+        for seat in taker.into_iter().chain(held.then_some(&*giver)) {
+            let stock = self.stock(&[seat.to_string()], &goods)?;
+            let fits = stock.values().next().map_or(0, |own| own.room).min(left);
+            if fits <= 0 {
+                continue;
+            }
+            if !held {
+                self.give(&good, &giver, -fits)?;
+            }
+            self.give(&good, seat, fits)?;
+            left -= fits;
+        }
+        if held && left > 0 {
+            let mut rest = row.clone();
+            rest["n"] = json!(left);
+            self.promises.push(rest);
+        }
+        Ok(())
     }
 
     /// Go on as another seat, and remember whose action it is.

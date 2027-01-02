@@ -310,6 +310,31 @@ fn what_the_taker_has_no_room_for_stays_with_the_giver() {
 }
 
 #[test]
+fn a_deposit_nobody_has_room_for_stays_put_down() {
+    let table = seated(&market(
+        ["coin", "wood"],
+        json!({"later": "deposit"}),
+        json!({}),
+    ));
+    on_credit(&table);
+    for (seat, times) in [("ada", 6), ("bo", 4)] {
+        for _ in 0..times {
+            table.play("earn", seat, json!({}));
+        }
+    }
+    assert_eq!(has(&table, "coin"), json!([8, 9, 5]));
+    table.play("call-in", "cy", json!({}));
+    assert_eq!(has(&table, "coin"), json!([9, 9, 5]));
+    table.reload();
+    table.play("spend", "ada", json!({}));
+    table.play("call-in", "cy", json!({}));
+    assert_eq!(has(&table, "coin"), json!([6, 9, 5]), "two were left");
+    table.play("call-in", "cy", json!({}));
+    assert_eq!(has(&table, "coin"), json!([6, 9, 5]));
+    table.proof();
+}
+
+#[test]
 fn a_private_trade_is_heard_of_and_its_terms_are_not() {
     let table = seated(&market(
         ["grain", "salt"],
