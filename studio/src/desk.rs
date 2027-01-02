@@ -683,10 +683,10 @@ fn kicker_line(k: &Kit, value: &str) -> El {
     text(value.to_owned())
         .font(TextStyle {
             weight: 650.0,
-            size: 11.0,
+            size: 13.0,
             ..k.ty.small
         })
-        .color(shell::color("#C6A15A"))
+        .color(shell::dark_kicker())
         .wrap()
         .w_full()
         .min_w(0.0)
@@ -845,7 +845,7 @@ fn story(s: &Studio, k: &Kit) -> El {
         }
         return page
             .child(opening)
-            .child(composer(s, k).w_full().max_w(720.0));
+            .child(composer(s, k).w_full().max_w(608.0));
     }
     // The person running the table has no seat to choose.
     if s.desk_face == DeskFace::Player
@@ -917,6 +917,7 @@ fn story(s: &Studio, k: &Kit) -> El {
             .grow(1.0)
             .min_h(0.0)
             .clip_soft(0.0)
+            .justify_end()
             .scroll(ScrollSpec { stick_bottom: true })
             .child(transcript(s, k)),
     );
@@ -947,7 +948,7 @@ fn story(s: &Studio, k: &Kit) -> El {
     if let Some(foes) = foe_cards(s, k, state) {
         page = page.child(foes);
     }
-    page.child(composer(s, k).w_full().max_w(720.0))
+    page.child(composer(s, k).w_full().max_w(608.0))
 }
 
 /// The foes in the fight, face up above the line the player types on.
@@ -1891,40 +1892,36 @@ fn plain_face(k: &Kit, shown: &str) -> El {
 
 fn story_switch(k: &Kit, log: bool) -> El {
     row()
-        .gap(2.0)
-        .padding(3.0)
-        .radius(999.0)
-        .border(1.0, shell::color("#C6A15A").alpha(0.55))
-        .fill(shell::color("#121A24").alpha(0.92))
-        .child(story_mode(k, "Narrative", !log, "narrative"))
+        .w_full()
+        .max_w(608.0)
+        .gap(24.0)
+        .border_sides([0.0, 0.0, 1.0, 0.0], crate::parts::line(k))
+        .role("tablist")
+        .child(story_mode(k, "Story", !log, "narrative"))
         .child(story_mode(k, "Log", log, "log"))
 }
 
+/// One of the two views of the story: plain words, a red line under the open one.
 fn story_mode(k: &Kit, label: &str, on: bool, mode: &'static str) -> El {
     col()
-        .min_h(30.0)
-        .px(14.0)
-        .center()
-        .radius(999.0)
-        .fill(if on {
-            shell::color("#C6A15A")
-        } else {
-            shell::color("#121A24").alpha(0.0)
-        })
+        .h(crate::parts::CONTROL_H)
+        .justify_between()
+        .role("tab")
+        .label(label.to_owned())
+        .checked(on)
+        .focusable(true)
+        .press_on_return()
+        .child(el().h(3.0))
         .child(
-            text(label.to_uppercase())
-                .font(TextStyle {
-                    weight: 650.0,
-                    size: 11.0,
-                    tracking: 1.1,
-                    ..k.ty.small
-                })
-                .color(if on {
-                    shell::color("#1a0a00")
-                } else {
-                    shell::color("#C4B7A4")
-                }),
+            text(label.to_owned())
+                .font(crate::parts::Type::Label.style(k))
+                .color(if on { shell::bone() } else { shell::muted() }),
         )
+        .child(el().h(3.0).w_full().fill(if on {
+            shell::brass()
+        } else {
+            shell::bone().alpha(0.0)
+        }))
         .on_press(move |s: &mut Studio| s.set_desk_story(mode))
         .key(if mode == "log" {
             "log-view"
@@ -2121,7 +2118,10 @@ fn rail(s: &Studio, k: &Kit) -> El {
         .pl(if play_page { 12.0 } else { 16.0 })
         .pr(inset_r)
         .pb(if play_page { 12.0 } else { 16.0 });
-    if s.desk_face == DeskFace::Player || s.editor_open {
+    // With no GM desk to switch to, a lone "Player" chip says nothing: the sound
+    // button moves up beside the panel's tabs and the row goes.
+    let lone_player = lone_player(s);
+    if (s.desk_face == DeskFace::Player || s.editor_open) && !lone_player {
         body = body.child(faces(s, k));
     }
     if s.desk_face == DeskFace::Player {
@@ -2283,12 +2283,20 @@ fn rail(s: &Studio, k: &Kit) -> El {
                 .child(on),
         );
     }
-    row()
+    col()
         .w_full()
         .h_full()
         .min_h(0.0)
-        .child(icon_rail(s, k, &tabs, &current))
-        .child(page.grow(1.0).min_w(0.0))
+        .fill(shell::ink_deep())
+        .child(icon_rail(s, k, &tabs, &current, lone_player))
+        .child(page.grow(1.0).min_h(0.0).min_w(0.0))
+}
+
+/// A seated host whose table has no GM desk to look at.
+fn lone_player(s: &Studio) -> bool {
+    s.desk_face == DeskFace::Player
+        && s.gm_screen_hidden()
+        && !s.desk.as_ref().is_some_and(|desk| desk.is_guest())
 }
 
 fn pinned_split(key: &str) -> El {
@@ -4219,7 +4227,7 @@ fn actions_block(s: &Studio, k: &Kit, state: &Value) -> Option<El> {
     {
         any = true;
         column = column.child(
-            play_face(k, "Look around", "", Face::Next)
+            play_face(k, "Look around", "", Face::Ready)
                 .on_press(|s: &mut Studio| s.desk_act("/api/glance", serde_json::json!({})))
                 .key("desk-look"),
         );
@@ -5179,8 +5187,13 @@ fn play_face(k: &Kit, title: &str, hint: &str, face: Face) -> El {
         face
     };
     let next = face == Face::Next;
+    // An action that can't be taken is an outline on the table, with what it needs in
+    // the table's own second colour: dimming a cream button left that line unreadable.
+    let short = face == Face::Short;
     let (ink, soft) = if next {
         (shell::bone(), shell::bone().alpha(0.86))
+    } else if short {
+        (shell::muted(), shell::muted())
     } else {
         (crate::paper::ink(), crate::paper::soft())
     };
@@ -5190,7 +5203,7 @@ fn play_face(k: &Kit, title: &str, hint: &str, face: Face) -> El {
         .radius(8.0)
         .fill(match face {
             Face::Next => shell::brass(),
-            Face::Short => shell::bone().alpha(0.42),
+            Face::Short => shell::bone().alpha(0.0),
             _ => shell::bone(),
         })
         .center()
@@ -5208,6 +5221,9 @@ fn play_face(k: &Kit, title: &str, hint: &str, face: Face) -> El {
         );
     if face == Face::Picked {
         el = el.border(2.0, shell::brass());
+    }
+    if short {
+        el = el.border(1.0, shell::bone().alpha(0.28));
     }
     if !hint.is_empty() {
         el = el.child(
@@ -8145,69 +8161,72 @@ fn face_button(k: &Kit, label: &str, key: &str, on: bool, face: DeskFace) -> El 
         .key(key)
 }
 
-fn icon_rail(s: &Studio, k: &Kit, tabs: &[(String, String, String)], current: &str) -> El {
-    let _ = k;
+fn icon_rail(
+    s: &Studio,
+    k: &Kit,
+    tabs: &[(String, String, String)],
+    current: &str,
+    sound: bool,
+) -> El {
     let pack_unread = s.table_state.as_ref().map(pack_unread_count).unwrap_or(0);
-    let mut line = col()
-        .w(52.0)
-        .grow(0.0)
-        .h_full()
-        .items_center()
-        .justify_center()
-        .gap(6.0)
-        .py(12.0)
-        .px(6.0)
-        .border_sides([0.0, 1.0, 0.0, 0.0], shell::color("#E8DCC8").alpha(0.10));
+    // The panel's pages, across its top, each with its name under its mark.
+    let mut line = row()
+        .w_full()
+        .items_stretch()
+        .px(12.0)
+        .border_sides([0.0, 0.0, 1.0, 0.0], crate::parts::line(k))
+        .role("tablist")
+        .key("rail-tabs");
     for (id, label, icon_ref) in tabs {
         let tab = id.clone();
         let on = id == current;
-        let ink = if on {
-            shell::color("#C6A15A")
-        } else {
-            shell::color("#C4B7A4")
-        };
+        let ink = if on { shell::bone() } else { shell::muted() };
         let custom = crate::pictures::open_scenario_art(icon_ref);
         let mark = if let Some(pixels) = custom.as_ref() {
             rune::el()
-                .size(22.0, 22.0)
-                .radius(4.0)
+                .size(20.0, 20.0)
                 .clip_soft(0.0)
                 .pixels_fit(pixels, rune::SurfaceFit::Fill)
                 .a11y_hidden()
         } else {
-            icon(rail_mark(id), 22.0).color(ink).a11y_hidden()
+            icon(rail_mark(id), 20.0).color(ink).a11y_hidden()
         };
         let pulse = *s.rail_pulse.get(id).unwrap_or(&0);
         let badge = rail_badge(id, pulse, pack_unread);
         let mut slot = col()
-            .w_full()
-            .size(40.0, 40.0)
+            .grow(1.0)
+            .min_w(0.0)
+            .min_h(56.0)
+            .pt(8.0)
+            .gap(4.0)
             .items_center()
-            .justify_center()
-            .radius(8.0)
-            .fill(if on {
-                shell::color("#E8DCC8").alpha(0.06)
-            } else {
-                shell::color("#121A24").alpha(0.0)
-            })
-            .border(
-                1.0,
-                if on {
-                    shell::color("#C6A15A")
-                } else {
-                    shell::color("#E8DCC8").alpha(0.0)
-                },
+            .justify_between()
+            .child(mark)
+            .child(
+                text(label.clone())
+                    .font(crate::parts::Type::Fine.style(k))
+                    .color(ink),
             )
-            .child(mark);
+            .child(el().h(3.0).w_full().fill(if on {
+                shell::brass()
+            } else {
+                shell::bone().alpha(0.0)
+            }));
         if let Some(chip) = badge {
-            slot = slot.child(chip.pin(None, Some(2.0), Some(2.0), None));
+            slot = slot.child(chip.pin(None, Some(4.0), Some(8.0), None));
         }
         line = line.child(
             slot.on_press(move |s: &mut Studio| s.set_desk_tab(&tab))
                 .key(format!("rail-{id}"))
-                .label(label.clone())
-                .help(label.clone()),
+                .role("tab")
+                .checked(on)
+                .focusable(true)
+                .press_on_return()
+                .label(label.clone()),
         );
+    }
+    if sound {
+        line = line.child(col().justify_center().pl(8.0).child(table_mute(s, k)));
     }
     line
 }
@@ -9983,7 +10002,6 @@ fn engine_line(k: &Kit, body: &str) -> El {
             ..k.ty.body
         })
         .color(shell::color("#e7d3b0"))
-        .align(Align::Center)
         .wrap()
         .w_full()
         .min_w(0.0)

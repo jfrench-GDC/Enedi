@@ -8670,6 +8670,94 @@ mod tests {
         shoot(&mut rt, "procedure");
     }
 
+    #[test]
+    #[ignore]
+    fn shoot_review_extra() {
+        use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer};
+        let dir = "/tmp/extra";
+        std::fs::create_dir_all(dir).expect("folder");
+        let gpu = Gpu::headless();
+        let fonts = |rt: &mut Runtime<Studio>| {
+            for font in [
+                &include_bytes!("../assets/fonts/IMFeENrm28P.ttf")[..],
+                include_bytes!("../assets/fonts/IMFeENsc28P.ttf"),
+                include_bytes!("../assets/fonts/Alegreya-Regular.ttf"),
+                include_bytes!("../assets/fonts/Alegreya-Medium.ttf"),
+            ] {
+                rt.add_font(font.to_vec());
+            }
+            rt.set_font_families("Alegreya", "ui-monospace");
+        };
+        let shot = |rt: &mut Runtime<Studio>, w: u32, h: u32, scale: u32, name: &str| {
+            let mut renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
+            let target = Offscreen::new(&gpu.device, w * scale, h * scale);
+            rt.invalidate();
+            for _ in 0..40 {
+                rt.frame(1.0 / 30.0);
+            }
+            renderer.render_runtime_to_offscreen(&gpu.device, &gpu.queue, &target, rt);
+            let rgba = target.read(&gpu.device);
+            let path = format!("{dir}/{name}.png");
+            rune::render::write_png(std::path::Path::new(&path), w * scale, h * scale, &rgba)
+                .expect("png");
+        };
+        let scenes: Vec<(&str, fn(&mut Studio))> = vec![
+            ("fight", demo::fight),
+            ("fight-journal", demo::fight_journal),
+            ("chargen", demo::chargen),
+            ("characters", demo::characters),
+            ("gm-story", demo::gm),
+            ("gm-foe", demo::gm_foe),
+            ("submit", demo::submit),
+        ];
+        for (name, scene) in scenes {
+            let env = Env {
+                system_dark: true,
+                scale: 2.0,
+            };
+            let mut rt = Runtime::new(Studio::sample(), view, (1440.0, 900.0), env);
+            fonts(&mut rt);
+            rt.frame(0.0);
+            scene(&mut rt.state);
+            shot(&mut rt, 1440, 900, 2, &format!("scene-{name}"));
+        }
+        for (name, state) in [
+            (
+                "dicebound",
+                include_str!("../assets/demo/play-dicebound.json"),
+            ),
+            ("coc7", include_str!("../assets/demo/play-coc7.json")),
+        ] {
+            for (w, h, scale) in [(1440u32, 900u32, 2u32), (1100, 640, 1), (390, 844, 2)] {
+                let mut rt = playing(state, (w as f32, h as f32), scale as f32);
+                fonts(&mut rt);
+                shot(&mut rt, w, h, scale, &format!("play-{name}-{w}"));
+            }
+        }
+        for (name, w, h) in [("small", 1024u32, 700u32), ("phone", 390, 844)] {
+            for page in ["board", "engine"] {
+                let env = Env {
+                    system_dark: true,
+                    scale: 2.0,
+                };
+                let mut rt = Runtime::new(Studio::sample(), view, (w as f32, h as f32), env);
+                fonts(&mut rt);
+                rt.frame(0.0);
+                match page {
+                    "board" => {
+                        rt.state.show_custom();
+                        rt.state.open_board();
+                    }
+                    _ => {
+                        rt.state.duplicate_ruleset("dicebound");
+                        rt.state.show_design(model::DesignTool::Engine);
+                    }
+                }
+                shot(&mut rt, w, h, 2, &format!("size-{name}-{page}"));
+            }
+        }
+    }
+
     /// The frame in a small window, a laptop's and a phone's.
     /// `cargo test shoot_frame_sizes -- --ignored`.
     #[test]
