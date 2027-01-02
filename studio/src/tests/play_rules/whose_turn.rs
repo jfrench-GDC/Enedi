@@ -134,7 +134,10 @@ fn a_blank_book_gives_a_turn_and_takes_one_away() {
     );
     // Without phases there is no turn to change, and the check says so.
     let saved = save_book(a.0.state.open_book_doc().unwrap());
-    assert!(saved.to_string().contains("Turns page"), "{saved}");
+    assert!(
+        saved.to_string().contains("Setup and turns page"),
+        "{saved}"
+    );
     choose(&mut a, format!("{step}/do"), "end_round");
     assert_eq!(steps(&a)[first], json!({"op": "turn", "do": "end_round"}));
 
@@ -196,4 +199,48 @@ fn a_blank_book_limits_a_kind_of_action_and_makes_one_a_must() {
     a.topic("turns");
     a.click("play-turns-kinds-0-remove");
     assert!(a.doc()["turns"]["kinds"].is_null());
+}
+
+#[test]
+fn a_game_says_who_can_play_and_each_deal_who_it_is_for() {
+    let mut a = super::who_answers::asking();
+    a.0.set_viewport(VIEW, 1.0);
+    a.0.state.show_engine_values();
+    a.0.state.inspector.set_open(false);
+    a.0.invalidate();
+    settle(&mut a.0);
+    a.tab("play");
+    a.topic("turns");
+    a.number("play-setup-min", 4);
+    by_keyboard(&mut a, "play-setup-first-random");
+    by_keyboard(&mut a, "play-setup-variants-add");
+    a.words("play-setup-variants-0-label", "Quick game");
+    a.shot(1280, 1200, "/tmp/setup-page.png");
+    assert_eq!(
+        a.doc()["setup"],
+        json!({"players": {"min": 4}, "first": "random",
+            "variants": [{"id": "variant", "label": "Quick game"}]})
+    );
+    // Three characters sit at this table, so it does not open.
+    a.topic("try");
+    a.click("play-try-variant-variant");
+    a.click("play-try-start");
+    let words = told(&a);
+    assert!(
+        words.contains("This game is for 4 to 20 players"),
+        "{words}"
+    );
+    a.topic("turns");
+    a.number("play-setup-min", 2);
+    a.topic("try");
+    a.click("play-try-start");
+    assert!(!told(&a).contains("This game is for"));
+    let saved = save_book(a.0.state.open_book_doc().unwrap());
+    assert_eq!(saved["compiled"]["ok"], true, "{}", saved["compiled"]);
+    // What nobody set is not kept.
+    a.topic("turns");
+    a.click("play-setup-variants-0-remove");
+    a.click("play-setup-first-seat");
+    a.words("play-setup-min", "");
+    assert!(a.doc().get("setup").is_none(), "{}", a.doc()["setup"]);
 }

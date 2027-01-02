@@ -122,6 +122,7 @@ const DOC_KEYS: &[&str] = &[
     "instruments",
     "journeys",
     "turns",
+    "setup",
 ];
 const PROC_KEYS: &[&str] = &[
     "id",
@@ -574,6 +575,9 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
         if let Some(id) = row.get("id").and_then(Value::as_str) {
             known.insert(id.to_string(), row);
         }
+    }
+    for (at, text) in crate::setup::faults(document) {
+        diags.push(diag(&at, &text));
     }
     for (at, text) in crate::turns::step_faults(document) {
         diags.push(diag(&at, text));

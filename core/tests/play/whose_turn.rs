@@ -294,7 +294,7 @@ fn a_turn_step_needs_turns_to_change() {
         .remove("turns");
     let said = text(refused_publication(&broken));
     assert!(
-        said.contains("add a phase on the Turns page first"),
+        said.contains("add a phase on the Setup and turns page first"),
         "{said}"
     );
     let mut broken = parlour();

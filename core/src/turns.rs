@@ -552,7 +552,7 @@ pub fn step_faults(document: &Value) -> Vec<(String, &'static str)> {
                     out.push((format!("{at}.kind"), "choose a kind of action"));
                 }
                 if !used(document) {
-                    out.push((at.clone(), "add a phase on the Turns page first"));
+                    out.push((at.clone(), "add a phase on the Setup and turns page first"));
                 }
             }
             for key in ["steps", "then", "else"] {

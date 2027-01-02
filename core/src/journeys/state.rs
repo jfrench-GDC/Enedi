@@ -688,6 +688,11 @@ fn seed_of(state: &State) -> String {
         .unwrap_or_default()
 }
 
+fn str_at_state(state: &State, key: &str) -> String {
+    let text = state.get(key).and_then(Value::as_str);
+    text.unwrap_or("").to_string()
+}
+
 /// The part of a table an opening writes to.
 pub(crate) struct Opening<'a> {
     pub state: &'a mut State,
@@ -714,8 +719,16 @@ pub(crate) fn open(book: &Journeys, doc: &Value, at: &mut Opening) {
             }
         }
     };
+    let variant = str_at_state(at.state, "variant");
+    let players = (at.state.get("cast").and_then(Value::as_object)).map_or(0, |cast| {
+        cast.values().filter(|row| row["kind"] == "pc").count()
+    });
     let deal = |zones: &mut Map<String, Value>, actor: &str, whole_table: bool| {
-        for row in &cards.deals {
+        for row in cards
+            .deals
+            .iter()
+            .filter(|row| row.applies(players, &variant))
+        {
             if whole_table == personal(&row.to) || (whole_table && personal(&row.from)) {
                 continue;
             }

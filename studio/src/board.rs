@@ -2160,6 +2160,7 @@ mod tests {
             art: String::new(),
             starting: "a".into(),
             ending: "d".into(),
+            variant: String::new(),
             places,
             people: vec![],
             items: vec![],

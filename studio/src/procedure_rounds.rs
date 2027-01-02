@@ -1,4 +1,5 @@
-//! The Turns page: the phases of a round, and who acts in each.
+//! The Turns page: what a table needs to start, the phases of a round, and who
+//! acts in each.
 //!
 //! A book that lists none keeps one End turn button for the whole table.
 use super::*;
@@ -29,6 +30,12 @@ const SPANS: &[(&str, &str)] = &[
     ("turn", "Each turn"),
     ("phase", "Each phase"),
     ("round", "Each round"),
+];
+
+/// Who takes the first turn of a game.
+const FIRST: &[(&str, &str)] = &[
+    ("seat", "Whoever sits first"),
+    ("random", "Anyone, by chance"),
 ];
 
 /// Buttons for one choice out of a few. The first one is kept as no value.
@@ -346,6 +353,77 @@ fn card(
     body.child(line)
 }
 
+/// Keep one part of the setup. A book that says nothing about it keeps none.
+fn set_up(s: &mut Studio, part: &str, value: Option<Value>) {
+    let mut held = read(s, "setup");
+    let steps: Vec<&str> = part.split('/').collect();
+    put(&mut held, &steps, value);
+    if let Some(parts) = held.as_object_mut() {
+        parts.retain(|_, part| *part != json!({}) && *part != json!([]));
+    }
+    let kept = held.as_object().is_some_and(|parts| !parts.is_empty());
+    rewrite(s, "setup", kept.then_some(held));
+}
+
+/// What a table needs before the first turn: players, variants and who starts.
+fn start(s: &Studio, k: &Kit) -> El {
+    let held = read(s, "setup");
+    let number = |part: &'static str, label: &str| {
+        let key = format!("play-setup-{part}");
+        let now = held["players"][part].as_i64();
+        pickers::number_opt(k, s, &key, label, now, 1..=20, true, move |s, n| {
+            set_up(s, &format!("players/{part}"), n.map(|n| json!(n)));
+        })
+    };
+    let first = held["first"].as_str().unwrap_or("seat");
+    let mut who = row().w_full().gap(6.0).flex_wrap();
+    for (id, name) in FIRST {
+        let key = format!("play-setup-first-{id}");
+        who = who.child(press(k, name, key, *id == first, move |s| {
+            set_up(s, "first", (*id != "seat").then(|| json!(id)));
+        }));
+    }
+    let mut body = pickers::card(k, "Before the first turn", "play-setup")
+        .child(paper::support(
+            k,
+            "A table that does not fit is refused before anything is dealt.",
+        ))
+        .child(number("min", "Fewest players (empty for one)"))
+        .child(number("max", "Most players (empty for no limit)"))
+        .child(paper::label(k, "Who starts"))
+        .child(who)
+        .child(paper::label(k, "Variants"))
+        .child(paper::support(
+            k,
+            "Another way to play the same game. Each opening deal under Card play can be for one variant, or for some numbers of players.",
+        ));
+    let variants: Vec<Value> = held["variants"].as_array().cloned().unwrap_or_default();
+    for (at, variant) in variants.iter().enumerate() {
+        let name = variant["label"].as_str().unwrap_or("");
+        let path = format!("setup/variants/{at}/label");
+        body = body.child(typed(s, k, &path, "Name", name)).child(press(
+            k,
+            &format!("Remove {name}"),
+            format!("play-setup-variants-{at}-remove"),
+            false,
+            move |s| set_up(s, &format!("variants/{at}"), None),
+        ));
+    }
+    body.child(press(
+        k,
+        "Add a variant",
+        "play-setup-variants-add",
+        false,
+        move |s| {
+            let mut rows = variants.clone();
+            let id = fresh(&rows, "variant");
+            let label = format!("Variant {}", rows.len() + 1);
+            rows.push(json!({"id": id, "label": label}));
+            set_up(s, "variants", Some(json!(rows)));
+        },
+    ))
+}
+
 pub(super) fn page(s: &Studio, k: &Kit, doc: &Value) -> El {
     let rows = phases(s);
     let mut body = col().w_full().min_w(0.0).gap(12.0).child(paper::support(
@@ -362,7 +440,7 @@ pub(super) fn page(s: &Studio, k: &Kit, doc: &Value) -> El {
     }
     body = body.child(press(k, "Add a phase", "play-turns-add", true, add));
     if rows.is_empty() {
-        return body;
+        return body.child(start(s, k));
     }
     let rows = kinds(s);
     body = body.child(paper::label(k, "Kinds of action"));
@@ -382,4 +460,5 @@ pub(super) fn page(s: &Studio, k: &Kit, doc: &Value) -> El {
         rows.is_empty(),
         add_kind,
     ))
+    .child(start(s, k))
 }

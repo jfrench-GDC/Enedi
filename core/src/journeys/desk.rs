@@ -30,6 +30,7 @@ pub struct Desk {
     document: Value,
     people: Vec<Person>,
     seed: String,
+    variant: String,
     state: Map<String, Value>,
     facts: BTreeMap<String, BTreeSet<String>>,
     /// The question a player still has to answer.
@@ -55,6 +56,18 @@ impl Desk {
             seed: seed.into(),
             ..Self::default()
         })
+    }
+
+    /// Play this variant, or the plain game. A table these rules cannot serve is
+    /// refused here, before anything is dealt.
+    pub fn set_up(mut self, variant: &str) -> Result<Self, String> {
+        match crate::setup::refuses(&self.document, self.seats().len(), variant) {
+            Some(why) => Err(why),
+            None => {
+                self.variant = variant.into();
+                Ok(self)
+            }
+        }
     }
 
     /// The document with every pile as this table opens it: shuffled and dealt.
@@ -115,6 +128,9 @@ impl Desk {
     fn journey(&self) -> Value {
         let mut journey = self.state.get("journey").cloned().unwrap_or(json!({}));
         journey["seed"] = json!(self.seed);
+        if !self.variant.is_empty() {
+            journey["variant"] = json!(self.variant);
+        }
         journey["cast"] = Value::Object(
             self.people
                 .iter()
@@ -130,11 +146,15 @@ impl Desk {
     }
 
     fn seats(&self) -> Vec<&str> {
-        self.people
+        let players = self.people.iter().filter(|person| person.kind == "pc");
+        let mut seats: Vec<&str> = players.map(|person| person.id.as_str()).collect();
+        let names: Vec<String> = seats.iter().map(|seat| seat.to_string()).collect();
+        let order = crate::setup::seated(&self.document, &self.seed, &names);
+        let first = seats
             .iter()
-            .filter(|person| person.kind == "pc")
-            .map(|person| person.id.as_str())
-            .collect()
+            .position(|seat| order.first().is_some_and(|first| first == seat));
+        seats.rotate_left(first.unwrap_or(0));
+        seats
     }
 
     /// What each seat's dice are now. Nobody here has a sheet to bring them on.

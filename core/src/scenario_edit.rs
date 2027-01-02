@@ -36,6 +36,7 @@ const EDITABLE: &[&str] = &[
     "journal",
     "reactions",
     "play",
+    "variant",
 ];
 
 pub const RULES_STAY: &str =
@@ -86,6 +87,7 @@ const LISTS: &[&str] = &[
 
 /// What a list of edits may set whole.
 const WORDS: &[&str] = &[
+    "variant",
     "title",
     "description",
     "setup",

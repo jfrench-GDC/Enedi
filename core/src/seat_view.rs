@@ -249,6 +249,14 @@ fn up(view: &Value, seat: &str) -> Option<bool> {
         .then(|| crate::offers::amount(view, id, seat) > out_at)
 }
 
+/// What this table's chance goes by.
+fn seed(campaign: &Value) -> Value {
+    match &campaign["seed"] {
+        Value::Null => campaign["id"].clone(),
+        seed => json!(seed.to_string()),
+    }
+}
+
 /// The saved journey, with who is here. The rules open it and move it on.
 fn journey(campaign: &Value, session: &Value, people: &[Value]) -> Value {
     let mut journey = match &session["journey"] {
@@ -256,10 +264,10 @@ fn journey(campaign: &Value, session: &Value, people: &[Value]) -> Value {
         _ => json!({}),
     };
     if journey["seed"].is_null() {
-        journey["seed"] = match &campaign["seed"] {
-            Value::Null => campaign["id"].clone(),
-            seed => json!(seed.to_string()),
-        };
+        journey["seed"] = seed(campaign);
+    }
+    if let Some(variant) = campaign["scenario"]["variant"].as_str() {
+        journey["variant"] = json!(variant);
     }
     // Nobody waits on a foe that only the fallen face.
     let state = json!({"resources": by_id(&session["document"], "resources"),
@@ -293,6 +301,8 @@ pub fn session(campaign: &Value, session: &Value) -> Result<Value, String> {
     }
     if crate::questions::used(&session["document"]) || crate::turns::used(&session["document"]) {
         let seats = scenario_play::seats(campaign);
+        let seed = seed(campaign).to_string();
+        let seats = crate::setup::seated(&session["document"], &seed, &seats);
         session["seating"] = crate::seats::seating(&session["seating"], &seats);
     }
     if !session["pause"].is_object() {
