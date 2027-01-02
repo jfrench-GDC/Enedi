@@ -78,7 +78,7 @@ fn only_the_seat_that_was_asked_can_answer() {
     assert_eq!(keys(&answers), json!(["Yes", "No"]));
     for seat in ["ada", "bo"] {
         table.refuse(answers["Yes"].s(), seat, json!({}));
-        let seen = text(&table.engine.ask(seat, "/api/state"));
+        let seen = text(table.engine.ask(seat, "/api/state"));
         assert!(!seen.contains("Will you?"), "{seat} was shown the question");
     }
     table.answer("Yes", "cy");
@@ -267,7 +267,7 @@ fn the_same_step_serves_a_game_with_other_words() {
 #[test]
 fn a_question_that_cannot_work_is_not_published() {
     let said = |steps: Value, parts: Value| {
-        text(&refused_publication(&book(
+        text(refused_publication(&book(
             "broken",
             json!([action("try", steps, json!({}))]),
             parts,

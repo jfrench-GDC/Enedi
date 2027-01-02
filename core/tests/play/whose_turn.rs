@@ -158,7 +158,7 @@ fn a_book_without_turns_still_ends_one_turn_for_the_table() {
 fn a_round_that_cannot_be_played_is_not_published() {
     let mut broken = market();
     broken["procedures"]["turns"]["phases"][0]["actions"] = json!(["fly"]);
-    let said = text(&refused_publication(&broken));
+    let said = text(refused_publication(&broken));
     assert!(said.contains("choose an action players can take"), "{said}");
 }
 
@@ -191,7 +191,7 @@ fn the_fastest_acts_first_and_a_phase_runs_until_all_have_passed() {
         table.play("end-turn", seat, json!({}));
     }
     let speed = |seat: &&str| table.balance("speed", seat).as_i64().unwrap();
-    let mut order = vec!["ada", "bo", "cy"];
+    let mut order = ["ada", "bo", "cy"];
     order.sort_by_key(|seat| -speed(seat));
     assert_eq!(acting(&table), [capital(order[0])]);
     table.reload();
