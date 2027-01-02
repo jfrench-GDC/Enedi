@@ -70,12 +70,16 @@ impl Runner {
             note["met"] = json!(met);
         }
         let depth = self.stack.len();
-        let (changed, thrown) = (self.mutations.len(), self.tape.len());
+        let before = self.mutations.clone();
+        // A wait keeps the tape where this step began, so later draws still count.
+        let thrown = self.held_tape(&key).unwrap_or(self.tape.len());
         let done = self.perform(op, step)?;
         // A step that waits runs again with the answer, and is noted then.
         if done == "wait" {
+            self.hold_tape(&key, thrown);
             return Ok(done);
         }
+        self.drop_tape(&key);
         let faces: Vec<Value> = (self.tape.iter().skip(thrown))
             .flat_map(|draw| arr(draw, "faces"))
             .cloned()
@@ -94,7 +98,14 @@ impl Runner {
         if !faces.is_empty() {
             note["faces"] = json!(faces);
         }
-        note["changes"] = json!(self.mutations.get(changed..).unwrap_or_default());
+        // A refund or a commit rewrites a row already on the list.
+        note["changes"] = json!(self
+            .mutations
+            .iter()
+            .enumerate()
+            .filter(|(index, row)| before.get(*index) != Some(row))
+            .map(|(_, row)| row.clone())
+            .collect::<Vec<_>>());
         let mut shallow: Map<String, Value> = step.as_object().cloned().unwrap_or_default();
         shallow.retain(|key, _| !NESTED.contains(&key.as_str()));
         note["step"] = Value::Object(shallow);
@@ -103,5 +114,34 @@ impl Runner {
             notes.push(note);
         }
         Ok(done)
+    }
+
+    fn held_tape(&self, key: &str) -> Option<usize> {
+        self.watch.as_ref()?.iter().find_map(|row| {
+            (row.get("op").is_none() && row.get("key").and_then(Value::as_str) == Some(key))
+                .then(|| {
+                    row.get("watch_tape")
+                        .and_then(Value::as_u64)
+                        .map(|n| n as usize)
+                })
+                .flatten()
+        })
+    }
+
+    fn hold_tape(&mut self, key: &str, thrown: usize) {
+        if self.held_tape(key).is_some() {
+            return;
+        }
+        if let Some(notes) = &mut self.watch {
+            notes.push(json!({"key": key, "watch_tape": thrown}));
+        }
+    }
+
+    fn drop_tape(&mut self, key: &str) {
+        if let Some(notes) = &mut self.watch {
+            notes.retain(|row| {
+                !(row.get("op").is_none() && row.get("key").and_then(Value::as_str) == Some(key))
+            });
+        }
     }
 }
