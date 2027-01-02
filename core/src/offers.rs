@@ -262,7 +262,18 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
             .is_some_and(|rows| rows.contains_key(&actor));
         let acting = pending.get("actor").and_then(Value::as_str) == Some(actor.as_str());
         let acting = crate::questions::waits_for(&pause, &actor).unwrap_or(acting);
-        if (acting && !voted) || simultaneous {
+        let decision = text(pending.get("decision"));
+        if let Some(rows) = crate::commitments::offers(&pause, &actor, &decision) {
+            actions.extend(rows.iter().map(|row| {
+                let mut press = chip(&text(row.get("id")), &text(row.get("label")), json!({}), "");
+                for key in ["write", "number"] {
+                    if !row[key].is_null() {
+                        press[key] = row[key].clone();
+                    }
+                }
+                press
+            }));
+        } else if (acting && !voted) || simultaneous {
             let pause = pending.get("pause").cloned().unwrap_or(json!({}));
             if pause.get("kind").and_then(Value::as_str) == Some("waiting_reaction") {
                 let window = pause.get("window").and_then(Value::as_str);
@@ -639,6 +650,9 @@ fn blocked(view: &Value, actor: &str, row: &Value) -> Result<String, String> {
             Ok(true) => {}
             Err(_) => return Ok("Check the action bindings in Studio".into()),
         }
+    }
+    if let Some(reason) = crate::commitments::blocked(&view["sealed"], row, actor) {
+        return Ok(reason.into());
     }
     let unfinished = view["unfinished"].as_array().into_iter().flatten();
     if unfinished.into_iter().any(|stuck| *stuck == id) {
@@ -1115,6 +1129,8 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
                 return Err("Check the loop limit".into());
             }
             check_nested(view, row, path, bindings, step.get("steps"))?;
+        } else if op == "each_answer" {
+            check_nested(view, row, path, bindings, step.get("steps"))?;
         } else if op == "call" {
             let inputs = step.get("inputs").cloned().unwrap_or(json!({}));
             let procedure = text(step.get("procedure"));
@@ -1184,6 +1200,7 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
                     .unwrap_or("")
                     .is_empty()
                 && (step["write"].is_i64()
+                    || step["sealed"]["amount"].is_object()
                     || options.is_some_and(|rows| {
                         !rows.is_empty()
                             && rows.iter().all(|option| {
@@ -1360,6 +1377,7 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
                 | "cancel"
                 | "journey"
                 | "turn"
+                | "unseal"
                 | "trick"
                 | "gather"
                 | "select"

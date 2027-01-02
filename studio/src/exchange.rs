@@ -250,12 +250,12 @@ fn image_cards(s: &Studio, k: &Kit) -> Vec<El> {
 fn asset_filters(s: &Studio, k: &Kit) -> El {
     let kinds = [
         ("Packs", AssetKind::Shelf),
-        ("SFX", AssetKind::Sfx),
+        ("Effects", AssetKind::Sfx),
         ("Music", AssetKind::Music),
-        ("Amb", AssetKind::Amb),
+        ("Ambience", AssetKind::Amb),
         ("Art", AssetKind::Art),
         ("Portraits", AssetKind::Portraits),
-        ("Locations", AssetKind::Locations),
+        ("Places", AssetKind::Locations),
     ];
     let selected = kinds.iter().position(|(_, kind)| *kind == s.shop_asset);
     let labels: Vec<&str> = kinds.iter().map(|(label, _)| *label).collect();
@@ -414,13 +414,13 @@ fn inspector(s: &Studio, k: &Kit) -> El {
 fn pack_kind_line(pack: &AudioPack) -> String {
     let mut parts = Vec::new();
     if pack.sounds.iter().any(|file| file.sfx) {
-        parts.push("SFX");
+        parts.push("Effects");
     }
     if pack.sounds.iter().any(|file| file.music) {
         parts.push("Music");
     }
     if pack.sounds.iter().any(|file| file.amb) {
-        parts.push("Amb");
+        parts.push("Ambience");
     }
     parts.join(" · ")
 }

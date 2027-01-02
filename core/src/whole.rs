@@ -80,6 +80,11 @@ pub fn keep(ends: &[End]) -> Vec<bool> {
         .collect()
 }
 
+/// A pick can name its row, or be the row with what goes to it.
+fn picked_id(answer: &Value) -> &Value {
+    answer.get("id").unwrap_or(answer)
+}
+
 /// An answer that was left out because it leads nowhere cannot be given either.
 pub fn require_open(session: &Value, choice: &Value) -> Result<(), String> {
     let pause = &session["pause"];
@@ -100,7 +105,7 @@ pub fn require_open(session: &Value, choice: &Value) -> Result<(), String> {
     }
     let open = pause["options"].as_array().into_iter().flatten();
     let open: Vec<&Value> = open.map(|row| &row["id"]).collect();
-    match given.iter().all(|answer| open.contains(answer)) {
+    match given.iter().all(|answer| open.contains(&picked_id(answer))) {
         true => Ok(()),
         false => Err(NO_WAY.into()),
     }
@@ -150,6 +155,7 @@ mod tests {
                 json!({ "option": id, "actor": "ada" }),
                 json!({ "value": id }),
                 json!({ "picked": [id] }),
+                json!({ "picked": [{"id": id}] }),
                 json!(id),
             ]
         };

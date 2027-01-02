@@ -58,6 +58,7 @@ impl Runner {
             && pause["participant"].is_null()
             && pause["external"].is_null()
             && pause["write"].is_null()
+            && pause["sealed"].is_null()
             && !crate::questions::together(pause)
             && asked
             && one

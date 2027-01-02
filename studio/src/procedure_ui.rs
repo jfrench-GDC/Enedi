@@ -69,6 +69,8 @@ const OPS: &[&str] = &[
     "adjust",
     "condition",
     "choice",
+    "unseal",
+    "each_answer",
     "wait",
     "call",
     "repeat",
@@ -3432,6 +3434,7 @@ pub(crate) fn step_sentence(step: &Value) -> String {
         "token_return" => "Return a token".into(),
         "effect" => "Keep an effect for later procedures".into(),
         "unlock" => "Unlock an ability".into(),
+        "unseal" | "each_answer" => wave3::joint::sentence(step).unwrap_or_default(),
         "trick" => "Play a card to a trick".into(),
         "turn" => match step["do"].as_str().unwrap_or("") {
             "skip" => "Miss the next turn".into(),

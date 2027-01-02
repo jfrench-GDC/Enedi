@@ -2987,6 +2987,8 @@ const PROCEDURE_OPS: &[&str] = &[
     "adjust",
     "condition",
     "choice",
+    "unseal",
+    "each_answer",
     "wait",
     "call",
     "repeat",
