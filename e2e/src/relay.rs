@@ -74,6 +74,10 @@ impl Relay {
         Self::start(Source::Folder(path.into()))
     }
 
+    pub(crate) fn plays_a_table(&self) -> bool {
+        matches!(*hold(&self.shared.source), Source::Table(_))
+    }
+
     fn start(source: Source) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("a free port");
         let address = listener.local_addr().expect("an address").to_string();
