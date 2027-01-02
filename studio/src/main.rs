@@ -59,6 +59,7 @@ mod pages;
 mod paper;
 mod parts;
 mod pickers;
+mod picking;
 mod pictures;
 mod pinned_checks;
 mod platform;

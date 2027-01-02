@@ -28,6 +28,29 @@ pub fn offers(view: &str) -> Result<String, String> {
     serde_json::to_string(&body).map_err(|err| err.to_string())
 }
 
+/// The question that picks from a collection, with what is there to pick.
+fn pick_row(view: &Value, decision: &str, pause: &Value) -> Option<Value> {
+    let limits = pause["pick"].as_object()?;
+    let asked = text(pause.get("prompt"));
+    let asked = if asked.is_empty() { "Choose" } else { &asked };
+    let mut row = chip(&format!("answer-{decision}-pick"), asked, json!({}), "");
+    row["pick"] = json!(limits);
+    let named = |id: &Value| {
+        let people = ["seats", "scene_actors"].map(|part| view[part].as_array());
+        let mut people = people.into_iter().flatten().flatten();
+        people
+            .find(|row| row["id"] == *id)
+            .map(|row| row["name"].clone())
+    };
+    row["pick"]["things"] = (pause["options"].as_array().into_iter().flatten())
+        .map(|thing| {
+            let label = named(&thing["id"]).unwrap_or_else(|| thing["label"].clone());
+            json!({"id": thing["id"], "label": label})
+        })
+        .collect();
+    Some(row)
+}
+
 /// Where the table stands in its round, when the book says whose turn it is.
 fn turn(view: &Value) -> Option<crate::turns::Now<'_>> {
     crate::turns::now(view, &view["seating"], &[])
@@ -241,8 +264,13 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
                     row["write"] = most.clone();
                     actions.push(row);
                 }
+                if let Some(row) = pick_row(view, &decision, &pause) {
+                    actions.push(row);
+                }
+                let listed = pause["pick"].is_null();
                 for (index, item) in pause
                     .get("options")
+                    .filter(|_| listed)
                     .and_then(Value::as_array)
                     .into_iter()
                     .flatten()
@@ -397,7 +425,7 @@ pub(crate) fn target_use(doc: &Value, row: &Value) -> TargetUse {
                 }
                 if (matches!(op, Some("advance" | "condition" | "turn"))
                     && node["target"] == "other")
-                    || (op == Some("choice") && node["ask"]["who"] == "target")
+                    || (matches!(op, Some("choice" | "select")) && node["ask"]["who"] == "target")
                     || node["ref"]
                         .as_str()
                         .is_some_and(|r| r.starts_with("aim.zone."))
@@ -960,7 +988,7 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
             match step.get("target") {
                 None | Some(Value::Null) => {}
                 Some(target) if target == "self" || target == "party" => {}
-                Some(target) if target == "other" || target["asked"].is_string() => {
+                Some(target) if target == "other" || crate::selection::finds_seats(target) => {
                     let (field, section) = if op == "advance" {
                         ("track", "tracks")
                     } else if step.get("track").is_none() {
@@ -1137,7 +1165,7 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
             match step.get("target") {
                 None | Some(Value::Null) => {}
                 Some(target) if target == "self" => {}
-                Some(target) if target == "other" || target["asked"].is_string() => {
+                Some(target) if target == "other" || crate::selection::finds_seats(target) => {
                     let id = text(step.get("id").or_else(|| step.get("as")));
                     if !permits_other_condition(&view["condition_meta"], &id) {
                         return Err("This condition cannot be changed by another seat".into());
@@ -1181,6 +1209,9 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
                 | "journey"
                 | "turn"
                 | "board"
+                | "gather"
+                | "select"
+                | "recheck"
         ) {
             return Err("This step needs another table adapter".into());
         }

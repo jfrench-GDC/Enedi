@@ -77,6 +77,9 @@ pub const OPS: &[&str] = &[
     "reroll",
     "turn",
     "board",
+    "gather",
+    "select",
+    "recheck",
 ];
 const MODES: &[&str] = &["sum", "highest", "lowest", "successes", "pool"];
 const ROUNDS: &[&str] = &["floor", "ceil", "nearest", "even", "zero"];
@@ -971,7 +974,7 @@ fn step_targets(
         let at = format!("{path}.{index}");
         match step["op"].as_str() {
             Some("condition")
-                if step["target"] == "other" || step["target"]["asked"].is_string() =>
+                if step["target"] == "other" || crate::selection::finds_seats(&step["target"]) =>
             {
                 let id = step["id"].as_str().or(step["as"].as_str()).unwrap_or("");
                 if !crate::offers::permits_other_condition(&document["conditions"], id) {
@@ -1049,7 +1052,24 @@ fn walk_steps(
                 diags.push(diag(&format!("{at}.{key}"), "steps are a list"));
             }
         }
+        if step["target"]["picked"].is_string() {
+            let kind = env.get(&crate::selection::ledger(&text_of(
+                &step["target"]["picked"],
+            )));
+            if kind.map(String::as_str) != Some("seat") {
+                diags.push(diag(
+                    &format!("{at}.target"),
+                    "choose characters an earlier step picked",
+                ));
+            }
+        }
+        // A change to each picked character can read what that one was given.
+        env.remove(crate::selection::ITEM);
+        if step["target"]["picked"].is_string() {
+            env.insert(crate::selection::ITEM.into(), "seat".into());
+        }
         match op {
+            "gather" | "select" | "recheck" => selection_step(step, env, assigned, &at, diags),
             "roll" => {
                 let count = step
                     .get("count")
@@ -1541,7 +1561,7 @@ fn walk_steps(
                 {
                     diags.push(diag(&format!("{at}.target"), text));
                 }
-                if step["target"] == "other" || step["target"]["asked"].is_string() {
+                if step["target"] == "other" || crate::selection::finds_seats(&step["target"]) {
                     let (kind, defined) = if op == "advance" {
                         ("track", tracks)
                     } else {
@@ -1756,6 +1776,62 @@ fn cycles(calls: &BTreeMap<String, Vec<(String, bool)>>, diags: &mut Vec<Diagnos
     }
 }
 
+fn text_of(node: &Value) -> String {
+    node.as_str().unwrap_or("").to_string()
+}
+
+/// A step that picks from a collection, and the name it leaves behind.
+fn selection_step(
+    step: &Value,
+    env: &mut BTreeMap<String, String>,
+    assigned: &mut BTreeSet<String>,
+    at: &str,
+    diags: &mut Vec<Diagnostic>,
+) {
+    use crate::selection;
+    let (kind, faults) = selection::faults(step, env);
+    for (field, text) in faults {
+        diags.push(diag(&format!("{at}.{field}"), &text));
+    }
+    let Some(kind) = kind else {
+        return;
+    };
+    let mut each = env.clone();
+    each.insert(selection::ITEM.into(), kind.clone());
+    for (field, want) in [("where", "boolean"), ("by", "number"), ("same", "")] {
+        if let Some(node) = step.get(field) {
+            let path = format!("{at}.{field}");
+            if value_type(node, &each, &path, diags) != want && !want.is_empty() {
+                diags.push(diag(&path, &format!("this needs a {want}")));
+            }
+        }
+    }
+    for field in [
+        "take",
+        "size",
+        "least",
+        "most",
+        "total",
+        "each_least",
+        "each_most",
+    ] {
+        if let Some(node) = step.get(field) {
+            let path = format!("{at}.{field}");
+            if value_type(node, env, &path, diags) != "number" {
+                diags.push(diag(&path, "this needs a number"));
+            }
+        }
+    }
+    if let Some(rule) = step["ask"].get("when") {
+        value_type(rule, env, &format!("{at}.ask.when"), diags);
+    }
+    if let Some(name) = step.get("as").and_then(Value::as_str) {
+        env.insert(name.to_string(), "collection".into());
+        env.insert(selection::ledger(name), kind);
+        assigned.insert(name.to_string());
+    }
+}
+
 fn value_type(
     node: &Value,
     env: &BTreeMap<String, String>,
@@ -1860,6 +1936,34 @@ fn value_type(
     if map.contains_key("asked") {
         if let Some(text) = crate::questions::unread(node, env) {
             diags.push(diag(path, text));
+        }
+        return "number".into();
+    }
+    if let Some(field) = map.get("item") {
+        let kind = env.get(crate::selection::ITEM);
+        let field = field.as_str().unwrap_or("");
+        let found = kind.and_then(|kind| crate::selection::field_type(kind, field));
+        let named = field.starts_with("resource.") || field.starts_with("track.");
+        if found.is_none() || (named && !env.contains_key(field)) {
+            diags.push(diag(path, "choose something each of these has"));
+        }
+        return found.unwrap_or("number").into();
+    }
+    if let Some(name) = map.get("picked") {
+        let Some(kind) = env.get(&crate::selection::ledger(&text_of(name))) else {
+            diags.push(diag(path, "choose something an earlier step picked"));
+            return "number".into();
+        };
+        if let Some(of) = map.get("of") {
+            let mut inner = env.clone();
+            inner.insert(crate::selection::ITEM.into(), kind.clone());
+            value_type(of, &inner, &format!("{path}.of"), diags);
+        }
+        let does = map
+            .get("do")
+            .map_or("count", |does| does.as_str().unwrap_or(""));
+        if !crate::selection::DOES.contains(&does) {
+            diags.push(diag(&format!("{path}.do"), "unknown sum"));
         }
         return "number".into();
     }
@@ -2200,6 +2304,27 @@ pub fn step_keys(op: &str) -> Vec<&'static str> {
         "target" => &["who", "of"],
         "turn" => &["do", "target"],
         "board" => &crate::boards::play::STEP_KEYS,
+        "gather" => &[
+            "from", "without", "where", "same", "size", "by", "order", "take", "ties",
+        ],
+        "select" => &[
+            "from",
+            "without",
+            "where",
+            "how",
+            "least",
+            "most",
+            "total",
+            "each_least",
+            "each_most",
+            "spare",
+            "slots",
+            "ordered",
+            "prompt",
+            "none",
+            "ask",
+        ],
+        "recheck" => &["of", "gone"],
         "reroll" => &["roll", "count", "indices", "success_at", "sides"],
         _ => &[],
     };
@@ -2497,6 +2622,12 @@ fn collect_roll_flow(steps: &[Value], path: &str, flow: &mut RollFlow) {
         if matches!(op, "read" | "reroll") {
             flow.used
                 .extend(step.get("roll").and_then(Value::as_str).map(str::to_string));
+        }
+        // These pick from the dice of a roll.
+        if matches!(op, "gather" | "select") {
+            let dice = crate::selection::sources(&step["from"]).into_iter();
+            let dice = dice.filter_map(|source| source.strip_prefix("roll."));
+            flow.used.extend(dice.map(str::to_string));
         }
         match step.get("name").and_then(Value::as_str) {
             Some(name) if op == "set" => flow.stored.push((name.to_string(), refs)),

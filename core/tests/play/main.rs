@@ -52,6 +52,7 @@ mod open_pool;
 mod opposed;
 mod ore_resolve;
 mod osr_save;
+mod picked_things;
 mod program;
 mod projects;
 mod quorum_drift;

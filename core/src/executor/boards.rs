@@ -48,7 +48,7 @@ impl Runner {
         }
     }
 
-    fn limits(&mut self, step: &Value) -> Result<Limits, String> {
+    fn board_limits(&mut self, step: &Value) -> Result<Limits, String> {
         let mut limit = |key: &str| -> Result<Option<i64>, String> {
             match &step[key] {
                 Value::Null => Ok(None),
@@ -79,7 +79,7 @@ impl Runner {
     /// Every piece this step may move, with what it may use and where it can go.
     fn moves(&mut self, table: &Table, step: &Value) -> Result<Vec<Moves>, String> {
         let actor = json_str(&self.top().map["actor"]);
-        let limits = self.limits(step)?;
+        let limits = self.board_limits(step)?;
         let resources = Value::Object(self.resources.clone());
         let names = |id: &str| play::resource_name(&resources, id);
         let pieces = table.pieces(step["piece"].as_str().unwrap_or(""), &actor);

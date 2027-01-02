@@ -4036,6 +4036,7 @@ fn authored_actions(s: &Studio, k: &Kit, state: &Value, authored: &Value, previe
         }
         let disabled = pending || !reason.is_empty();
         let bare = action.get("write").is_none()
+            && action.get("pick").is_none()
             && action.get("card").is_none()
             && authored_roll(action).is_none()
             && authored_cost(action, &resources).is_empty();
@@ -4079,6 +4080,25 @@ fn authored_actions(s: &Studio, k: &Kit, state: &Value, authored: &Value, previe
                 .get(&key)
                 .is_none_or(|line| line.text.trim().is_empty());
             let button = authored_button(k, "Send".into(), &id, None, disabled || empty, preview);
+            long.push(card.child(button));
+            continue;
+        }
+        if action["pick"].is_object() {
+            let why = crate::picking::unfinished(s, action);
+            let button = authored_button(
+                k,
+                "Done".into(),
+                &id,
+                None,
+                disabled || why.is_some(),
+                preview,
+            );
+            card = card
+                .child(shell::kicker(k, &label))
+                .child(crate::picking::panel(s, k, action));
+            if let Some(why) = why {
+                card = card.child(shell::prose(k, &why));
+            }
             long.push(card.child(button));
             continue;
         }
@@ -4196,6 +4216,9 @@ fn send_authored(s: &mut Studio, action: &str, target: Option<&str>) {
     {
         s.status.clear();
         let mut body = authored_request(action, target);
+        if let Some(picks) = s.drafts.remove(&crate::picking::draft_key(action)) {
+            body["picked"] = serde_json::from_str(&picks.text).unwrap_or_default();
+        }
         // An answer in the player's own words goes with the press, once.
         if let Some(line) = s.drafts.remove(&format!("@authored-words:{action}")) {
             body["text"] = serde_json::json!(line.text.trim());

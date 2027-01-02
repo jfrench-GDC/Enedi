@@ -1696,7 +1696,7 @@ fn procedure_command(body: &Value, session: &DeskSession) -> Option<Value> {
             "actor": session.seat,
             "inputs": body.get("inputs").cloned().unwrap_or(json!({})),
         });
-        for field in ["target", "text"] {
+        for field in ["target", "text", "picked"] {
             if let Some(value) = body.get(field) {
                 command[field] = value.clone();
             }
