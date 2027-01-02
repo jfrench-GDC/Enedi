@@ -302,3 +302,46 @@ fn the_about_page_lists_what_to_build_and_opens_each_page() {
     assert_eq!(author.rt.state.section, Section::People);
     assert!(author.rt.find("scenario-about").is_none());
 }
+
+#[test]
+fn every_page_but_places_is_a_plain_list() {
+    let mut author = Author::at_board("ember-hollow");
+    author.press("section-2");
+    assert!(author.rt.find("board-list").is_some());
+    let scene = author.rt.state.open_scenario().expect("scenario").clone();
+    let second = scene
+        .items
+        .iter()
+        .filter(|item| !item.is_gear())
+        .nth(1)
+        .expect("two items")
+        .id
+        .clone();
+    author.press(&format!("graph-item-{second}"));
+    assert_eq!(author.rt.state.selection, Selection::Item(second));
+    author.press("section-0");
+    assert!(
+        author.rt.find("board-list").is_none(),
+        "places keep the map"
+    );
+}
+
+#[test]
+fn a_place_shows_who_is_there_and_opens_them() {
+    let mut author = Author::at_board("ember-hollow");
+    let scene = author.rt.state.open_scenario().expect("scenario").clone();
+    let person = scene
+        .people
+        .iter()
+        .find(|person| !person.place.is_empty())
+        .expect("a placed person")
+        .clone();
+    assert!(crate::board::here_line(&scene, &person.place).contains("person"));
+    assert_eq!(crate::board::here_line(&scene, "no-such-place"), "");
+    author.rt.state.select_place(&person.place);
+    author.rt.invalidate();
+    settle(&mut author.rt);
+    author.press(&format!("place-here-person-{}", person.id));
+    assert_eq!(author.rt.state.section, Section::People);
+    assert_eq!(author.rt.state.selection, Selection::Person(person.id));
+}

@@ -213,7 +213,8 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
                 "climate",
                 s.world_climate_choices(),
             ))
-            .children((!steps).then(|| fields::environment(s, k, layer))),
+            .children((!steps).then(|| fields::environment(s, k, layer)))
+            .child(here(s, k)),
         (Selection::Place(_), "Audio") => body
             .child(audio_field(
                 k,
@@ -297,7 +298,7 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         )),
         (Selection::Person(_), "Basics") => body
             .child(line(k, s, "Name", "name"))
-            .child(place_choice(k, s, layer, "Location", "place"))
+            .child(place_choice(k, s, layer, "Place", "place"))
             .child(portrait_choice(k, s, layer))
             .child({
                 let id = id.clone();
@@ -327,7 +328,7 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
             let basics = body
                 .child(line(k, s, "Name", "name"))
                 .child(draft_select(k, s, layer, "Kind", "kind", item_kinds(s, id)))
-                .child(place_choice(k, s, layer, "Location", "at"))
+                .child(place_choice(k, s, layer, "Place", "at"))
                 .child(feature_choice(k, s, layer))
                 .child(flag(k, s, "Tucked away until they look", "tucked"))
                 .children((!steps).then(|| line(k, s, "Light (0–2, blank uses the Kit)", "light")))
@@ -474,6 +475,84 @@ pub fn about(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
             layer,
         ));
     crate::paper::page(k, "scenario-about", "Scenario / About", &scene.title, body)
+}
+
+/// Who and what is at the open place. A row opens that person, threat or item.
+fn here(s: &Studio, k: &Kit) -> El {
+    let (Some(scene), Selection::Place(place)) = (s.open_scenario(), &s.selection) else {
+        return col();
+    };
+    let mut list = col().w_full().min_w(0.0).role("list").key("place-here");
+    let mut any = false;
+    for person in scene.people.iter().filter(|row| &row.place == place) {
+        let id = person.id.clone();
+        any = true;
+        list = list.child(crate::parts::list_row(
+            k,
+            format!("place-here-person-{id}"),
+            &person.name,
+            "",
+            "Person",
+            false,
+            move |s: &mut Studio| {
+                s.set_section(Section::People.index());
+                s.select_person(&id);
+            },
+        ));
+    }
+    for threat in scene.threats.iter().filter(|row| &row.place == place) {
+        let id = threat.id.clone();
+        any = true;
+        list = list.child(crate::parts::list_row(
+            k,
+            format!("place-here-threat-{id}"),
+            &threat.name,
+            "",
+            "Threat",
+            false,
+            move |s: &mut Studio| {
+                s.set_section(Section::People.index());
+                s.select_threat(&id);
+            },
+        ));
+    }
+    for item in scene.items.iter().filter(|row| &row.at == place) {
+        let id = item.id.clone();
+        let page = if item.is_gear() {
+            Section::Weapons
+        } else {
+            Section::Items
+        };
+        any = true;
+        list = list.child(crate::parts::list_row(
+            k,
+            format!("place-here-item-{id}"),
+            &item.name,
+            "",
+            if item.is_gear() { "Gear" } else { "Item" },
+            false,
+            move |s: &mut Studio| {
+                s.set_section(page.index());
+                s.select_item(&id);
+            },
+        ));
+    }
+    let body = if any {
+        list
+    } else {
+        col().child(crate::parts::quiet_words(
+            k,
+            crate::parts::Type::Body,
+            "Nobody and nothing yet. Give a person, threat or item this place on its own page.",
+        ))
+    };
+    col()
+        .w_full()
+        .min_w(0.0)
+        .gap(6.0)
+        .pt(8.0)
+        .child(shell::kicker(k, "Here"))
+        .child(body)
 }
 
 /// One thing to build in a scenario: its name, whether it is done, what
@@ -652,7 +731,7 @@ fn guide(body: El, s: &Studio, k: &Kit) -> El {
 }
 
 fn opening(body: El, s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
-    body.child(place_choice(k, s, layer, "Starting location", "starting"))
+    body.child(place_choice(k, s, layer, "Starting place", "starting"))
         .child(area(k, s, "Opening, read aloud", "setup"))
         .child(area(k, s, "Narration voice", "voice"))
 }
@@ -2047,7 +2126,7 @@ fn draft_select(
         .map(|edit| edit.text.as_str())
         .unwrap_or_default();
     let write = key.to_string();
-    select(
+    let control = select(
         k,
         s,
         layer,
@@ -2056,7 +2135,10 @@ fn draft_select(
         current,
         options,
         move |s, value| s.set_draft(&write, value),
-    )
+    );
+    // A choice in the panel shows its name above it, as a line or an area does.
+    // Pages that title their own choices call `select` and get it bare.
+    Field::new().label(label).control(control).build(k)
 }
 
 fn select(
@@ -2093,9 +2175,7 @@ fn select(
     let choose_menu = menu.clone();
     let starts_unset = shown.is_none();
     let current_id = current.to_owned();
-    // A choice shows its name above it, as a line or an area does.
-    let named = Field::new().label(label);
-    let control = Select::new(&menu, &labels)
+    Select::new(&menu, &labels)
         .appearance(SelectAppearance::Field)
         .fill()
         .label(label)
@@ -2127,8 +2207,7 @@ fn select(
                 }
             }
         })
-        .build(k, layer);
-    named.control(control).build(k)
+        .build(k, layer)
 }
 
 fn choices_owned(k: &Kit, s: &Studio, label: &str, key: String, options: &[(&str, &str)]) -> El {
