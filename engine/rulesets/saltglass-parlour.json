@@ -1,0 +1,838 @@
+{
+  "id": "saltglass-parlour",
+  "name": "Saltglass Parlour",
+  "family": "blank",
+  "sheet": "written",
+  "notes": "A party game for three or more. An example of answers against the clock, a judge, private words, a shared drawing and a push along a table.",
+  "voice": "",
+  "pool": false,
+  "hands": false,
+  "improvised": false,
+  "reactions": false,
+  "sanity": true,
+  "conditions": true,
+  "attributes": [
+    "STR",
+    "DEX",
+    "WIS",
+    "INT",
+    "CHA"
+  ],
+  "labels": {},
+  "wait": {
+    "idle": "The moment holds.",
+    "scene": "You hold still.",
+    "look": "You look around, inspecting everything in sight.",
+    "move": "You move on.",
+    "talk": "You speak, waiting on an answer.",
+    "take": "You reach for it.",
+    "examine": "You lean closer, reading what remains.",
+    "strike": "You wind up for the blow.",
+    "equip": "You settle the grip.",
+    "stow": "You stow it from hand.",
+    "cure": "You steady yourself.",
+    "resolve": "You take the blow.",
+    "use": "You set yourself to it.",
+    "react": "You answer the blow.",
+    "improvise": "You force the moment.",
+    "steal": "Quick hands.",
+    "listen": "You wait, listening."
+  },
+  "rules": {},
+  "rail": {
+    "play": "Play",
+    "you": "You",
+    "pack": "Pack",
+    "journal": "Journal",
+    "hands": null
+  },
+  "journal": [
+    "scenario",
+    "locations",
+    "evidence",
+    "enemies",
+    "gear",
+    "help"
+  ],
+  "book": {
+    "play": [
+      {
+        "id": "play-idea",
+        "kind": "rule",
+        "title": "The evening",
+        "text": "A storm keeps you in a parlour full of things the sea gave back. Tell stories, draw on the tablecloth and slide shells until three rounds are over. Whoever gathered the most wonder wins, and a tie is shared."
+      },
+      {
+        "id": "play-turn",
+        "kind": "rule",
+        "title": "Your turn",
+        "text": "On your turn you may hold up an oddity, draw a riddle, slide a shell, listen to the big conch and whisper, each of them once. End your turn when you are done."
+      },
+      {
+        "id": "play-oddity",
+        "kind": "rule",
+        "title": "Holding up an oddity",
+        "text": "Say what you found. Everybody else has a minute and a half to write what it was for, and nobody sees another answer until all are in. You pick the one you like best, and its writer gains 2 wonder. If nobody wrote anything, you keep it and gain 1."
+      },
+      {
+        "id": "play-riddle",
+        "kind": "rule",
+        "title": "Drawing a riddle",
+        "text": "Draw up to three marks on the tablecloth. Say aloud when the others may guess, and write down whether they got it. The others agree or object, and the GM settles it if they cannot. A riddle that was guessed gives you 2 wonder."
+      },
+      {
+        "id": "play-recount",
+        "kind": "rule",
+        "title": "Counting again",
+        "text": "If you wrote down the wrong thing, you may correct it on your turn. Everybody else has to agree, and the wonder follows the new answer."
+      },
+      {
+        "id": "play-shell",
+        "kind": "rule",
+        "title": "Sliding a shell",
+        "text": "Push a shell along the table with the pointer, or give three numbers. Both ways are equally likely to go astray. The glass ring gives 3 wonder and the far edge 1. Shells stay where they stop until somebody sweeps the table."
+      },
+      {
+        "id": "play-conch",
+        "kind": "rule",
+        "title": "The big conch",
+        "text": "Listen near or deep and roll one die. Near, a 4 or more gives 1 wonder. Deep, only a 6 does, and it gives 3."
+      },
+      {
+        "id": "play-whisper",
+        "kind": "rule",
+        "title": "Whispering",
+        "text": "You have two whispers for the evening. A whisper goes to the next player only, is at most three words long, and may not say the name of the game."
+      }
+    ],
+    "run": [
+      {
+        "id": "run-table",
+        "kind": "rule",
+        "title": "Setting the table",
+        "text": "Three players or more play best, and two can play everything but a good riddle. People can sit at their own screens or pass one around. The GM only settles riddles nobody agrees on."
+      },
+      {
+        "id": "run-time",
+        "kind": "rule",
+        "title": "The clock",
+        "text": "The clock stops while somebody has lost their connection, and the GM can pause it. Nobody loses an answer that reached the table in time. Change the minute and a half in Hold up an oddity."
+      },
+      {
+        "id": "run-tables",
+        "kind": "rule",
+        "title": "Several tables",
+        "text": "Turn on Compare several tables on the Scoring page if two groups want to play the same evening and compare at the end."
+      },
+      {
+        "id": "run-learn",
+        "kind": "rule",
+        "title": "What to look at",
+        "text": "Hold up an oddity shows a question with a clock that stays secret until everybody has answered. Draw a riddle shows a kept drawing and a result that people agree on. Count again shows a correction. Slide a shell shows a test of skill with an equal second way, and Whisper shows words for one player."
+      }
+    ]
+  },
+  "layout": {
+    "player": {
+      "play": [
+        "scene",
+        "seen",
+        "actions",
+        "authored_resources",
+        "authored_actions"
+      ],
+      "hero": [
+        "sheet",
+        "conditions"
+      ],
+      "pack": [
+        "pack"
+      ],
+      "journal": [
+        "journal"
+      ],
+      "hands": [],
+      "off": [
+        "portrait",
+        "character_name"
+      ]
+    },
+    "gm": {
+      "scene": [
+        "narration",
+        "advance"
+      ],
+      "table": [
+        "sheet",
+        "readouts",
+        "combatants"
+      ],
+      "off": [
+        "portrait",
+        "character_name",
+        "authored_resources"
+      ]
+    }
+  },
+  "creation": {
+    "version": 1,
+    "title": "Character",
+    "summary": "A guest in words: who they are, what the sea gave them, why they stayed.",
+    "sections": [
+      {
+        "id": "identity",
+        "title": "Character",
+        "kind": "fields",
+        "fields": [
+          {
+            "key": "name",
+            "label": "Name",
+            "type": "text",
+            "required": true,
+            "says": "Name your character.",
+            "placeholder": "Your character's name"
+          },
+          {
+            "key": "concept",
+            "label": "Concept",
+            "type": "text",
+            "placeholder": "Who they are in a line"
+          },
+          {
+            "key": "background",
+            "label": "Background",
+            "type": "longtext",
+            "placeholder": "Where they come from and why they are here"
+          },
+          {
+            "key": "look",
+            "label": "Look",
+            "type": "longtext",
+            "placeholder": "What people notice first"
+          }
+        ]
+      },
+      {
+        "id": "traits",
+        "title": "Traits",
+        "kind": "list",
+        "key": "traits",
+        "min": 1,
+        "max": 6
+      },
+      {
+        "id": "drives",
+        "title": "Drives",
+        "kind": "list",
+        "key": "drives",
+        "min": 0,
+        "max": 3
+      },
+      {
+        "id": "gear",
+        "title": "Gear",
+        "kind": "list",
+        "key": "gear",
+        "min": 0,
+        "max": 12
+      }
+    ]
+  },
+  "procedures": {
+    "version": 1,
+    "binding_version": 2,
+    "revision": "saltglass-parlour-1",
+    "resources": [
+      {
+        "id": "wonder",
+        "label": "Wonder",
+        "min": 0,
+        "max": 99,
+        "initial": 0,
+        "owner": "personal",
+        "other_write": true
+      },
+      {
+        "id": "whispers",
+        "label": "Whispers",
+        "min": 0,
+        "max": 2,
+        "initial": 2,
+        "owner": "personal"
+      }
+    ],
+    "turns": {
+      "phases": [
+        {
+          "id": "evening",
+          "label": "The evening",
+          "who": "each"
+        }
+      ]
+    },
+    "procedures": [
+      {
+        "id": "oddity",
+        "label": "Hold up an oddity",
+        "actor": "self",
+        "player_action": true,
+        "inputs": [],
+        "outputs": [],
+        "steps": [
+          {
+            "op": "choice",
+            "as": "found",
+            "prompt": "What did you find?",
+            "type": "text",
+            "write": 60,
+            "tell": {
+              "who": "others"
+            }
+          },
+          {
+            "op": "choice",
+            "as": "tale",
+            "prompt": "What was it for?",
+            "type": "text",
+            "write": 160,
+            "ask": {
+              "who": "others"
+            },
+            "sealed": {},
+            "time": {
+              "limit": {
+                "lit": 90
+              }
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "gt",
+              "of": [
+                {
+                  "asked": "tale"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "select",
+                "as": "best",
+                "label": "The best tale",
+                "prompt": "Whose tale do you like best?",
+                "from": "asked.tale",
+                "least": {
+                  "lit": 1
+                },
+                "most": {
+                  "lit": 1
+                }
+              },
+              {
+                "op": "adjust",
+                "resource": "wonder",
+                "amount": {
+                  "lit": 2
+                },
+                "target": {
+                  "picked": "best"
+                }
+              }
+            ],
+            "else": [
+              {
+                "op": "adjust",
+                "resource": "wonder",
+                "amount": {
+                  "lit": 1
+                }
+              }
+            ]
+          }
+        ],
+        "available": {
+          "calc": "lt",
+          "of": [
+            {
+              "done": [
+                "oddity"
+              ],
+              "since": "turn"
+            },
+            {
+              "lit": 1
+            }
+          ]
+        },
+        "group": "The evening"
+      },
+      {
+        "id": "riddle",
+        "label": "Draw a riddle",
+        "actor": "self",
+        "player_action": true,
+        "inputs": [],
+        "outputs": [],
+        "steps": [
+          {
+            "op": "sketch",
+            "do": "draw",
+            "canvas": "cloth",
+            "most": 3
+          },
+          {
+            "op": "observe",
+            "as": "guessed",
+            "label": "The riddle",
+            "prompt": "Did they guess your riddle?",
+            "type": "boolean",
+            "agree": {
+              "who": "others"
+            },
+            "judge": "gm"
+          },
+          {
+            "op": "branch",
+            "when": {
+              "ref": "guessed"
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "wonder",
+                "amount": {
+                  "lit": 2
+                }
+              }
+            ],
+            "else": []
+          }
+        ],
+        "available": {
+          "calc": "lt",
+          "of": [
+            {
+              "done": [
+                "riddle"
+              ],
+              "since": "turn"
+            },
+            {
+              "lit": 1
+            }
+          ]
+        },
+        "group": "The evening"
+      },
+      {
+        "id": "recount",
+        "label": "Count a riddle again",
+        "actor": "self",
+        "player_action": true,
+        "inputs": [],
+        "outputs": [],
+        "steps": [
+          {
+            "op": "observe",
+            "as": "again",
+            "label": "The riddle",
+            "prompt": "Did they guess your riddle?",
+            "type": "boolean",
+            "corrects": "guessed",
+            "reason": true,
+            "agree": {
+              "who": "others"
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "all": [
+                {
+                  "ref": "again.was"
+                },
+                {
+                  "not": {
+                    "ref": "again"
+                  }
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "wonder",
+                "amount": {
+                  "lit": -2
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "all": [
+                {
+                  "not": {
+                    "ref": "again.was"
+                  }
+                },
+                {
+                  "ref": "again"
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "wonder",
+                "amount": {
+                  "lit": 2
+                }
+              }
+            ],
+            "else": []
+          }
+        ],
+        "available": {
+          "calc": "lt",
+          "of": [
+            {
+              "done": [
+                "recount"
+              ],
+              "since": "turn"
+            },
+            {
+              "lit": 1
+            }
+          ]
+        },
+        "group": "Putting it right"
+      },
+      {
+        "id": "slide",
+        "label": "Slide a shell",
+        "actor": "self",
+        "player_action": true,
+        "inputs": [],
+        "outputs": [],
+        "steps": [
+          {
+            "op": "launch",
+            "surface": "table",
+            "do": "push",
+            "as": "landed",
+            "prompt": "Slide a shell"
+          },
+          {
+            "op": "adjust",
+            "resource": "wonder",
+            "amount": {
+              "ref": "landed"
+            }
+          }
+        ],
+        "available": {
+          "calc": "lt",
+          "of": [
+            {
+              "done": [
+                "slide"
+              ],
+              "since": "turn"
+            },
+            {
+              "lit": 1
+            }
+          ]
+        },
+        "group": "The evening"
+      },
+      {
+        "id": "sweep",
+        "label": "Sweep the table",
+        "actor": "self",
+        "player_action": true,
+        "inputs": [],
+        "outputs": [],
+        "steps": [
+          {
+            "op": "launch",
+            "surface": "table",
+            "do": "clear"
+          }
+        ],
+        "available": {
+          "calc": "lt",
+          "of": [
+            {
+              "done": [
+                "sweep"
+              ],
+              "since": "turn"
+            },
+            {
+              "lit": 1
+            }
+          ]
+        },
+        "group": "Putting it right"
+      },
+      {
+        "id": "listen",
+        "label": "Listen to the big conch",
+        "actor": "self",
+        "player_action": true,
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          }
+        ],
+        "steps": [
+          {
+            "op": "choice",
+            "as": "deep",
+            "type": "boolean",
+            "prompt": "How do you listen?",
+            "options": [
+              {
+                "id": "near",
+                "label": "Near",
+                "value": false
+              },
+              {
+                "id": "deep",
+                "label": "Deep",
+                "value": true
+              }
+            ]
+          },
+          {
+            "op": "roll",
+            "as": "ear",
+            "label": "The conch",
+            "count": {
+              "lit": 1
+            },
+            "sides": 6
+          },
+          {
+            "op": "set",
+            "name": "need",
+            "type": "number",
+            "label": "Needed",
+            "value": {
+              "lit": 4
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "ref": "deep"
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "need",
+                "type": "number",
+                "label": "Needed",
+                "value": {
+                  "lit": 6
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "ear"
+                },
+                {
+                  "ref": "need"
+                }
+              ]
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "ref": "success"
+            },
+            "then": [
+              {
+                "op": "branch",
+                "when": {
+                  "ref": "deep"
+                },
+                "then": [
+                  {
+                    "op": "adjust",
+                    "resource": "wonder",
+                    "amount": {
+                      "lit": 3
+                    }
+                  }
+                ],
+                "else": [
+                  {
+                    "op": "adjust",
+                    "resource": "wonder",
+                    "amount": {
+                      "lit": 1
+                    }
+                  }
+                ]
+              }
+            ],
+            "else": []
+          }
+        ],
+        "available": {
+          "calc": "lt",
+          "of": [
+            {
+              "done": [
+                "listen"
+              ],
+              "since": "turn"
+            },
+            {
+              "lit": 1
+            }
+          ]
+        },
+        "group": "The evening"
+      },
+      {
+        "id": "whisper",
+        "label": "Whisper",
+        "actor": "self",
+        "player_action": true,
+        "inputs": [],
+        "outputs": [],
+        "steps": [
+          {
+            "op": "choice",
+            "as": "words",
+            "prompt": "Whisper to the next player",
+            "type": "text",
+            "write": 60,
+            "tell": {
+              "who": "next",
+              "most": 3,
+              "never": [
+                "saltglass"
+              ]
+            }
+          },
+          {
+            "op": "adjust",
+            "resource": "whispers",
+            "amount": {
+              "lit": -1
+            }
+          }
+        ],
+        "available": {
+          "all": [
+            {
+              "calc": "gte",
+              "of": [
+                {
+                  "ref": "resource.whispers"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            {
+              "calc": "lt",
+              "of": [
+                {
+                  "done": [
+                    "whisper"
+                  ],
+                  "since": "turn"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            }
+          ]
+        },
+        "group": "The evening"
+      }
+    ],
+    "canvases": [
+      {
+        "id": "cloth",
+        "label": "The tablecloth",
+        "width": 160,
+        "height": 90
+      }
+    ],
+    "surfaces": [
+      {
+        "id": "table",
+        "label": "The long table",
+        "width": 200,
+        "length": 600,
+        "size": 20,
+        "slide": 600,
+        "zones": [
+          {
+            "id": "ring",
+            "label": "the glass ring",
+            "points": 3,
+            "ring": 45,
+            "across": 100,
+            "from": 420
+          },
+          {
+            "id": "edge",
+            "label": "the far edge",
+            "points": 1,
+            "from": 330,
+            "to": 600
+          }
+        ]
+      }
+    ],
+    "scoring": {
+      "lines": [
+        {
+          "id": "wonder",
+          "label": "Wonder",
+          "count": {
+            "ref": "resource.wonder"
+          },
+          "worth": 1
+        }
+      ],
+      "endings": [
+        {
+          "id": "dawn",
+          "label": "The storm is over",
+          "round": 3,
+          "last": "round"
+        }
+      ]
+    }
+  }
+}

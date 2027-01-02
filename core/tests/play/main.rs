@@ -62,6 +62,7 @@ mod opposed;
 mod ore_resolve;
 mod osr_save;
 mod paid_ways;
+mod parlour;
 mod people_judge;
 mod picked_things;
 mod program;

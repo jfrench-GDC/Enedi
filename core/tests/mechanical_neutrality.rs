@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-const NAMES: &str = "Brawn Finesse Insight Vision omen dicebound quorum storyteller fate_points retrieve_bonus stress fitd fifth fourth coc7 gurps d20 brp osr icrpg gumshoe amber fate ore tiny year-zero vampire-masquerade world-of-darkness lantern-struggle relay-compact contextbound ember-lite ash-ledger fogbound gutterlight-duel";
+const NAMES: &str = "Brawn Finesse Insight Vision omen dicebound quorum storyteller fate_points retrieve_bonus stress fitd fifth fourth coc7 gurps d20 brp osr icrpg gumshoe amber fate ore tiny year-zero vampire-masquerade world-of-darkness lantern-struggle relay-compact contextbound ember-lite ash-ledger fogbound gutterlight-duel saltglass-parlour";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Why {
