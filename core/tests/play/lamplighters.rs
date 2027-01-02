@@ -119,6 +119,34 @@ fn whoever_hangs_up_the_pole_is_gone_for_good() {
     table.refuse("light", &leaves, json!({}));
 }
 
+#[test]
+fn the_crew_agrees_to_walk_a_round_again() {
+    let table = street(7);
+    let crew = ["hesper", "tobias", "odile"];
+    let oil = crew.map(|seat| table.balance("oil", seat));
+    for _ in 0..crew.len() {
+        turn(&table);
+    }
+    let says = |who: &str, does: &str, moment: &Value| {
+        let body = json!({"type": "rewind", "op": "rewind", "do": does, "moment": moment});
+        table.engine.post(who, "/api/act", body)
+    };
+    let list = table.engine.ask("hesper", "/api/state")["rewind"]["list"].clone();
+    let start = list.rows()[0]["id"].clone();
+    says("hesper", "ask", &start);
+    says("tobias", "agree", &Value::Null);
+    let lamps = crew.map(|seat| table.balance("lamps", seat));
+    assert!(lamps.iter().any(|lit| *lit != 0), "Odile has not answered");
+    table.reload();
+    says("odile", "agree", &Value::Null);
+    for (seat, held) in crew.iter().zip(oil) {
+        assert_eq!(table.balance("lamps", seat), 0);
+        assert_eq!(table.balance("oil", seat), held);
+    }
+    turn(&table);
+    table.engine.replays();
+}
+
 /// Whose turn it is, as somebody who still plays reads it.
 fn acting_any(table: &Project, gone: &str) -> String {
     let reader = ["hesper", "tobias"]
