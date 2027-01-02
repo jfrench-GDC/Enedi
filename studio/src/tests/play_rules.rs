@@ -207,6 +207,13 @@ fn harbour() -> Author {
     a.click(&format!("{way}-0-cost-add"));
     a.click(&format!("{way}-0-cost-0-resource-{coin}"));
     a.number(&format!("{way}-0-cost-0-amount"), 2);
+    // A second way to the same place, dearer and open to anybody.
+    a.click(&format!("{way}-add"));
+    a.click(&format!("{way}-1-to-the-tower"));
+    a.words(&format!("{way}-1-label"), "Walk round by the road");
+    a.click(&format!("{way}-1-cost-add"));
+    a.click(&format!("{way}-1-cost-0-resource-{coin}"));
+    a.number(&format!("{way}-1-cost-0-amount"), 3);
 
     a.topic("talk");
     a.name("play-journeys-topics", "Ask about the lamp");
@@ -481,6 +488,15 @@ fn a_blank_book_authors_every_journey_without_an_id_or_json() {
     assert!(told(&a).contains("Refused"), "{}", told(&a));
     a.click("play-offer-equip-boat-hook");
     assert!(!told(&a).contains("Refused"), "{}", told(&a));
+    a.click("play-offer-travel-the-quay-the-tower-2");
+    assert!(!told(&a).contains("Refused"), "{}", told(&a));
+    let there = offers(&mut a);
+    assert!(
+        there
+            .iter()
+            .any(|key| key.ends_with("the-tower-the-quay-2")),
+        "{there:?}"
+    );
     a.shot(1280, 1400, "/tmp/play-table.png");
     a.shot(1440, 1400, "/tmp/play-table-1440.png");
 
