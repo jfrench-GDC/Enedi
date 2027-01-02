@@ -97,6 +97,12 @@
         "kind": "rule",
         "title": "Blows and falling",
         "text": "A hard blow lands on your lantern hand or your side. A numb hand takes 1 from every roll until somebody spends a move to rub the feeling back. At 0 guard you are falling, and you have two turns. Anyone beside you can spend a move to hold you up. You stay out of the struggle until you have guard again."
+      },
+      {
+        "id": "play-light",
+        "kind": "rule",
+        "title": "A light owed",
+        "text": "Spend a move to share your light, and the other gains 1 effort and owes you a light. Call one in later and they choose: hold it up for you, which gives you a move and costs them 1 effort, or leave you in the dark, which costs them 1 resolve. Nobody owes you more than three."
       }
     ],
     "run": [
@@ -1076,7 +1082,72 @@
             }
           ]
         }
-      }
+      },
+      "bonds": [
+        {
+          "id": "light",
+          "label": "A light owed",
+          "with": "players",
+          "most": 3,
+          "made": {
+            "label": "Share your light",
+            "cost": [
+              {
+                "resource": "actions",
+                "amount": 1
+              }
+            ],
+            "success": [
+              {
+                "do": "change",
+                "resource": "effort",
+                "by": 1,
+                "who": "target"
+              }
+            ]
+          }
+        }
+      ],
+      "claims": [
+        {
+          "id": "call-light",
+          "label": "Call in a light",
+          "bond": "light",
+          "spends": 1,
+          "answers": [
+            {
+              "id": "hold",
+              "label": "Hold it up for them",
+              "gives": [
+                {
+                  "do": "change",
+                  "resource": "actions",
+                  "by": 1,
+                  "who": "self"
+                },
+                {
+                  "do": "change",
+                  "resource": "effort",
+                  "by": -1,
+                  "who": "target"
+                }
+              ]
+            },
+            {
+              "id": "dark",
+              "label": "Leave them in the dark",
+              "gives": [
+                {
+                  "do": "change",
+                  "resource": "resolve",
+                  "by": -1,
+                  "who": "target"
+                }
+              ]
+            }
+          ]
+        }
+      ]
     },
     "tracks": [
       {

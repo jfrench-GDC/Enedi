@@ -28,6 +28,7 @@ const OPS: &[&str] = &[
     "revive",
     "add_npc",
     "start_fight",
+    "bond",
 ];
 
 /// The holder of a thing the GM took out of play.
@@ -406,6 +407,7 @@ pub fn world(campaign: &Value) -> Result<Value, String> {
     Ok(json!({
         "here": here, "party": party, "enemies": enemies, "npcs": npcs,
         "encounters": encounters, "bestiary": bestiary, "items": items,
+        "bonds": crate::bonds::listed(&table.book, &table.session["journey"]),
         "clocks": clocks(&table), "places_now": places, "threat": false,
         "fighting": fighting, "rulebook": true, "climates": climates,
         "conditions": rows(&table.book, "condition_meta")
@@ -583,6 +585,11 @@ pub fn change(campaign: &Value, command: &Value) -> Result<Changed, String> {
             let mut next = campaign.clone();
             // Nobody, which is not the same as where it first lay.
             next["progress"]["held"][item] = json!(NOBODY);
+            plain(next)
+        }
+        "bond" => {
+            let mut next = campaign.clone();
+            crate::bonds::by_hand(&mut next, &table.book, &table.session["journey"], command)?;
             plain(next)
         }
         "environment" => {

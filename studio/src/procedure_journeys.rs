@@ -25,6 +25,9 @@ mod scenes;
 #[path = "procedure_lives.rs"]
 mod lives;
 
+#[path = "procedure_bonds.rs"]
+mod bonds;
+
 const TOPIC: &str = "@engine.play.topic";
 const OPEN_ROW: &str = "@engine.play.open";
 const OWN_TOPIC: &str = "@story.play.topic";
@@ -50,6 +53,10 @@ enum From {
     Lives,
     /// What of a character's own can pass to somebody else.
     Handed,
+    Bonds,
+    Factions,
+    /// A person in the story or a faction.
+    Abouts,
     Tokens,
     Actions,
     Piles,
@@ -140,6 +147,7 @@ fn blank_dice() -> Value {
 const EFFECTS: &[Kind] = &[
     lives::INJURE,
     lives::DIE,
+    bonds::CHANGE,
     Kind {
         tag: "change",
         title: "Change a number",
@@ -349,6 +357,7 @@ const ANSWERED: &[(&str, &str)] = &[
 const NEEDS: &[Kind] = &[
     scenes::SAID,
     lives::INJURED,
+    bonds::HELD,
     Kind {
         tag: "resource",
         title: "A number",
@@ -719,6 +728,10 @@ const SETS: &[Set] = &[
     lives::SPOTS,
     lives::INJURIES,
     lives::HEIRS,
+    bonds::FACTIONS,
+    bonds::BONDS,
+    bonds::CLAIMS,
+    bonds::DUES,
     Set {
         at: "rewards",
         topic: "growth",
@@ -1107,6 +1120,7 @@ const TOPICS: &[(&str, &str)] = &[
     ("kit", "Kit"),
     ("fight", "Fight"),
     ("lives", "Injuries"),
+    ("bonds", "Bonds"),
     ("cards", "Card play"),
     ("tricks", "Tricks"),
     ("try", "Try it"),
@@ -1411,6 +1425,9 @@ fn options(s: &Studio, doc: &Value, from: From) -> Vec<(String, String)> {
         From::Lives if play["body"].is_object() => vec![("body".into(), "Dying".into())],
         From::Lives => Vec::new(),
         From::Handed => lives::handed(doc),
+        From::Bonds => named(&play["bonds"]),
+        From::Factions => named(&play["factions"]),
+        From::Abouts => bonds::abouts(play),
         From::Rewards => named(&play["rewards"]),
         From::Tokens => named(&play["tokens"]),
         From::Actions => named(&doc["procedures"]),
@@ -1493,6 +1510,11 @@ fn home(from: From) -> &'static str {
         From::Injuries => "No injuries yet. Name one under Injuries.",
         From::Lives => "Nobody can die yet. Switch it on under Injuries.",
         From::Handed => "Characters have nothing of their own yet.",
+        From::Bonds => "No bonds yet. Name one under Bonds.",
+        From::Factions => "No factions yet. Name one under Bonds.",
+        From::Abouts => {
+            "No factions yet. Name one under Bonds, or write this in an adventure with people."
+        }
         From::Said => "No scenes yet. Name one under Scenes.",
         From::Rewards => "No rewards yet. Name one under Growth.",
         From::Tokens => "No tokens yet. Name one under World.",
@@ -1874,6 +1896,7 @@ fn field(
                     let mut entry = blank();
                     let named = [
                         "/choose", "/parts", "/moves", "/tests", "/levels", "/stakes", "/adds",
+                        "/answers",
                     ];
                     if named.iter().any(|end| list.ends_with(end)) {
                         let taken: Vec<Value> =
@@ -2293,6 +2316,7 @@ fn line_of(doc: &Value, row: &Value) -> String {
         ("rows", "row", "rows"),
         ("moves", "move", "moves"),
         ("choose", "option", "options"),
+        ("answers", "answer", "answers"),
     ] {
         match rows_of(&row[key]).count() {
             0 => {}
@@ -2521,7 +2545,9 @@ fn travel(s: &Studio, k: &Kit, doc: &Value) -> El {
 }
 
 /// The kinds of rule an adventure can add to its rulebook's.
-const OWN_TOPICS: &[&str] = &["talk", "scenes", "kit", "fight", "lives", "world", "growth"];
+const OWN_TOPICS: &[&str] = &[
+    "talk", "scenes", "kit", "fight", "lives", "bonds", "world", "growth",
+];
 
 fn own_topic(s: &Studio) -> String {
     let picked = focus(s, OWN_TOPIC);

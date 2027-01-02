@@ -411,6 +411,9 @@ pub(super) fn aims_at_target(deed: &Deed) -> bool {
                 } | Effect::Injure {
                     who: Who::Target,
                     ..
+                } | Effect::Bond {
+                    who: Who::Target,
+                    ..
                 } | Effect::Die { who: Who::Target }
                     | Effect::Gain {
                         who: Who::Target,
@@ -882,6 +885,106 @@ fn lives(book: &Journeys, out: &mut Vec<Value>) {
     }));
 }
 
+/// Making a bond, using one, and the rolls that call one in.
+fn bonds(book: &Journeys, out: &mut Vec<Value>) {
+    use crate::bonds::part;
+    let words = |asks: &str| {
+        let mut step = part("words", "");
+        step["prompt"] = json!(asks);
+        step
+    };
+    let whom = |does: &str, id: &str, label: &str| {
+        let mut step = part(does, id);
+        step["prompt"] = json!(format!("{label}: with whom?"));
+        step
+    };
+    let mut made = |kind: &'static str, deed: &Deed, scope, steps| {
+        out.push(row(Made {
+            kind,
+            deed,
+            guard: scoped(scope),
+            aim: Aim::Nobody,
+            steps,
+        }));
+    };
+    for bond in &book.bonds {
+        let Some(deed) = &bond.made else { continue };
+        let mut deed = deed.clone();
+        deed.id = bond.id.clone();
+        let mut steps = vec![whom("with", &bond.id, &deed.label)];
+        if !bond.asks.trim().is_empty() {
+            steps.push(words(&bond.asks));
+        }
+        if bond.agreed {
+            steps.push(part("agree", &bond.id));
+        }
+        let hit = vec![part("make", &bond.id)];
+        steps.extend(body(book, &deed, bond.agreed, hit, &mut Names::default()));
+        let scope = Scope {
+            binds: Some(bond.id.clone()),
+            ..Scope::default()
+        };
+        made("bind", &deed, scope, steps);
+    }
+    for claim in &book.claims {
+        let mut names = Names::default();
+        let id = &claim.deed.id;
+        let mut steps = vec![whom("whom", id, &claim.deed.label)];
+        if !claim.asks.trim().is_empty() {
+            steps.push(words(&claim.asks));
+        }
+        steps.push(part("spend", id));
+        // What follows a roll waits for the answer, and so does the end.
+        let mut deed = claim.deed.clone();
+        let (success, says) = (
+            std::mem::take(&mut deed.success),
+            std::mem::take(&mut deed.says),
+        );
+        let mut then = Vec::new();
+        for pick in &claim.answers {
+            let gives = effects(book, &pick.gives, &mut names);
+            if !gives.is_empty() {
+                then.push(json!({"op": "branch", "when": same("reply", &pick.id),
+                    "then": gives, "else": []}));
+            }
+        }
+        then.extend(effects(book, &success, &mut names));
+        if !says.trim().is_empty() {
+            then.push(json!({"op": "journey", "do": "say", "text": says}));
+        }
+        if claim.ends {
+            then.push(part("end", id));
+        }
+        let hit = match claim.answers.is_empty() {
+            true => then,
+            false => vec![
+                part("reply", id),
+                part("settle", id),
+                json!({"op": "branch", "when": {"ref": "holds"}, "then": then, "else":
+                    [{"op": "journey", "do": "say", "text": "That no longer counts."}]}),
+            ],
+        };
+        steps.extend(body(book, &deed, false, hit, &mut names));
+        let scope = Scope {
+            claims: Some(id.clone()),
+            ..Scope::default()
+        };
+        made("claim", &claim.deed, scope, steps);
+    }
+    for due in &book.dues {
+        let mut called = part("due", &due.deed.id);
+        called["roll"] = json!("called");
+        let mut steps = vec![roll("called", 1, due.sides), called];
+        let hit = Vec::new();
+        steps.extend(body(book, &due.deed, true, hit, &mut Names::default()));
+        let scope = Scope {
+            owes: Some(due.bond.clone()),
+            ..Scope::default()
+        };
+        made("due", &due.deed, scope, steps);
+    }
+}
+
 /// Procedures that only someone who was granted them may use.
 pub fn granted_procedures(book: &Journeys) -> BTreeSet<String> {
     let mut out: BTreeSet<String> = book
@@ -994,6 +1097,7 @@ pub fn expand(doc: &Value) -> Result<Value, String> {
         }));
     }
     lives(&book, &mut rows);
+    bonds(&book, &mut rows);
     kit(&book, &mut rows);
     fight(&book, &mut rows);
     cards(&book, &mut rows);

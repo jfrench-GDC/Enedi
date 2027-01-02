@@ -37,6 +37,7 @@ pub fn used(document: &Value) -> bool {
     asks(&document["procedures"])
         || crate::scenes::asks_a_seat(document)
         || crate::telling::asks_a_seat(document)
+        || crate::bonds::asks_a_seat(document)
 }
 
 /// Whether a step or its open question waits for a list of seats. A list one

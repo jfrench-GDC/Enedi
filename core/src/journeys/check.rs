@@ -55,6 +55,11 @@ impl Report<'_> {
                 "thing to hand on",
                 "Choose a number, a clock, a token or an item",
             ),
+            "bonds" => ("bond", "Name one under Bonds"),
+            "abouts" => (
+                "person or faction",
+                "Add a person to the adventure, or name a faction under Bonds",
+            ),
             "said" => ("addition to the story", "Add one to a scene under Scenes"),
             "aims" => ("aim", "Add one to the adventure"),
             "foes" => ("foe", "Name one under Fights"),
@@ -123,6 +128,9 @@ impl Report<'_> {
             } | Need::Status {
                 who: Who::Target,
                 ..
+            } | Need::Bond {
+                who: Who::Target,
+                ..
             }
         );
         if aimed && !target {
@@ -149,6 +157,12 @@ impl Report<'_> {
                     self.known(path, "spots", spot);
                 }
             }
+            Need::Bond { bond, about, .. } => {
+                self.known(path, "bonds", bond);
+                if !about.is_empty() {
+                    self.known(path, "abouts", about);
+                }
+            }
             Need::Said { said, .. } => self.known(path, "said", said),
             Need::Reward { reward, .. } => self.known(path, "rewards", reward),
             Need::Token { token, .. } => self.known(path, "tokens", token),
@@ -163,6 +177,7 @@ impl Report<'_> {
                 Effect::Change { who, .. }
                 | Effect::Status { who, .. }
                 | Effect::Injure { who, .. }
+                | Effect::Bond { who, .. }
                 | Effect::Die { who }
                 | Effect::Gain { who, .. }
                 | Effect::Lose { who, .. }
@@ -203,6 +218,27 @@ impl Report<'_> {
                     self.known(&path, "injuries", injury);
                     if !spot.is_empty() {
                         self.known(&path, "spots", spot);
+                    }
+                }
+                Effect::Bond {
+                    bond,
+                    by,
+                    about,
+                    ends,
+                    who,
+                } => {
+                    self.known(&path, "bonds", bond);
+                    if !about.is_empty() {
+                        self.known(&path, "abouts", about);
+                    } else if *who != Who::Target && site != (Site::Chosen { target: true }) {
+                        self.say(
+                            &path,
+                            "This does not say whom the bond is with.",
+                            "Choose a person or a faction.",
+                        );
+                    }
+                    if *by == 0 && !ends {
+                        self.say(&path, "This changes nothing.", "Set an amount, or end it.");
                     }
                 }
                 Effect::Die { .. } => {
@@ -509,6 +545,31 @@ impl Report<'_> {
         }
     }
 
+    fn bonds(&mut self, book: &Journeys) {
+        for (at, what, mend) in crate::bonds::faults(book) {
+            self.say(&at, what, mend);
+        }
+        let held = Site::Chosen { target: true };
+        for (index, row) in book.bonds.iter().enumerate() {
+            if let Some(made) = &row.made {
+                self.deed(&format!("bonds.{index}.made"), made, true, row.agreed);
+            }
+        }
+        for (index, row) in book.claims.iter().enumerate() {
+            let at = format!("claims.{index}");
+            self.known(&at, "bonds", &row.bond);
+            self.deed(&at, &row.deed, true, false);
+            for (answer, pick) in row.answers.iter().enumerate() {
+                self.effects(&format!("{at}.answers.{answer}.gives"), &pick.gives, held);
+            }
+        }
+        for (index, row) in book.dues.iter().enumerate() {
+            let at = format!("dues.{index}");
+            self.known(&at, "bonds", &row.bond);
+            self.deed(&at, &row.deed, true, true);
+        }
+    }
+
     fn scene(&mut self, path: &str, scene: &crate::telling::Scene) {
         if !scene.place.is_empty() {
             self.known(path, "places", &scene.place);
@@ -651,6 +712,20 @@ pub(super) fn each_effect(book: &Journeys, see: &mut dyn FnMut(&str, &Effect)) {
         .flatten()
     {
         deed("body", row, see);
+    }
+    for row in &book.bonds {
+        if let Some(made) = &row.made {
+            deed("bonds", made, see);
+        }
+    }
+    for row in &book.claims {
+        deed("claims", &row.deed, see);
+        for pick in &row.answers {
+            list("claims", &pick.gives, see);
+        }
+    }
+    for row in &book.dues {
+        deed("dues", &row.deed, see);
     }
     for row in &book.climates {
         list("climates", &row.each_turn, see);
@@ -796,7 +871,14 @@ pub fn diagnose(doc: &Value) -> Vec<Diagnostic> {
     let mut handed: BTreeSet<String> = handed.into_iter().flatten().collect();
     handed.extend(book.tokens.iter().map(|row| row.id.clone()));
     handed.extend(book.items.iter().map(|row| row.id.clone()));
+    handed.extend(book.bonds.iter().map(|row| row.id.clone()));
     known.insert("handed", handed);
+    known.insert("bonds", own(&mut book.bonds.iter().map(|row| &row.id)));
+    let abouts = book.factions.iter().map(|row| &row.id);
+    known.insert(
+        "abouts",
+        own(&mut abouts.chain(book.people.iter().map(|row| &row.id))),
+    );
     known.insert("said", crate::telling::names(&book));
     known.insert("aims", own(&mut book.aims.iter()));
     known.insert(
@@ -900,6 +982,7 @@ pub fn diagnose(doc: &Value) -> Vec<Diagnostic> {
         report.scene(&format!("scenes.{index}"), scene);
     }
     report.body(&book);
+    report.bonds(&book);
     let untended = (book.alarms.iter().enumerate())
         .map(|(index, row)| (format!("alarms.{index}"), &row.gives))
         .chain(

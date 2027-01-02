@@ -56,6 +56,15 @@ pub(crate) struct Scope {
     /// Only for somebody who is dead. Everyone else has to be able to act.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub dead: bool,
+    /// Something a bond lets this character ask of somebody.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub claims: Option<String>,
+    /// A bond this character could still make with somebody.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub binds: Option<String>,
+    /// Somebody in the party holds this bond.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owes: Option<String>,
     /// A scene this character has added to.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub spoke: Option<String>,
@@ -427,6 +436,21 @@ pub(crate) fn in_scope(book: &Journeys, table: &dyn Table, actor: &str, scope: &
     if scope.dead && crate::body::life(state, actor) != crate::body::Life::Dead {
         return false;
     }
+    if let Some(claim) = &scope.claims {
+        if crate::bonds::claimed(book, state, actor, claim).is_empty() {
+            return false;
+        }
+    }
+    if let Some(bond) = &scope.binds {
+        if crate::bonds::unbound(book, state, actor, bond).is_empty() {
+            return false;
+        }
+    }
+    if let Some(bond) = &scope.owes {
+        if crate::bonds::ranges(book, state, bond).is_empty() {
+            return false;
+        }
+    }
     if let Some(scene) = &scope.speaks {
         if !crate::telling::may_speak(book, table, actor, scene) {
             return false;
@@ -502,6 +526,19 @@ pub(crate) fn met(
             *not,
         ),
         Need::Hurt { injury, spot, not } => (crate::body::has(state, actor, injury, spot), *not),
+        Need::Bond {
+            bond,
+            at_least,
+            about,
+            who,
+            not,
+        } => {
+            if *who == Who::Target && target.is_empty() {
+                return true;
+            }
+            let held = crate::bonds::amount(book, state, bond, actor, target, about, *who);
+            (held >= *at_least, *not)
+        }
         Need::Said { said, not } => (crate::telling::stands(state, said), *not),
         Need::Reward { reward, not } => (times(state, actor, reward) > 0, *not),
         Need::Token {

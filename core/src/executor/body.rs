@@ -206,6 +206,7 @@ impl Runner {
         let kept = |id: &str| keeps.iter().any(|one| one == id);
         let was = body::called(&self.journey, actor);
         body::succeed(&mut self.journey, actor, &heir, &name);
+        crate::bonds::succeed(book, &mut self.journey, actor, &kept);
         body::set_life(&mut self.journey, actor, Life::Well);
         let personal =
             |row: &Value, otherwise: &str| row["owner"].as_str().unwrap_or(otherwise) == "personal";

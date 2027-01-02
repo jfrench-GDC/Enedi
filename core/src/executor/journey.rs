@@ -66,6 +66,7 @@ fn shared_effect(runner: &Runner, effect: &Effect) -> bool {
         Effect::Clock { track, .. } => !personal(&runner.tracks, track, "shared"),
         Effect::Status { who, .. }
         | Effect::Injure { who, .. }
+        | Effect::Bond { who, .. }
         | Effect::Die { who }
         | Effect::Gain { who, .. }
         | Effect::Lose { who, .. }
@@ -235,6 +236,9 @@ impl Runner {
         if let Some(boost) = i64_of(&self.local("boost")).filter(|n| *n != 0) {
             out.push(("Spent".into(), boost, "boost".into()));
         }
+        if let Some(bound) = i64_of(&self.local("bound")).filter(|n| *n != 0) {
+            out.push(("Bond".into(), bound, "bond".into()));
+        }
         out
     }
 
@@ -343,6 +347,7 @@ impl Runner {
             "ruling" => return self.op_ruling(&book, step),
             "tell" => return self.op_tell(&book, step),
             "body" => return self.op_body(&book, step),
+            "bond" => return self.op_bond(&book, step),
             "count" => {
                 let slot = state::nested(&mut self.journey, "done", &actor);
                 if !slot.is_object() {
@@ -521,7 +526,7 @@ impl Runner {
         Ok("next")
     }
 
-    fn rolled(&mut self, step: &Value) -> Result<Option<i64>, String> {
+    pub(super) fn rolled(&mut self, step: &Value) -> Result<Option<i64>, String> {
         let Some(name) = step.get("roll").and_then(Value::as_str) else {
             return Ok(None);
         };
@@ -606,6 +611,17 @@ impl Runner {
                     for one in self.who(*who, actor) {
                         self.injure(book, &one, injury, spot);
                     }
+                }
+                Effect::Bond {
+                    bond,
+                    by,
+                    about,
+                    ends,
+                    who,
+                } => {
+                    let pair = (actor, self.facing());
+                    let by = (!ends).then_some(*by);
+                    self.bond_moves(book, bond, (pair.0, &pair.1), about, *who, by);
                 }
                 Effect::Die { who } => {
                     for one in self.who(*who, actor) {
@@ -1514,6 +1530,7 @@ impl Runner {
                 Ok(())
             })?;
         }
+        self.bonds_ebb(&book);
         let round = state::round(&self.journey) + 1;
         self.journey.insert("round".into(), json!(round));
         for beat in &book.beats {

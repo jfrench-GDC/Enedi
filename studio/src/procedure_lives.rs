@@ -145,5 +145,6 @@ pub(super) fn handed(doc: &Value) -> Vec<(String, String)> {
     more(&mut out, own("tracks", "shared"));
     more(&mut out, named(&doc["journeys"]["tokens"]));
     more(&mut out, named(&doc["journeys"]["items"]));
+    more(&mut out, named(&doc["journeys"]["bonds"]));
     out
 }

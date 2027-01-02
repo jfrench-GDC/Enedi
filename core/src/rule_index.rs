@@ -148,7 +148,8 @@ const READABLE: &[&str] = &[
 ];
 const JOURNEY_LISTS: &[&str] = &[
     "rewards", "topics", "doings", "attempts", "scenes", "climates", "statuses", "tokens",
-    "alarms", "beats", "tables", "slots", "items", "spots", "injuries", "heirs",
+    "alarms", "beats", "tables", "slots", "items", "spots", "injuries", "heirs", "bonds", "claims",
+    "dues", "factions",
 ];
 const FIGHT_LISTS: &[&str] = &["attacks", "defences", "foes"];
 const CARD_LISTS: &[&str] = &["draws", "plays", "markets", "commits", "passes", "triggers"];
@@ -1299,6 +1300,10 @@ impl Reader {
                     link("spot", Changes, "spots");
                     link("injury", Changes, "injuries")
                 }
+                "bond" => {
+                    link("about", Changes, "factions");
+                    link("bond", Changes, "bonds")
+                }
                 "go" => link("place", Calls, "places"),
                 "climate" => {
                     link("climate", Changes, "climates");
@@ -1340,6 +1345,10 @@ impl Reader {
             "hurt" => {
                 self.field(from, How::Needs, &["spots"], need, "spot", path);
                 ("injury", "injuries")
+            }
+            "bond" => {
+                self.field(from, How::Needs, &["factions"], need, "about", path);
+                ("bond", "bonds")
             }
             "tag" => {
                 let tag = &need["tag"];
@@ -1456,6 +1465,15 @@ impl Reader {
                 self.field(from, Changes, &["injuries"], row, "leaves", path);
                 self.deed(from, &row["care"], &under(path, "care"));
             }
+            "bonds" => self.deed(from, &row["made"], &under(path, "made")),
+            "claims" => {
+                self.field(from, Needs, &["bonds"], row, "bond", path);
+                for (at, pick) in rows(row, "answers") {
+                    let at = under(&under(path, "answers"), at);
+                    self.effects(from, &pick["gives"], &under(&at, "gives"));
+                }
+            }
+            "dues" => self.field(from, Reads, &["bonds"], row, "bond", path),
             "scenes" => {
                 self.field(from, Needs, &["places"], row, "place", path);
                 for (at, add) in rows(row, "adds") {
@@ -1835,6 +1853,9 @@ impl Reader {
                     "attempt" | "again" => "attempts",
                     "scene" | "reword" => "scenes",
                     "care" => "injuries",
+                    "bind" => "bonds",
+                    "claim" => "claims",
+                    "due" => "dues",
                     "follow" | "help" | "revive" => return self.body_row(),
                     "reward" => "rewards",
                     "attack" => "attacks",

@@ -13,6 +13,7 @@ mod who_answers;
 mod whose_turn;
 
 mod attempts;
+mod bonds;
 mod lives;
 mod scenes_told;
 

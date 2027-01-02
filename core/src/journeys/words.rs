@@ -116,6 +116,7 @@ pub fn describe(doc: &Value, need: &Need) -> String {
                 false => format!("Only with {what}"),
             }
         }
+        Need::Bond { .. } => crate::bonds::describe(doc, need),
         Need::Said { said, not } => {
             let name = crate::telling::label(doc, said);
             match not {
@@ -201,6 +202,23 @@ pub(crate) fn effect(doc: &Value, effect: &Value) -> Option<String> {
                 label(doc, "injuries", &injury),
                 on(&who)
             )
+        }
+        Effect::Bond {
+            bond,
+            by,
+            about,
+            ends,
+            who,
+        } => {
+            let name = label(doc, "bonds", &bond);
+            let with = match about.as_str() {
+                "" => String::new(),
+                id => format!(" with {}", crate::bonds::about_label(doc, id)),
+            };
+            match ends {
+                true => format!("ends {name}{with}{}", on(&who)),
+                false => format!("{by:+} {name}{with}{}", on(&who)),
+            }
         }
         Effect::Die { who } => format!("ends a life{}", on(&who)),
         Effect::Go { place } => format!("goes to {}", label(doc, "places", &place)),

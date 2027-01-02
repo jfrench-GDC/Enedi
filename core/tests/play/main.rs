@@ -42,7 +42,6 @@ mod lantern_icons;
 mod limits;
 mod live_dice;
 mod live_offers;
-mod lives;
 mod named_rules;
 mod nested_procedures;
 mod neutrality;
@@ -111,5 +110,7 @@ mod written;
 mod year_zero_push;
 mod year_zero_retain;
 
+mod bonds;
+mod lives;
 mod told_scenes;
 mod unwritten_attempts;

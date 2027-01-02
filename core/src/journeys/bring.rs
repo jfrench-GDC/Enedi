@@ -8,7 +8,8 @@ use serde_json::{json, Value};
 /// takes that entry's place.
 const LISTS: &[&str] = &[
     "rewards", "topics", "doings", "attempts", "scenes", "climates", "statuses", "tokens",
-    "alarms", "beats", "tables", "slots", "items", "spots", "injuries", "heirs",
+    "alarms", "beats", "tables", "slots", "items", "spots", "injuries", "heirs", "bonds", "claims",
+    "dues", "factions",
 ];
 const FIGHT: &[&str] = &["attacks", "defences", "foes"];
 

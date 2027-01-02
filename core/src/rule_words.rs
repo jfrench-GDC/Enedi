@@ -1151,6 +1151,21 @@ impl Words<'_> {
                 }
                 .into()
             }
+            "bond" => {
+                said.extend(["part", "id", "prompt", "roll"]);
+                match step["part"].as_str().unwrap_or("") {
+                    "with" | "whom" => "asks who it is with",
+                    "words" => "asks for the player's own words",
+                    "agree" => "asks whether they agree",
+                    "make" => "makes the bond",
+                    "spend" => "uses up part of the bond",
+                    "reply" => "asks for their answer",
+                    "settle" => "sees whether the bond still holds",
+                    "end" => "ends the bond",
+                    _ => "finds whose bond is called in",
+                }
+                .into()
+            }
             "body" => {
                 said.extend(["part", "injury"]);
                 match step["part"].as_str().unwrap_or("") {

@@ -86,6 +86,20 @@ pub enum Effect {
         #[serde(default)]
         who: Who,
     },
+    /// Changes what somebody holds over somebody else, or ends it. Without a
+    /// name it is between whoever acts and the target.
+    Bond {
+        bond: String,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        by: i64,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        about: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        ends: bool,
+        /// Who holds it.
+        #[serde(default)]
+        who: Who,
+    },
     /// Somebody's life ends, whatever health they had.
     Die {
         #[serde(default)]
@@ -255,6 +269,18 @@ pub enum Need {
         injury: String,
         #[serde(default, skip_serializing_if = "String::is_empty")]
         spot: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        not: bool,
+    },
+    /// Somebody holds this much over somebody else. Without a name it is the
+    /// target, or anyone. The party's is all of theirs together.
+    Bond {
+        bond: String,
+        at_least: i64,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        about: String,
+        #[serde(default)]
+        who: Who,
         #[serde(default, skip_serializing_if = "is_false")]
         not: bool,
     },
@@ -922,6 +948,16 @@ pub struct Journeys {
     /// Who a player can go on as once their character is dead.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub heirs: Vec<crate::body::Heir>,
+    /// What characters hold over one another, what it can be used for, and the
+    /// rolls that call it in.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub bonds: Vec<crate::bonds::Bond>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub claims: Vec<crate::bonds::Claim>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub dues: Vec<crate::bonds::Due>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub factions: Vec<crate::bonds::Faction>,
     /// The adventure's aims by name, filled by [`bring`] for its own rules.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub aims: Vec<String>,

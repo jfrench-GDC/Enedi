@@ -7,7 +7,6 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-mod body;
 mod cards;
 mod contests;
 mod journey;
@@ -17,6 +16,8 @@ mod responses;
 mod selection;
 mod watch;
 
+mod body;
+mod bonds;
 mod scenes;
 mod telling;
 
@@ -1115,7 +1116,9 @@ fn resume_body(session: &str, command: &Value, kind: &str) -> Result<Value, Stri
                 .flatten()
                 .find(|row| row.get("id").and_then(Value::as_str) == procedure);
             // A topic names its own person, so the player's choice is not checked again.
-            if row.and_then(crate::offers::spoken_to).is_none() {
+            // Nor is whoever a bond is with, who may be elsewhere or a faction.
+            let named = row.is_some_and(crate::bonds::names_its_own);
+            if !named && row.and_then(crate::offers::spoken_to).is_none() {
                 let actor = session_value
                     .pointer("/frames/0/actor")
                     .and_then(Value::as_str)
