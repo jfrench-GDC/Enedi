@@ -226,6 +226,7 @@ pub fn stand_in(seat: &str) -> Value {
 
 /// Take out what the other seats have left, and who has nothing left.
 pub fn hide(pause: &mut Value, seat: &str) {
+    let in_front = speaker(&pause["stakes"]) == Some(seat);
     let has = pause.pointer_mut("/stakes/has");
     if let Some(has) = has.and_then(Value::as_object_mut) {
         has.retain(|name, _| name == seat);
@@ -233,6 +234,10 @@ pub fn hide(pause: &mut Value, seat: &str) {
     let round = pause.get_mut("stakes").and_then(Value::as_object_mut);
     if let Some(round) = round {
         round.remove("empty");
+        // Only whoever may raise now needs to know if anyone can still answer it.
+        if !in_front {
+            round.remove("met");
+        }
     }
 }
 
@@ -481,6 +486,8 @@ mod tests {
         assert!(pause["stakes"]["empty"].is_null(), "{pause}");
         assert_eq!(pause["stakes"]["has"], json!({front.as_str(): 9}));
         assert_eq!(offers(&pause, &front, "d"), before, "the same presses");
+        hide(&mut pause, "b");
+        assert!(pause["stakes"]["met"].is_null(), "{pause}");
     }
 
     #[test]
