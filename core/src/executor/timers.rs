@@ -27,6 +27,16 @@ impl Runner {
             time["question"] = step["as"].clone();
         }
         self.pause["time"] = time;
+        // A seat that already locked in, from an answer given ahead, is done.
+        let answered: Vec<String> = self.pause["answers"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(seat, _)| seat.clone())
+            .collect();
+        for seat in answered {
+            timers::stop(&mut self.pause["time"], &seat, self.now, false);
+        }
         Ok(())
     }
 

@@ -146,7 +146,7 @@ fn a_lost_connection_is_not_a_forfeit() {
     at(&table, 300_000, &THREE);
     assert_eq!(table.view("ada")["timer"]["stopped"], Value::Null);
     let left = table.view("ada")["timer"]["left"].as_i64().unwrap();
-    assert!((4_000..=6_000).contains(&left), "{left}");
+    assert_eq!(left, 4_000, "{left}");
     pass(&table, 300_000, 300_000 + left, &THREE);
     table.answer("Catch", "ada");
     assert_eq!(end(&table, "ada"), [1, 0, 10]);
@@ -297,6 +297,60 @@ fn sealed_answers_run_out_one_by_one_without_telling_who_is_late() {
     assert!(!waits(&table));
     assert_eq!(THREE.map(|seat| end(&table, seat)[0]), [0, 1, 0]);
     table.proof();
+}
+
+#[test]
+fn a_queued_sealed_answer_stops_that_seat_clock() {
+    let mut ask = asked("plan", "everyone", json!({"limit": lit(10)}));
+    ask["sealed"] = json!({});
+    let plan = book(
+        "queued",
+        json!([action("plan", json!([ask]), json!({}))]),
+        numbers(),
+    );
+    let document = call("lower", json!([plan["procedures"]]));
+    let session = json!({
+        "document": document,
+        "seed_state": {"state": 1},
+        "seats": THREE,
+        "now": START,
+        "queue": [{"actor": "ada", "option": "catch"}],
+    });
+    let opened = call("run", json!([session, "plan", {}, "ada", []]));
+    let clocks = &opened["session"]["pause"]["time"]["clocks"];
+    assert_eq!(
+        opened["session"]["pause"]["answers"]["ada"], true,
+        "{opened}"
+    );
+    assert_eq!(clocks["ada"]["used"], 0, "{clocks}");
+    assert_eq!(clocks["ada"]["late"], Value::Null, "{clocks}");
+    assert_eq!(clocks["bo"]["used"], Value::Null, "{clocks}");
+    let mut later = opened["session"].clone();
+    later["now"] = json!(START + 10_001);
+    let ended = call(
+        "apply_command",
+        json!([
+            later,
+            {
+                "schema": 1,
+                "id": "late",
+                "type": "clock",
+                "do": "out",
+                "now": START + 10_001
+            }
+        ]),
+    );
+    let out: Vec<&str> = ended["events"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|event| event["payload"]["what"] == "out")
+        .filter_map(|event| event["payload"]["seat"].as_str())
+        .collect();
+    assert_eq!(ended["status"], "completed", "{ended}");
+    assert_eq!(out, ["bo", "cy"], "{ended}");
+    let rows = &ended["events"].as_array().unwrap().last().unwrap()["payload"]["rows"];
+    assert_eq!(rows[0]["picks"][0]["id"], "catch", "{ended}");
 }
 
 #[test]

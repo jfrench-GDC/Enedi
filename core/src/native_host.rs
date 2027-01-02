@@ -163,7 +163,7 @@ impl NativeHost {
         let past = Past::split(&mut state);
         let graph =
             SceneGraph::recalling(&state["campaigns"][campaign_id], past.memories(campaign_id));
-        Ok(Self {
+        let host = Self {
             path: path.to_string(),
             campaign_id: campaign_id.to_string(),
             state: Mutex::new(state),
@@ -180,7 +180,9 @@ impl NativeHost {
                 ..Running::default()
             }),
             clock: clock::Clock::default(),
-        })
+        };
+        host.recall_seen(&locked(&host.state));
+        Ok(host)
     }
 
     /// Let a model run this table. Without one, a person does.
@@ -371,7 +373,7 @@ impl NativeHost {
         match (scenario_id(&current), scenario_id(&wanted)) {
             (Some(saved), Some(wanted_id)) if saved != wanted_id => {
                 let next = self.next_state(&self.whole(&state), wanted, Launch::Resume)?;
-                persist(&self.path, &self.campaign_id, &next)?;
+                persist(&self.path, &self.campaign_id, &self.with_seen(&next))?;
                 self.hold(&mut state, next);
                 Ok(())
             }
@@ -404,9 +406,9 @@ impl NativeHost {
             campaign_backup::keep_before_new(&self.path, &self.campaign_id, title, &folder)?;
         }
         let next = self.next_state(&before, campaign, launch)?;
-        persist(&self.path, &self.campaign_id, &next)?;
+        persist(&self.path, &self.campaign_id, &self.with_seen(&next))?;
         if let Err(err) = self.launch_catalog(path.as_deref(), launch, &running) {
-            persist(&self.path, &self.campaign_id, &before)?;
+            persist(&self.path, &self.campaign_id, &self.with_seen(&before))?;
             return Err(err);
         }
         self.hold(&mut state, next);
@@ -498,7 +500,7 @@ impl NativeHost {
         next["previous"] = Value::Null;
 
         let revision = scenario_file::write(&path, &source, Expect::Revision(&revision))?;
-        if let Err(err) = persist(&self.path, &self.campaign_id, &next) {
+        if let Err(err) = persist(&self.path, &self.campaign_id, &self.with_seen(&next)) {
             scenario_file::write(&path, &held, Expect::Revision(&revision))?;
             return Err(err);
         }
@@ -536,12 +538,12 @@ impl NativeHost {
         let current = &state["campaigns"][&self.campaign_id];
         let shelf = |id: &str| format!("{}--{id}", self.campaign_id);
         if let Some(leaving) = scenario_id(current) {
-            persist(&self.path, &shelf(leaving), state)?;
+            persist(&self.path, &shelf(leaving), &self.with_seen(state))?;
         }
         if launch != Launch::Resume {
             // The game that ends keeps a name of its own.
             let ended = crate::native_desk::fresh_id("ended");
-            persist(&self.path, &shelf(&ended), state)?;
+            persist(&self.path, &shelf(&ended), &self.with_seen(state))?;
         }
         let saved = match scenario_id(&campaign) {
             Some(id) if launch == Launch::Resume => call(json!({
@@ -742,6 +744,7 @@ impl NativeHost {
         given: Option<&Past>,
     ) -> Result<(), String> {
         let Some(given) = given else {
+            let next = self.with_seen(&next);
             persist(&self.path, &self.campaign_id, &next)?;
             self.hold(state, next);
             return Ok(());
@@ -749,6 +752,7 @@ impl NativeHost {
         let mut past = locked(&self.past);
         remembered::keep(state, &mut next, &self.campaign_id);
         let shown = Past::split(&mut next);
+        let next = self.with_seen(&next);
         if let Some(news) = past.news(given, &shown) {
             Store::open(&self.path)?.save_session_step(&self.campaign_id, &next, &news)?;
             news.into_iter().for_each(|row| past.insert(row));
@@ -836,6 +840,7 @@ impl NativeHost {
             strip_client_fields(&mut request);
             if let Some(connection) = request["connection_id"].as_str() {
                 self.saw(connection);
+                state["seen"] = self.noted_seen();
             }
         }
         if request["op"] == "submit" {
@@ -879,6 +884,13 @@ impl NativeHost {
         } else {
             Ok(response)
         }
+    }
+}
+
+impl Drop for NativeHost {
+    fn drop(&mut self) {
+        let mut state = locked(&self.state);
+        let _ = self.keep_seen(&mut state);
     }
 }
 

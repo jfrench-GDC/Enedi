@@ -31,6 +31,9 @@ struct HostState {
     roles: BTreeMap<String, String>,
     connection_tokens: BTreeMap<String, String>,
     connection_claims: BTreeMap<String, String>,
+    /// When each connection last asked for something. A clock reads this after
+    /// the host opens again, so time already spent stays spent.
+    seen: BTreeMap<String, i64>,
     token_seq: u64,
     shutdown: bool,
     fail_next_save: bool,
@@ -51,6 +54,7 @@ impl HostState {
             roles: BTreeMap::new(),
             connection_tokens: BTreeMap::new(),
             connection_claims: BTreeMap::new(),
+            seen: BTreeMap::new(),
             token_seq: 0,
             shutdown: false,
             fail_next_save: false,
@@ -308,6 +312,17 @@ fn parse_state(value: &Value) -> Result<HostState, String> {
             state
                 .connection_claims
                 .insert(id.clone(), claim.to_string());
+        }
+    }
+    if let Some(seen) = root.get("seen") {
+        let Some(seen) = seen.as_object() else {
+            return Err("session host seen must be an object".into());
+        };
+        for (id, at) in seen {
+            let Some(at) = at.as_i64() else {
+                return Err(format!("connection {id} must name when it was seen"));
+            };
+            state.seen.insert(id.clone(), at);
         }
     }
     state.token_seq = root.get("token_seq").and_then(Value::as_u64).unwrap_or(0);
@@ -2043,6 +2058,10 @@ fn state_value(state: &HostState) -> Value {
     for (id, claim) in &state.connection_claims {
         connection_claims.insert(id.clone(), json!(claim));
     }
+    let mut seen = Map::new();
+    for (id, at) in &state.seen {
+        seen.insert(id.clone(), json!(at));
+    }
     json!({
         "campaigns": campaigns,
         "connections": connections,
@@ -2055,6 +2074,7 @@ fn state_value(state: &HostState) -> Value {
         "roles": roles,
         "connection_tokens": connection_tokens,
         "connection_claims": connection_claims,
+        "seen": seen,
         "token_seq": state.token_seq,
         "shutdown": state.shutdown,
         "fail_next_save": state.fail_next_save,

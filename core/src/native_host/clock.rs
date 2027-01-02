@@ -14,9 +14,9 @@ use std::sync::{Arc, Mutex, Weak};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
-use super::{locked, NativeHost};
+use super::{locked, persist, NativeHost};
 use crate::timers;
 
 /// How long a player's screen can say nothing before the table takes the player
@@ -41,6 +41,8 @@ pub(super) struct Clock {
     set: Mutex<Option<i64>>,
     /// When each connection last asked for something.
     seen: Mutex<HashMap<String, i64>>,
+    /// The `seen` map that is already on disk.
+    saved_seen: Mutex<Value>,
     /// The presses that have reached the host and are not settled yet.
     line: Mutex<BTreeMap<u64, i64>>,
     next: AtomicU64,
@@ -58,6 +60,7 @@ impl Default for Clock {
             latest: AtomicI64::new(0),
             set: Mutex::new(None),
             seen: Mutex::default(),
+            saved_seen: Mutex::new(json!({})),
             line: Mutex::default(),
             next: AtomicU64::new(0),
             stuck: Mutex::new(Value::Null),
@@ -135,6 +138,51 @@ impl NativeHost {
         let mut seen = locked(&self.clock.seen);
         let last = seen.entry(connection.to_string()).or_insert(now);
         *last = now.max(*last);
+    }
+
+    /// Take back who was last at the table, from the save.
+    pub(super) fn recall_seen(&self, state: &Value) {
+        let mut seen = locked(&self.clock.seen);
+        seen.clear();
+        for (connection, at) in state["seen"].as_object().into_iter().flatten() {
+            if let Some(at) = at.as_i64() {
+                seen.insert(connection.clone(), at);
+            }
+        }
+        drop(seen);
+        *locked(&self.clock.saved_seen) = self.noted_seen();
+    }
+
+    /// Who was last at the table, to keep with the save.
+    pub(super) fn noted_seen(&self) -> Value {
+        let seen = locked(&self.clock.seen);
+        let mut noted = Map::new();
+        for (connection, at) in seen.iter() {
+            noted.insert(connection.clone(), json!(at));
+        }
+        Value::Object(noted)
+    }
+
+    /// The table as it is saved, including who was last there.
+    pub(super) fn with_seen(&self, state: &Value) -> Value {
+        let mut saved = state.clone();
+        if let Some(object) = saved.as_object_mut() {
+            object.insert("seen".into(), self.noted_seen());
+        }
+        saved
+    }
+
+    /// Keep who was last at the table, so a reload does not give spent time back.
+    /// A read does not call this. A running question, a save, or a close does.
+    pub(super) fn keep_seen(&self, state: &mut Value) -> Result<(), String> {
+        let seen = self.noted_seen();
+        if *locked(&self.clock.saved_seen) == seen {
+            return Ok(());
+        }
+        state["seen"] = seen.clone();
+        persist(&self.path, &self.campaign_id, &self.whole(state))?;
+        *locked(&self.clock.saved_seen) = seen;
+        Ok(())
     }
 
     /// Put the time on a command, for a book whose questions have clocks.
@@ -255,5 +303,10 @@ pub(super) fn tick(host: &Arc<NativeHost>) {
         let mut state = locked(&host.state);
         // A failed save is tried again at the next tick.
         let _ = host.keep_time(&mut state);
+        // A poll does not write. The tick does, while a clock is running, so a
+        // close still knows when each player was last there.
+        if open_question(&state["campaigns"][&host.campaign_id]).is_some() {
+            let _ = host.keep_seen(&mut state);
+        }
     });
 }
