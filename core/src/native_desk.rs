@@ -18,7 +18,7 @@ use crate::desk_voice;
 use crate::gm_desk;
 use crate::gm_hand;
 use crate::media;
-use crate::native_host::{HttpMessage, Launch, NativeHost, STILL_ANSWERING};
+use crate::native_host::{HttpMessage, Launch, Moment, NativeHost, STILL_ANSWERING};
 use crate::offers::offers;
 use crate::own_creation;
 use crate::protocol::ProtocolHello;
@@ -1364,11 +1364,28 @@ fn desk_state(
     session: &DeskSession,
     http: &HttpMessage,
 ) -> Result<Value, String> {
-    let projected = host.client_request(json!({
-        "op": "project",
-        "connection_id": session.connection_id,
-        "connection_token": session.connection_token,
-    }))?;
+    desk_at(host, session, http).map(|(state, _)| state)
+}
+
+/// What a desk shows, and the moment of the table that it is drawn from.
+fn desk_at(
+    host: &NativeHost,
+    session: &DeskSession,
+    http: &HttpMessage,
+) -> Result<(Value, Moment), String> {
+    let ask = |op: &str| {
+        json!({
+            "op": op,
+            "connection_id": session.connection_id,
+            "connection_token": session.connection_token,
+        })
+    };
+    let mut asked = vec![ask("project")];
+    if session.role == "gm" {
+        asked.push(ask("prompt"));
+    }
+    let now = host.moment(asked)?;
+    let projected = &now.answers[0];
     if projected.get("ok") != Some(&json!(true)) {
         return Err(projected
             .get("message")
@@ -1377,9 +1394,9 @@ fn desk_state(
             .to_string());
     }
     let view = projected.get("view").cloned().unwrap_or(json!({}));
-    let (snapshot, graph) = host.moment();
-    let campaign = campaign_of(&snapshot, &host.campaign_id);
-    let party = roster(&snapshot, campaign);
+    let (snapshot, graph) = (&now.table, &now.graph);
+    let campaign = campaign_of(snapshot, &host.campaign_id);
+    let party = roster(snapshot, campaign);
     let seated = !session.seat.is_empty();
     let title = campaign
         .get("title")
@@ -1405,7 +1422,7 @@ fn desk_state(
     if let Some(rolled) = rolls_seen(campaign, &session.seat, &session.role) {
         authored["rolled"] = rolled;
     }
-    let transcript = desk_transcript(&snapshot);
+    let transcript = desk_transcript(snapshot);
     let mut state = json!({
         "ok": true,
         "campaign_id": host.campaign_id,
@@ -1435,13 +1452,13 @@ fn desk_state(
         "access": if session.role == "gm" { "gm" } else { "guest" },
         "transcript": transcript,
         "turn_order": snapshot.get("turn_order").cloned().unwrap_or(json!([])),
-        "state_revision": revision_of(&snapshot),
+        "state_revision": revision_of(snapshot),
         "join": "/join",
         "turn_pending": host.turn_pending(),
         "can_stop_turn": host.may_stop_reply(&session.seat, session.role == "gm"),
     });
     if campaign.get("scenario").is_some_and(Value::is_object) {
-        show_scenario(&mut state, campaign, &graph, session);
+        show_scenario(&mut state, campaign, graph, session);
         show_looks(host, &mut state, campaign);
     }
     let choice = own_creation::choice(campaign, &session.seat);
@@ -1450,7 +1467,7 @@ fn desk_state(
         state["pc"]["id"] = json!(session.seat);
         state["character_choice"] = choice;
     }
-    show_gm_screen(&mut state, campaign, &graph);
+    show_gm_screen(&mut state, campaign, graph);
     if let Some(prompt) = projected
         .get("prompt")
         .cloned()
@@ -1467,13 +1484,10 @@ fn desk_state(
         if let Some(pending) = campaign.get("pending").cloned() {
             state["pending"] = pending;
         }
-        let prompted = host.client_request(json!({
-            "op": "prompt",
-            "connection_id": session.connection_id,
-            "connection_token": session.connection_token,
-        }))?;
-        if let Some(prompt) = prompted
-            .get("prompt")
+        if let Some(prompt) = now
+            .answers
+            .get(1)
+            .and_then(|prompted| prompted.get("prompt"))
             .cloned()
             .filter(|value| !value.is_null())
         {
@@ -1492,7 +1506,7 @@ fn desk_state(
         state["seats"] = json!(party);
     }
     strip_secrets(&mut state, session.role == "gm");
-    Ok(state)
+    Ok((state, now))
 }
 
 /// Put what this seat may see of the scenario where the desks already look.
@@ -2055,9 +2069,9 @@ fn gm_world(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> Des
             session.cookies.clone(),
         );
     }
-    match desk_state(host, session, http) {
-        Ok(mut state) => {
-            add_gm_desk(host, &mut state);
+    match desk_at(host, session, http) {
+        Ok((mut state, now)) => {
+            add_gm_desk(host, &now, &mut state);
             json_reply(200, state, session.cookies.clone())
         }
         Err(message) => json_reply(403, json!({"error": message}), session.cookies.clone()),
@@ -2065,11 +2079,11 @@ fn gm_world(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> Des
 }
 
 /// What only the GM's own screen shows: the desk, its tables, and every board.
-fn add_gm_desk(host: &NativeHost, state: &mut Value) {
-    let (snapshot, graph) = host.moment();
-    let campaign = campaign_of(&snapshot, &host.campaign_id);
+fn add_gm_desk(host: &NativeHost, now: &Moment, state: &mut Value) {
+    let graph = &now.graph;
+    let campaign = campaign_of(&now.table, &host.campaign_id);
     let table = graph.rules(campaign);
-    let mut scene = gm_desk::table_scene(campaign, &graph);
+    let mut scene = gm_desk::table_scene(campaign, graph);
     let people: Vec<&Value> = ["party", "enemies"]
         .iter()
         .flat_map(|list| table[list].as_array().into_iter().flatten())

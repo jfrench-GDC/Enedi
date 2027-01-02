@@ -44,6 +44,13 @@ fn locked<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
     lock.lock().unwrap_or_else(|err| err.into_inner())
 }
 
+/// What a desk is drawn from. See [`NativeHost::moment`].
+pub(crate) struct Moment {
+    pub answers: Vec<Value>,
+    pub table: Value,
+    pub graph: Arc<SceneGraph>,
+}
+
 pub struct NativeHost {
     pub path: String,
     pub campaign_id: String,
@@ -780,10 +787,19 @@ impl NativeHost {
         }
     }
 
-    /// The whole table and its live graph, of one moment.
-    pub fn moment(&self) -> (Value, Arc<SceneGraph>) {
-        let state = locked(&self.state);
-        (state.clone(), locked(&self.graph).clone())
+    /// The answers to what a desk asks, with the table and its live graph, all of
+    /// one moment: nothing is played in between.
+    pub(crate) fn moment(&self, asked: Vec<Value>) -> Result<Moment, String> {
+        let mut state = locked(&self.state);
+        let answers = asked
+            .into_iter()
+            .map(|body| self.apply_to(&mut state, body, true))
+            .collect::<Result<_, _>>()?;
+        Ok(Moment {
+            answers,
+            table: state.clone(),
+            graph: locked(&self.graph).clone(),
+        })
     }
 
     pub fn request(&self, body: Value) -> Result<Value, String> {
@@ -795,12 +811,15 @@ impl NativeHost {
     }
 
     fn apply(&self, body: Value, client: bool) -> Result<Value, String> {
+        self.apply_to(&mut locked(&self.state), body, client)
+    }
+
+    fn apply_to(&self, state: &mut Value, body: Value, client: bool) -> Result<Value, String> {
         let _timed = crate::measure::span(crate::measure::Work::Play);
         let mut request = body;
-        let mut state = locked(&self.state);
         if client {
-            if let Some(denied) = authorize(&state, &request) {
-                return Ok(client_payload(denied, &state, &request));
+            if let Some(denied) = authorize(state, &request) {
+                return Ok(client_payload(denied, state, &request));
             }
             strip_client_fields(&mut request);
         }
@@ -818,7 +837,7 @@ impl NativeHost {
         let id = request.pointer("/command/id").and_then(Value::as_str);
         let given = locked(&self.past).about(id);
         let held = if whole {
-            self.whole(&state)
+            self.whole(state)
         } else {
             let mut held = state.clone();
             given.join(&mut held);
@@ -831,14 +850,14 @@ impl NativeHost {
             // A request that changed nothing writes nothing.
             if next != held {
                 next["previous"] = Value::Null;
-                self.settle(&mut state, next, (!whole).then_some(&given))?;
+                self.settle(state, next, (!whole).then_some(&given))?;
             }
             if !client {
                 response["state"] = state.clone();
             }
         }
         if client {
-            Ok(client_payload(response, &state, &request))
+            Ok(client_payload(response, state, &request))
         } else {
             Ok(response)
         }

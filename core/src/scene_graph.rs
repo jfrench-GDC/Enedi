@@ -591,7 +591,8 @@ impl SceneGraph {
                 .map(|foe| {
                     let (row, beaten) = scenario_play::foe_row(campaign, fight, foe);
                     let seen = [text(fight, "id"), text(&row, "id"), text(&row, "name")];
-                    json!({"id": row["id"], "beaten": beaten || down(&row),
+                    json!({"id": row["id"], "beaten": beaten,
+                        "down": beaten || down(&row),
                         "met": seen.into_iter().any(met)})
                 })
                 .collect();
@@ -1327,6 +1328,24 @@ mod tests {
         );
         // A line of names is read as a list of who knows it.
         assert!(graph.reach("bram").contains("toll"));
+    }
+
+    #[test]
+    fn a_downed_foe_shows_its_health_once_it_is_defeated() {
+        let mut campaign = village();
+        campaign["scenario"]["encounters"][0]["enemies"][0]["hp"] = json!(7);
+        campaign["progress"]["met"] = json!(["wolves"]);
+        campaign["session"] = json!({"journey": {"down": ["wolf"]}});
+        let look = |campaign: &Value| {
+            let graph = SceneGraph::of(campaign);
+            let card = graph.codex(campaign, "ada")["enemies"][0].clone();
+            let scene = crate::gm_desk::table_scene(campaign, &graph);
+            let wolf = rows(&scene, "entities").find(|row| row["id"] == "wolf");
+            (card["hp"].clone(), wolf.unwrap()["alive"].clone())
+        };
+        assert_eq!(look(&campaign), (Value::Null, json!(false)));
+        campaign["progress"]["defeated"] = json!(["wolf"]);
+        assert_eq!(look(&campaign), (json!(7), json!(false)));
     }
 
     #[test]

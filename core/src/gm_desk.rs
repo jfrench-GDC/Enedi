@@ -1330,7 +1330,7 @@ pub fn table_scene(campaign: &Value, graph: &SceneGraph) -> Value {
         let now = rows(graph.node(&fight_node(at)), "foes");
         for (foe, now) in rows(fight, "enemies").iter().zip(now) {
             let id = foe_id(foe);
-            let mut row = person(foe, "enemy", &fight["location"], now["beaten"] != true);
+            let mut row = person(foe, "enemy", &fight["location"], now["down"] != true);
             if row["id"].is_null() {
                 row["id"] = json!(id);
             }
