@@ -147,7 +147,7 @@ npcs:
     secrets:
       - text: "he heard Wren call for help from the Hollow that night, and he kept to his post as he had been ordered"
         needs: passage
-        until: "Whatever the player says of the night the cold began, Halven neither owns to it nor denies it. He says that he stood his watch, and that he will not talk about that night with strangers. Only if the player asks whether Wren called for help does he say that they must ask Wren herself"
+        until: "Whatever the player says of the night the cold began, Halven neither owns to it nor denies it. He says that he stood his watch, and that he will not talk about that night with strangers. Only if the player speaks of Wren calling out or calling for help does he say, without denying it, that they must ask Wren herself"
     reacts_to: rescued_wren
 
   - id: wren
