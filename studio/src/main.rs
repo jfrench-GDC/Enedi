@@ -132,7 +132,7 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     let mut layer = Vec::new();
     let (sidebar, main, inspector) = match s.surface {
         model::Surface::Home => home::panes(s, &k),
-        model::Surface::Play => play::panes(s, &k),
+        model::Surface::Play => play::panes(s, &k, &page),
         model::Surface::Exchange => exchange::panes(s, &k),
         model::Surface::Library => library::panes(s, &k),
         model::Surface::Board => board::panes(s, &k, &mut layer),
