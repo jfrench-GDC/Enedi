@@ -38,31 +38,55 @@ fn named(row: &Value) -> (&str, &str) {
     (handle, row["value"].as_str().unwrap_or(handle))
 }
 
-/// Take the picked cards out of a pile, in the order they were picked. Two copies
-/// of a card are told apart by the handle each was picked with.
-pub fn take(pile: &mut Vec<Value>, picked: &[&Value]) -> Result<Vec<Value>, String> {
-    // Each copy by its own handle first, so that a stand-in never takes one of them.
-    let mut places: Vec<Option<usize>> = Vec::new();
-    for row in picked {
-        let (handle, value) = named(row);
-        let copy = handle
-            .strip_prefix(value)
-            .and_then(|rest| rest.strip_prefix('#'));
-        let copy: usize = copy.and_then(|copy| copy.parse().ok()).unwrap_or(1);
-        let place = (0..pile.len())
-            .filter(|at| card_id(&pile[*at]) == value)
-            .nth(copy.max(1) - 1);
-        places.push(place.filter(|at| !places.contains(&Some(*at))));
-    }
-    // A pile can have lost a copy since, and then another copy stands for it.
-    for (at, row) in picked.iter().enumerate() {
-        if places[at].is_none() {
-            let (_, value) = named(row);
-            let free = (0..pile.len())
-                .filter(|place| !places.contains(&Some(*place)))
-                .find(|place| card_id(&pile[*place]) == value);
-            places[at] = Some(free.ok_or("That card is no longer there")?);
+/// Which copy of its card a handle names, counted from 0.
+fn copy_of(row: &Value) -> usize {
+    let (handle, value) = named(row);
+    let copy = handle
+        .strip_prefix(value)
+        .and_then(|rest| rest.strip_prefix('#'));
+    let copy: usize = copy.and_then(|copy| copy.parse().ok()).unwrap_or(1);
+    copy.max(1) - 1
+}
+
+/// Write down how each picked card lay in the piles it was picked from, so that the
+/// very same copy is found again after other copies have come or gone.
+pub fn remember(rows: &mut [Value], piles: &[Value]) {
+    for row in rows.iter_mut().filter(|row| row["kind"] == "card") {
+        let (copy, value) = (copy_of(row), named(row).1);
+        let mut same = piles.iter().filter(|card| card_id(card) == value);
+        if let (true, Some(card)) = (row["lay"].is_null(), same.nth(copy)) {
+            row["lay"] = card.clone();
         }
+    }
+}
+
+/// Take the picked cards out of a pile, in the order they were picked. Copies of a
+/// card are told apart by how they lay when they were picked, then by their handles.
+pub fn take(pile: &mut Vec<Value>, picked: &[&Value]) -> Result<Vec<Value>, String> {
+    let mut places: Vec<Option<usize>> = vec![None; picked.len()];
+    // The surest sign goes first for every card, so that no copy stands in for
+    // another one that was picked too.
+    for sign in 0..4 {
+        for (at, row) in picked.iter().enumerate() {
+            if places[at].is_some() {
+                continue;
+            }
+            let same: Vec<usize> = (0..pile.len())
+                .filter(|place| card_id(&pile[*place]) == named(row).1)
+                .collect();
+            let own = same.get(copy_of(row)).copied();
+            let free = |place: &usize| !places.contains(&Some(*place));
+            let as_it_lay = |place: &usize| pile[*place] == row["lay"];
+            places[at] = match sign {
+                0 => own.filter(as_it_lay).filter(free),
+                1 => same.into_iter().filter(as_it_lay).find(free),
+                2 => own.filter(free),
+                _ => same.into_iter().find(free),
+            };
+        }
+    }
+    if places.contains(&None) {
+        return Err("That card is no longer there".into());
     }
     let places: Vec<usize> = places.into_iter().flatten().collect();
     let cards = places.iter().map(|at| pile[*at].clone()).collect();
@@ -198,6 +222,17 @@ mod tests {
         assert_eq!(taken, [worn, json!("hat")]);
         assert_eq!(pile, [json!("coat")]);
         assert!(take(&mut pile, &[&hat]).is_err());
+    }
+
+    #[test]
+    fn a_picked_copy_is_found_after_an_earlier_one_has_gone() {
+        let worn = json!({"id": "coat", "exhausted": true});
+        let all = [json!("coat"), json!("coat"), worn.clone(), json!("coat")];
+        let mut rows = vec![json!({"id": "coat#3", "value": "coat", "kind": "card"})];
+        remember(&mut rows, &all);
+        let mut pile = vec![json!("coat"), worn.clone(), json!("coat")];
+        assert_eq!(take(&mut pile, &[&rows[0]]).unwrap(), [worn]);
+        assert_eq!(pile, ["coat", "coat"]);
     }
 
     #[test]
