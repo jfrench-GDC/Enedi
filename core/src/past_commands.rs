@@ -107,6 +107,19 @@ impl Past {
         rows
     }
 
+    /// The events of the command that last entered this campaign's log.
+    pub(crate) fn last_log_events(&self, campaign: &str) -> Vec<Value> {
+        let Some(rows) = self.0.get(&log_of(campaign)) else {
+            return Vec::new();
+        };
+        rows.values()
+            .max_by_key(|row| number(row))
+            .and_then(|row| row.get("events"))
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    }
+
     /// The numbers of the last command and memory of one campaign.
     pub(crate) fn ends(&self, campaign: &str) -> Ends {
         let last = |kind: String| {

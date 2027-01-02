@@ -437,6 +437,15 @@ impl NativeHost {
         let mut state = locked(&self.state);
         let before = self.whole(&state);
         let campaign = lift_campaign(make(&before["campaigns"][&self.campaign_id])?);
+        // Going on names no path. The campaign that just set out says which file
+        // is now on the table, so the catalogue follows that file and not the one
+        // it is leaving.
+        let path = path.or_else(|| {
+            running
+                .scenario
+                .as_deref()
+                .and_then(|here| crate::campaign_path::went_to(&campaign, here))
+        });
         if launch != Launch::Resume {
             let leaving = &before["campaigns"][&self.campaign_id]["title"];
             let title = leaving.as_str().unwrap_or(&self.campaign_id);
@@ -793,7 +802,15 @@ impl NativeHost {
         let mut shown = Past::split(&mut next);
         let (from, to) = (given.ends(&self.campaign_id), shown.ends(&self.campaign_id));
         let kind = past_commands::moments_of(&self.campaign_id);
-        for row in moments::keep(state, &mut next, &self.campaign_id, (from, to), &kind) {
+        let told = shown.last_log_events(&self.campaign_id);
+        for row in moments::keep(
+            state,
+            &mut next,
+            &self.campaign_id,
+            (from, to),
+            &kind,
+            &told,
+        ) {
             shown.insert(row);
         }
         if let Some(news) = past.news(given, &shown) {
@@ -1727,5 +1744,66 @@ mod tests {
         }));
         assert_eq!(joined.unwrap()["ok"], true);
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn going_on_opens_the_catalogue_of_the_next_scenario() {
+        let root = std::env::temp_dir().join(format!("enedi-go-on-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let scenarios = root.join("scenarios");
+        let rulesets = root.join("rulesets");
+        std::fs::create_dir_all(&scenarios).unwrap();
+        std::fs::create_dir_all(&rulesets).unwrap();
+        // A book with no procedures is a catalogue game, whatever a later shelf holds.
+        std::fs::write(
+            rulesets.join("ember-lite.json"),
+            r#"{"id":"ember-lite","name":"Ember-Lite","procedures":[]}"#,
+        )
+        .unwrap();
+        let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../engine/tests/python_games/scenarios/ember_hollow.yaml");
+        let hollow = std::fs::read_to_string(&source).unwrap();
+        let first = scenarios.join("hollow.yaml");
+        let second = scenarios.join("ridge.yaml");
+        std::fs::write(
+            &first,
+            format!(
+                "{hollow}\nplay:\n  next:\n    - id: ridge\n      to: ridge\n      label: On to the ridge\n"
+            ),
+        )
+        .unwrap();
+        let ridge = hollow
+            .replace("id: ember-hollow", "id: ember-ridge")
+            .replace("title: Ember Hollow", "title: Ember Ridge");
+        std::fs::write(&second, ridge).unwrap();
+        // A path onward makes the first scenario playable. The next one has no
+        // procedures and no play of its own, so it is a catalogue game.
+        assert!(!crate::scenario_seed::scenario_is_catalog(&first).unwrap());
+        assert!(crate::scenario_seed::scenario_is_catalog(&second).unwrap());
+
+        let database = root.join("table.sqlite");
+        let database = database.to_str().unwrap();
+        let campaign = campaign_from_scenario(&first, "t").unwrap();
+        let host = NativeHost::open(database, "t", campaign)
+            .unwrap()
+            .with_scenario(first.to_str().unwrap(), false);
+        assert!(!host.has_catalog());
+
+        let mut ended = host.snapshot()["campaigns"]["t"].clone();
+        ended["status"] = json!("ended");
+        host.request(json!({"op": "save", "campaign": ended}))
+            .unwrap();
+        host.go_on("ridge").unwrap();
+        assert!(host.has_catalog());
+        assert_eq!(host.scenario().as_deref(), Some(second.as_path()));
+        let title = host
+            .catalog_request(json!({
+                "method": "GET", "path": "/api/state", "seat": "", "gm": true, "body": {},
+            }))
+            .unwrap()
+            .1["scenario"]
+            .clone();
+        assert_eq!(title, json!("Ember Ridge"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

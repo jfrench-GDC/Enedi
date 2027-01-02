@@ -295,6 +295,7 @@ pub(crate) fn keep(
     id: &str,
     ends: (Ends, Ends),
     kind: &str,
+    told: &[Value],
 ) -> Vec<Row> {
     let (before, after) = (&state["campaigns"][id], &next["campaigns"][id]);
     if !used(&after["document"])
@@ -319,10 +320,13 @@ pub(crate) fn keep(
         let (mark, label) = stands(after);
         let moved = setting(&after["document"], "at") != "step" && shelf.index["mark"] != mark;
         let mut due = moved.then_some(label);
-        // What an action did stays in its session until the next one.
+        // The command that just entered the log is the one that did this. A later
+        // command can grow the log and leave the last action's events in place.
         let played = ends.1.log > ends.0.log;
-        let told = rows(&after["session"], "events").iter();
-        for event in told.filter(|event| played && event["id"] == "moment") {
+        for event in told
+            .iter()
+            .filter(|event| played && event["id"] == "moment")
+        {
             match text(&event["payload"], "do") {
                 "close" => {
                     shelf.shut();

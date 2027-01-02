@@ -171,6 +171,38 @@ fn a_no_keeps_the_game_as_it_is() {
 }
 
 #[test]
+fn a_later_refusal_does_not_keep_or_close_a_moment_again() {
+    let table = table(json!({"at": "step"}));
+    table.play("camp", "ada", json!({}));
+    assert_eq!(labels(&table), json!(["The start", "By the fire"]));
+    // The last action's events stay until the next one. A refusal still grows the log.
+    table.refuse("dig", "bo", json!({}));
+    assert_eq!(labels(&table), json!(["The start", "By the fire"]));
+
+    table.play("open", "ada", json!({}));
+    table.play("camp", "ada", json!({}));
+    let kept = list_for(&table, "ada")["list"].clone();
+    let fire = kept
+        .rows()
+        .iter()
+        .rev()
+        .find(|row| row["label"].s().starts_with("By the fire"))
+        .unwrap();
+    assert_ne!(fire["shut"], json!(true), "{kept}");
+    table.refuse("dig", "bo", json!({}));
+    let kept = list_for(&table, "ada")["list"].clone();
+    let fire = kept
+        .rows()
+        .iter()
+        .rev()
+        .find(|row| row["label"].s().starts_with("By the fire"))
+        .unwrap();
+    assert_ne!(fire["shut"], json!(true), "{kept}");
+    says(&table, "ada", "ask", json!({"moment": fire["id"].clone()}));
+    assert_eq!(list_for(&table, "ada")["ask"]["by"], json!("Ada"));
+}
+
+#[test]
 fn nobody_goes_back_past_what_cannot_be_forgotten() {
     let table = table(json!({"at": "step", "secrets": "close"}));
     table.play("camp", "ada", json!({}));
