@@ -1709,6 +1709,7 @@ impl Runner {
             };
             runner.stack.push(Frame { map, parent });
         }
+        runner.forget_waits();
         Ok(runner)
     }
 

@@ -36,6 +36,14 @@ fn named<'a>(node: &'a Value, path: &str, out: &mut Vec<(String, String, &'a Val
 }
 
 impl Runner {
+    /// Drop the places of steps that will not go on, such as after a cancelled play.
+    pub(super) fn forget_waits(&mut self) {
+        let depth = self.stack.len() as u64;
+        if let Some(notes) = &mut self.watch {
+            notes.retain(|note| note["waits"][0].as_u64().is_none_or(|at| at <= depth));
+        }
+    }
+
     /// Where a step that waited began, taken out of the notes.
     fn resumed(&mut self, waits: &Value) -> Option<Value> {
         let notes = self.watch.as_mut()?;
@@ -69,6 +77,7 @@ impl Runner {
 
     /// Run one step, and note it if this session is being watched.
     pub(super) fn watched(&mut self, op: &str, step: &Value) -> Result<&'static str, String> {
+        self.forget_waits();
         let key = self.key_of(self.stack.len() - 1);
         // A step that ran another rule comes back here to take its results.
         let back = self.watch.is_some() && self.mem_get(&key, "phase") == Some(&json!("called"));

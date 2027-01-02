@@ -75,6 +75,29 @@ fn a_roll_that_waited_is_noted_with_all_its_faces() {
     assert_eq!(notes[0]["faces"], json!([6, 6, 2]));
 }
 
+/// A play that was cancelled while it waited leaves nothing for the next one.
+#[test]
+fn a_cancelled_wait_is_forgotten() {
+    let first = act(json!([
+        {"op": "adjust", "resource": "coins", "amount": {"lit": -1}},
+        {"op": "wait", "kind": "before", "procedure": "act", "optional": true, "prompt": "Go on?"}
+    ]));
+    assert_eq!(first["status"], "waiting_reaction", "{first:#}");
+    let waits = |body: &Value| {
+        let notes = body["session"]["watch"].as_array().unwrap();
+        notes.iter().filter(|note| !note["waits"].is_null()).count()
+    };
+    assert_eq!(waits(&first), 1);
+    let send = |body: &Value, command: Value| -> Value {
+        let said = apply_command(&body["session"].to_string(), &command.to_string()).unwrap();
+        serde_json::from_str(&said).unwrap()
+    };
+    let gone = send(&first, json!({"schema": 1, "type": "cancel", "choice": {}}));
+    assert_eq!(gone["status"], "cancelled", "{gone:#}");
+    let after = send(&gone, json!({"schema": 1, "type": "end_turn"}));
+    assert_eq!(waits(&after), 0, "{after:#}");
+}
+
 /// A refund marks the old payment and adds no change of its own.
 #[test]
 fn a_refund_is_noted_as_a_change() {
