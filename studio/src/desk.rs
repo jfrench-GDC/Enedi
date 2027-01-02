@@ -4086,6 +4086,17 @@ fn authored_actions(s: &Studio, k: &Kit, state: &Value, authored: &Value, previe
         let line = line.as_str().unwrap_or("");
         column = column.child(shell::prose(k, line).key(format!("authored-signal-{n}")));
     }
+    for board in array(authored, "boards") {
+        let pick = |s: &mut Studio, action: &str, _: &str| send_authored(s, action, None);
+        column = column.child(crate::table_board::table(
+            s,
+            k,
+            &board,
+            authored,
+            pending || preview,
+            pick,
+        ));
+    }
     if let Some(score) = crate::score_sheet::panel(k, &authored["score"]) {
         column = column.child(score);
     }
@@ -4407,6 +4418,37 @@ fn with_picked(mut request: Value, picked: Value) -> Value {
     request
 }
 
+/// Take an action, or give an answer, as the player at this desk.
+fn send_authored(s: &mut Studio, action: &str, target: Option<&str>) {
+    send_request(s, authored_request(action, target));
+}
+
+fn send_request(s: &mut Studio, mut body: Value) {
+    if s.desk_face == DeskFace::Player
+        && !crate::table::busy()
+        && desk_state(s).is_some_and(|state| {
+            !truth(state, "turn_pending")
+                && state.get("seated") != Some(&Value::Bool(false))
+                && campaign_ending(state).is_none()
+        })
+    {
+        s.status.clear();
+        let action = body["action"].as_str().unwrap_or_default().to_owned();
+        if let Some(picks) = s.drafts.remove(&crate::picking::draft_key(&action)) {
+            // A control that wrote its own answer has read its draft already.
+            if body["picked"].is_null() {
+                body["picked"] = serde_json::from_str(&picks.text).unwrap_or_default();
+            }
+        }
+        crate::drawing::clear(s, &action);
+        // An answer in the player's own words goes with the press, once.
+        if let Some(line) = s.drafts.remove(&format!("@authored-words:{action}")) {
+            body["text"] = serde_json::json!(line.text.trim());
+        }
+        s.desk_act("/api/act", body);
+    }
+}
+
 fn authored_button(
     k: &Kit,
     label: String,
@@ -4433,29 +4475,7 @@ fn authored_sender(
         .variant(ButtonVariant::Outline)
         .disabled(disabled);
     if !preview {
-        button = button.on_press(move |s: &mut Studio| {
-            if s.desk_face == DeskFace::Player
-                && !crate::table::busy()
-                && desk_state(s).is_some_and(|state| {
-                    !truth(state, "turn_pending")
-                        && state.get("seated") != Some(&Value::Bool(false))
-                        && campaign_ending(state).is_none()
-                })
-            {
-                s.status.clear();
-                let mut body = body.clone();
-                let action = body["action"].as_str().unwrap_or_default();
-                if let Some(picks) = s.drafts.remove(&crate::picking::draft_key(action)) {
-                    body["picked"] = serde_json::from_str(&picks.text).unwrap_or_default();
-                }
-                let action = body["action"].as_str().unwrap_or_default();
-                // An answer in the player's own words goes with the press, once.
-                if let Some(line) = s.drafts.remove(&format!("@authored-words:{action}")) {
-                    body["text"] = serde_json::json!(line.text.trim());
-                }
-                s.desk_act("/api/act", body);
-            }
-        });
+        button = button.on_press(move |s: &mut Studio| send_request(s, body.clone()));
     }
     button
         .build(k)

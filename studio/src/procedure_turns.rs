@@ -250,6 +250,19 @@ impl Editor<'_> {
                 });
             }
         }
+        // A step on a board keeps whose pieces it was about in the same way.
+        all_steps(steps.unwrap_or_default(), &mut |step| {
+            let id = through(step, "as");
+            let does = through(step, "do");
+            if step["op"] == "board" && does != "crossing" && known.contains_key(id) {
+                let node = json!({"asked": id, "gave": enedi_core::boards::play::OWNERS});
+                found.push(Answered {
+                    key: key_of(&node),
+                    label: format!("Whoever had the pieces · {}", pretty(id)),
+                    node,
+                });
+            }
+        });
         found
     }
 

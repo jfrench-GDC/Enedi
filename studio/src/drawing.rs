@@ -353,9 +353,9 @@ pub fn panel(s: &Studio, k: &Kit, action: &Value) -> El {
     let there = rows(&canvas["marks"]);
     if !there.is_empty() {
         panel = panel.child(shell::kicker(k, "Already there"));
-        for mark in there {
+        for (at, mark) in there.iter().enumerate() {
             let line = format!("{}, {}", sketches::says(mark), sketches::place(mark));
-            panel = panel.child(shell::prose(k, &line));
+            panel = panel.child(shell::prose(k, &line).key(format!("{key}/there-{at}")));
         }
     }
     panel

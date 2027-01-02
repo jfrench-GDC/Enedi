@@ -606,6 +606,17 @@ fn check(
         let got = held(&row.who).or_else(|| held("")).cloned();
         let (hope, got) = match row.is.as_str() {
             "place" => (json!(row.id), got.unwrap_or(Value::Null)),
+            "piece" => {
+                // Where alike pieces stand, in whatever order they came there.
+                let mut hope: Vec<&str> = match &row.value {
+                    Value::String(place) => vec![place],
+                    value => (value.as_array().into_iter().flatten())
+                        .filter_map(Value::as_str)
+                        .collect(),
+                };
+                hope.sort_unstable();
+                (json!(hope), got.unwrap_or(Value::Null))
+            }
             "fact" | "condition" | "phase" | "turn" => {
                 let hope = row.value != json!(false);
                 let got = if row.who.is_empty() {

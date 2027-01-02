@@ -74,7 +74,7 @@ impl Runner {
     }
 
     /// Everything one collection holds now.
-    fn collection(&mut self, source: &str) -> Result<Vec<Value>, String> {
+    pub(super) fn collection(&mut self, source: &str) -> Result<Vec<Value>, String> {
         let actor = self.acting_seat();
         let seat = |id: &String| json!({"id": id, "value": id, "label": id, "kind": "seat"});
         if source == "foes" {
@@ -117,6 +117,7 @@ impl Runner {
                     .collect())
             }
             "roll" => self.thrown_dice(name),
+            "regions" => Ok(crate::boards::play::regions(&self.doc, name)),
             "list" => {
                 let held = &self.top().map["locals"][selection::ledger(name)];
                 Ok(selection::rows(held, &Value::Null)

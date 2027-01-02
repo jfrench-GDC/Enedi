@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 mod ahead;
+mod boards;
 mod cards;
 mod commitments;
 mod contests;
@@ -248,6 +249,8 @@ struct Runner {
     seats: Vec<String>,
     /// Who sits where, when a rule names a seat by its place.
     seating: Value,
+    /// What this table keeps of each board.
+    boards: Value,
     /// Rounds played, a last round and the final score, for a book that scores.
     scorebook: Value,
     /// Answers that seats have locked in and no rule has opened yet.
@@ -1572,6 +1575,10 @@ fn state_patch(body: &Value) -> Value {
             patch["seating"][part] = seating[part].clone();
         }
     }
+    let boards = &body["session"]["boards"];
+    if !boards.is_null() {
+        patch["boards"] = boards.clone();
+    }
     let score = take(crate::scoring::KEPT);
     if !score.is_null() {
         patch[crate::scoring::KEPT] = score;
@@ -1816,6 +1823,7 @@ impl Runner {
             })
             .unwrap_or_default();
         runner.seating = data["seating"].clone();
+        runner.boards = data["boards"].clone();
         runner.scorebook = data[crate::scoring::KEPT].clone();
         runner.sealed = data["sealed"].as_object().cloned().unwrap_or_default();
         runner.observed = data["observed"].as_object().cloned().unwrap_or_default();
@@ -2013,6 +2021,7 @@ impl Runner {
             resources,
             seats: vec![],
             seating: Value::Null,
+            boards: Value::Null,
             scorebook: Value::Null,
             sealed: Obj::new(),
             observed: Obj::new(),
@@ -2701,6 +2710,7 @@ impl Runner {
             "unlock" => self.op_unlock(step),
             "target" => self.op_target(step),
             "turn" => self.op_turn(step),
+            "board" => self.op_board(step),
             "seat" => self.op_seat(step),
             "trick" => self.op_trick(step),
             "gather" => self.op_gather(step),
@@ -5649,6 +5659,9 @@ impl Runner {
         if object.contains_key("asked") {
             return Ok(json!(self.answered(node).len()));
         }
+        if object.contains_key("pieces") {
+            return Ok(json!(self.count_pieces(&object["pieces"])?));
+        }
         if let Some(field) = object.get("item").and_then(Value::as_str) {
             return self.of_item(field);
         }
@@ -6960,6 +6973,9 @@ impl Runner {
         }
         if !self.seating.is_null() {
             session["seating"] = self.seating.clone();
+        }
+        if !self.boards.is_null() {
+            session["boards"] = self.boards.clone();
         }
         if !self.scorebook.is_null() {
             session[crate::scoring::KEPT] = self.scorebook.clone();

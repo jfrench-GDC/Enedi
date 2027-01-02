@@ -85,6 +85,9 @@ fn a_blank_book_keeps_a_drawing_made_by_pointer_and_by_keyboard() {
         a.click(&send);
         assert!(!told(a).contains("Refused"), "{}", told(a));
         assert!(told(a).contains("river"), "{}", told(a));
+        // The next action finds the drawing as the last one left it.
+        a.click("play-offer-action-1");
+        assert_eq!(a.keys("/there-").len(), 1);
     });
 }
 

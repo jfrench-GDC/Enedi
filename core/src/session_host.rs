@@ -2916,6 +2916,7 @@ fn visible_result(applied: &Value, campaign: &Value, seat: &str, role: &str) -> 
     crate::timers::hide(&mut result, seat);
     crate::table_talk::hide(&mut result, seat);
     crate::selection::hide(&mut result, seat);
+    crate::boards::unseen::hide(&mut result, seat);
     hide_piles(&mut result, campaign, seat);
     if let Some(all) = result.as_object_mut() {
         all.remove("rolled");
@@ -3048,6 +3049,7 @@ pub(crate) fn project_campaign(campaign: &Value, seat: &str, role: &str) -> Valu
     crate::timers::hide(&mut view, seat);
     crate::table_talk::hide(&mut view, seat);
     crate::selection::hide(&mut view, seat);
+    crate::boards::unseen::hide(&mut view, seat);
     hide_piles(&mut view, campaign, seat);
     scenario_play::redact(&mut view, campaign, seat);
     view

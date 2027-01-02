@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 mod drawn;
 mod measured;
+mod on_a_board;
 mod pushed;
 mod scoring;
 mod sealed;

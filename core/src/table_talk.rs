@@ -12,6 +12,9 @@
 
 use serde_json::{json, Map, Value};
 
+/// What a session keeps of what people said, showed and did at a real table.
+pub const STAYS: [&str; 5] = ["observed", "signals", "pushed", "drawings", "physical"];
+
 /// The fields of an `observe` step.
 pub const KEYS: [&str; 13] = [
     "as",

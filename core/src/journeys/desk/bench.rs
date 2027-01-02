@@ -31,10 +31,12 @@ pub struct Held {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub who: String,
     /// `resource`, `clock`, `fact`, `condition`, `pile`, `item`, `place`, `phase`,
-    /// `turn` or `round`. A table starts in a phase, at the turn of whoever is named.
+    /// `turn`, `round`, or `piece` and `crossing` with an id such as `board.pawn`.
+    /// A table starts in a phase, at the turn of whoever is named.
     pub is: String,
     pub id: String,
-    /// The number, how many, the cards in order, or `false` for not at all.
+    /// The number, how many, the cards or places in order, `open` or `close`, or
+    /// `false` for not at all.
     #[serde(skip_serializing_if = "Value::is_null")]
     pub value: Value,
 }
@@ -313,6 +315,18 @@ impl Desk {
                 }
                 return Err(format!("{} has no turn in the {} phase", row.who, row.id));
             }
+            "piece" | "crossing" => {
+                let (board, id) = row.id.split_once('.').unwrap_or((&row.id, ""));
+                let boards = self.boards();
+                let set = crate::boards::set::set(
+                    &self.document,
+                    &boards,
+                    (board, id),
+                    &row.who,
+                    &row.value,
+                )?;
+                self.state.insert("boards".into(), set);
+            }
             other => return Err(format!("A case cannot start with a {other}")),
         }
         Ok(())
@@ -510,6 +524,11 @@ impl Desk {
             note("", "round".into(), json!(now.round));
             for who in now.acting() {
                 note(who, "turn".into(), json!(true));
+            }
+        }
+        if crate::boards::play::used(&self.document) {
+            for (who, what, value) in crate::boards::set::told(&self.document, &self.boards()) {
+                note(&who, what, value);
             }
         }
         let journey = self.state.get("journey").and_then(Value::as_object);

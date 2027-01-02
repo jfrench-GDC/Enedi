@@ -272,6 +272,10 @@ impl Desk {
             "turns": self.document["turns"], "tricks": self.document["tricks"],
             "table": self.document["table"], "seating": seating,
         });
+        if crate::boards::play::used(&self.document) {
+            view["boards"] = self.document["boards"].clone();
+            view["on_boards"] = crate::boards::unseen::seen(&self.document, &self.boards(), actor);
+        }
         if crate::scoring::used(&self.document) {
             let mut session = self.session(actor);
             session["seating"] = view["seating"].clone();
@@ -300,6 +304,12 @@ impl Desk {
                 "pause": open["pause"]});
         }
         view
+    }
+
+    fn boards(&self) -> Value {
+        let seats: Vec<String> = self.seats().into_iter().map(str::to_string).collect();
+        let kept = self.state.get("boards").unwrap_or(&Value::Null);
+        crate::boards::play::deal(&self.document, kept, &seats)
     }
 
     /// Where this table stands in its round, with the order worked out.
@@ -389,6 +399,9 @@ impl Desk {
         session["seats"] = json!(self.seats());
         session["facts"] = self.known(actor);
         session["external_roller"] = json!(true);
+        if crate::boards::play::used(&self.document) {
+            session["boards"] = self.boards();
+        }
         self.bench.watch(&mut session);
         session
     }
@@ -451,9 +464,7 @@ impl Desk {
             .extend(crate::commitments::told(&body, heard, name));
         match body["status"].as_str().unwrap_or("") {
             "completed" | "ticked" => {
-                if let Some(state) = body["receipt"]["state"].as_object() {
-                    self.state = state.clone();
-                }
+                self.state_after(&body);
                 self.open = None;
                 self.asked = Value::Null;
                 let learners: Vec<String> = if command["type"] == "end_turn" {
@@ -473,9 +484,7 @@ impl Desk {
                 told.says.extend(spoken(&body));
             }
             "waiting_choice" | "waiting_reaction" | "waiting_participant" => {
-                if let Some(state) = body["receipt"]["state"].as_object() {
-                    self.state = state.clone();
-                }
+                self.state_after(&body);
                 let mut held = body["session"].clone();
                 if let Some(held) = held.as_object_mut() {
                     held.remove("document");
@@ -492,6 +501,20 @@ impl Desk {
         }
         self.rolled = rolled;
         Ok(told)
+    }
+
+    /// What the table holds now. A receipt leaves out what only later actions read.
+    fn state_after(&mut self, body: &Value) {
+        let Some(state) = body["receipt"]["state"].as_object() else {
+            return;
+        };
+        self.state = state.clone();
+        for part in crate::table_talk::STAYS {
+            if !body["session"][part].is_null() {
+                self.state
+                    .insert(part.into(), body["session"][part].clone());
+            }
+        }
     }
 
     /// Press one of the seat's offers. An answer to an open question is one too.
