@@ -415,6 +415,33 @@ fn a_question_inside_goes_to_the_seat_the_steps_run_for() {
 }
 
 #[test]
+fn a_question_for_everyone_can_come_inside_another_seats_steps() {
+    let inner = sealed("turn", "everyone", json!({}), moves());
+    let authored = book(
+        "nest",
+        json!([action(
+            "ask",
+            json!([
+                sealed("way", "next", json!({"keep": true}), moves()),
+                each("way", json!({}), json!([inner])),
+                adjust("speed", 1, json!({})),
+            ]),
+            json!({})
+        )]),
+        coins(),
+    );
+    let table = seated(&authored);
+    table.play("ask", "ada", json!({}));
+    table.answer("Go north", "bo");
+    for seat in ["di", "ada", "cy", "bo"] {
+        table.reload();
+        table.answer("Go south", seat);
+    }
+    assert_eq!(table.balance("speed", "ada"), 1);
+    table.proof();
+}
+
+#[test]
 fn what_players_write_is_sealed_too() {
     let mut ask = sealed("clue", "others", json!({"keep": true}), json!(null));
     ask["write"] = json!(20);
@@ -474,6 +501,15 @@ fn a_sealed_question_that_cannot_work_is_not_published() {
         adjust("lot", json!({"asked": "way"}), json!({}))
     ]));
     assert!(early.contains("an earlier step asked"), "{early}");
+    let ranked = said(json!([
+        sealed("way", "others", json!({}), moves()),
+        each(
+            "way",
+            json!({"order": "answer"}),
+            json!([adjust("lot", 1, json!({}))])
+        )
+    ]));
+    assert!(ranked.contains("have a highest answer"), "{ranked}");
     let words = json!({"amount": {"from": lit("a"), "to": lit(3)}});
     let wrong = said(json!([sealed("way", "others", words, json!(null))]));
     assert!(wrong.contains("give a number"), "{wrong}");

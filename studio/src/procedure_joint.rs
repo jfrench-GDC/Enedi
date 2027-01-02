@@ -419,13 +419,19 @@ impl Editor<'_> {
             Value::Null => "seats".to_owned(),
             _ => format!("{}/{end}", if by { "by" } else { "answer" }),
         };
+        let ranked = self
+            .asked_by(step)
+            .is_none_or(|asked| commitments::RANKED.contains(&commitments::kind(&asked)));
+        let mut orders = choices(ORDERS);
+        // Words and cards have no highest answer.
+        orders.retain(|(id, _)| ranked || !id.starts_with("answer/") || *id == now);
         let place = site.clone();
         let mut panel = column().child(chooser(
             self.s,
             self.k,
             &site.key("order"),
             label,
-            &choices(ORDERS),
+            &orders,
             &now,
             move |s, pick| {
                 place.edit(s, |step| {

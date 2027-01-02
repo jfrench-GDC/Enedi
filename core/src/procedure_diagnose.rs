@@ -1479,12 +1479,12 @@ fn walk_steps(
                     .values()
                     .find_map(|row| crate::commitments::asked_by(&row["steps"], question));
                 let kept = found.is_some_and(crate::commitments::keeps);
-                for (field, text) in crate::commitments::reader_faults(step, env, kept) {
-                    diags.push(diag(&format!("{at}.{field}"), text));
-                }
                 let here = env.get(&crate::commitments::rows_name(question)).cloned();
                 let kind = here.or_else(|| Some(crate::commitments::kind(found?).to_string()));
                 let kind = kind.unwrap_or_else(|| "text".into());
+                for (field, text) in crate::commitments::reader_faults(step, env, kept, &kind) {
+                    diags.push(diag(&format!("{at}.{field}"), text));
+                }
                 let mut known = |name: String, kind: String| {
                     env.insert(name.clone(), kind);
                     assigned.insert(name);

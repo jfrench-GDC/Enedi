@@ -6284,6 +6284,7 @@ impl Runner {
         if frame
             .get("began")
             .is_some_and(|began| *began != frame["actor"])
+            && !crate::questions::together(&pause)
         {
             // The steps run for another seat, which cannot call the action off.
             pause["asked"] = frame["actor"].clone();

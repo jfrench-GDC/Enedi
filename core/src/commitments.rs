@@ -303,7 +303,9 @@ pub fn stand_in(pause: &Value, seat: &str, option: Option<&str>) -> Option<Value
         return Some(json!({"do": "lock", "actor": seat}));
     }
     if open["write"].is_i64() {
-        return Some(json!({"text": "Yes", "actor": seat}));
+        let most = open["write"].as_i64().unwrap_or(1).max(1) as usize;
+        let words: String = "Yes".chars().take(most).collect();
+        return Some(json!({"text": words, "actor": seat}));
     }
     if let Some(most) = open["to"].as_i64() {
         return Some(json!({"option": most, "actor": seat}));
@@ -408,7 +410,11 @@ pub fn line_up(
     rounds: bool,
 ) -> Vec<Value> {
     let number = |seat: &str, pick: &Value| match by_answer {
-        true => pick["value"].as_i64().unwrap_or(0),
+        // Yes comes before no, as one is more than nothing.
+        true => match &pick["value"] {
+            Value::Bool(yes) => i64::from(*yes),
+            value => value.as_i64().unwrap_or(0),
+        },
         false => numbers.get(seat).copied().unwrap_or(0),
     };
     let ranked = by_answer || !numbers.is_empty();
@@ -469,7 +475,17 @@ pub fn left(sets: &Value) -> Value {
 
 /// Why an action that opens sealed answers cannot start: there are none.
 pub fn blocked(left: &Value, procedure: &Value, seat: &str) -> Option<&'static str> {
-    for step in rows(&procedure["steps"]) {
+    blocked_in(left, procedure, &procedure["steps"], seat)
+}
+
+/// A step under a branch may never run, so only what always runs is looked at.
+fn blocked_in(left: &Value, procedure: &Value, steps: &Value, seat: &str) -> Option<&'static str> {
+    for step in rows(steps) {
+        if step["op"] == "repeat" && step["over"].is_null() && step["stop_when"].is_null() {
+            if let Some(reason) = blocked_in(left, procedure, &step["steps"], seat) {
+                return Some(reason);
+            }
+        }
         let question = step["asked"].as_str().unwrap_or("");
         match step["op"].as_str() {
             Some("unseal") => {}
@@ -491,6 +507,8 @@ pub fn blocked(left: &Value, procedure: &Value, seat: &str) -> Option<&'static s
     None
 }
 
+/// The kinds of answer that can be put in order.
+pub const RANKED: [&str; 3] = ["number", "boolean", "face"];
 pub const NOTHING: &str = "Nothing is sealed yet";
 pub const NOTHING_OWN: &str = "You have nothing sealed";
 
@@ -620,7 +638,7 @@ pub fn faults(step: &Value) -> Faults {
 
 /// What is wrong with a step that opens or goes through answers. `kept` is
 /// whether some rule keeps this question's answers sealed.
-pub fn reader_faults(step: &Value, env: &Env, kept: bool) -> Faults {
+pub fn reader_faults(step: &Value, env: &Env, kept: bool, kind: &str) -> Faults {
     let mut out = Faults::new();
     let mut fault = |field: &str, text: &'static str| out.push((field.to_string(), text));
     let question = step["asked"].as_str().unwrap_or("");
@@ -653,6 +671,9 @@ pub fn reader_faults(step: &Value, env: &Env, kept: bool) -> Faults {
     let order = &step["order"];
     if !order.is_null() && order != "answer" && !order["by"].is_object() {
         fault("order", "choose whose answer comes first");
+    }
+    if order == "answer" && !RANKED.contains(&kind) {
+        fault("order", "only numbers and yes or no have a highest answer");
     }
     for key in ["rounds", "low_first"] {
         if !step[key].is_null() && !step[key].is_boolean() {
