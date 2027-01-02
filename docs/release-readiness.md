@@ -97,7 +97,7 @@ The Tests workflow plays CP-01 to CP-09 for every pull request. When a milestone
 
 | Milestone | Commit | CP-01 to CP-09 |
 |---|---|---|
-| M23 part A | `b96112f1`, 2 January 2027 | All nine passed, 19 of 19 tests |
+| M23 part A | `cc71e907`, 2 January 2027 | All nine passed, 19 of 19 tests |
 
 ## Logs, crashes and problem reports
 
