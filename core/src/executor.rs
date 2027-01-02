@@ -256,7 +256,7 @@ struct Runner {
     /// whose action it was.
     observed: Obj,
     /// The pieces that lie on each board of the book.
-    boards: Obj,
+    pushed: Obj,
     /// The marks on each drawing of the book.
     drawings: Obj,
     /// How the things on people's own tables stand.
@@ -1819,7 +1819,7 @@ impl Runner {
         runner.scorebook = data[crate::scoring::KEPT].clone();
         runner.sealed = data["sealed"].as_object().cloned().unwrap_or_default();
         runner.observed = data["observed"].as_object().cloned().unwrap_or_default();
-        runner.boards = data["boards"].as_object().cloned().unwrap_or_default();
+        runner.pushed = data["pushed"].as_object().cloned().unwrap_or_default();
         runner.drawings = data["drawings"].as_object().cloned().unwrap_or_default();
         runner.physical = data["physical"].as_object().cloned().unwrap_or_default();
         runner.signals = data["signals"].as_array().cloned().unwrap_or_default();
@@ -2016,7 +2016,7 @@ impl Runner {
             scorebook: Value::Null,
             sealed: Obj::new(),
             observed: Obj::new(),
-            boards: Obj::new(),
+            pushed: Obj::new(),
             drawings: Obj::new(),
             physical: Obj::new(),
             signals: vec![],
@@ -6970,8 +6970,8 @@ impl Runner {
         if !self.observed.is_empty() {
             session["observed"] = json!(self.observed);
         }
-        if !self.boards.is_empty() {
-            session["boards"] = json!(self.boards);
+        if !self.pushed.is_empty() {
+            session["pushed"] = json!(self.pushed);
         }
         if !self.drawings.is_empty() {
             session["drawings"] = json!(self.drawings);

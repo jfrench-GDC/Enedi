@@ -99,7 +99,7 @@ fn a_piece_scores_where_it_stops_and_stays_for_the_others() {
     {
         let bad = merged(bad, json!({"command_id": format!("bad-{n}")}));
         table.refuse(&id, seat, bad);
-        assert_eq!(table.state()["boards"], Value::Null);
+        assert_eq!(table.state()["pushed"], Value::Null);
     }
     table.reload();
     table.play(&id, "ada", at(100, 100, 66));
@@ -111,7 +111,7 @@ fn a_piece_scores_where_it_stops_and_stays_for_the_others() {
     );
     // Everybody sees the same board, in words too, and hears what happened.
     for seat in ["ada", "bo", "cy"] {
-        let shown = table.view(seat)["boards"][0].clone();
+        let shown = table.view(seat)["pushed"][0].clone();
         let piece = &shown["pieces"][0];
         assert_eq!(
             (&piece["who"], &piece["points"]),
@@ -127,14 +127,14 @@ fn a_piece_scores_where_it_stops_and_stays_for_the_others() {
     // Bo knocks it out of the eye, and a count goes by what lies there now.
     push(&table, "bo", at(100, 100, 100));
     table.play("count", "ada", json!({}));
-    let shown = table.view("ada")["boards"][0]["pieces"].clone();
+    let shown = table.view("ada")["pushed"][0]["pieces"].clone();
     let hers = shown.rows().iter().find(|row| row["by"] == "ada");
     let left = hers.map_or(0, |row| row["points"].as_i64().unwrap());
     assert!(left < 5, "{shown}");
     assert_eq!(points(&table, "ada"), 5 + left);
     table.proof();
     table.play("sweep", "cy", json!({}));
-    assert!(table.view("ada")["boards"].is_null());
+    assert!(table.view("ada")["pushed"].is_null());
     table.proof();
 }
 
@@ -148,7 +148,7 @@ fn the_same_push_goes_as_far_on_every_table_and_less_far_on_a_rough_one() {
         push(&table, "ada", at(60, 120, 80));
         table.proof();
         table.reload();
-        table.state()["boards"]["lane"]["pieces"][0].clone()
+        table.state()["pushed"]["lane"]["pieces"][0].clone()
     };
     let steady = stops(600, 0, 1);
     assert_eq!(steady, stops(600, 0, 9));
@@ -169,7 +169,7 @@ fn a_full_near_edge_refuses_the_next_push_before_it_asks() {
         table.refuse("push", "bo", json!({})),
         "There is no room to start a piece"
     );
-    assert_eq!(table.state()["boards"]["lane"]["pieces"].rows().len(), 1);
+    assert_eq!(table.state()["pushed"]["lane"]["pieces"].rows().len(), 1);
     // The author can let the action go on instead.
     let table = seated(&lane(small.clone(), json!({"none": "skip"})), 1);
     push(&table, "ada", at(20, 20, 1));

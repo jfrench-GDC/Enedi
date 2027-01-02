@@ -27,11 +27,11 @@ pub fn offers(view: &str) -> Result<String, String> {
     if !pots.is_empty() {
         body["pots"] = json!(pots);
     }
-    let boards = crate::skill_tests::boards(&view["surfaces"], &view["boards"], |seat| {
+    let pushed = crate::skill_tests::boards(&view["surfaces"], &view["pushed"], |seat| {
         name_of(view, seat)
     });
-    if !boards.is_empty() {
-        body["boards"] = json!(boards);
+    if !pushed.is_empty() {
+        body["pushed"] = json!(pushed);
     }
     if let Some(journey) = crate::journeys::offer::summary(view) {
         body["journey"] = journey;

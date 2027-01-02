@@ -282,7 +282,7 @@ impl Desk {
         view["sealed"] = crate::commitments::left(&kept("sealed", Value::Null));
         view["observed"] = kept("observed", Value::Null);
         view["signals"] = kept("signals", Value::Null);
-        view["boards"] = kept("boards", Value::Null);
+        view["pushed"] = kept("pushed", Value::Null);
         for part in ["drawings", "physical"] {
             view[part] = kept(part, Value::Null);
         }

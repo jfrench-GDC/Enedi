@@ -12,7 +12,7 @@ impl Runner {
     }
 
     fn pieces_on(&self, board: &Value) -> Vec<Value> {
-        let held = self.boards.get(&json_str(&board["id"]));
+        let held = self.pushed.get(&json_str(&board["id"]));
         let held = held.and_then(|held| held["pieces"].as_array());
         held.cloned().unwrap_or_default()
     }
@@ -28,7 +28,7 @@ impl Runner {
         let actor = json_str(&self.top().map["actor"]);
         match step["do"].as_str().unwrap_or("push") {
             "clear" => {
-                self.boards.remove(&json_str(&board["id"]));
+                self.pushed.remove(&json_str(&board["id"]));
             }
             "count" => {
                 let whose = step["whose"].as_str().unwrap_or("own");
@@ -104,7 +104,7 @@ impl Runner {
         let went = skill::astray(board, push, aside, harder);
         let name = json_str(&board["id"]);
         let made = self
-            .boards
+            .pushed
             .get(&name)
             .map_or(0, |held| int_or_zero(&held["made"]))
             + 1;
@@ -126,7 +126,7 @@ impl Runner {
                 "off": mine.is_none(), "points": points, "gone": others,
                 "zone": zone.map_or(Value::Null, |zone| zone["label"].clone())}}),
         );
-        self.boards
+        self.pushed
             .insert(name, json!({"pieces": stay, "made": made}));
         Ok(Some(points))
     }

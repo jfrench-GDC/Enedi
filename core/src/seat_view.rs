@@ -437,8 +437,8 @@ pub fn view(campaign: &Value, seat: &str, kind: &str, pending: &Value) -> Result
     if kept["observed"].is_object() {
         view["observed"] = kept["observed"].clone();
     }
-    if kept["boards"].is_object() {
-        view["boards"] = kept["boards"].clone();
+    if kept["pushed"].is_object() {
+        view["pushed"] = kept["pushed"].clone();
     }
     for part in ["drawings", "physical"] {
         if kept[part].is_object() {
