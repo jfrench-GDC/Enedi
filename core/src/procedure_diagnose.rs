@@ -76,6 +76,7 @@ pub const OPS: &[&str] = &[
     "target",
     "reroll",
     "turn",
+    "trick",
     "gather",
     "select",
     "recheck",
@@ -134,6 +135,7 @@ const DOC_KEYS: &[&str] = &[
     "derived",
     "modifiers",
     "pots",
+    "tricks",
 ];
 const PROC_KEYS: &[&str] = &[
     "id",
@@ -588,7 +590,8 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
             known.insert(id.to_string(), row);
         }
     }
-    for (at, text) in crate::turns::step_faults(document) {
+    let tricks = crate::card_play::faults(document).into_iter();
+    for (at, text) in tricks.chain(crate::turns::step_faults(document)) {
         diags.push(diag(&at, text));
     }
     derived_rules(document, &mut diags);
@@ -1322,6 +1325,8 @@ fn walk_steps(
                                 "an answer for each card in a pile names a pile and gives a card",
                             ));
                         }
+                    } else if table.is_some_and(crate::card_play::each) {
+                        // The book's tricks are checked as a whole.
                     } else if let Some(table) = table {
                         let known = table.as_str().and_then(|id| resources.get(id));
                         if known.is_none_or(|row| row["each"] != true) || kind != "number" {
@@ -1694,6 +1699,15 @@ fn walk_steps(
                         };
                         diags.push(diag(&path, &format!("choose an earlier {kind}")));
                     }
+                }
+            }
+            "trick" => {
+                if value_type(&step["card"], env, &format!("{at}.card"), diags) != "card" {
+                    diags.push(diag(&format!("{at}.card"), "choose an earlier card"));
+                }
+                if let Some(name) = step["as"].as_str() {
+                    let kind = crate::questions::ANSWERS;
+                    env.insert(crate::questions::ledger(name), kind.into());
                 }
             }
             "wait" => {
@@ -2567,6 +2581,7 @@ pub fn step_keys(op: &str) -> Vec<&'static str> {
         "unlock" => &["ability", "target"],
         "target" => &["who", "of"],
         "turn" => &["do", "target"],
+        "trick" => &["trick", "card"],
         "gather" => &[
             "from", "without", "where", "same", "size", "by", "order", "take", "ties",
         ],

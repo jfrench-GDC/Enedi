@@ -12,6 +12,8 @@ mod fields;
 pub(crate) use fields::{fresh_step, keys as step_fields};
 #[path = "procedure_answers.rs"]
 mod answers;
+#[path = "procedure_card_steps.rs"]
+mod card_steps;
 #[path = "procedure_compose.rs"]
 mod compose;
 #[path = "procedure_pay.rs"]
@@ -201,6 +203,7 @@ fn bind(step: &Value, known: &mut Bindings) {
         Some("read") => ("number", None),
         // Several answers are no one value. Later steps count them instead.
         Some("choice") if step["ask"].is_object() && turns::together(step) => ("answers", None),
+        Some("trick") => ("answers", None),
         Some("set" | "choice") => match step["type"].as_str() {
             Some("boolean") => ("boolean", None),
             Some("text") => ("text", None),
