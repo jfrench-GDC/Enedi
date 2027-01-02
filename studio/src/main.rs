@@ -26,6 +26,7 @@ mod demo;
 mod design;
 mod desk;
 mod dice;
+mod drawing;
 mod enemy_attacks;
 mod engine_values;
 mod exchange;
