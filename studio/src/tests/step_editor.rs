@@ -301,6 +301,10 @@ fn every_step_draws_every_field_it_lists() {
         "cards": [{"id": "one", "icons": {"sun": 1}}, {"id": "two"}],
         "conditions": [{"id": "wet", "label": "Wet"}],
         "dice": [{"id": "bone", "cap": 3, "faces": [{"Tide": 1}, {}]}],
+        "boards": [{"id": "yard", "name": "Yard",
+            "layouts": [{"id": "ground", "step": {"move": 1},
+                "shape": {"kind": "squares", "columns": 2, "rows": 2}}],
+            "pieces": [{"id": "pawn", "name": "Pawn", "start": ["ground/1,1"]}]}],
     });
     let ops = enedi_core::procedure_diagnose::OPS;
     let steps: Vec<Value> = ops
