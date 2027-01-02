@@ -4493,6 +4493,7 @@ fn authored_sender(
     }
     button
         .build(k)
+        .press_on_return()
         .key(format!("authored-send-{action}-{}", target.unwrap_or("")))
 }
 
