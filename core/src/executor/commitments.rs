@@ -2,14 +2,14 @@
 use std::collections::BTreeMap;
 
 use super::*;
-use crate::commitments;
+use crate::{commitments, timers};
 
 /// What [`Runner::open_answers`] says when a character has no answer to give.
 pub(super) const NO_ANSWER: &str = "No answer is open here";
 
 impl Runner {
     /// Work something out as another seat.
-    fn as_seat<T>(&mut self, seat: &str, run: impl FnOnce(&mut Self) -> T) -> T {
+    pub(super) fn as_seat<T>(&mut self, seat: &str, run: impl FnOnce(&mut Self) -> T) -> T {
         self.ensure_actor(seat);
         let own = self.top().map["actor"].clone();
         self.top_mut().map.insert("actor".into(), json!(seat));
@@ -102,6 +102,7 @@ impl Runner {
                 None => {
                     self.pause = self.offer(&json!({}), pause);
                     self.top_mut().map.insert("waiting_key".into(), json!(key));
+                    self.wind(step)?;
                     return Ok("wait");
                 }
             }
@@ -123,15 +124,7 @@ impl Runner {
     pub(super) fn resume_sealed(&mut self, choice: &Value) -> Result<Value, String> {
         let seat = crate::questions::named_seat(&Value::Null, choice).ok_or("Wrong seat")?;
         let pause = commitments::take(&self.pause, seat, choice)?;
-        let Some(rows) = commitments::complete(&pause) else {
-            self.pause = pause;
-            let frame = self.top().clone_frame();
-            return Ok(self.result(&frame));
-        };
-        let key = json_str(&pause["key"]);
-        self.mem_set(&key, "value", rows);
-        self.pause = Value::Null;
-        self.drive()
+        self.settle_together(pause)
     }
 
     /// Let later steps read these answers, and tell the table what they were.
@@ -241,11 +234,17 @@ impl Runner {
                         numbers.insert(seat, int_or_zero(&number));
                     }
                 }
+                let times = self.top().map["locals"][timers::times_name(&question)].clone();
+                let by_time = step["order"] == "time";
+                for (seat, row) in times.as_object().into_iter().flatten().filter(|_| by_time) {
+                    numbers.insert(seat.clone(), row["ms"].as_i64().unwrap_or(0));
+                }
                 let line = commitments::line_up(
                     &rows,
                     step["order"] == "answer",
                     &numbers,
-                    step["low_first"] == true,
+                    // Whoever took the least time answered first.
+                    (step["low_first"] == true) != by_time,
                     step["rounds"] == true,
                 );
                 self.sealed
@@ -280,6 +279,11 @@ impl Runner {
             self.bind_answer(name, row["pick"]["value"].clone());
             for part in ["place", "tied"] {
                 self.bind_answer(&format!("{name}.{part}"), row[part].clone());
+            }
+            let times = &self.top().map["locals"][timers::times_name(&question)];
+            let took = times[row["seat"].as_str().unwrap_or("")].clone();
+            for part in ["seconds", "late"].iter().filter(|_| took.is_object()) {
+                self.bind_answer(&format!("{name}.{part}"), took[part].clone());
             }
         }
         self.mem_set(&key, "iter", json!(at + 1));

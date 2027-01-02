@@ -9,6 +9,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) mod bench;
 
+/// What a tester presses to let the time of an open question run out. No clock
+/// runs while a rule is tried out.
+pub const TIME_UP: &str = "time-up";
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Person {
@@ -291,7 +295,14 @@ impl Desk {
     /// The seat's own screen: its offers, balances, piles and journey.
     pub fn panel(&self, actor: &str) -> Result<Value, String> {
         let shown = crate::offers::offers(&self.view(actor).to_string())?;
-        serde_json::from_str(&shown).map_err(|err| err.to_string())
+        let mut shown: Value = serde_json::from_str(&shown).map_err(|err| err.to_string())?;
+        let timed = self.open.as_ref().map(|open| &open["pause"]["time"]);
+        if timed.is_some_and(Value::is_object) {
+            if let Some(actions) = shown["actions"].as_array_mut() {
+                actions.push(json!({"id": TIME_UP, "label": "Let time run out", "blocked": ""}));
+            }
+        }
+        Ok(shown)
     }
 
     fn session(&self, actor: &str) -> Value {
@@ -427,6 +438,15 @@ impl Desk {
     ) -> Result<Told, String> {
         let facts = self.story_facts();
         if let Some(open) = self.open.clone() {
+            if action == TIME_UP && open["pause"]["time"].is_object() {
+                let acting = self.asked["actor"].as_str().unwrap_or(actor).to_owned();
+                let mut command = json!({"schema": 1, "type": "clock", "do": "out",
+                    "now": crate::timers::ends(&open["pause"]["time"]), "facts": facts});
+                command["view"] = self.view(&acting);
+                let mut session = open;
+                session["document"] = self.document.clone();
+                return self.apply(session, command, &acting);
+            }
             let options = open["pause"]["options"].as_array().cloned();
             let index = action
                 .rsplit('-')

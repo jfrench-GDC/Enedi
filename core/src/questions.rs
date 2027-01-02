@@ -81,10 +81,11 @@ pub fn require_seat(pause: &Value, command: &Value, choice: &Value) -> Result<()
     }
 }
 
-/// Whether a rule chose who answers. Their answer is the only way on: they
-/// cannot call off an action that belongs to somebody else.
+/// Whether an answer is the only way on. A seat that a rule chose cannot call off
+/// an action that belongs to somebody else, and nobody calls off one to get away
+/// from the clock.
 pub fn put_to_seats(pause: &Value) -> bool {
-    asked(pause).is_some() || pause["chosen"] == true
+    asked(pause).is_some() || pause["chosen"] == true || pause["time"].is_object()
 }
 
 /// A seat that a rule chose picks one of the answers it was given.

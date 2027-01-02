@@ -1202,6 +1202,10 @@ impl Reader {
                     link(self, "ability", Unlocks, &["procedures"]);
                 }
             }
+            "choice" => {
+                let time = &step["time"];
+                self.field(from, Changes, RES, time, "bank", &under(path, "time"));
+            }
             _ => {}
         }
         for (at, option) in rows(step, "options") {

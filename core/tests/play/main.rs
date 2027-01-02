@@ -102,6 +102,7 @@ mod table_desk;
 mod table_seats;
 mod table_studio;
 mod teams_and_roles;
+mod timed_answers;
 mod tiny_test;
 mod trap;
 mod tricks;

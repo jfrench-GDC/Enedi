@@ -336,12 +336,15 @@ impl Desk {
         // In a sealed question each seat has answers of its own.
         let own = &pause["sealed"]["open"][who[0].as_str().unwrap_or("")];
         let listed = if own.is_object() { own } else { pause };
-        let options: Vec<Value> = listed["options"]
+        let mut options: Vec<Value> = listed["options"]
             .as_array()
             .into_iter()
             .flatten()
             .map(|row| json!({"id": row["id"], "label": row["label"]}))
             .collect();
+        if pause["time"].is_object() {
+            options.push(json!({"id": super::TIME_UP, "label": "Time runs out"}));
+        }
         Some(
             json!({"who": who, "prompt": pause["prompt"], "rule": pause["procedure"],
             "options": options, "writes": listed["write"].is_i64(),
@@ -392,6 +395,9 @@ impl Desk {
             return Err(format!("This question is for {}", asked.join(", ")));
         }
         let pause = &open["pause"];
+        if choice["option"] == super::TIME_UP && pause["time"].is_object() {
+            return self.answer(&who, super::TIME_UP, None, "");
+        }
         let mut choice = choice.clone();
         if let Some(pick) = choice["option"].as_str() {
             let listed = question["options"].as_array().into_iter().flatten();

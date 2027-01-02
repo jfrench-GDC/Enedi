@@ -1418,6 +1418,36 @@ fn walk_steps(
                         }
                     }
                 }
+                if step.get("time").is_some() {
+                    for (field, text) in crate::timers::faults(step) {
+                        diags.push(diag(&format!("{at}.{field}"), text));
+                    }
+                    let time = &step["time"];
+                    let path = format!("{at}.time.limit");
+                    if !time["limit"].is_null()
+                        && value_type(&time["limit"], env, &path, diags) != "number"
+                    {
+                        diags.push(diag(&path, "give a number of seconds"));
+                    }
+                    let bank = time["bank"].as_str().map(|id| resources.get(id));
+                    if bank.is_some_and(|row| row.is_none_or(|row| row["owner"] == "shared")) {
+                        diags.push(diag(
+                            &format!("{at}.time.bank"),
+                            "choose a number that each player has",
+                        ));
+                    }
+                    let several = crate::seats::several(step["ask"]["who"].as_str().unwrap_or(""));
+                    if let Some(name) = step["as"].as_str() {
+                        if several && !crate::commitments::keeps(step) {
+                            env.insert(crate::timers::times_name(name), "text".into());
+                        } else if !several {
+                            for (part, kind) in [("seconds", "number"), ("late", "boolean")] {
+                                env.insert(format!("{name}.{part}"), kind.into());
+                                assigned.insert(format!("{name}.{part}"));
+                            }
+                        }
+                    }
+                }
                 crate::commitments::declare(step, env);
                 if step.get("participants").is_some_and(|seats| {
                     seats.as_array().is_none_or(|rows| {
@@ -1551,6 +1581,13 @@ fn walk_steps(
                 for (field, text) in crate::commitments::reader_faults(step, env, kept, &kind) {
                     diags.push(diag(&format!("{at}.{field}"), text));
                 }
+                let timed = env.contains_key(&crate::timers::times_name(question));
+                if step["order"] == "time" && !timed {
+                    diags.push(diag(
+                        &format!("{at}.order"),
+                        "only answers to a question with a clock come in first or last",
+                    ));
+                }
                 let mut known = |name: String, kind: String| {
                     env.insert(name.clone(), kind);
                     assigned.insert(name);
@@ -1560,6 +1597,10 @@ fn walk_steps(
                     if op == "each_answer" {
                         known(format!("{name}.place"), "number".into());
                         known(format!("{name}.tied"), "number".into());
+                        if timed {
+                            known(format!("{name}.seconds"), "number".into());
+                            known(format!("{name}.late"), "boolean".into());
+                        }
                     }
                 }
                 if op == "unseal" {
@@ -2593,6 +2634,7 @@ pub fn step_keys(op: &str) -> Vec<&'static str> {
             "write",
             "ask",
             "sealed",
+            "time",
         ],
         "unseal" => &["asked", "whose", "next"],
         "each_answer" => &["asked", "order", "low_first", "rounds", "steps"],

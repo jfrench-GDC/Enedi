@@ -131,7 +131,7 @@ impl Runner {
     }
 }
 
-fn arr_strings(rows: Option<&Value>) -> Vec<String> {
+pub(super) fn arr_strings(rows: Option<&Value>) -> Vec<String> {
     rows.and_then(Value::as_array)
         .into_iter()
         .flatten()

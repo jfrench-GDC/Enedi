@@ -78,6 +78,11 @@ impl Past {
         }
     }
 
+    /// Whether a command with this id was settled before.
+    pub fn knows(&self, id: &str) -> bool {
+        self.rows().any(|(_, row, _)| row == id)
+    }
+
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }

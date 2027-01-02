@@ -15,6 +15,7 @@ mod payments;
 mod questions;
 mod responses;
 mod selection;
+mod timers;
 mod watch;
 
 pub(crate) use journey::FOE_WAITS;
@@ -237,6 +238,8 @@ struct Runner {
     seating: Value,
     /// Answers that seats have locked in and no rule has opened yet.
     sealed: Obj,
+    /// What time the host says it is, in milliseconds.
+    now: i64,
     profile: Obj,
     tracks: Obj,
     procedures: Obj,
@@ -463,12 +466,17 @@ pub fn apply_command(session: &str, command: &str) -> Result<String, String> {
         .and_then(Value::as_str)
         .ok_or_else(|| "a command type is required".to_string())?;
     let session_value = rank_turn(between_actions(session_value))?;
-    let session = &session_value.to_string();
+    let mut timed = session_value.clone();
+    if command["now"].is_i64() {
+        timed["now"] = command["now"].clone();
+    }
+    let session = &timed.to_string();
     let body = match kind {
         "end_turn" => end_turn_body(session, &command)?,
         "play" => play_body(session, &command)?,
         "answer" => resume_body(session, &command, "answer")?,
         "cancel" => resume_body(session, &command, "cancel")?,
+        "clock" => clock_body(session, &command)?,
         other => return Err(format!("unknown command {other}")),
     };
     let body = end_with_action(body)?;
@@ -665,6 +673,7 @@ const EXECUTION_CONTEXT: &[&str] = &[
     "updated_at",
     "created_at",
     "captured_at",
+    "now",
 ];
 
 /// Input names the host refills from the seat snapshot.
@@ -1213,6 +1222,16 @@ fn resume_body(session: &str, command: &Value, kind: &str) -> Result<Value, Stri
     Ok(count_action(resumed, &session_value, action, actor, -1))
 }
 
+/// Move the clocks of the open question on, or settle it where one ran out.
+fn clock_body(session: &str, command: &Value) -> Result<Value, String> {
+    let before: Value = serde_json::from_str(session).map_err(|e| e.to_string())?;
+    let body = Runner::from_session(before.clone())?.clock(command)?;
+    let first = &before["frames"][0];
+    let (action, actor) = (first["id"].as_str(), first["actor"].as_str());
+    let (action, actor) = (action.unwrap_or(""), actor.unwrap_or(""));
+    Ok(count_action(body, &before, action, actor, -1))
+}
+
 fn check_live_pause(
     pause: &Value,
     command: &Value,
@@ -1634,6 +1653,7 @@ pub fn resume_value(
         return runner.cancel_window(choice);
     }
     if !runner.stack.is_empty() && !choice.is_null() {
+        runner.in_time(choice)?;
         if runner.pause["sealed"].is_object() {
             return runner.resume_sealed(choice);
         }
@@ -1666,6 +1686,7 @@ pub fn resume_value(
         if choice.get("step").and_then(Value::as_str) == Some("finish") {
             runner.stepping = false;
         }
+        runner.spend_time()?;
         runner.pause = Value::Null;
     }
     runner.drive()
@@ -1781,6 +1802,7 @@ impl Runner {
             .unwrap_or_default();
         runner.seating = data["seating"].clone();
         runner.sealed = data["sealed"].as_object().cloned().unwrap_or_default();
+        runner.now = data["now"].as_i64().unwrap_or(0);
         runner.effects = data
             .get("effects")
             .and_then(Value::as_array)
@@ -1970,6 +1992,7 @@ impl Runner {
             seats: vec![],
             seating: Value::Null,
             sealed: Obj::new(),
+            now: 0,
             profile,
             tracks,
             procedures,
@@ -3432,6 +3455,7 @@ impl Runner {
                             return Ok("next");
                         }
                         self.pause_choice(&open?, &key);
+                        self.wind(step)?;
                         return Ok("wait");
                     }
                 }
@@ -6424,37 +6448,9 @@ impl Runner {
             false => picked,
         };
         answers.insert(seat, picked);
-        let key = self
-            .stack
-            .last()
-            .and_then(|frame| frame.map.get("waiting_key"))
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        if answers.len() < seats.len() {
-            let mut held = pause;
-            held["answers"] = Value::Object(answers);
-            self.pause = held;
-            let frame = self.stack.last().unwrap().clone_frame();
-            return Ok(self.result(&frame));
-        }
-        if !key.is_empty() {
-            let mem = self
-                .stack
-                .last_mut()
-                .unwrap()
-                .map
-                .entry("mem")
-                .or_insert_with(|| json!({}));
-            let slot = mem
-                .as_object_mut()
-                .unwrap()
-                .entry(key)
-                .or_insert_with(|| json!({"phase": "ready"}));
-            slot["value"] = json!({"answers": answers});
-        }
-        self.pause = Value::Null;
-        self.drive()
+        let mut held = pause;
+        held["answers"] = Value::Object(answers);
+        self.settle_together(held)
     }
 
     fn offer(&mut self, step: &Value, mut pause: Value) -> Value {

@@ -186,6 +186,27 @@ pub fn take(pause: &Value, seat: &str, choice: &Value) -> Result<Value, String> 
     Ok(next)
 }
 
+/// Settle a seat whose time has run out: with what it has picked, if that is
+/// enough, or with the answer that stands for it. `false` when it has neither.
+pub fn time_up(pause: &mut Value, seat: &str, stands: &Value) -> bool {
+    let sealed = &pause["sealed"];
+    let enough = rows(&sealed["picked"][seat]).count() >= least(sealed, seat);
+    if !enough {
+        let given = match stands {
+            Value::Null => return false,
+            Value::Number(_) => json!({"option": stands}),
+            words if sealed["open"][seat]["write"].is_i64() => json!({"text": words}),
+            id => json!({"option": id}),
+        };
+        let Ok(pick) = picked(&sealed["open"][seat], &given) else {
+            return false;
+        };
+        pause["sealed"]["picked"][seat] = json!([pick]);
+    }
+    pause["answers"][seat] = json!(true);
+    true
+}
+
 /// What every seat picked, once all of them have locked in.
 pub fn complete(pause: &Value) -> Option<Value> {
     let locked = |seat: &&Value| pause["answers"][seat.as_str().unwrap_or("")] == true;
@@ -696,7 +717,7 @@ pub fn reader_faults(step: &Value, env: &Env, kept: bool, kind: &str) -> Faults 
         fault("steps", "add what happens for each answer");
     }
     let order = &step["order"];
-    if !order.is_null() && order != "answer" && !order["by"].is_object() {
+    if !order.is_null() && order != "answer" && order != "time" && !order["by"].is_object() {
         fault("order", "choose whose answer comes first");
     }
     if order == "answer" && !RANKED.contains(&kind) {

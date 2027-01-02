@@ -1422,6 +1422,9 @@ fn desk_at(
     if let Some(rolled) = rolls_seen(campaign, &session.seat, &session.role) {
         authored["rolled"] = rolled;
     }
+    if let Some(timer) = host.timer(campaign, &session.seat, session.role == "gm") {
+        authored["timer"] = timer;
+    }
     if session.role != "gm" && authored["table"].is_array() {
         let own = own_seat(snapshot, &session.connection_id).map(|(own, _)| own);
         let own = own.unwrap_or_default();
@@ -1669,7 +1672,7 @@ fn procedure_command(body: &Value, session: &DeskSession) -> Option<Value> {
         .unwrap_or_else(|| fresh_id("cmd"));
     let kind = body.get("type").and_then(Value::as_str).unwrap_or("");
     let op = body.get("op").and_then(Value::as_str).unwrap_or("");
-    if matches!(kind, "play" | "answer" | "cancel" | "end_turn") {
+    if matches!(kind, "play" | "answer" | "cancel" | "end_turn" | "clock") {
         let mut command = body.clone();
         // The table says who is here and what they hold, not the page.
         if let Some(command) = command.as_object_mut() {

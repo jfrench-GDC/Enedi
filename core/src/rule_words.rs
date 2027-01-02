@@ -574,6 +574,10 @@ impl Words<'_> {
                 if !sealed.is_empty() {
                     said.push("sealed");
                 }
+                let timed = self.timed(step);
+                if !timed.is_empty() {
+                    said.push("time");
+                }
                 let who = if given("ask") {
                     said.push("ask");
                     self.seat_asked(&step["ask"])
@@ -621,7 +625,7 @@ impl Words<'_> {
                         listed(&step["write"])
                     ));
                 }
-                line + &sealed
+                line + &sealed + &timed
             }
             "wait" => {
                 said.extend(["kind", "procedure", "optional", "prompt"]);
@@ -683,6 +687,9 @@ impl Words<'_> {
                 let low = step["low_first"] == true;
                 let order = match &step["order"] {
                     Value::Null => "in the order they sit".to_string(),
+                    order if order == "time" => {
+                        format!("{} answer first", if low { "slowest" } else { "quickest" })
+                    }
                     order => {
                         let by = match order.get("by") {
                             Some(by) => self.value(by),
@@ -1383,6 +1390,45 @@ impl Words<'_> {
         }
         if sealed["keep"] == true {
             line.push_str(", kept sealed until a rule opens it");
+        }
+        line
+    }
+
+    /// How long a question stays open, and what happens then.
+    fn timed(&self, step: &Value) -> String {
+        let time = &step["time"];
+        if !time.is_object() {
+            return String::new();
+        }
+        let mut line = match time["bank"].as_str() {
+            Some(_) => format!(
+                ", with the seconds they have in {}",
+                self.name("resource", &time["bank"])
+            ),
+            None => format!(", within {} seconds", self.value(&time["limit"])),
+        };
+        if let Some(first) = time["first"].as_i64() {
+            line.push_str(&match first {
+                1 => ", until one has answered".to_string(),
+                _ => format!(", until {first} have answered"),
+            });
+        }
+        line.push_str(&match &time["out"] {
+            Value::Null => ", and whoever is too late sits out".to_string(),
+            out => format!(", and {} if time runs out", listed(out)),
+        });
+        if time["away"] == "run" {
+            line.push_str(", also while a player is away");
+        }
+        if let Some(grace) = time["grace"].as_i64().filter(|grace| *grace > 0) {
+            line.push_str(&format!(
+                ", with {grace} seconds more for a slow connection"
+            ));
+        }
+        match time["pause"].as_str() {
+            Some("anyone") => line.push_str(", and anyone may stop the clock"),
+            Some("nobody") => line.push_str(", and nobody may stop the clock"),
+            _ => {}
         }
         line
     }

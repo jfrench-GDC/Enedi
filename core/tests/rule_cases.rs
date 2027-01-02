@@ -680,3 +680,24 @@ fn a_case_locks_in_sealed_answers_and_acts_on_them_in_order() {
     assert_eq!(out.changes.len(), 1, "{out:#?}");
     assert_eq!(change(&out, "bo", "resource.picks"), (&json!(2), &json!(6)));
 }
+
+#[test]
+fn a_case_lets_the_time_of_a_question_run_out() {
+    let mut book = book();
+    let rows = book.pointer_mut("/mechanics/procedures/procedures");
+    rows.and_then(Value::as_array_mut).unwrap().push(json!({
+        "id": "fuse", "label": "Fuse", "actor": "self", "player_action": true, "inputs": [],
+        "automation_level": "automated", "outputs": [], "steps": [
+            {"op": "choice", "as": "wire", "type": "text", "prompt": "Which wire?",
+             "options": [{"id": "red", "label": "Red"}, {"id": "none", "label": "None"}],
+             "time": {"limit": {"lit": 20}, "out": "none"}},
+            {"op": "branch", "when": {"ref": "wire.late"},
+             "then": [{"op": "adjust", "resource": "picks", "amount": {"ref": "wire.seconds"}}],
+             "else": []}]}));
+    let late = json!({"rule": "procedures.fuse", "answers": [{"option": "time-up"}]});
+    let out = run(&book, &case(late));
+    assert_eq!(out.changes.len(), 1, "{out:#?}");
+    let quick = json!({"rule": "procedures.fuse", "answers": [{"option": "red"}]});
+    let out = run(&book, &case(quick));
+    assert!(out.changes.is_empty() && out.reason.is_empty(), "{out:#?}");
+}
