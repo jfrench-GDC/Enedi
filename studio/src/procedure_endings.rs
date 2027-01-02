@@ -130,7 +130,7 @@ fn count(k: &Kit, doc: &Value, path: &str, label: &str, held: &Value) -> El {
 }
 
 /// One choice of several, where the first often stands for nothing written.
-fn choose(
+pub(super) fn choose(
     k: &Kit,
     path: &str,
     label: &str,
@@ -158,13 +158,18 @@ fn choose(
 }
 
 /// What has to be true, each on a line of its own.
-fn needs(s: &Studio, k: &Kit, doc: &Value, path: &str, row_: &Value, words: &str) -> El {
+pub(super) fn needs(s: &Studio, k: &Kit, doc: &Value, path: &str, row_: &Value, words: &str) -> El {
+    met(s, k, doc, &format!("{path}/needs"), &row_["needs"], words)
+}
+
+/// The same for a list kept under any name.
+pub(super) fn met(s: &Studio, k: &Kit, doc: &Value, path: &str, held: &Value, words: &str) -> El {
     let mut body = col().w_full().gap(8.0);
-    let rows: Vec<Value> = rows_of(&row_["needs"]).cloned().collect();
+    let rows: Vec<Value> = rows_of(held).cloned().collect();
     for (slot, need) in rows.iter().enumerate() {
-        let at = format!("{path}/needs/{slot}");
+        let at = format!("{path}/{slot}");
         let than = format!("{at}/than");
-        let (gone, list) = (rows.clone(), format!("{path}/needs"));
+        let (gone, list) = (rows.clone(), path.to_string());
         body = body.child(
             nested()
                 .child(count(k, doc, &at, words, &need["count"]))
@@ -201,7 +206,7 @@ fn needs(s: &Studio, k: &Kit, doc: &Value, path: &str, row_: &Value, words: &str
                 ),
         );
     }
-    let to = format!("{path}/needs/{}", rows.len());
+    let to = format!("{path}/{}", rows.len());
     let first = numbers(doc).first().map(|(count, _)| count.clone());
     let Some(first) = first else {
         return body;
@@ -213,7 +218,7 @@ fn needs(s: &Studio, k: &Kit, doc: &Value, path: &str, row_: &Value, words: &str
         } else {
             "And only when"
         },
-        format!("{}-needs-add", key_of(path)),
+        format!("{}-add", key_of(path)),
         false,
         move |s| {
             write(
@@ -531,6 +536,11 @@ fn faults(k: &Kit, doc: &Value) -> El {
     {
         let steps: Vec<&str> = row.path.split('.').collect();
         let place = match steps.as_slice() {
+            ["scoring", "series", at, ..] => {
+                let at = at.parse::<usize>().unwrap_or(0);
+                let level = &doc["scoring"]["series"][at];
+                enedi_core::matches::label(level, at).to_string()
+            }
             ["scoring", list, at, ..] => {
                 let rows = &doc["scoring"][*list];
                 let at = at.parse::<usize>().unwrap_or(0);
@@ -604,7 +614,7 @@ pub(super) fn page(s: &Studio, k: &Kit, doc: &Value) -> El {
     for at in 0..endings.len() {
         body = body.child(ending_card(s, k, doc, &endings, at));
     }
-    body.child(press(
+    body = body.child(press(
         k,
         "Add an ending",
         "play-scoring-endings-add",
@@ -621,5 +631,6 @@ pub(super) fn page(s: &Studio, k: &Kit, doc: &Value) -> El {
                 json!({"id": id, "label": label, "round": 5, "gives": gives}),
             );
         },
-    ))
+    ));
+    body.child(super::hands::part(s, k, doc))
 }

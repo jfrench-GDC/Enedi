@@ -99,6 +99,7 @@ pub(super) const STEPS: &[(&str, &str)] = &[
     ("respond", "Let others answer before it happens"),
     ("affect", "Change what this answers"),
     ("turn", "Change whose turn comes next"),
+    ("moment", "Keep or close a moment to go back to"),
     ("seat", "Change a character's team, role or player"),
     ("unseal", "Open sealed answers"),
     ("each_answer", "Go through the answers"),
@@ -272,6 +273,17 @@ pub(super) fn entries(op: &str) -> &'static [Entry] {
             entry!("trick", "Which trick", Special),
             entry!("card", "Card to play", Special),
             entry!("as", "Name of the winner", Name),
+        ],
+        "moment" => &[
+            entry!(
+                "do",
+                "What happens",
+                One(&[
+                    ("keep", "Keep this moment"),
+                    ("close", "Nobody goes back past this"),
+                ]),
+            ),
+            entry!("label", "Name of the moment", Words),
         ],
         "turn" => &[
             entry!("do", "What happens", Special),
@@ -516,6 +528,7 @@ pub(super) fn fresh(
         "branch" => json!({"op":"branch", "when":literal("boolean",0), "then":[], "else":[]}),
         "repeat" => json!({"op":"repeat", "max":2, "steps":[]}),
         "turn" => json!({"op":"turn", "do":"again"}),
+        "moment" => json!({"op":"moment", "do":"keep"}),
         "seat" => json!({"op":"seat", "do":"out"}),
         "unseal" => json!({"op":"unseal", "asked":""}),
         "each_answer" => json!({"op":"each_answer", "asked":"", "as":name, "steps":[]}),

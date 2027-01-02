@@ -428,6 +428,9 @@ impl<'a> Editor<'a> {
         if let Some(turns) = self.doc.get("turns").filter(|_| kind == "number") {
             refs.extend(enedi_core::turns::refs(&json!({"turns": turns})));
         }
+        if let Some(scoring) = self.doc.get("scoring").filter(|_| kind == "number") {
+            refs.extend(enedi_core::matches::refs(&json!({"scoring": scoring})));
+        }
         for input in self.proc["inputs"].as_array().into_iter().flatten() {
             if let Some(name) = input["name"].as_str().filter(|_| input["type"] == kind) {
                 refs.push((
