@@ -1877,6 +1877,18 @@ fn paint_card(s: &Studio, k: &Kit, card: Card, place_hits: &[(String, f32, f32, 
                 .color(shell::color("#C6A15A")),
         );
     }
+    // Who is there sits on the card's top line, so it costs the card no height.
+    if let Press::Place(id) | Press::Keep(id) = &card.press {
+        let here = s
+            .open_scenario()
+            .map(|scene| here_line(scene, id))
+            .unwrap_or_default();
+        if !here.is_empty() {
+            head = head
+                .child(el().grow(1.0))
+                .child(text(here).font(k.ty.small).color(shell::color("#6B4A1E")));
+        }
+    }
     let connecting = s
         .board_connect
         .as_ref()
@@ -1904,21 +1916,6 @@ fn paint_card(s: &Studio, k: &Kit, card: Card, place_hits: &[(String, f32, f32, 
                 .w_full()
                 .min_w(0.0),
         );
-    }
-    if let Press::Place(id) | Press::Keep(id) | Press::Enter(id) = &card.press {
-        let here = s
-            .open_scenario()
-            .map(|scene| here_line(scene, id))
-            .unwrap_or_default();
-        if !here.is_empty() {
-            body = body.child(el().grow(1.0)).child(
-                text(here)
-                    .font(k.ty.small)
-                    .color(shell::color("#6B4A1E"))
-                    .w_full()
-                    .min_w(0.0),
-            );
-        }
     }
     let mut node = col()
         .absolute(card.x, card.y)

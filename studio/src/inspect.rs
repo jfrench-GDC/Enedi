@@ -299,7 +299,12 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         (Selection::Person(_), "Basics") => body
             .child(line(k, s, "Name", "name"))
             .child(place_choice(k, s, layer, "Place", "place"))
-            .child(portrait_choice(k, s, layer))
+            .child(
+                Field::new()
+                    .label("Portrait")
+                    .control(portrait_choice(k, s, layer))
+                    .build(k),
+            )
             .child({
                 let id = id.clone();
                 Button::new("Open the character sheet")
@@ -581,6 +586,8 @@ pub(crate) fn steps(scene: &crate::model::Scenario) -> Vec<Step> {
         .map(|place| place.name.clone());
     let named = !scene.title.trim().is_empty() && !scene.setup.trim().is_empty();
     let cast = scene.people.len() + scene.threats.len();
+    let gear = scene.items.iter().filter(|item| item.is_gear()).count();
+    let items = scene.items.len() - gear;
     vec![
         Step {
             name: "Name it and write how it opens",
@@ -619,8 +626,22 @@ pub(crate) fn steps(scene: &crate::model::Scenario) -> Vec<Step> {
         Step {
             name: "Items and gear",
             done: !scene.items.is_empty(),
-            so_far: counted(scene.items.len(), "item", "items"),
-            page: Some(Section::Items),
+            so_far: match (items, gear) {
+                (0, 0) => "No items or gear yet".to_owned(),
+                (_, 0) => counted(items, "item", "items"),
+                (0, _) => counted(gear, "piece of gear", "pieces of gear"),
+                _ => format!(
+                    "{} and {}",
+                    counted(items, "item", "items"),
+                    counted(gear, "piece of gear", "pieces of gear")
+                ),
+            },
+            // Gear has its own page, so a scenario with gear alone opens there.
+            page: Some(if items == 0 && gear > 0 {
+                Section::Weapons
+            } else {
+                Section::Items
+            }),
         },
         Step {
             name: "Facts and aims",
@@ -1908,7 +1929,7 @@ fn doors(mut column: El, s: &Studio, k: &Kit, layer: &mut Vec<El>, from: &str) -
         return column;
     }
     let from = from.to_string();
-    column.child(select(
+    let control = select(
         k,
         s,
         layer,
@@ -1922,7 +1943,8 @@ fn doors(mut column: El, s: &Studio, k: &Kit, layer: &mut Vec<El>, from: &str) -
                 s.dirty = true;
             })
         },
-    ))
+    );
+    column.child(Field::new().label("Connect to").control(control).build(k))
 }
 
 fn door_draft_keys(exit: &str) -> impl Iterator<Item = String> + '_ {
