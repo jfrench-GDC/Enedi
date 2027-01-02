@@ -89,26 +89,38 @@ impl Studio {
         history.undo.push(snap);
     }
 
-    /// A card starts to move: one step, whatever came just before.
+    /// A card starts to move: one step, whatever came just before. Nothing older is dropped
+    /// until the move is kept, so a cancelled one can be taken back whole.
     pub(crate) fn begin_card_move(&mut self) {
-        let redo = std::mem::take(&mut self.board_history.redo);
-        let steps = self.board_history.undo.len();
         self.end_board_step();
-        self.remember_board();
-        if self.board_history.undo.len() > steps {
-            self.board_history.held = Some(redo);
-        } else {
-            self.board_history.redo = redo;
+        let other = self
+            .board_history
+            .undo
+            .last()
+            .is_some_and(|last| Some(&last.scene.id) != self.scenario.as_ref());
+        if self.surface != Surface::Board || other {
+            self.remember_board();
+            return;
         }
+        let Some(snap) = self.board_snap() else {
+            return;
+        };
+        let history = &mut self.board_history;
+        history.held = Some(std::mem::take(&mut history.redo));
+        history.undo.push(snap);
     }
 
     /// The move ended. A cancelled one leaves Undo and Redo as they were before it.
     pub(crate) fn end_card_move(&mut self, cancelled: bool) {
-        if let Some(redo) = self.board_history.held.take()
+        let history = &mut self.board_history;
+        if let Some(redo) = history.held.take()
             && cancelled
         {
-            self.board_history.undo.pop();
-            self.board_history.redo = redo;
+            history.undo.pop();
+            history.redo = redo;
+        }
+        if history.undo.len() > DEPTH {
+            history.undo.remove(0);
         }
         self.end_board_step();
     }
