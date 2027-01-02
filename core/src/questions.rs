@@ -55,7 +55,9 @@ pub fn asked(pause: &Value) -> Option<&str> {
 
 /// Whoever's action is waiting on a question.
 pub fn asker(session: &Value) -> Option<&str> {
-    session["frames"][0]["actor"].as_str()
+    let begun = &session["frames"][0];
+    // Some steps run for each seat in turn, and the action is still its own.
+    begun["began"].as_str().or(begun["actor"].as_str())
 }
 
 /// The one seat a request answers as. The table fixes who sends the request, so
@@ -172,7 +174,10 @@ pub fn gave<'a>(ledger: &'a Value, answer: &Value) -> Vec<&'a str> {
         .as_object()
         .into_iter()
         .flatten()
-        .filter(|(_, given)| answer.is_null() || *given == answer)
+        .filter(|(_, given)| {
+            let listed = given.as_array().is_some_and(|ids| ids.contains(answer));
+            answer.is_null() || *given == answer || listed
+        })
         .map(|(seat, _)| seat.as_str())
         .collect()
 }
@@ -216,7 +221,8 @@ pub fn faults(step: &Value) -> Faults {
             );
         }
     }
-    if seats::several(who) {
+    // Sealed answers are worked out for each seat on its own.
+    if seats::several(who) && step["sealed"].is_null() {
         let own = |row: &Value| !row["when"].is_null() || !row["each"].is_null();
         if !step["write"].is_null() || options.is_some_and(|rows| rows.iter().any(own)) {
             fault(
