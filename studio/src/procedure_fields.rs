@@ -644,6 +644,12 @@ pub(super) fn answer_with(step: &mut serde_json::Map<String, Value>, kind: &str,
         step.insert("prompt".into(), json!(ask(kind)));
     }
     step.insert("type".into(), json!(kind));
+    if was != kind {
+        // What stood when time ran out was another kind of answer.
+        if let Some(time) = step.get_mut("time").and_then(Value::as_object_mut) {
+            time.remove("out");
+        }
+    }
     if listed(kind) {
         // These are the acting player's own to give.
         for key in ["participant", "participants", "external"] {
