@@ -128,6 +128,7 @@ impl Runner {
             let host = host.ok_or("The card to put them with is no longer there")?;
             *host = card_ties::attach(&live, host, card, &how, side)?;
         }
+        self.settle_offers(&[&from, &to]);
         Ok("next")
     }
 }

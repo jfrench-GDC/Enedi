@@ -182,6 +182,15 @@ impl Runner {
             let count = json!(count);
             self.bind(name, count, "number", "procedure", "temporary", "public");
         }
+        let from = step["from"].as_str().unwrap_or("");
+        let mut piles = vec![zone.as_str()];
+        if !from.is_empty() && !step["card"].is_null() {
+            piles.push(from);
+        }
+        if !out.is_empty() {
+            piles.push(out.as_str());
+        }
+        self.settle_offers(&piles);
         Ok("next")
     }
 
@@ -227,6 +236,7 @@ impl Runner {
             let kept = json!({"op": "pull", "as": step["as"], "from": format!("zone.{to}")});
             self.keep_picked(&kept, rows);
         }
+        self.settle_offers(&[&from, &to]);
         Ok("next")
     }
 

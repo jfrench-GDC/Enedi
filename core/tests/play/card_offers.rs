@@ -216,6 +216,134 @@ fn a_deck_goes_on_with_the_used_cards_and_a_card_matches_the_top() {
     table.proof();
 }
 
+fn covered_line() -> Value {
+    let none = json!({});
+    book(
+        "covered-line",
+        json!([
+            action(
+                "open",
+                json!([{"op": "refill", "of": "line"}]),
+                none.clone()
+            ),
+            action(
+                "advance",
+                json!([{"op": "slide", "of": "line", "way": "up", "by": {"lit": 1}}]),
+                none.clone()
+            ),
+            action(
+                "take",
+                json!([
+                    select("zone.line", none.clone()),
+                    send(json!({"picked": "card"}), "line", "hand", none.clone())
+                ]),
+                none
+            ),
+        ]),
+        json!({
+            "cards": [{"id": "j", "label": "J"}, {"id": "k", "label": "K"}],
+            "zones": [
+                zone("line", "public", &[]),
+                zone("stock", "gm", &["j", "k"]),
+                zone("gone", "public", &[]),
+                {"id": "hand", "owner": "personal", "visibility": "owner", "initial": []},
+            ],
+            "offers": [{"id": "line", "pile": "line", "from": "stock", "size": 2, "stay": true,
+                "out": "gone", "covers": [{"place": 1, "by": [2], "down": true}]}],
+        }),
+    )
+}
+
+fn drawn_row(more: Value) -> Value {
+    let none = json!({});
+    let host = json!({"id": "tree", "label": "Tree", "icons": {"host": 1}});
+    let leaf = |id: &str| json!({"id": id, "label": capital(id), "icons": {"small": 1}});
+    book(
+        "drawn-row",
+        json!([
+            action("open", json!([{"op": "refill", "of": "row"}]), none.clone()),
+            action(
+                "draw",
+                json!([{"op": "pull", "from": "row", "to": "spent", "empty": "stop"}]),
+                none.clone()
+            ),
+            action(
+                "play",
+                json!([
+                    {"op": "select", "as": "host", "prompt": "Which host?", "from": "zone.hand"},
+                    send(json!({"picked": "host"}), "hand", "front", none.clone())
+                ]),
+                none.clone()
+            ),
+            action(
+                "tuck",
+                json!([
+                    select("zone.row", none.clone()),
+                    {"op": "select", "as": "host", "prompt": "Which host?", "from": "zone.front"},
+                    {"op": "attach", "cards": {"picked": "card"}, "from": "row",
+                        "to": "front", "onto": {"picked": "host"}, "how": "tuck"}
+                ]),
+                none
+            ),
+        ]),
+        merged(
+            json!({
+                "cards": [host, leaf("a"), leaf("b"), leaf("c")],
+                "zones": [
+                    zone("row", "public", &[]),
+                    zone("deck", "gm", &["a", "b", "c"]),
+                    zone("spent", "public", &[]),
+                    {"id": "hand", "owner": "personal", "visibility": "owner",
+                        "starts": {"ada": ["tree"], "bo": []}, "initial": []},
+                    {"id": "front", "owner": "shared", "visibility": "public", "initial": []},
+                ],
+                "offers": [{"id": "row", "pile": "row", "from": "deck", "size": 2, "auto": true}],
+                "in_play": [{"id": "play", "piles": ["front"], "joins": [
+                    {"id": "tuck", "host": "host", "card": "small"},
+                ]}],
+            }),
+            more,
+        ),
+    )
+}
+
+#[test]
+fn a_slide_turns_up_a_card_that_is_no_longer_covered() {
+    let table = two_seats(&covered_line());
+    table.play("open", "ada", json!({}));
+    assert_eq!(says(&table, "line"), "1: Face down (covered) · 2: K");
+    table.play("advance", "ada", json!({}));
+    assert_eq!(says(&table, "line"), "1: empty · 2: J");
+    assert_eq!(shared(&table, "gone"), "k");
+    act(&table, "ada", "take", "j");
+    assert_eq!(ids(&table, "hand", "ada"), "j");
+    table.proof();
+}
+
+#[test]
+fn a_draw_or_an_attachment_refills_an_automatic_offer() {
+    let table = two_seats(&drawn_row(json!({})));
+    table.play("open", "ada", json!({}));
+    assert_eq!(shared(&table, "row"), "ab");
+    table.play("draw", "ada", json!({}));
+    assert_eq!(shared(&table, "spent"), "a");
+    assert_eq!(shared(&table, "row"), "bc", "the gap fills by itself");
+    act(&table, "ada", "play", "tree");
+    table.play("tuck", "ada", json!({}));
+    for card in ["b", "tree"] {
+        let view = table.view("ada");
+        let ask = view["actions"]
+            .rows()
+            .iter()
+            .find(|row| row["pick"].is_object())
+            .expect("a question")
+            .clone();
+        table.play(ask["id"].s(), "ada", json!({"picked": [{"id": card}]}));
+    }
+    assert_eq!(shared(&table, "row"), "c", "the offer fills after the tuck");
+    table.proof();
+}
+
 #[test]
 fn an_offer_that_could_never_open_is_not_published() {
     let offer = json!({"id": "row", "pile": "row", "from": "deck", "size": 2, "covers": [

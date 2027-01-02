@@ -228,6 +228,81 @@ fn cards_lie_under_others_and_part_when_they_leave() {
     table.proof();
 }
 
+/// Shared piles in play, so a card can be laid face down and still keep what play wrote.
+fn hidden_field() -> Value {
+    let none = json!({});
+    let hand = json!({"ada": ["pup", "tree", "pair"], "bo": []});
+    book(
+        "hidden-field",
+        json!([
+            action(
+                "play",
+                json!([
+                    select("card", "zone.hand"),
+                    send("card", "hand", "field", none.clone())
+                ]),
+                none.clone()
+            ),
+            action(
+                "hide",
+                json!([
+                    select("card", "zone.field"),
+                    send("card", "field", "field", json!({"down": true}))
+                ]),
+                none.clone()
+            ),
+            action(
+                "tuck",
+                json!([
+                    select("card", "zone.hand"),
+                    select("host", "zone.field"),
+                    {"op": "attach", "cards": {"picked": "card"}, "from": "hand",
+                        "to": "field", "onto": {"picked": "host"}, "how": "tuck"}
+                ]),
+                none
+            ),
+        ]),
+        json!({"cards": [
+            {"id": "pup", "label": "Pup", "icons": {"host": 1, "bark": 1}},
+            {"id": "tree", "label": "Tree", "icons": {"host": 1}},
+            {"id": "pair", "label": "Pair", "icons": {"small": 1}},
+        ], "zones": [
+            {"id": "hand", "owner": "personal", "visibility": "owner",
+                "starts": hand, "initial": []},
+            {"id": "field", "owner": "shared", "visibility": "public", "initial": []},
+        ],
+        "in_play": [{"id": "play", "piles": ["field"], "joins": [
+            {"id": "tuck", "host": "host", "card": "small", "most": 1},
+        ]}]}),
+    )
+}
+
+#[test]
+fn a_face_down_send_keeps_what_play_wrote_on_the_card() {
+    let table = two_seats(&hidden_field());
+    act(&table, "ada", "play", &["tree"]);
+    act(&table, "ada", "tuck", &["pair", "tree"]);
+    let before = table.state()["zones"]["field"][0].clone();
+    assert_eq!(before["owner"], "ada");
+    assert_eq!(before["n"], 1);
+    assert_eq!(before["with"][0]["id"], "pair");
+    act(&table, "ada", "hide", &["tree"]);
+    let hidden = table.state()["zones"]["field"][0].clone();
+    assert_eq!(hidden["down"], true);
+    assert_eq!(hidden["owner"], before["owner"]);
+    assert_eq!(hidden["n"], before["n"]);
+    assert_eq!(hidden["with"], before["with"]);
+    for seat in ["ada", "bo"] {
+        let field = by_id(&table.view(seat)["zones"], "field").clone();
+        assert_eq!(field["cards"][0]["label"], "Face down", "{field}");
+        let seen = text(table.engine.ask(seat, "/api/state"));
+        assert!(!seen.contains("\"n\":"), "{seen}");
+    }
+    table.reload();
+    assert_eq!(table.state()["zones"]["field"][0], hidden);
+    table.proof();
+}
+
 #[test]
 fn piles_in_play_that_cannot_work_are_not_published() {
     for (more, why) in [

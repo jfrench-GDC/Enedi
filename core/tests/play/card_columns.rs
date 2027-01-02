@@ -147,6 +147,52 @@ fn a_run_moves_and_the_card_under_it_turns_up() {
     table.proof();
 }
 
+/// A column whose uncovered cards already carry marks from play.
+fn worn(left: Value) -> Value {
+    let pile = |id: &str, cards: Value| json!({"id": id, "owner": "shared", "visibility": "public", "initial": cards});
+    book(
+        "worn-column",
+        json!([action("move", moving(), json!({}))]),
+        json!({
+            "cards": [
+                {"id": "oak-4", "label": "Oak 4"},
+                {"id": "tin-3", "label": "Tin 3"},
+                {"id": "pair", "label": "Pair"},
+            ],
+            "zones": [pile("left", left), pile("right", json!([]))],
+            "columns": [{"id": "columns", "piles": ["left", "right"], "lift": "one",
+                "uncover": true}],
+            "in_play": [{"id": "play", "piles": ["left", "right"]}],
+        }),
+    )
+}
+
+fn worn_card(down: bool) -> Value {
+    let mut card = json!({"id": "oak-4", "exhausted": true, "n": 2, "owner": "ada",
+        "with": [{"id": "pair"}]});
+    if down {
+        card["down"] = json!(true);
+    }
+    card
+}
+
+#[test]
+fn uncovering_a_column_keeps_what_play_wrote_on_the_card() {
+    for down in [false, true] {
+        let table = one_seat(&worn(json!([worn_card(down), "tin-3"])));
+        shift(&table, "Tin 3", "right");
+        assert_eq!(
+            pile(&table, "left"),
+            json!([worn_card(false)]),
+            "down={down}"
+        );
+        assert_eq!(pile(&table, "right"), json!(["tin-3"]));
+        table.reload();
+        assert_eq!(pile(&table, "left"), json!([worn_card(false)]));
+        table.proof();
+    }
+}
+
 #[test]
 fn a_whole_run_leaves_the_table() {
     let stock = json!(["oak-4", "tin-1", "tin-3"]);

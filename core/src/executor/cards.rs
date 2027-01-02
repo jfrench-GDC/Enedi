@@ -98,7 +98,15 @@ impl Runner {
         let key = piles::stored_key(&self.doc, &self.zones, zone, actor);
         let pile = self.zones.get_mut(&key).and_then(Value::as_array_mut);
         if let Some(top) = pile.and_then(|pile| pile.last_mut()) {
-            *top = json!(card_id(top));
+            if !card_columns::down(top) {
+                return;
+            }
+            if let Some(row) = top.as_object_mut() {
+                row.remove("down");
+                if row.len() == 1 && row.contains_key("id") {
+                    *top = row["id"].clone();
+                }
+            }
         }
     }
 
@@ -400,10 +408,13 @@ impl Runner {
                     if self.pile_full(&to, &seat) {
                         return Err("There is no room there for those cards".into());
                     }
-                    let card = match step["down"] == true {
-                        true => json!({"id": card_id(&card), "down": true}),
-                        false => card,
-                    };
+                    let mut card = card;
+                    if step["down"] == true {
+                        if !card.is_object() {
+                            card = json!({"id": card_id(&card)});
+                        }
+                        card["down"] = json!(true);
+                    }
                     match unseen {
                         true => self.record_unseen(&from, &to, &card),
                         false => self.record_zone(&from, &to, &card),
