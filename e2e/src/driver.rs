@@ -102,20 +102,28 @@ fn is_root() -> bool {
 }
 
 impl Driver {
-    pub fn start(kind: Kind) -> Self {
+    /// `webgl` is for pages that draw with it. In software it takes up to two seconds a frame on a busy machine, for
+    /// every page, so a page without it gets the plain drawing.
+    pub fn start(kind: Kind, webgl: bool) -> Self {
         let port = free_port();
         let mut display = None;
         let (mut command, wants) = match kind {
             Kind::Chromium => {
-                // Studio draws with WebGL. A machine without a graphics card needs the software one.
                 let mut args = vec![
                     "--headless=new",
                     // A page is as wide as its window, as on a Mac.
                     "--hide-scrollbars",
-                    "--enable-unsafe-swiftshader",
-                    "--use-gl=angle",
-                    "--use-angle=swiftshader",
                 ];
+                if webgl {
+                    // A machine without a graphics card needs the software one.
+                    args.extend([
+                        "--enable-unsafe-swiftshader",
+                        "--use-gl=angle",
+                        "--use-angle=swiftshader",
+                    ]);
+                } else {
+                    args.push("--disable-gpu");
+                }
                 if is_root() {
                     args.push("--no-sandbox");
                 }
