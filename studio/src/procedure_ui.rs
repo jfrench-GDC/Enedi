@@ -3422,6 +3422,11 @@ pub(crate) fn step_sentence(step: &Value) -> String {
         "unlock" => "Unlock an ability".into(),
         "board" => match step["do"].as_str().unwrap_or("") {
             "crossing" => "Open or close a crossing".into(),
+            "put" => "Put a piece on a board".into(),
+            "take" => "Take pieces off a board".into(),
+            "become" => "Turn a piece into another kind".into(),
+            "push" => "Push a piece on a board".into(),
+            "jump" => "Jump over a piece on a board".into(),
             _ => "Move a piece on a board".into(),
         },
         "turn" => match step["do"].as_str().unwrap_or("") {

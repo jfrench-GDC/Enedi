@@ -312,7 +312,7 @@ fn expr_form(node: &Value) -> &str {
     } else if let Some(op) = node["calc"].as_str() {
         op
     } else {
-        ["all", "any", "not", "fact", "after", "asked"]
+        ["all", "any", "not", "fact", "after", "asked", "pieces"]
             .into_iter()
             .find(|key| node.get(*key).is_some())
             .unwrap_or("")
@@ -544,6 +544,7 @@ impl<'a> Editor<'a> {
         let form = expr_form(node);
         let refs = self.references(known, kind);
         let first_count = self.first_count(known);
+        let first_pieces = self.first_pieces();
         let mut forms = choices(&[(
             kind,
             if kind == "boolean" {
@@ -574,6 +575,9 @@ impl<'a> Editor<'a> {
             }
             if first_count.is_some() || form == "asked" {
                 forms.extend(choices(&[("asked", "How many players answered")]));
+            }
+            if first_pieces.is_some() || form == "pieces" {
+                forms.extend(choices(&[("pieces", "How many pieces on a board")]));
             }
             forms.extend(choices(if self.offer { &MATH[..2] } else { MATH }));
         }
@@ -615,6 +619,7 @@ impl<'a> Editor<'a> {
                     "ref" => json!({"ref": first_ref.as_deref().unwrap_or("")}),
                     "read" => json!({"read": first_capture.as_deref().unwrap_or(""), "reading":"sum"}),
                     "asked" => first_count.clone().unwrap_or_else(|| literal(kind, default)),
+                    "pieces" => first_pieces.clone().unwrap_or_else(|| literal(kind, default)),
                     "fact" => json!({"fact": first_fact.as_deref().unwrap_or("")}),
                     "after" => json!({"after": first_proc.as_deref().unwrap_or("")}),
                     "all" | "any" => json!({(next): [old.as_object().map(|_| old.clone()).unwrap_or_else(|| literal("boolean",0)), literal("boolean",0)]}),
@@ -738,6 +743,7 @@ impl<'a> Editor<'a> {
             }
             "read" => panel = panel.child(self.reading(site, node, known, "read", false)),
             "asked" => panel = panel.child(self.count_of(site, node, known, store)),
+            "pieces" => panel = panel.child(self.counts_pieces(site, node, known)),
             "fact" | "after" => {
                 let field = if form == "fact" { "fact" } else { "after" };
                 let (label, items) = if field == "fact" {

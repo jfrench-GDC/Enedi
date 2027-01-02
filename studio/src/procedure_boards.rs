@@ -493,6 +493,7 @@ fn piece(s: &Studio, k: &Kit, rows: &Value, path: &str, at: usize) -> El {
             move |s| write(s, &to, Some(json!(id))),
         ));
     }
+    let (stacks, piles) = (format!("{here}/stacks"), held["stacks"] == true);
     let (each, list) = (format!("{here}/each"), path.to_string());
     pickers::card(k, name, &key_for(&here))
         .child(typed(s, k, &format!("{here}/name"), "Name", name))
@@ -508,6 +509,13 @@ fn piece(s: &Studio, k: &Kit, rows: &Value, path: &str, at: usize) -> El {
         ))
         .child(paper::label(k, "What it does to the others"))
         .child(acts)
+        .child(pickers::switch(
+            k,
+            "It stands on top of what is there, and only the top one can go",
+            &key_for(&stacks),
+            piles,
+            move |s| put(s, &stacks, if piles { Value::Null } else { json!(true) }),
+        ))
         .child(act(
             k,
             &format!("Remove {name}"),

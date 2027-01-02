@@ -6,9 +6,18 @@ const AT: &str = "w3-asking-action-1";
 
 /// Reach a control with the Tab key alone, and press it.
 fn by_keyboard(a: &mut Author, key: &str) {
+    with(a, key, rune::Key::Enter);
+}
+
+/// A switch turns with the space bar.
+fn flip(a: &mut Author, key: &str) {
+    with(a, key, rune::Key::Text(" ".into()));
+}
+
+fn with(a: &mut Author, key: &str, how: rune::Key) {
     for _ in 0..400 {
         if a.0.presented_focus_key() == Some(key) {
-            press(&mut a.0, rune::Key::Enter);
+            press(&mut a.0, how);
             settle(&mut a.0);
             return;
         }
@@ -173,4 +182,114 @@ fn a_blank_book_moves_a_piece_and_shuts_a_crossing() {
         let rows = state["authored"]["actions"].as_array().unwrap();
         assert_eq!(rows.iter().any(|row| row["to"] == place), there, "{place}");
     }
+}
+
+/// Open the Engine page on the one action, and add a step on the board.
+fn board_step(a: &mut Author, does: &str) -> (String, usize) {
+    a.0.set_viewport((1200.0, 2400.0), 1.0);
+    a.0.state.show_design(model::DesignTool::Engine);
+    a.0.state.inspector.set_open(true);
+    a.0.invalidate();
+    settle(&mut a.0);
+    if a.0.find(&format!("{AT}/add-step")).is_none() {
+        press_on(a, "procedure-action-1");
+        press_on(a, "engine-tab-steps");
+    }
+    let at = a.doc()["procedures"][0]["steps"]
+        .as_array()
+        .map_or(0, Vec::len);
+    by_keyboard(a, &format!("{AT}/add-step"));
+    by_keyboard(a, &format!("{AT}/add-step/board"));
+    by_keyboard(a, &format!("engine-step-{at}"));
+    let step = format!("{AT}/steps/{at}");
+    pick(a, &format!("{step}/do"), does);
+    (step, at)
+}
+
+fn pick(a: &mut Author, key: &str, id: &str) {
+    by_keyboard(a, key);
+    by_keyboard(a, &format!("{key}/{id}"));
+}
+
+#[test]
+fn a_blank_book_places_a_worker_and_sends_the_last_one_home() {
+    let mut a = super::who_answers::asking();
+    boards(&mut a);
+    a.click("play-boards-add");
+    a.number("play-boards-0-layouts-0-shape-columns", 3);
+    a.number("play-boards-0-layouts-0-shape-rows", 1);
+    a.click("board-0-at-floor/1,1");
+    a.click("play-board-place-starts-piece");
+    a.click("board-0-at-floor/3,1");
+    a.words("play-board-place-tags", "slot");
+    a.click("play-boards-0-pieces-0-blocks-nothing");
+
+    // First whoever is there goes home and is paid, and then the worker comes.
+    let (take, first) = board_step(&mut a, "take");
+    pick(&mut a, &format!("{take}/whose"), "others");
+    pick(&mut a, &format!("{take}/from/place"), "tag:slot");
+    flip(&mut a, &format!("{take}/all"));
+    a.shot(1280, 1300, "/tmp/board-take.png");
+    by_keyboard(&mut a, &format!("{AT}/add-step"));
+    by_keyboard(&mut a, &format!("{AT}/add-step/adjust"));
+    by_keyboard(&mut a, &format!("engine-step-{}", first + 1));
+    let taken = a.doc()["procedures"][0]["steps"][first]["as"].clone();
+    let pay = format!("{AT}/steps/{}", first + 1);
+    let whose = format!("asked/{}/theirs", taken.as_str().unwrap());
+    pick(&mut a, &format!("{pay}/target"), &whose);
+    let (put, last) = board_step(&mut a, "put");
+    pick(&mut a, &format!("{put}/to/place"), "tag:slot");
+    a.shot(1280, 1300, "/tmp/board-put.png");
+    let steps = a.doc()["procedures"][0]["steps"].clone();
+    assert_eq!(steps[first]["from"], json!({"tag": "slot"}), "{steps}");
+    assert_eq!(steps[first]["all"], true);
+    assert_eq!(steps[first + 1]["target"]["gave"], "theirs", "{steps}");
+    assert_eq!(steps[last]["to"], json!({"tag": "slot"}), "{steps}");
+    let saved = save_book(a.0.state.open_book_doc().unwrap());
+    assert_eq!(saved["compiled"]["ok"], true, "{}", saved["compiled"]);
+    boards(&mut a);
+    a.topic("try");
+    a.click("play-try-start");
+    for seat in ["ada", "bo"] {
+        a.click(&format!("play-try-seat-{seat}"));
+        a.click("play-offer-action-1");
+        assert!(!told(&a).contains("Refused"), "{seat}: {}", told(&a));
+    }
+    a.click("play-try-seat-ada");
+    a.shot(1280, 1300, "/tmp/board-worker.png");
+}
+
+#[test]
+fn a_step_says_how_near_a_piece_has_to_be() {
+    let mut a = super::who_answers::asking();
+    boards(&mut a);
+    a.click("play-boards-add");
+    let (push, at) = board_step(&mut a, "push");
+    flip(&mut a, &format!("{push}/from/near/sees"));
+    flip(&mut a, &format!("{push}/toward"));
+    pick(&mut a, &format!("{push}/spaces/form"), "pieces");
+    pick(&mut a, &format!("{push}/spaces/pieces/whose"), "anyone");
+    a.shot(1280, 2000, "/tmp/board-push.png");
+    let step = a.doc()["procedures"][0]["steps"][at].clone();
+    let near = json!({"of": "piece", "least": 1, "most": 1, "sees": true});
+    assert_eq!(step["from"]["near"], near, "{step}");
+    assert_eq!(step["toward"], true, "{step}");
+    let count = json!({"board": "board", "whose": "anyone"});
+    assert_eq!(step["spaces"]["pieces"], count, "{step}");
+    pick(&mut a, &format!("{push}/from/near"), "here");
+    let step = a.doc()["procedures"][0]["steps"][at].clone();
+    assert_eq!(step["from"], json!({"near": {"most": 0}}), "{step}");
+    pick(&mut a, &format!("{push}/from/near"), "");
+    let step = a.doc()["procedures"][0]["steps"][at].clone();
+    assert!(step["from"].is_null(), "{step}");
+    let (jump, at) = board_step(&mut a, "jump");
+    flip(&mut a, &format!("{jump}/capture"));
+    let step = a.doc()["procedures"][0]["steps"][at].clone();
+    assert_eq!(step["capture"], true, "{step}");
+    let (turn, at) = board_step(&mut a, "become");
+    pick(&mut a, &format!("{turn}/piece"), "");
+    let step = a.doc()["procedures"][0]["steps"][at].clone();
+    assert!(step["piece"].is_null() && step["into"] == "piece", "{step}");
+    let saved = save_book(a.0.state.open_book_doc().unwrap());
+    assert_eq!(saved["compiled"]["ok"], true, "{}", saved["compiled"]);
 }
