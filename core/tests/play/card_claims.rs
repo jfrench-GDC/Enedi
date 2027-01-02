@@ -107,6 +107,78 @@ fn a_claim_says_the_same_whoever_holds_the_card_that_beats_it() {
     table.proof();
 }
 
+/// Elm 6 lies under a host. When that host is face down, the six is unseen and can
+/// still beat the claim. When the host is face up, everyone can see the six.
+fn buried(down: bool) -> Value {
+    let cards: Vec<Value> = ["oak", "elm"]
+        .iter()
+        .flat_map(|suit| {
+            (1..=6).map(move |n| {
+                json!({"id": format!("{suit}-{n}"), "label": format!("{} {n}", capital(suit)),
+                    "icons": {*suit: 1, "height": n, "host": i64::from(*suit == "oak" && n == 1),
+                        "small": i64::from(*suit == "elm" && n == 6)}})
+            })
+        })
+        .collect();
+    let host = json!({"id": "oak-1", "with": [{"id": "elm-6", "join": "tuck"}]});
+    let host = match down {
+        true => {
+            let mut host = host;
+            host["down"] = json!(true);
+            host
+        }
+        false => host,
+    };
+    let steps = json!([
+        {"op": "prove", "as": "sure", "pile": "side", "against": "next", "size": 3,
+            "groups": ["line", "stand"], "rank": "height"},
+        branch(
+            ref_to("sure"),
+            json!([adjust("stones", 1, json!({}))]),
+            json!([adjust("early", 1, json!({}))])
+        )
+    ]);
+    book(
+        "buried",
+        json!([action("claim", steps, json!({}))]),
+        json!({
+            "resources": [resource("stones", 0, 9, "personal", json!({})),
+                resource("early", 0, 9, "personal", json!({}))],
+            "cards": cards,
+            "groups": [
+                {"id": "line", "label": "Line", "like": "run", "rank": "height", "least": 3, "most": 3,
+                    "suits": ["oak", "elm"], "suit": "one"},
+                {"id": "stand", "label": "Stand", "like": "run", "rank": "height", "least": 3, "most": 3}],
+            "zones": [
+                {"id": "side", "owner": "personal", "visibility": "public", "starts": {
+                    "ada": ["oak-3", "oak-4", "oak-5"], "bo": ["elm-4", "elm-5"]}},
+                {"id": "away", "owner": "shared", "visibility": "public",
+                    "initial": ["oak-2", "oak-6", "elm-1", "elm-2", "elm-3"]},
+                {"id": "pit", "owner": "shared", "visibility": "public", "initial": [host]},
+            ],
+            "in_play": [{"id": "play", "label": "In play", "piles": ["pit"], "joins": [
+                {"id": "tuck", "label": "Tucked", "host": "host", "card": "small", "most": 1}]}],
+        }),
+    )
+}
+
+#[test]
+fn a_card_under_a_face_down_host_can_still_beat_a_claim() {
+    let table = two_seats(&buried(true));
+    table.play("claim", "ada", json!({}));
+    // Elm 6 is hidden under the face-down host, so the claim does not hold.
+    assert_eq!(table.balance("early", "ada"), 1);
+    assert_eq!(table.balance("stones", "ada"), 0);
+    table.proof();
+
+    // With the host face up the six is in view, and nothing unseen beats the claim.
+    let table = two_seats(&buried(false));
+    table.play("claim", "ada", json!({}));
+    assert_eq!(table.balance("stones", "ada"), 1);
+    assert_eq!(table.balance("early", "ada"), 0);
+    table.proof();
+}
+
 #[test]
 fn a_proof_without_a_size_is_not_published() {
     let (ada, bo, deck) = (json!([]), json!([]), json!([]));

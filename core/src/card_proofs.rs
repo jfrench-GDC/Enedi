@@ -27,12 +27,13 @@ pub fn unseen(doc: &Value, zones: &Map<String, Value>) -> Vec<String> {
         let meta = zone_meta(doc, zone);
         let hidden =
             meta.is_some_and(|meta| matches!(meta["visibility"].as_str(), Some("gm" | "owner")));
-        let cards = pile.as_array().into_iter().flatten();
-        out.extend(
-            cards
-                .filter(|card| hidden || crate::card_columns::down(card))
-                .map(card_id),
-        );
+        for card in pile.as_array().into_iter().flatten() {
+            if hidden || crate::card_columns::down(card) {
+                out.push(card_id(card));
+                // Nobody is told what lies under a card they cannot see.
+                out.extend(crate::card_ties::under(card).map(card_id));
+            }
+        }
     }
     out.sort();
     out
@@ -220,5 +221,23 @@ mod tests {
         let one = deal(json!(["a", "b"]), json!(["c"]), json!(["d"]));
         assert_eq!(one, ["a", "b", "c", "d", "y"]);
         assert_eq!(one, deal(json!(["d"]), json!(["a"]), json!(["c", "b"])));
+    }
+
+    #[test]
+    fn cards_under_a_face_down_host_are_unseen() {
+        let doc = json!({"zones": [
+            {"id": "hand", "owner": "personal", "visibility": "owner"},
+            {"id": "row", "visibility": "public"}]});
+        let zones = json!({
+            "ada/hand": [{"id": "stone", "with": ["bear"]}],
+            "row": [
+                {"id": "tree", "down": true, "with": [{"id": "pair", "join": "tuck"}]},
+                {"id": "wolf", "with": ["pup"]},
+                "open"]});
+        // The host and what lies under it are unseen. A card under a face-up host stays seen.
+        assert_eq!(
+            unseen(&doc, zones.as_object().unwrap()),
+            ["bear", "pair", "stone", "tree"]
+        );
     }
 }
