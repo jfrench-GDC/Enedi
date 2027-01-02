@@ -237,7 +237,7 @@ fn shop_detail(s: &Studio, k: &Kit) -> El {
                 .variant(ButtonVariant::Outline)
                 .on_press(move |s: &mut Studio| {
                     s.show_my_rules();
-                    s.open_rules_book(&open_id);
+                    s.open_ruleset(&open_id);
                 })
                 .build(k)
                 .key(format!("shop-open-{key_id}")),

@@ -1888,6 +1888,14 @@ mod tests {
     }
 
     #[test]
+    fn a_ruleset_you_have_opens_on_its_overview_among_your_rulesets() {
+        let mut s = Studio::sample();
+        s.open_release("ruleset", "dicebound");
+        assert!(s.rules_mine);
+        assert_eq!(s.design_tool(), Some(model::DesignTool::Overview));
+    }
+
+    #[test]
     fn new_ruleset_is_a_question_over_the_shelf() {
         let mut rt = studio();
         rt.on_key = Some(on_key);

@@ -1984,7 +1984,7 @@ impl Studio {
         }
     }
 
-    /// A release opens its Shop page.
+    /// A release opens its Shop page. A ruleset you have opens with your rulesets.
     pub fn open_release(&mut self, kind: &str, id: &str) {
         match kind {
             "scenario"
@@ -1995,8 +1995,8 @@ impl Studio {
                 self.pick_shop_scenario(id);
             }
             "ruleset" if self.books.iter().any(|book| book.id == id) => {
-                self.show_rules();
-                self.open_rules_book(id);
+                self.show_my_rules();
+                self.open_ruleset(id);
             }
             "asset" => self.show_shop(crate::model::ShopSection::Assets),
             _ => self.show_flash("That item isn't in your Shop yet. Update Enedi to see it."),
