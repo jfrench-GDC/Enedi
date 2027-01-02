@@ -194,8 +194,9 @@ fn a_saved_scenario_is_on_the_host_and_a_stale_page_is_refused(kind: Kind) {
 fn rows_added_on_the_board_are_there_when_it_opens_again(kind: Kind) {
     let studio = studio(kind);
     let (page, file) = (&studio.page, "scenarios/quay.yaml");
-    let person = button_like("^Person New");
-    let aim = button_like("^Aim New aim");
+    // People and aims are rows of a list, named kind first.
+    let person = Query::role_like("listitem", "^Person New");
+    let aim = Query::role_like("listitem", "^Aim New aim");
     studio.open("/edit");
     page.press(&menu_row("People"));
     page.press(&button("Add").nth(0));

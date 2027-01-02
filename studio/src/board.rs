@@ -1673,8 +1673,8 @@ fn plain_list(s: &Studio, k: &Kit, scene: &crate::model::Scenario, notes: Vec<No
                 _ => {}
             },
         );
-        // A row is pressed to open it, and says its kind first as its card did.
-        let line = line.role("button").label(
+        // A row says its kind first, as its card did.
+        let line = line.label(
             [format!("{kind} {title}"), about.clone()]
                 .into_iter()
                 .filter(|part| !part.is_empty())
