@@ -11,6 +11,8 @@ use std::rc::Rc;
 
 /// The place that is being changed, by board.
 const PLACE: &str = "@engine.boards.place";
+/// The region whose places are being pressed, by board.
+const PAINT: &str = "@engine.boards.region";
 /// Wider and higher boards are not drawn here yet.
 const WIDEST: i64 = 30;
 
@@ -402,6 +404,59 @@ fn pressed(s: &Studio, board: &Value) -> String {
     place.unwrap_or("").to_string()
 }
 
+/// The region of this board whose places are being pressed.
+fn painted(s: &Studio, board: &Value) -> Option<usize> {
+    let now = focus(s, PAINT);
+    let id = board["id"].as_str().unwrap_or("");
+    let region = now.strip_prefix(id).and_then(|now| now.strip_prefix('|'))?;
+    rows_of(&board["regions"]).position(|row| row["id"] == region)
+}
+
+/// One region: its name, what it counts for, and the places in it.
+fn region(s: &Studio, k: &Kit, board: &Value, path: &str, at: usize) -> El {
+    let (held, here) = (&board["regions"][at], format!("{path}/regions/{at}"));
+    let name = held["name"].as_str().unwrap_or("");
+    let on = painted(s, board) == Some(at);
+    let text = |key: &str| board[key].as_str().unwrap_or("");
+    let pick = format!("{}|{}", text("id"), held["id"].as_str().unwrap_or(""));
+    let (worth, list) = (format!("{here}/worth"), format!("{path}/regions"));
+    let count = rows_of(&held["places"]).count();
+    let places = match count {
+        1 => "1 place".to_string(),
+        n => format!("{n} places"),
+    };
+    pickers::card(k, &format!("{name}, {places}"), &key_for(&here))
+        .child(typed(s, k, &format!("{here}/name"), "Name", name))
+        .child(pickers::number(
+            k,
+            s,
+            &key_for(&worth),
+            "Worth, when a rule adds up regions",
+            held["worth"].as_i64().unwrap_or(0),
+            0..=999,
+            move |s, n| put(s, &worth, if n == 0 { Value::Null } else { json!(n) }),
+        ))
+        .child(pickers::switch(
+            k,
+            "Press places on the board to add or remove them",
+            &format!("{}-paint", key_for(&here)),
+            on,
+            move |s| remember(s, PAINT, if on { "" } else { &pick }),
+        ))
+        .child(act(
+            k,
+            &format!("Remove {name}"),
+            format!("{}-remove", key_for(&here)),
+            move |s| {
+                let mut rows = read(s, &list).as_array().cloned().unwrap_or_default();
+                if at < rows.len() {
+                    rows.remove(at);
+                    rewrite(s, &list, (!rows.is_empty()).then(|| json!(rows)));
+                }
+            },
+        ))
+}
+
 /// The board as the table would show it before anyone has moved.
 fn picture(s: &Studio, k: &Kit, board: &Value, at: &str) -> El {
     let doc = json!({"boards": [board]});
@@ -422,6 +477,11 @@ fn picture(s: &Studio, k: &Kit, board: &Value, at: &str) -> El {
     }
     let now = pressed(s, board);
     let model = model(board);
+    let region = painted(s, board);
+    let paint = region.map(|n| format!("boards/{at}/regions/{n}/places"));
+    let none = vec![];
+    let inside = region.and_then(|n| board["regions"][n]["places"].as_array());
+    let inside = inside.unwrap_or(&none);
     let mut spots = BTreeMap::new();
     for layout in rows_of(&board["layouts"]) {
         let id = layout["id"].as_str().unwrap_or("");
@@ -434,7 +494,19 @@ fn picture(s: &Studio, k: &Kit, board: &Value, at: &str) -> El {
                     .map_or_else(|| place.clone(), |board| play::place_name(board, &place));
                 let board_id = board["id"].as_str().unwrap_or("");
                 let (chosen, pick) = (now == place, format!("{board_id}|{place}"));
+                let offered = inside.iter().any(|row| *row == place.as_str());
+                let (paint, on) = (paint.clone(), place.clone());
                 let press = Rc::new(move |s: &mut Studio| {
+                    if let Some(list) = &paint {
+                        let mut held = read(s, list).as_array().cloned().unwrap_or_default();
+                        let before = held.len();
+                        held.retain(|row| *row != on.as_str());
+                        if held.len() == before {
+                            held.push(json!(on));
+                        }
+                        // A region keeps its list, even an empty one.
+                        return write(s, list, Some(json!(held)));
+                    }
                     s.drafts.retain(|key, _| !key.starts_with("@play-text:"));
                     remember(s, PLACE, &pick);
                 });
@@ -443,7 +515,7 @@ fn picture(s: &Studio, k: &Kit, board: &Value, at: &str) -> El {
                     Spot {
                         says,
                         press,
-                        offered: false,
+                        offered,
                         chosen,
                     },
                 );
@@ -726,6 +798,14 @@ fn card(s: &Studio, k: &Kit, doc: &Value, rows: &[Value], at: usize) -> El {
                 "Each step costs",
             ));
     }
+    let (to, own) = (format!("{path}/each"), board["each"] == true);
+    body = body.child(pickers::switch(
+        k,
+        "Every player has one of their own, such as a score sheet",
+        &key_for(&to),
+        own,
+        move |s| put(s, &to, if own { Value::Null } else { json!(true) }),
+    ));
     body = body.child(picture(s, k, board, &at.to_string()));
     let place = pressed(s, board);
     let on_board = model(board)
@@ -750,6 +830,27 @@ fn card(s: &Studio, k: &Kit, doc: &Value, rows: &[Value], at: usize) -> El {
     for n in 0..rows_of(pieces).count() {
         body = body.child(piece(s, k, pieces, &list, n));
     }
+    body = body.child(paper::label(k, "Regions"));
+    for n in 0..rows_of(&board["regions"]).count() {
+        body = body.child(region(s, k, board, &path, n));
+    }
+    let (regions, owner) = (format!("{path}/regions"), board["id"].clone());
+    body = body.child(act(
+        k,
+        "Add a region",
+        format!("{}-add", key_for(&regions)),
+        move |s| {
+            let mut rows = read(s, &regions).as_array().cloned().unwrap_or_default();
+            let id = fresh(&rows, "region");
+            // The next presses on the board fill it.
+            remember(s, PAINT, &format!("{}|{id}", owner.as_str().unwrap_or("")));
+            rows.push(
+                json!({"id": id, "name": format!("Region {}", rows.len() + 1),
+                "places": []}),
+            );
+            rewrite(s, &regions, Some(json!(rows)));
+        },
+    ));
     body = body.child(paper::label(k, "What moving sets off"));
     for n in 0..rows_of(&board["happens"]).count() {
         body = body.child(happening(s, k, doc, board, &path, n));

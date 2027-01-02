@@ -293,3 +293,63 @@ fn a_step_says_how_near_a_piece_has_to_be() {
     let saved = save_book(a.0.state.open_book_doc().unwrap());
     assert_eq!(saved["compiled"]["ok"], true, "{}", saved["compiled"]);
 }
+
+#[test]
+fn a_blank_book_scores_whoever_holds_most_of_a_region() {
+    let mut a = super::who_answers::asking();
+    boards(&mut a);
+    a.click("play-boards-add");
+    a.number("play-boards-0-layouts-0-shape-columns", 3);
+    a.number("play-boards-0-layouts-0-shape-rows", 1);
+    a.click("board-0-at-floor/1,1");
+    a.click("play-board-place-starts-piece");
+    // A new region takes the places that are pressed next, until the author is done.
+    by_keyboard(&mut a, "play-boards-0-regions-add");
+    a.words("play-boards-0-regions-0-name", "Harbour");
+    a.number("play-boards-0-regions-0-worth", 4);
+    for place in ["2,1", "3,1", "1,1", "1,1"] {
+        a.click(&format!("board-0-at-floor/{place}"));
+    }
+    a.shot(1280, 2000, "/tmp/board-region.png");
+    flip(&mut a, "play-boards-0-regions-0-paint");
+    a.click("board-0-at-floor/1,1");
+    let region = a.doc()["boards"][0]["regions"][0].clone();
+    let places = json!(["floor/2,1", "floor/3,1"]);
+    assert_eq!(region["places"], places, "{region}");
+    assert_eq!(region["worth"], 4);
+
+    let (put, _) = board_step(&mut a, "put");
+    pick(&mut a, &format!("{put}/to/place"), "region:region");
+    let add = |a: &mut Author, op: &str| {
+        let at = a.doc()["procedures"][0]["steps"]
+            .as_array()
+            .map_or(0, Vec::len);
+        pick(a, &format!("{AT}/add-step"), op);
+        by_keyboard(a, &format!("engine-step-{at}"));
+        (format!("{AT}/steps/{at}"), at)
+    };
+    let (found, at) = add(&mut a, "gather");
+    if a.doc()["procedures"][0]["steps"][at]["from"] != "everyone" {
+        a.click(&format!("{found}/from-everyone"));
+        a.click(&format!("{found}/from-others"));
+    }
+    if a.0.find(&format!("{found}/by/form")).is_none() {
+        by_keyboard(&mut a, &format!("{found}/by"));
+    }
+    let by = format!("{found}/by");
+    pick(&mut a, &format!("{by}/form"), "pieces");
+    pick(&mut a, &format!("{by}/pieces/measure"), "full");
+    pick(&mut a, &format!("{by}/pieces/measure"), "pieces");
+    pick(&mut a, &format!("{by}/pieces/whose"), "each");
+    pick(&mut a, &format!("{by}/pieces/where/place"), "region:region");
+    a.shot(1280, 2200, "/tmp/board-most.png");
+    let step = a.doc()["procedures"][0]["steps"][at].clone();
+    let count = json!({"pieces": {"board": "board", "whose": "each",
+        "where": {"region": "region"}}});
+    assert_eq!(step["by"], count, "{step}");
+    let (pay, _) = add(&mut a, "adjust");
+    let name = step["as"].as_str().unwrap();
+    pick(&mut a, &format!("{pay}/target"), &format!("picked/{name}/"));
+    let saved = save_book(a.0.state.open_book_doc().unwrap());
+    assert_eq!(saved["compiled"]["ok"], true, "{}", saved["compiled"]);
+}

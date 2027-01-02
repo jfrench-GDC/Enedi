@@ -1,6 +1,6 @@
 //! The fields of a step that happens on a board.
 use super::*;
-use enedi_core::boards::play;
+use enedi_core::boards::{pick, play};
 
 const DOES: &[(&str, &str)] = &[
     ("move", "The player moves a piece"),
@@ -27,6 +27,25 @@ const NEAR: &[(&str, &str)] = &[
     ("", "At any distance"),
     ("here", "On the same place as the piece that moved"),
     ("moved", "Near the piece that moved"),
+];
+/// What a place may not share with a piece that the player already has there.
+const ALONE: &[(&str, &str)] = &[
+    ("", "Wherever the player's pieces already are"),
+    ("row", "Not in a row with one of the player's pieces"),
+    ("column", "Not in a column with one of the player's pieces"),
+    ("region", "Not in a region with one of the player's pieces"),
+    ("next", "Not next to one of the player's pieces"),
+];
+const MEASURES: &[(&str, &str)] = &[
+    ("pieces", "How many pieces"),
+    ("places", "How many places they stand on"),
+    ("group", "How many places their largest group covers"),
+    ("groups", "How many separate groups they make"),
+    ("line", "How long their longest straight line is"),
+    ("regions", "How many regions they are in"),
+    ("full", "What the regions they fill are worth"),
+    ("enclosed", "How many empty places they shut in"),
+    ("joins", "Whether they join two places, as 1 or 0"),
 ];
 const FAR: &[(&str, &str)] = &[
     ("any", "As far as it can pay for"),
@@ -298,7 +317,7 @@ impl Editor<'_> {
                 place.put(s, key, if on { Value::Null } else { json!(true) })
             })
         };
-        let mut panel = column().child(self.which_pieces(site, step, pieces, does != "put"));
+        let mut panel = column().child(self.which_pieces(site, step, pieces, does != "put", false));
         match does.as_str() {
             "put" => panel = panel.child(self.where_is(site, step, "to", "Where to", board, known)),
             "jump" => {
@@ -349,16 +368,24 @@ impl Editor<'_> {
         node: &Value,
         pieces: &[(String, String)],
         any: bool,
+        each: bool,
     ) -> El {
         let mut kinds = match any {
             true => choices(&[("", "Any kind")]),
             false => vec![],
         };
         kinds.extend(pieces.iter().cloned());
+        let mut whose = choices(WHOSE);
+        if each || node["whose"] == pick::EACH {
+            whose.extend(choices(&[(
+                pick::EACH,
+                "Each character's that is compared",
+            )]));
+        }
         let mut panel = column();
         for (key, label, options) in [
             ("piece", "Which piece", kinds),
-            ("whose", "Whose piece", choices(WHOSE)),
+            ("whose", "Whose piece", whose),
         ] {
             let now = match through(node, key) {
                 "" if key == "whose" => "own",
@@ -400,11 +427,29 @@ impl Editor<'_> {
             options.extend(choices(&[("off", "Off the board")]));
         }
         options.extend(places(board));
+        options.extend(choices(&[("worked", "A place marked with a number")]));
+        if board["regions"]
+            .as_array()
+            .is_some_and(|rows| !rows.is_empty())
+        {
+            // A repeat looks at the regions one by one under a name of its own.
+            let looked = known.iter().filter(|(_, row)| row.kind == "entity");
+            options.extend(looked.map(|(id, row)| {
+                (
+                    format!("looked:{id}"),
+                    format!("In the region of: {}", row.label),
+                )
+            }));
+        }
         let now = match ["at", "tag", "region"]
             .iter()
             .find(|part| held[**part].is_string())
         {
             Some(part) => format!("{part}:{}", through(held, part)),
+            None if held["tag"].is_object() => "worked".into(),
+            None if held["region"].is_object() => {
+                format!("looked:{}", through(&held["region"], "ref"))
+            }
             None if held["off"] == true => "off".into(),
             None => String::new(),
         };
@@ -436,6 +481,10 @@ impl Editor<'_> {
                     if id == "off" {
                         // Off the board there is no near or far.
                         *row = serde_json::Map::from_iter([("off".to_owned(), json!(true))]);
+                    } else if id == "worked" {
+                        row.insert("tag".into(), literal("number", 1));
+                    } else if let Some(id) = id.strip_prefix("looked:") {
+                        row.insert("region".into(), json!({ "ref": id }));
                     } else if let Some((part, id)) = id.split_once(':') {
                         row.insert(part.to_owned(), json!(id));
                     }
@@ -444,6 +493,11 @@ impl Editor<'_> {
         ));
         if held["off"] == true {
             return panel;
+        }
+        if held["tag"].is_object() {
+            let words = "The mark is this number";
+            let node = &held["tag"];
+            panel = panel.child(self.expression(&here, "tag", words, node, known, "number", 1));
         }
         let near = &held["near"];
         let mut options = choices(NEAR);
@@ -513,6 +567,22 @@ impl Editor<'_> {
             }
         }
         if key == "to" {
+            let set = change.clone();
+            let now = through(&held["alone"], "within");
+            panel = panel.child(chooser(
+                self.s,
+                self.k,
+                &here.key("alone"),
+                "Beside others",
+                &choices(ALONE),
+                now,
+                move |s, id| {
+                    set(s, &|row| match id {
+                        "" => drop(row.remove("alone")),
+                        id => drop(row.insert("alone".into(), json!({ "within": id }))),
+                    })
+                },
+            ));
             let on = held["empty"] == true;
             panel = panel.child(pickers::switch(
                 self.k,
@@ -551,9 +621,88 @@ impl Editor<'_> {
                 move |s, id| place.edit(s, |node| *node = json!({"board": id})),
             ));
         }
+        // A rule that compares characters can count what each of them has.
+        let each = known.contains_key(enedi_core::selection::ITEM);
+        let pieces = listed(&[&board["pieces"]]);
+        let now = match through(held, "measure") {
+            "" => "pieces",
+            now => now,
+        };
+        let place = here.clone();
+        panel = panel
+            .child(chooser(
+                self.s,
+                self.k,
+                &here.key("measure"),
+                "What to count",
+                &choices(MEASURES),
+                now,
+                move |s, id| {
+                    place.edit(s, |node| {
+                        let Some(row) = node.as_object_mut() else {
+                            return;
+                        };
+                        for key in ["measure", "slant", "first", "second"] {
+                            row.remove(key);
+                        }
+                        if id != "pieces" {
+                            row.insert("measure".into(), json!(id));
+                        }
+                        if id == "joins" {
+                            row.insert("first".into(), json!({}));
+                            row.insert("second".into(), json!({}));
+                        }
+                    })
+                },
+            ))
+            .child(self.which_pieces(&here, held, &pieces, true, each));
+        panel = panel.child(self.where_is(&here, held, "where", "Where", board, known));
+        if now == "line" {
+            let (place, on) = (here.clone(), held["slant"] == true);
+            panel = panel.child(pickers::switch(
+                self.k,
+                "A line may run from corner to corner",
+                &here.key("slant"),
+                on,
+                move |s| place.put(s, "slant", if on { Value::Null } else { json!(true) }),
+            ));
+        }
+        if now == "joins" {
+            for (key, label) in [("first", "They join"), ("second", "with")] {
+                panel = panel.child(self.joined(&here, held, key, label, board));
+            }
+        }
         panel
-            .child(self.which_pieces(&here, held, &listed(&[&board["pieces"]]), true))
-            .child(self.where_is(&here, held, "where", "Where", board, known))
+    }
+
+    /// One end of what a group of pieces joins.
+    fn joined(
+        &self,
+        site: &Site,
+        node: &Value,
+        key: &'static str,
+        label: &str,
+        board: &Value,
+    ) -> El {
+        let held = &node[key];
+        let part = ["at", "tag", "region"].into_iter();
+        let part = { part }.find(|part| held[*part].is_string());
+        let now = part.map_or(String::new(), |part| {
+            format!("{part}:{}", through(held, part))
+        });
+        let place = site.clone();
+        chooser(
+            self.s,
+            self.k,
+            &site.key(key),
+            label,
+            &places(board),
+            &now,
+            move |s, id| {
+                let (part, id) = id.split_once(':').unwrap_or(("at", id));
+                place.put(s, key, json!({ part: id }))
+            },
+        )
     }
 
     /// A count of pieces to begin with, when this book has a board.

@@ -199,6 +199,7 @@ fn kind_of(source: &str, known: &Bindings) -> Option<&'static str> {
     match source.split_once('.')? {
         ("zone", _) => Some("card"),
         ("roll", _) => Some("die"),
+        ("regions", _) => Some("region"),
         ("list", name) => known.get(&selection::ledger(name)).map(|row| row.kind),
         _ => None,
     }
@@ -310,6 +311,7 @@ impl Editor<'_> {
                 rows.extend(named("tracks", "track"));
                 rows
             }
+            "region" => choices(&[("worth", "What it is worth")]),
             "card" => {
                 let doc = Value::Object(self.doc.clone());
                 (crate::procedure_ui::piles::icon_options(&doc).into_iter())
@@ -528,6 +530,18 @@ impl Editor<'_> {
         for zone in self.definitions("zones") {
             let id = pid(zone);
             rows.push((format!("zone.{id}"), format!("Cards in {}", label_of(zone))));
+        }
+        for board in self.definitions("boards") {
+            if board["regions"]
+                .as_array()
+                .is_some_and(|rows| !rows.is_empty())
+            {
+                let name = through(board, "name");
+                rows.push((
+                    format!("regions.{}", pid(board)),
+                    format!("Regions of {name}"),
+                ));
+            }
         }
         for (id, row) in known.iter().filter(|(_, row)| row.capture == Some("roll")) {
             rows.push((format!("roll.{id}"), format!("Dice of {}", row.label)));
