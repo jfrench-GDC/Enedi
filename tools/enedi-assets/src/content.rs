@@ -1,5 +1,6 @@
 //! Copies the games and rulebooks that ship with the app, as packaging/content-allowlist.txt names them.
 
+use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -84,6 +85,31 @@ pub fn pack(source: &Path, dest: &Path, allowlist: &Path) -> Result<usize, Strin
     Ok(copied)
 }
 
+/// One line for each file of a package: its digest and its path. Two builds of one commit
+/// can be compared line by line.
+pub fn listing(folder: &Path, to: &Path) -> Result<usize, String> {
+    let mut files = Vec::new();
+    walk(folder, &mut files)?;
+    let mut lines = Vec::new();
+    for path in files {
+        let bytes = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let relative = path.strip_prefix(folder).map_err(|e| e.to_string())?;
+        let digest: String = Sha256::digest(bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let shown = relative.to_string_lossy().replace('\\', "/");
+        lines.push((shown, digest));
+    }
+    lines.sort();
+    let text: String = lines
+        .iter()
+        .map(|(name, digest)| format!("{digest}  {name}\n"))
+        .collect();
+    fs::write(to, text).map_err(|e| format!("{}: {e}", to.display()))?;
+    Ok(lines.len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -119,6 +145,25 @@ mod tests {
         for name in ["private.yaml", "a.art/one.png.bak", "a.art/.hidden"] {
             assert!(!to.join("scenarios").join(name).exists(), "{name}");
         }
+    }
+
+    #[test]
+    fn a_listing_names_every_file_and_shows_a_changed_one() {
+        let tmp = source();
+        let (folder, list) = (tmp.path().join("from"), tmp.path().join("list"));
+        assert_eq!(listing(&folder, &list), Ok(6));
+        let before = fs::read_to_string(&list).unwrap();
+        assert!(
+            before.contains("  scenarios/a.art/deep/one.png\n"),
+            "{before}"
+        );
+        listing(&folder, &list).unwrap();
+        assert_eq!(fs::read_to_string(&list).unwrap(), before);
+        tmp.write("from/rulesets/r.json", "changed");
+        listing(&folder, &list).unwrap();
+        let after = fs::read_to_string(&list).unwrap();
+        let changed = before.lines().zip(after.lines()).filter(|(a, b)| a != b);
+        assert_eq!(changed.count(), 1);
     }
 
     #[test]
