@@ -1681,9 +1681,17 @@ fn paint_card(s: &Studio, k: &Kit, card: Card, place_hits: &[(String, f32, f32, 
     };
     let width = if card.selected { 2.0 } else { 1.0 };
     let mut head = row().w_full().gap(6.0).items_center().child(
-        text(card.kind.to_owned())
-            .font(k.ty.small)
-            .color(shell::color("#6b4a1e")),
+        // The menu and the panel call them places.
+        text(
+            if card.kind == "Location" {
+                "Place"
+            } else {
+                card.kind
+            }
+            .to_owned(),
+        )
+        .font(k.ty.small)
+        .color(shell::color("#6b4a1e")),
     );
     if let Some(mark) = card.mark {
         head = head.child(

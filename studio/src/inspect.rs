@@ -19,53 +19,48 @@ mod fields;
 const TAB: &str = "@inspector.tab";
 
 fn tab_rail(k: &Kit, tabs: &[&'static str], current: &str) -> El {
-    let _ = k;
-    // Match the desk RHSP: icon-only rail, name on hover / a11y label.
+    // Each page of the panel shows its name under its mark.
     let mut rail = col()
-        .w(48.0)
+        .w(TAB_RAIL_W)
+        .min_w(TAB_RAIL_W)
         .grow(0.0)
         .h_full()
-        .items_center()
-        .justify_center()
+        .items_stretch()
         .gap(4.0)
         .py(12.0)
-        .px(6.0)
-        .border_sides([0.0, 1.0, 0.0, 0.0], shell::cream().alpha(0.10))
+        .border_sides([0.0, 1.0, 0.0, 0.0], crate::parts::line(k))
         .role("tablist")
+        .focus_group()
         .label("Inspector");
     for &tab in tabs {
         let on = tab == current;
-        let ink = if on {
-            shell::color("#C6A15A")
-        } else {
-            shell::color("#C4B7A4")
-        };
+        let ink = if on { shell::bone() } else { shell::muted() };
         rail = rail.child(
             col()
                 .w_full()
-                .size(36.0, 36.0)
+                .min_h(56.0)
+                .py(6.0)
+                .gap(4.0)
                 .items_center()
                 .justify_center()
-                .radius(8.0)
-                .fill(if on {
-                    shell::cream().alpha(0.06)
-                } else {
-                    shell::color("#121A24").alpha(0.0)
-                })
-                .border(
-                    1.0,
+                // The open page is marked on the side that faces it.
+                .border_sides(
+                    [0.0, 0.0, 0.0, 3.0],
                     if on {
-                        shell::color("#C6A15A")
+                        shell::brass()
                     } else {
-                        shell::cream().alpha(0.0)
+                        shell::bone().alpha(0.0)
                     },
                 )
-                .child(icon(tab_mark(tab), 22.0).color(ink).a11y_hidden())
+                .child(icon(tab_mark(tab), 20.0).color(ink).a11y_hidden())
+                .child(text(tab).font(crate::parts::Type::Fine.style(k)).color(ink))
                 .key(format!("inspector-tab-{tab}"))
                 .role("tab")
                 .label(tab)
                 .checked(on)
-                .help(tab)
+                .focusable(true)
+                .focus_selected(on)
+                .press_on_return()
                 .on_press(move |s: &mut Studio| {
                     s.audio_menu.clear();
                     s.draft_mut(TAB).text = tab.into();
@@ -74,6 +69,9 @@ fn tab_rail(k: &Kit, tabs: &[&'static str], current: &str) -> El {
     }
     rail
 }
+
+/// Wide enough for the longest page name under its mark.
+const TAB_RAIL_W: f32 = 76.0;
 
 fn tab_mark(tab: &str) -> &'static rune::Icon {
     match tab {
@@ -180,7 +178,8 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
     let mut page = col().w_full().gap(12.0).pt(6.0).px(16.0).pb(16.0).child(
         match s.open_character().filter(|_| tab == "Brief") {
             Some(person) => shell::stack_title(k, &format!("What {} has to go on", person.name)),
-            None => shell::stack_title(k, title),
+            // The menu calls them places, so the panel does too.
+            None => shell::stack_title(k, if title == "Location" { "Place" } else { title }),
         },
     );
     if !id.is_empty() && tab != "Brief" {
@@ -1918,7 +1917,9 @@ fn select(
     let choose_menu = menu.clone();
     let starts_unset = shown.is_none();
     let current_id = current.to_owned();
-    Select::new(&menu, &labels)
+    // A choice shows its name above it, as a line or an area does.
+    let named = Field::new().label(label);
+    let control = Select::new(&menu, &labels)
         .appearance(SelectAppearance::Field)
         .fill()
         .label(label)
@@ -1950,7 +1951,8 @@ fn select(
                 }
             }
         })
-        .build(k, layer)
+        .build(k, layer);
+    named.control(control).build(k)
 }
 
 fn choices_owned(k: &Kit, s: &Studio, label: &str, key: String, options: &[(&str, &str)]) -> El {
