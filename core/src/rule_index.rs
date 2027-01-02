@@ -798,6 +798,7 @@ impl Reader {
             "derived",
             "modifiers",
             "pots",
+            "markets",
             "conditions",
             "zones",
             "dice",
@@ -1064,6 +1065,7 @@ impl Reader {
             }
             Value::Object(map) => {
                 self.field(from, how, &["pots"], node, "pot", path);
+                self.field(from, how, &["markets"], node, "market", path);
                 let done = under(path, "done");
                 for (at, id) in rows(node, "done") {
                     let id = id.as_str().unwrap_or("");
@@ -1153,6 +1155,17 @@ impl Reader {
                 link(self, "pot", Changes, &["pots"]);
                 link(self, "resource", Changes, RES);
             }
+            "provide" => {
+                for key in ["takes", "gives"] {
+                    for (at, row) in rows(step, key) {
+                        let at = under(&under(path, key), at);
+                        self.field(from, Changes, RES, row, "resource", &at);
+                        self.expression(from, Reads, &row["amount"], &under(&at, "amount"));
+                    }
+                    told.push(key);
+                }
+            }
+            "market" => link(self, "market", Changes, &["markets"]),
             "condition" => {
                 let key = if step["id"].is_string() { "id" } else { "as" };
                 self.field(from, Changes, &["conditions"], step, key, path);

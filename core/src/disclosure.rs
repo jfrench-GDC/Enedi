@@ -335,6 +335,38 @@ pub(crate) fn ahead_of_secrets(document: &Value, procedure: &Value) -> bool {
     told(&flow, &procedure["steps"], 0) == Seen::Gm
 }
 
+/// Whether everything a step reads and changes is open to the whole table.
+pub(crate) fn in_the_open(document: &Value, step: &Value) -> bool {
+    fn open(flow: &Flow, node: &Value) -> bool {
+        match node {
+            Value::Array(rows) => rows.iter().all(|row| open(flow, row)),
+            Value::Object(map) => {
+                // A name that an earlier step made can hold anything.
+                let known = ["resource.", "track.", "derived.", "value."];
+                let named = |name: &str| known.iter().any(|sort| name.starts_with(sort));
+                let made = map.contains_key("read")
+                    || node["ref"].as_str().is_some_and(|name| !named(name));
+                let own = |section: &str, key: &str| {
+                    declared(
+                        node[key].as_str().and_then(|id| flow.row(section, id)),
+                        false,
+                    )
+                };
+                let own = own("resources", "resource").max(own("tracks", "track"));
+                !made && own == Seen::Table && map.values().all(|row| open(flow, row))
+            }
+            Value::String(text) => flow.named(text, &Names::new()) == Seen::Table,
+            _ => true,
+        }
+    }
+    let flow = Flow {
+        document,
+        open: vec![],
+        contest: false,
+    };
+    flow.pot(step) == Seen::Table && open(&flow, step)
+}
+
 /// Whether the whole table may see the dice a procedure throws.
 pub(crate) fn open_dice(document: &Value, procedure: &str) -> bool {
     let mut flow = Flow {

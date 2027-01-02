@@ -30,6 +30,7 @@ const NAMED: &[&str] = &[
     "boards",
     "derived",
     "pots",
+    "markets",
     "tricks",
 ];
 
@@ -1146,6 +1147,84 @@ impl Words<'_> {
                 };
                 format!("{who} {can} {}", ways.join(", or "))
             }
+            "market" => {
+                said.extend(crate::markets::KEYS);
+                let who = match given("ask") {
+                    true => self.seat_asked(&step["ask"]),
+                    false => "the player".into(),
+                };
+                let does = match (step["do"] == "sell", step["may"] == true) {
+                    (true, true) => "can sell",
+                    (true, false) => "sells",
+                    (false, true) => "can buy",
+                    (false, false) => "buys",
+                };
+                let goods = match given("goods") {
+                    true => listed(&step["goods"]),
+                    false => "something".into(),
+                };
+                let mut line = format!("{who} {does} {goods} at {}", spaced(&text("market")));
+                if given("amount") || step["choose"] == true {
+                    let most = if step["choose"] == true { "up to " } else { "" };
+                    let amount = match given("amount") {
+                        true => self.value(&step["amount"]),
+                        false => "1".into(),
+                    };
+                    line.push_str(&format!(", {most}{amount} at once"));
+                }
+                if step["none"] == "skip" {
+                    line.push_str(", and goes on when nothing can be traded");
+                }
+                line
+            }
+            "provide" => {
+                said.extend(crate::economy::KEYS);
+                let mut line = format!("goes through {}", self.collection(step));
+                if given("by") {
+                    let first = if step["order"] == "lowest" {
+                        "lowest"
+                    } else {
+                        "highest"
+                    };
+                    line.push_str(&format!(", {first} {} first", self.value(&step["by"])));
+                }
+                if step["ties"] == "chance" {
+                    line.push_str(" with a tie broken by chance");
+                }
+                let parts = [("takes", "uses up"), ("gives", "gets")].into_iter();
+                let parts = parts.filter(|(key, _)| given(key));
+                let parts: Vec<String> = parts
+                    .map(|(key, does)| format!("{does} {}", self.costs(&step[key])))
+                    .collect();
+                line.push_str(&format!(". Each {}", parts.join(" and ")));
+                if given("total") {
+                    let by = match given("times") {
+                        true => self.value(&step["times"]),
+                        false => "equal parts".into(),
+                    };
+                    let rest = match step["rest"].as_str() {
+                        Some("largest") => "the rest goes to who was rounded down most",
+                        Some("first") => "the rest goes to the first in line",
+                        _ => "the rest stays",
+                    };
+                    let total = self.value(&step["total"]);
+                    line.push_str(&format!(
+                        ", {total} times in all, divided by {by}, and {rest}"
+                    ));
+                } else if given("times") {
+                    line.push_str(&format!(", {} times", self.value(&step["times"])));
+                }
+                line.push_str(match step["how"].as_str().unwrap_or("first") {
+                    "turns" => ", one each in turn while there is enough",
+                    "full" => ", if there is enough for all they want",
+                    "everyone" => ", if there is enough for everyone",
+                    _ => ", while there is enough",
+                });
+                if step["full"] == "stop" {
+                    line.push_str(" and room");
+                }
+                line
+            }
             "pot" => {
                 said.extend([
                     "do", "pot", "resource", "amount", "target", "costs", "extra",
@@ -1643,6 +1722,10 @@ impl Words<'_> {
                 true => format!("the player's own{what} in {pot}"),
                 false => format!("the{what} in {pot}"),
             };
+        }
+        if let Some(name) = map.get("market").and_then(Value::as_str) {
+            let good = value["good"].as_str().unwrap_or("");
+            return format!("the price of {} at {}", spaced(good), spaced(name));
         }
         if let Some(name) = map.get("graded").and_then(Value::as_str) {
             return format!("{} is {}", spaced(name), listed(&map["is"]));

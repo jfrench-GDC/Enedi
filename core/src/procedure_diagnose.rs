@@ -89,6 +89,8 @@ pub const OPS: &[&str] = &[
     "grade",
     "spin",
     "pay",
+    "provide",
+    "market",
     "pot",
     "respond",
     "affect",
@@ -145,6 +147,7 @@ const DOC_KEYS: &[&str] = &[
     "derived",
     "modifiers",
     "pots",
+    "markets",
     "tricks",
 ];
 const PROC_KEYS: &[&str] = &[
@@ -1192,6 +1195,8 @@ fn walk_steps(
             "grade" => grade_step(step, env, assigned, &at, diags),
             "spin" => spin_step(step, env, assigned, &at, diags),
             "pay" | "pot" => payment_step(step, env, assigned, &at, diags),
+            "market" => market_step(step, env, assigned, &at, diags),
+            "provide" => provide_step(step, resources, env, assigned, &at, diags),
             "respond" | "affect" => response_step(step, env, assigned, &at, diags),
             "roll" => {
                 let count = step
@@ -2174,6 +2179,99 @@ fn payment_step(
     }
 }
 
+/// A step that buys or sells at one of the book's markets.
+fn market_step(
+    step: &Value,
+    env: &mut BTreeMap<String, String>,
+    assigned: &mut BTreeSet<String>,
+    at: &str,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let book = env.get(MARKETS).map(String::as_str).unwrap_or("[]");
+    let book =
+        serde_json::json!({"markets": serde_json::from_str::<Value>(book).unwrap_or_default()});
+    for (field, text) in crate::markets::faults(&book, step) {
+        diags.push(diag(&format!("{at}.{field}"), &text));
+    }
+    let path = format!("{at}.amount");
+    let amount = &step["amount"];
+    if !amount.is_null() && value_type(amount, env, &path, diags) != "number" {
+        diags.push(diag(&path, "this needs a number"));
+    }
+    if let Some(name) = step["as"].as_str().filter(|name| !name.is_empty()) {
+        for part in ["", ".paid"] {
+            env.insert(format!("{name}{part}"), "number".into());
+            assigned.insert(format!("{name}{part}"));
+        }
+        let named = Value::from(crate::markets::named(&book, step));
+        env.insert(crate::contests::ledger(name), named.to_string());
+    }
+}
+
+/// A step that goes through characters, each using something up or getting it.
+fn provide_step(
+    step: &Value,
+    resources: &BTreeMap<String, &Value>,
+    env: &mut BTreeMap<String, String>,
+    assigned: &mut BTreeSet<String>,
+    at: &str,
+    diags: &mut Vec<Diagnostic>,
+) {
+    use crate::{economy, selection};
+    let others = |id: &str| {
+        let row = resources.get(id).filter(|row| row["each"] != true)?;
+        let personal = row["owner"].as_str().unwrap_or("personal") == "personal";
+        Some(!personal || row["other_write"] == true)
+    };
+    let mut asked = step.clone();
+    asked["op"] = "gather".into();
+    // Nobody has to name who was served.
+    if asked["as"].as_str().is_none_or(str::is_empty) {
+        asked["as"] = "served".into();
+    }
+    let (kind, mut faults) = selection::faults(&asked, env);
+    if kind.as_deref().is_some_and(|kind| kind != "seat") {
+        faults.push(("from".into(), "choose characters".into()));
+    }
+    faults.extend(economy::faults(step, others));
+    for (field, text) in faults {
+        diags.push(diag(&format!("{at}.{field}"), &text));
+    }
+    let mut each = env.clone();
+    each.insert(selection::ITEM.into(), "seat".into());
+    let amounts = ["takes", "gives"].into_iter().flat_map(|field| {
+        let rows = rows(step, field).into_iter().enumerate();
+        rows.map(move |(row, cost)| (format!("{field}.{row}.amount"), &cost["amount"]))
+    });
+    let numbers = [("by", &step["by"]), ("times", &step["times"])];
+    let numbers = numbers.map(|(field, node)| (field.to_string(), node));
+    let rule = [("where".to_string(), &step["where"])];
+    // The whole is one number, and nobody's own.
+    let total = &step["total"];
+    let path = format!("{at}.total");
+    if !total.is_null() && value_type(total, env, &path, diags) != "number" {
+        diags.push(diag(&path, "this needs a number"));
+    }
+    for (field, node) in rule.into_iter().chain(numbers).chain(amounts) {
+        let want = if field == "where" {
+            "boolean"
+        } else {
+            "number"
+        };
+        let path = format!("{at}.{field}");
+        if !node.is_null() && value_type(node, &each, &path, diags) != want {
+            diags.push(diag(&path, &format!("this needs a {want}")));
+        }
+    }
+    if let Some(name) = step["as"].as_str().filter(|name| !name.is_empty()) {
+        for name in [name.to_string(), economy::short(name)] {
+            env.insert(name.clone(), "collection".into());
+            env.insert(selection::ledger(&name), "seat".into());
+            assigned.insert(name);
+        }
+    }
+}
+
 /// A step that picks from a collection, and the name it leaves behind.
 fn selection_step(
     step: &Value,
@@ -2243,6 +2341,9 @@ fn selection_step(
     }
 }
 
+/// Where the checks find the book's markets, next to the names a rule can read.
+const MARKETS: &str = "markets";
+
 /// What any rule can read, whichever action it belongs to.
 fn always_there(document: &Value) -> BTreeMap<String, String> {
     let mut env = BTreeMap::new();
@@ -2271,6 +2372,13 @@ fn always_there(document: &Value) -> BTreeMap<String, String> {
                 "number"
             }
         });
+    }
+    env.insert(MARKETS.into(), document["markets"].to_string());
+    for market in rows(document, "markets") {
+        for good in rows(market, "goods") {
+            let (market, good) = (text_of(&market["id"]), text_of(&good["id"]));
+            env.insert(format!("market.{market}.{good}"), "market".into());
+        }
     }
     env
 }
@@ -2328,6 +2436,9 @@ fn derived_rules(document: &Value, diags: &mut Vec<Diagnostic>) {
             ));
         }
     }
+    for (at, text) in crate::markets::book_faults(document) {
+        diags.push(diag(&at, &text));
+    }
     let mut env = always_there(document);
     env.retain(|name, _| !name.starts_with("aim."));
     if !document["journeys"]["fight"].is_null() {
@@ -2348,6 +2459,20 @@ fn derived_rules(document: &Value, diags: &mut Vec<Diagnostic>) {
             false => "number",
         };
         holds(&row["base"], format!("derived.{at}.base"), want);
+    }
+    for (slot, market) in rows(document, "markets").iter().enumerate() {
+        for (at, good) in rows(market, "goods").iter().enumerate() {
+            let at = format!("markets.{slot}.goods.{at}");
+            holds(&good["when"], format!("{at}.when"), "boolean");
+            holds(&good["beyond"], format!("{at}.beyond"), "number");
+            for (row, cost) in rows(good, "costs").iter().enumerate() {
+                holds(
+                    &cost["amount"],
+                    format!("{at}.costs.{row}.amount"),
+                    "number",
+                );
+            }
+        }
     }
     for (at, row) in rows(document, "modifiers").iter().enumerate() {
         holds(&row["by"], format!("modifiers.{at}.by"), "number");
@@ -2517,6 +2642,13 @@ fn value_type(
         }
         let locked = map.get("locked").is_some_and(|on| *on == true);
         return if locked { "boolean" } else { "number" }.into();
+    }
+    if let Some(name) = map.get("market") {
+        let good = text_of(&map.get("good").cloned().unwrap_or_default());
+        if !env.contains_key(&format!("market.{}.{good}", text_of(name))) {
+            diags.push(diag(path, "choose something a market of this book has"));
+        }
+        return "number".into();
     }
     if let Some(name) = map.get("graded") {
         let bands = env.get(&crate::contests::ledger(&text_of(name)));
@@ -2943,6 +3075,8 @@ pub fn step_keys(op: &str) -> Vec<&'static str> {
         ],
         "affect" => &["do", "amount", "to"],
         "pay" => &["ways", "may", "none", "prompt", "ask"],
+        "provide" => &crate::economy::KEYS,
+        "market" => &crate::markets::KEYS,
         "pot" => &[
             "do", "pot", "resource", "amount", "target", "costs", "extra",
         ],
