@@ -304,7 +304,7 @@ fn with_session(
 }
 
 /// The token a request carries, from its link or its cookie.
-fn token_of(http: &HttpMessage) -> &str {
+pub(crate) fn token_of(http: &HttpMessage) -> &str {
     query_value(&http.query, "k")
         .filter(|token| !token.is_empty())
         .unwrap_or_else(|| cookie_token(header(http, "cookie")))
@@ -1091,10 +1091,35 @@ fn gm_act(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> DeskR
     if op == "export_log" {
         return export_log(host, session);
     }
+    if op == "linked" {
+        return linked_act(host, session, http, &body);
+    }
     if gm_desk::is_desk_op(op) {
         return desk_act(host, session, http, &body);
     }
     run_act(host, session, http)
+}
+
+/// Seat the tables that share a deal, deal to them, or settle how they compare.
+fn linked_act(
+    host: &NativeHost,
+    session: &DeskSession,
+    http: &HttpMessage,
+    body: &Value,
+) -> DeskReply {
+    let done = host.linked_act(body["command_id"].as_str().unwrap_or(""), body);
+    match (done, desk_state(host, session, http)) {
+        (Ok(said), Ok(mut state)) => {
+            state["message"] = json!(said);
+            json_reply(200, state, session.cookies.clone())
+        }
+        (Err(message), state) => json_reply(
+            400,
+            json!({"error": message, "state": state.unwrap_or(json!({}))}),
+            session.cookies.clone(),
+        ),
+        (_, Err(message)) => json_reply(400, json!({"error": message}), session.cookies.clone()),
+    }
 }
 
 /// Use the GM's own desk through the session host, which saves it.
@@ -1441,6 +1466,11 @@ fn desk_at(
             }
         }
     }
+    if let Some(reason) = crate::native_host::linked::waits(campaign) {
+        for action in authored["actions"].as_array_mut().into_iter().flatten() {
+            action["blocked"] = json!(reason);
+        }
+    }
     let transcript = desk_transcript(snapshot);
     let mut state = json!({
         "ok": true,
@@ -1520,6 +1550,14 @@ fn desk_at(
         if std::env::var("ENEDI_HOST_TEST_HOOKS").ok().as_deref() == Some("1") {
             state["test_hooks"] = json!(true);
         }
+    }
+    let links = |other: &NativeHost| {
+        let invite = join_url(other, http);
+        let base = invite.split("/join?").next().unwrap_or("");
+        json!({"invite": invite, "gm": format!("{base}/gm?k={}", other.host_token())})
+    };
+    if let Some(linked) = host.linked_view(campaign, session.role == "gm", links) {
+        state["linked"] = linked;
     }
     if !seated && session.role != "gm" {
         state["seats"] = json!(party);

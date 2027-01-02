@@ -114,6 +114,11 @@ impl Table {
         table
     }
 
+    /// The file that describes what is played here.
+    pub fn scenario(&self) -> String {
+        text(&self.held.borrow().opening["scenario"])
+    }
+
     /// Close the table and open it again from its file.
     pub fn reload(&self) {
         if self.held.borrow().timed {

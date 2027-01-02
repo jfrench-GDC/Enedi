@@ -147,6 +147,7 @@ const DOC_KEYS: &[&str] = &[
     "turns",
     "boards",
     "scoring",
+    "linked",
     "setup",
     "table",
     "derived",
@@ -652,6 +653,9 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
         }
     }
     scoring(document, &mut diags);
+    for (at, text) in crate::linked_tables::faults(document) {
+        diags.push(diag(&at, text));
+    }
     let events = crate::responses::events(document);
     let named: BTreeSet<&str> = (procedures.iter())
         .filter(|row| !row["responds"].is_null())

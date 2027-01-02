@@ -525,6 +525,50 @@ impl Store {
             .map_err(|err| err.to_string())
     }
 
+    /// What is known of the tables that share a deal.
+    pub(crate) fn linked(&self, id: &str) -> Result<Option<Value>, String> {
+        let there = "SELECT name FROM sqlite_master WHERE type='table' AND name='linked_tables'";
+        if self.texts(there, &[])?.is_empty() {
+            return Ok(None);
+        }
+        let held = self.texts("SELECT record FROM linked_tables WHERE id=?1", &[id])?;
+        Ok(held
+            .first()
+            .and_then(|record| serde_json::from_str(record).ok()))
+    }
+
+    /// Change that record in one step, so that two tables never write over each
+    /// other. A refusal leaves it as it was.
+    pub(crate) fn change_linked<T>(
+        &mut self,
+        id: &str,
+        change: impl FnOnce(&mut Value) -> Result<T, String>,
+    ) -> Result<T, String> {
+        self.with_write(|conn| {
+            conn.execute_batch(
+                "CREATE TABLE IF NOT EXISTS linked_tables (id TEXT PRIMARY KEY, record TEXT NOT NULL)",
+            )
+            .map_err(|err| err.to_string())?;
+            let held: Option<String> = conn
+                .query_row("SELECT record FROM linked_tables WHERE id=?1", [id], |row| {
+                    row.get(0)
+                })
+                .optional()
+                .map_err(|err| err.to_string())?;
+            let mut record = held
+                .and_then(|held| serde_json::from_str(&held).ok())
+                .unwrap_or(Value::Null);
+            let said = change(&mut record)?;
+            conn.execute(
+                "INSERT INTO linked_tables (id, record) VALUES (?1, ?2)
+                 ON CONFLICT(id) DO UPDATE SET record=excluded.record",
+                [id, &record.to_string()],
+            )
+            .map_err(|err| err.to_string())?;
+            Ok(said)
+        })
+    }
+
     /// Write out what a table did after its first `known` commands, and where it stands.
     pub(crate) fn write_history(
         &mut self,

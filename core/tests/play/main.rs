@@ -45,6 +45,7 @@ mod kept_drawings;
 mod lantern_card;
 mod lantern_icons;
 mod limits;
+mod linked_tables;
 mod live_dice;
 mod live_offers;
 mod named_rules;
