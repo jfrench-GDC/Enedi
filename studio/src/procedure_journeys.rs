@@ -62,6 +62,9 @@ enum From {
     Careers,
     Advances,
     Studies,
+    Powers,
+    /// What can be picked while a power is put together.
+    Mixed,
     Tokens,
     Actions,
     Piles,
@@ -156,6 +159,8 @@ const EFFECTS: &[Kind] = &[
     bonds::CHANGE,
     careers::MARK,
     careers::DISMISS,
+    powers::TEACH,
+    powers::BREAK,
     Kind {
         tag: "change",
         title: "Change a number",
@@ -368,6 +373,7 @@ const NEEDS: &[Kind] = &[
     bonds::HELD,
     careers::SERVED,
     careers::TAKEN,
+    powers::STANDS,
     Kind {
         tag: "resource",
         title: "A number",
@@ -622,6 +628,8 @@ macro_rules! deed {
 // It makes its own rows with the list above, so it comes after it.
 #[path = "procedure_careers.rs"]
 mod careers;
+#[path = "procedure_powers.rs"]
+mod powers;
 
 const WAY: &[Field] = deed!(
     CHECK,
@@ -752,6 +760,8 @@ const SETS: &[Set] = &[
     careers::CAREERS,
     careers::ADVANCES,
     careers::STUDIES,
+    powers::POWERS,
+    powers::CRAFTS,
     Set {
         at: "rewards",
         topic: "growth",
@@ -1143,6 +1153,7 @@ const TOPICS: &[(&str, &str)] = &[
     ("lives", "Injuries"),
     ("bonds", "Bonds"),
     ("careers", "Careers"),
+    ("powers", "Powers"),
     ("cards", "Card play"),
     ("tricks", "Tricks"),
     ("try", "Try it"),
@@ -1452,6 +1463,8 @@ fn options(s: &Studio, doc: &Value, from: From) -> Vec<(String, String)> {
         From::Careers => named(&play["careers"]),
         From::Advances => named(&play["advances"]),
         From::Studies => named(&play["studies"]),
+        From::Powers => named(&play["powers"]),
+        From::Mixed => powers::mixed(play),
         From::Factions => named(&play["factions"]),
         From::Abouts => bonds::abouts(play),
         From::Rewards => named(&play["rewards"]),
@@ -1540,6 +1553,8 @@ fn home(from: From) -> &'static str {
         From::Careers => "No careers yet. Name one under Careers.",
         From::Advances => "No advances yet. Name one under Careers.",
         From::Studies => "Nothing to get better at yet. Name it under Careers.",
+        From::Powers => "No powers yet. Name one under Powers.",
+        From::Mixed => "No options yet. Add one to a part.",
         From::Bonds => "No bonds yet. Name one under Bonds.",
         From::Factions => "No factions yet. Name one under Bonds.",
         From::Abouts => {
@@ -1931,6 +1946,11 @@ fn field(
                     if named.iter().any(|end| list.ends_with(end)) {
                         let taken: Vec<Value> =
                             read(s, &list).as_array().cloned().unwrap_or_default();
+                        entry["id"] = json!(fresh(&taken, "option"));
+                    }
+                    if list.ends_with("/options") {
+                        // They are named across parts, so no two are alike.
+                        let taken = powers::taken(&document(s)["journeys"]);
                         entry["id"] = json!(fresh(&taken, "option"));
                     }
                     if let Some(first) = only_resource(s) {
@@ -2576,7 +2596,7 @@ fn travel(s: &Studio, k: &Kit, doc: &Value) -> El {
 
 /// The kinds of rule an adventure can add to its rulebook's.
 const OWN_TOPICS: &[&str] = &[
-    "talk", "scenes", "kit", "fight", "lives", "bonds", "careers", "world", "growth",
+    "talk", "scenes", "kit", "fight", "lives", "bonds", "careers", "powers", "world", "growth",
 ];
 
 fn own_topic(s: &Studio) -> String {

@@ -109,6 +109,12 @@
         "kind": "rule",
         "title": "The lantern bearer",
         "text": "Become the lantern bearer, and spend a move to carry the lantern and gain 1 guard. A bearer can pay 1 effort once to trim the wick, for 1 resolve. Carry it at least once before you put it down. Anyone can spend a move to stare into the dark. Do it twice while your resolve is 4 or less and you can grow used to it, for 2 resolve."
+      },
+      {
+        "id": "play-flame",
+        "kind": "rule",
+        "title": "The flame and its signals",
+        "text": "Pay 1 effort to keep a wick ready. Spend a move and a wick to shade the flame: you gain 1 resolve as each of the next three turns ends, and harm puts it out. You can also spend a move to signal to anyone in the party, yourself too. Pick what it says, resolve or guard, and how long it burns. One flash gives 1, and a long burn costs 1 effort and gives 2. Agree on a signal and it keeps its name for the next time."
       }
     ],
     "run": [
@@ -1259,6 +1265,103 @@
               "marks": 2
             }
           ]
+        }
+      ],
+      "powers": [
+        {
+          "id": "shade",
+          "label": "Shade the flame",
+          "cost": [
+            {
+              "resource": "actions",
+              "amount": 1
+            }
+          ],
+          "prepares": {
+            "label": "Keep a wick ready",
+            "cost": [
+              {
+                "resource": "effort",
+                "amount": 1
+              }
+            ]
+          },
+          "holds": {
+            "turns": 3,
+            "each_turn": [
+              {
+                "do": "change",
+                "resource": "resolve",
+                "by": 1
+              }
+            ]
+          },
+          "focus": true
+        }
+      ],
+      "crafts": [
+        {
+          "id": "signal",
+          "label": "Signal with the lantern",
+          "cost": [
+            {
+              "resource": "actions",
+              "amount": 1
+            }
+          ],
+          "onto": "party",
+          "parts": [
+            {
+              "id": "word",
+              "label": "What does it say?",
+              "options": [
+                {
+                  "id": "heart",
+                  "label": "Take heart",
+                  "gives": [
+                    {
+                      "do": "change",
+                      "resource": "resolve",
+                      "by": 1,
+                      "who": "target"
+                    }
+                  ]
+                },
+                {
+                  "id": "firm",
+                  "label": "Stand firm",
+                  "gives": [
+                    {
+                      "do": "change",
+                      "resource": "guard",
+                      "by": 1,
+                      "who": "target"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "long",
+              "label": "How long does it burn?",
+              "options": [
+                {
+                  "id": "flash",
+                  "label": "One flash"
+                },
+                {
+                  "id": "burn",
+                  "label": "A long burn",
+                  "price": 1,
+                  "times": 2
+                }
+              ]
+            }
+          ],
+          "pays": "effort",
+          "works_out": {
+            "label": "Agree on a signal"
+          }
         }
       ]
     },
