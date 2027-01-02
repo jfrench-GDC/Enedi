@@ -46,6 +46,9 @@ pub(crate) struct Bench {
     outputs: Value,
     /// What the table holds after a rule that ended without finishing.
     stopped: Option<Value>,
+    /// The dice and the words since they were last asked for.
+    rolls: Vec<Value>,
+    says: Vec<String>,
 }
 
 fn face_value(face: &Value) -> Result<Value, String> {
@@ -93,9 +96,12 @@ impl Bench {
         taken.into_iter().map(show).collect()
     }
 
-    pub(super) fn replace(&self, given: Vec<Value>, faces: &mut Value) {
+    pub(super) fn replace(&mut self, given: Vec<Value>, faces: &mut Value) {
         for (at, face) in given.into_iter().enumerate() {
             faces[at] = face;
+        }
+        if self.on {
+            self.rolls.push(faces.clone());
         }
     }
 
@@ -107,6 +113,12 @@ impl Bench {
             let status = &body["status"];
             self.stopped = (status == "cancelled" || status == "refused")
                 .then(|| body["receipt"]["state"].clone());
+            if status
+                .as_str()
+                .is_some_and(|now| !now.starts_with("waiting"))
+            {
+                self.says.extend(super::spoken(body));
+            }
         }
     }
 }
@@ -292,6 +304,15 @@ impl Desk {
             "options": options, "writes": pause["write"].is_i64(),
             "approval": pause["automation"].is_string(),
             "number": pause["external"].is_object()}),
+        )
+    }
+
+    /// The dice that fell and what was said, also where the rule then stopped itself.
+    pub(crate) fn heard(&mut self) -> (Vec<Value>, Vec<String>) {
+        let bench = &mut self.bench;
+        (
+            std::mem::take(&mut bench.rolls),
+            std::mem::take(&mut bench.says),
         )
     }
 

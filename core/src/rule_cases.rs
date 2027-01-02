@@ -397,8 +397,6 @@ fn played(
     let mut answers = case.answers.iter();
     let mut left_over = 0;
     while let Ok(now) = &told {
-        out.rolls.extend(now.rolls.iter().cloned());
-        out.says.extend(now.says.iter().cloned());
         out.success = now.success;
         if desk.question().is_none() {
             left_over = answers.len();
@@ -423,6 +421,7 @@ fn played(
     }
     let refused = told.err();
     desk.settle();
+    (out.rolls, out.says) = desk.heard();
     out.after = desk.seen();
     out.changes = changes(&out.before, &out.after);
     let (walked, _) = desk.walked();

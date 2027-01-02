@@ -51,6 +51,14 @@ pub struct Told {
     pub rolls: Vec<Value>,
 }
 
+/// What a finished rule said aloud.
+fn spoken(body: &Value) -> Vec<String> {
+    (body["events"].as_array().into_iter().flatten())
+        .filter(|row| row["id"] == "say")
+        .filter_map(|row| row["payload"]["text"].as_str().map(str::to_string))
+        .collect()
+}
+
 impl Desk {
     pub fn new(document: &Value, people: Vec<Person>, seed: &str) -> Result<Self, String> {
         Ok(Self {
@@ -296,13 +304,7 @@ impl Desk {
                     }
                 }
                 told.success = body["outputs"]["success"].as_bool();
-                told.says = body["events"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter(|row| row["id"] == "say")
-                    .filter_map(|row| row["payload"]["text"].as_str().map(str::to_string))
-                    .collect();
+                told.says = spoken(&body);
             }
             "waiting_choice" | "waiting_reaction" | "waiting_participant" => {
                 if let Some(state) = body["receipt"]["state"].as_object() {

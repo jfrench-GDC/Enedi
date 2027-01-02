@@ -213,19 +213,29 @@ fn a_refusal_can_be_what_the_case_expects_and_changes_nothing() {
 #[test]
 fn a_rule_that_cancels_after_an_answer_is_not_a_broken_case() {
     let mut book = book();
+    book["mechanics"]["procedures"]["journeys"] =
+        json!({"version": 1, "items": [{"id": "pan", "label": "Pan"}]});
+    book["kit"] = json!({"items": {"pan": {"id": "pan", "name": "Pan"}}});
     book["mechanics"]["procedures"]["procedures"][0]["steps"] = json!([
         {"op": "choice", "as": "sure", "type": "number", "prompt": "Sure?",
          "options": [{"id": "no", "label": "No", "value": 0}]},
+        {"op": "roll", "as": "die", "count": {"lit": 1}, "sides": 6, "mode": "sum"},
+        {"op": "journey", "do": "say", "text": "Never mind."},
         {"op": "cancel", "refund": ["cost"], "stop": true}
     ]);
     let one = |expect: Value| {
-        let body = json!({"answers": [{"option": "no"}], "expect": expect});
+        let body = json!({"answers": [{"option": "no"}], "draws": [{"faces": [5]}],
+            "expect": expect});
         run(&book, &case(body))
     };
     let out = one(json!({"refused": "cancelled",
         "after": [{"who": "ada", "is": "resource", "id": "picks", "value": 2}]}));
     assert_eq!(out.status, Status::Passed, "{out:#?}");
     assert_eq!(out.steps.last().unwrap().op, "cancel");
+    assert_eq!(
+        (&out.rolls, &out.says[..]),
+        (&vec![json!([5])], &["Never mind.".to_string()][..])
+    );
     assert!(out.changes.is_empty(), "{out:#?}");
     assert_eq!(one(json!({"success": true})).status, Status::Failed);
 }
