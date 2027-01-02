@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 
 use crate::journeys::Journeys;
 
-pub const SETUP_KEYS: [&str; 3] = ["players", "variants", "first"];
+pub const SETUP_KEYS: [&str; 5] = ["players", "variants", "first", "groups", "modules"];
 /// Who starts: whoever sits first, or anyone.
 pub const FIRSTS: [&str; 2] = ["seat", "random"];
 /// More players than any table seats. It bounds what a check has to try.
@@ -40,7 +40,7 @@ fn players(document: &Value) -> Option<(u64, u64)> {
 
 /// The pile that cannot give what the opening takes from it, if there is one. This
 /// deals with numbers alone, in the order that `journeys::state` deals the cards.
-fn short(document: &Value, count: u64, variant: &str) -> Option<String> {
+fn short(document: &Value, count: u64, variant: &str, modules: &[String]) -> Option<String> {
     let book: Journeys = serde_json::from_value(document["journeys"].clone()).ok()?;
     let is = |zone: &str, kind: fn(&Value) -> bool| {
         crate::piles::zone_meta(document, zone).is_some_and(kind)
@@ -62,12 +62,16 @@ fn short(document: &Value, count: u64, variant: &str) -> Option<String> {
             piles.insert((id, holder(id, seat)), held);
         }
     }
+    for (from, into) in crate::modules::brings(document, modules) {
+        let cards = piles.insert((from, 0), 0).unwrap_or(0);
+        *piles.entry((into, 0)).or_default() += cards;
+    }
     let mut deal = |seat: u64, whole: bool, teams: bool| -> Option<String> {
         for row in &cards.deals {
             let skips = teams != (is(&row.from, team) || is(&row.to, team))
                 || whole == is(&row.to, personal)
                 || (whole && is(&row.from, personal));
-            if skips || !row.applies(count as usize, variant) {
+            if skips || !row.applies(count as usize, variant, modules) {
                 continue;
             }
             let wants = row.count.max(0);
@@ -108,7 +112,12 @@ fn short(document: &Value, count: u64, variant: &str) -> Option<String> {
 }
 
 /// Why this table cannot start, if it cannot.
-pub fn refuses(document: &Value, count: usize, variant: &str) -> Option<String> {
+pub fn refuses(
+    document: &Value,
+    count: usize,
+    variant: &str,
+    modules: &[String],
+) -> Option<String> {
     let count = count as u64;
     if let Some((least, most)) = players(document).filter(|(a, b)| !(*a..=*b).contains(&count)) {
         let range = match least == most {
@@ -127,7 +136,8 @@ pub fn refuses(document: &Value, count: usize, variant: &str) -> Option<String> 
     if document["setup"].is_null() {
         return None;
     }
-    short(document, count, variant).map(|why| format!("{why}."))
+    let why = crate::modules::refuses(document, count, modules);
+    why.or_else(|| short(document, count, variant, modules).map(|why| format!("{why}.")))
 }
 
 /// The seats in the order they play, where the rules let chance choose who
@@ -197,14 +207,34 @@ pub fn faults(document: &Value) -> Vec<(String, String)> {
             fault(format!("{at}.most"), "no number of players fits this deal");
         }
     }
-    let Some((least, most)) = players(document) else {
+    let held = players(document);
+    for (index, deal) in deals.as_array().into_iter().flatten().enumerate() {
+        let id = deal["module"].as_str().unwrap_or("");
+        if !id.is_empty()
+            && !crate::modules::names(document)
+                .iter()
+                .any(|row| row.0 == id)
+        {
+            let at = format!("journeys.cards.deals.{index}.module");
+            out.push((at, "choose a module this game has".into()));
+        }
+    }
+    let (least, most) = held.unwrap_or((1, MOST));
+    out.extend(crate::modules::faults(
+        document,
+        least..=most,
+        held.is_none(),
+        |count, modules| short(document, count, "", modules),
+    ));
+    // Where there are modules, they can bring the cards that a deal takes.
+    if held.is_none() || rows(setup, "modules").next().is_some() {
         return out;
-    };
+    }
     for variant in variants {
         // The most players need the most cards, unless a deal is for fewer.
         let why = (least..=most)
             .rev()
-            .find_map(|count| short(document, count, variant));
+            .find_map(|count| short(document, count, variant, &[]));
         if let Some(why) = why {
             out.push(("journeys.cards.deals".into(), why));
             break;
@@ -242,15 +272,15 @@ mod tests {
     #[test]
     fn a_table_the_rules_cannot_serve_is_refused() {
         let book = book();
-        assert_eq!(refuses(&book, 2, ""), None);
-        assert_eq!(refuses(&book, 4, ""), None);
-        assert_eq!(refuses(&book, 2, "quick"), None);
-        let why = refuses(&book, 1, "").unwrap();
+        assert_eq!(refuses(&book, 2, "", &[]), None);
+        assert_eq!(refuses(&book, 4, "", &[]), None);
+        assert_eq!(refuses(&book, 2, "quick", &[]), None);
+        let why = refuses(&book, 1, "", &[]).unwrap();
         assert_eq!(
             why,
             "This game is for 2 to 4 players, and this table has 1."
         );
-        assert!(refuses(&book, 2, "slow")
+        assert!(refuses(&book, 2, "slow", &[])
             .unwrap()
             .contains("no such variant"));
         assert!(faults(&book).is_empty(), "{:?}", faults(&book));
@@ -260,11 +290,11 @@ mod tests {
     fn a_deal_that_runs_out_is_found_before_anybody_plays() {
         let mut book = book();
         book["journeys"]["cards"]["deals"][1]["count"] = json!(3);
-        let why = refuses(&book, 4, "").unwrap();
+        let why = refuses(&book, 4, "", &[]).unwrap();
         assert!(why.starts_with("Deck has 8 cards"), "{why}");
         assert_eq!(faults(&book).len(), 1);
         // A table of two is not touched by what four would need.
-        assert_eq!(refuses(&book, 2, ""), None);
+        assert_eq!(refuses(&book, 2, "", &[]), None);
         book["setup"]["players"] = json!({"min": 5, "max": 2});
         book["setup"]["first"] = json!("tallest");
         let at: Vec<String> = faults(&book).into_iter().map(|(at, _)| at).collect();
@@ -279,7 +309,7 @@ mod tests {
         let deals = |list: Value| {
             let mut book = book.clone();
             book["journeys"]["cards"]["deals"] = list;
-            [2, 3, 4].map(|count| refuses(&book, count, "").is_none())
+            [2, 3, 4].map(|count| refuses(&book, count, "", &[]).is_none())
         };
         let to_box = |count: i64| json!({"from": "deck", "to": "box", "count": count});
         let out = |to: &str, count: i64| json!({"from": "box", "to": to, "count": count});

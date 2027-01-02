@@ -60,7 +60,7 @@
         "id": "play-turn",
         "kind": "rule",
         "title": "Your turn",
-        "text": "Do one thing. Light a lamp for one oil, and the wind may take it again. Fetch two oil. Or do somebody a quiet favour, which nobody else hears of until the night is over."
+        "text": "Do one thing. Light a lamp for one oil, and the wind may take it again. Fetch two oil. Or do somebody a quiet favour, which nobody else hears of until the night is over. With the gale, the wind takes a lamp on a two as well as on a one."
       },
       {
         "id": "play-night",
@@ -232,7 +232,13 @@
         "min": 2,
         "max": 5
       },
-      "first": "random"
+      "first": "random",
+      "modules": [
+        {
+          "id": "gale",
+          "label": "Gale off the harbour"
+        }
+      ]
     },
     "turns": {
       "phases": [
@@ -385,7 +391,15 @@
                   "reading": "sum"
                 },
                 {
-                  "lit": 1
+                  "calc": "add",
+                  "of": [
+                    {
+                      "lit": 1
+                    },
+                    {
+                      "ref": "module.gale"
+                    }
+                  ]
                 }
               ]
             }

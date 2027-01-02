@@ -9,6 +9,7 @@ mod card_deals;
 mod card_groups;
 mod going_back;
 mod hands;
+mod modules;
 mod on_a_board;
 mod scoring;
 mod sealed;

@@ -76,6 +76,7 @@ pub(crate) fn seat(view: &Value) -> Result<Cow<'_, Value>, String> {
         "zones": view["zone_meta"],
         "cards": view["cards"],
         "presents": view["presents"],
+        "setup": {"modules": view["modules"]["rows"]},
     });
     let mut kept = view["journey"].as_object().cloned().unwrap_or_default();
     let mut zones = view["zones"].as_object().cloned().unwrap_or_default();

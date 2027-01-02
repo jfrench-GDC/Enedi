@@ -507,6 +507,26 @@ fn variant_choice(s: &Studio, k: &Kit) -> Option<El> {
     ))
 }
 
+/// Which modules of its rules the adventure is played with, where they have any.
+fn module_choice(s: &Studio, k: &Kit) -> Option<El> {
+    let scene = s.open_scenario()?;
+    let book = s.books.iter().find(|book| book.id == scene.ruleset)?;
+    let rules = book.mechanics.get("procedures")?;
+    crate::procedure_ui::journeys_page::modules::choice(
+        k,
+        rules,
+        "scenario-modules",
+        &scene.modules,
+        scene.sheets.len().max(1),
+        |s, next| {
+            if let Some(scene) = s.open_scenario_mut() {
+                scene.modules = next;
+                s.dirty = true;
+            }
+        },
+    )
+}
+
 /// Who and what is at the open place. A row opens that person, threat or item.
 fn here(s: &Studio, k: &Kit) -> El {
     let (Some(scene), Selection::Place(place)) = (s.open_scenario(), &s.selection) else {
@@ -780,6 +800,9 @@ fn opening(mut body: El, s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
     if let Some(variant) = variant_choice(s, k) {
         body = body.child(variant);
     }
+    if let Some(modules) = module_choice(s, k) {
+        body = body.child(modules);
+    }
     body.child(place_choice(k, s, layer, "Starting place", "starting"))
         .child(area(k, s, "Opening, read aloud", "setup"))
         .child(area(k, s, "Narration voice", "voice"))
@@ -994,6 +1017,7 @@ fn scenario_ruleset(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
                         scene.ruleset.clone_from(id);
                         // The variant belonged to the rules it had before.
                         scene.variant.clear();
+                        scene.modules.clear();
                         s.dirty = true;
                         s.status = "Ruleset changed. Save for new campaigns.".into();
                     }
@@ -2428,6 +2452,7 @@ mod tests {
             starting: "here".into(),
             ending: String::new(),
             variant: String::new(),
+            modules: Vec::new(),
             places: vec![
                 Place {
                     id: "here".into(),

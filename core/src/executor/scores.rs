@@ -201,7 +201,7 @@ impl Runner {
         doc["lasting"] = matches::keeps(&self.doc, level);
         let shared = |runner: &Self| -> Obj {
             let mut held = Obj::new();
-            for key in ["cast", "variant", "seed", "found"] {
+            for key in ["cast", "variant", "modules", "seed", "found"] {
                 if let Some(value) = runner.journey.get(key) {
                     held.insert(key.into(), value.clone());
                 }

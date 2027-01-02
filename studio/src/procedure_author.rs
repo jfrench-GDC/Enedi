@@ -1861,6 +1861,7 @@ fn number_sources(s: &Studio) -> Vec<(String, String)> {
         .chain(table)
         .chain(turns)
         .chain(hands)
+        .chain(enedi_core::modules::refs(&doc))
         .collect()
 }
 

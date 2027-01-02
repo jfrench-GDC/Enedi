@@ -94,6 +94,26 @@ fn a_crew_plays_its_nights_and_takes_the_next_contract() {
     go_on(&table);
     assert_eq!(table.engine.campaign()["title"], "The Harbour Contract");
     assert_eq!(table.balance("lamps", "hesper"), 0);
+    // The gale blows at the harbour only. There a two puts a lamp out as well.
+    assert_eq!(
+        table.engine.campaign()["scenario"]["modules"],
+        json!(["gale"])
+    );
+    let calm = street(3);
+    for (table, lit) in [(&calm, 1), (&table, 0)] {
+        let seat = acting(table);
+        if table.balance("oil", &seat) == 0 {
+            table.play("fetch", &seat, json!({}));
+        }
+        let mut seat = acting(table);
+        while table.balance("oil", &seat) == 0 {
+            table.play("fetch", &seat, json!({}));
+            seat = acting(table);
+        }
+        table.engine.set_out([2]);
+        table.play("light", &seat, json!({}));
+        assert_eq!(table.balance("lamps", &seat), lit);
+    }
 }
 
 #[test]

@@ -716,6 +716,7 @@ const SCENARIO_FIELDS: &[&str] = &[
     "verb_phase",
     "play",
     "variant",
+    "modules",
 ];
 const JOURNAL_FIELDS: &[&str] = &["id", "title", "text", "unlock", "expands"];
 const UNLOCK_FIELDS: &[&str] = &[
@@ -1070,6 +1071,8 @@ struct SavedScenario {
     party: Vec<Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     reactions: Vec<Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    modules: Vec<String>,
     #[serde(flatten)]
     kept: BTreeMap<String, Value>,
 }
@@ -1487,6 +1490,17 @@ fn scenario_shape(value: &mut Value) -> Option<Diagnostic> {
                 ),
             ));
         }
+    }
+    drop_if_null(object, "modules");
+    let modules = object
+        .get("modules")
+        .map_or(Some(&[][..]), |held| held.as_array().map(Vec::as_slice));
+    if !modules.is_some_and(|rows| rows.iter().all(Value::is_string)) {
+        return Some(diagnostic(
+            "/modules",
+            "INVALID_MODULES",
+            "modules must be a list of names from the rules. This file was not imported.",
+        ));
     }
     drop_if_null(object, "built_in");
     if let Some(problem) = optional_bool(object, "built_in") {

@@ -373,6 +373,25 @@ fn what_lasts_reaches_the_next_hand_and_the_next_scenario() {
 }
 
 #[test]
+fn a_module_reaches_the_modules_and_the_deals_that_name_it() {
+    let mut book = book();
+    book["mechanics"]["procedures"]["setup"] = json!({
+        "groups": [{"id": "story", "label": "Story"}],
+        "modules": [{"id": "storm", "label": "Storm", "group": "story"},
+            {"id": "boats", "label": "Boats", "needs": ["storm"]}]});
+    book["mechanics"]["procedures"]["scoring"] = json!({"lines": [
+        {"id": "wind", "label": "Wind", "count": {"ref": "module.storm"}}]});
+    let changed = set(
+        &book,
+        "/mechanics/procedures/setup/modules/0/most",
+        json!(3),
+    );
+    for key in ["modules.boats", "score_lines.wind"] {
+        assert!(found(&changed, key).is_some(), "{key} is not reached");
+    }
+}
+
+#[test]
 fn what_nothing_reads_is_listed() {
     let unread = Index::of(&book()).unread();
     let keys: Vec<&str> = unread.iter().map(|row| row.key.as_str()).collect();

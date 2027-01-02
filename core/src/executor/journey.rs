@@ -88,6 +88,10 @@ impl Runner {
     /// Seat the journey state a session carries, opening it the first time.
     pub(super) fn restore_journey(&mut self, data: &Value) {
         let Some(book) = self.book.clone() else {
+            // A book with no journeys still has its modules to read.
+            if let Some(modules) = data.pointer("/journey/modules") {
+                self.journey.insert("modules".into(), modules.clone());
+            }
             return;
         };
         self.journey = data

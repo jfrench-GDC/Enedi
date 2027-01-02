@@ -37,6 +37,7 @@ const EDITABLE: &[&str] = &[
     "reactions",
     "play",
     "variant",
+    "modules",
 ];
 
 pub const RULES_STAY: &str =
@@ -88,6 +89,7 @@ const LISTS: &[&str] = &[
 /// What a list of edits may set whole.
 const WORDS: &[&str] = &[
     "variant",
+    "modules",
     "title",
     "description",
     "setup",
