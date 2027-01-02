@@ -211,7 +211,7 @@ fn the_host_ends_a_question_when_nobody_sends_anything() {
     let over = (0..100).any(|_| {
         std::thread::sleep(std::time::Duration::from_millis(100));
         let held = host.table()["campaigns"][id]["session"].clone();
-        held["resources"][crate::table::cell("ada", "fell")] == 1
+        held["values"][crate::table::cell("ada", "fell")] == 1
     });
     assert!(over, "{}", host.table()["campaigns"][id]);
 }
