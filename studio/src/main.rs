@@ -143,7 +143,7 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         model::Surface::News => news::page(s, &page, &mut layer),
         model::Surface::Custom => pages::custom(s, &page),
         model::Surface::Assets => pages::assets(s, &page),
-        model::Surface::PackImport => pack_import::page(s, &page),
+        model::Surface::PackImport => pack_import::page(s, &page, &mut layer),
         model::Surface::Account => account::page(s, &page, &mut layer),
         model::Surface::Desk => desk::panes(s, &k, &mut layer),
         model::Surface::Users => users::page(s, &page),
