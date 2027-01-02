@@ -6,7 +6,7 @@
 
 ## What to build
 
-Start only after every current M2 route lands. M2.1 combat stays first. Reuse 0d and 0h for timing, 1c for seat knowledge, 4a–4d for spatial primitives, 6 for tables and 7b for routing. The additions define what those pieces must do together.
+The queue is open, and the [plan](plan.md#m9-to-m23--after-the-port) gives each row a milestone. Reuse 0d and 0h for timing, 1c for seat knowledge, 4a–4d for spatial primitives, 6 for tables and 7b for routing. The additions define what those pieces must do together.
 
 | Queue | Extension | War Game ranks |
 | --- | --- | --- |
