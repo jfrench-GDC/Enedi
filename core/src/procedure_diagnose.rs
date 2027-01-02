@@ -79,6 +79,7 @@ pub const OPS: &[&str] = &[
     "target",
     "reroll",
     "turn",
+    "board",
     "seat",
     "trick",
     "send",
@@ -140,6 +141,7 @@ const DOC_KEYS: &[&str] = &[
     "instruments",
     "journeys",
     "turns",
+    "boards",
     "scoring",
     "setup",
     "table",
@@ -605,6 +607,10 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
             known.insert(id.to_string(), row);
         }
     }
+    let boards = crate::boards::play::faults(document).into_iter();
+    for (at, text) in boards.chain(crate::boards::play::step_faults(document)) {
+        diags.push(diag(&at, &text));
+    }
     for (at, text) in crate::setup::faults(document) {
         diags.push(diag(&at, &text));
     }
@@ -820,6 +826,11 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
             if let Some(id) = zone.get("id").and_then(Value::as_str) {
                 env.insert(format!("zone.{id}"), "collection".into());
                 env.insert(format!("aim.zone.{id}"), "collection".into());
+            }
+        }
+        for board in rows(document, "boards") {
+            if let Some(id) = board["id"].as_str() {
+                env.insert(format!("regions.{id}"), "collection".into());
             }
         }
         for card in rows(document, "cards") {
@@ -1807,6 +1818,44 @@ fn walk_steps(
                     }
                 }
             }
+            "board" => {
+                if step["tile"].is_object() {
+                    value_type(&step["tile"], env, &format!("{at}.tile"), diags);
+                }
+                for field in ["from", "to"] {
+                    for (key, node) in crate::boards::pick::named_later(&step[field]) {
+                        value_type(node, env, &format!("{at}.{field}.{key}"), diags);
+                    }
+                }
+                for field in ["points", "spaces", "from", "to"] {
+                    for (key, node) in crate::boards::pick::numbers(&step[field]) {
+                        let path = format!("{at}.{field}.near.{key}");
+                        if value_type(node, env, &path, diags) != "number" {
+                            diags.push(diag(&path, "how far is a number"));
+                        }
+                    }
+                    if matches!(field, "from" | "to") {
+                        continue;
+                    }
+                    let Some(node) = step.get(field) else {
+                        continue;
+                    };
+                    let path = format!("{at}.{field}");
+                    if value_type(node, env, &path, diags) != "number" {
+                        diags.push(diag(&path, "how far a piece goes is a number"));
+                    }
+                }
+                if let Some(name) = step["as"].as_str() {
+                    for (part, kind) in crate::boards::play::gives(step) {
+                        env.insert(format!("{name}{part}"), (*kind).into());
+                        assigned.insert(format!("{name}{part}"));
+                    }
+                    if step["do"] != "crossing" {
+                        let whose = crate::questions::ledger(name);
+                        env.insert(whose, crate::questions::ANSWERS.into());
+                    }
+                }
+            }
             "condition" | "turn" | "seat" if step["target"]["asked"].is_string() => {
                 if let Some(text) = crate::questions::unread(&step["target"], env) {
                     diags.push(diag(&format!("{at}.target"), text));
@@ -2469,6 +2518,23 @@ fn value_type(
         }
         return kind.clone();
     }
+    if let Some(what) = map.get("pieces") {
+        for (key, node) in crate::boards::pick::numbers(&what["where"]) {
+            let path = format!("{path}.pieces.where.near.{key}");
+            if value_type(node, env, &path, diags) != "number" {
+                diags.push(diag(&path, "how far is a number"));
+            }
+        }
+        for (key, node) in crate::boards::pick::named_later(&what["where"]) {
+            value_type(node, env, &format!("{path}.pieces.where.{key}"), diags);
+        }
+        let looks_at = env.get(crate::selection::ITEM).map(String::as_str);
+        if what["whose"] == crate::boards::pick::EACH && looks_at != Some("seat") {
+            let text = "only a rule that looks at each player can count each one's pieces";
+            diags.push(diag(&format!("{path}.pieces.whose"), text));
+        }
+        return "number".into();
+    }
     if map.contains_key("asked") {
         if let Some(text) = crate::questions::unread(node, env) {
             diags.push(diag(path, text));
@@ -2887,6 +2953,7 @@ pub fn step_keys(op: &str) -> Vec<&'static str> {
         "advance" => &["track", "amount", "target"],
         "unlock" => &["ability", "target"],
         "target" => &["who", "of"],
+        "board" => &crate::boards::play::STEP_KEYS,
         "turn" => &["do", "target", "kind", "amount", "phase"],
         "seat" => &["do", "target", "team", "role"],
         "trick" => &["trick", "card"],

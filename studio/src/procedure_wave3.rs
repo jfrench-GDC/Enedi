@@ -12,6 +12,8 @@ mod fields;
 pub(crate) use fields::{fresh_step, keys as step_fields};
 #[path = "procedure_answers.rs"]
 mod answers;
+#[path = "procedure_board_steps.rs"]
+mod board_steps;
 #[path = "procedure_card_steps.rs"]
 mod card_steps;
 #[path = "procedure_compose.rs"]
@@ -189,6 +191,9 @@ fn bind(step: &Value, known: &mut Bindings) {
         }));
         return;
     }
+    if step["op"] == "board" {
+        return board_steps::bind(step, known);
+    }
     if matches!(
         through(step, "op"),
         "gather" | "select" | "contest" | "grade"
@@ -357,7 +362,7 @@ fn expr_form(node: &Value) -> &str {
     } else {
         [
             "all", "any", "not", "fact", "after", "asked", "item", "event", "pot", "picked",
-            "graded", "done",
+            "graded", "pieces", "done",
         ]
         .into_iter()
         .find(|key| node.get(*key).is_some())
@@ -614,6 +619,7 @@ impl<'a> Editor<'a> {
         let form = expr_form(node);
         let refs = self.references(known, kind);
         let first_count = self.first_count(known);
+        let first_pieces = self.first_pieces();
         let first_held = self.first_held(known, kind);
         let first_sum = self.first_sum(known);
         let first_grade = self.first_grade(known);
@@ -656,6 +662,9 @@ impl<'a> Editor<'a> {
             }
             if first_count.is_some() || form == "asked" {
                 forms.extend(choices(&[("asked", "How many players answered")]));
+            }
+            if first_pieces.is_some() || form == "pieces" {
+                forms.extend(choices(&[("pieces", "How many pieces on a board")]));
             }
             if compose::in_scope(known) || form == "item" {
                 forms.extend(choices(&[("item", "What each one has")]));
@@ -712,6 +721,7 @@ impl<'a> Editor<'a> {
                     "ref" => json!({"ref": first_ref.as_deref().unwrap_or("")}),
                     "read" => json!({"read": first_capture.as_deref().unwrap_or(""), "reading":"sum"}),
                     "asked" => first_count.clone().unwrap_or_else(|| literal(kind, default)),
+                    "pieces" => first_pieces.clone().unwrap_or_else(|| literal(kind, default)),
                     "item" => first_held.clone().unwrap_or_else(|| literal(kind, default)),
                     "picked" => first_sum.clone().unwrap_or_else(|| literal(kind, default)),
                     "graded" => first_grade.clone().unwrap_or_else(|| literal(kind, default)),
@@ -841,6 +851,7 @@ impl<'a> Editor<'a> {
             }
             "read" => panel = panel.child(self.reading(site, node, known, "read", false)),
             "asked" => panel = panel.child(self.count_of(site, node, known, store)),
+            "pieces" => panel = panel.child(self.counts_pieces(site, node, known)),
             "item" => panel = panel.child(self.of_each(site, node, known, kind, store)),
             "graded" => panel = panel.child(self.which_result(site, node, known, store)),
             "pot" => panel = panel.child(self.of_pot(site, node, kind, store)),

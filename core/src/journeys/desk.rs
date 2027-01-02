@@ -267,6 +267,10 @@ impl Desk {
             "table": self.document["table"], "seating": seating,
         });
         crate::card_play::carry(&self.document, &mut view);
+        if crate::boards::play::used(&self.document) {
+            view["boards"] = self.document["boards"].clone();
+            view["on_boards"] = crate::boards::unseen::seen(&self.document, &self.boards(), actor);
+        }
         if crate::scoring::used(&self.document) {
             let mut session = self.session(actor);
             session["seating"] = view["seating"].clone();
@@ -285,6 +289,12 @@ impl Desk {
                 "pause": open["pause"]});
         }
         view
+    }
+
+    fn boards(&self) -> Value {
+        let seats: Vec<String> = self.seats().into_iter().map(str::to_string).collect();
+        let kept = self.state.get("boards").unwrap_or(&Value::Null);
+        crate::boards::play::deal(&self.document, kept, &seats)
     }
 
     /// Where this table stands in its round, with the order worked out.
@@ -313,6 +323,9 @@ impl Desk {
         session["seats"] = json!(self.seats());
         session["facts"] = self.known(actor);
         session["external_roller"] = json!(true);
+        if crate::boards::play::used(&self.document) {
+            session["boards"] = self.boards();
+        }
         self.bench.watch(&mut session);
         session
     }

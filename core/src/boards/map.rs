@@ -61,6 +61,7 @@ pub(super) struct Crossing {
     pub price: Cost,
     pub open: bool,
     pub sees: Sees,
+    pub cover: u8,
     pub marks: Vec<usize>,
 }
 
@@ -87,7 +88,7 @@ pub(super) fn sides(grid: Grid) -> &'static [(i64, i64)] {
 
 const CORNERS: [(i64, i64); 4] = [(1, -1), (1, 1), (-1, 1), (-1, -1)];
 
-fn turned(grid: Grid, cell: (i64, i64), turn: u8) -> (i64, i64) {
+pub(super) fn turned(grid: Grid, cell: (i64, i64), turn: u8) -> (i64, i64) {
     (0..turn).fold(cell, |(a, b), _| match grid {
         Grid::Squares => (-b, a),
         Grid::Hexes => (-b, a + b),
@@ -95,7 +96,7 @@ fn turned(grid: Grid, cell: (i64, i64), turn: u8) -> (i64, i64) {
 }
 
 /// Hex cells are counted along two sides, so that every step is one addition.
-fn hex_from_grid(stagger: Stagger, column: i64, row: i64) -> (i64, i64) {
+pub(super) fn hex_from_grid(stagger: Stagger, column: i64, row: i64) -> (i64, i64) {
     let (c, r) = (column - 1, row - 1);
     match stagger {
         Stagger::Rows => (c - r.div_euclid(2), r),
@@ -104,7 +105,7 @@ fn hex_from_grid(stagger: Stagger, column: i64, row: i64) -> (i64, i64) {
 }
 
 /// The column and row of a cell on a grid that tiles are laid on.
-fn grid_from_cell(grid: Grid, (a, b): (i64, i64)) -> (i64, i64) {
+pub(super) fn grid_from_cell(grid: Grid, (a, b): (i64, i64)) -> (i64, i64) {
     match grid {
         Grid::Squares => (a + 1, b + 1),
         Grid::Hexes => (a + b.div_euclid(2) + 1, b + 1),
@@ -191,6 +192,7 @@ fn with_copies(board: &Board, problems: &mut Vec<Diagnostic>) -> Whole {
                         id: format!("{}.{}", copy.id, region.id),
                         name: region.name.clone(),
                         places: places.collect::<Option<_>>()?,
+                        worth: region.worth,
                     },
                 ))
             }));
@@ -414,6 +416,7 @@ impl<'a> Builder<'a> {
             price,
             open: true,
             sees: Sees::WhenOpen,
+            cover: 0,
             marks: Vec::new(),
         });
     }
@@ -905,6 +908,7 @@ impl<'a> Builder<'a> {
                 price: written.clone().unwrap_or(step),
                 open: link.open,
                 sees: link.sees,
+                cover: link.cover,
                 marks: marks.clone(),
             });
         }
@@ -992,6 +996,7 @@ impl<'a> Builder<'a> {
         row.name = Some(edge.id.clone());
         row.open = edge.open;
         row.sees = edge.sees;
+        row.cover = edge.cover;
         row.marks = marks;
         if let Some(price) = price {
             row.price = price;
@@ -1189,6 +1194,19 @@ impl Map {
         }
     }
 
+    /// The cell as far beyond `over` as `over` is from `from`, in a straight line.
+    pub(super) fn beyond(&self, from: &str, over: &str) -> Option<String> {
+        let (from, over) = (self.place(from).ok()?, self.place(over).ok()?);
+        let (one, two) = (&self.places[from], &self.places[over]);
+        let ((a, b), (c, d)) = one.cell.zip(two.cell)?;
+        let cell = (one.surface, 2 * c - a, 2 * d - b);
+        let found = self
+            .cells
+            .get(&cell)
+            .filter(|_| one.surface == two.surface)?;
+        Some(self.places[*found].id.clone())
+    }
+
     pub(super) fn crossing_id(&self, from: usize, crossing: &Crossing) -> String {
         let places = &self.places;
         let plain = || format!("{}>{}", places[from].id, places[crossing.to].id);
@@ -1214,6 +1232,10 @@ impl Map {
             open: row.open,
         });
         Ok(rows.collect())
+    }
+
+    pub(super) fn all_pieces(&self) -> Vec<Piece> {
+        self.pieces.iter().map(|row| row.piece.clone()).collect()
     }
 
     /// The pieces that stand on a place.
