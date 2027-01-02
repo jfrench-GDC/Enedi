@@ -16,10 +16,14 @@ impl Runner {
             return Err("This spinner has no part that can come up".into());
         };
         let name = json_str(&step["as"]);
-        let Some(faces) = self.draw_faces(&name, 1, whole)? else {
-            return Ok("wait");
+        // With one place left there is nothing to throw for.
+        let place = match whole {
+            1 => 1,
+            _ => match self.draw_faces(&name, 1, whole)? {
+                Some(faces) => faces.first().copied().unwrap_or(1),
+                None => return Ok("wait"),
+            },
         };
-        let place = faces.first().copied().unwrap_or(1);
         let at = spinners::part_at(&widths, place).ok_or("Invalid spin")?;
         let part = &parts[at];
         let label = part["label"].as_str().or(part["id"].as_str());

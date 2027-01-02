@@ -175,6 +175,7 @@ fn a_part_of_a_spinner_can_close_and_another_open() {
     );
     for now in [1, 11, 21] {
         table.play("spin", "ada", json!({}));
+        assert!(table.drawn().rows().is_empty(), "one place needs no throw");
         assert_eq!(table.balance("luck", "ada"), now);
         table.reload();
     }

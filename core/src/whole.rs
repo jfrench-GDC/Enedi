@@ -83,12 +83,24 @@ pub fn keep(ends: &[End]) -> Vec<bool> {
 /// An answer that was left out because it leads nowhere cannot be given either.
 pub fn require_open(session: &Value, choice: &Value) -> Result<(), String> {
     let pause = &session["pause"];
-    let picked = choice["picked"].as_array().map(Vec::as_slice);
-    let Some([picked]) = picked.filter(|_| pause["whole"] == true) else {
+    if pause["whole"] != true {
         return Ok(());
-    };
-    let mut open = pause["options"].as_array().into_iter().flatten();
-    match open.any(|row| row["id"] == *picked) {
+    }
+    // An answer can come as a pick, as an option or as it is. Whichever a step reads
+    // has to be one that is still offered.
+    let mut given: Vec<&Value> = ["option", "value"]
+        .iter()
+        .filter_map(|key| choice.get(key))
+        .collect();
+    match choice.get("picked") {
+        Some(Value::Array(picked)) if picked.len() == 1 => given.extend(picked),
+        Some(other) => given.push(other),
+        None if given.is_empty() => given.push(choice),
+        None => {}
+    }
+    let open = pause["options"].as_array().into_iter().flatten();
+    let open: Vec<&Value> = open.map(|row| &row["id"]).collect();
+    match given.iter().all(|answer| open.contains(answer)) {
         true => Ok(()),
         false => Err(NO_WAY.into()),
     }
@@ -126,6 +138,37 @@ pub fn faults(rule: &Value) -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn an_answer_that_was_left_out_is_refused_however_it_is_given() {
+        let pause = json!({"whole": true, "options": [{"id": "two"}]});
+        let session = json!({ "pause": pause });
+        let all_ways = |id: &str| {
+            [
+                json!({ "option": id }),
+                json!({ "option": id, "actor": "ada" }),
+                json!({ "value": id }),
+                json!({ "picked": [id] }),
+                json!(id),
+            ]
+        };
+        for choice in all_ways("two") {
+            assert!(require_open(&session, &choice).is_ok(), "{choice}");
+        }
+        let mixed = [
+            json!({"option": "three", "picked": ["two"]}),
+            json!({"picked": ["two", "three"]}),
+            json!({"actor": "ada"}),
+            Value::Null,
+        ];
+        for choice in all_ways("three").into_iter().chain(mixed) {
+            assert!(require_open(&session, &choice).is_err(), "{choice}");
+        }
+        // Nothing was left out of an ordinary question.
+        let plain = json!({"pause": {"options": [{"id": "two"}]}});
+        assert!(require_open(&plain, &json!({"option": "three"})).is_ok());
+    }
 
     #[test]
     fn the_best_way_stays_and_so_does_what_nobody_can_judge() {

@@ -78,9 +78,11 @@ impl Runner {
             false => json!({"picked": [option["id"]]}),
         };
         trial.ahead = Some(Ahead::default());
+        // As the copy holds them: a stored state of zero is read as one.
+        let dice = trial.rng.to_value();
         trial.give(&choice);
         let done = trial.drive();
-        trial.end_of(&session["seed_state"], done, looks)
+        trial.end_of(&dice, done, looks)
     }
 
     fn end_of(&self, dice: &Value, done: Result<Value, String>, looks: &mut usize) -> End {
@@ -156,4 +158,32 @@ pub(crate) fn can_finish(session: &Value, procedure: &Value, actor: &str) -> boo
     let dice = trial.rng.to_value();
     let done = trial.begin(&json_str(&procedure["id"]), &json!({}), actor);
     trial.end_of(&dice, done, &mut LOOKS.clone()) != End::Fails
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The numbers of the dice may stand at zero, and that is no throw.
+    #[test]
+    fn dice_that_stand_at_zero_hide_no_dead_end() {
+        let way = |id: &str, value: i64| json!({"id": id, "label": id, "value": value});
+        let wants = json!({"calc": "sub", "of": [{"lit": 0}, {"ref": "way"}]});
+        let steps = json!([
+            {"op": "choice", "as": "way", "type": "number", "prompt": "How much?",
+                "options": [way("one", 1), way("nine", 9)]},
+            {"op": "branch", "when": {"calc": "gt", "of": [{"ref": "way"}, {"lit": 5}]},
+                "then": [{"op": "cancel"}], "else": []},
+            {"op": "set", "name": "left", "type": "number", "value": wants},
+        ]);
+        let act = json!({"id": "act", "label": "Act", "actor": "self", "player_action": true,
+            "whole": true, "inputs": [], "outputs": [], "steps": steps});
+        let session = json!({"document": {"procedures": [act]}, "seed_state": {"state": 1}});
+        let mut runner = Runner::from_session(session).unwrap();
+        runner.rng.state = 0;
+        runner.begin("act", &json!({}), "ada").unwrap();
+        let open = arr(&runner.pause, "options");
+        assert_eq!(open.len(), 1, "{}", runner.pause);
+        assert_eq!(open[0]["id"], "one");
+    }
 }
