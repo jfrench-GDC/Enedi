@@ -142,9 +142,16 @@ pub fn mark_piles(document: &mut Value, seating: &Value) {
 }
 
 /// Whether the player of `own` may act as another character: it is in their
-/// hands, or whoever plays it is away and the book lets them stand in. `away` is
-/// asked about the seat of that player, who can have several characters.
-pub fn may_play(campaign: &Value, own: &str, name: &str, away: impl Fn(&str) -> bool) -> bool {
+/// hands, or whoever plays it is away and the book lets them stand in, one
+/// player at a time. `held` is the seats the host keeps, and `here` tells
+/// whether a connection is at the table.
+pub fn may_play(
+    campaign: &Value,
+    held: &Map<String, Value>,
+    here: impl Fn(&str) -> bool,
+    own: &str,
+    name: &str,
+) -> bool {
     let seating = crate::seat_view::seating(campaign);
     if seating.is_null() {
         return false;
@@ -158,12 +165,17 @@ pub fn may_play(campaign: &Value, own: &str, name: &str, away: impl Fn(&str) -> 
         .into_iter()
         .find(|document| used(document))
         .map_or(&Value::Null, |document| &document["table"]);
-    sits && away(player(&seating, name))
-        && match table["stand_in"].as_str() {
-            Some("anyone") => true,
-            Some("team") => !team[own].is_null() && team[own] == team[name],
-            _ => false,
-        }
+    let lets = |by: &str| match table["stand_in"].as_str() {
+        Some("anyone") => true,
+        Some("team") => !team[by].is_null() && team[by] == team[name],
+        _ => false,
+    };
+    let sitting = |row: &Value| row["connection_id"].as_str().is_some_and(&here);
+    let away = !held.get(player(&seating, name)).is_some_and(sitting);
+    let taken = held
+        .iter()
+        .any(|(by, row)| by != own && row["plays"] == name && sitting(row) && lets(by));
+    sits && away && !taken && lets(own)
 }
 
 /// Why a character's own player cannot act as it, while somebody else plays it.
@@ -526,11 +538,42 @@ mod tests {
         let (mut seating, _) = sat(&book, "1");
         let people = ["a", "b", "c", "d"].map(|seat| json!({"id": seat, "hp": 1}));
         let table = |seating: &Value| json!({"document": book, "seats": people, "session": {"seating": seating.clone()}});
+        // Everyone sits at the table under their own name.
+        let held = |stands: Option<&str>| {
+            let row = |seat: &str| {
+                let plays = (stands == Some(seat)).then_some("c");
+                (
+                    seat.to_string(),
+                    json!({"connection_id": seat, "plays": plays}),
+                )
+            };
+            ["a", "b", "c", "d"]
+                .map(row)
+                .into_iter()
+                .collect::<Map<_, _>>()
+        };
         let may = |seating: &Value, own, gone: &str| {
-            may_play(&table(seating), own, "c", |seat| seat == gone)
+            may_play(&table(seating), &held(None), |who| who != gone, own, "c")
         };
         assert!(may(&seating, "a", "c"));
         assert!(!may(&seating, "b", "c"), "another team");
+
+        // One player at a time, for as long as that one is there and may.
+        let mut open = book.clone();
+        open["table"]["stand_in"] = json!("anyone");
+        let open =
+            json!({"document": open, "seats": people, "session": {"seating": seating.clone()}});
+        let beside = |campaign: &Value, own, by, gone: &[&str]| {
+            let here = |who: &str| who != "c" && !gone.contains(&who);
+            may_play(campaign, &held(Some(by)), here, own, "c")
+        };
+        assert!(beside(&open, "a", "a", &[]));
+        assert!(!beside(&open, "a", "b", &[]), "b stands in already");
+        assert!(beside(&open, "a", "b", &["b"]), "b has left");
+        assert!(
+            beside(&table(&seating), "a", "b", &[]),
+            "b is on another team"
+        );
         seating = change(&book, &seating, &json!({"do": "give"}), "c", "b").unwrap();
         assert!(may(&seating, "b", "c"));
         assert!(!may(&seating, "a", "c"), "it is in another player's hands");

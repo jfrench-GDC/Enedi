@@ -1095,8 +1095,6 @@ fn library_actions(s: &Studio, k: &Kit, book: &Book, entry: Option<&Entry>) -> E
                 .disabled(!ready)
                 .on_press(move |s: &mut Studio| author(s, &book_id, own, draft.clone()))
                 .build(k)
-                .grow(1.0)
-                .h(44.0)
                 .key(if own.is_some() {
                     "chargen-library-edit"
                 } else {
@@ -1121,7 +1119,6 @@ fn library_actions(s: &Studio, k: &Kit, book: &Book, entry: Option<&Entry>) -> E
                         }
                     })
                     .build(k)
-                    .h(44.0)
                     .key("chargen-library-remove"),
             );
         }
@@ -1138,8 +1135,6 @@ fn library_actions(s: &Studio, k: &Kit, book: &Book, entry: Option<&Entry>) -> E
             })
             .on_press(move |s: &mut Studio| author(s, &book_id, None, json!({})))
             .build(k)
-            .grow(1.0)
-            .h(44.0)
             .key("chargen-library-new"),
     )
 }
