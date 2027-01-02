@@ -1034,17 +1034,22 @@ fn conflicts(book: &Journeys, out: &mut Vec<Value>) {
             made("enter", "", deed, steps);
         }
         for one in &conflict.moves {
-            let mut steps = whole(&one.deed, Vec::new());
+            let mut steps = vec![part("hold", id)];
+            steps.extend(whole(&one.deed, Vec::new()));
             let mut step = part("move", id);
             step["move"] = json!(one.deed.id);
             steps.push(step);
             made("move", &one.deed.id, &one.deed, steps);
         }
         if let Some(deed) = &conflict.leaves {
-            made("quit", "", deed, whole(deed, vec![part("quit", id)]));
+            let mut steps = vec![part("hold", id)];
+            steps.extend(whole(deed, vec![part("quit", id)]));
+            made("quit", "", deed, steps);
         }
         if let Some(deed) = &conflict.yields {
-            made("yield", "", deed, whole(deed, vec![part("yield", id)]));
+            let mut steps = vec![part("hold", id)];
+            steps.extend(whole(deed, vec![part("yield", id)]));
+            made("yield", "", deed, steps);
         }
     }
 }

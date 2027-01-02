@@ -8,6 +8,7 @@ use crate::journeys::chains::LONGEST_SETTLE;
 use crate::journeys::state::{self, Guard, State, Table};
 use crate::journeys::{Cost, Effect, Journeys, Who};
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 pub(crate) const FOE_WAITS: &str = "A foe has not acted yet";
@@ -1487,18 +1488,51 @@ impl Runner {
         party: &[String],
     ) -> Result<(), String> {
         for effect in list {
-            let one = std::slice::from_ref(effect);
-            if shared_effect(self, effect) {
-                let actor = party.first().cloned().unwrap_or_else(|| "table".into());
-                self.as_actor(&actor, |runner| {
-                    runner.apply_effects(book, one, &actor, None, 1)
-                })?;
-            } else {
-                for actor in party {
-                    self.as_actor(actor, |runner| {
-                        runner.apply_effects(book, one, actor, None, 1)
-                    })?;
+            self.happens_one(book, effect, party)?;
+        }
+        Ok(())
+    }
+
+    /// One automatic effect: once for the table, once for each running conflict,
+    /// or once for each character.
+    fn happens_one(
+        &mut self,
+        book: &Rc<Journeys>,
+        effect: &Effect,
+        party: &[String],
+    ) -> Result<(), String> {
+        let one = std::slice::from_ref(effect);
+        if let Effect::Conflict { conflict, .. } = effect {
+            let mut seen = BTreeSet::new();
+            for actor in party {
+                if let Some(row) = crate::conflicts::of(&self.journey, actor)
+                    .filter(|row| row.conflict == *conflict)
+                {
+                    if !seen.insert(row.n) {
+                        continue;
+                    }
                 }
+                self.as_actor(actor, |runner| {
+                    runner.apply_effects(book, one, actor, None, 1)
+                })?;
+                if let Some(row) = crate::conflicts::of(&self.journey, actor)
+                    .filter(|row| row.conflict == *conflict)
+                {
+                    seen.insert(row.n);
+                }
+            }
+            return Ok(());
+        }
+        if shared_effect(self, effect) {
+            let actor = party.first().cloned().unwrap_or_else(|| "table".into());
+            self.as_actor(&actor, |runner| {
+                runner.apply_effects(book, one, &actor, None, 1)
+            })?;
+        } else {
+            for actor in party {
+                self.as_actor(actor, |runner| {
+                    runner.apply_effects(book, one, actor, None, 1)
+                })?;
             }
         }
         Ok(())
@@ -1545,6 +1579,7 @@ impl Runner {
             .map(|rows| rows.keys().cloned().collect())
             .unwrap_or_default();
         everyone.sort();
+        let mut climate_conflicts = BTreeSet::new();
         for actor in everyone {
             let seated = party.contains(&actor);
             if !seated
@@ -1557,12 +1592,17 @@ impl Runner {
                 continue;
             }
             let mut due: Vec<Effect> = Vec::new();
-            if seated {
-                let climate = state::climate_of(&book, &self.journey, &actor);
-                if let Some(row) = book.climates.iter().find(|row| row.id == climate) {
-                    due.extend(row.each_turn.iter().cloned());
-                }
-            }
+            let climate = if seated {
+                state::climate_of(&book, &self.journey, &actor)
+            } else {
+                String::new()
+            };
+            let weather = book
+                .climates
+                .iter()
+                .find(|row| row.id == climate)
+                .map(|row| row.each_turn.clone())
+                .unwrap_or_default();
             for row in &book.statuses {
                 if Table::afflicted(self, &row.id, &actor) {
                     due.extend(row.each_turn.iter().cloned());
@@ -1578,6 +1618,25 @@ impl Runner {
                 }
             }
             self.as_actor(&actor, |runner| {
+                for effect in &weather {
+                    if let Effect::Conflict { conflict, .. } = effect {
+                        if let Some(row) = crate::conflicts::of(&runner.journey, &actor)
+                            .filter(|row| row.conflict == *conflict)
+                        {
+                            if !climate_conflicts.insert((climate.clone(), row.n)) {
+                                continue;
+                            }
+                        }
+                    }
+                    runner.apply_effects(&book, std::slice::from_ref(effect), &actor, None, 1)?;
+                    if let Effect::Conflict { conflict, .. } = effect {
+                        if let Some(row) = crate::conflicts::of(&runner.journey, &actor)
+                            .filter(|row| row.conflict == *conflict)
+                        {
+                            climate_conflicts.insert((climate.clone(), row.n));
+                        }
+                    }
+                }
                 runner.apply_effects(&book, &due, &actor, None, 1)?;
                 for row in &book.tokens {
                     if row.fades > 0 && state::tokens(&runner.journey, &actor, &row.id) > 0 {
@@ -1618,23 +1677,15 @@ impl Runner {
             }
             self.tell(&beat.says);
             for effect in &beat.gives {
-                let one = std::slice::from_ref(effect);
-                if shared_effect(self, effect) {
-                    // The table's own effect needs one character who qualifies.
-                    if let Some(actor) = party.iter().find(|actor| ready(self, actor)) {
-                        self.as_actor(actor, |runner| {
-                            runner.apply_effects(&book, one, actor, None, 1)
-                        })?;
-                    }
-                } else {
-                    for actor in &party {
-                        if ready(self, actor) {
-                            self.as_actor(actor, |runner| {
-                                runner.apply_effects(&book, one, actor, None, 1)
-                            })?;
-                        }
-                    }
+                let ready_now: Vec<String> = party
+                    .iter()
+                    .filter(|actor| ready(self, actor))
+                    .cloned()
+                    .collect();
+                if ready_now.is_empty() {
+                    continue;
                 }
+                self.happens_one(&book, effect, &ready_now)?;
             }
         }
         self.as_actor("table", |runner| runner.settle_journey())

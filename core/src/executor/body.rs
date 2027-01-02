@@ -229,7 +229,7 @@ impl Runner {
         for key in ["wounds", "abilities", "done", "careers", "marks"] {
             *state::nested(&mut self.journey, key, actor) = Value::Null;
         }
-        crate::conflicts::forget(&mut self.journey, actor);
+        self.conflict_leaves(book, actor)?;
         crate::projects::forget(&mut self.journey, actor);
         crate::powers::forget(&mut self.journey, actor);
         if let Some(held) = state::nested(&mut self.journey, "tokens", actor).as_object_mut() {

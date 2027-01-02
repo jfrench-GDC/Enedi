@@ -6,6 +6,18 @@ use crate::journeys::state;
 use crate::journeys::{Effect, Journeys};
 
 impl Runner {
+    fn held_conflict(&self, id: &str, actor: &str, now: Option<Running>) -> Option<Running> {
+        let marked = self.heard("which");
+        let n = if marked.is_empty() {
+            now.map(|row| row.n)
+        } else {
+            marked.parse().ok()
+        }?;
+        conflicts::running(&self.journey)
+            .into_iter()
+            .find(|row| row.n == n && row.conflict == id && row.who.iter().any(|one| one == actor))
+    }
+
     /// Steps towards either end, and the end itself once it is reached.
     pub(super) fn conflict_steps(
         &mut self,
@@ -72,7 +84,12 @@ impl Runner {
         Ok(())
     }
 
-    fn goes_back(&mut self, book: &Rc<Journeys>, row: &Running, one: &str) -> Result<(), String> {
+    pub(super) fn goes_back(
+        &mut self,
+        book: &Rc<Journeys>,
+        row: &Running,
+        one: &str,
+    ) -> Result<(), String> {
         let Some(place) = row.from.get(one).filter(|at| book.place(at).is_some()) else {
             return Ok(());
         };
@@ -85,21 +102,59 @@ impl Runner {
         self.as_actor(one, |runner| runner.apply_effects(book, &go, one, None, 1))
     }
 
+    /// Take this character out, send them back if the conflict returns, and end
+    /// it when nobody is left.
+    pub(super) fn conflict_leaves(
+        &mut self,
+        book: &Rc<Journeys>,
+        actor: &str,
+    ) -> Result<(), String> {
+        let Some(row) = conflicts::of(&self.journey, actor) else {
+            return Ok(());
+        };
+        let Some(conflict) = conflicts::conflict(book, &row.conflict) else {
+            conflicts::forget(&mut self.journey, actor);
+            return Ok(());
+        };
+        conflicts::forget(&mut self.journey, actor);
+        if conflict.returns {
+            self.goes_back(book, &row, actor)?;
+        }
+        self.conflict_settles(book, row.n)
+    }
+
     /// A turn ended: what presses comes nearer, and nobody has moved yet.
     pub(super) fn conflicts_turn(&mut self, book: &Rc<Journeys>) -> Result<(), String> {
         for was in conflicts::running(&self.journey) {
             let Some(conflict) = conflicts::conflict(book, &was.conflict) else {
                 continue;
             };
-            let well = |one: &String| body::life(&self.journey, one) == Life::Well;
-            let who: Vec<String> = was.who.iter().filter(|one| well(one)).cloned().collect();
+            let fallen: Vec<String> = was
+                .who
+                .iter()
+                .filter(|one| body::life(&self.journey, one) != Life::Well)
+                .cloned()
+                .collect();
+            for one in &fallen {
+                self.conflict_leaves(book, one)?;
+            }
+            let Some(now) = conflicts::running(&self.journey)
+                .into_iter()
+                .find(|row| row.n == was.n)
+            else {
+                continue;
+            };
             conflicts::change(&mut self.journey, was.n, |row| {
-                row.who.clone_from(&who);
                 row.moved.clear();
                 row.turns += 1;
             });
-            self.happens_to(book, &conflict.each_turn, &who)?;
-            self.conflict_steps(book, was.n, 0, conflict.presses)?;
+            self.happens_to(book, &conflict.each_turn, &now.who)?;
+            if conflicts::running(&self.journey)
+                .iter()
+                .any(|row| row.n == was.n)
+            {
+                self.conflict_steps(book, was.n, 0, conflict.presses)?;
+            }
         }
         Ok(())
     }
@@ -139,6 +194,11 @@ impl Runner {
                 conflicts::begin(book, &mut self.journey, conflict, &actor);
                 self.tell(&format!("{who} begins: {}", conflict.label));
             }
+            "hold" => {
+                if let Some(row) = &now {
+                    self.note("which", json!(row.n.to_string()), "text");
+                }
+            }
             "which" => {
                 let rows = conflicts::beside(book, &self.journey, &actor, id).into_iter();
                 let named = |row: Running| {
@@ -153,18 +213,24 @@ impl Runner {
             }
             "enter" => {
                 let n = self.heard("which").parse().unwrap_or(0);
-                let mut rows = conflicts::running(&self.journey);
-                if let Some(row) = rows.iter_mut().find(|row| row.n == n) {
-                    conflicts::enter(book, &self.journey, row, &actor);
-                    conflicts::keep(&mut self.journey, &rows);
-                    self.tell(&format!("{who} joins: {}", conflict.label));
+                let free = conflicts::of(&self.journey, &actor).is_none();
+                let beside = conflicts::beside(book, &self.journey, &actor, id);
+                let same = beside.iter().any(|row| row.n == n);
+                if free && same {
+                    let mut rows = conflicts::running(&self.journey);
+                    if let Some(row) = rows.iter_mut().find(|row| row.n == n) {
+                        conflicts::enter(book, &self.journey, row, &actor);
+                        conflicts::keep(&mut self.journey, &rows);
+                        self.tell(&format!("{who} joins: {}", conflict.label));
+                    }
                 }
             }
             "move" => {
                 let made = step["move"].as_str().unwrap_or("");
                 let made = conflict.moves.iter().find(|row| row.deed.id == made);
                 // What the move did may have ended it already.
-                let (Some(made), Some(row)) = (made, now) else {
+                let (Some(made), Some(row)) = (made, self.held_conflict(id, &actor, now.clone()))
+                else {
                     return Ok("next");
                 };
                 let checked = made.deed.check.is_some();
@@ -182,8 +248,8 @@ impl Runner {
                 self.conflict_steps(book, row.n, wins, loses)?;
             }
             "quit" => {
-                if let Some(row) = now {
-                    conflicts::forget(&mut self.journey, &actor);
+                if let Some(row) = self.held_conflict(id, &actor, now.clone()) {
+                    conflicts::leave(&mut self.journey, row.n, &actor);
                     self.tell(&format!("{who} gets out: {}", conflict.label));
                     if row.who.len() == 1 {
                         self.conflict_ends(book, row.n, Over::Left, std::slice::from_ref(&actor))?;
@@ -194,7 +260,7 @@ impl Runner {
                 }
             }
             "yield" => {
-                if let Some(row) = now {
+                if let Some(row) = self.held_conflict(id, &actor, now.clone()) {
                     self.conflict_ends(book, row.n, Over::Left, &row.who)?;
                 }
             }

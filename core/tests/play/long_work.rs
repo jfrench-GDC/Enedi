@@ -174,3 +174,98 @@ fn work_that_cannot_be_done_is_not_published() {
         assert!(found.contains(why), "{why}: {found}");
     }
 }
+
+/// A stage that advances the same project must not pay later stages or finish twice.
+#[test]
+fn a_stage_that_advances_the_same_project_pays_once() {
+    let table = open(
+        json!({"projects": [{
+            "id": "boat", "label": "Mend the boat", "common": true, "length": 4, "adds": 2,
+            "work": {"label": "Work on the boat"},
+            "stages": [
+                {"at": 2, "label": "It floats",
+                 "gives": [{"do": "project", "project": "boat", "by": 2}]},
+                {"at": 3, "label": "The seams hold", "gives": [change("store", 1, "self")]}
+            ],
+            "finished": [change("coin", 5, "self")]
+        }]}),
+        Dice::from([]),
+    );
+    let said = table.play("ada", "labour-boat", &[]);
+    assert_eq!(
+        said["says"],
+        json!([
+            "Mend the boat: It floats",
+            "Mend the boat: The seams hold",
+            "Finished: Mend the boat"
+        ])
+    );
+    table.reload();
+    assert_eq!(
+        shown(&table, "ada", "projects"),
+        json!(["Mend the boat, finished"])
+    );
+    assert_eq!(table.value("ada", "store"), 6);
+    assert_eq!(table.value("ada", "coin"), 8);
+    assert_eq!(table.value("bo", "coin"), 8);
+    table.replays();
+}
+
+#[test]
+fn a_stage_nested_advance_does_not_repay_later_rewards() {
+    let table = open(
+        json!({"projects": [{
+            "id": "boat", "label": "Mend the boat", "common": true, "length": 5, "adds": 4,
+            "work": {"label": "Work on the boat"},
+            "stages": [
+                {"at": 2, "label": "It floats",
+                 "gives": [{"do": "project", "project": "boat", "by": 1}]},
+                {"at": 4, "label": "The seams hold", "gives": [change("store", 1, "self")]}
+            ],
+            "finished": [change("coin", 5, "self")]
+        }]}),
+        Dice::from([]),
+    );
+    let said = table.play("ada", "labour-boat", &[]);
+    assert_eq!(
+        said["says"],
+        json!([
+            "Mend the boat: It floats",
+            "Mend the boat: The seams hold",
+            "Finished: Mend the boat"
+        ])
+    );
+    assert_eq!(
+        shown(&table, "ada", "projects"),
+        json!(["Mend the boat, finished"])
+    );
+    assert_eq!(table.value("ada", "store"), 6);
+    assert_eq!(table.value("ada", "coin"), 8);
+    table.replays();
+}
+
+/// Ending time away in `each_part` must not open the next part.
+#[test]
+fn ending_time_away_in_a_part_does_not_reopen_it() {
+    let table = open(
+        json!({
+            "time_away": {"label": "Week", "begins": {"label": "Go home"}, "parts": 3, "each": 1,
+                "each_part": [{"do": "away", "ends": true}],
+                "returns": {"label": "Go back"},
+                "back": [change("coin", -1, "self")]}
+        }),
+        Dice::from([]),
+    );
+    table.play("ada", "away-time", &[]);
+    table.play("ada", "rest-time", &[]);
+    table.play("bo", "rest-time", &[]);
+    table.reload();
+    assert!(
+        shown(&table, "ada", "away").is_null(),
+        "{}",
+        shown(&table, "ada", "away")
+    );
+    assert_eq!(table.value("ada", "coin"), 2);
+    assert_eq!(table.value("bo", "coin"), 2);
+    table.replays();
+}

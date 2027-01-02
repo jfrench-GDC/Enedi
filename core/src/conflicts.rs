@@ -202,8 +202,11 @@ pub(crate) fn begin(book: &Journeys, state: &mut State, conflict: &Conflict, act
         return;
     }
     let mut rows = running(state);
+    let held = state.get("conflict_n").and_then(Value::as_i64).unwrap_or(0);
+    let n = held.max(rows.iter().map(|row| row.n).max().unwrap_or(0)) + 1;
+    state.insert("conflict_n".into(), json!(n));
     let mut row = Running {
-        n: rows.iter().map(|row| row.n).max().unwrap_or(0) + 1,
+        n,
         conflict: conflict.id.clone(),
         win: conflict.win.from,
         lose: conflict.lose.as_ref().map_or(0, |row| row.from),
@@ -273,8 +276,13 @@ pub(crate) fn over(conflict: &Conflict, row: &Running) -> Option<Over> {
 /// Somebody is out of whatever they were in.
 pub(crate) fn forget(state: &mut State, actor: &str) {
     if let Some(row) = of(state, actor) {
-        change(state, row.n, |row| row.who.retain(|one| one != actor));
+        leave(state, row.n, actor);
     }
+}
+
+/// Somebody is out of this one, if they are still in it.
+pub(crate) fn leave(state: &mut State, n: i64, actor: &str) {
+    change(state, n, |row| row.who.retain(|one| one != actor));
 }
 
 fn the_move<'a>(conflict: &'a Conflict, id: &str) -> Option<&'a Move> {

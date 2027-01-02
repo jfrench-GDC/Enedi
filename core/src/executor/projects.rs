@@ -14,6 +14,7 @@ impl Runner {
         &mut self,
         book: &Rc<Journeys>,
         row: &Project,
+        actor: &str,
         mut now: Begun,
         by: i64,
     ) -> Result<(), String> {
@@ -21,27 +22,47 @@ impl Runner {
             return Ok(());
         }
         now.steps = now.steps.saturating_add(by).clamp(0, row.length);
-        let was = now.furthest;
-        now.furthest = was.max(now.steps);
-        now.finished = now.steps == row.length;
-        if now.finished {
+        if now.steps == row.length {
             now.helpers.clear();
         }
         let who = match now.owner.as_str() {
             "" => state::party(&self.journey),
             one => vec![one.to_string()],
         };
-        let (steps, finished) = (now.steps, now.finished);
         projects::keep(&mut self.journey, now);
-        for stage in &row.stages {
-            if stage.at > was && stage.at <= steps {
-                self.tell(&format!("{}: {}", row.label, stage.label));
-                self.happens_to(book, &stage.gives, &who)?;
+        loop {
+            let Some(live) = projects::of(&self.journey, row, actor) else {
+                return Ok(());
+            };
+            if live.finished {
+                return Ok(());
             }
+            let Some(stage) = row
+                .stages
+                .iter()
+                .filter(|stage| stage.at > live.furthest && stage.at <= live.steps)
+                .min_by_key(|stage| stage.at)
+            else {
+                break;
+            };
+            let mut claimed = live;
+            claimed.furthest = claimed.furthest.max(stage.at);
+            projects::keep(&mut self.journey, claimed);
+            self.tell(&format!("{}: {}", row.label, stage.label));
+            self.happens_to(book, &stage.gives, &who)?;
         }
-        if finished {
+        let Some(mut live) = projects::of(&self.journey, row, actor) else {
+            return Ok(());
+        };
+        live.furthest = live.furthest.max(live.steps);
+        if live.steps == row.length && !live.finished {
+            live.finished = true;
+            live.helpers.clear();
+            projects::keep(&mut self.journey, live);
             self.tell(&format!("Finished: {}", row.label));
             self.happens_to(book, &row.finished, &who)?;
+        } else {
+            projects::keep(&mut self.journey, live);
         }
         Ok(())
     }
@@ -67,7 +88,7 @@ impl Runner {
         } else if resume {
             now.halted = false;
         }
-        self.project_steps(book, row, now, by)
+        self.project_steps(book, row, actor, now, by)
     }
 
     pub(super) fn away_by_rule(&mut self, book: &Rc<Journeys>, ends: bool) -> Result<(), String> {
@@ -107,6 +128,9 @@ impl Runner {
         projects::release(&mut self.journey);
         let party = state::party(&self.journey);
         self.happens_to(book, &row.each_part, &party)?;
+        if projects::away(&self.journey).is_none() {
+            return Ok(());
+        }
         if row.parts > 0 && now.part >= row.parts {
             return self.away_by_rule(book, true);
         }
@@ -177,7 +201,7 @@ impl Runner {
                             true => row.adds + row.helped * hands,
                             false => -row.slips,
                         };
-                        self.project_steps(book, row, now, by)?;
+                        self.project_steps(book, row, &actor, now, by)?;
                     }
                     other => return Err(format!("unknown project step {other}")),
                 }

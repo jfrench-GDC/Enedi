@@ -263,3 +263,214 @@ fn a_shipped_game_has_a_chase_and_a_watchfire() {
     assert!(told(&table).is_null());
     table.replays();
 }
+
+fn together_hearing(more: Value) -> Value {
+    let base = json!({
+        "id": "hearing", "label": "The hearing", "together": true,
+        "begins": {"label": "Open the hearing"},
+        "joins": {"label": "Sit in"},
+        "win": {"label": "Persuaded", "from": 0, "to": 9},
+        "lose": {"label": "Bored", "from": 0, "to": 9},
+        "moves": [{"id": "plead", "label": "Plead", "wins": 1}],
+        "leaves": {"label": "Step out"},
+        "presses": 1
+    });
+    json!({"conflicts": [merged(base, more)]})
+}
+
+/// A together conflict is one row. Automatic wins land once, not once a member.
+#[test]
+fn a_shared_conflict_moves_once_when_the_table_acts() {
+    let section = merged(
+        together_hearing(json!({
+            "each_turn": [{"do": "conflict", "conflict": "hearing", "wins": 1}]
+        })),
+        json!({
+            "beats": [{"id": "bell", "label": "The bell", "turns": 1,
+                       "gives": [{"do": "conflict", "conflict": "hearing", "wins": 1}]}],
+            "climates": [{"id": "storm", "each_turn": [
+                {"do": "conflict", "conflict": "hearing", "wins": 1}]}],
+            "doings": [{"id": "summon", "label": "Be summoned",
+                        "gives": [{"do": "conflict", "conflict": "hearing", "begin": true}]}]
+        }),
+    );
+    let shelf = Shelf::new();
+    let way = |id: &str, to: &str| json!([{"id": id, "label": "Climb", "to": to}]);
+    let places = json!({"places": {
+        "quay": {"name": "The quay", "climate": "storm", "connections": way("up", "hill")},
+        "hill": {"name": "The hill", "climate": "storm", "connections": way("down", "quay")}}});
+    let document = journey_book(
+        &merged(json!({"travel": {"start": "quay"}}), section),
+        json!({}),
+    );
+    let id = publish(&shelf, "book", &document, json!({"world": places}));
+    let table = at_quay(&shelf, &id, json!({}), Dice::from([]));
+    table.play("ada", "do-summon", &[]);
+    assert_eq!(
+        told(&table),
+        json!(["The hearing: Ada, Bo. Persuaded 0, to 9. Bored 0, to 9"])
+    );
+    table.end_turn();
+    // each_turn, the beat and the storm each add 1, once for the shared row.
+    assert_eq!(
+        told(&table),
+        json!(["The hearing: Ada, Bo. Persuaded 3, to 9. Bored 1, to 9"])
+    );
+    table.replays();
+
+    // Split groups still each take a personal beat.
+    let split = open(
+        merged(
+            chase(json!({})),
+            json!({"beats": [{"id": "gust", "label": "A gust", "turns": 1,
+                              "gives": [{"do": "conflict", "conflict": "chase", "wins": 1}]}]}),
+        ),
+        Dice::from([]),
+    );
+    split.play("ada", "begin-chase", &[]);
+    split.play("bo", "begin-chase", &[]);
+    split.end_turn();
+    assert_eq!(
+        told(&split),
+        json!([
+            "The chase: Ada. Ahead by 1, to 4. Behind you 2, to 0",
+            "The chase: Bo. Ahead by 1, to 4. Behind you 2, to 0"
+        ])
+    );
+    split.replays();
+}
+
+/// A move that ends this conflict and begins another must not score on the new one.
+#[test]
+fn a_replaced_conflict_does_not_take_the_old_move() {
+    let table = open(
+        json!({"conflicts": [{
+            "id": "chase", "label": "The chase",
+            "begins": {"label": "Run for it"},
+            "win": {"label": "Ahead by", "from": 0, "to": 2},
+            "lose": {"label": "Behind you", "from": 4, "to": 0},
+            "moves": [{"id": "burst", "label": "Burst", "wins": 1, "gives": [
+                {"do": "conflict", "conflict": "chase", "wins": 2},
+                {"do": "conflict", "conflict": "chase", "begin": true}]}],
+            "leaves": {"label": "Hide"},
+            "presses": 1,
+            "won": [change("grit", 1, "self")]
+        }]}),
+        Dice::from([]),
+    );
+    table.play("ada", "begin-chase", &[]);
+    table.play("ada", "move-chase-burst", &[]);
+    assert_eq!(table.value("ada", "grit"), 7);
+    assert_eq!(
+        told(&table),
+        json!(["The chase: Ada. Ahead by 0, to 2. Behind you 4, to 0"])
+    );
+    table.replays();
+}
+
+/// Joining still has to find the actor free, beside the same conflict.
+#[test]
+fn a_join_does_not_put_somebody_in_two_conflicts() {
+    let table = open(
+        json!({"conflicts": [
+            {"id": "chase", "label": "The chase",
+             "begins": {"label": "Run for it"},
+             "joins": {"label": "Run with them", "gives": [
+                 {"do": "conflict", "conflict": "hearing", "begin": true}]},
+             "win": {"label": "Ahead by", "from": 0, "to": 4},
+             "lose": {"label": "Behind you", "from": 3, "to": 0},
+             "moves": [{"id": "sprint", "label": "Sprint", "wins": 1}],
+             "leaves": {"label": "Hide"}, "presses": 1},
+            {"id": "hearing", "label": "The hearing",
+             "begins": {"label": "Open the hearing"},
+             "win": {"label": "Persuaded", "from": 0, "to": 9},
+             "lose": {"label": "Bored", "from": 0, "to": 9},
+             "moves": [{"id": "plead", "label": "Plead", "wins": 1}],
+             "leaves": {"label": "Step out"}, "presses": 1}
+        ]}),
+        Dice::from([]),
+    );
+    table.play("ada", "begin-chase", &[]);
+    table.play("bo", "enter-chase", &[]);
+    table.reload();
+    assert_eq!(
+        told(&table),
+        json!([
+            "The chase: Ada. Ahead by 0, to 4. Behind you 3, to 0",
+            "The hearing: Bo. Persuaded 0, to 9. Bored 0, to 9"
+        ])
+    );
+    table.play("bo", "quit-hearing", &[]);
+    assert_eq!(table.offer("bo", "travel-quay-hill")["blocked"], "");
+    table.replays();
+}
+
+/// Somebody who falls out of a returning conflict is sent back to where they entered.
+#[test]
+fn a_fallen_member_goes_back_when_the_conflict_returns() {
+    let table = open(
+        json!({
+            "body": {"health": "coin", "turns": 2},
+            "conflicts": [{
+                "id": "hearing", "label": "The hearing", "together": true, "returns": true,
+                "begins": {"label": "Open the hearing"},
+                "win": {"label": "Persuaded", "from": 0, "to": 9},
+                "lose": {"label": "Bored", "from": 0, "to": 9},
+                "moves": [{"id": "plead", "label": "Plead", "wins": 1,
+                           "gives": [{"do": "go", "place": "hill"}]}],
+                "leaves": {"label": "Step out"},
+                "presses": 1
+            }],
+            "doings": [{"id": "fall", "label": "Fall",
+                        "gives": [{"do": "change", "resource": "coin", "by": -9}]}]
+        }),
+        Dice::from([]),
+    );
+    table.play("ada", "begin-hearing", &[]);
+    table.play("ada", "move-hearing-plead", &[]);
+    assert_eq!(table.panel("ada")["journey"]["place"]["id"], "hill");
+    table.play("ada", "do-fall", &[]);
+    table.end_turn();
+    table.reload();
+    assert_eq!(table.panel("ada")["journey"]["place"]["id"], "quay");
+    assert_eq!(
+        told(&table),
+        json!(["The hearing: Bo. Persuaded 1, to 9. Bored 1, to 9"])
+    );
+    table.replays();
+}
+
+/// The last member succeeding leaves nobody in the conflict, so it ends at once.
+#[test]
+fn the_last_succession_ends_an_empty_conflict() {
+    let table = open(
+        json!({
+            "body": {"health": "coin", "turns": 0},
+            "heirs": [{"id": "child", "label": "Their child"}],
+            "conflicts": [{
+                "id": "chase", "label": "The chase",
+                "begins": {"label": "Run for it"},
+                "win": {"label": "Ahead by", "from": 0, "to": 4},
+                "lose": {"label": "Behind you", "from": 3, "to": 0},
+                "moves": [{"id": "sprint", "label": "Sprint", "wins": 1}],
+                "leaves": {"label": "Hide"},
+                "presses": 1,
+                "left": [change("coin", -1, "self")]
+            }],
+            "doings": [{"id": "fall", "label": "Fall",
+                        "gives": [{"do": "change", "resource": "coin", "by": -9}]}]
+        }),
+        Dice::from([]),
+    );
+    table.play("ada", "begin-chase", &[]);
+    table.play("ada", "do-fall", &[]);
+    table.play("ada", "follow-heir", &["Their child"]);
+    table.reload();
+    assert!(told(&table).is_null(), "{}", told(&table));
+    table.play("ada", "begin-chase", &[]);
+    assert_eq!(
+        told(&table),
+        json!(["The chase: Their child. Ahead by 0, to 4. Behind you 3, to 0"])
+    );
+    table.replays();
+}
