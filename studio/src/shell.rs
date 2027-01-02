@@ -155,7 +155,7 @@ fn has_inspector(s: &Studio) -> bool {
             !s.rules_mine && (s.shop_pick.is_some() || s.platform.store.pick.is_some())
         }
         Surface::Rules => match s.design_tool() {
-            Some(DesignTool::Overview) => false,
+            Some(DesignTool::Overview | DesignTool::Review) => false,
             Some(DesignTool::Engine) => {
                 crate::procedure_ui::pane(s) != "procedures" || crate::procedure_ui::inspects(s)
             }

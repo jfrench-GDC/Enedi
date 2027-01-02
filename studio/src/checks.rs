@@ -84,7 +84,11 @@ impl Studio {
         let mut out = Vec::new();
         out.extend(engine_check(book));
         if book.name.trim().is_empty() {
-            out.push(check(Level::Fail, "The ruleset has no name.", None));
+            out.push(check(
+                Level::Fail,
+                "The ruleset has no name.",
+                Some(DesignTool::Overview),
+            ));
         }
         if book.credit.designer.trim().is_empty() && book.credit.author.trim().is_empty() {
             out.push(check(
@@ -337,7 +341,8 @@ impl Studio {
                 "builtin" | "declarative" | "authored"
             );
         let cast = count(DesignTool::Characters);
-        let objects = count(DesignTool::Kit);
+        // The menu count leaves cards out; the guide counts them as kit.
+        let objects = count(DesignTool::Kit) + book.kit.table("cards").len();
         let world = book.world.as_object().is_some_and(|map| !map.is_empty());
         let done = |is: bool, otherwise: Progress| if is { Progress::Done } else { otherwise };
         let blocked = self
@@ -516,7 +521,10 @@ pub fn list(s: &Studio, k: &Kit) -> El {
             line = line.child(
                 Button::new(format!("Open {}", tool.label()))
                     .variant(ButtonVariant::Outline)
-                    .on_press(move |s: &mut Studio| s.show_design(tool))
+                    .on_press(move |s: &mut Studio| {
+                        crate::find::remember(s);
+                        s.show_design(tool);
+                    })
                     .build(k)
                     .key(format!("check-fix-{index}")),
             );
@@ -535,6 +543,29 @@ mod tests {
         let mut s = Studio::sample();
         s.duplicate_ruleset("dicebound");
         s
+    }
+
+    #[test]
+    fn a_kit_of_cards_alone_counts_and_a_missing_name_opens_overview() {
+        let mut s = fork();
+        let id = s.book.clone().unwrap();
+        let book = s.books.iter_mut().find(|book| book.id == id).unwrap();
+        for kind in ["items", "npcs", "enemies", "puzzles", "tokens"] {
+            book.kit.table_mut(kind).clear();
+        }
+        book.kit
+            .table_mut("cards")
+            .insert("ace".into(), serde_json::json!({"name": "Ace"}));
+        book.name.clear();
+        let kit = s
+            .build_steps()
+            .into_iter()
+            .find(|step| step.tool == DesignTool::Kit)
+            .unwrap();
+        assert_eq!(kit.progress, Progress::Done, "{kit:?}");
+        assert!(s.ruleset_checks().iter().any(|c| c.level == Level::Fail
+            && c.text.contains("no name")
+            && c.fix == Some(DesignTool::Overview)));
     }
 
     #[test]
