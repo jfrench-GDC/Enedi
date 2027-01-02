@@ -82,8 +82,8 @@ pub(super) const STEPS: &[(&str, &str)] = &[
     ("condition", "Apply or remove a condition"),
     ("effect", "Start a lasting effect"),
     ("choice", "Ask a player to choose"),
-    ("wait", "Open a window for another procedure"),
-    ("call", "Run another procedure"),
+    ("wait", "Open a window for another action"),
+    ("call", "Run another action"),
     ("branch", "Add a branch"),
     ("repeat", "Repeat some steps"),
     ("target", "Choose who a step is about"),
@@ -213,7 +213,7 @@ pub(super) fn entries(op: &str) -> &'static [Entry] {
         ],
         "cancel" => &[
             entry!("refund", "Give back", Special),
-            entry!("stop", "Stop the procedure here", Flag(true)),
+            entry!("stop", "Stop the action here", Flag(true)),
         ],
         "place" | "amend" => &[
             entry!("label", "Card name", Words),
@@ -349,10 +349,10 @@ fn nested_entries(op: &str) -> &'static [Entry] {
         "choice" => &[entry!("prompt", "Question", Words)],
         "wait" => &[
             entry!("kind", "When", One(WINDOWS)),
-            entry!("procedure", "Procedure", Pick(Of::Procedures)),
+            entry!("procedure", "Action", Pick(Of::Procedures)),
             entry!("optional", "Can be passed", Flag(false)),
         ],
-        "call" => &[entry!("procedure", "Procedure", Pick(Of::Procedures))],
+        "call" => &[entry!("procedure", "Action", Pick(Of::Procedures))],
         _ => &[],
     }
 }
@@ -374,8 +374,8 @@ fn common(op: &str) -> Vec<&'static Entry> {
         "scope",
         "Where the result is kept",
         One(&[
-            ("procedure", "This procedure"),
-            ("parent", "The procedure that called this one"),
+            ("procedure", "This action"),
+            ("parent", "The action that called this one"),
             ("turn", "This turn"),
             ("encounter", "This encounter"),
             ("session", "This session"),
@@ -386,7 +386,7 @@ fn common(op: &str) -> Vec<&'static Entry> {
         "lifetime",
         "How long it is kept",
         One(&[
-            ("temporary", "Until the procedure ends"),
+            ("temporary", "Until the action ends"),
             ("retained", "Until it is replaced"),
             ("persistent", "In the saved game"),
         ]),
@@ -1067,7 +1067,7 @@ impl Editor<'_> {
                 Of::Cards => "Add a card on the Cards tab, then choose it here.",
                 Of::Dice => "Add a die on the Dice tab, then choose it here.",
                 Of::Conditions => "Press New condition, then choose it here.",
-                Of::Procedures => "Add another procedure, then choose it here.",
+                Of::Procedures => "Add another action, then choose it here.",
                 Of::Facts => "Add a fact on the Tracks tab, then choose it here.",
                 Of::Results => "Add a roll earlier in this path.",
                 Of::Tokens => "Draw a token earlier in this path.",
@@ -1492,7 +1492,7 @@ impl Editor<'_> {
         ));
         panel.child(shell::prose(
             self.k,
-            &format!("That permission applies to this {noun} in every procedure."),
+            &format!("That permission applies to this {noun} in every action."),
         ))
     }
 
@@ -1958,9 +1958,9 @@ impl Editor<'_> {
             return panel.child(shell::prose(
                 self.k,
                 if callee.is_some() {
-                    "This procedure needs no values from here."
+                    "This action needs no values from here."
                 } else {
-                    "Choose the procedure to run first."
+                    "Choose the action to run first."
                 },
             ));
         }

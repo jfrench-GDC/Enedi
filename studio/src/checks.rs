@@ -1,8 +1,7 @@
 //! "Ready to play?": what a ruleset still lacks, read from the ruleset itself. Each line says
 //! what is wrong and, where a Design tool fixes it, opens that tool.
 
-use rune::{El, col, text};
-use rune_kit::shell::SidebarRow;
+use rune::{El, col, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 use serde_json::Value;
 
@@ -104,8 +103,8 @@ impl Studio {
         if !has_cast {
             out.push(check(
                 Level::Warn,
-                "No premade characters to start from.",
-                None,
+                "No ready-made characters to start from.",
+                Some(DesignTool::Characters),
             ));
         }
         if out.iter().all(|c| c.level == Level::Ok) {
@@ -226,7 +225,7 @@ impl Studio {
             out.push(check(
                 Level::Fail,
                 format!(
-                    "{} an item the Kit does not have.",
+                    "{} an item that does not exist.",
                     plural(missing_grant, "effect grants", "effects grant")
                 ),
                 Some(DesignTool::Kit),
@@ -245,7 +244,7 @@ impl Studio {
             out.push(check(
                 Level::Fail,
                 format!(
-                    "{} opened by an item the Kit does not have.",
+                    "{} opened by an item that does not exist.",
                     plural(lockless, "puzzle is", "puzzles are")
                 ),
                 Some(DesignTool::Kit),
@@ -273,43 +272,48 @@ fn engine_check(book: &Book) -> Option<Check> {
         ),
         "" => {
             if has_procedures(book) {
-                check(Level::Ok, "Runs from the procedures on this ruleset.", None)
+                check(Level::Ok, "Runs from the actions on this ruleset.", None)
             } else {
                 check(
                     Level::Warn,
-                    "Add a procedure before this ruleset can start a game.",
+                    "Add an action before this ruleset can start a game.",
                     Some(DesignTool::Engine),
                 )
             }
         }
+        _ if has_procedures(book) => {
+            check(Level::Ok, "Runs from the actions on this ruleset.", None)
+        }
         "book_only" => check(
             Level::Warn,
-            "Book only: no engine is set, so it cannot start a game.",
+            "It has no actions yet, so it cannot start a game.",
             Some(DesignTool::Engine),
         ),
         _ => check(
             Level::Warn,
-            "Reference only: no engine is set, so it cannot start a game.",
+            "It has no actions yet, so it cannot start a game.",
             Some(DesignTool::Engine),
         ),
     })
 }
 
-/// Where a build step takes you.
+/// How far along one part of a ruleset is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Where {
-    Tool(DesignTool),
-    /// A Table settings tab.
-    Tab(&'static str),
-    Book,
+pub enum Progress {
+    Done,
+    /// It works as it stands. The author may still change it.
+    Ready,
+    Optional,
+    Todo,
 }
 
 #[derive(Clone, Debug)]
 pub struct Step {
-    pub go: Where,
-    pub title: &'static str,
+    pub tool: DesignTool,
     pub hint: &'static str,
-    pub done: bool,
+    pub progress: Progress,
+    /// What is already there, such as "3 actions".
+    pub have: String,
 }
 
 impl Studio {
@@ -318,175 +322,198 @@ impl Studio {
         let Some(book) = self.open_book_doc() else {
             return Vec::new();
         };
-        let has_cast = !book.characters.is_empty()
-            || book
-                .character_library
-                .get("shipped")
-                .and_then(Value::as_array)
-                .is_some_and(|rows| !rows.is_empty());
-        let kit_filled = ["items", "cards", "enemies", "npcs", "puzzles", "tokens"]
+        let count = |tool| self.design_count(tool).unwrap_or(0);
+        let have = |n: usize, one: &str, many: &str| {
+            if n == 0 {
+                String::new()
+            } else {
+                plural(n, one, many)
+            }
+        };
+        let actions = count(DesignTool::Engine);
+        let runs = actions > 0
+            || matches!(
+                book.runtime_status.as_str(),
+                "builtin" | "declarative" | "authored"
+            );
+        let cast = count(DesignTool::Characters);
+        let objects = count(DesignTool::Kit);
+        let world = book.world.as_object().is_some_and(|map| !map.is_empty());
+        let done = |is: bool, otherwise: Progress| if is { Progress::Done } else { otherwise };
+        let blocked = self
+            .ruleset_checks()
             .iter()
-            .any(|kind| !book.kit.table(kind).is_empty());
-        let written =
-            book.chapters.iter().flat_map(|c| &c.entries).any(|entry| {
-                !entry.locked && entry.kind != "bound" && !entry.text.trim().is_empty()
-            });
+            .any(|check| check.level == Level::Fail);
         vec![
             Step {
-                go: Where::Tool(DesignTool::Engine),
-                title: "How it rolls",
-                hint: "Pick the dice and the numbers. The right side shows the odds they give.",
-                done: matches!(
-                    book.runtime_status.as_str(),
-                    "builtin" | "declarative" | "authored"
-                ) || has_procedures(book),
+                tool: DesignTool::Engine,
+                hint: "What a player can do, and the dice or cards that decide it.",
+                progress: done(runs, Progress::Todo),
+                have: have(actions, "action", "actions"),
             },
             Step {
-                go: Where::Tool(DesignTool::Table),
-                title: "The table",
-                hint: "Lay out the player and GM screens, and paint the dice.",
-                done: !book.screens.rail.is_empty(),
+                tool: DesignTool::Characters,
+                hint: "What is on a sheet, and ready-made characters to pick from.",
+                progress: done(cast > 0, Progress::Todo),
+                have: have(cast, "character", "characters"),
             },
             Step {
-                go: Where::Tab("Characters"),
-                title: "Characters",
-                hint: "Premade characters players can start from.",
-                done: has_cast,
+                tool: DesignTool::Kit,
+                hint: "Things a scenario can hand out, draw or fight.",
+                progress: done(objects > 0, Progress::Optional),
+                have: have(objects, "entry", "entries"),
             },
             Step {
-                go: Where::Tool(DesignTool::World),
-                title: "The world",
-                hint: "Light, weather, conditions and clocks the scenarios draw on.",
-                done: book.world.as_object().is_some_and(|map| !map.is_empty()),
+                tool: DesignTool::World,
+                hint: "Light, weather, conditions and clocks. Shared defaults work without it.",
+                progress: done(world, Progress::Optional),
+                have: String::new(),
             },
             Step {
-                go: Where::Tool(DesignTool::Kit),
-                title: "The kit",
-                hint: "Items, people, enemies and puzzles to build scenarios from.",
-                done: kit_filled,
+                tool: DesignTool::Table,
+                hint: "What players and the GM see while they play. A standard table is set up.",
+                progress: done(!book.screens.rail.is_empty(), Progress::Ready),
+                have: String::new(),
             },
             Step {
-                go: Where::Book,
-                title: "The book",
-                hint: "Write the rules a player reads at the table.",
-                done: written,
+                tool: DesignTool::Book,
+                hint: "The rules in words, for a player to read at the table.",
+                progress: done(self.rulebook_written(book), Progress::Todo),
+                have: String::new(),
+            },
+            Step {
+                tool: DesignTool::Review,
+                hint: "What is missing or broken before a game can start.",
+                progress: done(runs && !blocked, Progress::Todo),
+                have: String::new(),
             },
         ]
     }
 
-    fn at_step(&self, go: Where) -> bool {
-        match go {
-            Where::Tool(tool) => {
-                self.design_tool() == Some(tool)
-                    && !(tool == DesignTool::Table && self.settings_tab_is("Characters"))
-            }
-            Where::Tab(tab) => {
-                self.settings_tab_is(tab)
-                    && (self.design_tool() == Some(DesignTool::Table)
-                        || (tab == "Characters"
-                            && self.design_tool() == Some(DesignTool::Characters)))
-            }
-            Where::Book => self.design_tool() == Some(DesignTool::Book),
-        }
-    }
-
-    fn settings_tab_is(&self, tab: &str) -> bool {
-        self.drafts
-            .get("@screens.settings_tab")
-            .is_some_and(|edit| edit.text == tab)
-    }
-
-    fn go_step(&mut self, go: Where) {
-        match go {
-            Where::Tool(tool) => self.show_design(tool),
-            Where::Tab(tab) => self.open_bound_editor(tab),
-            Where::Book => self.show_rules_book_or_shelf(),
-        }
+    /// The author wrote something in the rulebook. The pages every new one starts with don't count.
+    fn rulebook_written(&self, book: &Book) -> bool {
+        let given: Vec<&str> = self
+            .families
+            .iter()
+            .filter(|family| family.id == book.family && family.id == "blank")
+            .flat_map(|family| &family.chapters)
+            .flat_map(|chapter| &chapter.entries)
+            .map(|entry| entry.text.trim())
+            .collect();
+        book.chapters
+            .iter()
+            .flat_map(|chapter| &chapter.entries)
+            .any(|entry| {
+                let words = entry.text.trim();
+                !entry.locked
+                    && entry.kind != "bound"
+                    && !words.is_empty()
+                    && !given.contains(&words)
+            })
     }
 }
 
-/// "Build it": the parts of a ruleset in the order to make them, each a way in.
+/// The parts of a ruleset in the order to make them. The first one still to do is marked Next.
 pub fn guide(s: &Studio, k: &Kit) -> El {
     let steps = s.build_steps();
-    if steps.is_empty() {
-        return col();
-    }
-    let next = steps.iter().position(|step| !step.done);
-    let mut column = col()
-        .key("build-guide")
-        .w_full()
-        .gap(2.0)
-        .pt(12.0)
-        .child(shell::kicker(k, "Build it"));
+    let next = steps
+        .iter()
+        .position(|step| step.progress == Progress::Todo);
+    let mut column = col().key("build-guide").w_full();
     for (index, step) in steps.iter().enumerate() {
-        let go = step.go;
-        let mark = if step.done { "✓" } else { " " };
-        let on = s.at_step(go);
-        column = column.child(
-            SidebarRow::new(format!("{mark} {}. {}", index + 1, step.title))
-                .selected(on)
-                .on_select(move |s: &mut Studio, _| s.go_step(go))
-                .build(k)
-                .key(format!("build-step-{index}")),
-        );
-        if on || (Some(index) == next && !steps.iter().any(|row| s.at_step(row.go))) {
-            column = column.child(
-                text(step.hint)
-                    .font(k.ty.small)
-                    .color(shell::cream().alpha(0.6))
-                    .wrap()
-                    .w_full()
-                    .min_w(0.0)
-                    .px(8.0)
-                    .pb(4.0),
-            );
-        }
+        let tool = step.tool;
+        let on = Some(index) == next;
+        let tag = match step.progress {
+            _ if on => "Next",
+            _ if !step.have.is_empty() => &step.have,
+            Progress::Done => "Done",
+            Progress::Ready => "Ready",
+            Progress::Optional => "Optional",
+            Progress::Todo => "",
+        };
+        let medal = if step.progress == Progress::Done {
+            "✓".to_string()
+        } else {
+            (index + 1).to_string()
+        };
+        column = column.child(crate::paper::entry(
+            k,
+            format!("build-step-{index}"),
+            &medal,
+            tool.label(),
+            step.hint,
+            tag,
+            on,
+            move |studio: &mut Studio| {
+                crate::find::remember(studio);
+                studio.show_design(tool);
+            },
+        ));
     }
     column
 }
 
-/// A short list under a Design tool's rail: what is missing, one line each.
-pub fn rail(s: &Studio, k: &Kit) -> El {
-    let checks = s.ruleset_checks();
-    if checks.is_empty() {
-        return col();
-    }
+/// What is missing or broken, worst first. A line that a page can settle opens that page.
+pub fn list(s: &Studio, k: &Kit) -> El {
+    let mut checks = s.ruleset_checks();
+    checks.sort_by_key(|check| match check.level {
+        Level::Fail => 0,
+        Level::Warn => 1,
+        Level::Ok => 2,
+    });
     let problems = checks.iter().filter(|c| c.level != Level::Ok).count();
     let mut column = col()
         .key("ruleset-checks")
         .w_full()
-        .gap(2.0)
-        .pt(12.0)
-        .child(shell::kicker(
+        .gap(0.0)
+        .child(crate::paper::lead(
             k,
-            if problems == 0 {
-                "Ready to play"
+            &if problems == 0 {
+                "Nothing is missing. This ruleset is ready to play.".to_string()
             } else {
-                "Before it can be played"
+                format!("{} to look at.", plural(problems, "thing", "things"))
             },
         ));
     for (index, item) in checks.iter().enumerate() {
-        let mark = match item.level {
-            Level::Ok => "✓",
-            Level::Warn => "!",
-            Level::Fail => "✕",
+        let (mark, tag) = match item.level {
+            Level::Ok => ("✓", ""),
+            Level::Warn => ("!", "Worth doing"),
+            Level::Fail => ("×", "Must fix"),
         };
-        let line = format!("{mark}  {}", item.text);
-        let mut entry = col()
+        let mut line = row()
             .w_full()
-            .gap(4.0)
-            .padding(8.0)
+            .gap(14.0)
+            .py(12.0)
+            .center_y()
             .key(format!("check-{index}"))
             .child(
-                text(line)
-                    .font(k.ty.small)
-                    .color(shell::cream().alpha(0.85))
+                text(mark)
+                    .font(shell::serif(k, 20.0))
+                    .color(if item.level == Level::Fail {
+                        shell::brass()
+                    } else {
+                        crate::paper::ink()
+                    })
+                    .w(22.0),
+            )
+            .child(
+                text(item.text.clone())
+                    .font(shell::sans(k, 16.0))
+                    .color(crate::paper::ink())
                     .wrap()
-                    .w_full()
+                    .grow(1.0)
                     .min_w(0.0),
             );
+        if !tag.is_empty() {
+            line = line.child(
+                text(tag)
+                    .font(shell::sans(k, 14.0))
+                    .color(crate::paper::soft())
+                    .shrink(),
+            );
+        }
         if let Some(tool) = item.fix {
-            entry = entry.child(
+            line = line.child(
                 Button::new(format!("Open {}", tool.label()))
                     .variant(ButtonVariant::Outline)
                     .on_press(move |s: &mut Studio| s.show_design(tool))
@@ -494,7 +521,7 @@ pub fn rail(s: &Studio, k: &Kit) -> El {
                     .key(format!("check-fix-{index}")),
             );
         }
-        column = column.child(entry);
+        column = column.child(line).child(crate::paper::hairline());
     }
     column
 }
@@ -533,7 +560,7 @@ mod tests {
         s.set_kit_effect_field("status", "Petrified");
         let checks = s.ruleset_checks();
         assert!(checks.iter().any(|c| c.level == Level::Fail
-            && c.text.contains("item the Kit does not have")
+            && c.text.contains("item that does not exist")
             && c.fix == Some(DesignTool::Kit)));
         assert!(checks.iter().any(|c| c.level == Level::Warn
             && c.text.contains("World list")
@@ -552,6 +579,8 @@ mod tests {
         let id = s.book.clone().unwrap();
         for book in s.books.iter_mut().filter(|b| b.id == id) {
             book.runtime_status = "book_only".into();
+            // With actions of its own it would run from those.
+            book.mechanics.remove("procedures");
         }
         assert!(
             s.ruleset_checks()

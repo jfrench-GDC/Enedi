@@ -334,7 +334,7 @@ impl<'a> Editor<'a> {
         for (group, prefix, source) in [
             ("resources", "resource", "Resource"),
             ("tracks", "track", "Track"),
-            ("values", "value", "Engine value"),
+            ("values", "value", "Number"),
         ] {
             for item in self.definitions(group) {
                 let id = pid(item);
@@ -556,7 +556,7 @@ impl<'a> Editor<'a> {
                 forms.extend(choices(&[("fact", "Known fact")]));
             }
             if self.offer {
-                forms.extend(choices(&[("after", "After another procedure")]));
+                forms.extend(choices(&[("after", "After another action")]));
             }
         } else {
             if known.values().any(|entry| entry.capture.is_some()) || form == "read" {
@@ -728,7 +728,7 @@ impl<'a> Editor<'a> {
                 let (label, items) = if field == "fact" {
                     ("Fact", facts)
                 } else {
-                    ("Procedure", procedures)
+                    ("Action", procedures)
                 };
                 panel = panel.child(chooser(
                     self.s,
@@ -953,7 +953,7 @@ impl Editor<'_> {
         let id = id.to_owned();
         panel.child(pickers::switch(
             self.k,
-            "Pass result on from this procedure",
+            "Pass result on from this action",
             &site.key("output"),
             output,
             move |s| {
@@ -1056,7 +1056,7 @@ impl Editor<'_> {
         if resources.is_empty() {
             panel = panel.child(shell::prose(
                 self.k,
-                "Create a resource in Engine values, then choose it here.",
+                "Create a resource in Numbers, then choose it here.",
             ));
         }
         let mut targets = choices(&[("self", "Acting character")]);
@@ -1083,9 +1083,9 @@ impl Editor<'_> {
         ));
         if !may_target {
             panel = panel.child(shell::prose(self.k, if target == "other" {
-                "Another character cannot change this resource. Choose the acting character or allow other characters to change the resource in Engine values."
+                "Another character cannot change this resource. Choose the acting character or allow other characters to change the resource in Numbers."
             } else {
-                "To change another character’s resource, allow that change on a personal resource in Engine values."
+                "To change another character’s resource, allow that change on a personal resource in Numbers."
             }));
         }
         let field = if step.get("set").is_some() {
@@ -1385,7 +1385,7 @@ impl Editor<'_> {
                 if tracks.is_empty() {
                     panel = panel.child(shell::prose(
                         self.k,
-                        "Create a track in Engine values, then choose it here.",
+                        "Create a track in Numbers, then choose it here.",
                     ));
                 }
                 panel = panel.child(self.expression(

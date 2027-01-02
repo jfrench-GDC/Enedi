@@ -20,7 +20,7 @@ fn kit_records(s: &Studio, k: &Kit, kind: Option<&str>, id: Option<&str>) -> El 
             .padding(16.0)
             .child(shell::prose(k, "Open a ruleset."));
     };
-    let heading = kind.unwrap_or("Kit");
+    let heading = kind.unwrap_or("Items and cards");
     let mut panel = col()
         .w_full()
         .min_w(0.0)
@@ -45,7 +45,7 @@ fn kit_records(s: &Studio, k: &Kit, kind: Option<&str>, id: Option<&str>) -> El 
         let test_kind = kind.to_string();
         panel = panel.child(crate::paper::command(
             k,
-            "Create test procedure",
+            "Create test action",
             "kit-test-procedure",
             true,
             true,
@@ -1701,7 +1701,7 @@ fn blank_kit_play(s: &Studio, k: &Kit, index: usize) -> El {
         cost = cost.child(
             shell::prose(
                 k,
-                "Add a resource in Engine values before this play can spend one.",
+                "Add a resource in Numbers before this play can spend one.",
             )
             .key(format!("kit-play-{index}-cost-needs-resource")),
         );

@@ -963,7 +963,7 @@ fn a_new_ruleset_is_written_and_does_not_run() {
         .expect("book");
     assert!(!book.runs);
     assert_eq!(book.family, "blank");
-    assert!(studio.status.contains("does not roll"));
+    assert_eq!(studio.status, "Unsaved ruleset.");
 }
 
 #[test]

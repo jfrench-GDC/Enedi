@@ -2,7 +2,7 @@
 //! field it names; Back returns to where the search began.
 //!
 //! The index is built from the open ruleset's own data each time the panel draws (procedures,
-//! groups, engine values, characters, Kit templates, World rows, book entries and the
+//! groups, engine values, characters, items and cards, World rows, rulebook entries and the
 //! scenarios that run on it), so a rename or a delete is in the next result. Nothing here is
 //! stored in a published ruleset.
 
@@ -78,6 +78,16 @@ pub struct Return {
 
 const AREAS: &[&str] = &["Engine", "Characters", "Kit", "World", "Book", "Scenario"];
 
+/// What a search area is called on its tab. The areas keep their short ids.
+fn area_name(area: &str) -> &str {
+    match area {
+        "Engine" => "Actions",
+        "Kit" => "Items and cards",
+        "Book" => "Rulebook",
+        other => other,
+    }
+}
+
 fn text_of(row: &Value, key: &str) -> String {
     row.get(key)
         .and_then(Value::as_str)
@@ -136,10 +146,10 @@ pub fn index(s: &Studio) -> Vec<Doc> {
         .join(" ");
         docs.push(Doc {
             area: "Engine",
-            kind: "Procedure",
+            kind: "Action",
             title: label,
             id: id.clone(),
-            parent: format!("Engine / {group}"),
+            parent: format!("Actions / {group}"),
             terms,
             route: Route::Procedure(id),
         });
@@ -150,7 +160,7 @@ pub fn index(s: &Studio) -> Vec<Doc> {
             kind: "Group",
             title: group.clone(),
             id: group.clone(),
-            parent: "Engine".into(),
+            parent: "Actions".into(),
             terms: String::new(),
             route: Route::Group(group),
         });
@@ -176,8 +186,8 @@ pub fn index(s: &Studio) -> Vec<Doc> {
             _ => String::new(),
         };
         let (title, parent) = match named.get(key.as_str()) {
-            Some((label, section)) => (label.to_string(), format!("Engine values / {section}")),
-            None => (pretty(key), "Engine values".to_string()),
+            Some((label, section)) => (label.to_string(), format!("Numbers / {section}")),
+            None => (pretty(key), "Numbers".to_string()),
         };
         docs.push(Doc {
             area: "Engine",
@@ -241,7 +251,7 @@ pub fn index(s: &Studio) -> Vec<Doc> {
                 kind: "Template",
                 title: name,
                 id: id.clone(),
-                parent: format!("Kit / {label}"),
+                parent: format!("Items and cards / {label}"),
                 terms: text_of(row, "notes"),
                 route: Route::Kit {
                     kind: kind.clone(),
@@ -301,7 +311,7 @@ pub fn index(s: &Studio) -> Vec<Doc> {
             kind: "Chapter",
             title: chapter.title.clone(),
             id: chapter.id.clone(),
-            parent: "Book".into(),
+            parent: "Rulebook".into(),
             terms: chapter.about.clone(),
             route: Route::Chapter(chapter.id.clone()),
         });
@@ -314,7 +324,7 @@ pub fn index(s: &Studio) -> Vec<Doc> {
                 kind: "Entry",
                 title,
                 id: entry.id.clone(),
-                parent: format!("Book / {}", chapter.title),
+                parent: format!("Rulebook / {}", chapter.title),
                 terms: entry.text.chars().take(400).collect(),
                 route: Route::Entry {
                     chapter: chapter.id.clone(),
@@ -764,7 +774,7 @@ pub fn overlay(s: &Studio, k: &Kit, window: (f32, f32)) -> Option<El> {
         let label = if option.is_empty() {
             "All".to_string()
         } else {
-            option.clone()
+            area_name(&option).to_string()
         };
         let pick = option.clone();
         areas = areas.child(
@@ -794,7 +804,7 @@ pub fn overlay(s: &Studio, k: &Kit, window: (f32, f32)) -> Option<El> {
     if query.trim().is_empty() {
         list = list.child(shell::prose(
             k,
-            "Search this ruleset: procedures, values, characters, Kit templates, World rows, book entries and scenario records.",
+            "Search this ruleset: actions, values, characters, items and cards, World rows, rulebook entries and scenario records.",
         ));
     } else if found.is_empty() {
         list = list.child(

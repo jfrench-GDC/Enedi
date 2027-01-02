@@ -38,7 +38,7 @@ pub(super) fn workspace(s: &Studio, _k: &Kit) -> El {
 
 fn chapter_hero(s: &Studio) -> (String, String) {
     let Some(book) = s.open_book_doc() else {
-        return ("Book".into(), "Book".into());
+        return ("Ruleset".into(), "Rulebook".into());
     };
     let total = book.chapters.len().max(1);
     let (index, title) = s
@@ -66,7 +66,7 @@ fn write_page(s: &Studio, k: &Kit) -> El {
     if entry.locked {
         page = page.child(shell::prose(
             k,
-            "The engine runs this rule, so its wording is fixed. Change how it plays under Engine.",
+            "The engine runs this rule, so its wording is fixed. Change how it plays under Actions.",
         ));
         if !entry.text.trim().is_empty() {
             page = page.child(shell::prose(k, entry.text.trim()));
@@ -82,7 +82,7 @@ fn connections_page(s: &Studio, k: &Kit) -> El {
         .min_w(0.0)
         .gap(8.0)
         .key("book-connections")
-        .child(crate::paper::label(k, "Connected procedures"));
+        .child(crate::paper::label(k, "Connected actions"));
     let rows = crate::procedure_ui::rows(s);
     let linked: Vec<_> = rows
         .iter()
@@ -92,10 +92,7 @@ fn connections_page(s: &Studio, k: &Kit) -> El {
         })
         .collect();
     if linked.is_empty() {
-        page = page.child(shell::prose(
-            k,
-            "No procedures are bound to this chapter yet.",
-        ));
+        page = page.child(shell::prose(k, "No actions are bound to this chapter yet."));
     }
     for row in linked {
         let id = row
@@ -110,8 +107,8 @@ fn connections_page(s: &Studio, k: &Kit) -> El {
             format!("book-connection-{id}"),
             "→",
             &title,
-            "Open in Engine",
-            "Engine",
+            "Open in Actions",
+            "Actions",
             false,
             move |studio| studio.open_named_procedure(&open),
         ));
@@ -119,7 +116,7 @@ fn connections_page(s: &Studio, k: &Kit) -> El {
     page = page.child(crate::procedure_ui::author::binding_report(s, k, "book"));
     page.child(crate::paper::command(
         k,
-        "Open in Engine",
+        "Open in Actions",
         "book-open-engine",
         true,
         false,
@@ -584,7 +581,7 @@ fn bound_row(k: &Kit, entry: &Entry, on: bool) -> El {
             [0.0, 0.0, 1.0, if on { 3.0 } else { 0.0 }],
             shell::color("#CBB498"),
         )
-        .child(shell::kicker_inline(k, "Engine"))
+        .child(shell::kicker_inline(k, "Built in"))
         .child(col().grow(1.0).min_w(0.0).child(shell::prose(
             k,
             &format!("{} · numbers in {section}", entry.display_title()),
@@ -593,7 +590,7 @@ fn bound_row(k: &Kit, entry: &Entry, on: bool) -> El {
             s.select_entry(&id);
             s.inspector.set_open(true);
         })
-        .help("Numbers for this rule are set under Engine")
+        .help("Numbers for this rule are set in Numbers")
         .key(format!("entry-{}", entry.id))
 }
 
@@ -609,9 +606,9 @@ fn engine_note(s: &Studio, k: &Kit, chapter: &crate::model::Chapter) -> El {
     }
     let written = chapter.entries.len() - engine;
     let line = if written == 0 {
-        "Every entry here describes a rule the engine runs. The wording is fixed; the numbers are under Engine."
+        "Every entry here describes a rule the engine runs. The wording is fixed; the numbers are in Numbers."
     } else {
-        "Entries marked Engine describe rules the engine runs: the wording is fixed and the numbers are under Engine. Written entries are yours to edit."
+        "Entries marked Built in describe rules Enedi runs itself: the wording is fixed, and their numbers are on the Numbers page. Written entries are yours to edit."
     };
     let _ = s;
     col()
@@ -620,7 +617,7 @@ fn engine_note(s: &Studio, k: &Kit, chapter: &crate::model::Chapter) -> El {
         .gap(6.0)
         .child(shell::prose(k, line))
         .child(
-            Button::new("Open Engine values")
+            Button::new("Open Numbers")
                 .variant(ButtonVariant::Outline)
                 .on_press(|s: &mut Studio| s.open_bound_editor("Engine"))
                 .build(k)
@@ -938,7 +935,7 @@ fn page_controls(s: &Studio, k: &Kit) -> El {
     }
     if page == "stats" {
         controls = controls.child(
-            Button::new("Open in Engine Values")
+            Button::new("Open in Numbers")
                 .variant(ButtonVariant::Outline)
                 .on_press(|studio: &mut Studio| studio.show_engine_values())
                 .build(k)
@@ -1047,7 +1044,7 @@ pub(super) fn entry_inspector(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         ))
         .child(shell::prose(
             k,
-            "Pick a procedure in this chapter. The outline is generated. Guidance stays editable.",
+            "Pick an action in this chapter. The outline is generated. Guidance stays editable.",
         ));
     let index = chapter
         .entries
@@ -1098,7 +1095,7 @@ pub(super) fn entry_inspector(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
                 .child(shell::kicker(
                     k,
                     if locked {
-                        "Engine rule · read only"
+                        "Built-in rule · read only"
                     } else {
                         "Entry"
                     },
@@ -1120,10 +1117,10 @@ pub(super) fn entry_inspector(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
             page = page
                 .child(shell::prose(
                     k,
-                    "The engine runs this rule, so its wording is fixed. Change how it plays under Engine.",
+                    "The engine runs this rule, so its wording is fixed. Change how it plays under Actions.",
                 ))
                 .child(
-                    Button::new("Open Engine values")
+                    Button::new("Open Numbers")
                         .variant(ButtonVariant::Outline)
                         .on_press(|s: &mut Studio| s.open_bound_editor("Engine"))
                         .build(k)
@@ -1157,10 +1154,10 @@ fn details(s: &Studio, k: &Kit, entry: &Entry) -> El {
                 .child(shell::kicker(k, "Engine reference"))
                 .child(shell::prose(
                     k,
-                    &format!("Linked to {section}. Tune the numbers under Engine."),
+                    &format!("Linked to {section}. Tune the numbers in Numbers."),
                 ))
                 .child(
-                    Button::new("Open Engine values")
+                    Button::new("Open Numbers")
                         .variant(ButtonVariant::Submit)
                         .on_press(|s: &mut Studio| s.open_bound_editor("Engine"))
                         .build(k)
@@ -1398,7 +1395,7 @@ fn blank_play_cost(s: &Studio, k: &Kit, index: usize) -> El {
         return column.child(
             shell::prose(
                 k,
-                "Add a resource in Engine values before this play can spend one.",
+                "Add a resource in Numbers before this play can spend one.",
             )
             .key(format!("play-{index}-cost-needs-resource")),
         );

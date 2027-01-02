@@ -233,13 +233,7 @@ pub(super) fn page(s: &Studio, k: &Kit) -> El {
     for issue in issues(&doc) {
         body = body.child(shell::prose(k, &issue));
     }
-    paper::page(
-        k,
-        "engine-dice-scroll",
-        "Engine values / Dice",
-        "Dice",
-        body,
-    )
+    paper::page(k, "engine-dice-scroll", "Numbers / Dice", "Dice", body)
 }
 
 pub(super) fn inspector(s: &Studio, k: &Kit) -> El {
@@ -464,7 +458,7 @@ fn remove_die(s: &Studio, k: &Kit, id: &str) -> El {
                 let doc = document(s);
                 if used(&doc, &owned) {
                     s.status =
-                        "This die is still used by a procedure. Change that step first.".into();
+                        "This die is still used by an action. Change that step first.".into();
                     return;
                 }
                 change(s, |doc| {

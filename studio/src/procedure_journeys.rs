@@ -468,7 +468,7 @@ fn blank_boost() -> Value {
 const CHECK: &[Field] = &[
     One(
         "uses",
-        "Use a check from the Engine page",
+        "Use a check from the Actions page",
         From::Actions,
         true,
     ),
@@ -480,7 +480,7 @@ const CHECK: &[Field] = &[
 const AIMED_CHECK: &[Field] = &[
     One(
         "uses",
-        "Use a check from the Engine page",
+        "Use a check from the Actions page",
         From::Actions,
         true,
     ),
@@ -494,7 +494,7 @@ const AIMED_CHECK: &[Field] = &[
 const FOE_CHECK: &[Field] = &[
     One(
         "uses",
-        "Use a check from the Engine page",
+        "Use a check from the Actions page",
         From::Actions,
         true,
     ),
@@ -842,7 +842,7 @@ const SETS: &[Set] = &[
         at: "items",
         topic: "kit",
         title: "Items",
-        note: "Say where an item is worn, what it grants while worn and what using it does. Its name and art stay in the Kit.",
+        note: "Say where an item is worn, what it grants while worn and what using it does. Its name and art stay in Items and cards.",
         add: "Name an item",
         blank: || json!({"size": 1}),
         fields: &[
@@ -1441,10 +1441,10 @@ fn home(from: From) -> &'static str {
         From::Statuses => "No statuses yet. Name one under World.",
         From::Climates => "No climates yet. Name one under World.",
         From::Places => "No places yet. Name one under Travel.",
-        From::Items => "No items yet. Name one under Kit.",
+        From::Items => "No items yet. Name one under Items and cards.",
         From::Rewards => "No rewards yet. Name one under Growth.",
         From::Tokens => "No tokens yet. Name one under World.",
-        From::Actions => "No actions yet. Add one on the Engine page.",
+        From::Actions => "No actions yet. Add one on the Actions page.",
         From::Piles => "No piles yet. Add one on the Piles tab.",
         From::Cards => "No cards yet. Add one on the Cards tab.",
         From::Symbols => "No symbols yet. Put one on a card on the Cards tab.",
@@ -2572,7 +2572,7 @@ pub(super) fn page(s: &Studio, k: &Kit) -> El {
         .iter()
         .find(|(id, _)| *id == open)
         .map_or("Play", |(_, name)| name);
-    paper::page(k, "engine-play-scroll", "Engine values / Play", title, body)
+    paper::page(k, "engine-play-scroll", "Numbers / Play", title, body)
 }
 
 pub(super) fn inspector(s: &Studio, k: &Kit) -> El {

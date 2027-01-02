@@ -271,7 +271,7 @@ fn resolve(input: &Value) -> Result<String, String> {
     }
     let doc: Ruleset =
         serde_json::from_value(imported["draft"].clone()).map_err(|e| e.to_string())?;
-    let id = input["procedure"].as_str().ok_or("Missing procedure")?;
+    let id = input["procedure"].as_str().ok_or("Missing action")?;
     let positions: Vec<i64> = input["face"].as_i64().into_iter().collect();
     let seed = if positions.is_empty() {
         getrandom::u64().map_err(|_| "Could not seed the test roll")?
@@ -395,7 +395,7 @@ fn resolve(input: &Value) -> Result<String, String> {
 /// Run the same procedure document the pin stores. A fixed face is forced on
 /// the named roll so the preview and a later seated roll can be compared.
 fn preview_procedure(input: &Value, document: &Value) -> Result<String, String> {
-    let id = input["procedure"].as_str().ok_or("Missing procedure")?;
+    let id = input["procedure"].as_str().ok_or("Missing action")?;
     let mut force = serde_json::Map::new();
     if let Some(face) = input["face"].as_i64() {
         let capture = document["procedures"]
@@ -435,7 +435,7 @@ fn preview_procedure(input: &Value, document: &Value) -> Result<String, String> 
             .get("reason")
             .and_then(Value::as_str)
             .filter(|text| !text.is_empty())
-            .unwrap_or("The procedure refused this draft.");
+            .unwrap_or("The action refused this draft.");
         return Err(reason.to_string());
     }
     let outputs = result.get("outputs").cloned().unwrap_or(json!({}));

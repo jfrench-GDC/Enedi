@@ -241,7 +241,7 @@ impl Studio {
                 self.new_ruleset = false;
                 self.add_copy(source, id, name);
                 self.draft_name = TextEdit::new("");
-                self.show_design(DesignTool::Engine);
+                self.show_design(DesignTool::Overview);
             }
             return;
         }
@@ -291,12 +291,10 @@ impl Studio {
         });
         self.draft_name = TextEdit::new("");
         self.open_rules_book(&id);
-        // A new ruleset starts at the part that decides the rest: how it rolls.
-        self.show_design(DesignTool::Engine);
+        // The Overview names each part in the order to build it, and the one to start with.
+        self.show_design(DesignTool::Overview);
         self.dirty = true;
-        self.status =
-            "Unsaved ruleset. It does not roll yet: add rules and compilation writes the plan."
-                .into();
+        self.status = "Unsaved ruleset.".into();
     }
 
     /// What a new ruleset can start from: every game on the shelf that plays by steps
@@ -350,9 +348,9 @@ impl Studio {
         self.show_engine_procedures();
         if runs {
             crate::procedure_ui::open_procedure(self, id);
-            self.status = format!("{id} is open in Engine.");
+            self.status = format!("{id} is open in Actions.");
         } else {
-            self.status = format!("{id} has no procedure yet.");
+            self.status = format!("{id} has no action yet.");
         }
     }
 
@@ -370,9 +368,9 @@ impl Studio {
         book.procedures_intent = intent.into();
         self.dirty = true;
         self.status = match intent {
-            "replace" => "Save will store this procedure document.".into(),
-            "clear" => "Save will remove the stored procedure document. A copy is kept.".into(),
-            _ => "Save will keep the stored procedure document.".into(),
+            "replace" => "This action is not saved yet.".into(),
+            "clear" => "Save will remove the stored action document. A copy is kept.".into(),
+            _ => "Save will keep the stored action document.".into(),
         };
     }
 

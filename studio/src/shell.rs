@@ -359,7 +359,7 @@ const NARROW_W: f32 = 1100.0;
 
 /// A ruleset or a scenario is open, so its pages are listed beside the bar.
 pub fn in_project(s: &Studio) -> bool {
-    (s.book.is_some() && matches!(s.surface, Surface::Rules | Surface::Desk)) || in_scenario(s)
+    (s.book.is_some() && s.surface == Surface::Rules) || in_scenario(s)
 }
 
 /// A scenario is open on its board.
@@ -424,7 +424,7 @@ fn app_rail(s: &Studio, k: &Kit) -> El {
             &icons::LANTERN,
             if s.desk.is_some() { "Playing" } else { "Play" },
             "nav-play",
-            s.surface == Surface::Play || (s.surface == Surface::Desk && !in_project(s)),
+            matches!(s.surface, Surface::Play | Surface::Desk),
             |s| s.show_play(),
         ))
         .child(rail_row(
@@ -443,8 +443,7 @@ fn app_rail(s: &Studio, k: &Kit) -> El {
             &icons::TOME,
             "Rulesets",
             "nav-my-rules",
-            (s.surface == Surface::Rules && s.rules_mine)
-                || (s.surface == Surface::Desk && in_project(s)),
+            s.surface == Surface::Rules && s.rules_mine,
             |s| s.show_my_rules(),
         ))
         .child(rail_row(
@@ -583,26 +582,20 @@ fn rail_row(
 fn project_nav(s: &Studio, k: &Kit) -> El {
     use crate::model::DesignTool;
     const GROUPS: &[(&str, &[DesignTool])] = &[
+        ("Ruleset", &[DesignTool::Overview]),
         (
-            "Ruleset",
+            "Build",
             &[
-                DesignTool::Overview,
-                DesignTool::Book,
                 DesignTool::Engine,
                 DesignTool::Values,
-            ],
-        ),
-        (
-            "Design",
-            &[
                 DesignTool::Characters,
                 DesignTool::Kit,
                 DesignTool::World,
                 DesignTool::Table,
+                DesignTool::Book,
             ],
         ),
-        ("GM material", &[DesignTool::Scenario, DesignTool::GmDesk]),
-        ("Verification", &[DesignTool::TryIt, DesignTool::Review]),
+        ("Before you play", &[DesignTool::TryIt, DesignTool::Review]),
     ];
     // Each design row is its own Tab stop. The kit Sidebar is one stop that
     // lands on the selected row, which left Engine values off the Engine page.
@@ -765,14 +758,7 @@ fn open_menu(
 }
 
 fn design_row(s: &Studio, k: &Kit, tool: crate::model::DesignTool) -> El {
-    use crate::model::DesignTool;
-    let active = s.design_tool();
-    let on = if tool == DesignTool::GmDesk {
-        active == Some(tool)
-            || (s.surface == Surface::Desk && s.desk_face == crate::model::DeskFace::Gm)
-    } else {
-        active == Some(tool)
-    };
+    let on = s.design_tool() == Some(tool);
     let mut row = SidebarRow::new(tool.label())
         .icon(ruleset_icon(tool))
         .selected(on)
@@ -794,10 +780,8 @@ fn ruleset_icon(tool: crate::model::DesignTool) -> &'static Icon {
         DesignTool::World => &icons::DOOR,
         DesignTool::Table => &icons::SCROLL,
         DesignTool::Book => &icons::CHAINED_TOME,
-        DesignTool::Scenario => &icons::JOURNAL_SCENARIO,
         DesignTool::TryIt => &icons::LANTERN,
         DesignTool::Review => &icons::QUILL_SEAL,
-        DesignTool::GmDesk => &icons::LANTERN,
     }
 }
 
@@ -1766,7 +1750,7 @@ fn workbench_actions(s: &Studio, k: &Kit) -> El {
     }
     band.child(crate::paper::command(
         k,
-        "Try It",
+        "Try it",
         "toolbar-try",
         true,
         false,
