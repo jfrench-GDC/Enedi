@@ -50,37 +50,39 @@ fn short(document: &Value, count: u64, variant: &str) -> Option<String> {
         let held = zone["initial"].as_array().map_or(0, Vec::len) as i64;
         piles.insert(zone["id"].as_str().unwrap_or(""), held);
     }
-    // The table's own deals come first, as they do in play.
-    let shared = cards
-        .deals
-        .iter()
-        .filter(here)
-        .filter(|deal| !personal(&deal.to));
-    let hands = cards
-        .deals
-        .iter()
-        .filter(here)
-        .filter(|deal| personal(&deal.to));
-    for deal in shared.chain(hands).filter(|deal| !personal(&deal.from)) {
-        let teams = rows(&document["table"], "teams").count() as u64;
-        let takers = match crate::piles::zone_meta(document, &deal.to) {
-            Some(zone) if crate::piles::personal(zone) => count as i64,
-            Some(zone) if crate::piles::of_team(zone) => teams.min(count).max(1) as i64,
-            _ => 1,
+    let team =
+        |zone: &str| crate::piles::zone_meta(document, zone).is_some_and(crate::piles::of_team);
+    let teams = (rows(&document["table"], "teams").count() as u64).clamp(1, count.max(1));
+    // The table's own deals come first, as they do in play, and a team's last. A
+    // team's pile counts as what each of them holds.
+    let mut deals: Vec<&crate::journeys::Deal> = cards.deals.iter().filter(here).collect();
+    deals.retain(|deal| !personal(&deal.from));
+    deals.sort_by_key(|deal| match (team(&deal.from), team(&deal.to)) {
+        (false, false) => i64::from(personal(&deal.to)),
+        _ => 2 + i64::from(personal(&deal.to)),
+    });
+    for deal in deals {
+        let each = deal.count.max(0);
+        let (takes, gives) = match (team(&deal.from), team(&deal.to)) {
+            (true, _) if personal(&deal.to) => (each * count.div_ceil(teams) as i64, 0),
+            (true, true) => (each, each),
+            (true, false) => (each, each * teams as i64),
+            (false, true) => (each * teams as i64, each),
+            _ if personal(&deal.to) => (each * count as i64, 0),
+            _ => (each, each),
         };
-        let needs = deal.count.max(0) * takers;
         let held = piles.entry(&deal.from).or_default();
-        if *held < needs {
+        if *held < takes {
             return Some(format!(
-                "{} has {} cards left and the opening deal takes {needs} from it with {count} {}",
+                "{} has {} cards left and the opening deal takes {takes} from it with {count} {}",
                 crate::journeys::label(document, "zones", &deal.from),
                 held,
                 if count == 1 { "player" } else { "players" },
             ));
         }
-        *held -= needs;
+        *held -= takes;
         if !personal(&deal.to) {
-            *piles.entry(&deal.to).or_default() += needs;
+            *piles.entry(&deal.to).or_default() += gives;
         }
     }
     None
@@ -248,6 +250,31 @@ mod tests {
         book["setup"]["first"] = json!("tallest");
         let at: Vec<String> = faults(&book).into_iter().map(|(at, _)| at).collect();
         assert_eq!(at, ["setup.first", "setup.players"]);
+    }
+
+    #[test]
+    fn a_team_s_pile_is_dealt_once_for_each_team() {
+        let mut book = book();
+        book["table"] = json!({"teams": [{"id": "red"}, {"id": "blue"}], "team_by": "order"});
+        book["zones"][2]["owner"] = json!("team");
+        let deals = |list: Value| {
+            let mut book = book.clone();
+            book["journeys"]["cards"]["deals"] = list;
+            [2, 3, 4].map(|count| refuses(&book, count, "").is_none())
+        };
+        let to_box = |count: i64| json!({"from": "deck", "to": "box", "count": count});
+        let out = |to: &str, count: i64| json!({"from": "box", "to": to, "count": count});
+        // Two teams take four each, whatever the number of players.
+        assert_eq!(deals(json!([to_box(4)])), [true; 3]);
+        assert_eq!(deals(json!([to_box(5)])), [false; 3]);
+        // A hand out of it is for one player, and the red team has two from three on.
+        assert_eq!(
+            deals(json!([to_box(4), out("hand", 4)])),
+            [true, false, false]
+        );
+        // Given back to the middle, it is given once by each team.
+        assert_eq!(deals(json!([to_box(4), out("deck", 4)])), [true; 3]);
+        assert_eq!(deals(json!([to_box(4), out("deck", 5)])), [false; 3]);
     }
 
     #[test]

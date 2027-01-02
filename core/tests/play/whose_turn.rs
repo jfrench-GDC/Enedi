@@ -495,6 +495,15 @@ fn the_winner_of_a_trick_goes_first_and_a_rule_ends_the_hand() {
         "tricks",
         json!([
             action("play-low", json!([coin(1), turn("done")]), json!({})),
+            action(
+                "toss",
+                json!([
+                    {"op": "roll", "as": "side", "sides": 2, "count": lit(1), "mode": "sum"},
+                    {"op": "adjust", "resource": "coin", "set": {"read": "side", "reading": "sum"}},
+                    turn("done")
+                ]),
+                json!({})
+            ),
             action("play-high", json!([turn("first"), turn("done")]), json!({})),
             action("close", json!([turn("end_phase"), turn("done")]), json!({})),
             action(
@@ -516,8 +525,8 @@ fn the_winner_of_a_trick_goes_first_and_a_rule_ends_the_hand() {
     table.reload();
     table.play("play-low", "cy", json!({}));
     assert_eq!(acting(&table), ["Bo"], "the winner leads");
-    table.play("play-low", "bo", json!({}));
-    assert_eq!(acting(&table), ["Cy"]);
+    table.play("toss", "bo", json!({}));
+    assert_eq!(acting(&table), ["Cy"], "a roll ends the turn as well");
 
     // Ending the phase ends the round, and what lasts for rounds counts down.
     table.play("nap", "cy", json!({}));
@@ -531,7 +540,7 @@ fn the_winner_of_a_trick_goes_first_and_a_rule_ends_the_hand() {
     assert_eq!(table.state()["conditions"], json!([]), "{}", table.state());
 
     let mut open = tricks.clone();
-    open["procedures"]["procedures"][2]["steps"] = json!([turn("done")]);
+    open["procedures"]["procedures"][3]["steps"] = json!([turn("done")]);
     let why = text(refused_publication(&open));
     assert!(why.contains("this phase never ends"), "{why}");
 }

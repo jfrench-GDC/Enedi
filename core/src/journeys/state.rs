@@ -784,9 +784,14 @@ pub(crate) fn open(book: &Journeys, doc: &Value, at: &mut Opening) {
             // A team's pile is dealt once, as the first of them is seen.
             if let Some(mates) = crate::piles::team_of(doc, &actor) {
                 if !listed(at.state, "opened", &mates) {
+                    for zone in cards.shuffled.iter().filter(|zone| team(zone)) {
+                        shuffle(at.zones, &format!("{mates}/{zone}"));
+                    }
                     deal(at.zones, &actor, true, true);
                     push_unique(at.state, "opened", &mates);
                 }
+                // Each of them then takes what is dealt out of it.
+                deal(at.zones, &actor, false, true);
             }
             for item in &book.items {
                 for start in &item.starts {

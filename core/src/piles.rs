@@ -74,10 +74,11 @@ pub fn personal(zone: &Value) -> bool {
 pub fn pile_key(doc: &Value, zone: &str, actor: &str) -> String {
     match zone_meta(doc, zone) {
         Some(meta) if personal(meta) && !actor.is_empty() => format!("{actor}/{zone}"),
-        // A team shares one pile, and a character without a team has none of it.
-        Some(meta) if of_team(meta) && !actor.is_empty() => {
-            format!("team:{}/{zone}", meta["of"][actor].as_str().unwrap_or(""))
-        }
+        // A team shares one pile. A character without a team is on its own with it.
+        Some(meta) if of_team(meta) && !actor.is_empty() => match meta["of"][actor].as_str() {
+            Some(team) => format!("team:{team}/{zone}"),
+            None => format!("{actor}/{zone}"),
+        },
         _ => zone.to_string(),
     }
 }
@@ -94,7 +95,10 @@ pub fn visible(zone: &Value, actor: &str, gm: bool) -> bool {
         "gm" => false,
         "owner" => {
             let owner = zone.get("owner").and_then(Value::as_str).unwrap_or("");
-            matches!(owner, "" | "personal" | crate::teams::TEAM) || owner == actor
+            // What a whole table can read is no place for one team's cards.
+            matches!(owner, "" | "personal")
+                || owner == actor
+                || (owner == crate::teams::TEAM && !actor.is_empty())
         }
         _ => true,
     }
@@ -134,9 +138,11 @@ pub fn seed_personal(doc: &Value, zones: &mut serde_json::Map<String, Value>, ac
             continue;
         };
         if of_team(zone) {
-            if zone["of"][actor].is_string() {
+            if zone["of"][actor].is_string() || zone["starts"][actor].is_array() {
                 let key = pile_key(doc, id, actor);
-                zones.entry(key).or_insert_with(|| opening_cards(zone, ""));
+                zones
+                    .entry(key)
+                    .or_insert_with(|| opening_cards(zone, actor));
             }
             continue;
         }

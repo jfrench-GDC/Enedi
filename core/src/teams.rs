@@ -157,7 +157,9 @@ pub fn may_play(campaign: &Value, own: &str, name: &str, away: bool) -> bool {
         .into_iter()
         .find(|document| used(document))
         .map_or(&Value::Null, |document| &document["table"]);
+    // Once a rule gave the character to somebody, that is who plays it.
     sits && away
+        && player(&seating, name) == name
         && match table["stand_in"].as_str() {
             Some("anyone") => true,
             Some("team") => !team[own].is_null() && team[own] == team[name],
@@ -325,13 +327,9 @@ pub fn seen(document: &Value, seating: &Value, seat: &str) -> Value {
         .map(id)
         .collect();
     let shown = seating["shown"].clone();
-    let out = seating["out"].clone();
     if let Some(roles) = seating["role"].as_object_mut() {
         roles.retain(|name, role| {
-            name == seat
-                || has(&shown, name)
-                || has(&out, name)
-                || !secret.contains(role.as_str().unwrap_or(""))
+            name == seat || has(&shown, name) || !secret.contains(role.as_str().unwrap_or(""))
         });
     }
     seating
@@ -515,9 +513,64 @@ mod tests {
                 .to_string()
                 .contains("Spy"));
         }
+        // Leaving the game does not give it away.
+        let gone = change(&book, &seating, &json!({"do": "out"}), "a", "").unwrap();
+        assert!(!seen(&book, &gone, "b").to_string().contains("spy"));
         let show = json!({"op": "seat", "do": "show"});
         let after = change(&book, &seating, &show, "a", "").unwrap();
         assert_eq!(shown(&book, &after, "b")[0]["role"], "Spy");
+    }
+
+    #[test]
+    fn nobody_stands_in_for_a_character_a_rule_gave_to_somebody() {
+        let book = book();
+        let (mut seating, _) = sat(&book, "1");
+        let people = ["a", "b", "c", "d"].map(|seat| json!({"id": seat, "hp": 1}));
+        let table = |seating: &Value| json!({"document": book, "seats": people, "session": {"seating": seating.clone()}});
+        let may = |seating: &Value, own| may_play(&table(seating), own, "c", true);
+        assert!(may(&seating, "a"));
+        assert!(!may(&seating, "b"), "another team");
+        seating = change(&book, &seating, &json!({"do": "give"}), "c", "b").unwrap();
+        assert!(may(&seating, "b"));
+        assert!(!may(&seating, "a"));
+    }
+
+    #[test]
+    fn a_team_s_pile_is_for_that_team_and_nobody_shares_one_without_a_team() {
+        let mut book = json!({
+            "zones": [{"id": "deck", "initial": ["a", "b", "c", "d", "e", "f"]},
+                {"id": "stash", "owner": "team", "visibility": "owner"}],
+            "table": {"teams": [{"id": "red", "label": "Red"}, {"id": "blue", "label": "Blue"}], "team_by": "order"},
+            "journeys": {"version": crate::journeys::VERSION, "cards": {"deals": [
+                {"from": "deck", "to": "stash", "count": 2}]}}
+        });
+        let people = ["a", "b", "c"].map(|seat| crate::journeys::desk::Person {
+            id: seat.into(),
+            kind: "pc".into(),
+            ..Default::default()
+        });
+        let desk = crate::journeys::desk::Desk::new(&book, people.to_vec(), "1").unwrap();
+        let dealt = desk.dealt().unwrap();
+        let starts = &dealt["zones"][1]["starts"];
+        assert_eq!(starts["a"].as_array().unwrap().len(), 2, "{dealt}");
+        assert_eq!(starts["a"], starts["c"]);
+        assert_ne!(starts["a"], starts["b"]);
+        assert!(dealt["zones"][1]["initial"].is_null());
+
+        mark_piles(
+            &mut book,
+            &json!({"team": {"a": "red", "b": "blue", "c": "red"}}),
+        );
+        let key = |seat| crate::piles::pile_key(&book, "stash", seat);
+        assert_eq!(key("a"), key("c"));
+        assert_eq!([key("x"), key("y")], ["x/stash", "y/stash"]);
+        let held = json!({"team:red/stash": ["a"], "team:blue/stash": ["b"]});
+        let seen = |seat| crate::piles::project_zones(&book, &held, seat, false).to_string();
+        assert!(seen("a").contains("\"a\"") && !seen("a").contains("\"b\""));
+        for nobody in ["", "x"] {
+            let seen = seen(nobody);
+            assert!(!seen.contains("\"a\"") && !seen.contains("\"b\""), "{seen}");
+        }
     }
 
     #[test]

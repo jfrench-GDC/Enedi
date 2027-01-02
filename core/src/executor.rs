@@ -459,7 +459,7 @@ pub fn apply_command(session: &str, command: &str) -> Result<String, String> {
         "cancel" => resume_body(session, &command, "cancel")?,
         other => return Err(format!("unknown command {other}")),
     };
-    let body = end_with_action(body, &session_value)?;
+    let body = end_with_action(body)?;
     require_known_facts(&body, &command)?;
     Ok(finish_command(body, &session_value, &command).to_string())
 }
@@ -469,6 +469,8 @@ pub fn complete_command(body: &str, command: &str) -> Result<String, String> {
     let body: Value = serde_json::from_str(body).map_err(|e| e.to_string())?;
     let command: Value = serde_json::from_str(command).map_err(|e| e.to_string())?;
     require_schema(&command)?;
+    // An action that stopped for a roll is complete only now.
+    let body = end_with_action(body)?;
     require_known_facts(&body, &command)?;
     let mut finished = with_receipt(body, &command);
     if let Some(rolls) = command.get("rolls") {
@@ -713,8 +715,7 @@ fn end_turn_body(session: &str, command: &Value) -> Result<Value, String> {
             if pass && !now.passes() {
                 return Err("Nobody passes in this phase".into());
             }
-            if let Some(owed) = crate::offers::owed(&command["view"], actor, &now).filter(|_| !pass)
-            {
+            if let Some(owed) = crate::offers::owed(&command["view"], actor, &now, pass) {
                 return Err(owed);
             }
             let (turn, over) = now.end(actor, pass);
@@ -733,13 +734,11 @@ fn end_turn_body(session: &str, command: &Value) -> Result<Value, String> {
 }
 
 /// End the turn being played where a rule said it is over with this action.
-fn end_with_action(mut body: Value, before: &Value) -> Result<Value, String> {
+fn end_with_action(mut body: Value) -> Result<Value, String> {
     if body["status"] != "completed" || !body["session"]["seating"]["turn"]["over"].is_string() {
         return Ok(body);
     }
     let mut table = body["session"].clone();
-    table["document"] = before["document"].clone();
-    table["seats"] = before["seats"].clone();
     let Some(now) = turns_of(&table) else {
         return Ok(body);
     };

@@ -388,14 +388,16 @@ impl Now<'_> {
         Some(self.kept())
     }
 
-    /// What this seat has to do before its turn is over, if it can do it.
-    pub fn owes(&self, seat: &str, can: impl Fn(&str) -> bool) -> Option<String> {
+    /// What this seat has to do before its turn is over, if it can do it. A pass
+    /// stands in for what every turn asks, and not for what the phase or round does.
+    pub fn owes(&self, seat: &str, pass: bool, can: impl Fn(&str) -> bool) -> Option<String> {
         if !self.acting().contains(&seat) {
             return None;
         }
         let here = names(&self.phase["actions"]);
         let owed = self.kinds.iter().find(|kind| {
             kind["must"] == true
+                && !(pass && kind["per"].as_str().unwrap_or("turn") == "turn")
                 && count(&self.used, kind["id"].as_str().unwrap_or(""), seat) == 0
                 && (names(&kind["actions"]).iter())
                     .any(|id| (here.is_empty() || here.contains(id)) && can(id))
@@ -1097,12 +1099,18 @@ mod tests {
             ("roar", "No big left this round"),
         ] {
             let open = now(&book, &kept, &seats).unwrap();
-            assert_eq!(open.owes("ada", |_| true).is_some(), does == "hit");
+            assert_eq!(open.owes("ada", false, |_| true).is_some(), does == "hit");
             assert_eq!(
-                open.owes("ada", |id| id != "hit"),
+                open.owes("ada", false, |id| id != "hit"),
                 None,
                 "it cannot be taken"
             );
+            // A pass is for what each turn asks, and not for what the phase does.
+            assert_eq!(open.owes("ada", true, |_| true), None);
+            let mut once = book.clone();
+            once["turns"]["kinds"][0]["per"] = json!("phase");
+            let strict = now(&once, &kept, &seats).unwrap();
+            assert_eq!(strict.owes("ada", true, |_| true).is_some(), does == "hit");
             kept = json!({"turn": open.take("ada", does, 1).unwrap()});
             let open = now(&book, &kept, &seats).unwrap();
             assert_eq!(open.refuses("ada", does, none).unwrap(), refused);

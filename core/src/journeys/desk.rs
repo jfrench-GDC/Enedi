@@ -74,20 +74,22 @@ impl Desk {
     /// A page that tries one written action starts from the hands players get.
     pub fn dealt(&self) -> Result<Value, String> {
         let mut document = self.document.clone();
+        // The same rules, with who is in which team.
+        let marked = self.session("")["document"].take();
         let seats: Vec<String> = self.seats().iter().map(|seat| seat.to_string()).collect();
         let view = self.view(seats.first().map_or("", String::as_str));
         let view = super::offer::seat(&view)?;
         let zones = view["zones"].as_object().cloned().unwrap_or_default();
         for zone in document["zones"].as_array_mut().into_iter().flatten() {
             let id = zone["id"].as_str().unwrap_or("").to_string();
-            if !crate::piles::personal(zone) {
+            if !crate::piles::personal(zone) && !crate::piles::of_team(zone) {
                 if let Some(cards) = zones.get(&id) {
                     zone["initial"] = cards.clone();
                 }
                 continue;
             }
             for seat in &seats {
-                let key = crate::piles::stored_key(&self.document, &zones, &id, seat);
+                let key = crate::piles::stored_key(&marked, &zones, &id, seat);
                 if let Some(cards) = zones.get(&key) {
                     zone["starts"][seat] = cards.clone();
                 }

@@ -311,11 +311,7 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
                 TURN_BLOCKED.to_string()
             } else if let Some(waits) = &waits {
                 waits.clone()
-            } else if let Some(owed) = turn
-                .as_ref()
-                .filter(|_| !pass)
-                .and_then(|now| owed(view, &actor, now))
-            {
+            } else if let Some(owed) = turn.as_ref().and_then(|now| owed(view, &actor, now, pass)) {
                 owed
             } else if closes(pass) && crate::journeys::offer::foe_waits(view) {
                 crate::executor::FOE_WAITS.to_string()
@@ -332,8 +328,13 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
 }
 
 /// What this seat must do before its turn is over, if the rules let it.
-pub(crate) fn owed(view: &Value, actor: &str, now: &crate::turns::Now<'_>) -> Option<String> {
-    now.owes(actor, |id| {
+pub(crate) fn owed(
+    view: &Value,
+    actor: &str,
+    now: &crate::turns::Now<'_>,
+    pass: bool,
+) -> Option<String> {
+    now.owes(actor, pass, |id| {
         let mut rows = view["procedures"].as_array().into_iter().flatten();
         rows.find(|row| row["id"] == id).is_some_and(|row| {
             let target = target_use(view, row);
