@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use rune::{Color, El, LineCap, Shape, el, row, text};
 use rune_kit::Kit;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::model::Studio;
 use crate::shell;
@@ -80,7 +80,7 @@ fn cells(layout: &Value) -> (Vec<Cell>, f32, f32) {
     if columns == 0 || down == 0 || columns * down > MOST {
         return (vec![], 0.0, 0.0);
     }
-    let hexes = kind == "hexes";
+    let hexes = kind == "hexes" || shape["grid"] == "hexes";
     let across = shape["stagger"] == "columns";
     let mut found = Vec::new();
     for y in 0..down {
@@ -203,10 +203,96 @@ pub fn draw(k: &Kit, drawn: &Drawn) -> El {
     page
 }
 
+/// The tiles of one layout: what they cover, and the ways off their sides. Their
+/// places are returned to be drawn on top.
+fn tiles(
+    k: &Kit,
+    drawn: &Drawn,
+    layout: &Value,
+    found: &[Cell],
+    size: f32,
+) -> (Vec<El>, Vec<Cell>) {
+    let hexes = layout["shape"]["grid"] == "hexes";
+    let (mut under, mut spots) = (Vec::new(), Vec::new());
+    let middle = |cell: &Value| {
+        let at = format!("{}/{},{}", layout["id"].as_str()?, cell[0], cell[1]);
+        Some(found.iter().find(|row| row.place == at)?.at)
+    };
+    for tile in rows(drawn.board, "tiles").filter(|row| row["layout"] == layout["id"]) {
+        let down = tile["face_down"] == true;
+        let name = tile["name"]
+            .as_str()
+            .unwrap_or("A tile that lies face down");
+        let mut cells = Vec::new();
+        for cell in rows(tile, "cells") {
+            let Some(at) = middle(cell) else { continue };
+            cells.push(at);
+            let side = size * if hexes { 0.9 } else { 0.96 };
+            let fill = if down {
+                shell::quiet(k).alpha(0.5)
+            } else {
+                shell::brass().alpha(0.16)
+            };
+            under.push(
+                el().absolute(at.0 * size - side / 2.0, at.1 * size - side / 2.0)
+                    .size(side, side)
+                    .radius(if hexes { side * 0.32 } else { 2.0 })
+                    .border(1.0, shell::quiet(k))
+                    .fill(fill)
+                    .label(name.to_string()),
+            );
+        }
+        let mut ways = Shape::new();
+        for port in rows(tile, "ports") {
+            let Some(at) = middle(&port["cell"]) else {
+                continue;
+            };
+            // Squares have a side above and go on clockwise. Hexes begin half a side before.
+            let side = port["side"].as_f64().unwrap_or(0.0) as f32;
+            let turn = match hexes {
+                true => (side - 0.5) / 6.0,
+                false => side / 4.0,
+            } * std::f32::consts::TAU;
+            let end = [
+                (at.0 + turn.sin() * 0.47) * size,
+                (at.1 - turn.cos() * 0.47) * size,
+            ];
+            let start = [at.0 * size, at.1 * size];
+            ways = ways.line(
+                start,
+                end,
+                (size * 0.14).max(2.0),
+                LineCap::Round,
+                shell::quiet(k),
+            );
+        }
+        under.push(
+            el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .shape(ways)
+                .a11y_hidden(),
+        );
+        let places: Vec<&Value> = rows(tile, "spots").collect();
+        let Some(first) = cells.first().copied() else {
+            continue;
+        };
+        for (n, spot) in places.iter().enumerate() {
+            // One place stands in the middle, and more stand in a row.
+            let count = places.len() as f32;
+            let across = (n as f32 + 0.5) / count - 0.5;
+            spots.push(Cell {
+                place: spot["place"].as_str().unwrap_or("").into(),
+                spot: json!({"name": spot["name"], "part": 1.0 / count.max(2.0)}),
+                at: (first.0 + across * 0.8, first.1),
+            });
+        }
+    }
+    (under, spots)
+}
+
 fn one(k: &Kit, drawn: &Drawn, layout: &Value, found: &[Cell], wide: f32, high: f32) -> El {
     let size = (drawn.width / wide).clamp(14.0, 54.0).floor();
     let touching = layout["shape"]["kind"] != "points";
-    let round = layout["shape"]["kind"] == "squares";
+    let round = layout["shape"]["kind"] == "squares" || layout["shape"]["grid"] == "squares";
     let mut ground = el().size(wide * size, high * size).directional_focus();
     if !touching {
         let under = lanes(layout, found, size, shell::quiet(k));
@@ -221,6 +307,34 @@ fn one(k: &Kit, drawn: &Drawn, layout: &Value, found: &[Cell], wide: f32, high: 
             continue;
         }
         ground = ground.child(place(k, drawn, cell, size, if round { 1.0 } else { 0.9 }));
+    }
+    let (under, on_tiles) = tiles(k, drawn, layout, found, size);
+    let covered = !under.is_empty();
+    for tile in under {
+        ground = ground.child(tile);
+    }
+    for cell in &on_tiles {
+        let part = cell.spot["part"].as_f64().unwrap_or(0.5) as f32;
+        ground = ground.child(place(k, drawn, cell, size, part));
+    }
+    // A cell that can be chosen stays within reach when a tile lies on it.
+    for cell in found.iter().filter(|_| covered) {
+        let offered = drawn.spots.get(&cell.place).filter(|spot| spot.offered);
+        if let Some(spot) = offered {
+            let press = spot.press.clone();
+            let accent = if k.dark {
+                shell::dark_kicker()
+            } else {
+                shell::brass()
+            };
+            ground = ground.child(
+                el().absolute((cell.at.0 - 0.5) * size, (cell.at.1 - 0.5) * size)
+                    .size(size, size)
+                    .border(2.0, accent)
+                    .label(spot.says.clone())
+                    .on_press(move |s: &mut Studio| press(s)),
+            );
+        }
     }
     ground.child(
         el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))

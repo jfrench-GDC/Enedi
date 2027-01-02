@@ -1,6 +1,6 @@
 //! The fields of a step that happens on a board.
 use super::*;
-use enedi_core::boards::{pick, play};
+use enedi_core::boards::{pick, play, tiles};
 
 const DOES: &[(&str, &str)] = &[
     ("move", "The player moves a piece"),
@@ -10,6 +10,14 @@ const DOES: &[(&str, &str)] = &[
     ("push", "A piece is pushed or pulled"),
     ("jump", "A piece jumps over another"),
     ("crossing", "A crossing opens or closes"),
+];
+/// What can happen to a tile, on a board that has any.
+const TILES: &[(&str, &str)] = &[
+    ("lay", "A tile is laid"),
+    ("turn", "A tile is turned where it lies"),
+    ("shift", "A tile moves, with what stands on it"),
+    ("lift", "A tile is taken away"),
+    ("reveal", "A face-down tile is turned up"),
 ];
 const OPENS: &[(&str, &str)] = &[
     ("open", "It opens"),
@@ -74,8 +82,10 @@ pub(super) fn bind(step: &Value, known: &mut Bindings) {
                 format!("{called}: there was a piece")
             }
             ".count" => format!("{called}: how many pieces"),
+            ".touching" => format!("{called}: how many tiles it touches"),
             ".hit" => format!("{called}: something stopped it"),
             "" if step["do"] == "crossing" => format!("{called}: it is open now"),
+            "" if tiles::DOES.contains(&through(step, "do")) => format!("{called}: it was done"),
             "" => format!("{called}: it moved"),
             ".spent" => format!("{called}: movement used"),
             ".spaces" => format!("{called}: places crossed"),
@@ -138,6 +148,12 @@ impl Editor<'_> {
             panel = panel.child(pick("board", "Which board", &all));
         }
         let place = site.clone();
+        let tile_kinds = listed(&[&board["tiles"]]);
+        let mut does = choices(DOES);
+        if !tile_kinds.is_empty() {
+            does.extend(choices(TILES));
+        }
+        let tile = tile_kinds.first().cloned();
         let (piece, edge) = (
             listed(&[&board["pieces"]]).into_iter().next(),
             crossings(board).into_iter().next(),
@@ -147,7 +163,7 @@ impl Editor<'_> {
             self.k,
             &site.key("do"),
             "What happens",
-            &choices(DOES),
+            &does,
             through(step, "do"),
             move |s, does| {
                 place.edit(s, |step| {
@@ -167,6 +183,11 @@ impl Editor<'_> {
                             "piece": first(&piece), "whose": "others",
                             "spaces": literal("number", 1),
                             "from": {"near": {"of": first(&piece), "least": 1, "most": 1}}}),
+                        "lay" => json!({"op": "board", "do": does, "board": board,
+                            "tile": first(&tile), "beside": {}}),
+                        "turn" | "shift" | "lift" | "reveal" => {
+                            json!({"op": "board", "do": does, "board": board})
+                        }
                         _ => json!({"op": "board", "do": does, "board": board,
                             "crossing": first(&edge), "open": "switch"}),
                     };
@@ -187,6 +208,9 @@ impl Editor<'_> {
             return panel
                 .child(pick("crossing", "Which crossing", &crossings))
                 .child(pick("open", "What it does", &choices(OPENS)));
+        }
+        if tiles::DOES.contains(&through(step, "do")) {
+            return panel.child(self.tile_step(site, step, board, &tile_kinds, known));
         }
         let pieces = listed(&[&board["pieces"]]);
         if step["do"] != "move" {
@@ -263,6 +287,12 @@ fn places(board: &Value) -> Vec<(String, String)> {
     let mut found = Vec::new();
     let mut marks = std::collections::BTreeSet::new();
     let model = serde_json::from_value::<enedi_core::boards::Board>(board.clone()).ok();
+    for tile in board["tiles"].as_array().into_iter().flatten() {
+        for spot in tile["spots"].as_array().into_iter().flatten() {
+            let tags = spot["tags"].as_array().into_iter().flatten();
+            marks.extend(tags.filter_map(Value::as_str));
+        }
+    }
     for layout in board["layouts"].as_array().into_iter().flatten() {
         for spot in layout["spots"].as_array().into_iter().flatten() {
             let tags = spot["tags"].as_array().into_iter().flatten();
@@ -283,6 +313,130 @@ fn places(board: &Value) -> Vec<(String, String)> {
 }
 
 impl Editor<'_> {
+    /// The steps that lay a tile or change one that lies there.
+    fn tile_step(
+        &self,
+        site: &Site,
+        step: &Value,
+        board: &Value,
+        kinds: &[(String, String)],
+        known: &Bindings,
+    ) -> El {
+        let does = through(step, "do").to_owned();
+        let flag = |key: &'static str, label: &str| {
+            let (place, on) = (site.clone(), step[key] == true);
+            pickers::switch(self.k, label, &site.key(key), on, move |s| {
+                place.put(s, key, if on { Value::Null } else { json!(true) })
+            })
+        };
+        let mut panel = column();
+        let none = Value::Null;
+        let piles = listed(&[self.doc.get("zones").unwrap_or(&none)]);
+        let mut options: Vec<(String, String)> = match does.as_str() {
+            "lay" => vec![],
+            _ => choices(&[("", "Any tile")]),
+        };
+        options.extend(kinds.iter().cloned());
+        let pile = through(&step["tile"], "ref").strip_prefix("zone.");
+        if does == "lay" && !piles.is_empty() {
+            options.extend(choices(&[("@pile", "The one on the last card of a pile")]));
+        }
+        // What lies face down is nobody's to know, so its kind can't be asked for.
+        if does != "reveal" {
+            let place = site.clone();
+            let first = piles.first().map_or(String::new(), |(id, _)| id.clone());
+            panel = panel.child(chooser(
+                self.s,
+                self.k,
+                &site.key("tile"),
+                "Which tile",
+                &options,
+                pile.map_or(through(step, "tile"), |_| "@pile"),
+                move |s, id| {
+                    let tile = match id {
+                        "" => Value::Null,
+                        "@pile" => json!({"ref": format!("zone.{first}")}),
+                        id => json!(id),
+                    };
+                    place.put(s, "tile", tile)
+                },
+            ));
+        }
+        if let Some(pile) = pile {
+            let place = site.clone();
+            panel = panel
+                .child(chooser(
+                    self.s,
+                    self.k,
+                    &site.key("pile"),
+                    "Which pile",
+                    &piles,
+                    pile,
+                    move |s, id| place.put(s, "tile", json!({"ref": format!("zone.{id}")})),
+                ))
+                .child(shell::prose(
+                    self.k,
+                    "The card's id says which tile it is, so give both the same one.",
+                ));
+        }
+        if matches!(does.as_str(), "turn" | "shift" | "lift") {
+            panel = panel.child(self.where_is(site, step, "from", "Where it is now", board, known));
+        }
+        let (words, start) = match does.as_str() {
+            "turn" => ("Turn it by a set amount", 1),
+            "shift" => ("It can only go so far", 1),
+            _ => ("", 0),
+        };
+        if start > 0 {
+            let (place, on) = (site.clone(), !step["spaces"].is_null());
+            panel = panel.child(pickers::switch(
+                self.k,
+                words,
+                &site.key("far"),
+                on,
+                move |s| {
+                    let to = if on {
+                        Value::Null
+                    } else {
+                        literal("number", start)
+                    };
+                    place.put(s, "spaces", to)
+                },
+            ));
+            if on {
+                let label = match does.as_str() {
+                    "turn" => "How many sides to the right",
+                    _ => "At most this many places",
+                };
+                let node = &step["spaces"];
+                panel =
+                    panel.child(self.expression(site, "spaces", label, node, known, "number", 1));
+            }
+        }
+        if does != "reveal" {
+            let (place, on) = (site.clone(), step["beside"].is_object());
+            let words = match does.as_str() {
+                "lay" | "shift" => "It has to touch another tile there",
+                _ => "Only a tile that touches another",
+            };
+            panel = panel.child(pickers::switch(
+                self.k,
+                words,
+                &site.key("beside-on"),
+                on,
+                move |s| place.put(s, "beside", if on { Value::Null } else { json!({}) }),
+            ));
+            if on {
+                let words = "The other tile has a place";
+                panel = panel.child(self.where_is(site, step, "beside", words, board, known));
+            }
+        }
+        if does == "lay" {
+            panel = panel.child(flag("hidden", "It is laid face down"));
+        }
+        panel.child(flag("optional", "The player may say no"))
+    }
+
     /// The steps that put, take, change, push or jump, which all name pieces alike.
     fn pieces_step(
         &self,
@@ -423,8 +577,19 @@ impl Editor<'_> {
     ) -> El {
         let (held, here) = (&node[key], site.child(key));
         let mut options = choices(&[("", "Anywhere on the board")]);
-        if key != "to" {
+        // A tile always lies on the board.
+        let of_tile = tiles::DOES.contains(&through(node, "do"));
+        if key != "to" && !of_tile {
             options.extend(choices(&[("off", "Off the board")]));
+        }
+        if board["tiles"]
+            .as_array()
+            .is_some_and(|rows| !rows.is_empty())
+        {
+            options.extend(choices(&[(
+                "last",
+                "On the tile that this action last laid",
+            )]));
         }
         options.extend(places(board));
         options.extend(choices(&[("worked", "A place marked with a number")]));
@@ -451,6 +616,7 @@ impl Editor<'_> {
                 format!("looked:{}", through(&held["region"], "ref"))
             }
             None if held["off"] == true => "off".into(),
+            None if held["tile"].is_string() => "last".into(),
             None => String::new(),
         };
         let place = site.clone();
@@ -459,7 +625,7 @@ impl Editor<'_> {
             place.edit(s, |node| {
                 let mut row = node[key].as_object().cloned().unwrap_or_default();
                 edit(&mut row);
-                match row.is_empty() {
+                match row.is_empty() && key != "beside" {
                     true => drop(node.as_object_mut().map(|node| node.remove(key))),
                     false => node[key] = Value::Object(row),
                 }
@@ -475,12 +641,14 @@ impl Editor<'_> {
             &now,
             move |s, id| {
                 set(s, &|row| {
-                    for part in ["at", "tag", "region", "off"] {
+                    for part in ["at", "tag", "region", "off", "tile"] {
                         row.remove(part);
                     }
                     if id == "off" {
                         // Off the board there is no near or far.
                         *row = serde_json::Map::from_iter([("off".to_owned(), json!(true))]);
+                    } else if id == "last" {
+                        row.insert("tile".into(), json!("last"));
                     } else if id == "worked" {
                         row.insert("tag".into(), literal("number", 1));
                     } else if let Some(id) = id.strip_prefix("looked:") {

@@ -353,3 +353,106 @@ fn a_blank_book_scores_whoever_holds_most_of_a_region() {
     let saved = save_book(a.0.state.open_book_doc().unwrap());
     assert_eq!(saved["compiled"]["ok"], true, "{}", saved["compiled"]);
 }
+
+#[test]
+fn a_blank_book_lays_tiles_that_match_and_turns_one() {
+    let mut a = super::who_answers::asking();
+    boards(&mut a);
+    a.click("play-boards-add");
+    by_keyboard(&mut a, "play-boards-0-layouts-0-kind-tiles");
+    a.number("play-boards-0-layouts-0-shape-columns", 3);
+    a.number("play-boards-0-layouts-0-shape-rows", 3);
+    by_keyboard(&mut a, "play-boards-0-tiles-add");
+    a.words("play-boards-0-tiles-0-name", "Bend");
+    a.words("play-boards-0-tiles-0-spots-0-name", "Road");
+    a.words(
+        "play-board-place-play-boards-0-tiles-0-spots-0-tags",
+        "road",
+    );
+    a.words("play-board-place-play-boards-0-tiles-0-side-0", "road");
+    a.words("play-board-place-play-boards-0-tiles-0-side-1", "road");
+    a.click("play-boards-0-tiles-add");
+    a.words("play-board-place-play-boards-0-tiles-1-side-2", "river");
+    a.words("play-board-place-play-boards-0-tiles-1-side-2", "");
+    a.click("board-0-at-floor/2,2");
+    by_keyboard(&mut a, "play-board-place-tile-tile");
+    a.click("play-board-place-turn");
+    // The place on the tile takes the piece that begins there.
+    a.click("board-0-at-floor/start.spot");
+    a.click("play-board-place-starts-piece");
+    a.shot(1280, 2600, "/tmp/board-tiles.png");
+    let board = a.doc()["boards"][0].clone();
+    assert_eq!(board["layouts"][0]["shape"]["sides"], "match", "{board}");
+    assert_eq!(
+        board["laid"],
+        json!([{"id": "start", "tile": "tile", "layout": "floor", "column": 2, "row": 2,
+            "turn": 1}])
+    );
+    assert_eq!(board["tiles"][0]["ports"].as_array().unwrap().len(), 2);
+    assert!(board["tiles"][1]["ports"].is_null(), "{board}");
+    assert_eq!(board["pieces"][0]["start"], json!(["floor/start.spot"]));
+
+    let (lay, at) = board_step(&mut a, "lay");
+    pick(&mut a, &format!("{lay}/beside/place"), "tag:road");
+    let (turn, next) = board_step(&mut a, "turn");
+    flip(&mut a, &format!("{turn}/far"));
+    flip(&mut a, &format!("{turn}/optional"));
+    a.shot(1280, 1300, "/tmp/board-lay.png");
+    let steps = a.doc()["procedures"][0]["steps"].clone();
+    assert_eq!(steps[at]["tile"], "tile", "{steps}");
+    assert_eq!(steps[at]["beside"], json!({"tag": "road"}), "{steps}");
+    assert!(steps[next]["spaces"].is_object(), "{steps}");
+    flip(&mut a, &format!("{turn}/far"));
+    let saved = save_book(a.0.state.open_book_doc().unwrap());
+    assert_eq!(saved["compiled"]["ok"], true, "{}", saved["compiled"]);
+    boards(&mut a);
+    a.topic("try");
+    a.click("play-try-start");
+    a.click("play-offer-action-1");
+    assert!(answers(&mut a) >= 2, "{}", told(&a));
+    a.shot(1280, 1300, "/tmp/board-lay-try.png");
+    a.click("table-board-board-at-floor/3,2");
+    assert!(!told(&a).contains("Refused"), "{}", told(&a));
+}
+
+#[test]
+fn a_blank_book_joins_places_by_ways_and_draws_hexes() {
+    let mut a = super::who_answers::asking();
+    boards(&mut a);
+    a.click("play-boards-add");
+    by_keyboard(&mut a, "play-boards-0-layouts-0-kind-points");
+    a.click("play-boards-0-layouts-0-spots-add");
+    a.click("play-boards-0-layouts-0-spots-add");
+    a.words("play-board-place-name", "Mill");
+    // From the mill to the first place, and on by another part of the board.
+    flip(&mut a, "play-board-place-way");
+    a.click("board-0-at-floor/place");
+    a.click("play-boards-0-layouts-add");
+    by_keyboard(&mut a, "play-boards-0-layouts-1-kind-hexes");
+    a.click("board-0-at-floor/place");
+    flip(&mut a, "play-board-place-way");
+    a.click("board-0-at-floor-2/2,2");
+    a.words("play-boards-0-links-0-name", "Stairs");
+    a.click("play-boards-0-links-0-one_way");
+    a.shot(1280, 2600, "/tmp/board-points.png");
+    let board = a.doc()["boards"][0].clone();
+    let lanes = &board["layouts"][0]["shape"]["lanes"];
+    assert_eq!(lanes.as_array().unwrap().len(), 1, "{board}");
+    assert_eq!(
+        board["links"],
+        json!([{"id": "way", "name": "Stairs", "from": "floor/place", "to": "floor-2/2,2",
+            "one_way": true}])
+    );
+    // A hex has six ways out.
+    a.click("board-0-at-floor-2/3,3");
+    let found = a.keys("play-boards-0-edge-floor-2-");
+    assert_eq!(found.len(), 6, "{found:?}");
+    a.click("board-0-at-floor/place");
+    a.click("play-board-place-remove");
+    let board = a.doc()["boards"][0].clone();
+    assert_eq!(board["links"], json!([]), "{board}");
+    assert_eq!(board["layouts"][0]["shape"]["lanes"], json!([]), "{board}");
+    board_step(&mut a, "move");
+    let saved = save_book(a.0.state.open_book_doc().unwrap());
+    assert_eq!(saved["compiled"]["ok"], true, "{}", saved["compiled"]);
+}

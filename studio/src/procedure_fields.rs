@@ -2105,7 +2105,8 @@ mod tests {
             "reveal" | "search" => &["card", "zone"],
             "board" => &[
                 "board", "piece", "points", "spaces", "exact", "optional", "crossing", "open",
-                "whose", "from", "to", "into", "all", "toward", "over", "capture",
+                "whose", "from", "to", "into", "all", "toward", "over", "capture", "tile",
+                "beside", "hidden",
             ],
             _ => &[],
         }

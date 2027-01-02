@@ -9,6 +9,9 @@ use enedi_core::boards::{self, play};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+#[path = "procedure_board_shapes.rs"]
+mod shapes;
+
 /// The place that is being changed, by board.
 const PLACE: &str = "@engine.boards.place";
 /// The region whose places are being pressed, by board.
@@ -143,9 +146,12 @@ fn neighbours(layout: &Value, cell: (i64, i64)) -> Vec<(i64, i64)> {
     let most = |key: &str| layout["shape"][key].as_i64().unwrap_or(0);
     let (columns, down) = (most("columns"), most("rows"));
     let corners = layout["shape"]["diagonals"].as_str().unwrap_or("no") != "no";
-    AROUND[..if corners { 8 } else { 4 }]
-        .iter()
-        .map(|(x, y)| (cell.0 + x, cell.1 + y))
+    let squares = AROUND[..if corners { 8 } else { 4 }].iter();
+    let near = match layout["shape"]["kind"] == "squares" {
+        true => squares.map(|(x, y)| (cell.0 + x, cell.1 + y)).collect(),
+        false => shapes::around(layout, cell),
+    };
+    near.into_iter()
         .filter(|(x, y)| (1..=columns).contains(x) && (1..=down).contains(y))
         .collect()
 }
@@ -277,11 +283,44 @@ fn joined(rows: &Value) -> String {
     words.join(", ")
 }
 
+/// Which pieces begin on this place.
+fn begins_here(k: &Kit, board: &Value, path: &str, place: &str) -> El {
+    let starts: Vec<(String, String)> = named(&board["pieces"]);
+    let begins: Vec<String> = rows_of(&board["pieces"])
+        .filter(|row| rows_of(&row["start"]).any(|start| start == place))
+        .filter_map(|row| row["id"].as_str().map(str::to_string))
+        .collect();
+    let (pieces, spot_id) = (format!("{path}/pieces"), place.to_string());
+    chips(
+        k,
+        "board/place/starts",
+        "Begins here",
+        &starts,
+        &begins,
+        "No pieces yet. Add one below.",
+        move |s, id| {
+            let rows = read(s, &pieces);
+            let to = format!("{pieces}/{}/start", place_of_row(&rows, id));
+            let mut held: Vec<Value> = read(s, &to).as_array().cloned().unwrap_or_default();
+            let before = held.len();
+            held.retain(|row| *row != spot_id.as_str());
+            if held.len() == before {
+                held.push(json!(spot_id));
+            }
+            put(s, &to, json!(held));
+        },
+    )
+}
+
 /// Everything about the place that was pressed on the drawing.
 fn chosen(s: &Studio, k: &Kit, doc: &Value, board: &Value, path: &str, place: &str) -> El {
     let (layout_id, spot) = place.split_once('/').unwrap_or(("", place));
     let layout_at = place_of_row(&board["layouts"], layout_id);
     let layout = &board["layouts"][layout_at];
+    if let Some(cell) = cell_of(spot).filter(|_| layout["shape"]["kind"] == "tiles") {
+        return shapes::starting(k, board, path, layout_id, cell);
+    }
+    let on_tile = layout["shape"]["kind"] == "tiles";
     let model = model(board);
     let called = |place: &str| match &model {
         Some(board) => play::place_name(board, place),
@@ -304,6 +343,12 @@ fn chosen(s: &Studio, k: &Kit, doc: &Value, board: &Value, path: &str, place: &s
     };
     let gone = held["gone"] == true;
     let mut body = pickers::card(k, &called(place), "play-board-place");
+    if on_tile {
+        // Everything else about it belongs to its kind of tile.
+        return body
+            .child(begins_here(k, board, path, place))
+            .child(shapes::ways(s, k, doc, board, path, place, &called));
+    }
     let rename = set.clone();
     let saved = held["name"].as_str().unwrap_or("");
     body = body.child(words(s, k, place, "name", "Name", saved, move |s, said| {
@@ -353,43 +398,32 @@ fn chosen(s: &Studio, k: &Kit, doc: &Value, board: &Value, path: &str, place: &s
     body = body.child(words(s, k, place, "tags", label, &saved, move |s, said| {
         tag(s, "tags", listed(&said))
     }));
-    let starts: Vec<(String, String)> = named(&board["pieces"]);
-    let begins: Vec<String> = rows_of(&board["pieces"])
-        .filter(|row| rows_of(&row["start"]).any(|start| start == place))
-        .filter_map(|row| row["id"].as_str().map(str::to_string))
-        .collect();
-    let (pieces, spot_id) = (format!("{path}/pieces"), place.to_string());
-    body = body.child(chips(
-        k,
-        "board/place/starts",
-        "Begins here",
-        &starts,
-        &begins,
-        "No pieces yet. Add one below.",
-        move |s, id| {
-            let rows = read(s, &pieces);
-            let to = format!("{pieces}/{}/start", place_of_row(&rows, id));
-            let mut held: Vec<Value> = read(s, &to).as_array().cloned().unwrap_or_default();
-            let before = held.len();
-            held.retain(|row| *row != spot_id.as_str());
-            if held.len() == before {
-                held.push(json!(spot_id));
-            }
-            put(s, &to, json!(held));
-        },
-    ));
-    let cell = spot
-        .split_once(',')
-        .and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)));
-    if let Some(cell) = cell {
-        body = body.child(paper::label(k, "Crossings"));
-        for (x, y) in neighbours(layout, cell) {
-            let to = format!("{layout_id}/{x},{y}");
-            let name = called(&to);
-            body = body.child(crossing(s, k, doc, board, path, place, &to, &name));
+    body = body.child(begins_here(k, board, path, place));
+    let next: Vec<String> = match cell_of(spot) {
+        Some(cell) => {
+            let cells = neighbours(layout, cell).into_iter();
+            cells.map(|(x, y)| format!("{x},{y}")).collect()
         }
+        None => shapes::along(layout, spot),
+    };
+    if !next.is_empty() {
+        body = body.child(paper::label(k, "Crossings"));
     }
-    body
+    for other in next {
+        let to = format!("{layout_id}/{other}");
+        let name = called(&to);
+        body = body.child(crossing(s, k, doc, board, path, place, &to, &name));
+    }
+    body = body.child(shapes::ways(s, k, doc, board, path, place, &called));
+    if shapes::celled(layout) {
+        return body;
+    }
+    body.child(shapes::remove_place(k, path, layout_at, place))
+}
+
+fn cell_of(spot: &str) -> Option<(i64, i64)> {
+    let (x, y) = spot.split_once(',')?;
+    Some((x.parse().ok()?, y.parse().ok()?))
 }
 
 fn model(board: &Value) -> Option<boards::Board> {
@@ -483,44 +517,49 @@ fn picture(s: &Studio, k: &Kit, board: &Value, at: &str) -> El {
     let inside = region.and_then(|n| board["regions"][n]["places"].as_array());
     let inside = inside.unwrap_or(&none);
     let mut spots = BTreeMap::new();
-    for layout in rows_of(&board["layouts"]) {
+    let mut places = shapes::places(board, &drawn);
+    for layout in rows_of(&board["layouts"]).filter(|row| shapes::celled(row)) {
         let id = layout["id"].as_str().unwrap_or("");
         let size = |key: &str| layout["shape"][key].as_i64().unwrap_or(0).clamp(0, WIDEST);
         for y in 1..=size("rows") {
-            for x in 1..=size("columns") {
-                let place = format!("{id}/{x},{y}");
-                let says = model
-                    .as_ref()
-                    .map_or_else(|| place.clone(), |board| play::place_name(board, &place));
-                let board_id = board["id"].as_str().unwrap_or("");
-                let (chosen, pick) = (now == place, format!("{board_id}|{place}"));
-                let offered = inside.iter().any(|row| *row == place.as_str());
-                let (paint, on) = (paint.clone(), place.clone());
-                let press = Rc::new(move |s: &mut Studio| {
-                    if let Some(list) = &paint {
-                        let mut held = read(s, list).as_array().cloned().unwrap_or_default();
-                        let before = held.len();
-                        held.retain(|row| *row != on.as_str());
-                        if held.len() == before {
-                            held.push(json!(on));
-                        }
-                        // A region keeps its list, even an empty one.
-                        return write(s, list, Some(json!(held)));
-                    }
-                    s.drafts.retain(|key, _| !key.starts_with("@play-text:"));
-                    remember(s, PLACE, &pick);
-                });
-                spots.insert(
-                    place,
-                    Spot {
-                        says,
-                        press,
-                        offered,
-                        chosen,
-                    },
-                );
-            }
+            places.extend((1..=size("columns")).map(|x| format!("{id}/{x},{y}")));
         }
+    }
+    for place in places {
+        let says = model
+            .as_ref()
+            .map_or_else(|| place.clone(), |board| play::place_name(board, &place));
+        let board_id = board["id"].as_str().unwrap_or("");
+        let (chosen, pick) = (now == place, format!("{board_id}|{place}"));
+        let offered = inside.iter().any(|row| *row == place.as_str());
+        let (paint, on) = (paint.clone(), place.clone());
+        let (whole, owner) = (format!("boards/{at}"), board_id.to_string());
+        let press = Rc::new(move |s: &mut Studio| {
+            if let Some(list) = &paint {
+                let mut held = read(s, list).as_array().cloned().unwrap_or_default();
+                let before = held.len();
+                held.retain(|row| *row != on.as_str());
+                if held.len() == before {
+                    held.push(json!(on));
+                }
+                // A region keeps its list, even an empty one.
+                return write(s, list, Some(json!(held)));
+            }
+            if shapes::joins(s, &whole, &owner, &on) {
+                return;
+            }
+            s.drafts.retain(|key, _| !key.starts_with("@play-text:"));
+            remember(s, PLACE, &pick);
+        });
+        spots.insert(
+            place,
+            Spot {
+                says,
+                press,
+                offered,
+                chosen,
+            },
+        );
     }
     table_board::draw(
         k,
@@ -756,48 +795,35 @@ fn card(s: &Studio, k: &Kit, doc: &Value, rows: &[Value], at: usize) -> El {
     for (n, layout) in rows_of(&board["layouts"]).enumerate() {
         let here = format!("{path}/layouts/{n}");
         let shape = &layout["shape"];
-        if shape["kind"] != "squares" {
-            continue;
+        body = body.child(shapes::made_of(s, k, &path, board, n));
+        if shape["kind"] == "squares" {
+            let to = format!("{here}/shape/diagonals");
+            let now = shape["diagonals"].as_str().unwrap_or("no").to_string();
+            let mut ways = row().w_full().gap(6.0).flex_wrap();
+            for (id, words) in DIAGONALS {
+                let to = to.clone();
+                ways = ways.child(press(
+                    k,
+                    words,
+                    format!("{}-{id}", key_for(&to)),
+                    *id == now,
+                    move |s| write(s, &to, Some(json!(id))),
+                ));
+            }
+            body = body
+                .child(paper::label(k, "How pieces go from place to place"))
+                .child(ways);
         }
-        let mut size = row().w_full().gap(8.0).flex_wrap();
-        for (key, words) in [("columns", "Across"), ("rows", "Down")] {
-            let to = format!("{here}/shape/{key}");
-            size = size.child(pickers::number(
-                k,
-                s,
-                &key_for(&to),
-                words,
-                shape[key].as_i64().unwrap_or(1),
-                1..=WIDEST,
-                move |s, n| write(s, &to, Some(json!(n))),
-            ));
-        }
-        let to = format!("{here}/shape/diagonals");
-        let now = shape["diagonals"].as_str().unwrap_or("no").to_string();
-        let mut ways = row().w_full().gap(6.0).flex_wrap();
-        for (id, words) in DIAGONALS {
-            let to = to.clone();
-            ways = ways.child(press(
-                k,
-                words,
-                format!("{}-{id}", key_for(&to)),
-                *id == now,
-                move |s| write(s, &to, Some(json!(id))),
-            ));
-        }
-        body = body
-            .child(size)
-            .child(paper::label(k, "How pieces go from place to place"))
-            .child(ways)
-            .child(price(
-                s,
-                k,
-                doc,
-                &format!("{here}/step"),
-                &layout["step"],
-                "Each step costs",
-            ));
+        body = body.child(price(
+            s,
+            k,
+            doc,
+            &format!("{here}/step"),
+            &layout["step"],
+            "Each step costs",
+        ));
     }
+    body = body.child(shapes::add_part(k, &path));
     let (to, own) = (format!("{path}/each"), board["each"] == true);
     body = body.child(pickers::switch(
         k,
@@ -809,7 +835,7 @@ fn card(s: &Studio, k: &Kit, doc: &Value, rows: &[Value], at: usize) -> El {
     body = body.child(picture(s, k, board, &at.to_string()));
     let place = pressed(s, board);
     let on_board = model(board)
-        .and_then(|board| boards::Map::new(&board, &boards::Live::default()).ok())
+        .and_then(|board| boards::Map::new(&board, &board.start()).ok())
         .is_none_or(|map| map.neighbours(&place).is_ok());
     let left_out = rows_of(&board["layouts"]).any(|layout| {
         rows_of(&layout["spots"]).any(|spot| {
@@ -817,7 +843,11 @@ fn card(s: &Studio, k: &Kit, doc: &Value, rows: &[Value], at: usize) -> El {
             id.is_some_and(|(layout, spot)| format!("{layout}/{spot}") == place)
         })
     });
-    body = if place.is_empty() || !(on_board || left_out) {
+    let cell = place.split_once('/').is_some_and(|(layout, spot)| {
+        let on = rows_of(&board["layouts"]).find(|row| row["id"] == layout);
+        on.is_some_and(|row| row["shape"]["kind"] == "tiles") && cell_of(spot).is_some()
+    });
+    body = if place.is_empty() || !(on_board || left_out || cell) {
         body.child(paper::support(
             k,
             "Press a place to name it, price it, close a crossing or start a piece there.",
@@ -825,6 +855,9 @@ fn card(s: &Studio, k: &Kit, doc: &Value, rows: &[Value], at: usize) -> El {
     } else {
         body.child(chosen(s, k, doc, board, &path, &place))
     };
+    if let Some(tiles) = shapes::tiles(s, k, board, &path) {
+        body = body.child(tiles);
+    }
     let (list, pieces) = (format!("{path}/pieces"), &board["pieces"]);
     body = body.child(paper::label(k, "Pieces"));
     for n in 0..rows_of(pieces).count() {
