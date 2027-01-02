@@ -1314,6 +1314,100 @@ impl Words<'_> {
                 said.push("resources");
                 format!("gives back {}", listed(&step["resources"]))
             }
+            "ruling" => {
+                said.extend(["part", "attempt"]);
+                match step["part"].as_str().unwrap_or("") {
+                    "intent" => "asks what the player tries",
+                    "test" => "rules which test fits",
+                    "level" => "rules how hard it is",
+                    "stakes" => "rules what is at stake",
+                    "agree" => "asks whether the player goes through with it",
+                    "again" => "goes by an earlier ruling",
+                    _ => "keeps the ruling",
+                }
+                .into()
+            }
+            "power" => {
+                said.extend(["part", "id"]);
+                match step["part"].as_str().unwrap_or("") {
+                    "learn" => "learns the power",
+                    "ready" => "makes one use ready",
+                    "whom" => "asks whom it is on",
+                    "use" => "uses up what was ready",
+                    "hold" => "begins to hold the power",
+                    "rest" => "lets the power rest",
+                    "which" => "asks which one ends",
+                    _ => "lets the power go",
+                }
+                .into()
+            }
+            "craft" => {
+                said.extend(["part", "id", "at"]);
+                match step["part"].as_str().unwrap_or("") {
+                    "start" => "asks for a new one or one worked out before",
+                    "pick" => "asks for one part of it",
+                    "whom" => "asks whom it is on",
+                    "approve" => "asks the GM where an option needs it",
+                    "terms" => "says the price, and is paid after a yes",
+                    "name" => "asks what it is called",
+                    "keep" => "keeps the design",
+                    _ => "does what was put together",
+                }
+                .into()
+            }
+            "career" => {
+                said.extend(["part", "id", "checked"]);
+                match step["part"].as_str().unwrap_or("") {
+                    "join" => "takes up the career",
+                    "term" => "counts the term",
+                    "leave" => "leaves the career",
+                    "take" => "keeps the advance",
+                    _ => "uses up the marks",
+                }
+                .into()
+            }
+            "bond" => {
+                said.extend(["part", "id", "prompt", "roll"]);
+                match step["part"].as_str().unwrap_or("") {
+                    "with" | "whom" => "asks who it is with",
+                    "words" => "asks for the player's own words",
+                    "agree" => "asks whether they agree",
+                    "make" => "makes the bond",
+                    "spend" => "uses up part of the bond",
+                    "reply" => "asks for their answer",
+                    "settle" => "sees whether the bond still holds",
+                    "end" => "ends the bond",
+                    _ => "finds whose bond is called in",
+                }
+                .into()
+            }
+            "body" => {
+                said.extend(["part", "injury"]);
+                match step["part"].as_str().unwrap_or("") {
+                    "injury" => "asks which injury is tended",
+                    "mend" => "takes the injury away",
+                    "dying" => "asks who is helped",
+                    "help" => "keeps them from dying",
+                    "dead" => "asks who is brought back",
+                    "revive" => "brings them back",
+                    "heir" => "asks who follows",
+                    "name" => "asks what they are called",
+                    _ => "hands on what is kept",
+                }
+                .into()
+            }
+            "tell" => {
+                said.extend(["part", "scene"]);
+                match step["part"].as_str().unwrap_or("") {
+                    "add" => "asks what the player adds to the story",
+                    "which" => "asks what the player puts another way",
+                    "words" => "asks for the player's own words",
+                    "when" => "asks when it happens",
+                    "agree" => "asks whether the others agree",
+                    _ => "keeps it once it is agreed",
+                }
+                .into()
+            }
             "count" => {
                 said.push("deed");
                 "counts this use".into()

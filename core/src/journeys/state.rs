@@ -41,6 +41,52 @@ pub(crate) struct Scope {
     pub foe: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limit: Option<(String, i64)>,
+    /// An attempt that somebody has already ruled on here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ruled: Option<String>,
+    /// A scene this character may add to now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub speaks: Option<String>,
+    /// Somebody here has this injury.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tends: Option<String>,
+    /// Somebody here is dying, or dead.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fallen: Option<bool>,
+    /// Only for somebody who is dead. Everyone else has to be able to act.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub dead: bool,
+    /// A career this character could take up, serve in or leave.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub joins: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub serves: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub leaves: Option<String>,
+    /// An advance this character is offered.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub advances: Option<String>,
+    /// What this character has to have marked enough attempts for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub studies: Option<String>,
+    /// What this character would do with a power, and which.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub power: Option<(String, String)>,
+    /// Working out a design, while there is room to keep one.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub works: bool,
+    /// Something a bond lets this character ask of somebody.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub claims: Option<String>,
+    /// A bond this character could still make with somebody.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub binds: Option<String>,
+    /// Somebody in the party holds this bond.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub owes: Option<String>,
+    /// A scene this character has added to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spoke: Option<String>,
 }
 
 /// The `journey` guard on a derived procedure.
@@ -97,6 +143,7 @@ pub(crate) fn foe_waits(book: &Journeys, state: &State) -> bool {
     party(state)
         .iter()
         .filter(|actor| cast(state, actor).get("alive") != Some(&Value::Bool(false)))
+        .filter(|actor| crate::body::stopped(state, actor).is_none())
         .any(|actor| ready_foe(book, state, actor).is_some())
 }
 
@@ -390,6 +437,66 @@ pub(crate) fn in_scope(book: &Journeys, table: &dyn Table, actor: &str, scope: &
             return false;
         }
     }
+    if let Some(attempt) = &scope.ruled {
+        if crate::scenes::rulings(book, state, actor, attempt).is_empty() {
+            return false;
+        }
+    }
+    if let Some(injury) = &scope.tends {
+        if crate::body::tended(book, state, actor, injury).is_empty() {
+            return false;
+        }
+    }
+    if let Some(dead) = scope.fallen {
+        if crate::body::fallen(book, state, actor, dead).is_empty() {
+            return false;
+        }
+    }
+    if scope.dead && crate::body::life(state, actor) != crate::body::Life::Dead {
+        return false;
+    }
+    let asks = |id: &Option<String>, test: &dyn Fn(&str) -> bool| id.as_deref().is_none_or(test);
+    if !asks(&scope.joins, &|id| {
+        crate::careers::opens(book, state, actor, id)
+    }) || !asks(&scope.serves, &|id| {
+        crate::careers::goes_on(book, state, actor, id)
+    }) || !asks(&scope.leaves, &|id| {
+        crate::careers::path(state, actor).now == id
+    }) || !asks(&scope.advances, &|id| {
+        crate::careers::offers(book, state, actor, id)
+    }) {
+        return false;
+    }
+    if let Some((part, id)) = &scope.power {
+        if !crate::powers::offers(book, state, actor, (part, id)) {
+            return false;
+        }
+    }
+    if let Some(claim) = &scope.claims {
+        if crate::bonds::claimed(book, state, actor, claim).is_empty() {
+            return false;
+        }
+    }
+    if let Some(bond) = &scope.binds {
+        if crate::bonds::unbound(book, state, actor, bond).is_empty() {
+            return false;
+        }
+    }
+    if let Some(bond) = &scope.owes {
+        if crate::bonds::ranges(book, state, bond).is_empty() {
+            return false;
+        }
+    }
+    if let Some(scene) = &scope.speaks {
+        if !crate::telling::may_speak(book, table, actor, scene) {
+            return false;
+        }
+    }
+    if let Some(scene) = &scope.spoke {
+        if crate::telling::own(book, state, actor, scene).is_empty() {
+            return false;
+        }
+    }
     true
 }
 
@@ -454,6 +561,34 @@ pub(crate) fn met(
             }),
             *not,
         ),
+        Need::Hurt { injury, spot, not } => (crate::body::has(state, actor, injury, spot), *not),
+        Need::Bond {
+            bond,
+            at_least,
+            about,
+            who,
+            not,
+        } => {
+            if *who == Who::Target && target.is_empty() {
+                return true;
+            }
+            let held = crate::bonds::amount(book, state, bond, actor, target, about, *who);
+            (held >= *at_least, *not)
+        }
+        Need::Career {
+            career,
+            terms,
+            past,
+            not,
+        } => {
+            let served = crate::careers::served(state, actor, career, *past);
+            (served.is_some_and(|served| served >= *terms), *not)
+        }
+        Need::Power { power, how, not } => {
+            (crate::powers::stands(book, state, actor, power, *how), *not)
+        }
+        Need::Advance { advance, not } => (crate::careers::has(state, actor, advance), *not),
+        Need::Said { said, not } => (crate::telling::stands(state, said), *not),
         Need::Reward { reward, not } => (times(state, actor, reward) > 0, *not),
         Need::Token {
             token,
@@ -519,6 +654,27 @@ pub(crate) fn refusal(
 ) -> Option<String> {
     if !in_scope(book, table, actor, &guard.scope) {
         return Some(String::new());
+    }
+    if !guard.scope.dead {
+        if let Some(why) = crate::body::stopped(table.state(), actor) {
+            return Some(why.into());
+        }
+    } else if !book.heirs.is_empty() && crate::body::heirs(book, table, actor).is_empty() {
+        return Some("Nobody can follow".into());
+    }
+    let short = match (&guard.scope.leaves, &guard.scope.studies) {
+        (Some(id), _) => crate::careers::kept_in(book, table.state(), actor, id),
+        (_, Some(id)) => crate::careers::unready(book, table.state(), actor, id),
+        _ => None,
+    };
+    let short = short.or_else(|| {
+        let (part, id) = guard.scope.power.as_ref()?;
+        crate::powers::unready(book, table, actor, (part, id))
+    });
+    let works = guard.scope.works;
+    let short = short.or_else(|| crate::crafts::full(table.state(), actor).filter(|_| works));
+    if short.is_some() {
+        return short;
     }
     if let Some(need) = guard
         .needs
@@ -612,6 +768,12 @@ pub(crate) fn bonuses(
         if table.afflicted(&row.id, actor) {
             add(&row.id, &row.id, &row.bonuses, 1);
         }
+    }
+    for (wound, row) in crate::body::hurting(book, state, actor) {
+        add(&crate::body::name(book, &wound), &row.id, &row.bonuses, 1);
+    }
+    for (power, hold) in crate::powers::upon(book, state, actor) {
+        add(&power.deed.label, &power.deed.id, &hold.bonuses, 1);
     }
     for held in copies(state, actor).filter(|row| worn(row)) {
         if let Some(item) = book.item(str_at(held, "item")) {

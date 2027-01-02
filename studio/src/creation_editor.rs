@@ -82,6 +82,12 @@ const SUMS: &[(&str, &str)] = &[
 const RATING: [&str; 9] = [
     "name", "min", "max", "start", "step", "dice", "named", "unpicked", "hidden",
 ];
+/// Where the answers to a choice come from.
+const FROM: &[(&str, &str)] = &[
+    ("", "What you write here"),
+    ("party", "The other characters"),
+    ("factions", "The factions"),
+];
 const ROUNDS: &[(&str, &str)] = &[
     ("floor", "Down"),
     ("ceil", "Up"),
@@ -1351,6 +1357,11 @@ impl Page<'_, '_> {
                         );
                     },
                 ));
+                let rolled = list(part, "fields").iter();
+                let rolled = rolled.filter(|field| field["dice"].is_object()).count() > 0;
+                if rolled || part["once"] == true {
+                    body = body.child(self.once(path, part));
+                }
             }
             "ratings" => {
                 for (at, item) in list(part, "items").iter().enumerate() {
@@ -1414,6 +1425,9 @@ impl Page<'_, '_> {
                         "Players roll for these",
                         &part["dice"],
                     ));
+                if part["dice"].is_object() || part["once"] == true {
+                    body = body.child(self.once(path, part));
+                }
                 if part["dice"].is_object() {
                     let others: Vec<(String, String)> =
                         std::iter::once((String::new(), "Nothing else".into()))
@@ -1458,6 +1472,7 @@ impl Page<'_, '_> {
                 body = body
                     .child(self.formula(&format!("{path}/min"), "At least", &part["min"]))
                     .child(self.formula(&format!("{path}/max"), "At most", &part["max"]))
+                    .child(self.sole(path, part))
                     .child(switch(
                         self.k,
                         &format!("{path}/own"),
@@ -1580,6 +1595,7 @@ impl Page<'_, '_> {
                         Value::Null,
                         json!(true),
                     ))
+                    .child(self.party(path, part))
                     .child(self.beside(path, word(part, "beside")));
             }
             "derived" => {
@@ -1798,7 +1814,18 @@ impl Page<'_, '_> {
         ));
         match shape {
             "choice" => {
-                body = body.child(self.options(&format!("{path}/options"), list(field, "options")));
+                let from = word(field, "from");
+                body = body.child(self.pick(
+                    &format!("{path}/from"),
+                    "They choose from",
+                    &own(FROM),
+                    from,
+                ));
+                if from.is_empty() {
+                    body = body
+                        .child(self.options(&format!("{path}/options"), list(field, "options")));
+                }
+                body = body.child(self.sole(path, field));
             }
             "number" => {
                 let start = json!({"lit": 0});
@@ -1833,6 +1860,34 @@ impl Page<'_, '_> {
         .child(remove(self.k, path, "this question"))
     }
 
+    fn party(&self, path: &str, points: &Value) -> El {
+        self.yes(
+            &format!("{path}/party"),
+            "The whole party shares them",
+            &points["party"],
+        )
+    }
+
+    fn sole(&self, path: &str, held: &Value) -> El {
+        self.yes(
+            &format!("{path}/sole"),
+            "Only one character may have each",
+            &held["sole"],
+        )
+    }
+
+    fn once(&self, path: &str, part: &Value) -> El {
+        self.yes(
+            &format!("{path}/once"),
+            "They roll once, and keep it",
+            &part["once"],
+        )
+    }
+
+    fn yes(&self, path: &str, label: &str, held: &Value) -> El {
+        switch(self.k, path, label, *held == true, Value::Null, json!(true))
+    }
+
     fn budget(&mut self, path: &str, budget: &Value) -> El {
         let on = budget.is_object();
         let mut body = col().w_full().gap(8.0).child(switch(
@@ -1857,6 +1912,7 @@ impl Page<'_, '_> {
                 Value::Null,
                 json!(true),
             ))
+            .child(self.party(path, budget))
             .child(switch(
                 self.k,
                 &format!("{path}/prices"),
