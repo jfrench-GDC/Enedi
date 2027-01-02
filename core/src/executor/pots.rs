@@ -33,9 +33,12 @@ impl Runner {
         }
         // An empty pot has nobody to keep out of it.
         if !pot.paid.is_empty() {
-            let seats = seats::order(&self.seating, &self.seats).into_iter();
-            let gone = |seat: &String| self.values.contains_key(&py_key(&pots::out_of(id, seat)));
-            pot.out = seats.filter(gone).collect();
+            let order = seats::order(&self.seating, &self.seats);
+            let gone = |seat: &&String| self.values.contains_key(&py_key(&pots::out_of(id, seat)));
+            pot.out = order.iter().filter(gone).cloned().collect();
+            // Whoever left the game cannot win what they put in before.
+            let left = pot.paid.keys().filter(|seat| !order.contains(seat));
+            pot.out.extend(left.cloned());
         }
         pot
     }
@@ -122,7 +125,7 @@ impl Runner {
         let actor = json_str(&self.top().map["actor"]);
         // What cannot be shared evenly goes first to whoever sits after the one
         // who acts.
-        let mut line = seats::meant("others", &order, &actor, &self.aim);
+        let mut line = seats::meant("others", &order, &actor, &self.aim, &self.seating["team"]);
         line.push(actor);
         let (parts, back) = pots::parts(&pot, &line);
         let mut scores = BTreeMap::new();

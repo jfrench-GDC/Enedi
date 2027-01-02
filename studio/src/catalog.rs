@@ -765,6 +765,7 @@ fn parse_scenario(path: &std::path::Path, text: &str, journal: Option<&str>) -> 
         art: field(map, "art"),
         starting,
         ending: field(map, "ending_location"),
+        variant: field(map, "variant"),
         places,
         people: people_of(map.get(Value::String("npcs".into()))),
         items: items_of(map.get(Value::String("items".into()))),

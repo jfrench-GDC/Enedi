@@ -106,6 +106,7 @@ pub mod seat_view;
 pub mod seats;
 pub mod selection;
 pub mod session_host;
+pub mod setup;
 pub mod sheet;
 pub mod source;
 mod staged;
@@ -122,6 +123,7 @@ pub mod table_cli;
 mod table_facts;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod table_host;
+pub mod teams;
 pub mod try_it;
 pub mod turns;
 #[cfg(not(target_arch = "wasm32"))]

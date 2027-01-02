@@ -20,7 +20,7 @@ const TABLES: [&str; 2] = ["--test", "play"];
 
 /// The files there that start the table program or play whole shipped games. A system
 /// that does not run the whole suite runs the others: what a table does with the rules.
-const NOT_RULES: [&str; 10] = [
+const NOT_RULES: [&str; 11] = [
     "gm_hand::",
     "gm_screen::",
     "nothing_left_over::",
@@ -31,6 +31,7 @@ const NOT_RULES: [&str; 10] = [
     "table_desk::",
     "table_seats::",
     "table_studio::",
+    "teams_and_roles::",
 ];
 
 /// The Studio tests that write a book and play it at a table.

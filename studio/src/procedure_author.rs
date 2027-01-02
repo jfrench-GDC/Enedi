@@ -1852,7 +1852,10 @@ fn number_sources(s: &Studio) -> Vec<(String, String)> {
         .into_iter()
         .filter(|(id, _)| !switches.contains(id))
         .map(|(id, label)| (format!("value.{id}"), format!("Setting · {label}")));
-    balances.chain(settings).collect()
+    let doc = Value::Object(document_map(s));
+    let table = enedi_core::teams::names(&doc);
+    let turns = enedi_core::turns::refs(&doc);
+    balances.chain(settings).chain(table).chain(turns).collect()
 }
 
 /// Store the definition a source names. Studio lists some before they are saved.
@@ -2116,7 +2119,9 @@ pub(crate) fn details(s: &Studio, k: &Kit, p: &Value) -> El {
         )
         .child(paper::label(k, "Availability"));
     if p.get("available").is_some() {
-        if let Some(level) = p["available"].pointer("/of/1/lit").and_then(Value::as_i64) {
+        let reads = p["available"]["of"][0]["ref"].as_str().unwrap_or("");
+        let level = p["available"].pointer("/of/1/lit").and_then(Value::as_i64);
+        if let Some(level) = level.filter(|_| !reads.starts_with("seat.")) {
             body = body.child(pickers::number(
                 k,
                 s,
@@ -2134,6 +2139,24 @@ pub(crate) fn details(s: &Studio, k: &Kit, p: &Value) -> El {
                 }
             })
         }));
+    }
+    let doc = Value::Object(document_map(s));
+    for (list, part) in [("teams", "team"), ("roles", "role")] {
+        for row in doc["table"][list].as_array().into_iter().flatten() {
+            let reads = format!("seat.{part}.{}", pid(row));
+            let on = p["available"]["of"][0]["ref"] == reads.as_str();
+            body = body.child(press(
+                k,
+                &format!("Only for {}", label_of(row)),
+                format!("guard-{part}-{}", pid(row)),
+                on,
+                move |s| {
+                    change(s, |p| {
+                        p["available"] = json!({"calc":"gte","of":[{"ref":reads},{"lit":1}]});
+                    })
+                },
+            ));
+        }
     }
     body = body.child(paper::label(k, "Required knowledge"));
     let facts = fact_rows(s);

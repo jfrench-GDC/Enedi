@@ -808,6 +808,24 @@ pub struct Deal {
     pub to: String,
     #[serde(default = "one")]
     pub count: i64,
+    /// Only with this many players or more, or this many or fewer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub least: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub most: Option<i64>,
+    /// Only in this variant of the game.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub variant: String,
+}
+
+impl Deal {
+    /// Whether a table with this many players, in this variant, makes the deal.
+    pub(crate) fn applies(&self, players: usize, variant: &str) -> bool {
+        let players = players as i64;
+        self.least.is_none_or(|least| players >= least)
+            && self.most.is_none_or(|most| players <= most)
+            && (self.variant.is_empty() || self.variant == variant)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

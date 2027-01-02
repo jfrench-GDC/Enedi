@@ -44,6 +44,7 @@ fn stakes(words: [&str; 2], round: Value, pay: Value) -> Value {
             action("bet", json!([stake]), json!({})),
             action("show", json!([pay]), json!({})),
             action("lose-one", json!([adjust(coin, -1, json!({}))]), json!({})),
+            action("leave", json!([{"op": "seat", "do": "out"}]), json!({})),
             action("improve", json!([adjust(hand, 1, json!({}))]), json!({})),
         ]),
         json!({
@@ -130,6 +131,24 @@ fn dropping_out_leaves_the_stake_and_what_nobody_matched_comes_back() {
     // gets back the two nobody matched.
     assert_eq!(has(&table, "coin"), json!([3, 4, 13]));
     assert!(sent(&table, "ada").contains("Cy takes back 2."));
+    table.proof();
+}
+
+#[test]
+fn whoever_leaves_the_game_cannot_win_what_they_put_in() {
+    let table = seated(&plain());
+    for _ in 0..3 {
+        table.play("improve", "bo", json!({}));
+    }
+    table.play("improve", "cy", json!({}));
+    table.play("bet", "ada", json!({}));
+    raise(&table, "ada", "4");
+    press(&table, "bo", "Match");
+    press(&table, "cy", "Match");
+    table.play("leave", "bo", json!({}));
+    table.reload();
+    table.play("show", "ada", json!({}));
+    assert_eq!(has(&table, "coin"), json!([5, 5, 17]));
     table.proof();
 }
 

@@ -1701,14 +1701,17 @@ impl Reader {
             let phase = format!("phases.{}", named(row, "id").unwrap_or(""));
             let path = under(at, slot);
             self.expression(&phase, How::Reads, &row["order"], &under(&path, "order"));
-            let listed = row["actions"].as_array();
-            let allows: Vec<(String, String)> = match listed {
-                Some(list) => (list.iter().enumerate())
-                    .filter_map(|(n, id)| {
-                        let at = under(&under(&path, "actions"), n);
-                        Some((format!("offers.{}", id.as_str()?), at))
-                    })
-                    .collect(),
+            // What is open after a pass may be listed apart.
+            let listed = |key: &str| -> Vec<(String, String)> {
+                let rows = row[key].as_array().into_iter().flatten().enumerate();
+                rows.filter_map(|(n, id)| {
+                    let at = under(&under(&path, key), n);
+                    Some((format!("offers.{}", id.as_str()?), at))
+                })
+                .collect()
+            };
+            let allows: Vec<(String, String)> = match row["actions"].as_array() {
+                Some(_) => [listed("actions"), listed("after_pass")].concat(),
                 None => (self.index.entries.values())
                     .filter(|entry| entry.kind == "offers")
                     .map(|entry| (entry.key.clone(), path.clone()))

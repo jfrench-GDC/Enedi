@@ -9,6 +9,7 @@ mod claims;
 mod deals;
 mod sealed;
 mod stakes;
+mod teams_and_roles;
 mod tricks;
 mod what_changes;
 mod what_is_answered;
