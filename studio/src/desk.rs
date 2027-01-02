@@ -3700,7 +3700,13 @@ fn authored_resources(k: &Kit, authored: &Value) -> El {
         column = column.child(shell::prose(k, &line).key(key));
     }
     let asked = array(authored, "actions");
-    for board in array(authored, "boards") {
+    for canvas in array(authored, "drawings") {
+        if asked.iter().any(|row| row["sketch"]["id"] == canvas["id"]) {
+            continue;
+        }
+        column = column.child(crate::drawing::standing(k, &canvas));
+    }
+    for board in array(authored, "pushed") {
         // The open question draws the board already.
         if asked.iter().any(|row| row["launch"]["id"] == board["id"]) {
             continue;
@@ -4083,6 +4089,11 @@ fn authored_actions(s: &Studio, k: &Kit, state: &Value, authored: &Value, previe
     if let Some(score) = crate::score_sheet::panel(k, &authored["score"]) {
         column = column.child(score);
     }
+    for thing in array(authored, "things") {
+        if let Some(line) = thing.as_str() {
+            column = column.child(shell::prose(k, line));
+        }
+    }
     if let Some(log) = crate::written_down::panel(k, &authored["written_down"]) {
         column = column.child(log);
     }
@@ -4246,6 +4257,24 @@ fn authored_actions(s: &Studio, k: &Kit, state: &Value, authored: &Value, previe
             card = card
                 .child(shell::kicker(k, &label))
                 .child(crate::pushing::panel(s, k, action));
+            if let Some(why) = why {
+                card = card.child(shell::prose(k, &why));
+            }
+            long.push(card.child(button));
+            continue;
+        }
+        if action["sketch"].is_object() {
+            let why = crate::drawing::unfinished(s, action);
+            let request = with_picked(
+                authored_request(&id, None),
+                crate::drawing::answer(s, action),
+            );
+            let off = disabled || why.is_some();
+            let button =
+                authored_sender(k, "Done drawing".into(), &id, None, request, off, preview);
+            card = card
+                .child(shell::kicker(k, &label))
+                .child(crate::drawing::panel(s, k, action));
             if let Some(why) = why {
                 card = card.child(shell::prose(k, &why));
             }

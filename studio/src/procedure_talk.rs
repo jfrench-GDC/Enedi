@@ -10,7 +10,7 @@ use enedi_core::{seats, table_talk};
 use fields::{Entry, Input};
 
 const KINDS: &[(&str, &str)] = &[("number", "A number"), ("boolean", "Yes or no")];
-const WRITERS: &[(&str, &str)] = &[
+pub(super) const WRITERS: &[(&str, &str)] = &[
     ("", "The acting player"),
     ("target", "Whoever this is aimed at"),
     ("next", "The next player"),
@@ -82,7 +82,7 @@ fn kind(step: &Value) -> &'static str {
     }
 }
 
-fn asked(who: &str) -> Value {
+pub(super) fn asked(who: &str) -> Value {
     match who {
         "" => Value::Null,
         who => json!({ "who": who }),

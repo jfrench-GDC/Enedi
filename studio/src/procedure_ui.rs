@@ -73,6 +73,8 @@ const OPS: &[&str] = &[
     "each_answer",
     "observe",
     "launch",
+    "physical",
+    "sketch",
     "wait",
     "call",
     "repeat",
@@ -3449,6 +3451,7 @@ pub(crate) fn step_sentence(step: &Value) -> String {
         },
         "observe" => wave3::talk::sentence(step),
         "launch" => wave3::push::sentence(step),
+        "sketch" | "physical" => wave3::sketch::sentence(step),
         "unseal" | "each_answer" => wave3::joint::sentence(step).unwrap_or_default(),
         "trick" => "Play a card to a trick".into(),
         "turn" => match step["do"].as_str().unwrap_or("") {

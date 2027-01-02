@@ -4,6 +4,7 @@ use super::*;
 use rune::TextEdit;
 use serde_json::{Value, json};
 
+mod drawn;
 mod measured;
 mod pushed;
 mod scoring;

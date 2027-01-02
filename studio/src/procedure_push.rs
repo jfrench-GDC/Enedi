@@ -100,26 +100,51 @@ fn new_board(id: &str) -> Value {
             {"id": "place-2", "label": "Far end", "points": 1, "from": 200, "to": 400}]})
 }
 
-fn new_id(rows: &[Value], stem: &str) -> String {
+pub(super) fn new_id(rows: &[Value], stem: &str) -> String {
     (1..)
         .map(|n| format!("{stem}-{n}"))
         .find(|id| rows.iter().all(|row| row["id"] != id.as_str()))
         .unwrap_or_default()
 }
 
-/// Change one board of the book.
-fn edit_board(s: &mut Studio, id: &str, change: impl FnOnce(&mut Value)) {
+/// Change one row of a part of the book.
+pub(super) fn edit_row(s: &mut Studio, section: &str, id: &str, change: impl FnOnce(&mut Value)) {
     if !s.book_editable() {
         return;
     }
     let mut doc = document_map(s);
-    let rows = doc.get_mut("surfaces").and_then(Value::as_array_mut);
+    let rows = doc.get_mut(section).and_then(Value::as_array_mut);
     let Some(row) = rows.and_then(|rows| rows.iter_mut().find(|row| row["id"] == id)) else {
         return;
     };
     change(row);
     snapshot(s);
     save_document(s, doc);
+}
+
+/// Add a row to a part of the book, and give back what it is called.
+pub(super) fn add_row(
+    s: &mut Studio,
+    section: &str,
+    stem: &str,
+    make: fn(&str) -> Value,
+) -> Option<String> {
+    if !s.book_editable() {
+        return None;
+    }
+    let mut doc = document_map(s);
+    let rows = doc.get(section).and_then(Value::as_array).cloned();
+    let mut rows = rows.unwrap_or_default();
+    let id = new_id(&rows, stem);
+    rows.push(make(&id));
+    doc.insert(section.into(), json!(rows));
+    snapshot(s);
+    save_document(s, doc);
+    Some(id)
+}
+
+fn edit_board(s: &mut Studio, id: &str, change: impl FnOnce(&mut Value)) {
+    edit_row(s, "surfaces", id, change);
 }
 
 /// The same place in its other shape.
@@ -171,18 +196,9 @@ impl Editor<'_> {
             site.key("surface-new"),
             false,
             move |s| {
-                if !s.book_editable() {
-                    return;
+                if let Some(id) = add_row(s, "surfaces", "board", new_board) {
+                    place.put(s, "surface", json!(id));
                 }
-                let mut doc = document_map(s);
-                let rows = doc.get("surfaces").and_then(Value::as_array).cloned();
-                let mut rows = rows.unwrap_or_default();
-                let id = new_id(&rows, "board");
-                rows.push(new_board(&id));
-                doc.insert("surfaces".into(), json!(rows));
-                snapshot(s);
-                save_document(s, doc);
-                place.put(s, "surface", json!(id));
             },
         ))
     }

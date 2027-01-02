@@ -26,6 +26,8 @@ mod memory;
 mod pay;
 #[path = "procedure_push.rs"]
 pub(crate) mod push;
+#[path = "procedure_sketch.rs"]
+pub(crate) mod sketch;
 #[path = "procedure_talk.rs"]
 pub(crate) mod talk;
 #[path = "procedure_turns.rs"]
@@ -212,6 +214,9 @@ fn bind(step: &Value, known: &mut Bindings) {
     }
     if step["op"] == "launch" {
         return push::bind(step, known);
+    }
+    if step["op"] == "sketch" || step["op"] == "physical" {
+        return sketch::bind(step, known);
     }
     if step["op"] == "observe" {
         return talk::bind(step, known);

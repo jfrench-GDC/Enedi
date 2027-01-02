@@ -105,6 +105,8 @@ pub(super) const STEPS: &[(&str, &str)] = &[
     ("each_answer", "Go through the answers"),
     ("observe", "Write down what happened at the table"),
     ("launch", "Push a piece along a board"),
+    ("sketch", "Draw on a drawing the table keeps"),
+    ("physical", "Use something that stands on the table"),
     ("commit", "Commit changes"),
     ("cancel", "Cancel the action"),
     ("emit", "Teach a fact or announce an event"),
@@ -356,6 +358,7 @@ pub(super) fn entries(op: &str) -> &'static [Entry] {
         ],
         "observe" => talk::entries(),
         "launch" => push::entries(),
+        "sketch" | "physical" => sketch::entries(op),
         "spin" => memory::entries(),
         op @ ("pay" | "pot") => pay::entries(op),
         op @ ("respond" | "affect") => answers::entries(op),
@@ -380,6 +383,7 @@ fn matters(step: &Value, key: &str) -> bool {
         ("gather" | "select" | "contest", _) => compose::matters(step, key),
         ("observe", _) => talk::matters(step, key),
         ("launch", _) => push::matters(step, key),
+        ("sketch" | "physical", _) => sketch::matters(step, key),
         ("pay" | "pot", _) => pay::matters(step, key),
         ("respond" | "affect", _) => answers::matters(step, key),
         ("token_draw", "refill") => step["empty"] == "refill",
@@ -577,6 +581,8 @@ pub(super) fn fresh(
         "react" => json!({"op":"react", "blow":"", "attribute":mark, "cost":1, "defence":1}),
         "observe" => talk::fresh(name),
         "launch" => push::fresh(name, &first("surfaces")),
+        "sketch" => sketch::fresh(op, name, &first("canvases")),
+        "physical" => sketch::fresh(op, name, &first("props")),
         "spin" => memory::fresh(name),
         op @ ("pay" | "pot") => {
             return pay::fresh(op, name, &first("resources"), &first("pots"));
@@ -1256,6 +1262,8 @@ impl Editor<'_> {
             }
             ("choice", "tell") => self.who_hears(site, step, label, known),
             ("launch", _) => self.which_board(site, step, label),
+            ("sketch", _) => self.sketching(site, step, key, label),
+            ("physical", _) => self.standing(site, step, key, label),
             ("observe", _) => self.writing_down(site, step, key, label, known),
             ("spin", _) => self.parts(site, step, label, known),
             ("pay" | "pot", _) => self.paying(site, step, key, label, known),
@@ -2258,6 +2266,8 @@ mod tests {
                 | "each_answer"
                 | "observe"
                 | "launch"
+                | "sketch"
+                | "physical"
                 | "reroll"
                 | "target"
                 | "token_draw"

@@ -2979,6 +2979,31 @@ fn offer_row(s: &Studio, k: &Kit, seat: &str, offer: &Value) -> El {
             },
         ));
     }
+    if offer["sketch"].is_object() {
+        let (seat, action, said) = (seat.to_string(), id.clone(), label.clone());
+        let why = crate::drawing::unfinished(s, offer);
+        let drawn = crate::drawing::answer(s, offer).to_string();
+        let body = col()
+            .w_full()
+            .gap(6.0)
+            .child(paper::lead(k, &label))
+            .child(crate::drawing::panel(s, k, offer));
+        if let Some(why) = why {
+            return body.child(paper::support(k, &why));
+        }
+        return body.child(press(
+            k,
+            "Done drawing",
+            format!("play-offer-{id}"),
+            false,
+            move |s| {
+                let written = format!("@engine.play.words.{action}");
+                s.drafts.insert(written, rune::TextEdit::new(drawn.clone()));
+                press_offer(s, &seat, &said, &action, None);
+                crate::drawing::clear(s, &action);
+            },
+        ));
+    }
     if offer["pick"].is_object() {
         let (seat, action, said) = (seat.to_string(), id.clone(), label.clone());
         let why = crate::picking::unfinished(s, offer);
@@ -3056,7 +3081,15 @@ fn screen(k: &Kit, panel: &Value) -> El {
         lines.push(climate.map_or_else(|| place.into(), |climate| format!("{place}. {climate}.")));
     }
     let count = |row: &Value| format!("{} {}", row["label"].as_str().unwrap_or(""), row["current"]);
-    for board in rows_of(&panel["boards"]) {
+    lines.extend(rows_of(&panel["things"]).filter_map(|row| row.as_str().map(str::to_string)));
+    for canvas in rows_of(&panel["drawings"]) {
+        let label = canvas["label"].as_str().unwrap_or("Drawing");
+        lines.push(format!(
+            "{label}. {}",
+            crate::drawing::lines(canvas).join(". ")
+        ));
+    }
+    for board in rows_of(&panel["pushed"]) {
         let label = board["label"].as_str().unwrap_or("Board");
         lines.push(format!(
             "{label}. {}",
