@@ -223,26 +223,26 @@ fn section_head(
     on_press: impl Fn(&mut Studio) + 'static,
 ) -> El {
     use crate::parts::{Type, line, quiet_words, words};
-    let mut face = row()
+    let face = row()
         .w_full()
         .min_h(44.0)
         .px(4.0)
         .gap(10.0)
         .center_y()
         .border_sides([0.0, 0.0, 1.0, 0.0], line(k))
-        .child(words(k, Type::Body, if open { "▾" } else { "▸" }))
+        .child(words(k, Type::Body, if open { "▾" } else { "▸" }));
+    // The kind sits under the name, so neither takes the other's room: a long name
+    // wraps and a long kind is cut short.
+    let mut names = col()
+        .w(0.0)
+        .grow(1.0)
+        .min_w(0.0)
+        .py(6.0)
         .child(words(k, Type::Heading, name));
     if !kind.is_empty() {
-        // The name keeps its width. The kind has what is left, and is cut short first.
-        face = face.child(
-            row()
-                .w(0.0)
-                .grow(1.0)
-                .min_w(0.0)
-                .justify_end()
-                .child(quiet_words(k, Type::Label, kind).min_w(0.0).truncate()),
-        );
+        names = names.child(quiet_words(k, Type::Label, kind).truncate());
     }
+    let face = face.child(names);
     let spoken = if kind.is_empty() {
         name.to_owned()
     } else {
