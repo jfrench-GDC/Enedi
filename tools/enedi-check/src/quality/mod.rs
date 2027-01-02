@@ -7,4 +7,6 @@ pub mod evidence;
 pub mod gate;
 pub mod register;
 pub mod review_note;
+mod structure;
+mod studio_pictures;
 pub mod visual_diff;

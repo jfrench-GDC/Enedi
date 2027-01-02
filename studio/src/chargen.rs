@@ -1027,20 +1027,33 @@ fn library_header(k: &Kit, book: &Book, schema: &Value, mode: &str) -> El {
         ))
 }
 
-fn action_bar() -> El {
+/// The bar under a character page. It takes the page's own ground: the buttons are drawn
+/// for that ground, and on the wrong one they can hardly be seen.
+/// The least width of the one button that takes the character to the table. A long name
+/// widens it, and in a narrow bar it wraps to a line of its own. The other buttons are
+/// as wide as their words, so they do not compete with it.
+const MAIN_W: f32 = 220.0;
+
+fn action_bar(k: &Kit) -> El {
+    let (fill, edge) = if k.dark {
+        (shell::ink_deep(), shell::edge(k))
+    } else {
+        (shell::bone_2(), crate::paper::rule())
+    };
     row()
         .key("chargen-actions")
         .w_full()
         .gap(12.0)
+        .flex_wrap()
         .padding(16.0)
         .pl(shell::PAGE_INSET)
         .pr(24.0)
-        .fill(shell::color("#12100e"))
-        .border_sides([1.0, 0.0, 0.0, 0.0], shell::color("#E8DCC8").alpha(0.14))
+        .fill(fill)
+        .border_sides([1.0, 0.0, 0.0, 0.0], edge)
 }
 
 fn library_actions(s: &Studio, k: &Kit, book: &Book, entry: Option<&Entry>) -> El {
-    let mut bar = action_bar();
+    let mut bar = action_bar(k);
     if let Some(entry) = entry {
         bar = bar.child(roll_buttons(s, k, &entry.sheet));
     }
@@ -1133,7 +1146,7 @@ fn library_actions(s: &Studio, k: &Kit, book: &Book, entry: Option<&Entry>) -> E
 
 fn author_actions(s: &Studio, k: &Kit) -> El {
     let ready = checked_ok(s).is_some();
-    action_bar()
+    action_bar(k)
         .child(
             Button::new("Cancel")
                 .variant(ButtonVariant::Outline)
@@ -1534,11 +1547,11 @@ fn actions(s: &Studio, k: &Kit, state: &Value) -> El {
                     .help("Open this character in the builder and change what you like")
                     .on_press(move |s: &mut Studio| start_from(s, draft.clone()))
                     .build(k)
-                    .grow(1.0)
                     .h(48.0)
                     .key("chargen-customise"),
             );
         }
+        bar = bar.child(el().grow(1.0));
         return bar.child(
             Button::new(format!(
                 "Play as {}",
@@ -1552,7 +1565,7 @@ fn actions(s: &Studio, k: &Kit, state: &Value) -> El {
             .disabled(busy)
             .on_press(move |s: &mut Studio| choose(s, body.clone()))
             .build(k)
-            .grow(1.0)
+            .min_w(MAIN_W)
             .h(48.0)
             .key("chargen-play"),
         );
@@ -1583,10 +1596,10 @@ fn actions(s: &Studio, k: &Kit, state: &Value) -> El {
             .variant(ButtonVariant::Outline)
             .on_press(|s: &mut Studio| start_from(s, json!({})))
             .build(k)
-            .grow(1.0)
             .h(48.0)
             .key("chargen-reset"),
     )
+    .child(el().grow(1.0))
     .child(
         Button::new(if name.trim().is_empty() {
             "Play this character".to_string()
@@ -1604,7 +1617,7 @@ fn actions(s: &Studio, k: &Kit, state: &Value) -> El {
             choose(s, json!({ "mode": "build", "sheet": sheet.clone() }))
         })
         .build(k)
-        .grow(1.0)
+        .min_w(MAIN_W)
         .h(48.0)
         .key("chargen-build-play"),
     )
@@ -3437,10 +3450,15 @@ fn kicker(k: &Kit, value: &str) -> El {
     text(value.to_owned())
         .font(TextStyle {
             weight: 650.0,
-            size: 11.0,
+            size: 13.0,
             ..k.ty.small
         })
-        .color(shell::color("#C6A15A"))
+        // The red is a text colour on paper only. On ink it is under 2 to 1.
+        .color(if k.dark {
+            shell::dark_kicker()
+        } else {
+            shell::brass()
+        })
         .wrap()
         .w_full()
         .min_w(0.0)
