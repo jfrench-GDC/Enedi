@@ -129,3 +129,11 @@ mod whose_turn;
 mod written;
 mod year_zero_push;
 mod year_zero_retain;
+
+mod bonds;
+mod careers;
+mod lives;
+mod made_together;
+mod powers;
+mod told_scenes;
+mod unwritten_attempts;

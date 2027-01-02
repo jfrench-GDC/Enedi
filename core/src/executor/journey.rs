@@ -6,7 +6,7 @@ use super::{
 };
 use crate::journeys::chains::LONGEST_SETTLE;
 use crate::journeys::state::{self, Guard, State, Table};
-use crate::journeys::{Effect, Journeys, Who};
+use crate::journeys::{Cost, Effect, Journeys, Who};
 use serde_json::{json, Value};
 use std::rc::Rc;
 
@@ -65,9 +65,16 @@ fn shared_effect(runner: &Runner, effect: &Effect) -> bool {
         }
         Effect::Clock { track, .. } => !personal(&runner.tracks, track, "shared"),
         Effect::Status { who, .. }
+        | Effect::Injure { who, .. }
+        | Effect::Bond { who, .. }
+        | Effect::Die { who }
+        | Effect::Dismiss { who }
+        | Effect::Teach { who, .. }
+        | Effect::Break { who, .. }
         | Effect::Gain { who, .. }
         | Effect::Lose { who, .. }
         | Effect::Token { who, .. } => *who == Who::Party,
+        Effect::Mark { .. } => false,
         Effect::Learn { .. }
         | Effect::Climate { .. }
         | Effect::Aim { .. }
@@ -183,7 +190,7 @@ impl Runner {
     }
 
     /// The chosen target, the person being spoken to, or the foe that is acting.
-    fn facing(&self) -> String {
+    pub(super) fn facing(&self) -> String {
         if !self.aim.is_empty() {
             return self.aim.clone();
         }
@@ -233,6 +240,9 @@ impl Runner {
         if let Some(boost) = i64_of(&self.local("boost")).filter(|n| *n != 0) {
             out.push(("Spent".into(), boost, "boost".into()));
         }
+        if let Some(bound) = i64_of(&self.local("bound")).filter(|n| *n != 0) {
+            out.push(("Bond".into(), bound, "bond".into()));
+        }
         out
     }
 
@@ -253,7 +263,7 @@ impl Runner {
     }
 
     /// Ask the acting seat for one of `options`. `None` means the table waits.
-    fn ask(
+    pub(super) fn ask(
         &mut self,
         step: &Value,
         options: &[(String, String)],
@@ -338,6 +348,13 @@ impl Runner {
                 self.apply_effects(&book, &row.gives, &actor, None, 0)?;
             }
             "say" => self.tell(&text("text")),
+            "ruling" => return self.op_ruling(&book, step),
+            "tell" => return self.op_tell(&book, step),
+            "body" => return self.op_body(&book, step),
+            "bond" => return self.op_bond(&book, step),
+            "power" => return self.op_power(&book, step),
+            "craft" => return self.op_craft(&book, step),
+            "career" => return self.op_career(&book, step),
             "count" => {
                 let slot = state::nested(&mut self.journey, "done", &actor);
                 if !slot.is_object() {
@@ -471,7 +488,9 @@ impl Runner {
                 self.adjust_top(&resource, &who, -amount, "staged", false, None)?;
                 self.keep("harm", json!(amount), "number");
                 self.apply_effects(&book, &follows, &actor, None, 0)?;
+                self.land_blow(&book, &who, &resource, amount);
                 self.fall(&book, &who, &resource, &actor)?;
+                self.harm_breaks(&book, &who, amount)?;
             }
             "dice" => {
                 let who = if text("by") == "foe" {
@@ -515,7 +534,7 @@ impl Runner {
         Ok("next")
     }
 
-    fn rolled(&mut self, step: &Value) -> Result<Option<i64>, String> {
+    pub(super) fn rolled(&mut self, step: &Value) -> Result<Option<i64>, String> {
         let Some(name) = step.get("roll").and_then(Value::as_str) else {
             return Ok(None);
         };
@@ -524,7 +543,7 @@ impl Runner {
     }
 
     /// Words the author wrote, shown to the table once this resolves.
-    fn tell(&mut self, words: &str) {
+    pub(super) fn tell(&mut self, words: &str) {
         if !words.trim().is_empty() {
             self.events
                 .push(json!({"id": "say", "for": "narrative", "payload": {"text": words}}));
@@ -553,7 +572,7 @@ impl Runner {
         }
     }
 
-    fn apply_effects(
+    pub(super) fn apply_effects(
         &mut self,
         book: &Rc<Journeys>,
         list: &[Effect],
@@ -579,6 +598,9 @@ impl Runner {
                         self.who(*who, actor)
                     };
                     for one in whom {
+                        if self.past_healing(book, &one, resource) {
+                            continue;
+                        }
                         self.ensure_actor(&one);
                         self.adjust_top(resource, &one, amount, "staged", false, None)?;
                         self.fall(book, &one, resource, actor)?;
@@ -592,6 +614,50 @@ impl Runner {
                     let mut known = self.facts.clone();
                     known.push(json!(fact));
                     self.facts = fact_ids(known);
+                }
+                Effect::Injure { injury, spot, who } => {
+                    for one in self.who(*who, actor) {
+                        self.injure(book, &one, injury, spot);
+                        self.harm_breaks(book, &one, 1)?;
+                    }
+                }
+                Effect::Bond {
+                    bond,
+                    by,
+                    about,
+                    ends,
+                    who,
+                } => {
+                    let pair = (actor, self.facing());
+                    let by = (!ends).then_some(*by);
+                    self.bond_moves(book, bond, (pair.0, &pair.1), about, *who, by);
+                }
+                Effect::Mark { study, at } => {
+                    let facing = self.facing();
+                    self.mark_attempt(book, actor, study, *at, &facing);
+                }
+                Effect::Teach { power, remove, who } => {
+                    for one in self.who(*who, actor) {
+                        crate::powers::teach(&mut self.journey, &one, power, !*remove);
+                    }
+                }
+                Effect::Break { power, upon, who } => {
+                    for one in self.who(*who, actor) {
+                        self.break_powers(book, |row| {
+                            (power.is_empty() || row.power == *power)
+                                && one == if *upon { &row.on[..] } else { &row.by[..] }
+                        })?;
+                    }
+                }
+                Effect::Dismiss { who } => {
+                    for one in self.who(*who, actor) {
+                        self.dismiss(&one);
+                    }
+                }
+                Effect::Die { who } => {
+                    for one in self.who(*who, actor) {
+                        self.die(book, &one);
+                    }
                 }
                 Effect::Status {
                     status,
@@ -701,7 +767,7 @@ impl Runner {
         Ok(())
     }
 
-    fn turn_clock(&mut self, track: &str, by: i64, actor: &str) -> Result<(), String> {
+    pub(super) fn turn_clock(&mut self, track: &str, by: i64, actor: &str) -> Result<(), String> {
         let meta = self
             .tracks
             .get(track)
@@ -784,7 +850,7 @@ impl Runner {
     }
 
     /// The first ending stays.
-    fn finish(&mut self, outcome: &str) {
+    pub(super) fn finish(&mut self, outcome: &str) {
         if self.ended.is_null() {
             self.ended = json!(outcome);
             self.events
@@ -805,6 +871,9 @@ impl Runner {
             .and_then(|row| row.get("out_at").or_else(|| row.get("min")))
             .and_then(i64_of)
             .unwrap_or(0);
+        if self.life_moves(book, who, resource, floor) {
+            return self.harm_breaks(book, who, 0);
+        }
         let Some(foe) = state::foe_of(book, &self.journey, who).cloned() else {
             let lost = book.fight.as_ref().and_then(|fight| fight.defeat.as_ref());
             let party = state::party(&self.journey);
@@ -1070,16 +1139,7 @@ impl Runner {
         let Some(chosen) = defences.into_iter().find(|row| row.deed.id == picked) else {
             return Ok("next");
         };
-        for cost in &chosen.deed.cost {
-            let due = cost
-                .when
-                .as_ref()
-                .is_none_or(|need| state::met(book, self, actor, &foe, need));
-            if due {
-                self.adjust_top(&cost.resource, actor, -cost.amount, "cost", false, None)?;
-                self.spent += cost.amount;
-            }
-        }
+        self.pay_costs(book, &chosen.deed.cost, actor)?;
         if chosen.deed.limit > 0 {
             self.op_journey(&json!({"do": "count", "deed": chosen.deed.id}))?;
         }
@@ -1087,16 +1147,31 @@ impl Runner {
         Ok("next")
     }
 
-    fn can_pay(&self, book: &Journeys, costs: &[crate::journeys::Cost], actor: &str) -> bool {
+    /// The costs whose own condition holds.
+    pub(super) fn due<'a>(&self, book: &Journeys, costs: &'a [Cost], actor: &str) -> Vec<&'a Cost> {
+        let facing = self.facing();
+        let holds = |need: &_| state::met(book, self, actor, &facing, need);
+        let due = |cost: &&Cost| cost.when.as_ref().is_none_or(holds);
+        costs.iter().filter(due).collect()
+    }
+
+    pub(super) fn pay_costs(
+        &mut self,
+        book: &Journeys,
+        costs: &[Cost],
+        actor: &str,
+    ) -> Result<(), String> {
+        for cost in self.due(book, costs, actor) {
+            self.adjust_top(&cost.resource, actor, -cost.amount, "cost", false, None)?;
+            self.spent += cost.amount;
+        }
+        Ok(())
+    }
+
+    pub(super) fn can_pay(&self, book: &Journeys, costs: &[Cost], actor: &str) -> bool {
         let mut totals: std::collections::BTreeMap<&str, i64> = Default::default();
-        for cost in costs {
-            let due = cost
-                .when
-                .as_ref()
-                .is_none_or(|need| state::met(book, self, actor, &self.facing(), need));
-            if due {
-                *totals.entry(&cost.resource).or_default() += cost.amount;
-            }
+        for cost in self.due(book, costs, actor) {
+            *totals.entry(&cost.resource).or_default() += cost.amount;
         }
         totals.into_iter().all(|(resource, need)| {
             let floor = self
@@ -1400,7 +1475,7 @@ impl Runner {
         Ok(())
     }
 
-    fn as_actor(
+    pub(super) fn as_actor(
         &mut self,
         actor: &str,
         run: impl FnOnce(&mut Self) -> Result<(), String>,
@@ -1449,6 +1524,9 @@ impl Runner {
             {
                 continue;
             }
+            if crate::body::life(&self.journey, &actor) == crate::body::Life::Dead {
+                continue;
+            }
             let mut due: Vec<Effect> = Vec::new();
             if seated {
                 let climate = state::climate_of(&book, &self.journey, &actor);
@@ -1460,6 +1538,9 @@ impl Runner {
                 if Table::afflicted(self, &row.id, &actor) {
                     due.extend(row.each_turn.iter().cloned());
                 }
+            }
+            for (_, row) in crate::body::hurting(&book, &self.journey, &actor) {
+                due.extend(row.each_turn.iter().cloned());
             }
             for row in &book.tokens {
                 let held = state::tokens(&self.journey, &actor, &row.id);
@@ -1474,9 +1555,14 @@ impl Runner {
                         runner.move_tokens(&actor, &row.id, -row.fades);
                     }
                 }
+                if seated {
+                    runner.life_ebbs(&book, &actor);
+                }
                 Ok(())
             })?;
         }
+        self.bonds_ebb(&book);
+        self.powers_turn(&book)?;
         let round = state::round(&self.journey) + 1;
         self.journey.insert("round".into(), json!(round));
         for beat in &book.beats {
