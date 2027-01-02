@@ -1497,6 +1497,10 @@ fn claim_seat(
             let mut next = state.clone();
             let mut held = held.clone();
             held["plays"] = json!(seat);
+            // Whoever stood in before and has left does not come back as this one.
+            for row in next.seats.values_mut().filter(|row| row["plays"] == seat) {
+                row["plays"] = Value::Null;
+            }
             next.seats.insert(own.to_string(), held);
             return ok(
                 "CLAIMED",
@@ -1507,6 +1511,15 @@ fn claim_seat(
                 Some(connection_id),
                 false,
             );
+        }
+        let mut others = state
+            .seats
+            .values()
+            .filter_map(|held| held["connection_id"].as_str());
+        let played = |by: &str| by != connection_id && claimed_seat(state, by) == Some(seat);
+        if own != seat && others.any(played) {
+            let reason = "another player plays that character now".into();
+            return refusal(state, "SEAT_TAKEN", reason, None);
         }
     }
     let in_hand = campaign_at(state, connection_id).and_then(crate::teams::in_hand(seat));
@@ -2315,12 +2328,8 @@ fn may_play(state: &HostState, connection_id: &str, own: &str, name: &str) -> bo
     let Some(campaign) = campaign_at(state, connection_id) else {
         return false;
     };
-    let away = |seat: &str| {
-        (state.seats.get(seat))
-            .and_then(|held| held["connection_id"].as_str())
-            .is_none_or(|held| !state.connections.contains_key(held))
-    };
-    crate::teams::may_play(campaign, own, name, away)
+    let here = |held: &str| state.connections.contains_key(held);
+    crate::teams::may_play(campaign, &state.seats, here, own, name)
 }
 
 fn seat_label(value: &Value) -> Option<String> {

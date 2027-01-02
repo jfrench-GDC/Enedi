@@ -281,6 +281,9 @@ fn a_character_in_another_hand_refuses_its_own_player() {
     assert_eq!(act(&first, "ask", "q1", json!({})).0, 200);
     assert!(act(&second, "mark", "q2", json!({})).0 >= 400);
     assert_eq!(claim(&second, "gamma").0, 200);
+    // One player at a time: nobody else plays Gamma until the second turns back.
+    assert!(claim(&first, "gamma").0 >= 400);
+    assert_eq!(first.state()["seat"], "alpha");
     let answer = json!({"type": "answer", "command_id": "q3", "choice": {"option": "yes"}});
     let (status, said) = second.post("/api/act", answer);
     assert_eq!(status, 200, "{said}");
