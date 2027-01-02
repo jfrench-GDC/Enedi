@@ -10,6 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 mod fields;
 #[cfg(test)]
 pub(crate) use fields::{fresh_step, keys as step_fields};
+#[path = "procedure_joint.rs"]
+pub(crate) mod joint;
 #[path = "procedure_turns.rs"]
 mod turns;
 
@@ -166,7 +168,11 @@ fn bind(step: &Value, known: &mut Bindings) {
         Some("compare") => ("number", Some("compare")),
         Some("read") => ("number", None),
         // Several answers are no one value. Later steps count them instead.
-        Some("choice") if step["ask"].is_object() && turns::together(step) => ("answers", None),
+        Some("choice")
+            if step["ask"].is_object() && (turns::together(step) || !step["sealed"].is_null()) =>
+        {
+            return joint::bind_answers(step, known);
+        }
         Some("set" | "choice") => match step["type"].as_str() {
             Some("boolean") => ("boolean", None),
             Some("text") => ("text", None),

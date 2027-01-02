@@ -293,6 +293,32 @@ pub fn pressed(pause: &Value, decision: &str, pressed: &str, command: &Value) ->
     Some(choice)
 }
 
+/// What a stand-in presses next in a sealed question, when an author tries a rule
+/// with nobody at the table. It gives the answer named, or the first one open.
+pub fn stand_in(pause: &Value, seat: &str, option: Option<&str>) -> Option<Value> {
+    let sealed = pause["sealed"].as_object().map(|_| &pause["sealed"])?;
+    let (open, mine) = (&sealed["open"][seat], &sealed["picked"][seat]);
+    let held = rows(mine).count();
+    if held > 0 && held >= least(sealed, seat) {
+        return Some(json!({"do": "lock", "actor": seat}));
+    }
+    if open["write"].is_i64() {
+        return Some(json!({"text": "Yes", "actor": seat}));
+    }
+    if let Some(most) = open["to"].as_i64() {
+        return Some(json!({"option": most, "actor": seat}));
+    }
+    let free = |row: &&Value| {
+        sealed["repeat"] == true || !rows(mine).any(|given| given["id"] == row["id"])
+    };
+    let choices: Vec<&Value> = rows(&open["options"]).filter(free).collect();
+    let first = *choices.first()?;
+    let named = choices
+        .iter()
+        .find(|row| option.is_some_and(|id| row["id"] == id));
+    Some(json!({"option": named.map_or(&first["id"], |row| &row["id"]), "actor": seat}))
+}
+
 /// Take out of a view what other seats have picked and could pick, and who has
 /// locked in where the author keeps that back too.
 pub fn hide(value: &mut Value, seat: &str) {
@@ -582,6 +608,12 @@ pub fn faults(step: &Value) -> Faults {
     }
     if (amount || !step["write"].is_null()) && most.is_some_and(|most| most > 1) {
         fault(".picks", "a number or a written answer is one answer");
+    }
+    if !step["name_as"].is_null() {
+        out.push((
+            "name_as".into(),
+            "every seat has its own answer, so no one answer has a name to keep",
+        ));
     }
     out
 }

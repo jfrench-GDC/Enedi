@@ -100,6 +100,12 @@ impl Desk {
             .find(|seat| questions::waits_for(pause, seat) == Some(true))
     }
 
+    /// Whether the open question still waits for this seat's answer.
+    pub fn waits_for(&self, seat: &str) -> bool {
+        let open = self.open.as_ref();
+        open.is_some_and(|open| questions::waits_for(&open["pause"], seat) == Some(true))
+    }
+
     fn place(&self, person: &Person) -> String {
         self.state
             .get("journey")
@@ -208,6 +214,7 @@ impl Desk {
             "turns": self.document["turns"],
             "seating": {"order": self.seats(), "turn": self.turn()},
         });
+        view["sealed"] = crate::commitments::left(&kept("sealed", Value::Null));
         if let Some(open) = &self.open {
             view["pending"] = json!({"decision": "try", "actor": self.asking(),
                 "pause": open["pause"]});
@@ -306,13 +313,18 @@ impl Desk {
                     }
                 }
                 told.success = body["outputs"]["success"].as_bool();
-                told.says = body["events"]
+                let name = |seat: &str| {
+                    let found = self.people.iter().find(|person| person.id == seat);
+                    found.map_or(seat, |person| &person.name).to_string()
+                };
+                told.says = crate::commitments::told(&body, name);
+                let said = body["events"]
                     .as_array()
                     .into_iter()
                     .flatten()
                     .filter(|row| row["id"] == "say")
-                    .filter_map(|row| row["payload"]["text"].as_str().map(str::to_string))
-                    .collect();
+                    .filter_map(|row| row["payload"]["text"].as_str().map(str::to_string));
+                told.says.extend(said);
             }
             "waiting_choice" | "waiting_reaction" | "waiting_participant" => {
                 if let Some(state) = body["receipt"]["state"].as_object() {
@@ -361,7 +373,11 @@ impl Desk {
                 .rsplit('-')
                 .next()
                 .and_then(|at| at.parse::<usize>().ok());
-            let choice = if action.ends_with("-write") && open["pause"]["write"].is_i64() {
+            let pressed = json!({"actor": actor, "text": words});
+            let sealed = crate::commitments::pressed(&open["pause"], "try", action, &pressed);
+            let choice = if let Some(choice) = sealed {
+                choice
+            } else if action.ends_with("-write") && open["pause"]["write"].is_i64() {
                 json!({"text": words})
             } else {
                 index

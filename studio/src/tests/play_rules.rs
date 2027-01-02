@@ -4,6 +4,7 @@ use super::*;
 use rune::TextEdit;
 use serde_json::{Value, json};
 
+mod sealed;
 mod who_answers;
 mod whose_turn;
 
