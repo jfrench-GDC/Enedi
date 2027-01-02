@@ -21,7 +21,14 @@ pub fn lines(journey: &Value) -> Vec<(&'static str, Vec<String>)> {
         .map(|row| format!("{}: {}", text(row, "scene"), text(row, "seat")));
     let rulings = rows(&journey["rulings"])
         .map(|row| format!("{}: {}", text(row, "tried"), text(row, "terms")));
+    let own = |key: &str| {
+        let lines = rows(&journey[key]).filter_map(|row| row.as_str().map(str::to_string));
+        lines.collect::<Vec<String>>()
+    };
     vec![
+        ("Injuries", own("injuries")),
+        ("Life and death", own("fates")),
+        ("Who came before", own("line")),
         ("The story so far", story.collect()),
         ("Who speaks next", voices.collect()),
         ("Ruled here before", rulings.collect()),

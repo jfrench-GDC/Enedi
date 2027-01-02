@@ -91,6 +91,12 @@
         "kind": "rule",
         "title": "Telling of the mark",
         "text": "Take turns to say who made the mark, what it cost them, and the name it answers to, each in your own words. A line stands once every other player agrees. If somebody objects, put it another way. You can set a line before one that has already been told. Once the name is known, anyone may spend their move to say it and gain 1 resolve."
+      },
+      {
+        "id": "play-hurt",
+        "kind": "rule",
+        "title": "Blows and falling",
+        "text": "A hard blow lands on your lantern hand or your side. A numb hand takes 1 from every roll until somebody spends a move to rub the feeling back. At 0 guard you are falling, and you have two turns. Anyone beside you can spend a move to hold you up. You stay out of the struggle until you have guard again."
       }
     ],
     "run": [
@@ -1000,7 +1006,77 @@
             }
           ]
         }
-      ]
+      ],
+      "spots": [
+        {
+          "id": "hand",
+          "label": "lantern hand",
+          "weight": 1,
+          "hurts": [
+            {
+              "at_least": 2,
+              "injury": "numb"
+            }
+          ]
+        },
+        {
+          "id": "side",
+          "label": "side",
+          "weight": 2,
+          "hurts": [
+            {
+              "at_least": 2,
+              "injury": "winded"
+            }
+          ]
+        }
+      ],
+      "injuries": [
+        {
+          "id": "numb",
+          "label": "Numb",
+          "bonuses": [
+            {
+              "by": -1
+            }
+          ],
+          "care": {
+            "label": "Rub the feeling back",
+            "cost": [
+              {
+                "resource": "actions",
+                "amount": 1
+              }
+            ]
+          }
+        },
+        {
+          "id": "winded",
+          "label": "Winded",
+          "care": {
+            "label": "Catch a breath",
+            "cost": [
+              {
+                "resource": "actions",
+                "amount": 1
+              }
+            ]
+          }
+        }
+      ],
+      "body": {
+        "health": "guard",
+        "turns": 2,
+        "help": {
+          "label": "Hold them up",
+          "cost": [
+            {
+              "resource": "actions",
+              "amount": 1
+            }
+          ]
+        }
+      }
     },
     "tracks": [
       {

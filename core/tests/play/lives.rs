@@ -236,6 +236,40 @@ fn an_estate_passes_to_the_next_generation_with_its_debts() {
 }
 
 #[test]
+fn a_shipped_game_hurts_and_holds_up_its_party() {
+    let shelf = Shelf::new();
+    shelf.stock("lantern-struggle");
+    let scene = json!({"encounters": [{"id": "dark", "name": "The dark", "location": "quay",
+        "enemies": [{"id": "shade", "name": "A shade", "hp": 5}]}]});
+    let table = at_quay(&shelf, "lantern-struggle", scene, Dice::from([10; 3]));
+    table.play("ada", "foe-turn", &[]);
+    assert_eq!(table.value("ada", "guard"), 3);
+    let hurt = shown(&table, "ada", "injuries")[0].clone();
+    let care = match hurt.s() {
+        "Numb (lantern hand)" => "care-numb",
+        "Winded (side)" => "care-winded",
+        other => panic!("{other}"),
+    };
+    table.reload();
+    table.play("bo", care, &[]);
+    assert!(shown(&table, "ada", "injuries").is_null());
+    for _ in 0..2 {
+        table.end_turn();
+        table.play("ada", "foe-turn", &[]);
+    }
+    assert_eq!(
+        shown(&table, "bo", "fates"),
+        json!(["Ada: dying, 2 turns left"])
+    );
+    table.play("bo", "help-dying", &[]);
+    assert_eq!(
+        shown(&table, "bo", "fates"),
+        json!(["Ada: no longer dying"])
+    );
+    table.replays();
+}
+
+#[test]
 fn rules_about_lives_that_cannot_work_are_not_published() {
     for (more, why) in [
         (json!({"body": {"health": "gone", "turns": 1}}), "gone"),
