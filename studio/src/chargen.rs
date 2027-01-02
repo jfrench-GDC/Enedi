@@ -1759,7 +1759,7 @@ fn card_face(k: &Kit, name: &str, concept: &str, glance: &str, on: bool) -> El {
         } else {
             rune::Color::TRANSPARENT
         })
-        .border(1.0, if on { shell::brass() } else { shell::muted() })
+        .border(1.0, if on { gold(k) } else { shell::muted() })
         .child(display(k, name, 16.0));
     if !concept.is_empty() {
         body = body.child(lead(k, concept));
@@ -2562,7 +2562,8 @@ fn live(k: &Kit, schema: &Value, result: Option<(&Value, bool)>, sheet: &Value) 
         .w_full()
         .gap(14.0)
         .padding(16.0)
-        .child(kicker(k, "READY TO PLAY?"));
+        // This panel is ink on the library's paper too, so its heading is the one for ink.
+        .child(kicker(k, "READY TO PLAY?").color(shell::dark_kicker()));
     let Some((result, fresh)) = result else {
         return out.child(faint(k, "Checking the rules…"));
     };
@@ -3148,12 +3149,8 @@ fn dot_track(k: &Kit, path: &str, value: i64, min: i64, max: i64) -> El {
         track = track.child(
             el().size(14.0, 14.0)
                 .radius(7.0)
-                .fill(if filled {
-                    shell::brass()
-                } else {
-                    shell::ink_raise()
-                })
-                .border(1.0, shell::brass().alpha(if filled { 1.0 } else { 0.45 }))
+                .fill(if filled { gold(k) } else { shell::ink_raise() })
+                .border(1.0, gold(k).alpha(if filled { 1.0 } else { 0.45 }))
                 .on_press(move |s: &mut Studio| set(s, &write, Some(json!(target))))
                 .key(format!("chargen-dot-{path}-{dot}")),
         );
@@ -3437,6 +3434,11 @@ fn display(k: &Kit, value: &str, size: f32) -> El {
         .min_w(0.0)
 }
 
+/// The mark of something chosen or filled: gold that reads on ink and on paper.
+fn gold(k: &Kit) -> rune::Color {
+    shell::color(if k.dark { "#E6C27A" } else { "#6B4A1E" })
+}
+
 fn kicker(k: &Kit, value: &str) -> El {
     text(value.to_owned())
         .font(TextStyle {
@@ -3459,10 +3461,15 @@ fn label(k: &Kit, value: &str) -> El {
     text(value.to_owned())
         .font(TextStyle {
             weight: 700.0,
-            size: 10.5,
+            size: 13.0,
             ..k.ty.small
         })
-        .color(shell::dark_kicker())
+        // The sheet is drawn on the table's ink and on the library's paper.
+        .color(if k.dark {
+            shell::dark_kicker()
+        } else {
+            shell::color("#715F4D")
+        })
         .nowrap()
 }
 
@@ -3528,8 +3535,8 @@ fn chips(k: &Kit, values: &[String]) -> El {
                 .px(8.0)
                 .py(3.0)
                 .radius(9.0)
-                .fill(shell::brass().alpha(0.12))
-                .border(1.0, shell::brass().alpha(0.4))
+                .fill(gold(k).alpha(0.12))
+                .border(1.0, gold(k).alpha(0.4))
                 .child(
                     text(value.clone())
                         .font(TextStyle {
@@ -3559,7 +3566,7 @@ fn bullets(k: &Kit, values: &[String]) -> El {
                             size: 13.0,
                             ..k.ty.small
                         })
-                        .color(shell::brass()),
+                        .color(gold(k)),
                 )
                 .child(lead(k, value).grow(1.0)),
         );

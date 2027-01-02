@@ -10537,7 +10537,8 @@ mod tests {
         click(&mut rt, "checks-more");
         assert!(rt.find("checks-find").is_some());
         assert!(rt.find("check-charm").is_some());
-        rt.state.set_draft("desk-checks-find", "li");
+        let find = "desk-checks-find:finder\u{1f}Finder";
+        rt.state.set_draft(find, "li");
         rt.invalidate();
         rt.frame(0.0);
         for (skill, shown) in [("listen", true), ("library-use", true), ("charm", false)] {
@@ -10547,7 +10548,15 @@ mod tests {
                 "{skill}"
             );
         }
-        rt.state.set_draft("desk-checks-find", "zz");
+        assert!(rt.find("brp-sanity").is_none());
+        rt.state.set_draft(find, "san");
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(
+            rt.find("brp-sanity").is_some() && rt.find("checks-none").is_none(),
+            "Sanity is found by name like any skill"
+        );
+        rt.state.set_draft(find, "zz");
         rt.invalidate();
         rt.frame(0.0);
         assert!(rt.find("checks-none").is_some());
