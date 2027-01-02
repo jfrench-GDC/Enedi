@@ -408,12 +408,15 @@ pub(crate) fn owed(
     now: &crate::turns::Now<'_>,
     pass: bool,
 ) -> Option<String> {
+    let view = crate::journeys::offer::seat(view).ok()?;
+    let view: &Value = &view;
     now.owes(actor, pass, |id| {
         let mut rows = view["procedures"].as_array().into_iter().flatten();
         rows.find(|row| row["id"] == id).is_some_and(|row| {
             let target = target_use(view, row);
             let aims = !target.another || !aimable(view, row, target.audience).is_empty();
-            aims && matches!(blocked(view, actor, row), Ok(reason) if reason.is_empty())
+            // The same answer a press gets, so an action nobody is shown is not owed.
+            aims && matches!(action_blocked(view, id), Ok(reason) if reason.is_empty())
         })
     })
 }
@@ -1985,6 +1988,30 @@ mod tests {
             .iter()
             .map(|row| row["id"].as_str().unwrap().to_string())
             .collect()
+    }
+
+    #[test]
+    fn a_must_that_the_seat_is_not_shown_does_not_hold_its_turn() {
+        let owes = |change: &dyn Fn(&mut Value)| {
+            let mut view = seat(None, None);
+            view["seats"] = json!([{"id": "pc", "kind": "pc", "name": "Ada"}]);
+            view["seating"] = json!({"order": ["pc"]});
+            view["turns"] = json!({
+                "phases": [{"id": "go", "label": "Go", "who": "each"}],
+                "kinds": [{"id": "main", "label": "Main", "actions": ["mark"],
+                    "limit": 1, "must": true}],
+            });
+            change(&mut view);
+            let now = turn(&view).unwrap();
+            owed(&view, "pc", &now, false)
+        };
+        assert_eq!(owes(&|_| {}).as_deref(), Some("Take a Main first"));
+        assert_eq!(
+            owes(&|view| view["layout"] = json!({"off": ["actions"]})),
+            None
+        );
+        let helper = |view: &mut Value| view["procedures"][0]["player_action"] = json!(false);
+        assert_eq!(owes(&helper), None);
     }
 
     #[test]
