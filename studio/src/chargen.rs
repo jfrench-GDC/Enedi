@@ -1029,9 +1029,10 @@ fn library_header(k: &Kit, book: &Book, schema: &Value, mode: &str) -> El {
 
 /// The bar under a character page. It takes the page's own ground: the buttons are drawn
 /// for that ground, and on the wrong one they can hardly be seen.
-/// The width of the one button that takes the character to the table. The other
-/// buttons in the bar are as wide as their words, so they do not compete with it.
-const MAIN_W: f32 = 320.0;
+/// The least width of the one button that takes the character to the table. A long name
+/// widens it, and in a narrow bar it wraps to a line of its own. The other buttons are
+/// as wide as their words, so they do not compete with it.
+const MAIN_W: f32 = 220.0;
 
 fn action_bar(k: &Kit) -> El {
     let (fill, edge) = if k.dark {
@@ -1564,9 +1565,7 @@ fn actions(s: &Studio, k: &Kit, state: &Value) -> El {
             .disabled(busy)
             .on_press(move |s: &mut Studio| choose(s, body.clone()))
             .build(k)
-            .w(MAIN_W)
-            .shrink()
-            .min_w(160.0)
+            .min_w(MAIN_W)
             .h(48.0)
             .key("chargen-play"),
         );
@@ -1618,9 +1617,7 @@ fn actions(s: &Studio, k: &Kit, state: &Value) -> El {
             choose(s, json!({ "mode": "build", "sheet": sheet.clone() }))
         })
         .build(k)
-        .w(MAIN_W)
-        .shrink()
-        .min_w(160.0)
+        .min_w(MAIN_W)
         .h(48.0)
         .key("chargen-build-play"),
     )

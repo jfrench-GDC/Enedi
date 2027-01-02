@@ -8247,11 +8247,12 @@ fn icon_rail(
 ) -> El {
     let pack_unread = s.table_state.as_ref().map(pack_unread_count).unwrap_or(0);
     // The panel's pages, across its top, each with its name under its mark.
+    // The tabs are one group for the arrow keys. The sound button sits beside the group,
+    // not in it.
     let mut line = row()
-        .w_full()
+        .grow(1.0)
+        .min_w(0.0)
         .items_stretch()
-        .px(12.0)
-        .border_sides([0.0, 0.0, 1.0, 0.0], crate::parts::line(k))
         .role("tablist")
         .focus_group()
         .key("rail-tabs");
@@ -8304,10 +8305,16 @@ fn icon_rail(
                 .label(label.clone()),
         );
     }
+    let mut bar = row()
+        .w_full()
+        .items_stretch()
+        .px(12.0)
+        .border_sides([0.0, 0.0, 1.0, 0.0], crate::parts::line(k))
+        .child(line);
     if sound {
-        line = line.child(col().justify_center().pl(8.0).child(table_mute(s, k)));
+        bar = bar.child(col().justify_center().pl(8.0).child(table_mute(s, k)));
     }
-    line
+    bar
 }
 
 /// Snapshot of table attention used to pulse RHSP badges (HTML `railSnap`).
