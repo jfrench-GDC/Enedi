@@ -28,11 +28,11 @@ pub fn unseen(doc: &Value, zones: &Map<String, Value>) -> Vec<String> {
         let hidden =
             meta.is_some_and(|meta| matches!(meta["visibility"].as_str(), Some("gm" | "owner")));
         let cards = pile.as_array().into_iter().flatten();
-        out.extend(
-            cards
-                .filter(|card| hidden || crate::card_columns::down(card))
-                .map(card_id),
-        );
+        for card in cards.filter(|card| hidden || crate::card_columns::down(card)) {
+            out.push(card_id(card));
+            // Nobody sees what lies under a card that is face down either.
+            out.extend(crate::card_ties::under(card).map(card_id));
+        }
     }
     out.sort();
     out
@@ -220,5 +220,8 @@ mod tests {
         let one = deal(json!(["a", "b"]), json!(["c"]), json!(["d"]));
         assert_eq!(one, ["a", "b", "c", "d", "y"]);
         assert_eq!(one, deal(json!(["d"]), json!(["a"]), json!(["c", "b"])));
+        let zones = json!({"row": [{"id": "x", "with": ["v"]},
+            {"id": "y", "down": true, "with": [{"id": "z"}]}]});
+        assert_eq!(unseen(&doc, zones.as_object().unwrap()), ["y", "z"]);
     }
 }
