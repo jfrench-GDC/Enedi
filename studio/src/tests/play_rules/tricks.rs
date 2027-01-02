@@ -41,15 +41,21 @@ fn a_blank_book_makes_its_cards_and_plays_a_trick() {
     );
     by_keyboard(&mut a.0, "play-tricks-add");
     // Another trick gets a table of its own, and takes its action with it again.
+    // That table is none of the author's own piles, since a trick clears it.
+    a.tab("piles");
+    a.click("value-create-pile");
+    a.tab("play");
+    a.topic("tricks");
     let actions = a.doc()["procedures"].clone();
     a.click("play-tricks-add");
     let two = a.doc()["tricks"].clone();
-    assert_ne!(two[0]["table"], two[1]["table"], "{two}");
+    assert_eq!(two[1]["table"], "on-the-table-2", "{two}");
     a.click("play-tricks-1-remove");
     assert_eq!(a.doc()["procedures"], actions);
     a.click("play-tricks-0-trump-suit/moon");
     a.shot(1280, 1400, "/tmp/tricks-page.png");
     let trick = a.doc()["tricks"][0].clone();
+    assert_eq!(trick["table"], "on-the-table", "{trick}");
     assert_eq!(trick["suits"], json!(["moon", "sun"]), "{trick}");
     assert_eq!(trick["rank"], "rank");
     assert_eq!(trick["trump"], "moon");

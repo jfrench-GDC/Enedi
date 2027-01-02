@@ -36,25 +36,36 @@ fn add_to(doc: &mut Value, list: &str, row: Value) {
     }
 }
 
-/// A pile of this kind, or a new one when the book has none left to use.
+/// The book's pile of this name and kind, or a new one. Any other pile is the
+/// author's own, and a trick would take its cards.
 fn pile(doc: &mut Value, owner: &str, seen: &str, name: &str, taken: &[String]) -> String {
+    let held: Vec<Value> = rows_of(&doc["zones"]).cloned().collect();
     let fits = |row: &&Value| {
-        let free = row["id"]
-            .as_str()
-            .is_some_and(|id| !taken.iter().any(|have| have == id));
-        free && row["owner"] == owner && row["visibility"] == seen
+        let id = row["id"].as_str().unwrap_or("");
+        let named = pile_name(doc, id).eq_ignore_ascii_case(name);
+        named
+            && !taken.iter().any(|have| have == id)
+            && row["owner"] == owner
+            && row["visibility"] == seen
     };
-    if let Some(row) = rows_of(&doc["zones"]).find(fits) {
+    if let Some(row) = held.iter().find(fits) {
         return row["id"].as_str().unwrap_or("").to_string();
     }
-    let held: Vec<Value> = rows_of(&doc["zones"]).cloned().collect();
     let id = fresh(&held, &crate::model::slug(name));
+    let others = held.iter().filter_map(|row| row["id"].as_str());
+    let same = others
+        .filter(|id| pile_name(doc, id).starts_with(name))
+        .count();
+    let label = match same {
+        0 => name.to_string(),
+        count => format!("{name} {}", count + 1),
+    };
     add_to(
         doc,
         "zones",
         json!({"id": id, "initial": [], "owner": owner, "visibility": seen}),
     );
-    doc["presents"]["studio_piles"][&id] = json!(name);
+    doc["presents"]["studio_piles"][&id] = json!(label);
     id
 }
 
