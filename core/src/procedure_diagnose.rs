@@ -75,6 +75,7 @@ pub const OPS: &[&str] = &[
     "unlock",
     "target",
     "reroll",
+    "turn",
 ];
 const MODES: &[&str] = &["sum", "highest", "lowest", "successes", "pool"];
 const ROUNDS: &[&str] = &["floor", "ceil", "nearest", "even", "zero"];
@@ -573,6 +574,9 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
         if let Some(id) = row.get("id").and_then(Value::as_str) {
             known.insert(id.to_string(), row);
         }
+    }
+    for (at, text) in crate::turns::step_faults(document) {
+        diags.push(diag(&at, text));
     }
     if document.get("turns").is_some() {
         let whole = crate::journeys::expand(document).unwrap_or_else(|_| document.clone());
@@ -1589,7 +1593,7 @@ fn walk_steps(
                     }
                 }
             }
-            "condition" if step["target"]["asked"].is_string() => {
+            "condition" | "turn" if step["target"]["asked"].is_string() => {
                 if let Some(text) = crate::questions::unread(&step["target"], env) {
                     diags.push(diag(&format!("{at}.target"), text));
                 }
@@ -2149,6 +2153,7 @@ pub fn step_keys(op: &str) -> Vec<&'static str> {
         "advance" => &["track", "amount", "target"],
         "unlock" => &["ability", "target"],
         "target" => &["who", "of"],
+        "turn" => &["do", "target"],
         "reroll" => &["roll", "count", "indices", "success_at", "sides"],
         _ => &[],
     };

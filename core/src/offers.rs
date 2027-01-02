@@ -301,7 +301,7 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
         let waits = turn
             .as_ref()
             .and_then(|now| now.waits(&actor, &view["seats"]));
-        let closes = |pass| turn.clone().is_none_or(|now| now.end(&actor, pass).1);
+        let closes = |pass| turn.clone().is_none_or(|now| now.end(&actor, pass).1 > 0);
         let blocked = |pass| {
             if pending.is_some() {
                 TURN_BLOCKED.to_string()
@@ -383,7 +383,8 @@ pub(crate) fn target_use(doc: &Value, row: &Value) -> TargetUse {
                 if op == Some("strike") {
                     usage.another = true;
                 }
-                if (matches!(op, Some("advance" | "condition")) && node["target"] == "other")
+                if (matches!(op, Some("advance" | "condition" | "turn"))
+                    && node["target"] == "other")
                     || (op == Some("choice") && node["ask"]["who"] == "target")
                     || node["ref"]
                         .as_str()
@@ -1155,7 +1156,7 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
             check_effect(view, step)?;
         } else if !matches!(
             op,
-            "roll" | "read" | "compare" | "set" | "commit" | "cancel" | "journey"
+            "roll" | "read" | "compare" | "set" | "commit" | "cancel" | "journey" | "turn"
         ) {
             return Err("This step needs another table adapter".into());
         }

@@ -774,6 +774,15 @@ impl Words<'_> {
                 said.push("ability");
                 format!("unlocks {}", text("ability"))
             }
+            "turn" => {
+                said.push("do");
+                match text("do").as_str() {
+                    "again" => "gives another turn".into(),
+                    "skip" => "takes the next turn away".into(),
+                    "end_phase" => "ends the phase after this turn".into(),
+                    _ => "ends the round after this turn".into(),
+                }
+            }
             "target" => {
                 said.push("who");
                 format!("chooses {} as the target", text("who"))

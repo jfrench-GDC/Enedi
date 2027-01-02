@@ -15,6 +15,14 @@ const WHO: &[(&str, &str)] = &[
     ("gm", "The GM"),
 ];
 
+/// What a turn step does.
+const TURNS: &[(&str, &str)] = &[
+    ("again", "Give another turn"),
+    ("skip", "Miss the next turn"),
+    ("end_phase", "End the phase after this turn"),
+    ("end_round", "End the round after this turn"),
+];
+
 /// Whether several seats answer a question at once.
 pub(super) fn together(step: &Value) -> bool {
     !step["participants"].is_null() || step["ask"]["who"].as_str().is_some_and(seats::several)
@@ -210,6 +218,49 @@ impl Editor<'_> {
     pub(super) fn answerers(&self, known: &Bindings) -> Vec<(String, String)> {
         let rows = self.answered(known).into_iter();
         rows.map(|row| (row.key, row.label)).collect()
+    }
+
+    pub(super) fn turn_does(&self, site: &Site, step: &Value, label: &str) -> El {
+        let place = site.clone();
+        chooser(
+            self.s,
+            self.k,
+            &site.key("do"),
+            label,
+            &choices(TURNS),
+            through(step, "do"),
+            move |s, does| {
+                place.edit(s, |step| {
+                    step["do"] = json!(does);
+                    if does.starts_with("end") {
+                        // A phase or a round ends for everybody.
+                        step.as_object_mut().map(|row| row.remove("target"));
+                    }
+                })
+            },
+        )
+    }
+
+    /// Whose turn a step changes, where it is about one seat's.
+    pub(super) fn turn_of(&self, site: &Site, step: &Value, label: &str, known: &Bindings) -> El {
+        if through(step, "do").starts_with("end") {
+            return column();
+        }
+        let mut seats = choices(&[
+            ("self", "The acting character"),
+            ("other", "The selected other character"),
+        ]);
+        seats.extend(self.answerers(known));
+        let (place, write) = (site.clone(), self.target_node(known));
+        chooser(
+            self.s,
+            self.k,
+            &site.key("target"),
+            label,
+            &seats,
+            &Self::target_key(step),
+            move |s, pick| place.put(s, "target", write(pick)),
+        )
     }
 
     /// Who a step changes now, as the key its chooser uses.

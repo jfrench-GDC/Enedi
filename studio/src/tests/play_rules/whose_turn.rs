@@ -106,3 +106,52 @@ fn a_phase_goes_by_a_number_until_all_have_passed() {
         "{phase}"
     );
 }
+
+#[test]
+fn a_blank_book_gives_a_turn_and_takes_one_away() {
+    let mut a = super::who_answers::asking();
+    let at = "w3-asking-action-1";
+    let steps = |a: &Author| a.doc()["procedures"][0]["steps"].clone();
+    let first = steps(&a).as_array().map_or(0, Vec::len);
+    let choose = |a: &mut Author, key: String, id: &str| {
+        for key in [key.clone(), format!("{key}/{id}")] {
+            super::super::click(&mut a.0, &key);
+            settle(&mut a.0);
+        }
+    };
+    choose(&mut a, format!("{at}/add-step"), "turn");
+    super::super::click(&mut a.0, &format!("engine-step-{first}"));
+    settle(&mut a.0);
+    let step = format!("{at}/steps/{first}");
+    by_keyboard(&mut a, &format!("{step}/do"));
+    by_keyboard(&mut a, &format!("{step}/do/skip"));
+    choose(&mut a, format!("{step}/target"), "other");
+    a.shot(1280, 1000, "/tmp/whose-turn-step.png");
+    assert_eq!(
+        steps(&a)[first],
+        json!({"op": "turn", "do": "skip", "target": "other"})
+    );
+    // Without phases there is no turn to change, and the check says so.
+    let saved = save_book(a.0.state.open_book_doc().unwrap());
+    assert!(saved.to_string().contains("Turns page"), "{saved}");
+    choose(&mut a, format!("{step}/do"), "end_round");
+    assert_eq!(steps(&a)[first], json!({"op": "turn", "do": "end_round"}));
+
+    a.0.set_viewport(VIEW, 1.0);
+    a.0.state.show_engine_values();
+    a.0.state.inspector.set_open(false);
+    a.0.invalidate();
+    settle(&mut a.0);
+    a.tab("play");
+    a.topic("turns");
+    a.click("play-turns-add");
+    let saved = save_book(a.0.state.open_book_doc().unwrap());
+    assert_eq!(saved["compiled"]["ok"], true, "{}", saved["compiled"]);
+    a.topic("try");
+    a.click("play-try-start");
+    a.click("play-try-seat-ada");
+    a.click("play-offer-action-1");
+    a.click("play-offer-end-turn");
+    assert!(blocked(&mut a, "bo"), "{}", told(&a));
+    assert!(told(&a).contains("It is Ada's turn"), "{}", told(&a));
+}

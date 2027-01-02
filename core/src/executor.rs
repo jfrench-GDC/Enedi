@@ -710,13 +710,15 @@ fn end_turn_body(session: &str, command: &Value) -> Result<Value, String> {
             session["seating"]["turn"] = turn;
             over
         }
-        None => true,
+        None => 1,
     };
-    match over {
-        true => completed_tick(session),
-        // What lasts for rounds counts down when the round is over, not before.
-        false => Ok(settled(&mut Runner::from_session(session)?)),
+    // What lasts for rounds counts down when the round is over, not before.
+    let mut runner = Runner::from_session(session)?;
+    for _ in 0..over {
+        runner.journey_turn()?;
+        runner.tick();
     }
+    Ok(settled(&mut runner))
 }
 
 /// Work out the order of a phase that goes by a number, once, as it begins.
@@ -2449,7 +2451,7 @@ impl Runner {
 
     fn perform(&mut self, op: &str, step: &Value) -> Result<&'static str, String> {
         match op {
-            "adjust" | "advance" | "condition" if step["target"]["asked"].is_string() => {
+            "adjust" | "advance" | "condition" | "turn" if step["target"]["asked"].is_string() => {
                 self.for_each_answer(op, step)
             }
             "roll" => self.op_roll(step),
@@ -2490,6 +2492,7 @@ impl Runner {
             "advance" => self.op_advance(step),
             "unlock" => self.op_unlock(step),
             "target" => self.op_target(step),
+            "turn" => self.op_turn(step),
             "reroll" => self.op_reroll(step),
             "journey" => self.op_journey(step),
             _ => Err(format!("unknown operation {op}")),
@@ -4338,6 +4341,24 @@ impl Runner {
             list.as_array_mut().unwrap().push(json!(ability));
         }
         self.line_top("unlock", &ability);
+        Ok("next")
+    }
+
+    /// Give a seat another turn, take its next one, or end the phase or round.
+    fn op_turn(&mut self, step: &Value) -> Result<&'static str, String> {
+        let does = step["do"].as_str().unwrap_or("").to_string();
+        let seat = match step["target"] == "other" {
+            true => self.aim.clone(),
+            false => self.target_actor(step.get("target"))?,
+        };
+        let now = crate::turns::now(&self.doc, &self.seating, &self.seats)
+            .ok_or("This book does not say whose turn it is")?;
+        let turn = now.give(&does, &seat)?;
+        if !self.seating.is_object() {
+            self.seating = json!({});
+        }
+        self.seating["turn"] = turn;
+        self.line_top("turn", &format!("{does} {seat}"));
         Ok("next")
     }
 

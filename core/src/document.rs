@@ -2266,6 +2266,7 @@ fn host_ops() -> &'static [&'static str] {
         "unlock",
         "target",
         "reroll",
+        "turn",
     ]
 }
 
