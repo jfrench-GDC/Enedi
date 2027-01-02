@@ -3019,6 +3019,9 @@ const PROCEDURE_OPS: &[&str] = &[
     "target",
     "reroll",
     "turn",
+    "gather",
+    "select",
+    "recheck",
 ];
 const PROCEDURE_MODES: &[&str] = &["sum", "highest", "lowest", "successes", "pool"];
 
