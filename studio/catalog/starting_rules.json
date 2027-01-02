@@ -18447,6 +18447,56 @@
     ]
    }
   ],
+  "gutterlight-duel": [
+   {
+    "id": "pell",
+    "name": "Pell Marrow",
+    "concept": "Juggler who never drops a lit lantern",
+    "draft": {
+     "name": "Pell Marrow",
+     "concept": "Juggler who never drops a lit lantern",
+     "traits": ["Quick hands", "Hates to lose", "Waves to the cheap seats"],
+     "drives": ["Hold the stage until dawn"],
+     "gear": ["Five tin lanterns", "Hand mirror", "Chalk"],
+     "background": "Pell learned to throw light on the canal steps, for coins and a hot supper.",
+     "look": "Singed cuffs, one gold tooth."
+    },
+    "sheet": {
+     "id": "pell",
+     "name": "Pell Marrow",
+     "concept": "Juggler who never drops a lit lantern",
+     "traits": ["Quick hands", "Hates to lose", "Waves to the cheap seats"],
+     "drives": ["Hold the stage until dawn"],
+     "gear": ["Five tin lanterns", "Hand mirror", "Chalk"],
+     "background": "Pell learned to throw light on the canal steps, for coins and a hot supper.",
+     "look": "Singed cuffs, one gold tooth."
+    }
+   },
+   {
+    "id": "odile",
+    "name": "Odile Thrace",
+    "concept": "Retired champion with one duel left",
+    "draft": {
+     "name": "Odile Thrace",
+     "concept": "Retired champion with one duel left",
+     "traits": ["Patient", "Reads a crowd", "Tired knees"],
+     "drives": ["Find somebody worth losing to"],
+     "gear": ["Five brass lanterns", "Velvet shade", "Flask of tea"],
+     "background": "Odile won eleven seasons and has lit the same street ever since.",
+     "look": "A long grey coat, sewn with little bells."
+    },
+    "sheet": {
+     "id": "odile",
+     "name": "Odile Thrace",
+     "concept": "Retired champion with one duel left",
+     "traits": ["Patient", "Reads a crowd", "Tired knees"],
+     "drives": ["Find somebody worth losing to"],
+     "gear": ["Five brass lanterns", "Velvet shade", "Flask of tea"],
+     "background": "Odile won eleven seasons and has lit the same street ever since.",
+     "look": "A long grey coat, sewn with little bells."
+    }
+   }
+  ],
   "lantern-struggle": [
    {
     "id": "hesper",

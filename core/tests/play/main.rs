@@ -18,6 +18,7 @@ mod clauses;
 mod command_path;
 mod contested_checks;
 mod d20_take10;
+mod dice_duel;
 mod earlier_rules;
 mod ember_check;
 mod equip;
