@@ -291,7 +291,8 @@ pub fn session(campaign: &Value, session: &Value) -> Result<Value, String> {
     if !session["document"]["journeys"].is_null() {
         session["journey"] = journey(campaign, &session, &people(campaign));
     }
-    if crate::questions::used(&session["document"]) || crate::turns::used(&session["document"]) {
+    let book = &session["document"];
+    if crate::questions::used(book) || crate::turns::used(book) || crate::scoring::used(book) {
         let seats = scenario_play::seats(campaign);
         session["seating"] = crate::seats::seating(&session["seating"], &seats);
     }
@@ -374,6 +375,10 @@ pub fn view(campaign: &Value, seat: &str, kind: &str, pending: &Value) -> Result
         view["turns"] = document["turns"].clone();
         view["seating"] = kept["seating"].clone();
     }
+    if crate::scoring::used(&document) {
+        let reads = (kind != "gm").then_some(seat);
+        view["score"] = score(kept.clone(), &document, &view["seats"], reads)?;
+    }
     for part in ["seats", "scene_actors"] {
         for at in 0..view[part].as_array().map_or(0, Vec::len) {
             let row = &view[part][at];
@@ -389,6 +394,24 @@ pub fn view(campaign: &Value, seat: &str, kind: &str, pending: &Value) -> Result
         view["down"] = json!(!up);
     }
     Ok(view)
+}
+
+/// The score as one seat reads it, or whoever runs the table when `reads` is empty.
+pub(crate) fn score(
+    mut session: Value,
+    document: &Value,
+    names: &Value,
+    reads: Option<&str>,
+) -> Result<Value, String> {
+    let kept = session[crate::scoring::KEPT].clone();
+    let sheet = match kept["settled"].is_null() {
+        true => {
+            session["document"] = document.clone();
+            crate::executor::score_now(session)?
+        }
+        false => Value::Null,
+    };
+    Ok(crate::scoring::shown(document, &kept, &sheet, names, reads))
 }
 
 /// The scenario facts one seat knows.

@@ -22,6 +22,9 @@ pub fn offers(view: &str) -> Result<String, String> {
     if let Some(turn) = turn(view) {
         body["turn"] = turn.shown(&view["seats"]);
     }
+    if view["score"].is_object() {
+        body["score"] = view["score"].clone();
+    }
     serde_json::to_string(&body).map_err(|err| err.to_string())
 }
 

@@ -9,8 +9,10 @@ use std::rc::Rc;
 
 mod journey;
 mod questions;
+mod scores;
 mod watch;
 pub(crate) use journey::FOE_WAITS;
+pub use scores::score_now;
 
 type Obj = Map<String, Value>;
 
@@ -225,6 +227,8 @@ struct Runner {
     seats: Vec<String>,
     /// Who sits where, when a rule names a seat by its place.
     seating: Value,
+    /// Rounds played, a last round and the final score, for a book that scores.
+    scorebook: Value,
     profile: Obj,
     tracks: Obj,
     procedures: Obj,
@@ -699,6 +703,7 @@ fn end_turn_body(session: &str, command: &Value) -> Result<Value, String> {
     if session.get("pause").is_some_and(Value::is_object) {
         return Err("Resolve the open choice before the turn ends".into());
     }
+    let mut whose = command["actor"].as_str().unwrap_or("").to_string();
     let over = match turns_of(&session) {
         Some(now) => {
             let actor = command["actor"].as_str().unwrap_or("");
@@ -708,6 +713,9 @@ fn end_turn_body(session: &str, command: &Value) -> Result<Value, String> {
             let pass = command["pass"] == true;
             if pass && !now.passes() {
                 return Err("Nobody passes in this phase".into());
+            }
+            if !now.order().contains(&whose) {
+                whose = now.acting().first().copied().unwrap_or("").to_string();
             }
             let (turn, over) = now.end(actor, pass);
             session["seating"]["turn"] = turn;
@@ -721,6 +729,7 @@ fn end_turn_body(session: &str, command: &Value) -> Result<Value, String> {
         runner.journey_turn()?;
         runner.tick();
     }
+    runner.judge(&whose, Some(over));
     Ok(settled(&mut runner))
 }
 
@@ -1426,6 +1435,10 @@ fn state_patch(body: &Value) -> Value {
     if !turn.is_null() {
         patch["seating"] = json!({ "turn": turn });
     }
+    let score = take(crate::scoring::KEPT);
+    if !score.is_null() {
+        patch[crate::scoring::KEPT] = score;
+    }
     patch
 }
 
@@ -1682,6 +1695,7 @@ impl Runner {
             })
             .unwrap_or_default();
         runner.seating = data["seating"].clone();
+        runner.scorebook = data[crate::scoring::KEPT].clone();
         runner.effects = data
             .get("effects")
             .and_then(Value::as_array)
@@ -1869,6 +1883,7 @@ impl Runner {
             resources,
             seats: vec![],
             seating: Value::Null,
+            scorebook: Value::Null,
             profile,
             tracks,
             procedures,
@@ -2243,6 +2258,10 @@ impl Runner {
                     .insert("status".into(), json!("cancelled"));
             }
             last = Some(self.close_top());
+        }
+        let done = last.as_ref().map(|frame| &frame.map);
+        if let Some(done) = done.filter(|done| done["status"] == "completed") {
+            self.judge(&json_str(&done["actor"]), None);
         }
         Ok(self.result(&last.unwrap_or_else(|| {
             let mut map = Obj::new();
@@ -6616,6 +6635,9 @@ impl Runner {
         }
         if !self.seating.is_null() {
             session["seating"] = self.seating.clone();
+        }
+        if !self.scorebook.is_null() {
+            session[crate::scoring::KEPT] = self.scorebook.clone();
         }
         if json!(self.cards) != crate::piles::seed_cards(&self.doc) {
             session["cards"] = json!(self.cards);
