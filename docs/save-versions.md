@@ -59,6 +59,35 @@ longer be played. Its save was left as it is. You can start a new game."
 An unknown version: "This game was made with a version of Enedi that this one
 does not know. Its save was left as it was. You can start a new game."
 
+## Games kept from earlier releases
+
+`core/tests/kept` holds games that a release's own table host played, each with its
+save, the scenario and rulebook of that release, and what every person at the table saw.
+`core/tests/kept_games.rs` opens each one with today's host. Nothing that somebody saw
+may be missing, the next steps must work, and the game must open a second time. A page
+may gain things. What it shows differently on purpose is listed in `CHANGED`, with why.
+
+| Release | Games |
+| --- | --- |
+| build 374 | A game of two seats and a GM, which stops while the GM is asked something |
+| build 395 | The same, a shipped game that stops at a player's choice, and a shipped card game for three seats |
+| build 446 | The same three |
+
+**Keep a release's games** when the form of the file changes, and for a release that went
+to people outside. The test fails while no kept save has the newest form. Build
+`enedi_host` from the release's tag, unpack that tag's `engine` folder, and run:
+
+```sh
+cargo run --manifest-path core/Cargo.toml --example keep_game -- HOST ENGINE build-446
+```
+
+Never make a kept save again with a newer version: a save that today's code wrote says
+nothing about an older one. The steps of each game are in `core/tests/kept/games`.
+
+`cargo enedi quality verify-older` opens the books themselves. It reads every release's
+tag, and today's host has to find each game and rulebook that it shipped ready to play.
+Death to Dice is left out, because it ships as a title and no release could play it.
+
 ## What the Python rules answered
 
 Those results are kept as fixed values: `core/tests/recorded` and
