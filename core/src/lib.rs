@@ -79,6 +79,7 @@ pub mod rehearsal;
 pub(crate) mod remembered;
 pub mod replay;
 pub mod resolution;
+pub mod rule_cases;
 pub mod rule_index;
 pub mod rule_words;
 #[cfg(not(target_arch = "wasm32"))]

@@ -1,0 +1,26 @@
+id: night-dock
+title: The Night Dock
+description: A dock with one lamp.
+ruleset: tide-rules
+author: Enedi
+starting_location: pier
+locations:
+- id: pier
+  name: The Pier
+  description: Wet boards.
+  exits: [vault]
+  features:
+  - {id: crate, name: A crate, text: It holds rope.}
+- {id: vault, name: The Vault, exits: [pier]}
+npcs:
+- {id: mara, name: Mara, location: pier, personality: Says little.}
+facts:
+- {id: tide-table, text: The tide turns at nine., known_by: []}
+- {id: smuggler, text: Mara runs the smugglers., kind: gm_secret}
+objectives:
+- {name: Open the vault, description: Find a way in.}
+items:
+- {id: ledger, name: A ledger, at: pier, feature: crate, text: Nine crates are missing.}
+party:
+- {id: ada, name: Ada}
+- {id: bram, name: Bram}

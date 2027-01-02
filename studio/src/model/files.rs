@@ -288,6 +288,7 @@ impl Studio {
             procedures_revision: String::new(),
             procedures_intent: String::new(),
             advice: Vec::new(),
+            cases: Vec::new(),
         });
         self.draft_name = TextEdit::new("");
         self.open_rules_book(&id);

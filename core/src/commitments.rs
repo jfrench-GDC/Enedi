@@ -119,7 +119,7 @@ fn picked(open: &Value, choice: &Value) -> Result<Value, String> {
         let typed = choice["text"].as_str().map(str::trim);
         let number = match typed {
             Some(words) => words.parse::<i64>().ok(),
-            None => choice["option"].as_i64(),
+            None => choice["option"].as_i64().or(choice["value"].as_i64()),
         };
         return number
             .filter(|number| (from..=to).contains(number))
@@ -151,7 +151,11 @@ pub fn take(pause: &Value, seat: &str, choice: &Value) -> Result<Value, String> 
     let mut mine: Vec<Value> = rows(&sealed["picked"][seat]).cloned().collect();
     let (most, least) = (most(sealed, seat), least(sealed, seat));
     let mut locks = false;
-    match choice["do"].as_str() {
+    // A saved test names what it does as it names any other answer.
+    let free = |id: &str| !rows(&sealed["open"][seat]["options"]).any(|row| row["id"] == id);
+    let named = choice["option"].as_str();
+    let does = named.filter(|id| ["lock", "back"].contains(id) && free(id));
+    match choice["do"].as_str().or(does) {
         Some("lock") if !mine.is_empty() && mine.len() >= least => locks = true,
         Some("lock") => return Err("Choose first".into()),
         Some("back") if change && !mine.is_empty() => {

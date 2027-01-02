@@ -351,6 +351,41 @@ fn what_nothing_reads_is_listed() {
     assert_eq!(unread[1].path, "/mechanics/procedures/resources/2");
 }
 
+#[test]
+fn a_phase_is_used_by_the_rules_it_allows_and_changed_by_those_that_end_it() {
+    let mut book = book();
+    let play = &mut book["mechanics"]["procedures"];
+    play["turns"] = json!({"phases": [
+        {"id": "dawn", "label": "Dawn", "who": "each", "actions": ["rest"],
+         "order": {"by": {"ref": "resource.dust"}}},
+        {"id": "dusk", "label": "Dusk", "who": "everyone"}
+    ]});
+    play["procedures"][1]["steps"] = json!([{"op": "turn", "do": "end_phase"}]);
+    let index = Index::of(&book);
+    assert_eq!(index.missing(), &[]);
+    let has = |from: &str, how: How, to: &str| {
+        (index.links()).any(|link| link.from == from && link.to == to && link.how == how)
+    };
+    assert!(has("phases.dawn", How::Reads, "resources.dust"));
+    assert!(has("procedures.rest", How::Needs, "phases.dawn"));
+    assert!(has("procedures.rest", How::Needs, "phases.dusk"));
+    assert!(has("procedures.rest", How::Changes, "phases.dusk"));
+    assert!(has("journeys.attacks.swing", How::Needs, "phases.dusk"));
+    assert!(!has("journeys.attacks.swing", How::Needs, "phases.dawn"));
+
+    // The number that decides the order reaches the phase.
+    let change = set(&book, "/mechanics/procedures/resources/2/initial", json!(4));
+    assert!(found(&change, "phases.dawn").is_some());
+    // A rule that is gone leaves the phase that names it with a field to repair.
+    let gone = json!({"remove": "procedures.rest"});
+    let breaks = impact(&book, &propose(&book, &gone).unwrap()).breaks;
+    let named = "/mechanics/procedures/turns/phases/0/actions";
+    assert!(
+        (breaks.iter()).any(|row| row.key == "phases.dawn" && row.path.starts_with(named)),
+        "{breaks:#?}"
+    );
+}
+
 fn shipped() -> Vec<(String, Value)> {
     let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../engine/rulesets");
     let mut out = Vec::new();

@@ -502,7 +502,28 @@ pub fn submit_sheet(s: &Studio, k: &Kit, window: (f32, f32), layer: &mut Vec<El>
         body = body.child(status);
     }
 
+    // Short fields sit two to a line where the window has room for them.
+    let wide = window.0 >= 700.0;
+    let pair = |first: El, second: El| {
+        if wide {
+            row()
+                .w_full()
+                .min_w(0.0)
+                .gap(12.0)
+                .items_start()
+                .child(col().w(0.0).grow(1.0).min_w(0.0).child(first))
+                .child(col().w(0.0).grow(1.0).min_w(0.0).child(second))
+        } else {
+            col()
+                .w_full()
+                .min_w(0.0)
+                .gap(14.0)
+                .child(first)
+                .child(second)
+        }
+    };
     body = body
+        .child(shell::kicker(k, "Listing"))
         .child(draft_input(
             k,
             "Title",
@@ -519,28 +540,32 @@ pub fn submit_sheet(s: &Studio, k: &Kit, window: (f32, f32), layer: &mut Vec<El>
             "submit-summary",
             |s| submit_edit(s, |d| &mut d.summary),
         ))
-        .child(draft_input(
-            k,
-            "Planned price",
-            "Leave empty for free",
-            &draft.price,
-            "submit-price",
-            |s| submit_edit(s, |d| &mut d.price),
-        ))
-        .child(money::picker(
-            s,
-            k,
-            layer,
-            "submit-currency",
-            "Price currency",
-            None,
-            Some(draft.currency),
-            |s, currency| {
-                if let (Some(draft), Some(currency)) = (s.platform.store.submit.as_mut(), currency)
-                {
-                    draft.currency = currency;
-                }
-            },
+        .child(shell::kicker(k, "Price"))
+        .child(pair(
+            draft_input(
+                k,
+                "Planned price",
+                "Leave empty for free",
+                &draft.price,
+                "submit-price",
+                |s| submit_edit(s, |d| &mut d.price),
+            ),
+            money::picker(
+                s,
+                k,
+                layer,
+                "submit-currency",
+                "Price currency",
+                None,
+                Some(draft.currency),
+                |s, currency| {
+                    if let (Some(draft), Some(currency)) =
+                        (s.platform.store.submit.as_mut(), currency)
+                    {
+                        draft.currency = currency;
+                    }
+                },
+            ),
         ))
         .child(
             shell::prose(
@@ -551,37 +576,41 @@ is paid out: everything stays free while the store is in early access.",
             .key("submit-price-note"),
         )
         .child(shell::kicker(k, "Credits"))
-        .child(draft_input(
-            k,
-            "Designer",
-            "Who designed it",
-            &draft.designer,
-            "submit-credit-designer",
-            |s| submit_edit(s, |d| &mut d.designer),
+        .child(pair(
+            draft_input(
+                k,
+                "Designer",
+                "Who designed it",
+                &draft.designer,
+                "submit-credit-designer",
+                |s| submit_edit(s, |d| &mut d.designer),
+            ),
+            draft_input(
+                k,
+                "Author",
+                "Who wrote it",
+                &draft.author,
+                "submit-credit-author",
+                |s| submit_edit(s, |d| &mut d.author),
+            ),
         ))
-        .child(draft_input(
-            k,
-            "Author",
-            "Who wrote it",
-            &draft.author,
-            "submit-credit-author",
-            |s| submit_edit(s, |d| &mut d.author),
-        ))
-        .child(draft_input(
-            k,
-            "Publisher",
-            "Optional",
-            &draft.publisher,
-            "submit-credit-publisher",
-            |s| submit_edit(s, |d| &mut d.publisher),
-        ))
-        .child(draft_input(
-            k,
-            "Developer",
-            "Optional",
-            &draft.developer,
-            "submit-credit-developer",
-            |s| submit_edit(s, |d| &mut d.developer),
+        .child(pair(
+            draft_input(
+                k,
+                "Publisher",
+                "Optional",
+                &draft.publisher,
+                "submit-credit-publisher",
+                |s| submit_edit(s, |d| &mut d.publisher),
+            ),
+            draft_input(
+                k,
+                "Developer",
+                "Optional",
+                &draft.developer,
+                "submit-credit-developer",
+                |s| submit_edit(s, |d| &mut d.developer),
+            ),
         ))
         .child(shell::kicker(k, "Declarations"))
         .child(
