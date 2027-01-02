@@ -51,6 +51,8 @@ pub struct Now<'a> {
     skip: Vec<String>,
     /// What is over with this turn: the `phase` or the whole `round`.
     stop: Option<String>,
+    /// Rounds that were over because seats left, and are not counted yet.
+    owed: u64,
 }
 
 fn names(rows: &Value) -> Vec<String> {
@@ -84,7 +86,7 @@ pub fn now<'a>(book: &'a Value, seating: &Value, seats: &[String]) -> Option<Now
     let at = at.unwrap_or(0);
     let phase = &rows[at];
     let round = seating["turn"]["round"].as_u64().unwrap_or(1).max(1);
-    Some(Now {
+    let mut now = Now {
         round,
         at,
         phase,
@@ -98,7 +100,15 @@ pub fn now<'a>(book: &'a Value, seating: &Value, seats: &[String]) -> Option<Now
         extra: names(&kept["extra"]),
         skip: names(&kept["skip"]),
         stop: kept["stop"].as_str().map(str::to_string),
-    })
+        owed: seating["turn"]["owed"].as_u64().unwrap_or(0),
+    };
+    now.up = now.up.filter(|seat| now.order.contains(seat));
+    if now.acting().is_empty() {
+        // Whoever still had to act has left the table, so the phase goes on without them.
+        now.settle();
+        now.owed += now.round - round;
+    }
+    Some(now)
 }
 
 /// The order the seats act in during this phase.
@@ -258,17 +268,21 @@ impl Now<'_> {
             Some(_) => self.next_phase(false),
             None => self.follow(),
         }
+        self.settle();
+        let over = self.round - began + std::mem::take(&mut self.owed);
+        (self.kept(), over)
+    }
+
+    /// Go on until a seat has a turn: past those who miss theirs, and past a
+    /// phase with nobody left in it.
+    fn settle(&mut self) {
         loop {
             if self.acting().is_empty() {
                 self.again_or_next();
-            } else if self.unranked().is_none() && self.misses_any() {
-                continue;
-            } else {
-                break;
+            } else if self.unranked().is_some() || !self.misses_any() {
+                return;
             }
         }
-        let over = self.round - began;
-        (self.kept(), over)
     }
 
     /// The next turn a rule gave somebody, before the order goes on.
@@ -345,6 +359,9 @@ impl Now<'_> {
             if let Some(held) = held {
                 kept[key] = json!(held);
             }
+        }
+        if self.owed > 0 {
+            kept["owed"] = json!(self.owed);
         }
         if !self.ranked.is_null() {
             kept["order"] = self.ranked.clone();
@@ -569,6 +586,22 @@ mod tests {
             kept["turn"],
             json!({"round": 2, "phase": "bid", "done": []})
         );
+    }
+
+    #[test]
+    fn a_phase_goes_on_when_whoever_it_waited_for_leaves() {
+        let (book, seats) = (book(), seats());
+        let (ada, left) = (&seats[..1], &seats[..2]);
+        let kept = json!({"turn": {"round": 1, "phase": "trade", "done": ["ada", "bo"]}});
+        let open = now(&book, &kept, left).unwrap();
+        assert_eq!((open.phase(), open.acting()), ("rest", vec!["ada", "bo"]));
+        // The round that ended with them still counts, once the next turn is over.
+        let kept = json!({"turn": {"round": 1, "phase": "rest", "done": ["ada"]}});
+        let open = now(&book, &kept, ada).unwrap();
+        assert_eq!((open.round, open.acting()), (2, vec!["ada"]));
+        assert_eq!(open.end("ada", false).1, 1);
+        let given = json!({"turn": {"round": 1, "phase": "trade", "done": ["ada"], "up": "cy"}});
+        assert_eq!(now(&book, &given, left).unwrap().acting(), ["bo"]);
     }
 
     #[test]
