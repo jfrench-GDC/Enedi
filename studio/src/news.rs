@@ -88,7 +88,10 @@ pub fn page(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> (El, El, El) {
 
 fn header(s: &Studio, k: &Kit) -> El {
     let p = &s.platform;
-    let status = if p.loading {
+    // With nothing to show yet the page itself says it is loading, so the bar stays quiet.
+    let status = if p.loading && p.feed.is_none() {
+        String::new()
+    } else if p.loading {
         "Checking for news…".to_string()
     } else if let Some(feed) = p.feed.as_ref() {
         format!(
@@ -113,7 +116,7 @@ fn header(s: &Studio, k: &Kit) -> El {
         )
         .child(
             Button::new("Refresh")
-                .variant(ButtonVariant::Ghost)
+                .variant(ButtonVariant::Outline)
                 .disabled(p.loading)
                 .on_press(|s: &mut Studio| s.refresh_news(true))
                 .build(k)

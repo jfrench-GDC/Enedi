@@ -15,6 +15,8 @@ use rune::TextEdit;
 
 #[path = "procedure_boards.rs"]
 mod boards;
+#[path = "procedure_cards.rs"]
+mod cards;
 #[path = "procedure_rounds.rs"]
 mod rounds;
 
@@ -1077,6 +1079,7 @@ const TOPICS: &[(&str, &str)] = &[
     ("kit", "Kit"),
     ("fight", "Fight"),
     ("cards", "Card play"),
+    ("tricks", "Tricks"),
     ("try", "Try it"),
 ];
 
@@ -1283,7 +1286,7 @@ fn write(s: &mut Studio, path: &str, value: Option<Value>) {
     }
     let mut doc = Value::Object(document_map(s));
     put(&mut doc, &steps, value);
-    if !matches!(steps[0], "turns" | "boards") {
+    if !matches!(steps[0], "turns" | "boards" | "tricks") {
         doc["journeys"]["version"] = json!(journeys::VERSION);
     }
     if let Some(map) = doc.as_object_mut() {
@@ -2553,6 +2556,8 @@ pub(super) fn page(s: &Studio, k: &Kit) -> El {
         body = body.child(rounds::page(s, k, &doc));
     } else if open == "boards" {
         body = body.child(boards::page(s, k, &doc));
+    } else if open == "tricks" {
+        body = body.child(cards::page(s, k, &doc));
     } else if open == "travel" {
         body = body.child(travel(s, k, &doc));
     } else {
@@ -3041,13 +3046,19 @@ fn screen(k: &Kit, panel: &Value) -> El {
             .as_str()
             .map_or_else(|| pretty(id), str::to_string);
         let cards = list(&pile["cards"], &|card| {
-            card["label"].as_str().unwrap_or("").into()
+            let name = card["label"].as_str().unwrap_or("");
+            let by = card["by"].as_str();
+            by.map_or_else(|| name.into(), |by| format!("{name} ({by})"))
         });
-        if cards.is_empty() {
-            lines.push(format!("{name}: {} cards", pile["count"]));
+        let mut line = if cards.is_empty() {
+            format!("{name}: {} cards", pile["count"])
         } else {
-            lines.push(format!("{name}: {}", cards.join(", ")));
+            format!("{name}: {}", cards.join(", "))
+        };
+        if let Some(says) = pile["says"].as_str() {
+            line.push_str(&format!(" · {says}"));
         }
+        lines.push(line);
     }
     let mut card = pickers::card(k, "What this seat sees", "play-try-screen");
     for line in lines {

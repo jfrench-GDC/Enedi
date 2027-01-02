@@ -362,13 +362,13 @@ pub fn sidebar(s: &Studio, k: &Kit) -> El {
 
     rail = rail.child(filter_group(
         k,
-        "Source",
+        "Played by",
         &[
             ("all", "All"),
-            ("human", "Human"),
-            ("cursor", "Cursor"),
-            ("scripted", "Scripted"),
-            ("unknown", "Unknown"),
+            ("human", "A person"),
+            ("cursor", "An AI player"),
+            ("scripted", "A script"),
+            ("unknown", "Not recorded"),
         ],
         &s.stats_filter,
         |studio, id| {
@@ -385,7 +385,11 @@ pub fn sidebar(s: &Studio, k: &Kit) -> El {
     rail = rail.child(filter_group(
         k,
         "Dice",
-        &[("all", "All"), ("det", "Deterministic"), ("live", "Live")],
+        &[
+            ("all", "All"),
+            ("det", "Fixed rolls"),
+            ("live", "Real rolls"),
+        ],
         &s.stats_dice_filter,
         |studio, id| {
             if studio.stats_dice_filter != id {
@@ -510,7 +514,7 @@ fn dashboard_page(s: &Studio, k: &Kit) -> El {
                 if filtered {
                     "No playthroughs match these filters."
                 } else {
-                    "No playthroughs yet. Run automated playtests to seed the scorecard."
+                    "Nobody has played this scenario yet. Press Play, or run the automated playtests in the panel, and the results show here."
                 },
             ));
         } else {
@@ -536,8 +540,10 @@ fn scorecard_header(s: &Studio, k: &Kit, empty: bool) -> El {
         ("UPDATING…".to_string(), shell::line(k))
     } else if s.stats_jobs.error.is_some() {
         ("REFRESH FAILED".to_string(), shell::color("#6B3A2A"))
+    } else if empty && (s.stats_filter != "all" || s.stats_dice_filter != "all") {
+        ("NOTHING MATCHES".to_string(), shell::line(k))
     } else if empty {
-        ("NO DATA".to_string(), shell::line(k))
+        ("NOT PLAYED YET".to_string(), shell::line(k))
     } else if focused {
         ("FOCUSED RUN".to_string(), shell::brass().alpha(0.28))
     } else {
@@ -667,7 +673,11 @@ fn detail_page(s: &Studio, k: &Kit, id: &str) -> El {
                 .gap(8.0)
                 .child(chip(k, "Outcome", outcome))
                 .child(chip(k, "Source", source))
-                .child(chip(k, "Dice", if det { "Deterministic" } else { "Live" }))
+                .child(chip(
+                    k,
+                    "Dice",
+                    if det { "Fixed rolls" } else { "Real rolls" },
+                ))
                 .child(chip(k, "Place", place))
                 .child(chip(k, "Rev", rev)),
         );
@@ -1558,7 +1568,7 @@ fn batch_controls(s: &Studio, k: &Kit) -> El {
                 .gap(12.0)
                 .child(
                     Field::new()
-                        .label("Deterministic")
+                        .label("With fixed rolls")
                         .control(count_stepper(
                             k,
                             s.stats_n_det,
@@ -1578,7 +1588,7 @@ fn batch_controls(s: &Studio, k: &Kit) -> El {
                 )
                 .child(
                     Field::new()
-                        .label("Live dice")
+                        .label("With real rolls")
                         .control(count_stepper(
                             k,
                             s.stats_n_live,

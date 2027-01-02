@@ -390,6 +390,9 @@ pub fn view(campaign: &Value, seat: &str, kind: &str, pending: &Value) -> Result
         view["boards"] = document["boards"].clone();
         view["on_boards"] = kept["boards"].clone();
     }
+    if crate::card_play::used(&document) {
+        view["tricks"] = document["tricks"].clone();
+    }
     for part in ["seats", "scene_actors"] {
         for at in 0..view[part].as_array().map_or(0, Vec::len) {
             let row = &view[part][at];

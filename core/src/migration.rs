@@ -3020,6 +3020,7 @@ const PROCEDURE_OPS: &[&str] = &[
     "reroll",
     "turn",
     "board",
+    "trick",
     "gather",
     "select",
     "recheck",
