@@ -170,6 +170,7 @@ impl Runner {
         let walk = Walk {
             piece: piece.clone(),
             whose: token.owner.clone(),
+            made: true,
             points: mover
                 .allowance
                 .as_ref()

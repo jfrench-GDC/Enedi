@@ -249,8 +249,7 @@ impl Table {
             "others" => !token.owner.is_empty() && token.owner != actor,
             "anyone" => true,
             "table" => token.owner.is_empty(),
-            "own" => token.owner == actor,
-            _ => token.owner.is_empty() || token.owner == actor,
+            _ => token.owner == actor,
         };
         let meant = |token: &&Token| {
             (stock.is_empty() || token.stock == stock)

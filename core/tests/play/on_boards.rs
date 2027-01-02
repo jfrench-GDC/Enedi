@@ -630,3 +630,30 @@ fn a_piece_jumps_over_another_and_takes_it() {
     assert_eq!(table.balance("tally", "bo"), 2);
     table.proof();
 }
+
+#[test]
+fn a_move_says_it_was_made_and_a_shared_piece_is_nobodys_own() {
+    let score = |by: i64| json!([adjust("tally", by, json!({}))]);
+    let own = json!({"pieces": {"board": "yard"}});
+    let mut board = yard();
+    let crate_ = json!({"id": "crate", "owner": "table", "start": ["floor/3,2"]});
+    board["pieces"].as_array_mut().unwrap().push(crate_);
+    let walk = json!([
+        go(json!({"points": lit(2)})),
+        branch(ref_to("went"), score(3), score(9))
+    ]);
+    let count = json!([{"op": "adjust", "resource": "tally", "amount": own}]);
+    let book = crossing(
+        json!([
+            action("walk", walk, json!({})),
+            action("count", count, json!({}))
+        ]),
+        board,
+    );
+    let table = two_seats(&book);
+    table.play("count", "ada", json!({}));
+    assert_eq!(table.balance("tally", "ada"), 1);
+    table.play("walk", "ada", json!({}));
+    table.answer("B1 \u{b7} 1 movement", "ada");
+    assert_eq!(table.balance("tally", "ada"), 4);
+}
