@@ -2106,7 +2106,7 @@ mod tests {
             "board" => &[
                 "board", "piece", "points", "spaces", "exact", "optional", "crossing", "open",
                 "whose", "from", "to", "into", "all", "toward", "over", "capture", "tile",
-                "beside", "hidden",
+                "beside", "hidden", "area", "sees", "way",
             ],
             _ => &[],
         }

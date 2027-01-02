@@ -11,6 +11,8 @@ use std::rc::Rc;
 
 #[path = "procedure_board_shapes.rs"]
 mod shapes;
+#[path = "procedure_board_sight.rs"]
+mod sight;
 
 /// The place that is being changed, by board.
 const PLACE: &str = "@engine.boards.place";
@@ -219,7 +221,7 @@ fn crossing(
             write(s, &to, Some(json!({play::MOVE: 1})))
         }));
     }
-    body.child(act(
+    body.child(sight::crossing(s, k, row, &at_edge)).child(act(
         k,
         "Make it an ordinary crossing again",
         format!("{key}-remove"),
@@ -398,6 +400,7 @@ fn chosen(s: &Studio, k: &Kit, doc: &Value, board: &Value, path: &str, place: &s
     body = body.child(words(s, k, place, "tags", label, &saved, move |s, said| {
         tag(s, "tags", listed(&said))
     }));
+    body = body.child(sight::place(s, k, held, set.clone()));
     body = body.child(begins_here(k, board, path, place));
     let next: Vec<String> = match cell_of(spot) {
         Some(cell) => {
@@ -505,7 +508,8 @@ fn picture(s: &Studio, k: &Kit, board: &Value, at: &str) -> El {
         pieces.clear();
         for stock in rows_of(&board["pieces"]) {
             for start in rows_of(&stock["start"]) {
-                pieces.push(json!({"name": stock["name"], "at": start}));
+                let side = (stock["faces"] == true).then(|| stock["facing"].as_u64().unwrap_or(0));
+                pieces.push(json!({"name": stock["name"], "at": start, "facing": side}));
             }
         }
     }
@@ -572,7 +576,7 @@ fn picture(s: &Studio, k: &Kit, board: &Value, at: &str) -> El {
     )
 }
 
-fn piece(s: &Studio, k: &Kit, rows: &Value, path: &str, at: usize) -> El {
+fn piece(s: &Studio, k: &Kit, board: &Value, rows: &Value, path: &str, at: usize) -> El {
     let (held, here) = (&rows[at], format!("{path}/{at}"));
     let name = held["name"].as_str().unwrap_or("");
     let table = held["owner"] == "table";
@@ -627,6 +631,7 @@ fn piece(s: &Studio, k: &Kit, rows: &Value, path: &str, at: usize) -> El {
             piles,
             move |s| put(s, &stacks, if piles { Value::Null } else { json!(true) }),
         ))
+        .child(sight::piece(s, k, board, held, &here))
         .child(act(
             k,
             &format!("Remove {name}"),
@@ -861,7 +866,7 @@ fn card(s: &Studio, k: &Kit, doc: &Value, rows: &[Value], at: usize) -> El {
     let (list, pieces) = (format!("{path}/pieces"), &board["pieces"]);
     body = body.child(paper::label(k, "Pieces"));
     for n in 0..rows_of(pieces).count() {
-        body = body.child(piece(s, k, pieces, &list, n));
+        body = body.child(piece(s, k, board, pieces, &list, n));
     }
     body = body.child(paper::label(k, "Regions"));
     for n in 0..rows_of(&board["regions"]).count() {

@@ -12,8 +12,8 @@ const KINDS: &[(&str, &str)] = &[
     ("tiles", "Tiles on squares"),
     ("hex-tiles", "Tiles on hexes"),
 ];
-const SIDES: &[&str] = &["Top", "Right", "Bottom", "Left"];
-const HEX_SIDES: &[&str] = &[
+pub(super) const SIDES: &[&str] = &["Top", "Right", "Bottom", "Left"];
+pub(super) const HEX_SIDES: &[&str] = &[
     "Upper left",
     "Upper right",
     "Right",

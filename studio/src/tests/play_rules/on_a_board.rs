@@ -456,3 +456,54 @@ fn a_blank_book_joins_places_by_ways_and_draws_hexes() {
     let saved = save_book(a.0.state.open_book_doc().unwrap());
     assert_eq!(saved["compiled"]["ok"], true, "{}", saved["compiled"]);
 }
+
+#[test]
+fn a_blank_book_lets_a_piece_face_aim_and_breathe_fire() {
+    let mut a = super::who_answers::asking();
+    boards(&mut a);
+    a.click("play-boards-add");
+    a.click("board-0-at-floor/1,1");
+    a.click("play-board-place-starts-piece");
+    a.click("board-0-at-floor/3,1");
+    a.click("play-board-place-starts-piece");
+    a.click("board-0-at-floor/2,1");
+    a.number("play-board-place-cover", 2);
+    flip(&mut a, "play-board-place-opaque");
+    flip(&mut a, "play-board-place-opaque");
+    a.click("play-boards-0-edge-floor-2,2");
+    a.click("play-boards-0-edges-0-sees-always");
+    a.number("play-boards-0-edges-0-cover", 1);
+    flip(&mut a, "play-boards-0-pieces-0-faces");
+    by_keyboard(&mut a, "play-boards-0-pieces-0-facing-1");
+    a.shot(1280, 2600, "/tmp/board-faces.png");
+    let board = a.doc()["boards"][0].clone();
+    assert_eq!(board["pieces"][0]["facing"], 1, "{board}");
+    let place = board["layouts"][0]["spots"].as_array().unwrap();
+    assert!(place.iter().any(|row| row["cover"] == 2), "{board}");
+    assert_eq!(board["edges"][0]["sees"], "always", "{board}");
+
+    let (aim, at) = board_step(&mut a, "aim");
+    pick(&mut a, &format!("{aim}/from/near/arc"), "front");
+    pick(&mut a, &format!("{aim}/from/near/flank"), "back");
+    a.shot(1280, 1500, "/tmp/board-aim.png");
+    let (sweep, next) = board_step(&mut a, "sweep");
+    pick(&mut a, &format!("{sweep}/area"), "cone");
+    flip(&mut a, &format!("{sweep}/sees"));
+    pick(&mut a, &format!("{sweep}/to/near/arc"), "ahead");
+    a.shot(1280, 1500, "/tmp/board-sweep.png");
+    let (take, last) = board_step(&mut a, "take");
+    pick(&mut a, &format!("{take}/from/place"), "area");
+    let (drive, way) = board_step(&mut a, "drive");
+    pick(&mut a, &format!("{drive}/way"), "left");
+    pick(&mut a, &format!("{drive}/way-0"), "back");
+    board_step(&mut a, "face");
+    let steps = a.doc()["procedures"][0]["steps"].clone();
+    assert_eq!(steps[at]["from"]["near"]["arc"], "front", "{steps}");
+    assert_eq!(steps[at]["from"]["near"]["flank"], "back", "{steps}");
+    assert_eq!(steps[next]["to"]["near"]["arc"], "ahead", "{steps}");
+    assert_eq!(steps[next]["sees"], true, "{steps}");
+    assert_eq!(steps[last]["from"], json!({"area": "last"}), "{steps}");
+    assert_eq!(steps[way]["way"], json!(["back", "left"]), "{steps}");
+    let saved = save_book(a.0.state.open_book_doc().unwrap());
+    assert_eq!(saved["compiled"]["ok"], true, "{}", saved["compiled"]);
+}

@@ -1,6 +1,9 @@
 //! The fields of a step that happens on a board.
 use super::*;
-use enedi_core::boards::{pick, play, tiles};
+use enedi_core::boards::{aim, pick, play, tiles};
+
+#[path = "procedure_board_aims.rs"]
+mod aims;
 
 const DOES: &[(&str, &str)] = &[
     ("move", "The player moves a piece"),
@@ -9,6 +12,10 @@ const DOES: &[(&str, &str)] = &[
     ("become", "A piece turns into another kind"),
     ("push", "A piece is pushed or pulled"),
     ("jump", "A piece jumps over another"),
+    ("aim", "A piece is aimed at"),
+    ("sweep", "Everything in an area is hit"),
+    ("face", "A piece turns to face another way"),
+    ("drive", "A piece goes a set way"),
     ("crossing", "A crossing opens or closes"),
 ];
 /// What can happen to a tile, on a board that has any.
@@ -38,7 +45,7 @@ const NEAR: &[(&str, &str)] = &[
 ];
 /// What a place may not share with a piece that the player already has there.
 const ALONE: &[(&str, &str)] = &[
-    ("", "Wherever the player's pieces already are"),
+    ("", "It doesn't matter"),
     ("row", "Not in a row with one of the player's pieces"),
     ("column", "Not in a column with one of the player's pieces"),
     ("region", "Not in a region with one of the player's pieces"),
@@ -82,6 +89,9 @@ pub(super) fn bind(step: &Value, known: &mut Bindings) {
                 format!("{called}: there was a piece")
             }
             ".count" => format!("{called}: how many pieces"),
+            ".cover" => format!("{called}: the cover it has"),
+            ".spaces" if step["do"] == "aim" => format!("{called}: how far away it is"),
+            "" if aim::DOES.contains(&through(step, "do")) => format!("{called}: it was done"),
             ".touching" => format!("{called}: how many tiles it touches"),
             ".hit" => format!("{called}: something stopped it"),
             "" if step["do"] == "crossing" => format!("{called}: it is open now"),
@@ -183,6 +193,9 @@ impl Editor<'_> {
                             "piece": first(&piece), "whose": "others",
                             "spaces": literal("number", 1),
                             "from": {"near": {"of": first(&piece), "least": 1, "most": 1}}}),
+                        "face" | "aim" | "sweep" | "drive" => {
+                            aims::fresh(does, &board, &first(&piece))
+                        }
                         "lay" => json!({"op": "board", "do": does, "board": board,
                             "tile": first(&tile), "beside": {}}),
                         "turn" | "shift" | "lift" | "reveal" => {
@@ -213,6 +226,9 @@ impl Editor<'_> {
             return panel.child(self.tile_step(site, step, board, &tile_kinds, known));
         }
         let pieces = listed(&[&board["pieces"]]);
+        if aim::DOES.contains(&through(step, "do")) {
+            return panel.child(self.aim_step(site, step, board, &pieces, known));
+        }
         if step["do"] != "move" {
             return panel.child(self.pieces_step(site, step, board, &pieces, known));
         }
@@ -591,6 +607,12 @@ impl Editor<'_> {
                 "On the tile that this action last laid",
             )]));
         }
+        if self.swept() {
+            options.extend(choices(&[(
+                "area",
+                "In the area that this action last hit",
+            )]));
+        }
         options.extend(places(board));
         options.extend(choices(&[("worked", "A place marked with a number")]));
         if board["regions"]
@@ -617,6 +639,7 @@ impl Editor<'_> {
             }
             None if held["off"] == true => "off".into(),
             None if held["tile"].is_string() => "last".into(),
+            None if !held["area"].is_null() => "area".into(),
             None => String::new(),
         };
         let place = site.clone();
@@ -641,12 +664,14 @@ impl Editor<'_> {
             &now,
             move |s, id| {
                 set(s, &|row| {
-                    for part in ["at", "tag", "region", "off", "tile"] {
+                    for part in ["at", "tag", "region", "off", "tile", "area"] {
                         row.remove(part);
                     }
                     if id == "off" {
                         // Off the board there is no near or far.
                         *row = serde_json::Map::from_iter([("off".to_owned(), json!(true))]);
+                    } else if id == "area" {
+                        row.insert("area".into(), json!("last"));
                     } else if id == "last" {
                         row.insert("tile".into(), json!("last"));
                     } else if id == "worked" {
@@ -712,6 +737,24 @@ impl Editor<'_> {
                 panel =
                     panel.child(self.expression(&at, part, label, &near[part], known, "number", 1));
             }
+            let set = change.clone();
+            panel = panel.child(self.sides_of(
+                &at,
+                board,
+                near,
+                key != "to" && !of_tile,
+                move |s, part, value| {
+                    set(s, &|row| {
+                        let Some(near) = row["near"].as_object_mut() else {
+                            return;
+                        };
+                        match value.is_null() {
+                            true => drop(near.remove(part)),
+                            false => drop(near.insert(part.to_owned(), value.clone())),
+                        }
+                    })
+                },
+            ));
             for (part, label) in [
                 ("sees", "Nothing may stand in the line between them"),
                 ("through", "Count places through walls"),

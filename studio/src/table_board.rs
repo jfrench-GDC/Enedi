@@ -377,8 +377,29 @@ fn place(k: &Kit, drawn: &Drawn, cell: &Cell, size: f32, fills: f32) -> El {
         for piece in here.iter().take(4) {
             let who = piece["whose"].as_str().filter(|who| !who.is_empty());
             let shown = letter(who.or(piece["name"].as_str()).unwrap_or(""));
+            // A tick on the rim shows which way it faces.
+            let hexes = drawn.board["layouts"].as_array().is_some_and(|rows| {
+                let of = cell.place.split('/').next().unwrap_or("");
+                rows.iter()
+                    .any(|row| row["id"] == of && row["shape"]["kind"] == "hexes")
+            });
+            let tick = piece["facing"].as_f64().map(|side| {
+                let turn = match hexes {
+                    true => (side as f32 - 0.5) / 6.0,
+                    false => side as f32 / 4.0,
+                } * std::f32::consts::TAU;
+                let end = |far: f32| {
+                    let (x, y) = (turn.sin() * far, -turn.cos() * far);
+                    [token * (0.5 + x), token * (0.5 + y)]
+                };
+                let wide = (token * 0.16).max(2.0);
+                el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .shape(Shape::new().line(end(0.34), end(0.62), wide, LineCap::Round, accent))
+                    .a11y_hidden()
+            });
             stand = stand.child(
                 el().size(token, token)
+                    .children(tick)
                     .center()
                     .radius(token / 2.0)
                     .fill(shell::brass())
