@@ -147,9 +147,33 @@ const READABLE: &[&str] = &[
     "fields",
 ];
 const JOURNEY_LISTS: &[&str] = &[
-    "rewards", "topics", "doings", "attempts", "scenes", "climates", "statuses", "tokens",
-    "alarms", "beats", "tables", "slots", "items", "spots", "injuries", "heirs", "bonds", "claims",
-    "dues", "factions", "careers", "advances", "studies", "powers", "crafts",
+    "rewards",
+    "topics",
+    "doings",
+    "attempts",
+    "scenes",
+    "climates",
+    "statuses",
+    "tokens",
+    "alarms",
+    "beats",
+    "tables",
+    "slots",
+    "items",
+    "spots",
+    "injuries",
+    "heirs",
+    "bonds",
+    "claims",
+    "dues",
+    "factions",
+    "careers",
+    "advances",
+    "studies",
+    "powers",
+    "crafts",
+    "conflicts",
+    "projects",
 ];
 const FIGHT_LISTS: &[&str] = &["attacks", "defences", "foes"];
 const CARD_LISTS: &[&str] = &["draws", "plays", "markets", "commits", "passes", "triggers"];
@@ -897,6 +921,7 @@ impl Reader {
             ("defeat", &play["fight"]["defeat"]),
             ("travel", &play["travel"]),
             ("body", &play["body"]),
+            ("time_away", &play["time_away"]),
         ] {
             if home.is_object() {
                 let path = if list == "defeat" {
@@ -907,6 +932,7 @@ impl Reader {
                 let title = match list {
                     "defeat" => "Defeat",
                     "body" => "Dying",
+                    "time_away" => "Time away",
                     _ => "Travel",
                 };
                 self.entry_as(format!("journeys.{list}"), list, list, title, path, home);
@@ -1355,6 +1381,8 @@ impl Reader {
                     link("bond", Changes, "bonds")
                 }
                 "mark" => link("study", Changes, "studies"),
+                "conflict" => link("conflict", Changes, "conflicts"),
+                "project" => link("project", Changes, "projects"),
                 "teach" => link("power", Unlocks, "powers"),
                 "break" => link("power", Changes, "powers"),
                 "go" => link("place", Calls, "places"),
@@ -1406,6 +1434,8 @@ impl Reader {
             "career" => ("career", "careers"),
             "advance" => ("advance", "advances"),
             "power" => ("power", "powers"),
+            "conflict" => ("conflict", "conflicts"),
+            "project" => ("project", "projects"),
             "tag" => {
                 let tag = &need["tag"];
                 let tagged: Vec<String> = (self.index.rows.iter())
@@ -1559,6 +1589,29 @@ impl Reader {
                 for key in ["each_turn", "falls"] {
                     self.effects(from, &hold[key], &under(&at, key));
                 }
+            }
+            "conflicts" => {
+                for key in ["begins", "joins", "leaves", "yields"] {
+                    self.deed(from, &row[key], &under(path, key));
+                }
+                for (index, one) in rows(row, "moves") {
+                    let at = under(&under(path, "moves"), index);
+                    self.deed(from, one, &at);
+                    self.field(from, Reads, &["resources"], one, "adds", &at);
+                }
+                for key in ["each_turn", "won", "lost", "left"] {
+                    self.effects(from, &row[key], &under(path, key));
+                }
+            }
+            "projects" => {
+                for key in ["begins", "work", "helps", "resumes"] {
+                    self.deed(from, &row[key], &under(path, key));
+                }
+                for (index, one) in rows(row, "stages") {
+                    let at = under(&under(path, "stages"), index);
+                    self.effects(from, &one["gives"], &under(&at, "gives"));
+                }
+                self.effects(from, &row["finished"], &under(path, "finished"));
             }
             "crafts" => {
                 self.deed(from, &row["works_out"], &under(path, "works_out"));
@@ -1854,6 +1907,17 @@ impl Reader {
         for key in ["help", "revive"] {
             self.deed("journeys.body", &rules[key], &under(&dying, key));
         }
+        let away = under(&at, "time_away");
+        let (from, rules) = ("journeys.time_away", &play["time_away"]);
+        for key in ["begins", "returns"] {
+            self.deed(from, &rules[key], &under(&away, key));
+        }
+        for (slot, deed) in rows(rules, "pastimes") {
+            self.deed(from, deed, &under(&under(&away, "pastimes"), slot));
+        }
+        for key in ["each_part", "back"] {
+            self.effects(from, &rules[key], &under(&away, key));
+        }
         let travel = under(&at, "travel");
         self.field(
             "journeys.travel",
@@ -2036,6 +2100,15 @@ impl Reader {
                     "study" => "studies",
                     "learn" | "ready" | "power" | "drop" => "powers",
                     "craft" | "work" => "crafts",
+                    "begin" | "enter" | "move" | "quit" | "yield" => {
+                        let of = row.pointer("/available/journey/scope/conflict/1");
+                        let of =
+                            of.or_else(|| row.pointer("/available/all/0/journey/scope/conflict/1"));
+                        let id = of.and_then(Value::as_str).unwrap_or(from);
+                        return self.row_of(&format!("journeys.conflicts.{id}"));
+                    }
+                    "plan" | "labour" | "assist" | "resume" => "projects",
+                    "away" | "while" | "rest" | "back" => return self.row_of("journeys.time_away"),
                     "follow" | "help" | "revive" => return self.body_row(),
                     "reward" => "rewards",
                     "attack" => "attacks",
@@ -2049,9 +2122,13 @@ impl Reader {
                 format!("journeys.{list}.{from}")
             }
         };
-        let entry = self.index.entries.get(&key);
+        self.row_of(&key)
+    }
+
+    fn row_of(&self, key: &str) -> Vec<(String, String)> {
+        let entry = self.index.entries.get(key);
         entry
-            .and_then(|entry| Some((key, entry.paths.first()?.clone())))
+            .and_then(|entry| Some((key.to_string(), entry.paths.first()?.clone())))
             .into_iter()
             .collect()
     }

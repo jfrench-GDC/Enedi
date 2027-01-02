@@ -23,6 +23,7 @@ mod attempts;
 mod bonds;
 mod careers;
 mod lives;
+mod long_conflicts;
 mod powers;
 mod scenes_told;
 

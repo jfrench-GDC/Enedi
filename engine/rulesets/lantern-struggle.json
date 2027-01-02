@@ -115,6 +115,12 @@
         "kind": "rule",
         "title": "The flame and its signals",
         "text": "Pay 1 effort to keep a wick ready. Spend a move and a wick to shade the flame: you gain 1 resolve as each of the next three turns ends, and harm puts it out. You can also spend a move to signal to anyone in the party, yourself too. Pick what it says, resolve or guard, and how long it burns. One flash gives 1, and a long burn costs 1 effort and gives 2. Agree on a signal and it keeps its name for the next time."
+      },
+      {
+        "id": "play-chase",
+        "kind": "rule",
+        "title": "Shadows and the watchfire",
+        "text": "Run from the shadows to begin a chase. You have 3 light, and lose 1 as each turn ends. Spend a move to get 1 further ahead, or burn 1 effort for 3 and lose 1 light. Get 4 ahead and you gain 2 resolve. Run out of light and you lose 2. Pay 1 effort to hide, and you are out of it. Others can run beside you. The party can also build a watchfire together. It takes 4 moves, and whoever fetches wood makes the next one count for 2. Halfway you each gain 1 guard, and 1 resolve when it burns."
       }
     ],
     "run": [
@@ -1362,6 +1368,120 @@
           "works_out": {
             "label": "Agree on a signal"
           }
+        }
+      ],
+      "conflicts": [
+        {
+          "id": "dark-chase",
+          "label": "Chased through the dark",
+          "begins": {
+            "label": "Run from the shadows"
+          },
+          "joins": {
+            "label": "Run beside them"
+          },
+          "win": {
+            "label": "Ahead by",
+            "from": 0,
+            "to": 4
+          },
+          "lose": {
+            "label": "Light left",
+            "from": 3,
+            "to": 0
+          },
+          "both": "won",
+          "moves": [
+            {
+              "id": "run",
+              "label": "Run on",
+              "cost": [
+                {
+                  "resource": "actions",
+                  "amount": 1
+                }
+              ],
+              "wins": 1
+            },
+            {
+              "id": "burn",
+              "label": "Burn the wick bright",
+              "cost": [
+                {
+                  "resource": "effort",
+                  "amount": 1
+                }
+              ],
+              "wins": 3,
+              "loses": 1,
+              "takes_lead": true
+            }
+          ],
+          "presses": 1,
+          "leaves": {
+            "label": "Hide and hold your breath",
+            "cost": [
+              {
+                "resource": "effort",
+                "amount": 1
+              }
+            ]
+          },
+          "won": [
+            {
+              "do": "change",
+              "resource": "resolve",
+              "by": 2
+            }
+          ],
+          "lost": [
+            {
+              "do": "change",
+              "resource": "resolve",
+              "by": -2
+            }
+          ]
+        }
+      ],
+      "projects": [
+        {
+          "id": "watchfire",
+          "label": "Build a watchfire",
+          "common": true,
+          "length": 4,
+          "work": {
+            "label": "Stack the watchfire",
+            "cost": [
+              {
+                "resource": "actions",
+                "amount": 1
+              }
+            ]
+          },
+          "helps": {
+            "label": "Fetch wood"
+          },
+          "most": 1,
+          "stages": [
+            {
+              "at": 2,
+              "label": "It smokes",
+              "gives": [
+                {
+                  "do": "change",
+                  "resource": "guard",
+                  "by": 1
+                }
+              ]
+            }
+          ],
+          "finished": [
+            {
+              "do": "change",
+              "resource": "resolve",
+              "by": 1
+            }
+          ]
         }
       ]
     },

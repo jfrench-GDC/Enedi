@@ -25,6 +25,7 @@ pub mod checks;
 pub mod clocks;
 pub mod commitments;
 mod compiler;
+pub mod conflicts;
 #[cfg(not(target_arch = "wasm32"))]
 mod connections;
 pub mod content;
@@ -85,6 +86,7 @@ mod place_sounds;
 pub mod platform;
 pub mod powers;
 pub mod procedure_diagnose;
+pub mod projects;
 pub mod protocol;
 pub mod provider;
 pub mod questions;

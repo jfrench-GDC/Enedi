@@ -25,8 +25,10 @@ mod watch;
 mod body;
 mod bonds;
 mod careers;
+mod conflicts;
 mod crafts;
 mod powers;
+mod projects;
 mod scenes;
 mod telling;
 
