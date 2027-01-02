@@ -15,6 +15,9 @@ mod who_answers;
 mod whose_turn;
 
 mod attempts;
+mod bonds;
+mod careers;
+mod lives;
 mod scenes_told;
 
 /// One pressed control at a time, on a window tall enough to hold a form.

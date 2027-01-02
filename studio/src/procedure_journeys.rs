@@ -24,6 +24,12 @@ mod scenes;
 #[path = "procedure_teams.rs"]
 mod teams;
 
+#[path = "procedure_lives.rs"]
+mod lives;
+
+#[path = "procedure_bonds.rs"]
+mod bonds;
+
 const TOPIC: &str = "@engine.play.topic";
 const OPEN_ROW: &str = "@engine.play.open";
 const OWN_TOPIC: &str = "@story.play.topic";
@@ -43,6 +49,19 @@ enum From {
     Rewards,
     /// What a scene lets players add to the story.
     Said,
+    Spots,
+    Injuries,
+    /// Whether characters can die here at all.
+    Lives,
+    /// What of a character's own can pass to somebody else.
+    Handed,
+    Bonds,
+    Factions,
+    /// A person in the story or a faction.
+    Abouts,
+    Careers,
+    Advances,
+    Studies,
     Tokens,
     Actions,
     Piles,
@@ -132,6 +151,11 @@ fn blank_dice() -> Value {
 }
 
 const EFFECTS: &[Kind] = &[
+    lives::INJURE,
+    lives::DIE,
+    bonds::CHANGE,
+    careers::MARK,
+    careers::DISMISS,
     Kind {
         tag: "change",
         title: "Change a number",
@@ -340,6 +364,10 @@ const ANSWERED: &[(&str, &str)] = &[
 
 const NEEDS: &[Kind] = &[
     scenes::SAID,
+    lives::INJURED,
+    bonds::HELD,
+    careers::SERVED,
+    careers::TAKEN,
     Kind {
         tag: "resource",
         title: "A number",
@@ -591,6 +619,10 @@ macro_rules! deed {
     };
 }
 
+// It makes its own rows with the list above, so it comes after it.
+#[path = "procedure_careers.rs"]
+mod careers;
+
 const WAY: &[Field] = deed!(
     CHECK,
     One("to", "Leads to", From::Places, false),
@@ -606,6 +638,7 @@ const PLACE: &[Field] = &[
     Kinds("enter", "On arrival", true),
     Amounts("holds", "This place opens with", From::PlaceNumbers),
 ];
+const PLAIN: &[Field] = deed!(CHECK,);
 const USED: &[Field] = deed!(AIMED_CHECK,);
 fn blank_used() -> Value {
     json!({"label": "Use"})
@@ -709,6 +742,16 @@ struct Set {
 const SETS: &[Set] = &[
     scenes::ATTEMPTS,
     scenes::SCENES,
+    lives::SPOTS,
+    lives::INJURIES,
+    lives::HEIRS,
+    bonds::FACTIONS,
+    bonds::BONDS,
+    bonds::CLAIMS,
+    bonds::DUES,
+    careers::CAREERS,
+    careers::ADVANCES,
+    careers::STUDIES,
     Set {
         at: "rewards",
         topic: "growth",
@@ -1097,6 +1140,9 @@ const TOPICS: &[(&str, &str)] = &[
     ("world", "World"),
     ("kit", "Kit"),
     ("fight", "Fight"),
+    ("lives", "Injuries"),
+    ("bonds", "Bonds"),
+    ("careers", "Careers"),
     ("cards", "Card play"),
     ("tricks", "Tricks"),
     ("try", "Try it"),
@@ -1397,6 +1443,17 @@ fn options(s: &Studio, doc: &Value, from: From) -> Vec<(String, String)> {
         From::Cast => named(&play["people"]),
         From::Items => named(&play["items"]),
         From::Said => scenes::said(doc),
+        From::Spots => named(&play["spots"]),
+        From::Injuries => named(&play["injuries"]),
+        From::Lives if play["body"].is_object() => vec![("body".into(), "Dying".into())],
+        From::Lives => Vec::new(),
+        From::Handed => lives::handed(doc),
+        From::Bonds => named(&play["bonds"]),
+        From::Careers => named(&play["careers"]),
+        From::Advances => named(&play["advances"]),
+        From::Studies => named(&play["studies"]),
+        From::Factions => named(&play["factions"]),
+        From::Abouts => bonds::abouts(play),
         From::Rewards => named(&play["rewards"]),
         From::Tokens => named(&play["tokens"]),
         From::Actions => named(&doc["procedures"]),
@@ -1476,6 +1533,18 @@ fn home(from: From) -> &'static str {
         From::Climates => "No climates yet. Name one under World.",
         From::Places => "No places yet. Name one under Travel.",
         From::Items => "No items yet. Name one under Kit.",
+        From::Spots => "No places on the body yet. Name one under Injuries.",
+        From::Injuries => "No injuries yet. Name one under Injuries.",
+        From::Lives => "Nobody can die yet. Switch it on under Injuries.",
+        From::Handed => "Characters have nothing of their own yet.",
+        From::Careers => "No careers yet. Name one under Careers.",
+        From::Advances => "No advances yet. Name one under Careers.",
+        From::Studies => "Nothing to get better at yet. Name it under Careers.",
+        From::Bonds => "No bonds yet. Name one under Bonds.",
+        From::Factions => "No factions yet. Name one under Bonds.",
+        From::Abouts => {
+            "No factions yet. Name one under Bonds, or write this in an adventure with people."
+        }
         From::Said => "No scenes yet. Name one under Scenes.",
         From::Rewards => "No rewards yet. Name one under Growth.",
         From::Tokens => "No tokens yet. Name one under World.",
@@ -1857,6 +1926,7 @@ fn field(
                     let mut entry = blank();
                     let named = [
                         "/choose", "/parts", "/moves", "/tests", "/levels", "/stakes", "/adds",
+                        "/answers",
                     ];
                     if named.iter().any(|end| list.ends_with(end)) {
                         let taken: Vec<Value> =
@@ -2276,6 +2346,7 @@ fn line_of(doc: &Value, row: &Value) -> String {
         ("rows", "row", "rows"),
         ("moves", "move", "moves"),
         ("choose", "option", "options"),
+        ("answers", "answer", "answers"),
     ] {
         match rows_of(&row[key]).count() {
             0 => {}
@@ -2504,7 +2575,9 @@ fn travel(s: &Studio, k: &Kit, doc: &Value) -> El {
 }
 
 /// The kinds of rule an adventure can add to its rulebook's.
-const OWN_TOPICS: &[&str] = &["talk", "scenes", "kit", "fight", "world", "growth"];
+const OWN_TOPICS: &[&str] = &[
+    "talk", "scenes", "kit", "fight", "lives", "bonds", "careers", "world", "growth",
+];
 
 fn own_topic(s: &Studio) -> String {
     let picked = focus(s, OWN_TOPIC);
@@ -2610,6 +2683,14 @@ pub(super) fn page(s: &Studio, k: &Kit) -> El {
             for spec in CARD_TABLE {
                 body = body.child(field(s, k, &doc, "journeys/cards", &held, spec, site));
             }
+        }
+        if open == "lives" {
+            let site = Site {
+                aims: false,
+                alone: true,
+            };
+            let held = read(s, "journeys");
+            body = body.child(field(s, k, &doc, "journeys", &held, &lives::DYING, site));
         }
         for set in SETS.iter().filter(|set| set.topic == open) {
             body = body.child(set_section(s, k, &doc, set).pt(12.0));

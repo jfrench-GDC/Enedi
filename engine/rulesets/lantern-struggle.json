@@ -91,6 +91,24 @@
         "kind": "rule",
         "title": "Telling of the mark",
         "text": "Take turns to say who made the mark, what it cost them, and the name it answers to, each in your own words. A line stands once every other player agrees. If somebody objects, put it another way. You can set a line before one that has already been told. Once the name is known, anyone may spend their move to say it and gain 1 resolve."
+      },
+      {
+        "id": "play-hurt",
+        "kind": "rule",
+        "title": "Blows and falling",
+        "text": "A hard blow lands on your lantern hand or your side. A numb hand takes 1 from every roll until somebody spends a move to rub the feeling back. At 0 guard you are falling, and you have two turns. Anyone beside you can spend a move to hold you up. You stay out of the struggle until you have guard again."
+      },
+      {
+        "id": "play-light",
+        "kind": "rule",
+        "title": "A light owed",
+        "text": "Spend a move to share your light, and the other gains 1 effort and owes you a light. Call one in later and they choose: hold it up for you, which gives you a move and costs them 1 effort, or leave you in the dark, which costs them 1 resolve. Nobody owes you more than three."
+      },
+      {
+        "id": "play-bearer",
+        "kind": "rule",
+        "title": "The lantern bearer",
+        "text": "Become the lantern bearer, and spend a move to carry the lantern and gain 1 guard. A bearer can pay 1 effort once to trim the wick, for 1 resolve. Carry it at least once before you put it down. Anyone can spend a move to stare into the dark. Do it twice while your resolve is 4 or less and you can grow used to it, for 2 resolve."
       }
     ],
     "run": [
@@ -1006,6 +1024,232 @@
               "do": "change",
               "resource": "resolve",
               "by": 1
+            }
+          ]
+        },
+        {
+          "id": "face-dark",
+          "label": "Stare into the dark",
+          "cost": [
+            {
+              "resource": "actions",
+              "amount": 1
+            }
+          ],
+          "gives": [
+            {
+              "do": "mark",
+              "study": "dark",
+              "at": 4
+            }
+          ]
+        }
+      ],
+      "spots": [
+        {
+          "id": "hand",
+          "label": "lantern hand",
+          "weight": 1,
+          "hurts": [
+            {
+              "at_least": 2,
+              "injury": "numb"
+            }
+          ]
+        },
+        {
+          "id": "side",
+          "label": "side",
+          "weight": 2,
+          "hurts": [
+            {
+              "at_least": 2,
+              "injury": "winded"
+            }
+          ]
+        }
+      ],
+      "injuries": [
+        {
+          "id": "numb",
+          "label": "Numb",
+          "bonuses": [
+            {
+              "by": -1
+            }
+          ],
+          "care": {
+            "label": "Rub the feeling back",
+            "cost": [
+              {
+                "resource": "actions",
+                "amount": 1
+              }
+            ]
+          }
+        },
+        {
+          "id": "winded",
+          "label": "Winded",
+          "care": {
+            "label": "Catch a breath",
+            "cost": [
+              {
+                "resource": "actions",
+                "amount": 1
+              }
+            ]
+          }
+        }
+      ],
+      "body": {
+        "health": "guard",
+        "turns": 2,
+        "help": {
+          "label": "Hold them up",
+          "cost": [
+            {
+              "resource": "actions",
+              "amount": 1
+            }
+          ]
+        }
+      },
+      "bonds": [
+        {
+          "id": "light",
+          "label": "A light owed",
+          "with": "players",
+          "most": 3,
+          "made": {
+            "label": "Share your light",
+            "cost": [
+              {
+                "resource": "actions",
+                "amount": 1
+              }
+            ],
+            "success": [
+              {
+                "do": "change",
+                "resource": "effort",
+                "by": 1,
+                "who": "target"
+              }
+            ]
+          }
+        }
+      ],
+      "claims": [
+        {
+          "id": "call-light",
+          "label": "Call in a light",
+          "bond": "light",
+          "spends": 1,
+          "answers": [
+            {
+              "id": "hold",
+              "label": "Hold it up for them",
+              "gives": [
+                {
+                  "do": "change",
+                  "resource": "actions",
+                  "by": 1,
+                  "who": "self"
+                },
+                {
+                  "do": "change",
+                  "resource": "effort",
+                  "by": -1,
+                  "who": "target"
+                }
+              ]
+            },
+            {
+              "id": "dark",
+              "label": "Leave them in the dark",
+              "gives": [
+                {
+                  "do": "change",
+                  "resource": "resolve",
+                  "by": -1,
+                  "who": "target"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "careers": [
+        {
+          "id": "bearer",
+          "label": "Lantern bearer",
+          "serves": {
+            "label": "Carry the lantern",
+            "cost": [
+              {
+                "resource": "actions",
+                "amount": 1
+              }
+            ],
+            "gives": [
+              {
+                "do": "change",
+                "resource": "guard",
+                "by": 1
+              }
+            ]
+          },
+          "least": 1
+        }
+      ],
+      "advances": [
+        {
+          "id": "wick",
+          "label": "Trim the wick",
+          "cost": [
+            {
+              "resource": "effort",
+              "amount": 1
+            }
+          ],
+          "gives": [
+            {
+              "do": "change",
+              "resource": "resolve",
+              "by": 1
+            }
+          ],
+          "careers": [
+            "bearer"
+          ]
+        }
+      ],
+      "studies": [
+        {
+          "id": "dark",
+          "label": "Grow used to the dark",
+          "gives": [
+            {
+              "do": "change",
+              "resource": "resolve",
+              "by": 2
+            }
+          ],
+          "ability": "resolve",
+          "repeats": true,
+          "levels": [
+            {
+              "id": "steady",
+              "label": "while steady",
+              "over": -99,
+              "marks": 0
+            },
+            {
+              "id": "shaken",
+              "label": "while shaken",
+              "over": 0,
+              "marks": 2
             }
           ]
         }

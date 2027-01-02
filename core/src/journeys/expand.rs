@@ -408,16 +408,25 @@ pub(super) fn aims_at_target(deed: &Deed) -> bool {
                 } | Effect::Status {
                     who: Who::Target,
                     ..
-                } | Effect::Gain {
+                } | Effect::Injure {
                     who: Who::Target,
                     ..
-                } | Effect::Lose {
+                } | Effect::Bond {
                     who: Who::Target,
                     ..
-                } | Effect::Token {
-                    who: Who::Target,
-                    ..
-                }
+                } | Effect::Die { who: Who::Target }
+                    | Effect::Gain {
+                        who: Who::Target,
+                        ..
+                    }
+                    | Effect::Lose {
+                        who: Who::Target,
+                        ..
+                    }
+                    | Effect::Token {
+                        who: Who::Target,
+                        ..
+                    }
             )
         })
     };
@@ -811,6 +820,235 @@ fn scenes(book: &Journeys, out: &mut Vec<Value>) {
     }
 }
 
+/// Tending an injury, helping the dying, bringing back the dead and going on as
+/// somebody else. Only what the author wrote is there to be done.
+fn lives(book: &Journeys, out: &mut Vec<Value>) {
+    use crate::body::part;
+    let mut made = |kind: &'static str, id: &str, deed: &Deed, scope, asks: &str, does: &str| {
+        let mut deed = deed.clone();
+        deed.id = id.into();
+        let hit = vec![part(does, id)];
+        let mut steps = vec![part(asks, id)];
+        steps.extend(body(book, &deed, false, hit, &mut Names::default()));
+        out.push(row(Made {
+            kind,
+            deed: &deed,
+            guard: scoped(scope),
+            aim: Aim::Nobody,
+            steps,
+        }));
+    };
+    for injury in &book.injuries {
+        if let Some(care) = &injury.care {
+            let scope = Scope {
+                tends: Some(injury.id.clone()),
+                ..Scope::default()
+            };
+            made("care", &injury.id, care, scope, "injury", "mend");
+        }
+    }
+    let Some(rules) = &book.body else { return };
+    for (kind, deed, dead) in [
+        ("help", &rules.help, false),
+        ("revive", &rules.revive, true),
+    ] {
+        if let Some(deed) = deed {
+            let scope = Scope {
+                fallen: Some(dead),
+                ..Scope::default()
+            };
+            let asks = if dead { "dead" } else { "dying" };
+            made(kind, asks, deed, scope, asks, kind);
+        }
+    }
+    if book.heirs.is_empty() {
+        return;
+    }
+    let mut steps = vec![part("heir", ""), part("name", ""), part("follow", "")];
+    let mut names = Names::default();
+    for heir in &book.heirs {
+        let gives = effects(book, &heir.gives, &mut names);
+        if !gives.is_empty() {
+            steps.push(json!({"op": "branch", "when": same("heir", &heir.id),
+                "then": gives, "else": []}));
+        }
+    }
+    out.push(row(Made {
+        kind: "follow",
+        deed: &plain("heir", "Go on as somebody else".into()),
+        guard: scoped(Scope {
+            dead: true,
+            ..Scope::default()
+        }),
+        aim: Aim::Nobody,
+        steps,
+    }));
+}
+
+/// Taking up a career, serving in it and leaving it, what it sells, and what
+/// trying enough has taught.
+fn careers(book: &Journeys, out: &mut Vec<Value>) {
+    use crate::careers::part;
+    let mut made = |kind: &'static str, id: &str, deed: &Deed, scope, hit, after: Option<Value>| {
+        let mut deed = deed.clone();
+        deed.id = id.into();
+        let mut steps = body(book, &deed, false, hit, &mut Names::default());
+        steps.extend(after);
+        out.push(row(Made {
+            kind,
+            deed: &deed,
+            guard: scoped(scope),
+            aim: Aim::Nobody,
+            steps,
+        }));
+    };
+    for career in &book.careers {
+        let id = &career.id;
+        let named = |id: &str| Some(id.to_string());
+        let usual = plain(id, format!("Become {}", career.label));
+        let scope = Scope {
+            joins: named(id),
+            ..Scope::default()
+        };
+        let deed = career.joins.as_ref().unwrap_or(&usual);
+        made("join", id, deed, scope, vec![part("join", id)], None);
+        if let Some(deed) = &career.serves {
+            let scope = Scope {
+                serves: named(id),
+                ..Scope::default()
+            };
+            let mut term = part("term", id);
+            term["checked"] = json!(deed.check.is_some());
+            made("serve", id, deed, scope, Vec::new(), Some(term));
+        }
+        let usual = plain(id, format!("Leave {}", career.label));
+        let scope = Scope {
+            leaves: named(id),
+            ..Scope::default()
+        };
+        let deed = career.leaves.as_ref().unwrap_or(&usual);
+        made("leave", id, deed, scope, vec![part("leave", id)], None);
+    }
+    for advance in &book.advances {
+        let id = &advance.deed.id;
+        let scope = Scope {
+            advances: Some(id.clone()),
+            ..Scope::default()
+        };
+        let hit = vec![part("take", id)];
+        made("advance", id, &advance.deed, scope, hit, None);
+    }
+    for study in &book.studies {
+        let id = &study.deed.id;
+        let scope = Scope {
+            studies: Some(id.clone()),
+            ..Scope::default()
+        };
+        let hit = vec![part("learn", id)];
+        made("study", id, &study.deed, scope, hit, None);
+    }
+}
+
+/// Making a bond, using one, and the rolls that call one in.
+fn bonds(book: &Journeys, out: &mut Vec<Value>) {
+    use crate::bonds::part;
+    let words = |asks: &str| {
+        let mut step = part("words", "");
+        step["prompt"] = json!(asks);
+        step
+    };
+    let whom = |does: &str, id: &str, label: &str| {
+        let mut step = part(does, id);
+        step["prompt"] = json!(format!("{label}: with whom?"));
+        step
+    };
+    let mut made = |kind: &'static str, deed: &Deed, scope, steps| {
+        out.push(row(Made {
+            kind,
+            deed,
+            guard: scoped(scope),
+            aim: Aim::Nobody,
+            steps,
+        }));
+    };
+    for bond in &book.bonds {
+        let Some(deed) = &bond.made else { continue };
+        let mut deed = deed.clone();
+        deed.id = bond.id.clone();
+        let mut steps = vec![whom("with", &bond.id, &deed.label)];
+        if !bond.asks.trim().is_empty() {
+            steps.push(words(&bond.asks));
+        }
+        if bond.agreed {
+            steps.push(part("agree", &bond.id));
+        }
+        let hit = vec![part("make", &bond.id)];
+        steps.extend(body(book, &deed, bond.agreed, hit, &mut Names::default()));
+        let scope = Scope {
+            binds: Some(bond.id.clone()),
+            ..Scope::default()
+        };
+        made("bind", &deed, scope, steps);
+    }
+    for claim in &book.claims {
+        let mut names = Names::default();
+        let id = &claim.deed.id;
+        let mut steps = vec![whom("whom", id, &claim.deed.label)];
+        if !claim.asks.trim().is_empty() {
+            steps.push(words(&claim.asks));
+        }
+        steps.push(part("spend", id));
+        // What follows a roll waits for the answer, and so does the end.
+        let mut deed = claim.deed.clone();
+        let (success, says) = (
+            std::mem::take(&mut deed.success),
+            std::mem::take(&mut deed.says),
+        );
+        let mut then = Vec::new();
+        for pick in &claim.answers {
+            let gives = effects(book, &pick.gives, &mut names);
+            if !gives.is_empty() {
+                then.push(json!({"op": "branch", "when": same("reply", &pick.id),
+                    "then": gives, "else": []}));
+            }
+        }
+        then.extend(effects(book, &success, &mut names));
+        if !says.trim().is_empty() {
+            then.push(json!({"op": "journey", "do": "say", "text": says}));
+        }
+        if claim.ends {
+            then.push(part("end", id));
+        }
+        let hit = match claim.answers.is_empty() {
+            true => then,
+            false => vec![
+                part("reply", id),
+                part("settle", id),
+                json!({"op": "branch", "when": {"ref": "holds"}, "then": then, "else":
+                    [{"op": "journey", "do": "say", "text": "That no longer counts."}]}),
+            ],
+        };
+        steps.extend(body(book, &deed, false, hit, &mut names));
+        let scope = Scope {
+            claims: Some(id.clone()),
+            ..Scope::default()
+        };
+        made("claim", &claim.deed, scope, steps);
+    }
+    for due in &book.dues {
+        let mut called = part("due", &due.deed.id);
+        called["roll"] = json!("called");
+        let mut steps = vec![roll("called", 1, due.sides), called];
+        let hit = Vec::new();
+        steps.extend(body(book, &due.deed, true, hit, &mut Names::default()));
+        let scope = Scope {
+            owes: Some(due.bond.clone()),
+            ..Scope::default()
+        };
+        made("due", &due.deed, scope, steps);
+    }
+}
+
 /// Procedures that only someone who was granted them may use.
 pub fn granted_procedures(book: &Journeys) -> BTreeSet<String> {
     let mut out: BTreeSet<String> = book
@@ -922,6 +1160,9 @@ pub fn expand(doc: &Value) -> Result<Value, String> {
             steps: body(&book, reward, false, Vec::new(), &mut Names::default()),
         }));
     }
+    lives(&book, &mut rows);
+    bonds(&book, &mut rows);
+    careers(&book, &mut rows);
     kit(&book, &mut rows);
     fight(&book, &mut rows);
     cards(&book, &mut rows);
@@ -936,11 +1177,14 @@ pub fn expand(doc: &Value) -> Result<Value, String> {
         .unwrap_or_default();
     for authored in &mut all {
         let id = authored.get("id").and_then(Value::as_str).unwrap_or("");
-        if !gated.contains(id) {
+        let granted = gated.contains(id).then(|| id.to_string());
+        // Somebody dying or dead plays none of the book's own rules either.
+        let lives = book.body.is_some() && authored["player_action"] == true;
+        if granted.is_none() && !lives {
             continue;
         }
         let gate = json!({"journey": scoped(Scope {
-            granted: Some(id.to_string()), ..Scope::default()
+            granted, ..Scope::default()
         })});
         authored["available"] = match authored.get("available").filter(|node| !node.is_null()) {
             Some(own) => json!({"all": [gate, own]}),

@@ -7,17 +7,17 @@ const YES: &str = "yes";
 const NO: &str = "no";
 
 impl Runner {
-    fn heard(&self, name: &str) -> String {
+    pub(super) fn heard(&self, name: &str) -> String {
         let locals = &self.top().map["locals"];
         locals[name].as_str().unwrap_or("").to_string()
     }
 
-    fn note(&mut self, name: &str, value: Value, kind: &str) {
+    pub(super) fn note(&mut self, name: &str, value: Value, kind: &str) {
         self.bind(name, value, kind, "procedure", "temporary", "public");
     }
 
     /// Put one question to whoever acts, or go on with the only answer.
-    fn choose_one(
+    pub(super) fn choose_one(
         &mut self,
         name: &str,
         prompt: &str,

@@ -1217,6 +1217,47 @@ impl Words<'_> {
                 }
                 .into()
             }
+            "career" => {
+                said.extend(["part", "id", "checked"]);
+                match step["part"].as_str().unwrap_or("") {
+                    "join" => "takes up the career",
+                    "term" => "counts the term",
+                    "leave" => "leaves the career",
+                    "take" => "keeps the advance",
+                    _ => "uses up the marks",
+                }
+                .into()
+            }
+            "bond" => {
+                said.extend(["part", "id", "prompt", "roll"]);
+                match step["part"].as_str().unwrap_or("") {
+                    "with" | "whom" => "asks who it is with",
+                    "words" => "asks for the player's own words",
+                    "agree" => "asks whether they agree",
+                    "make" => "makes the bond",
+                    "spend" => "uses up part of the bond",
+                    "reply" => "asks for their answer",
+                    "settle" => "sees whether the bond still holds",
+                    "end" => "ends the bond",
+                    _ => "finds whose bond is called in",
+                }
+                .into()
+            }
+            "body" => {
+                said.extend(["part", "injury"]);
+                match step["part"].as_str().unwrap_or("") {
+                    "injury" => "asks which injury is tended",
+                    "mend" => "takes the injury away",
+                    "dying" => "asks who is helped",
+                    "help" => "keeps them from dying",
+                    "dead" => "asks who is brought back",
+                    "revive" => "brings them back",
+                    "heir" => "asks who follows",
+                    "name" => "asks what they are called",
+                    _ => "hands on what is kept",
+                }
+                .into()
+            }
             "tell" => {
                 said.extend(["part", "scene"]);
                 match step["part"].as_str().unwrap_or("") {
