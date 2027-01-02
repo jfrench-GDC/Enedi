@@ -215,6 +215,19 @@ impl Editor<'_> {
                 true => "Everyone asked".to_owned(),
                 false => "Whoever was asked".to_owned(),
             };
+            let results = bids::results(step).or_else(|| deals::results(step));
+            let results = results.or_else(|| claims::results(step));
+            if let Some(results) = results.or_else(|| stakes::results(step)) {
+                for (gave, words) in results {
+                    let node = json!({"asked": id, "gave": gave});
+                    found.push(Answered {
+                        key: key_of(&node),
+                        label: format!("{words}{which}"),
+                        node,
+                    });
+                }
+                continue;
+            }
             let node = json!({"asked": id});
             found.push(Answered {
                 key: key_of(&node),
@@ -347,7 +360,7 @@ impl Editor<'_> {
 }
 
 /// The answers of a question that have a name of their own.
-fn named_answers(step: &Value) -> Vec<(String, String)> {
+pub(super) fn named_answers(step: &Value) -> Vec<(String, String)> {
     let rows = step["options"].as_array().into_iter().flatten();
     rows.filter(|row| row["each"].is_null())
         .filter_map(|row| {

@@ -12,14 +12,22 @@ mod fields;
 pub(crate) use fields::{fresh_step, keys as step_fields};
 #[path = "procedure_answers.rs"]
 mod answers;
+#[path = "procedure_bids.rs"]
+pub(crate) mod bids;
 #[path = "procedure_card_steps.rs"]
 mod card_steps;
+#[path = "procedure_claims.rs"]
+pub(crate) mod claims;
 #[path = "procedure_compose.rs"]
 mod compose;
+#[path = "procedure_deals.rs"]
+pub(crate) mod deals;
 #[path = "procedure_joint.rs"]
 pub(crate) mod joint;
 #[path = "procedure_pay.rs"]
 mod pay;
+#[path = "procedure_stakes.rs"]
+pub(crate) mod stakes;
 #[path = "procedure_turns.rs"]
 mod turns;
 
@@ -209,6 +217,10 @@ fn bind(step: &Value, known: &mut Bindings) {
         {
             return joint::bind_answers(step, known);
         }
+        Some("trade") => return deals::bind_result(step, known),
+        Some("challenge" | "prove") => return claims::bind_result(step, known),
+        Some("stake" | "share_out" | "obey") => return stakes::bind_result(step, known),
+        Some("auction") => return bids::bind_result(step, "number", known),
         Some("trick") => ("answers", None),
         Some("set" | "choice") => match step["type"].as_str() {
             Some("boolean") => ("boolean", None),

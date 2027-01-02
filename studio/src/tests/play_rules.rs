@@ -4,7 +4,11 @@ use super::*;
 use rune::TextEdit;
 use serde_json::{Value, json};
 
+mod bids;
+mod claims;
+mod deals;
 mod sealed;
+mod stakes;
 mod tricks;
 mod what_changes;
 mod what_is_answered;

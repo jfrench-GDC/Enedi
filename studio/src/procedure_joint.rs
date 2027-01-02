@@ -88,7 +88,7 @@ fn title(step: &Value) -> String {
     words.map_or_else(|| pretty(through(step, "as")), str::to_owned)
 }
 
-fn kind_of(step: &Value) -> &'static str {
+pub(super) fn kind_of(step: &Value) -> &'static str {
     match commitments::kind(step) {
         "number" => "number",
         "text" => "text",
@@ -118,7 +118,7 @@ fn entry(label: String, kind: &'static str) -> Binding {
 
 impl Editor<'_> {
     /// Every question in the book whose answers stay sealed.
-    fn kept(&self) -> Vec<Value> {
+    pub(super) fn kept(&self) -> Vec<Value> {
         let mut found = vec![];
         for procedure in self.definitions("procedures") {
             let steps = procedure["steps"].as_array().map(Vec::as_slice);
@@ -138,7 +138,10 @@ impl Editor<'_> {
         let mut found = vec![];
         let steps = self.proc["steps"].as_array().map(Vec::as_slice);
         all_steps(steps.unwrap_or_default(), &mut |step| {
-            if step["op"] == "choice" && step["ask"].is_object() && !commitments::keeps(step) {
+            let asks = commitments::ASKS.contains(&through(step, "op"));
+            if step["op"] == "collect"
+                || (asks && step["ask"].is_object() && !commitments::keeps(step))
+            {
                 found.push(step.clone());
             }
             // Answers that were kept can be read from where they are opened.
@@ -155,6 +158,7 @@ impl Editor<'_> {
     /// The questions a step that goes through answers can name.
     fn readable(&self, known: &Bindings) -> Vec<Value> {
         let mut found = self.questions(known);
+        found.retain(|step| !["collect", "challenge"].contains(&through(step, "op")));
         for step in self.kept() {
             if !found.iter().any(|other| other["as"] == step["as"]) {
                 found.push(step);
@@ -163,7 +167,14 @@ impl Editor<'_> {
         found
     }
 
-    fn asked_by(&self, step: &Value) -> Option<Value> {
+    /// The questions whose answers can be counted as votes.
+    fn countable(&self, known: &Bindings) -> Vec<Value> {
+        let mut found = self.readable(known);
+        found.retain(bids::can_count);
+        found
+    }
+
+    pub(super) fn asked_by(&self, step: &Value) -> Option<Value> {
         let doc = Value::Object(self.doc.clone());
         commitments::asked_by(&doc["procedures"], through(step, "asked")).cloned()
     }
@@ -173,6 +184,9 @@ impl Editor<'_> {
         let found = match through(&new, "op") {
             "each_answer" => self.readable(known),
             "unseal" => self.kept(),
+            "tally" => self.countable(known),
+            "collect" => self.owing(),
+            "prove" => return self.aimed_proof(new, known),
             _ => return new,
         };
         if let Some(step) = found.last() {
@@ -317,7 +331,7 @@ impl Editor<'_> {
         if keep {
             panel = panel.child(shell::prose(
                 self.k,
-                "Add “Open sealed answers” or “Go through the answers” where the table should see them. That can be in another action.",
+                "Add “Open sealed answers” or “Go through the answers” where the table should see them, or “Prove a claim” to show only one. That can be in another action.",
             ));
         }
         panel
@@ -332,9 +346,10 @@ impl Editor<'_> {
         known: &Bindings,
     ) -> El {
         let opens = step["op"] == "unseal";
-        let found = match opens {
-            true => self.kept(),
-            false => self.readable(known),
+        let found = match through(step, "op") {
+            "unseal" => self.kept(),
+            "tally" => self.countable(known),
+            _ => self.readable(known),
         };
         if found.is_empty() {
             return shell::prose(
