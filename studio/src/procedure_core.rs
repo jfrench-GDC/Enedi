@@ -2,7 +2,9 @@
 //! The Book remains the only editable copy. Compile on request, never while drawing a frame.
 //! The live runner is not called and is not given these results.
 use super::*;
-use enedi_core::{commitments, executor, migration, model::Ruleset, questions, rehearsal};
+use enedi_core::{
+    commitments, executor, migration, model::Ruleset, questions, rehearsal, selection,
+};
 
 fn eligible(s: &Studio) -> bool {
     s.open_book_doc().is_some_and(|b| {
@@ -412,7 +414,7 @@ fn preview_procedure(input: &Value, document: &Value) -> Result<String, String> 
         "seed_state": {"state": 1},
         "force": force,
     });
-    if questions::used(document) {
+    if questions::used(document) || selection::used(document) {
         // Two stand-ins sit beside the character being tried, so a question has
         // somebody to go to.
         session["seats"] = json!(["table", "second", "third"]);
@@ -438,6 +440,16 @@ fn preview_procedure(input: &Value, document: &Value) -> Result<String, String> 
     // Every seat a rule asks gives the answer chosen on this page.
     for _ in 0..60 {
         let pause = &result["waiting"];
+        if pause["pick"].is_object() {
+            // Nobody is here to pick, so the simplest answer stands in for them.
+            let options = pause["options"].as_array().cloned().unwrap_or_default();
+            let picked = selection::simplest(&selection::Limits::of(&pause["pick"]), &options);
+            let choice = json!({"picked": picked, "actor": pause["recipient"]});
+            let session = result["session"].to_string();
+            let raw = executor::resume(&session, &choice.to_string(), false)?;
+            result = serde_json::from_str(&raw).map_err(|error| error.to_string())?;
+            continue;
+        }
         let seats = ["table", "second", "third"];
         let waits = |seat: &&str| questions::waits_for(pause, seat) == Some(true);
         let Some(seat) = seats.into_iter().find(waits) else {

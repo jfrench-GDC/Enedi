@@ -3021,6 +3021,9 @@ const PROCEDURE_OPS: &[&str] = &[
     "turn",
     "unseal",
     "each_answer",
+    "gather",
+    "select",
+    "recheck",
 ];
 const PROCEDURE_MODES: &[&str] = &["sum", "highest", "lowest", "successes", "pool"];
 

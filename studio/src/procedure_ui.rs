@@ -97,6 +97,9 @@ const OPS: &[&str] = &[
     "turn",
     "unseal",
     "each_answer",
+    "gather",
+    "select",
+    "recheck",
 ];
 
 pub fn pane(s: &Studio) -> String {
@@ -3428,6 +3431,12 @@ pub(crate) fn step_sentence(step: &Value) -> String {
             "end_round" => "End the round after this turn".into(),
             _ => "Give another turn".into(),
         },
+        "gather" => "Find some characters, cards or dice".into(),
+        "select" => match step["prompt"].as_str().filter(|words| !words.is_empty()) {
+            Some(words) => format!("Pick: {words}"),
+            None => "Ask a player to pick".into(),
+        },
+        "recheck" => "Check a pick again".into(),
         other => pretty(other),
     }
 }

@@ -7,7 +7,7 @@ use super::*;
 
 /// A choice of something the book already defines.
 #[derive(Clone, Copy, PartialEq)]
-enum Of {
+pub(super) enum Of {
     Resources,
     /// Balances each character holds for themselves.
     Personal,
@@ -29,7 +29,7 @@ enum Of {
 }
 
 #[derive(Clone, Copy)]
-enum Input {
+pub(super) enum Input {
     /// A whole number. It starts at the last value when the field is empty.
     Whole(i64, i64, i64),
     /// A whole number the author may leave out.
@@ -42,6 +42,8 @@ enum Input {
     /// The same, stored as a reference to work out.
     Refer(Of),
     One(&'static [(&'static str, &'static str)]),
+    /// The same, where leaving it out means the first.
+    First(&'static [(&'static str, &'static str)]),
     /// On or off, and what an unset field means.
     Flag(bool),
     Words,
@@ -55,9 +57,9 @@ enum Input {
 use Input::*;
 
 pub(super) struct Entry {
-    key: &'static str,
-    label: &'static str,
-    input: Input,
+    pub(super) key: &'static str,
+    pub(super) label: &'static str,
+    pub(super) input: Input,
 }
 
 macro_rules! entry {
@@ -87,6 +89,9 @@ pub(super) const STEPS: &[(&str, &str)] = &[
     ("branch", "Add a branch"),
     ("repeat", "Repeat some steps"),
     ("target", "Choose who a step is about"),
+    ("gather", "Find some characters, cards or dice"),
+    ("select", "Ask a player to pick, share or assign"),
+    ("recheck", "Check a pick again"),
     ("turn", "Change whose turn comes next"),
     ("unseal", "Open sealed answers"),
     ("each_answer", "Go through the answers"),
@@ -315,7 +320,7 @@ pub(super) fn entries(op: &str) -> &'static [Entry] {
             entry!("cost", "Marks to pay", Whole(1, 999, 1)),
             entry!("defence", "Defence added on a success", Whole(1, 9999, 1)),
         ],
-        _ => &[],
+        op => compose::entries(op),
     }
 }
 
@@ -333,6 +338,7 @@ fn matters(step: &Value, key: &str) -> bool {
                 _ => !new && !picked,
             }
         }
+        ("gather" | "select", _) => compose::matters(step, key),
         ("place", "as") => step["new"] == true,
         ("amend", "as") => false,
         ("choice", "name_as") => step["sealed"].is_null(),
@@ -511,7 +517,7 @@ pub(super) fn fresh(
             json!({"op":"strike", "attribute":mark, "cost":1, "sides":20, "ac":10, "damage":1})
         }
         "react" => json!({"op":"react", "blow":"", "attribute":mark, "cost":1, "defence":1}),
-        _ => return None,
+        op => return compose::fresh(op, name),
     })
 }
 
@@ -649,6 +655,7 @@ impl Editor<'_> {
     /// Every control for one step, wherever it sits.
     pub(super) fn whole(&self, site: &Site, step: &Value, known: &Bindings, nested: bool) -> El {
         let op = through(step, "op").to_owned();
+        let known = &compose::about_target(step, known);
         let mut panel = column();
         if let Some(fields) = self.step(site, step, known, nested) {
             panel = panel.child(fields);
@@ -808,16 +815,21 @@ impl Editor<'_> {
             .find(|(_, item)| item.capture.is_some())
             .map(|(id, _)| id.clone());
         let mut operations = choices(STEPS);
-        operations.retain(|(op, _)| fresh(op, &name, &self.doc, capture.as_deref()).is_some());
+        operations.retain(|(op, _)| {
+            compose::can_follow(op, known)
+                && fresh(op, &name, &self.doc, capture.as_deref()).is_some()
+        });
+        let known = known.clone();
         let doc = self.doc.clone();
         let joint: Vec<Value> = ["unseal", "each_answer"]
             .into_iter()
             .filter_map(|op| fresh(op, &name, &self.doc, None))
-            .map(|new| self.aimed(new, known))
+            .map(|new| self.aimed(new, &known))
             .collect();
         chooser(self.s, self.k, key, title, &operations, "", move |s, op| {
             let aimed = joint.iter().find(|new| new["op"] == op).cloned();
-            if let Some(new) = aimed.or_else(|| fresh(op, &name, &doc, capture.as_deref())) {
+            if let Some(mut new) = aimed.or_else(|| fresh(op, &name, &doc, capture.as_deref())) {
+                compose::follow(&mut new, &known);
                 add(s, new);
             }
         })
@@ -998,13 +1010,16 @@ impl Editor<'_> {
                 None,
                 move |s, id| put(s, json!({"ref": id})),
             ),
-            One(options) => chooser(
+            One(options) | First(options) => chooser(
                 self.s,
                 self.k,
                 &at,
                 label,
                 &choices(options),
-                now.as_str().unwrap_or(""),
+                now.as_str().unwrap_or(match input {
+                    First(options) => options[0].0,
+                    _ => "",
+                }),
                 move |s, id| put(s, json!(id)),
             ),
             Flag(unset) => {
@@ -1164,6 +1179,7 @@ impl Editor<'_> {
         let place = site.clone();
         let put = move |s: &mut Studio, value: Value| place.put(s, key, value);
         match (through(step, "op"), key) {
+            ("gather" | "select" | "recheck", _) => self.composing(site, step, key, label, known),
             ("roll", "modifiers") => self.modifiers(site, now, known),
             ("reroll", "indices") => {
                 let shown = now
@@ -2037,7 +2053,7 @@ impl Site {
         });
     }
 
-    fn push(&self, s: &mut Studio, field: &str, value: Value) {
+    pub(super) fn push(&self, s: &mut Studio, field: &str, value: Value) {
         self.edit(s, |node| {
             if !node[field].is_array() {
                 node[field] = json!([]);
@@ -2048,7 +2064,7 @@ impl Site {
         });
     }
 
-    fn drop_row(&self, s: &mut Studio, index: usize) {
+    pub(super) fn drop_row(&self, s: &mut Studio, index: usize) {
         self.edit(s, |rows| {
             if let Some(rows) = rows.as_array_mut().filter(|rows| index < rows.len()) {
                 rows.remove(index);
@@ -2152,6 +2168,8 @@ mod tests {
                 | "reroll"
                 | "target"
                 | "token_draw"
+                | "gather"
+                | "select"
         )
     }
 
