@@ -26,6 +26,7 @@ pub(crate) const SCOPES: &[&str] = &[
     "procedure",
     "parent",
     "turn",
+    "seat",
     "encounter",
     "session",
     "campaign",
@@ -78,6 +79,7 @@ pub const OPS: &[&str] = &[
     "target",
     "reroll",
     "turn",
+    "seat",
     "trick",
     "send",
     "climb",
@@ -137,6 +139,8 @@ const DOC_KEYS: &[&str] = &[
     "instruments",
     "journeys",
     "turns",
+    "setup",
+    "table",
     "derived",
     "modifiers",
     "pots",
@@ -598,6 +602,15 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
             known.insert(id.to_string(), row);
         }
     }
+    for (at, text) in crate::setup::faults(document) {
+        diags.push(diag(&at, &text));
+    }
+    for (at, text) in crate::teams::faults(document) {
+        diags.push(diag(&at, text));
+    }
+    for (at, text) in crate::teams::step_faults(document) {
+        diags.push(diag(&at, text));
+    }
     let tricks = crate::card_play::faults(document).into_iter();
     let tricks = tricks.chain(crate::card_layouts::faults(document));
     let tricks = tricks.chain(crate::card_moves::faults(document));
@@ -792,6 +805,10 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
         if !document["journeys"]["fight"].is_null() {
             env.insert(crate::journeys::FOES_NEAR.into(), "number".into());
         }
+        let table = crate::teams::names(document).into_iter();
+        for (name, _) in table.chain(crate::turns::refs(document)) {
+            env.insert(name, "number".into());
+        }
         for tid in tracks.keys() {
             env.insert(format!("track.{tid}"), "number".into());
         }
@@ -831,6 +848,10 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
                     (
                         "aim.zone.",
                         "an opposed pile is read when the action resolves",
+                    ),
+                    (
+                        "aim.seat.",
+                        "who the target is, is read when the action resolves",
                     ),
                     (
                         "aim.resource.",
@@ -1712,10 +1733,13 @@ fn walk_steps(
                     }
                 }
             }
-            "condition" | "turn" if step["target"]["asked"].is_string() => {
+            "condition" | "turn" | "seat" if step["target"]["asked"].is_string() => {
                 if let Some(text) = crate::questions::unread(&step["target"], env) {
                     diags.push(diag(&format!("{at}.target"), text));
                 }
+            }
+            "turn" if step["amount"].is_object() => {
+                value_type(&step["amount"], env, &format!("{at}.amount"), diags);
             }
             "reroll" => {
                 value_type(
@@ -2711,7 +2735,8 @@ pub fn step_keys(op: &str) -> Vec<&'static str> {
         "advance" => &["track", "amount", "target"],
         "unlock" => &["ability", "target"],
         "target" => &["who", "of"],
-        "turn" => &["do", "target"],
+        "turn" => &["do", "target", "kind", "amount", "phase"],
+        "seat" => &["do", "target", "team", "role"],
         "trick" => &["trick", "card"],
         "send" => &crate::card_moves::KEYS,
         "climb" => &["of", "cards", "pass"],

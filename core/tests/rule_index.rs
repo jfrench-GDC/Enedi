@@ -358,7 +358,9 @@ fn a_phase_is_used_by_the_rules_it_allows_and_changed_by_those_that_end_it() {
     play["turns"] = json!({"phases": [
         {"id": "dawn", "label": "Dawn", "who": "each", "actions": ["rest"],
          "order": {"by": {"ref": "resource.dust"}}},
-        {"id": "dusk", "label": "Dusk", "who": "everyone"}
+        {"id": "dusk", "label": "Dusk", "who": "everyone"},
+        {"id": "night", "label": "Night", "who": "each", "until": "passed",
+         "actions": ["attack-swing"], "after_pass": ["rest"]}
     ]});
     play["procedures"][1]["steps"] = json!([{"op": "turn", "do": "end_phase"}]);
     let index = Index::of(&book);
@@ -369,6 +371,7 @@ fn a_phase_is_used_by_the_rules_it_allows_and_changed_by_those_that_end_it() {
     assert!(has("phases.dawn", How::Reads, "resources.dust"));
     assert!(has("procedures.rest", How::Needs, "phases.dawn"));
     assert!(has("procedures.rest", How::Needs, "phases.dusk"));
+    assert!(has("procedures.rest", How::Needs, "phases.night"));
     assert!(has("procedures.rest", How::Changes, "phases.dusk"));
     assert!(has("journeys.attacks.swing", How::Needs, "phases.dusk"));
     assert!(!has("journeys.attacks.swing", How::Needs, "phases.dawn"));

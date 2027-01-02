@@ -853,6 +853,16 @@ impl Words<'_> {
                 match text("do").as_str() {
                     "again" => "gives another turn".into(),
                     "skip" => "takes the next turn away".into(),
+                    "more" => {
+                        said.push("kind");
+                        format!("gives another {} action", text("kind"))
+                    }
+                    "choose_phase" => {
+                        said.push("phase");
+                        format!("chooses the {} phase", text("phase"))
+                    }
+                    "first" => "names who goes first next time round".into(),
+                    "done" => "ends the turn once the action is over".into(),
                     "end_phase" => "ends the phase after this turn".into(),
                     _ => "ends the round after this turn".into(),
                 }
@@ -909,6 +919,25 @@ impl Words<'_> {
                     false => "",
                 };
                 format!("puts {cards} in {to}{whose}{place}{turned}")
+            }
+            "seat" => {
+                said.push("do");
+                match text("do").as_str() {
+                    "out" => "takes a character out of the game".into(),
+                    "back" => "brings a character back into the game".into(),
+                    "team" => {
+                        said.push("team");
+                        format!("puts a character in the team {}", text("team"))
+                    }
+                    "role" => {
+                        said.push("role");
+                        format!("makes a character the {}", text("role"))
+                    }
+                    "show" => "shows a role to the table".into(),
+                    "give" => "gives a character to another player".into(),
+                    "take" => "takes a character from another player".into(),
+                    _ => "gives a character back to its own player".into(),
+                }
             }
             "trick" => {
                 said.extend(["trick", "card"]);

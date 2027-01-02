@@ -490,10 +490,14 @@ fn zone_editor(s: &Studio, k: &Kit, doc: &Value, id: &str, item: &Value, mut sid
         ("shared", "Shared by the table"),
         ("personal", "Each character"),
     ]);
+    let named = |rows: &Value| rows.as_array().is_some_and(|rows| !rows.is_empty());
+    if named(&doc["table"]["teams"]) || item["owner"] == "team" {
+        owners.push(("team".into(), "Each team".into()));
+    }
     if let Some(book) = s.open_book_doc() {
         owners.extend(book.characters.iter().filter_map(|row| {
             let key = row["id"].as_str()?;
-            if matches!(key, "shared" | "personal") {
+            if matches!(key, "shared" | "personal" | "team") {
                 return None;
             }
             Some((key.into(), row["name"].as_str().unwrap_or(key).into()))

@@ -202,6 +202,7 @@ fn board_changes(current: &Value, before: &Value, after: &Value) -> Result<Value
             ("ruleset", "ruleset", Convert::Text),
             ("starting", "starting_location", Convert::Text),
             ("ending", "ending_location", Convert::Text),
+            ("variant", "variant", Convert::Text),
         ],
     )?;
     for (field, label) in [
@@ -220,7 +221,7 @@ fn board_changes(current: &Value, before: &Value, after: &Value) -> Result<Value
             return Err(format!("Choose {label} before saving."));
         }
     }
-    for field in ["description", "setup", "voice", "art"] {
+    for field in ["description", "setup", "voice", "art", "variant"] {
         if before.get(field) != after.get(field) {
             posted.insert(
                 field.into(),
@@ -1927,6 +1928,18 @@ mod tests {
         assert!(refused.contains("changed on disk"), "{refused}");
         assert_eq!(fs::read(&path).unwrap(), saved);
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_scenarios_variant_is_written_and_cleared() {
+        let current = json!({"title": "Test", "starting_location": "dock", "ruleset": "dicebound"});
+        let plain = board(&quay(), json!([]));
+        let mut quick = plain.clone();
+        quick["variant"] = json!("quick");
+        let changed = board_changes(&current, &plain, &quick).unwrap();
+        assert_eq!(changed["variant"], "quick");
+        let cleared = board_changes(&current, &quick, &plain).unwrap();
+        assert_eq!(cleared["variant"], "");
     }
 
     #[test]

@@ -482,6 +482,31 @@ pub fn about(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
     crate::paper::page(k, "scenario-about", "Scenario / About", &scene.title, body)
 }
 
+/// Which variant of its rules the adventure is played in, where they have any.
+fn variant_choice(s: &Studio, k: &Kit) -> Option<El> {
+    let scene = s.open_scenario()?;
+    let book = s.books.iter().find(|book| book.id == scene.ruleset)?;
+    let mut list = enedi_core::setup::variants(book.mechanics.get("procedures")?);
+    if list.is_empty() {
+        return None;
+    }
+    list.insert(0, pair("", "The plain game"));
+    let now = scene.variant.clone();
+    Some(crate::pickers::choice_chips(
+        k,
+        "Variant",
+        "scenario-variant",
+        &list,
+        &[now],
+        |s, id| {
+            if let Some(scene) = s.open_scenario_mut() {
+                scene.variant = id.to_string();
+                s.dirty = true;
+            }
+        },
+    ))
+}
+
 /// Who and what is at the open place. A row opens that person, threat or item.
 fn here(s: &Studio, k: &Kit) -> El {
     let (Some(scene), Selection::Place(place)) = (s.open_scenario(), &s.selection) else {
@@ -751,7 +776,10 @@ fn guide(body: El, s: &Studio, k: &Kit) -> El {
         .child(list)
 }
 
-fn opening(body: El, s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
+fn opening(mut body: El, s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
+    if let Some(variant) = variant_choice(s, k) {
+        body = body.child(variant);
+    }
     body.child(place_choice(k, s, layer, "Starting place", "starting"))
         .child(area(k, s, "Opening, read aloud", "setup"))
         .child(area(k, s, "Narration voice", "voice"))
@@ -964,6 +992,8 @@ fn scenario_ruleset(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
                 if let Some(scene) = s.scenarios.iter_mut().find(|scene| scene.id == scene_id) {
                     if scene.ruleset != *id {
                         scene.ruleset.clone_from(id);
+                        // The variant belonged to the rules it had before.
+                        scene.variant.clear();
                         s.dirty = true;
                         s.status = "Ruleset changed. Save for new campaigns.".into();
                     }
@@ -2397,6 +2427,7 @@ mod tests {
             art: String::new(),
             starting: "here".into(),
             ending: String::new(),
+            variant: String::new(),
             places: vec![
                 Place {
                     id: "here".into(),

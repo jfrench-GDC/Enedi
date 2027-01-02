@@ -216,7 +216,7 @@ impl Runner {
         }
         match seat.as_str() {
             Some(who) => {
-                let mut found = seats::meant(who, &order, actor, &self.aim);
+                let mut found = seats::meant(who, &order, actor, &self.aim, &self.seating["team"]);
                 if !seats::several(who) {
                     found.truncate(1);
                 }

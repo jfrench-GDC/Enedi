@@ -290,7 +290,8 @@ pub fn choice_chips(
                 })
                 .on_press(move |s: &mut Studio| press(s, &value))
                 .build(k)
-                .key(chip_key),
+                .key(chip_key)
+                .press_on_return(),
         );
     }
     Field::new().label(label).control(line).build(k)

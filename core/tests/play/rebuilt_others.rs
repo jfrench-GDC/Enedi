@@ -388,3 +388,21 @@ fn an_enemy_fights_with_the_numbers_on_its_own_card() {
     table.end_turn();
     assert_eq!(answered(&[10, 5]), 13, "1d8+2 from the wolf");
 }
+
+/// Everyone has their move in any order, and the turn is over once all have.
+#[test]
+fn a_new_turn_waits_for_everyone_in_the_struggle() {
+    let bo = json!([{"id": "bo", "name": "Bo"}]);
+    let hero = Hero::sit("lantern-struggle", json!({}), bo, json!([]));
+    let says = || hero.table.panel("bo")["turn"]["says"].s().to_string();
+    hero.ends_as("bo", "refresh", &[], &[], json!({}));
+    hero.table.play("bo", "end-turn", &[]);
+    assert!(says().contains("Ada to finish"), "{}", says());
+    hero.table.refuses(|| hero.table.play("bo", "refresh", &[]));
+    hero.reload();
+    hero.ends("refresh", &[], &[]);
+    hero.end_turn();
+    assert!(says().contains("Round 2"), "{}", says());
+    // Everyone has a move again.
+    hero.ends_as("bo", "refresh", &[], &[], json!({}));
+}

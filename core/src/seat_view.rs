@@ -249,6 +249,14 @@ fn up(view: &Value, seat: &str) -> Option<bool> {
         .then(|| crate::offers::amount(view, id, seat) > out_at)
 }
 
+/// What this table's chance goes by.
+fn seed(campaign: &Value) -> Value {
+    match &campaign["seed"] {
+        Value::Null => campaign["id"].clone(),
+        seed => json!(seed.to_string()),
+    }
+}
+
 /// The saved journey, with who is here. The rules open it and move it on.
 fn journey(campaign: &Value, session: &Value, people: &[Value]) -> Value {
     let mut journey = match &session["journey"] {
@@ -256,10 +264,10 @@ fn journey(campaign: &Value, session: &Value, people: &[Value]) -> Value {
         _ => json!({}),
     };
     if journey["seed"].is_null() {
-        journey["seed"] = match &campaign["seed"] {
-            Value::Null => campaign["id"].clone(),
-            seed => json!(seed.to_string()),
-        };
+        journey["seed"] = seed(campaign);
+    }
+    if let Some(variant) = campaign["scenario"]["variant"].as_str() {
+        journey["variant"] = json!(variant);
     }
     // Nobody waits on a foe that only the fallen face.
     let state = json!({"resources": by_id(&session["document"], "resources"),
@@ -292,17 +300,36 @@ pub fn session(campaign: &Value, session: &Value) -> Result<Value, String> {
         session["journey"] = journey(campaign, &session, &people(campaign));
     }
     let document = &session["document"];
-    if crate::questions::used(document)
+    let teams = crate::teams::used(document);
+    if teams
+        || crate::questions::used(document)
         || crate::turns::used(document)
         || crate::selection::used(document)
     {
         let seats = scenario_play::seats(campaign);
-        session["seating"] = crate::seats::seating(&session["seating"], &seats);
+        let seed = seed(campaign).to_string();
+        let seats = crate::setup::seated(&session["document"], &seed, &seats);
+        let mut seating = crate::seats::seating(&session["seating"], &seats);
+        crate::teams::start(&session["document"], &mut seating, &seed, &seats);
+        crate::teams::mark_piles(&mut session["document"], &seating);
+        session["seating"] = seating;
     }
     if !session["pause"].is_object() {
         session = crate::executor::rank_turn(session)?;
     }
     Ok(crate::executor::fresh_question(session))
+}
+
+/// Who sits at a table whose book has teams, roles or characters that change
+/// hands. `Null` for any other book.
+pub fn seating(campaign: &Value) -> Value {
+    let document = document_of(campaign);
+    if !crate::teams::used(&document) {
+        return Value::Null;
+    }
+    let mut kept = session_of(campaign).clone();
+    kept["document"] = document;
+    session(campaign, &kept).map_or(Value::Null, |kept| kept["seating"].clone())
 }
 
 /// The view the rules check an action against. Only the enemy it is aimed at may
@@ -384,7 +411,13 @@ pub fn view(campaign: &Value, seat: &str, kind: &str, pending: &Value) -> Result
     }
     if crate::turns::used(&document) {
         view["turns"] = document["turns"].clone();
-        view["seating"] = kept["seating"].clone();
+    }
+    if crate::turns::used(&document) || crate::teams::used(&document) {
+        view["table"] = document["table"].clone();
+        view["seating"] = match kind {
+            "gm" => kept["seating"].clone(),
+            _ => crate::teams::seen(&document, &kept["seating"], seat),
+        };
     }
     crate::card_play::carry(&document, &mut view);
     if kept["sealed"].is_object() {
