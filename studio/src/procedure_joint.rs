@@ -6,6 +6,11 @@
 use super::*;
 use enedi_core::commitments;
 
+/// Whether the steps after a question can tell how long each answer took.
+fn quick(asked: &Value) -> bool {
+    enedi_core::timers::timed(asked) && !commitments::keeps(asked)
+}
+
 /// How one player answers a sealed question.
 const GIVES: &[(&str, &str)] = &[
     ("one", "One of the answers"),
@@ -25,6 +30,8 @@ const ORDERS: &[(&str, &str)] = &[
     ("seats", "As they sit, from whoever acts"),
     ("answer/high", "The highest answer first"),
     ("answer/low", "The lowest answer first"),
+    ("time/high", "The quickest answer first"),
+    ("time/low", "The slowest answer first"),
     ("by/high", "Whoever has the most of something first"),
     ("by/low", "Whoever has the least of something first"),
 ];
@@ -202,6 +209,7 @@ impl Editor<'_> {
                         step.insert("sealed".into(), json!({}));
                         step.remove("name_as");
                     }
+                    clock::mend(step);
                 })
             },
         ));
@@ -233,6 +241,7 @@ impl Editor<'_> {
                     place.edit(s, |step| {
                         if let Some(step) = step.as_object_mut() {
                             give(step, kind);
+                            clock::mend(step);
                         }
                     })
                 },
@@ -426,12 +435,15 @@ impl Editor<'_> {
         };
         let now = match &step["order"] {
             Value::Null => "seats".to_owned(),
-            _ => format!("{}/{end}", if by { "by" } else { "answer" }),
+            _ if by => format!("by/{end}"),
+            order => format!("{}/{end}", order.as_str().unwrap_or("answer")),
         };
         let ranked = self
             .asked_by(step)
             .is_none_or(|asked| commitments::RANKED.contains(&commitments::kind(&asked)));
         let mut orders = choices(ORDERS);
+        let timed = self.asked_by(step).is_some_and(|asked| quick(&asked));
+        orders.retain(|(id, _)| timed || !id.starts_with("time/") || *id == now);
         // Words and cards have no highest answer.
         orders.retain(|(id, _)| ranked || !id.starts_with("answer/") || *id == now);
         let place = site.clone();
@@ -449,7 +461,7 @@ impl Editor<'_> {
                     };
                     let (by, end) = pick.split_once('/').unwrap_or((pick, ""));
                     match by {
-                        "answer" => step.insert("order".into(), json!("answer")),
+                        "answer" | "time" => step.insert("order".into(), json!(by)),
                         "by" => {
                             let held = step
                                 .get("order")
@@ -518,6 +530,9 @@ impl Editor<'_> {
             ] {
                 let label = format!("{}, {words}", pretty(name));
                 inside.insert(format!("{name}.{part}"), entry(label, "number"));
+            }
+            if self.asked_by(step).is_some_and(|asked| quick(&asked)) {
+                inside.extend(clock::times(name));
             }
         }
         column()

@@ -4032,6 +4032,9 @@ fn authored_actions(s: &Studio, k: &Kit, state: &Value, authored: &Value, previe
     if let Some(turn) = authored["turn"]["says"].as_str() {
         column = column.child(shell::prose(k, turn).key("authored-turn"));
     }
+    if let Some(clock) = crate::answer_clock::line(k, authored, preview) {
+        column = column.child(clock);
+    }
     if let Some(places) = authored_places(s, k, state, authored) {
         column = column.child(places);
     }

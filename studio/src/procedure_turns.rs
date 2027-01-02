@@ -137,6 +137,7 @@ impl Editor<'_> {
                 place.edit(s, |step| {
                     if let Some(step) = step.as_object_mut() {
                         put_to(step, who);
+                        clock::mend(step);
                     }
                 })
             },

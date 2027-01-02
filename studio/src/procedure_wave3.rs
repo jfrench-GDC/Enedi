@@ -14,6 +14,8 @@ pub(crate) use fields::{fresh_step, keys as step_fields};
 mod answers;
 #[path = "procedure_card_steps.rs"]
 mod card_steps;
+#[path = "procedure_seats.rs"]
+mod clock;
 #[path = "procedure_compose.rs"]
 mod compose;
 #[path = "procedure_joint.rs"]
@@ -199,6 +201,7 @@ fn bind(step: &Value, known: &mut Bindings) {
     if step["op"] == "respond" {
         return answers::bind(step, known);
     }
+    clock::bind_time(step, known);
     let (kind, capture) = match step["op"].as_str() {
         Some("roll") => ("number", Some("roll")),
         Some("compare") => ("number", Some("compare")),

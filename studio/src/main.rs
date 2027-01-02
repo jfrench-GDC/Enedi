@@ -7,6 +7,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod account;
+mod answer_clock;
 mod assets;
 mod audio;
 #[cfg(not(target_arch = "wasm32"))]
@@ -410,6 +411,9 @@ fn poll(s: &mut Studio, _time: f64, tx: &mut Tx) -> bool {
             desk = true;
         } else if crate::table::busy() || s.table_state.is_none() {
             tx.wake_after(std::time::Duration::from_millis(200));
+        } else if crate::answer_clock::runs(s) {
+            tx.wake_after(std::time::Duration::from_millis(250));
+            desk = true;
         } else {
             tx.wake_after(std::time::Duration::from_secs(2));
         }

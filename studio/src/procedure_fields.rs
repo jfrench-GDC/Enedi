@@ -208,6 +208,7 @@ pub(super) fn entries(op: &str) -> &'static [Entry] {
             entry!("as", "Name of the answer", Name),
             entry!("participant", "Who is asked", Special),
             entry!("options", "Answers", Special),
+            entry!("time", "Time to answer", Special),
             entry!("name_as", "Also keep what the answer is called as", Name),
         ],
         "wait" => &[entry!("prompt", "Words the player sees", Words)],
@@ -363,6 +364,7 @@ fn matters(step: &Value, key: &str) -> bool {
         ("place", "as") => step["new"] == true,
         ("amend", "as") => false,
         ("choice", "name_as") => step["sealed"].is_null(),
+        ("choice", "time") => clock::can_be_timed(step),
         ("unseal", "as") => step["whose"] == "self" && step["next"] == true,
         // The words come from an earlier answer.
         ("place" | "amend", "label") => !step["label"]["ref"].is_string(),
@@ -1297,6 +1299,7 @@ impl Editor<'_> {
             }
             ("choice", "participant") => self.who_is_asked(site, step, known),
             ("choice", "options") => self.answers(site, step, known),
+            ("choice", "time") => self.time_to_answer(site, step, known),
             ("pool", "gives") => self.gives(site, now),
             ("call", "inputs") => self.passed(site, step, known),
             ("repeat", "steps") => {
@@ -1694,6 +1697,7 @@ impl Editor<'_> {
                     place.edit(s, |step| {
                         if let Some(step) = step.as_object_mut() {
                             answer_with(step, next, &pile);
+                            clock::mend(step);
                         }
                     })
                 },

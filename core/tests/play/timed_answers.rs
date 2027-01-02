@@ -1,6 +1,7 @@
 //! M20. Questions that have to be answered in time. The host keeps the clock, a
 //! lost connection is not a forfeit, and a game played again ends the same way.
 
+use enedi_core::native_host::{serve, serve_forever, NativeHost};
 use serde_json::{json, Value};
 
 use crate::projects::{
@@ -194,6 +195,25 @@ fn only_who_may_stops_the_clock() {
     at(&table, 101_000, &["ada"]);
     table.answer("Catch", "ada");
     assert_eq!(end(&table, "ada"), [1, 0, 5]);
+}
+
+#[test]
+fn the_host_ends_a_question_when_nobody_sends_anything() {
+    let table = seated(&vase(json!({"limit": lit(1), "away": "run"})));
+    table.play("reach", "ada", json!({}));
+    // The same file again, served as a real table is, by the real clock.
+    let (file, id) = (table.engine.file.to_str().unwrap(), &table.engine.key);
+    let host = NativeHost::open(file, id, json!({})).unwrap();
+    let host = std::sync::Arc::new(host);
+    let listener = serve(host.clone(), "127.0.0.1:0").unwrap();
+    let served = host.clone();
+    std::thread::spawn(move || serve_forever(served, listener));
+    let over = (0..100).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let held = host.table()["campaigns"][id]["session"].clone();
+        held["resources"][crate::table::cell("ada", "fell")] == 1
+    });
+    assert!(over, "{}", host.table()["campaigns"][id]);
 }
 
 /// The first of the others to answer takes it.
