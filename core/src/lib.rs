@@ -90,6 +90,7 @@ mod place_sounds;
 pub mod platform;
 pub mod pots;
 pub mod powers;
+pub mod private_values;
 pub mod procedure_diagnose;
 pub mod protocol;
 pub mod provider;
