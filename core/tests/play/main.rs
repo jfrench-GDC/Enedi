@@ -116,5 +116,6 @@ mod year_zero_retain;
 mod bonds;
 mod careers;
 mod lives;
+mod made_together;
 mod told_scenes;
 mod unwritten_attempts;

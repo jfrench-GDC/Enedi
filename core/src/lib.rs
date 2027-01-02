@@ -27,6 +27,7 @@ mod compiler;
 mod connections;
 pub mod content;
 pub mod contests;
+mod creation_party;
 pub mod creation_plan;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod desk_voice;

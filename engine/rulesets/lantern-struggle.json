@@ -227,6 +227,13 @@
             "label": "Look",
             "type": "longtext",
             "placeholder": "What people notice first"
+          },
+          {
+            "key": "trusts",
+            "label": "Who walks beside you",
+            "type": "choice",
+            "from": "party",
+            "required": false
           }
         ]
       },

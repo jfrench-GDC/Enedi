@@ -2996,6 +2996,8 @@ pub(crate) fn project_campaign(campaign: &Value, seat: &str, role: &str) -> Valu
     // The desk shows the dice through `native_desk`, which leaves out what a seat may not see.
     if let Some(all) = campaign.as_object_mut() {
         all.remove("last_rolls");
+        // What characters are made from holds the dice of everyone's forms.
+        all.remove("making");
         all.remove("lately");
     }
     let campaign = &campaign;
