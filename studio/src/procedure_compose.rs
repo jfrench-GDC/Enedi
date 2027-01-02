@@ -317,7 +317,7 @@ pub(super) fn dice_picks(known: &Bindings) -> Vec<(String, String)> {
 
 /// A rule about each thing of a collection can read what that thing holds.
 /// `of` names the pick it came from, when it has one.
-fn each(known: &Bindings, kind: &'static str, of: &str) -> Bindings {
+pub(super) fn each(known: &Bindings, kind: &'static str, of: &str) -> Bindings {
     let mut inside = known.clone();
     inside.insert(
         selection::ITEM.into(),
@@ -356,8 +356,8 @@ impl Editor<'_> {
         all_steps(steps.unwrap_or_default(), &mut |step| {
             if matches!(
                 through(step, "op"),
-                "select" | "gather" | "contest" | "grade" | "pay" | "spin"
-            ) && step["as"] == name
+                "select" | "gather" | "contest" | "grade" | "pay" | "spin" | "provide" | "market"
+            ) && (step["as"] == name || step["as"] == economy::step_name(name))
             {
                 found = step.clone();
             }
@@ -458,6 +458,10 @@ impl Editor<'_> {
         let made = self.pick_step(&each.label);
         if made["how"] == "share" {
             rows.insert(0, ("amount".into(), "The amount it was given".into()));
+        }
+        if made["op"] == "provide" {
+            let words = economy::times_of(&each.label);
+            rows.insert(0, ("amount".into(), words.into()));
         }
         if made["op"] == "contest" {
             let own = choices(&[("amount", "Its score"), ("place", "Its place, from one")]);
@@ -914,6 +918,7 @@ impl Editor<'_> {
             let results = match through(&step, "op") {
                 "pay" => pay::ways(&step),
                 "spin" => memory::came_up(&step),
+                "market" => self.trades(&step),
                 _ => contests::bands(&step),
             };
             for (band, label) in results {

@@ -365,6 +365,8 @@ fn procedure_import_fault(fault: &Fault) -> bool {
         || fault.path.starts_with("/procedures/")
         || fault.path == "procedures"
         || fault.path.starts_with("procedures.")
+        // A market sells the Play tab's items, which only the whole document holds.
+        || fault.path.starts_with("markets.")
 }
 
 /// The compiler's own words, or a plain refusal when it gave none.

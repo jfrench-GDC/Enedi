@@ -4,7 +4,9 @@ use super::*;
 use rune::TextEdit;
 use serde_json::{Value, json};
 
+mod at_a_market;
 mod on_a_board;
+mod running_short;
 mod scoring;
 mod sealed;
 mod teams_and_roles;

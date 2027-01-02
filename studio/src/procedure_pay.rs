@@ -92,7 +92,7 @@ pub(super) fn matters(step: &Value, key: &str) -> bool {
     }
 }
 
-fn cost(resource: &str) -> Value {
+pub(super) fn cost(resource: &str) -> Value {
     json!({"resource": resource, "amount": literal("number", 1)})
 }
 
@@ -133,7 +133,7 @@ pub(super) fn ways(step: &Value) -> Vec<(String, String)> {
 }
 
 /// The name of something new in a list.
-fn new_id(rows: &[Value], stem: &str) -> String {
+pub(super) fn new_id(rows: &[Value], stem: &str) -> String {
     (1..)
         .map(|n| format!("{stem}-{n}"))
         .find(|id| rows.iter().all(|row| row["id"] != id.as_str()))
@@ -157,8 +157,13 @@ impl Editor<'_> {
     }
 
     /// A list of costs, each with its own worked out amount.
-    fn costs(&self, site: &Site, costs: &Value, known: &Bindings) -> El {
+    pub(super) fn costs(&self, site: &Site, costs: &Value, known: &Bindings) -> El {
         let resources = self.named("resources");
+        // The same list says what somebody uses up or gets, which is no price.
+        let (what, remove, add) = match site.path.rsplit('/').next() {
+            Some("takes" | "gives") => ("What", "Remove this one", "Add another"),
+            _ => ("Costs", "Remove this cost", "Add a cost"),
+        };
         let mut panel = column();
         for (i, row) in costs.as_array().into_iter().flatten().enumerate() {
             let at = site.child(i);
@@ -168,7 +173,7 @@ impl Editor<'_> {
                     self.s,
                     self.k,
                     &at.key("resource"),
-                    "Costs",
+                    what,
                     &resources,
                     through(row, "resource"),
                     move |s, id| place.put(s, "resource", json!(id)),
@@ -182,13 +187,9 @@ impl Editor<'_> {
                     "number",
                     1,
                 ))
-                .child(press(
-                    self.k,
-                    "Remove this cost",
-                    at.key("remove"),
-                    false,
-                    move |s| all.drop_row(s, i),
-                ));
+                .child(press(self.k, remove, at.key("remove"), false, move |s| {
+                    all.drop_row(s, i)
+                }));
         }
         let first = resources.first().map(|(id, _)| id.clone());
         let Some(first) = first else {
@@ -198,19 +199,13 @@ impl Editor<'_> {
             ));
         };
         let all = site.clone();
-        panel.child(press(
-            self.k,
-            "Add a cost",
-            site.key("add"),
-            false,
-            move |s| {
-                all.edit(s, |rows| {
-                    if let Some(rows) = rows.as_array_mut() {
-                        rows.push(cost(&first));
-                    }
-                })
-            },
-        ))
+        panel.child(press(self.k, add, site.key("add"), false, move |s| {
+            all.edit(s, |rows| {
+                if let Some(rows) = rows.as_array_mut() {
+                    rows.push(cost(&first));
+                }
+            })
+        }))
     }
 
     /// The bundles a player chooses between.
