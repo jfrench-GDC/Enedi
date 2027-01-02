@@ -186,7 +186,7 @@ pub fn take(pause: &Value, seat: &str, choice: &Value) -> Result<Value, String> 
 pub fn complete(pause: &Value) -> Option<Value> {
     let locked = |seat: &&Value| pause["answers"][seat.as_str().unwrap_or("")] == true;
     let seats: Vec<&Value> = rows(&pause["participants"]).collect();
-    let all = seats.iter().all(|seat| locked(seat));
+    let all = seats.iter().all(locked);
     all.then(|| {
         let of = |seat: &&Value| {
             let picks = &pause["sealed"]["picked"][seat.as_str().unwrap_or("")];
