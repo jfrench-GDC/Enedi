@@ -188,6 +188,10 @@ jobs:
         with:
           name: Enedi-macOS
           path: dist/*.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: contents-macOS
+          path: dist/contents-macOS.txt
 
   # The browser files are the same on every system, so Windows takes them from here.
   pages:
@@ -221,9 +225,13 @@ jobs:
     env:
       HAS_RUNE_TOKEN: ${{ secrets.RUNE_TOKEN != '' }}
       # Puts the C runtime in the programs. A new Windows machine does not have it.
-      RUSTFLAGS: -C target-feature=+crt-static
+      # Brepro leaves the time of the build out of them, so one commit builds the same twice.
+      RUSTFLAGS: -C target-feature=+crt-static -C link-arg=/Brepro
     steps:
+      # The build number is the count of commits, so the installer needs them all.
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Git access for Rune
         if: env.HAS_RUNE_TOKEN == 'true'
         shell: bash
@@ -252,6 +260,15 @@ jobs:
           path: dist/web
       - name: Package
         run: cargo run --locked --manifest-path core/Cargo.toml --example package_windows -- studio/target/release/studio.exe core/target/release/enedi_host.exe dist/web dist/Enedi
+      - name: Installer
+        shell: bash
+        run: |
+          cargo enedi-assets listing dist/Enedi dist/contents-Windows.txt
+          packaging/windows/build-installer.sh
+      - name: Install it, install it again, play it and remove it
+        timeout-minutes: 15
+        shell: pwsh
+        run: packaging/windows/check-installer.ps1
       - name: Play the finished app from a blank library to a reopened game
         run: cargo run --locked --manifest-path core/Cargo.toml --example installed_app -- dist/Enedi --report dist/installed-app.json
       - name: Try the finished app with a model, a spoken line and neither
@@ -288,9 +305,14 @@ jobs:
           name: installed-app-windows
           path: |
             dist/installed-app.json
+            dist/installed-setup.json
             dist/providers.json
           if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         with:
+          name: contents-Windows
+          path: dist/contents-Windows.txt
+      - uses: actions/upload-artifact@v4
+        with:
           name: Enedi-Windows
-          path: dist/Enedi
+          path: dist/Enedi-Windows-Setup.exe

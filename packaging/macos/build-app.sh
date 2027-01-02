@@ -22,7 +22,7 @@ VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/studio/Cargo.toml" | head 
 BUILD="$(git -C "$ROOT" rev-list --count HEAD 2>/dev/null || echo 1)"
 
 echo "==> Building Studio $VERSION ($BUILD)"
-(cd "$ROOT/studio" && cargo build --release)
+(cd "$ROOT/studio" && cargo build --release --locked)
 echo "==> Building the asset tools"
 (cd "$ROOT/tools/enedi-assets" && cargo build --locked)
 ASSETS="$ROOT/tools/enedi-assets/target/debug/enedi-assets"
@@ -69,6 +69,10 @@ echo "==> Content"
 rsync -a --delete --exclude '.next' "$ROOT/studio/target/web/" "$ENGINE_BUNDLE/studio-web/"
 "$ASSETS" content "$ROOT/engine" "$ENGINE_BUNDLE" "$ROOT/packaging/content-allowlist.txt"
 
+cat >"$ENGINE_BUNDLE/build.json" <<JSON
+{"version": "$VERSION", "build": $BUILD, "commit": "$(git -C "$ROOT" rev-parse HEAD)"}
+JSON
+
 echo "==> Signing"
 xattr -cr "$APP"
 IDENTITY="${CODESIGN_IDENTITY:--}"
@@ -85,6 +89,7 @@ echo "==> Starting a built-in game from the app"
 
 rm -rf "$DIST/Enedi.app"
 ditto "$APP" "$DIST/Enedi.app"
+"$ASSETS" listing "$DIST/Enedi.app" "$DIST/contents-macOS.txt"
 if [[ "${SKIP_DMG:-0}" == "1" ]]; then
     echo "==> $DIST/Enedi.app"
     exit 0

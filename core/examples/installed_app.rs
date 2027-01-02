@@ -161,6 +161,8 @@ fn every_file(folder: &Path) -> Vec<PathBuf> {
 /// library of one stops the run.
 pub fn contents(folder: &Path) -> Vec<Value> {
     const PROGRAMS: &[&str] = &["Enedi", "Enedi.exe", "enedi_host", "enedi_host.exe"];
+    // What the Windows installer adds beside the app, to take it away again.
+    const REMOVER: &str = "unins000.exe";
     // What wasm-bindgen writes beside the browser build. Only a browser runs it.
     const GLUE: &[&str] = &["app.js", "app.d.ts", "app_bg.wasm.d.ts"];
     const REFUSED: &[&str] = &[
@@ -196,7 +198,7 @@ pub fn contents(folder: &Path) -> Vec<Value> {
         ];
         if machine_code.iter().any(|mark| bytes.starts_with(mark)) {
             assert!(
-                PROGRAMS.contains(&name.as_str()),
+                PROGRAMS.contains(&name.as_str()) || within == REMOVER,
                 "the package holds a program that is not Enedi's, {within}"
             );
             for library in ["libpython", "Python.framework", "libnode.", "pyo3_runtime"] {
