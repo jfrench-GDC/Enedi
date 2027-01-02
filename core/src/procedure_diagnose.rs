@@ -86,6 +86,7 @@ pub const OPS: &[&str] = &[
     "recheck",
     "contest",
     "grade",
+    "spin",
     "pay",
     "pot",
     "respond",
@@ -136,6 +137,7 @@ const DOC_KEYS: &[&str] = &[
     "instruments",
     "journeys",
     "turns",
+    "scoring",
     "setup",
     "table",
     "derived",
@@ -161,6 +163,7 @@ const PROC_KEYS: &[&str] = &[
     "sources",
     "target",
     "responds",
+    "whole",
 ];
 const STEP_COMMON: &[&str] = &[
     "op",
@@ -627,6 +630,7 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
             }
         }
     }
+    scoring(document, &mut diags);
     let events = crate::responses::events(document);
     let named: BTreeSet<&str> = (procedures.iter())
         .filter(|row| !row["responds"].is_null())
@@ -912,6 +916,23 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
         );
         refuse_sum_without_difficulty(proc, &format!("{path}.steps"), &mut diags);
         calls.insert(pid, proc_calls);
+        for (field, text) in crate::whole::faults(&proc["whole"]) {
+            diags.push(diag(&format!("{path}.{field}"), &text));
+        }
+        for (at, node) in crate::whole::measures(&proc["whole"]).iter().enumerate() {
+            let at = format!("{path}.whole.most.{at}");
+            if value_type(node, &env, &at, &mut diags) != "number" {
+                diags.push(diag(&at, "what the best way has most of is a number"));
+            }
+        }
+        if crate::whole::wanted(&proc["whole"])
+            && crate::disclosure::ahead_of_secrets(document, proc)
+        {
+            diags.push(diag(
+                &format!("{path}.whole"),
+                "looking ahead would tell a player about something only the GM sees",
+            ));
+        }
         for out in proc
             .get("outputs")
             .and_then(Value::as_array)
@@ -967,6 +988,58 @@ const STORYTELLER_ROLL: &[&str] = &[
 /// What a step names outside itself: the condition it may put on another
 /// character, the balance that lowers a strike, and the two rolls that belong
 /// to one family. Only a book with no binding version may still use those.
+/// Whether a sum gives away a number or a pile that players cannot see. How many
+/// cards are in a pile is never a secret.
+fn reads_private(node: &Value, private: &BTreeSet<String>) -> bool {
+    match node {
+        Value::Array(rows) => rows.iter().any(|row| reads_private(row, private)),
+        Value::Object(map) => {
+            let name = node["ref"].as_str().filter(|_| node["reading"] != "count");
+            name.is_some_and(|name| private.contains(name))
+                || map.values().any(|child| reads_private(child, private))
+        }
+        _ => false,
+    }
+}
+
+/// The score lines and endings, and the numbers they count.
+fn scoring(document: &Value, diags: &mut Vec<Diagnostic>) {
+    for (at, text) in crate::scoring::faults(document) {
+        diags.push(diag(&at, text));
+    }
+    let mut numbers: BTreeMap<String, String> = BTreeMap::new();
+    let mut private = BTreeSet::new();
+    for (list, name, kind) in [
+        ("resources", "resource", "number"),
+        ("tracks", "track", "number"),
+        ("values", "value", "number"),
+        ("zones", "zone", "collection"),
+    ] {
+        for row in rows(document, list) {
+            let Some(id) = row["id"].as_str() else {
+                continue;
+            };
+            let name = format!("{name}.{id}");
+            // What one player keeps from the others, their score may show: the line
+            // itself says who sees it. What only the GM sees stays off it.
+            if row["visibility"] == "gm" {
+                private.insert(name.clone());
+            }
+            numbers.insert(name, kind.into());
+        }
+    }
+    for (at, count, open) in crate::scoring::counted(document) {
+        if value_type(count, &numbers, &at, diags) != "number" {
+            diags.push(diag(&at, "a score counts a number"));
+        }
+        if open && reads_private(count, &private) {
+            let text =
+                "players cannot see this number, so show the line at the end or keep it secret";
+            diags.push(diag(&at, text));
+        }
+    }
+}
+
 fn named_targets(document: &Value, diags: &mut Vec<Diagnostic>) {
     for (index, row) in rows(document, "conditions").iter().enumerate() {
         if row
@@ -1106,6 +1179,7 @@ fn walk_steps(
                 selection_step(step, env, assigned, &at, diags)
             }
             "grade" => grade_step(step, env, assigned, &at, diags),
+            "spin" => spin_step(step, env, assigned, &at, diags),
             "pay" | "pot" => payment_step(step, env, assigned, &at, diags),
             "respond" | "affect" => response_step(step, env, assigned, &at, diags),
             "roll" => {
@@ -1740,6 +1814,10 @@ fn walk_steps(
                     &at,
                     diags,
                 );
+                if !step["picked"].is_null() {
+                    let count = serde_json::json!({"picked": step["picked"], "do": "count"});
+                    value_type(&count, env, &format!("{at}.picked"), diags);
+                }
             }
             "target" => {
                 if step
@@ -1901,6 +1979,39 @@ fn grade_step(
             "name the result so later steps can use it",
         )),
     }
+}
+
+fn spin_step(
+    step: &Value,
+    env: &mut BTreeMap<String, String>,
+    assigned: &mut BTreeSet<String>,
+    at: &str,
+    diags: &mut Vec<Diagnostic>,
+) {
+    for (field, text) in crate::spinners::faults(step) {
+        diags.push(diag(&format!("{at}.{field}"), &text));
+    }
+    for (index, part) in rows(step, "parts").into_iter().enumerate() {
+        for field in ["width", "worth"] {
+            let path = format!("{at}.parts.{index}.{field}");
+            if !part[field].is_null() && value_type(&part[field], env, &path, diags) != "number" {
+                diags.push(diag(&path, "this needs a number"));
+            }
+        }
+    }
+    let Some(name) = step["as"].as_str().filter(|name| !name.is_empty()) else {
+        let text = "name the result so later steps can use it";
+        return diags.push(diag(&format!("{at}.as"), text));
+    };
+    let kind = if crate::spinners::worth(step) {
+        "number"
+    } else {
+        "text"
+    };
+    env.insert(name.into(), kind.into());
+    let parts = serde_json::json!(crate::spinners::named(step)).to_string();
+    env.insert(crate::contests::ledger(name), parts);
+    assigned.insert(name.into());
 }
 
 /// A step that lets others answer an event, or that changes the one it answers.
@@ -2116,10 +2227,48 @@ fn always_there(document: &Value) -> BTreeMap<String, String> {
 }
 
 /// What is wrong with the values a book works out, and with what changes them.
+/// Every rule that counts what was done, wherever it stands.
+fn counts(
+    node: &Value,
+    at: &str,
+    known: &BTreeSet<&str>,
+    document: &Value,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let under = |key: &str| match at {
+        "" => key.to_string(),
+        at => format!("{at}.{key}"),
+    };
+    match node {
+        Value::Array(rows) => {
+            for (slot, row) in rows.iter().enumerate() {
+                counts(row, &under(&slot.to_string()), known, document, diags);
+            }
+        }
+        Value::Object(map) => {
+            if map.contains_key("done") {
+                let turns = crate::turns::used(document);
+                for (field, text) in crate::history::faults(node, known, turns) {
+                    diags.push(diag(&under(&field), &text));
+                }
+            }
+            for (key, child) in map {
+                counts(child, &under(key), known, document, diags);
+            }
+        }
+        _ => {}
+    }
+}
+
 fn derived_rules(document: &Value, diags: &mut Vec<Diagnostic>) {
     for (at, text) in crate::modifiers::faults(document) {
         diags.push(diag(&at, &text));
     }
+    let known: BTreeSet<&str> = rows(document, "procedures")
+        .iter()
+        .filter_map(|row| row["id"].as_str())
+        .collect();
+    counts(document, "", &known, document, diags);
     let mut seen = BTreeSet::new();
     for (at, row) in rows(document, "pots").iter().enumerate() {
         let id = row["id"].as_str().unwrap_or("");
@@ -2288,6 +2437,9 @@ fn value_type(
         }
         let number = found.is_none_or(|(_, number)| *number);
         return if number { "number" } else { "boolean" }.into();
+    }
+    if map.contains_key("done") {
+        return "number".into();
     }
     if let Some(name) = map.get("pot") {
         if !env.contains_key(&format!("pot.{}", text_of(name))) {
@@ -2651,7 +2803,7 @@ pub fn step_keys(op: &str) -> Vec<&'static str> {
         "search" => &["zone", "card"],
         "exchange" => &["left", "right"],
         "exhaust" | "ready" => &["card"],
-        "token_draw" => &["from", "reveal"],
+        "token_draw" => &["from", "reveal", "keep_in", "empty", "refill"],
         "token_transfer" => &["token", "to"],
         "token_face" => &["token", "face"],
         "token_return" => &["token", "to"],
@@ -2712,6 +2864,7 @@ pub fn step_keys(op: &str) -> Vec<&'static str> {
             "ties",
         ],
         "grade" => &["value", "bands"],
+        "spin" => &["parts"],
         "respond" => &[
             "event",
             "amount",
@@ -2726,7 +2879,7 @@ pub fn step_keys(op: &str) -> Vec<&'static str> {
         "pot" => &[
             "do", "pot", "resource", "amount", "target", "costs", "extra",
         ],
-        "reroll" => &["roll", "count", "indices", "success_at", "sides"],
+        "reroll" => &["roll", "count", "indices", "picked", "success_at", "sides"],
         _ => &[],
     };
     STEP_COMMON.iter().chain(extra.iter()).copied().collect()

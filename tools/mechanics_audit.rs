@@ -97,6 +97,7 @@ fn main() {
                     "deathtodice",
                     "lantern-struggle",
                     "ash-ledger",
+                    "gutterlight-duel",
                     "relay-compact",
                     "world-of-darkness",
                     "contextbound",
