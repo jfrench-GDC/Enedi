@@ -150,15 +150,27 @@ impl Runner {
         let Some(conflict) = conflicts::conflict(book, id) else {
             return Ok(());
         };
+        // A number is never used again, so a later person cannot step a
+        // replacement that this same effect's ending just began.
+        let mut known: Vec<i64> = conflicts::running(&self.journey)
+            .into_iter()
+            .filter(|row| row.conflict == *id)
+            .map(|row| row.n)
+            .collect();
         let mut reached: Vec<String> = Vec::new();
         for actor in party {
             if reached.contains(actor) {
                 continue;
             }
-            if *begin {
-                conflicts::begin(book, &mut self.journey, conflict, actor);
+            if *begin && conflicts::begin(book, &mut self.journey, conflict, actor) {
+                if let Some(row) = conflicts::of(&self.journey, actor) {
+                    if row.conflict == *id && !known.contains(&row.n) {
+                        known.push(row.n);
+                    }
+                }
             }
-            let row = conflicts::of(&self.journey, actor).filter(|row| row.conflict == *id);
+            let row = conflicts::of(&self.journey, actor)
+                .filter(|row| row.conflict == *id && known.contains(&row.n));
             if let Some(row) = row {
                 reached.extend(row.who);
                 self.conflict_steps(book, row.n, *wins, *loses)?;

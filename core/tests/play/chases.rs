@@ -149,6 +149,59 @@ fn what_is_shared_moves_a_chase_once_for_everyone_in_it() {
     table.replays();
 }
 
+/// A shared step that ends one chase and begins it again leaves the new one
+/// as it begins, even for somebody who was not in the first.
+#[test]
+fn a_shared_step_never_counts_in_the_chase_that_follows() {
+    let shelf = Shelf::new();
+    let way = |id: &str, to: &str| json!([{"id": id, "label": "Climb", "to": to}]);
+    let places = json!({"places": {
+        "quay": {"name": "The quay", "connections": way("up", "hill")},
+        "hill": {"name": "The hill", "connections": way("down", "quay")}}});
+    let section = merged(
+        chase(json!({
+            "together": true,
+            "won": [change("grit", 2, "self"),
+                    {"do": "conflict", "conflict": "chase", "begin": true}]
+        })),
+        json!({
+            "travel": {"start": "quay"},
+            "alarms": [{"id": "surge", "track": "tide", "at": 1,
+                        "gives": [{"do": "conflict", "conflict": "chase", "wins": 4}]}],
+            "doings": [{"id": "swell", "label": "The tide swells",
+                        "gives": [{"do": "clock", "track": "tide", "by": 1}]}]
+        }),
+    );
+    let document = journey_book(&section, json!({}));
+    let id = publish(&shelf, "book", &document, json!({"world": places}));
+    let party = ["ada", "bo", "cy"]
+        .map(|seat| json!({"id": seat, "name": capital(seat), "hp": 10}))
+        .to_vec();
+    let table = at_quay(&shelf, &id, json!({"party": party}), Dice::from([]));
+    table.play("cy", "travel-quay-hill", &[]);
+    table.play("ada", "begin-chase", &[]);
+    assert_eq!(
+        told(&table),
+        json!(["The chase: Ada, Bo. Ahead by 0, to 4. Behind you 3, to 0"])
+    );
+    table.play("cy", "travel-hill-quay", &[]);
+    table.play("ada", "do-swell", &[]);
+    // The first chase is won. The one that follows starts clean, with Cy in it.
+    assert_eq!(
+        told(&table),
+        json!(["The chase: Ada, Bo, Cy. Ahead by 0, to 4. Behind you 3, to 0"])
+    );
+    assert_eq!(table.value("ada", "grit"), 8);
+    assert_eq!(table.value("bo", "grit"), 8);
+    assert_eq!(table.value("cy", "grit"), 6);
+    table.reload();
+    assert_eq!(
+        told(&table),
+        json!(["The chase: Ada, Bo, Cy. Ahead by 0, to 4. Behind you 3, to 0"])
+    );
+    table.replays();
+}
+
 /// A move that ends one and begins another of the same kind leaves the new
 /// one as it begins.
 #[test]
