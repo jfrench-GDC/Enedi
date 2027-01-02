@@ -99,6 +99,7 @@ mod table_studio;
 mod teams_and_roles;
 mod tiny_test;
 mod trap;
+mod tricks;
 mod wave4_remaining;
 mod wave5_live;
 mod who_answers;

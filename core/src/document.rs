@@ -2268,6 +2268,7 @@ fn host_ops() -> &'static [&'static str] {
         "reroll",
         "turn",
         "seat",
+        "trick",
     ]
 }
 

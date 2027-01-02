@@ -97,7 +97,7 @@ impl Runner {
         Ok(done)
     }
 
-    fn keep_answers(&mut self, question: &str, answers: Value) {
+    pub(super) fn keep_answers(&mut self, question: &str, answers: Value) {
         self.top_mut().map["locals"][questions::ledger(question)] = answers;
     }
 

@@ -275,3 +275,22 @@ fn an_adventure_deals_its_own_cards_into_the_books_piles() {
     );
     assert!(!enedi_core::journeys::misshapen(&play(json!({"wall": "map"}))).is_empty());
 }
+
+#[test]
+fn a_hand_that_starts_empty_can_be_dealt_to_at_once() {
+    let steps = json!([{"op": "draw", "from": "desk", "to": "hand", "count": 1}]);
+    let mut doc = book(
+        steps,
+        json!({"zones": [
+            {"id": "desk", "visibility": "public", "initial": ["map", "key"]},
+            {"id": "hand", "visibility": "owner", "owner": "personal", "initial": []}]}),
+    );
+    doc.as_object_mut().unwrap().remove("journeys");
+    let mut desk = sit(&doc);
+    assert_eq!(offers(&desk)[0]["blocked"], "", "{:?}", offers(&desk));
+    press(&mut desk, "Go");
+    let panel = desk.panel("ada").unwrap();
+    let left = panel["zones"].as_array().unwrap().iter();
+    let left: Vec<&Value> = left.map(|row| &row["count"]).collect();
+    assert_eq!(left, [1, 1], "{panel}");
+}
