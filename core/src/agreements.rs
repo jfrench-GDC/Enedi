@@ -23,6 +23,9 @@ pub const REFUSED: &str = "refused";
 pub const OWES: &str = "owes";
 pub const OWED: &str = "owed";
 pub const MOST_PARTIES: usize = 4;
+/// What one line may name of a resource that has no highest value.
+pub const UNCAPPED: i64 = 999_999_999;
+pub const TOO_MANY: &str = "No more than four players can make one trade";
 pub const MOST_GOODS: usize = 6;
 pub const MOST_ROUNDS: i64 = 20;
 pub const ROUNDS: i64 = 3;

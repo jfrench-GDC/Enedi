@@ -80,8 +80,7 @@ fn reach(round: &Value, seat: &str) -> i64 {
     int(&round["has"][seat])
 }
 
-/// Whether this seat can still put something in. The round says who cannot, as no
-/// seat is told what another has left.
+/// Whether this seat can still put something in.
 fn able(round: &Value, seat: &str) -> bool {
     plays(round, seat) && !names(&round["empty"]).any(|name| name == seat)
 }
@@ -105,7 +104,13 @@ fn advance(round: &mut Value) {
         });
     let still = line.iter().filter(|seat| plays(round, seat)).count();
     match next.filter(|_| still > 1) {
-        Some(at) => round["at"] = json!(at),
+        Some(at) => {
+            let others = line.iter().enumerate();
+            let met = others.filter(|(other, _)| *other != at);
+            let met = met.into_iter().any(|(_, other)| able(round, other));
+            round["met"] = json!(met);
+            round["at"] = json!(at);
+        }
         None => round["over"] = json!(true),
     }
 }
@@ -124,8 +129,7 @@ fn raises(round: &Value, seat: &str) -> Option<(i64, i64)> {
     let (level, most) = (int(&round["level"]), reach(round, seat));
     let saw = round["saw"][seat].as_i64();
     let free = saw.is_none_or(|saw| saw < int(&round["full"]));
-    let others = names(&round["line"]).any(|other| other != seat && able(round, other));
-    (free && others && most > level)
+    (free && round["met"] == true && most > level)
         .then(|| (level.saturating_add(int(&round["raise"])).min(most), most))
 }
 
@@ -220,11 +224,15 @@ pub fn stand_in(seat: &str) -> Value {
     json!({"do": "match", "actor": seat})
 }
 
-/// Take out what the other seats have left.
+/// Take out what the other seats have left, and who has nothing left.
 pub fn hide(pause: &mut Value, seat: &str) {
     let has = pause.pointer_mut("/stakes/has");
     if let Some(has) = has.and_then(Value::as_object_mut) {
         has.retain(|name, _| name == seat);
+    }
+    let round = pause.get_mut("stakes").and_then(Value::as_object_mut);
+    if let Some(round) = round {
+        round.remove("empty");
     }
 }
 
@@ -459,6 +467,20 @@ mod tests {
         // Whoever put in the first two still gets to raise.
         let forced = round(&[9, 9, 9], &[1, 2, 0], 2);
         assert_eq!(run(forced, "am"), "b next");
+    }
+
+    #[test]
+    fn a_seat_is_not_told_who_has_nothing_left() {
+        let round = round(&[9, 2, 9], &[0, 2, 0], 1);
+        assert_eq!(round["empty"], json!(["b"]));
+        let mut pause = json!({"stakes": round});
+        let front = speaker(&pause["stakes"]).unwrap().to_string();
+        let before = offers(&pause, &front, "d");
+        assert!(before.iter().any(|row| row["number"].is_object()));
+        hide(&mut pause, &front);
+        assert!(pause["stakes"]["empty"].is_null(), "{pause}");
+        assert_eq!(pause["stakes"]["has"], json!({front.as_str(): 9}));
+        assert_eq!(offers(&pause, &front, "d"), before, "the same presses");
     }
 
     #[test]

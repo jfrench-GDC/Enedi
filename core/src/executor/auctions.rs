@@ -77,9 +77,7 @@ impl Runner {
         let sale = auctions::settle(step, &bids, reserve);
         if let Some(resource) = step["resource"].as_str() {
             for (seat, pays) in &sale.pays {
-                let price = json!({"op": "adjust", "resource": resource,
-                    "amount": {"lit": -pays}});
-                self.as_seat(seat, |all| all.perform("adjust", &price))?;
+                self.pay_to(resource, seat, -pays)?;
             }
         }
         let name = step["as"].as_str().unwrap_or("").to_string();
@@ -117,7 +115,12 @@ impl Runner {
             .as_ref()
             .and_then(|asked| asked["options"].as_array().cloned())
             .unwrap_or_default();
+        // Counting opens nobody's answer, so what the table keeps stays kept.
+        let kept = self.sealed.get(&question).cloned();
         let (rows, _) = self.answers_to(&question)?;
+        if let Some(kept) = kept {
+            self.sealed.insert(question.clone(), kept);
+        }
         let mut cast = vec![];
         let mut seen: Vec<Value> = vec![];
         for row in rows.as_array().into_iter().flatten() {

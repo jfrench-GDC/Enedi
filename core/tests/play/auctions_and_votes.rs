@@ -141,6 +141,26 @@ fn a_tied_or_unwanted_lot_goes_where_the_author_says() {
     assert_eq!((kept, unsold), (json!([[7, 0], [7, 0], [7, 0], [7, 0]]), 1));
     let (all, _) = run(json!({"price": "all"}), ["0", "5", "4", "1"]);
     assert_eq!(all, json!([[7, 0], [2, 1], [3, 0], [6, 0]]));
+    let unsold = json!({"price": "all", "reserve": lit(6)});
+    let (kept, unsold) = run(unsold, ["0", "5", "4", "1"]);
+    assert_eq!((kept, unsold), (json!([[7, 0], [7, 0], [7, 0], [7, 0]]), 1));
+}
+
+#[test]
+fn an_effect_on_changes_leaves_the_price_as_it_was_bid() {
+    let mut book = sale(json!({"style": "sealed"}));
+    let bless = json!([{"op": "effect", "id": "luck", "listen": "adjust",
+        "resource": "coin", "add": 2, "duration": {"rounds": 9}}]);
+    let actions = book["procedures"]["procedures"].as_array_mut().unwrap();
+    actions.push(action("bless", bless, json!({})));
+    let table = seated(&book);
+    table.play("bless", "bo", json!({}));
+    table.play("sell", "ada", json!({}));
+    for (seat, number) in [("bo", "5"), ("ada", "0"), ("cy", "0"), ("di", "0")] {
+        bid(&table, seat, number);
+    }
+    assert_eq!(table.balance("coin", "bo"), 2);
+    table.proof();
 }
 
 #[test]
@@ -294,6 +314,23 @@ fn votes_weigh_what_the_author_says() {
         voted(&table, ["Stay", "Abstain", "March", "March"]),
         [1, 0, 0]
     );
+}
+
+#[test]
+fn votes_that_were_counted_can_still_be_opened_later() {
+    let mut book = motion(json!({}), json!({}));
+    let open = json!([{"op": "unseal", "asked": "ballot"}]);
+    let actions = book["procedures"]["procedures"].as_array_mut().unwrap();
+    actions.push(action("reveal", open, json!({})));
+    let table = seated(&book);
+    assert_eq!(
+        voted(&table, ["March", "Stay", "March", "March"]),
+        [1, 0, 0]
+    );
+    assert!(!sent(&table, "ada").contains("Bo: Stay"));
+    table.play("reveal", "ada", json!({}));
+    assert!(sent(&table, "ada").contains("Bo: Stay"));
+    table.proof();
 }
 
 #[test]

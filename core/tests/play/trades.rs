@@ -365,6 +365,36 @@ fn a_deposit_on_its_way_back_is_never_paid_out() {
 }
 
 #[test]
+fn a_fifth_player_is_refused_and_nobody_is_left_out_unsaid() {
+    let mut book = market(
+        ["coin", "wood"],
+        json!({"ask": {"who": "everyone"}}),
+        json!({}),
+    );
+    let coin = book["procedures"]["resources"][0].as_object_mut().unwrap();
+    coin.remove("max");
+    coin.insert("initial".into(), json!(5000));
+    let table_of = |seats: &[&str]| {
+        let seats = seats
+            .iter()
+            .map(|seat| json!({"id": seat, "name": capital(seat), "hp": 10}));
+        let seats: Vec<Value> = seats.collect();
+        published(&book, Dice::Seed(1), &json!(seats), &Value::Null)
+    };
+    let five = table_of(&["ada", "bo", "cy", "di", "el"]);
+    five.refuse("haggle", "ada", json!({}));
+    assert!(!five.state()["pause"].truthy());
+    // What has no highest value can be given in any amount.
+    let two = table_of(&["ada", "bo"]);
+    two.play("haggle", "ada", json!({}));
+    write(&two, "ada", "Ada gives Bo: Coin", "4000");
+    press(&two, "ada", "Offer this");
+    press(&two, "bo", "Agree");
+    assert_eq!(two.balance("coin", "bo"), 9000);
+    two.proof();
+}
+
+#[test]
 fn an_effect_on_changes_makes_nothing_out_of_a_trade() {
     let table = seated(&market(["coin", "wood"], json!({}), json!({})));
     table.play("bless", "ada", json!({}));

@@ -227,7 +227,8 @@ pub fn settle(step: &Value, bids: &[(String, i64)], reserve: i64) -> Sale {
             sale.pays.insert(seat.clone(), sale.price);
         }
     }
-    if price == "all" {
+    // A lot that stays unsold costs nobody anything.
+    if price == "all" && sale.winner.is_some() {
         sale.pays = line.into_iter().cloned().collect();
     }
     sale
@@ -428,6 +429,11 @@ mod tests {
             pays(all, [5, 7, 0], 0),
             ("b".into(), json!({"a": 5, "b": 7}))
         );
+        let all = json!({"price": "all", "tie": "nobody"});
+        for (rows, reserve) in [([5, 7, 0], 8), ([5, 7, 7], 0)] {
+            let unsold = (String::new(), json!({}));
+            assert_eq!(pays(all.clone(), rows, reserve), unsold);
+        }
         assert_eq!(pays(json!({}), [5, 7, 7], 0).0, "b");
         assert_eq!(
             pays(json!({"tie": "nobody"}), [5, 7, 7], 0),

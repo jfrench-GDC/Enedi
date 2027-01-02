@@ -49,16 +49,19 @@ impl Runner {
         let put = |all: &mut Self| {
             let mut parties = vec![json_str(&all.top().map["actor"])];
             for seat in all.asked_seats(&step["ask"])? {
-                if !parties.contains(&seat) && parties.len() < agreements::MOST_PARTIES {
+                if !parties.contains(&seat) {
                     parties.push(seat);
                 }
+            }
+            if parties.len() > agreements::MOST_PARTIES {
+                return Err(agreements::TOO_MANY.into());
             }
             let mut goods = vec![];
             for id in step["goods"].as_array().into_iter().flatten() {
                 let id = json_str(id);
                 let meta = all.balance(&id).cloned().unwrap_or(Value::Null);
                 let label = meta["label"].as_str().unwrap_or(&id);
-                let most = meta["max"].as_i64().unwrap_or(999);
+                let most = meta["max"].as_i64().unwrap_or(agreements::UNCAPPED);
                 goods.push(json!({"id": id, "label": label, "most": most}));
             }
             let stock = all.stock(&parties, &goods)?;
