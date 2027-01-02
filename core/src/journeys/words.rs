@@ -102,6 +102,71 @@ pub fn describe(doc: &Value, need: &Need) -> String {
             (_, true) => format!("Equip something {tag} first"),
             _ => format!("Needs something {tag}"),
         },
+        Need::Hurt { injury, spot, not } => {
+            let what = match injury.as_str() {
+                "" => "an injury".to_string(),
+                id => label(doc, "injuries", id),
+            };
+            let what = match spot.as_str() {
+                "" => what,
+                id => format!("{what} ({})", label(doc, "spots", id)),
+            };
+            match not {
+                true => format!("Not with {what}"),
+                false => format!("Only with {what}"),
+            }
+        }
+        Need::Career {
+            career,
+            terms,
+            past,
+            not,
+        } => {
+            let what = match career.as_str() {
+                "" => "a career".to_string(),
+                id => label(doc, "careers", id),
+            };
+            let served = match terms {
+                0 => String::new(),
+                1 => ", 1 term".to_string(),
+                terms => format!(", {terms} terms"),
+            };
+            match (not, past) {
+                (true, true) => format!("Not for anyone who was ever in {what}{served}"),
+                (true, false) => format!("Not while in {what}{served}"),
+                (false, true) => format!("Only for those who have been in {what}{served}"),
+                (false, false) => format!("Only while in {what}{served}"),
+            }
+        }
+        Need::Power { power, how, not } => {
+            use crate::powers::Stand;
+            let what = label(doc, "powers", power);
+            match (not, how) {
+                (false, Stand::Known) => format!("Needs {what}"),
+                (true, Stand::Known) => format!("Not once you have {what}"),
+                (false, Stand::Ready) => format!("Needs {what} made ready"),
+                (true, Stand::Ready) => format!("Not with {what} ready"),
+                (false, Stand::Held) => format!("Only while you hold {what}"),
+                (true, Stand::Held) => format!("Not while you hold {what}"),
+                (false, Stand::Under) => format!("Only under {what}"),
+                (true, Stand::Under) => format!("Not under {what}"),
+            }
+        }
+        Need::Advance { advance, not } => {
+            let what = label(doc, "advances", advance);
+            match not {
+                true => format!("Not once you have {what}"),
+                false => format!("Needs {what}"),
+            }
+        }
+        Need::Bond { .. } => crate::bonds::describe(doc, need),
+        Need::Said { said, not } => {
+            let name = crate::telling::label(doc, said);
+            match not {
+                true => format!("Not once this is told: {name}"),
+                false => format!("Not until this is told: {name}"),
+            }
+        }
         Need::Reward { reward, not } => {
             let name = label(doc, "rewards", reward);
             if *not {
@@ -170,6 +235,48 @@ pub(crate) fn effect(doc: &Value, effect: &Value) -> Option<String> {
             let length = turns.map_or(String::new(), |turns| format!(" for {turns} turns"));
             format!("{verb} {name}{length}{}", on(&who))
         }
+        Effect::Injure { injury, spot, who } => {
+            let place = match spot.as_str() {
+                "" => String::new(),
+                id => format!(" ({})", label(doc, "spots", id)),
+            };
+            format!(
+                "leaves {}{place}{}",
+                label(doc, "injuries", &injury),
+                on(&who)
+            )
+        }
+        Effect::Bond {
+            bond,
+            by,
+            about,
+            ends,
+            who,
+        } => {
+            let name = label(doc, "bonds", &bond);
+            let with = match about.as_str() {
+                "" => String::new(),
+                id => format!(" with {}", crate::bonds::about_label(doc, id)),
+            };
+            match ends {
+                true => format!("ends {name}{with}{}", on(&who)),
+                false => format!("{by:+} {name}{with}{}", on(&who)),
+            }
+        }
+        Effect::Mark { study, .. } => format!("marks {}", label(doc, "studies", &study)),
+        Effect::Teach { power, remove, who } => {
+            let what = label(doc, "powers", &power);
+            match remove {
+                true => format!("takes away {what}{}", on(&who)),
+                false => format!("teaches {what}{}", on(&who)),
+            }
+        }
+        Effect::Break { power, who, .. } => match power.as_str() {
+            "" => format!("breaks every power{}", on(&who)),
+            id => format!("breaks {}{}", label(doc, "powers", id), on(&who)),
+        },
+        Effect::Dismiss { who } => format!("ends the career{}", on(&who)),
+        Effect::Die { who } => format!("ends a life{}", on(&who)),
         Effect::Go { place } => format!("goes to {}", label(doc, "places", &place)),
         Effect::Climate { climate, place } => {
             let at = match place.as_str() {

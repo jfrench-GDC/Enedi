@@ -4,6 +4,8 @@
 pub mod asset_file;
 pub mod assist;
 pub mod boards;
+pub mod body;
+pub mod bonds;
 #[cfg(not(target_arch = "wasm32"))]
 mod book_history;
 pub mod book_plan;
@@ -15,6 +17,7 @@ pub mod campaign_path;
 pub mod card_layouts;
 pub mod card_moves;
 pub mod card_play;
+pub mod careers;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod catalogue_play;
 mod catalogues;
@@ -27,6 +30,8 @@ mod compiler;
 mod connections;
 pub mod content;
 pub mod contests;
+pub mod crafts;
+mod creation_party;
 pub mod creation_plan;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod desk_voice;
@@ -82,6 +87,7 @@ pub mod payments;
 pub mod piles;
 mod place_sounds;
 pub mod platform;
+pub mod powers;
 pub mod procedure_diagnose;
 pub mod protocol;
 pub mod provider;
@@ -103,6 +109,7 @@ pub mod scenario_play;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod scenario_seed;
 pub mod scene_graph;
+pub mod scenes;
 pub mod scoring;
 pub mod seat_view;
 pub mod seats;
@@ -127,6 +134,7 @@ mod table_facts;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod table_host;
 pub mod teams;
+pub mod telling;
 pub mod try_it;
 pub mod turns;
 #[cfg(not(target_arch = "wasm32"))]

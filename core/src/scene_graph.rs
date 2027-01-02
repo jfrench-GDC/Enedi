@@ -424,6 +424,7 @@ fn mind(campaign: &Value, person: &Value, place: &str) -> Value {
     out["ready_to_tell"] = json!(told);
     out["keeps_back"] = json!(!kept.is_empty());
     let until = kept.into_iter().map(|row| text(row, "until"));
+    out["bonds"] = json!(crate::bonds::known_to(campaign, text(person, "id")));
     out["until_then"] = json!(until.filter(|words| !words.is_empty()).collect::<Vec<_>>());
     out
 }
