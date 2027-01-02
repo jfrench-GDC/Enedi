@@ -36,6 +36,10 @@ pub struct Where {
     pub tag: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub region: Option<String>,
+    /// A place on this laid tile. In a book it is `last`, the tile that this
+    /// action last laid, turned or moved.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tile: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub near: Option<Near>,
     /// A place whose row, column, region or neighbours hold none of the acting
@@ -133,7 +137,7 @@ pub fn fault(board: &Board, node: &Value) -> Option<&'static str> {
     let Ok(said) = settle(node, &mut |_| Ok(json!(0))) else {
         return Some("say where with the choices of the board page");
     };
-    let map = Map::new(board, &Live::default()).ok()?;
+    let map = Map::new(board, &board.start()).ok()?;
     let stock = |id: &String| board.pieces.iter().any(|row| row.id == *id);
     if said.at.is_some_and(|at| map.place(&at).is_err()) {
         return Some("choose a place that is on this board");
@@ -235,10 +239,15 @@ impl Where {
         };
         let spot = &map.places[at].spot;
         let in_region = |id: &String| map.regions_of(place).is_ok_and(|all| all.contains(&&**id));
+        let on_tile = |id: &String| {
+            let spot = place.split_once('/').map_or("", |(_, spot)| spot);
+            spot.split_once('.').is_some_and(|(tile, _)| tile == id)
+        };
         !self.off
             && self.at.as_ref().is_none_or(|at| at == place)
             && self.tag.as_ref().is_none_or(|tag| spot.tags.contains(tag))
             && self.region.as_ref().is_none_or(in_region)
+            && self.tile.as_ref().is_none_or(on_tile)
             && (self.alone.as_ref()).is_none_or(|alone| table.alone(alone, place, actor))
             && (!self.empty || map.pieces_on(place).is_ok_and(|all| all.is_empty()))
             && (self.near.as_ref()).is_none_or(|near| near.reaches(table, from, place))

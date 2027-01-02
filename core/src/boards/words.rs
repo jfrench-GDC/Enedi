@@ -13,6 +13,18 @@ fn text<'a>(node: &'a Value, key: &str) -> &'a str {
     node[key].as_str().unwrap_or("")
 }
 
+fn called(name: Option<&str>, id: &str) -> String {
+    let name = name.filter(|name| !name.is_empty());
+    name.unwrap_or(id).to_string()
+}
+
+/// The board that a step or a count is about.
+fn board_of(doc: &Value, node: &Value) -> Option<Board> {
+    let mut rows = doc["boards"].as_array()?.iter();
+    let row = rows.find(|row| row["id"] == node["board"])?;
+    Board::deserialize(row).ok()
+}
+
 /// Whose pieces, and which.
 fn pieces(doc: &Value, node: &Value, many: bool) -> String {
     let whose = match text(node, "whose") {
@@ -36,16 +48,10 @@ fn pieces(doc: &Value, node: &Value, many: bool) -> String {
 
 /// Where the pieces are or go. Nothing when the book does not say.
 fn place(doc: &Value, node: &Value, key: &str, says: Says) -> String {
-    let rows = doc["boards"].as_array().into_iter().flatten();
-    let row = rows.into_iter().find(|row| row["id"] == node["board"]);
-    let Some(board) = row.and_then(|row| Board::deserialize(row).ok()) else {
+    let Some(board) = board_of(doc, node) else {
         return String::new();
     };
     let held = &node[key];
-    let called = |name: Option<&str>, id: &str| match name.unwrap_or("") {
-        "" => id.to_string(),
-        name => name.to_string(),
-    };
     let mut parts = Vec::new();
     if let Some(at) = held["at"].as_str() {
         parts.push(format!("on {}", place_name(&board, at)));
@@ -102,6 +108,9 @@ fn place(doc: &Value, node: &Value, key: &str, says: Says) -> String {
         if near["sees"] == true {
             parts.push("with nothing in the way".into());
         }
+    }
+    if held["tile"].is_string() {
+        parts.push("on the tile that was just laid".into());
     }
     if held["empty"] == true {
         parts.push("where nothing stands".into());
@@ -172,6 +181,34 @@ pub fn step(doc: &Value, step: &Value, says: Says) -> String {
                 does("jump", "jumps")
             )
         }
+        does_tile if super::tiles::DOES.contains(&does_tile) => {
+            let tile = match &step["tile"] {
+                Value::String(id) => {
+                    let row = board_of(doc, step)
+                        .and_then(|board| board.tiles.into_iter().find(|tile| tile.id == *id));
+                    called(row.as_ref().map(|row| &*row.name), id)
+                }
+                Value::Null => "a tile".into(),
+                _ => "the tile on that card".into(),
+            };
+            let (plain, always) = match does_tile {
+                "lay" => ("lay", "lays"),
+                "turn" => ("turn", "turns"),
+                "shift" => ("move", "moves"),
+                "lift" => ("take away", "takes away"),
+                _ => ("turn up", "turns up"),
+            };
+            let down = match step["hidden"] == true {
+                true => " face down",
+                false => "",
+            };
+            let beside = match step["beside"].is_object() {
+                true => format!(" beside another tile{}", place(doc, step, "beside", says)),
+                false => String::new(),
+            };
+            let does = does(plain, always);
+            format!("{does} {tile}{}{down}{beside} on {board}", from())
+        }
         _ => {
             let far = match (&step["points"], &step["spaces"]) {
                 (Value::Null, Value::Null) => String::new(),
@@ -230,6 +267,8 @@ mod tests {
             "id": "yard", "name": "The yard",
             "layouts": [{"id": "floor", "shape": {"kind": "squares", "columns": 3, "rows": 1}}],
             "pieces": [{"id": "pawn", "name": "Pawn"}, {"id": "queen", "name": "Queen"}],
+            "tiles": [{"id": "bend", "name": "Bend", "grid": "squares",
+                "cells": [{"across": 0, "down": 0}], "spots": []}],
         }]});
         let says = |node: &Value| {
             node["lit"]
@@ -266,6 +305,14 @@ mod tests {
                 "the player jumps their own Pawn over another player's piece on The yard and captures it",
             ),
             (json!({"do": "move", "points": {"lit": 2}}), "the player moves Pawn on The yard with 2 movement"),
+            (
+                json!({"do": "lay", "tile": "bend", "hidden": true, "beside": {"tag": "road"}}),
+                "the player lays Bend face down beside another tile (on a place marked road) on The yard",
+            ),
+            (
+                json!({"do": "turn", "from": {"tile": "last"}, "optional": true}),
+                "the player may turn a tile (on the tile that was just laid) on The yard",
+            ),
             (json!({"do": "crossing", "crossing": "gate", "open": "close"}), "closes gate on The yard"),
         ] {
             assert_eq!(said(row), line);

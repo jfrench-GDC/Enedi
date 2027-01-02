@@ -87,7 +87,7 @@ pub(super) fn sides(grid: Grid) -> &'static [(i64, i64)] {
 
 const CORNERS: [(i64, i64); 4] = [(1, -1), (1, 1), (-1, 1), (-1, -1)];
 
-fn turned(grid: Grid, cell: (i64, i64), turn: u8) -> (i64, i64) {
+pub(super) fn turned(grid: Grid, cell: (i64, i64), turn: u8) -> (i64, i64) {
     (0..turn).fold(cell, |(a, b), _| match grid {
         Grid::Squares => (-b, a),
         Grid::Hexes => (-b, a + b),
@@ -95,7 +95,7 @@ fn turned(grid: Grid, cell: (i64, i64), turn: u8) -> (i64, i64) {
 }
 
 /// Hex cells are counted along two sides, so that every step is one addition.
-fn hex_from_grid(stagger: Stagger, column: i64, row: i64) -> (i64, i64) {
+pub(super) fn hex_from_grid(stagger: Stagger, column: i64, row: i64) -> (i64, i64) {
     let (c, r) = (column - 1, row - 1);
     match stagger {
         Stagger::Rows => (c - r.div_euclid(2), r),
@@ -104,7 +104,7 @@ fn hex_from_grid(stagger: Stagger, column: i64, row: i64) -> (i64, i64) {
 }
 
 /// The column and row of a cell on a grid that tiles are laid on.
-fn grid_from_cell(grid: Grid, (a, b): (i64, i64)) -> (i64, i64) {
+pub(super) fn grid_from_cell(grid: Grid, (a, b): (i64, i64)) -> (i64, i64) {
     match grid {
         Grid::Squares => (a + 1, b + 1),
         Grid::Hexes => (a + b.div_euclid(2) + 1, b + 1),
@@ -1228,6 +1228,10 @@ impl Map {
             open: row.open,
         });
         Ok(rows.collect())
+    }
+
+    pub(super) fn all_pieces(&self) -> Vec<Piece> {
+        self.pieces.iter().map(|row| row.piece.clone()).collect()
     }
 
     /// The pieces that stand on a place.

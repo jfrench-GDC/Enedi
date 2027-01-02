@@ -72,7 +72,7 @@ impl Runner {
     }
 
     /// Everything one collection holds now.
-    fn collection(&mut self, source: &str) -> Result<Vec<Value>, String> {
+    pub(super) fn collection(&mut self, source: &str) -> Result<Vec<Value>, String> {
         let actor = self.acting_seat();
         let seat = |id: &String| json!({"id": id, "value": id, "label": id, "kind": "seat"});
         if source == "foes" {

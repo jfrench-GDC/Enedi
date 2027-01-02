@@ -64,6 +64,9 @@ pub struct Board {
     /// The kinds of tile that can be laid.
     #[serde(default)]
     pub tiles: Vec<Tile>,
+    /// The tiles that lie there when a game starts.
+    #[serde(default)]
+    pub laid: Vec<Laid>,
     /// The pieces a game starts with.
     #[serde(default)]
     pub pieces: Vec<Stock>,
@@ -76,6 +79,14 @@ pub struct Board {
 }
 
 impl Board {
+    /// The board as a game starts, before any pieces stand on it.
+    pub fn start(&self) -> Live {
+        Live {
+            tiles: self.laid.clone(),
+            ..Live::default()
+        }
+    }
+
     /// Every edge and link, with those that the copies repeat. A copy names its
     /// own by the copy's id, a dot and the id of the one it repeats.
     pub fn crossings(&self) -> Vec<Link> {

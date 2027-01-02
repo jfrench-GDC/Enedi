@@ -836,3 +836,202 @@ fn a_count_that_cannot_work_is_named() {
         assert!(refused.contains(text), "{what}: {refused}");
     }
 }
+
+/// Roads run off the sides of square tiles. A hall lies there from the start,
+/// with Ada's and Bo's pawns on it.
+fn streets(sides: &str) -> Value {
+    let port = |side: u8| json!({"cell": {"across": 0, "down": 0}, "side": side, "kind": "road", "spot": "road"});
+    let tile = |id: &str, name: &str, ports: Value| {
+        json!({"id": id, "name": name, "grid": "squares", "cells": [{"across": 0, "down": 0}],
+            "spots": [{"id": "road", "name": "Road", "tags": ["road"]}], "ports": ports})
+    };
+    json!({
+        "id": "map", "name": "The streets",
+        "layouts": [{"id": "land", "step": {"move": 1}, "shape": {"kind": "tiles", "columns": 3,
+            "rows": 3, "grid": "squares", "sides": sides}}],
+        "tiles": [tile("hall", "The hall", json!([port(1)])),
+            tile("bend", "Bend", json!([port(0), port(1)])),
+            tile("end", "Dead end", json!([port(0)]))],
+        "laid": [{"id": "start", "tile": "hall", "layout": "land", "column": 2, "row": 2}],
+        "pieces": [{"id": "pawn", "name": "Pawn", "start": ["land/start.road"],
+            "blocks": "nothing"}],
+    })
+}
+
+fn tile(does: &str, more: Value) -> Value {
+    let step = json!({"op": "board", "do": does, "board": "map", "as": "laid"});
+    merged(step, more)
+}
+
+fn open_to(table: &Project, seat: &str) -> Vec<String> {
+    let answers = table.answers(seat);
+    let mut open: Vec<String> = answers.as_object().unwrap().keys().cloned().collect();
+    open.sort();
+    open
+}
+
+#[test]
+fn a_tile_is_laid_where_its_sides_match_and_the_way_goes_on() {
+    let walk = json!({"op": "board", "do": "move", "board": "map", "piece": "pawn",
+        "points": lit(1), "as": "went"});
+    let paid = json!({"op": "adjust", "resource": "tally", "amount": ref_to("laid.touching")});
+    let book = crossing(
+        json!([
+            action(
+                "lay",
+                json!([tile("lay", json!({"tile": "bend", "beside": {}})), paid]),
+                json!({})
+            ),
+            action("walk", json!([walk]), json!({})),
+            action(
+                "lift",
+                json!([
+                    tile("lift", json!({"tile": "bend"})),
+                    adjust(
+                        "tally",
+                        5,
+                        json!({"target": {"asked": "laid", "gave": "theirs"}})
+                    )
+                ]),
+                json!({})
+            ),
+        ]),
+        streets("match"),
+    );
+    let table = two_seats(&book);
+    let blocked = |name: &str, seat: &str| {
+        let actions = table.view(seat)["actions"].clone();
+        let row = actions.rows().iter().find(|row| row["id"] == name).cloned();
+        row.unwrap()["blocked"].clone()
+    };
+    assert_eq!(blocked("walk", "ada"), "There is nowhere to go");
+    assert_eq!(blocked("lift", "ada"), "There is no tile for this");
+    table.play("lay", "ada", json!({}));
+    // East of the hall its road goes on. Elsewhere the hall has a plain side.
+    assert_eq!(open_to(&table, "ada"), ["A2", "B1", "B3", "C2"]);
+    table.answer("C2", "ada");
+    assert_eq!(
+        open_to(&table, "ada"),
+        ["Turned a quarter to the left", "Turned half round"]
+    );
+    table.answer("Turned half round", "ada");
+    assert_eq!(table.balance("tally", "ada"), 1);
+    table.play("walk", "ada", json!({}));
+    table.answer("Road on Bend 1 \u{b7} 1 movement", "ada");
+    assert_eq!(stands(&table, "ada"), "Road on Bend 1");
+    // A tile takes what stands on it away, and the rule knows whose it was.
+    table.play("lift", "bo", json!({}));
+    assert_eq!(table.balance("tally", "ada"), 6);
+    assert_eq!(stands(&table, "ada"), "off the board");
+    table.proof();
+}
+
+#[test]
+fn a_tile_turns_and_moves_with_the_pieces_on_it() {
+    let on = json!({"from": {"near": {"of": "pawn", "most": 0}}});
+    let book = crossing(
+        json!([
+            action(
+                "turn",
+                json!([tile("turn", merged(on.clone(), json!({"spaces": lit(1)})))]),
+                json!({})
+            ),
+            action("choose", json!([tile("turn", on.clone())]), json!({})),
+            action(
+                "shift",
+                json!([tile("shift", merged(on, json!({"spaces": lit(1)})))]),
+                json!({})
+            ),
+        ]),
+        streets("any"),
+    );
+    let table = two_seats(&book);
+    let hall = |key: &str| table.view("ada")["boards"][0]["tiles"][0][key].clone();
+    assert_eq!(hall("turn"), 0);
+    table.play("turn", "ada", json!({}));
+    assert_eq!(hall("turn"), 1);
+    assert_eq!(hall("ports")[0]["side"], 2);
+    table.play("choose", "ada", json!({}));
+    table.answer("Turned a quarter to the left", "ada");
+    assert_eq!(hall("turn"), 0);
+    table.play("shift", "ada", json!({}));
+    assert_eq!(open_to(&table, "ada"), ["A2", "B1", "B3", "C2"]);
+    table.answer("B1", "ada");
+    assert_eq!(hall("cells"), json!([[2, 1]]));
+    for seat in ["ada", "bo"] {
+        assert_eq!(stands(&table, seat), "Road on The hall");
+    }
+}
+
+#[test]
+fn a_tile_that_lies_face_down_shows_nothing_until_it_is_turned_up() {
+    let score = json!({"op": "adjust", "resource": "tally",
+        "amount": pieces(json!({"piece": "pawn", "where": {"tile": "last"}}))});
+    let bring = put(json!({"piece": "pawn", "from": {"tag": "road"}, "to": {"tile": "last"}}));
+    let book = crossing(
+        json!([
+            action(
+                "hide",
+                json!([tile(
+                    "lay",
+                    json!({"tile": "end", "hidden": true, "beside": {}})
+                )]),
+                json!({})
+            ),
+            action(
+                "reveal",
+                json!([
+                    tile(
+                        "reveal",
+                        json!({"beside": {"near": {"of": "pawn", "most": 0}}})
+                    ),
+                    bring,
+                    score
+                ]),
+                json!({})
+            ),
+        ]),
+        streets("match"),
+    );
+    let table = two_seats(&book);
+    table.refuse("reveal", "ada", json!({}));
+    table.play("hide", "ada", json!({}));
+    table.answer("C2", "ada");
+    let seen = table.view("bo").to_string();
+    assert!(
+        !seen.contains("Dead end") && !seen.contains("\"end\""),
+        "{seen}"
+    );
+    table.play("reveal", "ada", json!({}));
+    let shown = table.view("bo")["boards"][0]["tiles"][1].clone();
+    // Its one road has to meet the road of the hall.
+    assert_eq!(shown["turn"], 3, "{shown}");
+    assert_eq!(stands(&table, "ada"), "Road on Dead end 1");
+    assert_eq!(table.balance("tally", "ada"), 1);
+    table.proof();
+}
+
+#[test]
+fn a_drawn_card_says_which_tile_is_laid() {
+    let mut book = crossing(
+        json!([action(
+            "explore",
+            json!([
+                {"op": "draw", "from": "stack", "to": "shown"},
+                tile("lay", json!({"tile": ref_to("zone.shown"), "beside": {}}))
+            ]),
+            json!({})
+        )]),
+        streets("match"),
+    );
+    book["procedures"]["cards"] = json!([{"id": "end", "label": "Dead end"}]);
+    book["procedures"]["zones"] = json!([
+        {"id": "stack", "owner": "shared", "visibility": "gm", "initial": ["end"]},
+        {"id": "shown", "owner": "shared", "visibility": "public"}]);
+    let table = two_seats(&book);
+    table.play("explore", "ada", json!({}));
+    assert_eq!(table.view("ada")["boards"][0]["tiles"][1], Value::Null);
+    table.answer("C2", "ada");
+    let name = table.view("ada")["boards"][0]["tiles"][1]["name"].clone();
+    assert_eq!(name, "Dead end");
+}

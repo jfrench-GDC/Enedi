@@ -16,13 +16,16 @@ use super::*;
 /// The kind of price that is movement. Any other kind is a resource.
 pub const MOVE: &str = "move";
 /// What a `board` step can do.
-pub const DOES: [&str; 7] = ["move", "put", "take", "become", "push", "jump", "crossing"];
+pub const DOES: [&str; 12] = [
+    "move", "put", "take", "become", "push", "jump", "crossing", "lay", "turn", "shift", "lift",
+    "reveal",
+];
 /// What a `crossing` step can do to a crossing.
 pub const OPENS: [&str; 3] = ["open", "close", "switch"];
 /// The fields of a `board` step, after the ones every step has.
-pub const STEP_KEYS: [&str; 18] = [
+pub const STEP_KEYS: [&str; 21] = [
     "do", "board", "piece", "points", "spaces", "exact", "optional", "crossing", "open", "prompt",
-    "whose", "from", "to", "into", "all", "toward", "over", "capture",
+    "whose", "from", "to", "into", "all", "toward", "over", "capture", "tile", "beside", "hidden",
 ];
 
 /// What a move keeps under its name for later steps, and the kind of each.
@@ -48,6 +51,9 @@ pub fn gives(step: &Value) -> &'static [(&'static str, &'static str)] {
             (".spaces", "number"),
             (".hit", "boolean"),
         ],
+        Some("lay" | "turn" | "shift" | "lift" | "reveal") => {
+            &[("", "boolean"), (".touching", "number")]
+        }
         Some("take" | "become") => &[("", "boolean"), (".count", "number")],
         _ => &GIVES[..1],
     }
@@ -149,6 +155,9 @@ pub fn deal(document: &Value, kept: &Value, seats: &[String]) -> Value {
 fn dealt(board: &Board, kept: &Value, seats: &[String]) -> Kept {
     let fresh = !kept.is_object();
     let mut table = Kept::deserialize(kept).unwrap_or_default();
+    if fresh {
+        table.tiles = board.laid.clone();
+    }
     for stock in &board.pieces {
         let owners: Vec<(usize, &str)> = match stock.owner {
             Owner::Table if fresh => vec![(0, "")],
@@ -201,7 +210,22 @@ pub fn place_name(board: &Board, place: &str) -> String {
     let cell = spot
         .split_once(',')
         .and_then(|(column, row)| Some((column.parse::<u64>().ok()?, row.parse::<u64>().ok()?)));
+    // A tile that was laid in play is called after its kind.
+    let on_tile = spot.split_once('.').map(|(id, on)| {
+        let kind = id.rsplit_once('-').map_or(id, |(kind, _)| kind);
+        let laid = board.laid.iter().find(|row| row.id == id);
+        let kind = laid.map_or(kind, |row| row.tile.as_str());
+        let tile = board.tiles.iter().find(|row| row.id == kind);
+        let spot = tile.and_then(|tile| tile.spots.iter().find(|row| row.id == on));
+        let on = spot.map_or(on, |row| or_id(&row.name, on));
+        let n = id
+            .rsplit_once('-')
+            .map_or(String::new(), |(_, n)| format!(" {n}"));
+        let n = if laid.is_some() { String::new() } else { n };
+        format!("{on} on {}{n}", tile.map_or(id, |row| or_id(&row.name, id)))
+    });
     let name = match (named, cell) {
+        _ if on_tile.is_some() => on_tile.unwrap_or_default(),
         (Some(row), _) if !row.name.is_empty() => row.name.clone(),
         (_, Some((column, row))) => format!("{}{row}", letters(column)),
         _ => spot.to_string(),
@@ -271,6 +295,15 @@ impl Table {
             kept,
             map,
         })
+    }
+
+    /// What this game has added to the board.
+    pub(super) fn live(&self) -> Live {
+        Live {
+            pieces: self.map.all_pieces(),
+            tiles: self.kept.tiles.clone(),
+            crossings: self.kept.crossings.clone(),
+        }
     }
 
     /// The pieces of one kind that a character may move.
@@ -505,7 +538,7 @@ impl Table {
         json!({
             "id": self.board.id, "name": or_id(&self.board.name, &self.board.id),
             "layouts": layouts.collect::<Vec<_>>(), "pieces": pieces.collect::<Vec<_>>(),
-            "crossings": crossings.collect::<Vec<_>>(),
+            "crossings": crossings.collect::<Vec<_>>(), "tiles": self.shown_tiles(),
         })
     }
 }
@@ -634,6 +667,9 @@ pub fn stuck(
     match step["do"].as_str() {
         Some("move") => {}
         Some("put" | "take" | "become" | "push" | "jump") => return idle(view, actor, step, eval),
+        Some(does) if super::tiles::DOES.contains(&does) => {
+            return no_tile(view, actor, step, eval)
+        }
         _ => return None,
     }
     let table = Table::new(view, &view["on_boards"], step["board"].as_str()?, actor).ok()?;
@@ -684,6 +720,33 @@ fn idle(
     none.then(|| "There is nowhere for it to go".into())
 }
 
+/// Why a step about tiles can do nothing now.
+fn no_tile(
+    view: &Value,
+    actor: &str,
+    step: &Value,
+    eval: &dyn Fn(&Value) -> Option<Value>,
+) -> Option<String> {
+    let table = Table::new(view, &view["on_boards"], step["board"].as_str()?, actor).ok()?;
+    let mut eval = |node: &Value| eval(node).ok_or_else(String::new);
+    let tiles = match step["do"] == "lay" {
+        // A tile that is drawn first is not known yet.
+        true => vec![table.fresh_tile(step["tile"].as_str()?, false)],
+        false => table.tiles(step, actor, None, &mut eval).ok()?,
+    };
+    if tiles.is_empty() {
+        return Some("There is no tile for this".into());
+    }
+    for tile in tiles {
+        let lifts = step["do"] == "lift";
+        let ways = || table.lies(step, &tile, actor, None, &mut eval);
+        if lifts || !{ ways }().ok()?.is_empty() {
+            return None;
+        }
+    }
+    Some("There is nowhere for the tile to go".into())
+}
+
 type Faults = Vec<(String, String)>;
 
 /// What is wrong with the boards an author wrote, and where.
@@ -717,11 +780,11 @@ pub fn faults(document: &Value) -> Faults {
         if !seen.insert(board.id.clone()) {
             out.push((format!("{at}.id"), "two boards have this id".into()));
         }
-        let map = match Map::new(&board, &Live::default()) {
+        let map = match Map::new(&board, &board.start()) {
             Ok(map) => map,
             Err(why) => {
                 let rows = why.into_iter().map(|why| {
-                    let path = why.path.replace('/', ".");
+                    let path = why.path.replace("/live/tiles", "/laid").replace('/', ".");
                     (format!("{at}{path}"), why.message)
                 });
                 out.extend(rows);
@@ -878,6 +941,19 @@ fn step_fault(document: &Value, step: &Value) -> Vec<(&'static str, &'static str
             if does == "become" && !has("pieces", "into") {
                 out.push(("into", "choose what it turns into"));
             }
+        }
+        Some(does) if super::tiles::DOES.contains(&does) => {
+            let tile = &step["tile"];
+            let named = tile.is_string() && has("tiles", "tile");
+            if !(named || (tile.is_null() && does != "lay") || (tile.is_object() && does == "lay"))
+            {
+                out.push(("tile", "choose a tile of this board"));
+            }
+            if rows(board, "tiles").next().is_none() {
+                out.push(("board", "add a tile to this board first"));
+            }
+            places("from", &mut out);
+            places("beside", &mut out);
         }
         Some("move") => {
             if !has("pieces", "piece") {

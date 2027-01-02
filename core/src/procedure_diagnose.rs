@@ -1630,6 +1630,9 @@ fn walk_steps(
                 }
             }
             "board" => {
+                if step["tile"].is_object() {
+                    value_type(&step["tile"], env, &format!("{at}.tile"), diags);
+                }
                 for field in ["from", "to"] {
                     for (key, node) in crate::boards::pick::named_later(&step[field]) {
                         value_type(node, env, &format!("{at}.{field}.{key}"), diags);

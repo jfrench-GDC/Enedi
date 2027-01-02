@@ -26,6 +26,7 @@ mod sight;
 mod space;
 #[cfg(test)]
 mod tests;
+pub mod tiles;
 pub(crate) mod words;
 
 pub use map::{Map, Neighbour};

@@ -33,6 +33,7 @@ impl Runner {
         match step["do"].as_str() {
             Some("move") => self.op_go(step),
             Some("put" | "take" | "become" | "push" | "jump") => self.op_pick(step),
+            Some("lay" | "turn" | "shift" | "lift" | "reveal") => self.op_tile(step),
             Some("crossing") => {
                 let mut table = self.table(step)?;
                 let id = step["crossing"].as_str().unwrap_or("");
@@ -355,14 +356,32 @@ impl Runner {
 impl Runner {
     /// The piece that this action last moved, or that set off the rule it is in.
     fn moved_piece(&self) -> Option<String> {
+        self.last_on_board("board_piece")
+    }
+
+    fn last_on_board(&self, what: &str) -> Option<String> {
         let mut at = self.stack.len().checked_sub(1);
         while let Some(frame) = at.and_then(|at| self.stack.get(at)) {
-            if let Some(piece) = frame.map.get("board_piece").and_then(Value::as_str) {
+            if let Some(piece) = frame.map.get(what).and_then(Value::as_str) {
                 return Some(piece.to_string());
             }
             at = frame.parent;
         }
         None
+    }
+
+    /// This step or count, with the tile that this action last laid named where
+    /// the author means it.
+    fn with_tile(&self, node: &Value) -> Value {
+        let mut node = node.clone();
+        for key in ["from", "to", "where", "first", "second", "beside"] {
+            if node[key]["tile"] == "last" {
+                // No tile has an empty id, so without one nothing is meant.
+                let last = self.last_on_board("board_tile").unwrap_or_default();
+                node[key]["tile"] = json!(last);
+            }
+        }
+        node
     }
 
     /// How many pieces a rule means, for a number in it.
@@ -371,10 +390,12 @@ impl Runner {
         let actor = json_str(&self.top().map["actor"]);
         let moved = self.moved_piece();
         let (doc, boards) = (self.doc.clone(), self.boards.clone());
+        let what = self.with_tile(what);
         let looked = self.item.last().filter(|row| row["kind"] == "seat");
         let looked = looked.map(|row| json_str(&row["value"]));
         let (looked, moved) = (looked.as_deref(), moved.as_deref());
         let mut eval = |node: &Value| self.eval(node);
+        let what = &what;
         pick::count(&doc, &boards, what, &actor, looked, moved, &mut eval)
     }
 
@@ -398,6 +419,7 @@ impl Runner {
         let actor = json_str(&self.top().map["actor"]);
         let moved = self.moved_piece();
         let moved = moved.as_deref();
+        let step = &self.with_tile(step);
         let mut eval = |node: &Value| self.eval(node);
         let found = table.chosen(step, &actor, moved, &mut eval)?;
         let found: Vec<Token> = found.into_iter().cloned().collect();
@@ -565,6 +587,197 @@ impl Runner {
         self.mem_set(key, "phase", json!("done"));
         Ok("next")
     }
+}
+
+impl Runner {
+    /// Take the answer to a question, if there is one.
+    fn given(&mut self, key: &str) -> Value {
+        let given = match self.mem_get(key, "value") {
+            None if self.queue.is_empty() => return Value::Null,
+            None => self.queue.remove(0),
+            Some(given) => given.clone(),
+        };
+        given.get("option").cloned().unwrap_or(given)
+    }
+
+    /// Lay a tile, turn it, move it, take it away or turn it face up. The player
+    /// says which, then where, then how it lies, and is asked only what is open.
+    fn op_tile(&mut self, step: &Value) -> Result<&'static str, String> {
+        let key = self.key_of(self.stack.len() - 1);
+        if self.mem_phase(&key) == "done" {
+            return Ok("next");
+        }
+        let step = &self.with_tile(step);
+        let mut table = self.table(step)?;
+        let actor = json_str(&self.top().map["actor"]);
+        let moved = self.moved_piece();
+        let moved = moved.as_deref();
+        let does = step["do"].as_str().unwrap_or("").to_string();
+        let stay = step["optional"] == true;
+        let tiles = match does == "lay" {
+            true => {
+                let kind = match &step["tile"] {
+                    Value::String(kind) => kind.clone(),
+                    // The last card of this pile, whose id is the tile's.
+                    node => match node["ref"]
+                        .as_str()
+                        .filter(|from| from.starts_with("zone."))
+                    {
+                        Some(pile) => {
+                            let cards = self.collection(pile)?;
+                            cards
+                                .last()
+                                .map_or(String::new(), |card| json_str(&card["id"]))
+                        }
+                        None => match self.eval(node)? {
+                            Value::Array(rows) => rows.last().map_or(String::new(), card_id),
+                            one => card_id(&one),
+                        },
+                    },
+                };
+                vec![table.fresh_tile(&kind, step["hidden"] == true)]
+            }
+            false => table.tiles(step, &actor, moved, &mut |node| self.eval(node))?,
+        };
+        let mut open = Vec::new();
+        for tile in tiles {
+            let ways = match does.as_str() {
+                "lift" => vec![tile.clone()],
+                _ => table.lies(step, &tile, &actor, moved, &mut |node| self.eval(node))?,
+            };
+            if !ways.is_empty() {
+                open.push((tile, ways));
+            }
+        }
+        if open.is_empty() {
+            return self.tile_done(step, &key, &table, None);
+        }
+        let mut given = self.given(&key);
+        if stay && given == STAY {
+            return self.tile_done(step, &key, &table, None);
+        }
+        // Which tile.
+        let chosen = self.mem_get(&key, "tile").cloned();
+        let forced = open.len() == 1 && !(stay && does == "lift");
+        let chosen = match chosen {
+            Some(id) => open.iter().position(|(tile, _)| id == tile.id.as_str()),
+            None if forced => Some(0),
+            None => None,
+        };
+        let chosen = match chosen {
+            Some(at) => at,
+            None if given.is_null() => {
+                let rows = open.iter().map(|(tile, _)| {
+                    let at = play::place_name(&table.board, &cell_of(tile));
+                    let name = match tile.revealed {
+                        true => table.tile_name(&tile.tile),
+                        false => "The tile".into(),
+                    };
+                    json!({"id": tile.id, "label": format!("{name} on {at}"), "to": cell_of(tile)})
+                });
+                return Ok(self.ask_way(step, &key, rows.collect(), "Which tile?", stay));
+            }
+            None => {
+                let at = open.iter().position(|(tile, _)| given == tile.id.as_str());
+                let at = at.ok_or("Unknown option")?;
+                self.mem_set(&key, "tile", given);
+                self.mem_remove(&key, "value");
+                given = Value::Null;
+                at
+            }
+        };
+        let (tile, mut ways) = open.swap_remove(chosen);
+        if does == "lift" {
+            let owners = table.lift(&tile.id);
+            self.keep_board(&table);
+            return self.tile_done(step, &key, &table, Some((tile.id, owners)));
+        }
+        // Where.
+        let mut cells: Vec<String> = Vec::new();
+        for way in &ways {
+            if !cells.contains(&cell_of(way)) {
+                cells.push(cell_of(way));
+            }
+        }
+        let cell = match self.mem_get(&key, "cell").cloned() {
+            Some(cell) => cell,
+            None if cells.len() == 1 && (!stay || ways.len() > 1) => json!(cells[0]),
+            None if given.is_null() => {
+                let rows = cells.iter().map(|cell| {
+                    let label = play::place_name(&table.board, cell);
+                    json!({"id": cell, "label": label, "to": cell})
+                });
+                let ask = match does.as_str() {
+                    "lay" if tile.revealed => {
+                        format!("Where does {} go?", table.tile_name(&tile.tile))
+                    }
+                    _ => "Where does the tile go?".into(),
+                };
+                return Ok(self.ask_way(step, &key, rows.collect(), &ask, stay));
+            }
+            None => {
+                self.mem_set(&key, "cell", given.clone());
+                self.mem_remove(&key, "value");
+                std::mem::take(&mut given)
+            }
+        };
+        ways.retain(|way| cell == cell_of(way).as_str());
+        let turn = match ways.as_slice() {
+            [] => return Err("Unknown option".into()),
+            [one] => one.turn,
+            _ if given.is_null() => {
+                let rows = ways.iter().map(|way| {
+                    let label = table.turn_name(&tile.tile, tile.turn, way.turn);
+                    json!({"id": format!("turn-{}", way.turn), "label": label})
+                });
+                return Ok(self.ask_way(step, &key, rows.collect(), "How does it lie?", stay));
+            }
+            _ => {
+                let way = ways
+                    .iter()
+                    .find(|way| given == format!("turn-{}", way.turn));
+                way.ok_or("Unknown option")?.turn
+            }
+        };
+        let way = ways.into_iter().find(|way| way.turn == turn);
+        let way = way.ok_or("Unknown option")?;
+        let id = table.set_tile(way);
+        self.keep_board(&table);
+        self.tile_done(step, &key, &table, Some((id, vec![])))
+    }
+
+    fn tile_done(
+        &mut self,
+        step: &Value,
+        key: &str,
+        table: &Table,
+        done: Option<(String, Vec<String>)>,
+    ) -> Result<&'static str, String> {
+        if let Some((id, _)) = &done {
+            let does = step["do"].as_str().unwrap_or("");
+            self.line_top("board", &format!("{id} {does}"));
+            self.top_mut().map.insert("board_tile".into(), json!(id));
+        }
+        if let Some(name) = step["as"].as_str().filter(|name| !name.is_empty()) {
+            let beside = done.as_ref().map_or(0, |(id, _)| table.touching(id));
+            for (part, kind) in play::gives(step) {
+                let value = match *part {
+                    ".touching" => json!(beside),
+                    _ => json!(done.is_some()),
+                };
+                let name = format!("{name}{part}");
+                self.bind(&name, value, kind, "procedure", "temporary", "public");
+            }
+            let owners = done.map_or(vec![], |(_, owners)| owners);
+            self.keep_owners(name, owners.into_iter());
+        }
+        self.mem_set(key, "phase", json!("done"));
+        Ok("next")
+    }
+}
+
+fn cell_of(tile: &crate::boards::Laid) -> String {
+    format!("{}/{},{}", tile.layout, tile.column, tile.row)
 }
 
 /// A move that is being made. It is kept while a rule that it set off runs.
