@@ -135,6 +135,36 @@ fn dropping_out_leaves_the_stake_and_what_nobody_matched_comes_back() {
 }
 
 #[test]
+fn a_stake_of_something_else_lets_nobody_back_in() {
+    let mut book = plain();
+    let doc = &mut book["procedures"];
+    let mut gems = doc["procedures"][0].clone();
+    gems["id"] = json!("bet-gems");
+    for step in gems["steps"].as_array_mut().unwrap() {
+        if step["op"] == "stake" {
+            step["resource"] = json!("gem");
+        }
+    }
+    doc["procedures"].as_array_mut().unwrap().push(gems);
+    let gem = resource("gem", 5, 9, "personal", json!({}));
+    doc["resources"].as_array_mut().unwrap().push(gem);
+    let table = seated(&book);
+    for _ in 0..3 {
+        table.play("improve", "bo", json!({}));
+    }
+    table.play("bet", "ada", json!({}));
+    raise(&table, "ada", "4");
+    press(&table, "bo", "Drop out");
+    press(&table, "cy", "Match");
+    table.play("bet-gems", "ada", json!({}));
+    raise(&table, "ada", "1");
+    press(&table, "cy", "Match");
+    table.play("show", "ada", json!({}));
+    assert_eq!(has(&table, "coin"), json!([9, 9, 9]), "Bo did not win");
+    table.proof();
+}
+
+#[test]
 fn whoever_leaves_the_game_cannot_win_what_they_put_in() {
     let table = seated(&plain());
     for _ in 0..3 {

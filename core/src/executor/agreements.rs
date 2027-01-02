@@ -40,12 +40,6 @@ impl Runner {
         self.tell_trade(said.clone());
     }
 
-    fn give(&mut self, good: &str, seat: &str, amount: i64) -> Result<(), String> {
-        let change = json!({"op": "adjust", "resource": good, "amount": {"lit": amount}});
-        self.as_seat(seat, |all| all.perform("adjust", &change))
-            .map(|_| ())
-    }
-
     /// Let some players agree on who gives whom what, and then move all of it.
     pub(super) fn op_trade(&mut self, step: &Value) -> Result<&'static str, String> {
         let key = self.key_of(self.stack.len() - 1);
@@ -94,7 +88,7 @@ impl Runner {
                     let (gives, gets): (Vec<_>, Vec<_>) =
                         changes.into_iter().partition(|(_, _, n)| *n < 0);
                     for (seat, good, amount) in gives.into_iter().chain(gets) {
-                        self.give(&good, &seat, amount)?;
+                        self.pay_to(&good, &seat, amount)?;
                     }
                     let terms = match trade["private"] == true {
                         true => json!([]),
@@ -183,10 +177,10 @@ impl Runner {
             self.act_as(&own, &giver);
             self.bind_answer(&name, json!(amount));
             let holds = match &step["when"] {
-                Value::Null => true,
+                Value::Null => row["over"] != true,
                 rule => {
                     let frame = self.top().clone_frame();
-                    self.truth(&frame, rule)?
+                    row["over"] != true && self.truth(&frame, rule)?
                 }
             };
             let held = row["held"] == true;
@@ -194,7 +188,9 @@ impl Runner {
                 if held {
                     self.deliver(&row, None)?;
                 }
-                self.tell_trade(json!({"does": "over", "terms": terms}));
+                if row["over"] != true {
+                    self.tell_trade(json!({"does": "over", "terms": terms}));
+                }
                 continue;
             }
             let goods = [json!({ "id": good })];
@@ -234,14 +230,16 @@ impl Runner {
                 continue;
             }
             if !held {
-                self.give(&good, &giver, -fits)?;
+                self.pay_to(&good, &giver, -fits)?;
             }
-            self.give(&good, seat, fits)?;
+            self.pay_to(&good, seat, fits)?;
             left -= fits;
         }
         if held && left > 0 {
             let mut rest = row.clone();
             rest["n"] = json!(left);
+            // What goes back to the giver is theirs, whatever holds later.
+            rest["over"] = json!(taker.is_none());
             self.promises.push(rest);
         }
         Ok(())

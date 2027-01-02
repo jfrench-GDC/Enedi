@@ -36,6 +36,13 @@ fn market(words: [&str; 2], more: Value, call: Value) -> Value {
         action("haggle", json!([trade]), json!({})),
         action("spend", json!([adjust(coin, -5, json!({}))]), json!({})),
         action("earn", json!([adjust(coin, 1, json!({}))]), json!({})),
+        action("trusted", json!([adjust("trust", 1, json!({}))]), json!({})),
+        action(
+            "bless",
+            json!([{"op": "effect", "id": "luck", "listen": "adjust",
+            "resource": coin, "add": 2, "duration": {"rounds": 9}}]),
+            json!({}),
+        ),
     ];
     if trade_owes(&actions[0]) {
         actions.push(action("call-in", json!([collect]), json!({})));
@@ -331,6 +338,43 @@ fn a_deposit_nobody_has_room_for_stays_put_down() {
     assert_eq!(has(&table, "coin"), json!([6, 9, 5]), "two were left");
     table.play("call-in", "cy", json!({}));
     assert_eq!(has(&table, "coin"), json!([6, 9, 5]));
+    table.proof();
+}
+
+#[test]
+fn a_deposit_on_its_way_back_is_never_paid_out() {
+    let holds = calc("gt", json!([ref_to("resource.trust"), lit(3)]), json!({}));
+    let table = seated(&market(
+        ["coin", "wood"],
+        json!({"later": "deposit"}),
+        json!({"when": holds}),
+    ));
+    on_credit(&table);
+    for _ in 0..5 {
+        table.play("earn", "ada", json!({}));
+    }
+    table.play("call-in", "cy", json!({}));
+    assert_eq!(has(&table, "coin"), json!([9, 5, 5]), "one did not fit");
+    // The condition holds again, but the trade is over.
+    table.play("trusted", "ada", json!({}));
+    table.play("spend", "ada", json!({}));
+    table.reload();
+    table.play("call-in", "cy", json!({}));
+    assert_eq!(has(&table, "coin"), json!([5, 5, 5]));
+    table.proof();
+}
+
+#[test]
+fn an_effect_on_changes_makes_nothing_out_of_a_trade() {
+    let table = seated(&market(["coin", "wood"], json!({}), json!({})));
+    table.play("bless", "ada", json!({}));
+    table.play("earn", "ada", json!({}));
+    assert_eq!(has(&table, "coin"), json!([8, 5, 5]), "the effect is on");
+    table.play("haggle", "ada", json!({}));
+    write(&table, "ada", "Ada gives Bo: Coin", "3");
+    press(&table, "ada", "Offer this");
+    press(&table, "bo", "Agree");
+    assert_eq!(has(&table, "coin"), json!([5, 8, 5]));
     table.proof();
 }
 

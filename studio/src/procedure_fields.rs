@@ -593,7 +593,7 @@ pub(super) fn fresh(
         "prove" => json!({"op":"prove", "asked":"", "as":name}),
         "stake" | "share_out" => return super::stakes::fresh(op, name, doc, &first("pots")),
         "obey" => match first("zones").as_str() {
-            "" => return None,
+            "" => json!({"op":"obey", "as":name, "from":"others", "steps":[]}),
             zone => json!({"op":"obey", "as":name, "from":format!("zone.{zone}"), "steps":[]}),
         },
         "tally" => json!({"op":"tally", "asked":"", "as":name}),

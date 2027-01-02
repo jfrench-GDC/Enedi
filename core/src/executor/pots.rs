@@ -5,10 +5,14 @@ use super::*;
 use crate::{commitments, payments, pots, seats};
 
 impl Runner {
-    fn pay_to(&mut self, resource: &str, seat: &str, amount: i64) -> Result<(), String> {
+    /// Give a seat what somebody else has less of, or the other way round. Effects that
+    /// make changes larger or smaller do not reach it, as the two sides have to agree.
+    pub(super) fn pay_to(&mut self, resource: &str, seat: &str, amount: i64) -> Result<(), String> {
         let change = json!({"op": "adjust", "resource": resource, "amount": {"lit": amount}});
-        self.as_seat(seat, |all| all.perform("adjust", &change))
-            .map(|_| ())
+        self.exact = true;
+        let paid = self.as_seat(seat, |all| all.perform("adjust", &change));
+        self.exact = false;
+        paid.map(|_| ())
     }
 
     fn pot_name(&self, id: &str) -> String {
@@ -31,8 +35,7 @@ impl Runner {
                 false => *pot.paid.entry(row.who).or_default() += row.amount,
             }
         }
-        // An empty pot has nobody to keep out of it.
-        if !pot.paid.is_empty() {
+        if !self.paid_out(id) {
             let order = seats::order(&self.seating, &self.seats);
             let gone = |seat: &&String| self.values.contains_key(&py_key(&pots::out_of(id, seat)));
             pot.out = order.iter().filter(gone).cloned().collect();
@@ -77,7 +80,7 @@ impl Runner {
             return Ok("wait");
         };
         let held = self.pot_of(&id, &resource);
-        if held.paid.is_empty() {
+        if self.paid_out(&id) {
             self.all_back_in(&id);
         }
         for (seat, amount) in round["put"].as_object().into_iter().flatten() {
@@ -106,6 +109,12 @@ impl Runner {
         self.bind_answer(&name, json!(size));
         self.bind_answer(&format!("{name}.{}", pots::LEFT), json!(left));
         Ok("next")
+    }
+
+    /// Whether nothing in a pot is anybody's stake. Nobody is kept out of such a pot. One
+    /// that holds several things is a new one only once all of them were paid.
+    fn paid_out(&self, id: &str) -> bool {
+        self.shares_of(id).iter().all(|row| row.who.is_empty())
     }
 
     fn all_back_in(&mut self, id: &str) {
@@ -163,7 +172,7 @@ impl Runner {
             self.put(payments::share(&id, seat, &resource), 0);
         }
         self.put(payments::share(&id, "", &resource), left);
-        if self.shares_of(&id).iter().all(|row| row.who.is_empty()) {
+        if self.paid_out(&id) {
             self.all_back_in(&id);
             self.put(payments::lock(&id), 0);
         }

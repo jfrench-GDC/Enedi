@@ -247,6 +247,8 @@ struct Runner {
     tracks: Obj,
     procedures: Obj,
     in_listen: bool,
+    /// Set while something changes hands, so that no effect makes or loses any of it.
+    exact: bool,
     revision: Value,
     /// Authored journeys and what this table remembers of them.
     book: Option<Rc<crate::journeys::Journeys>>,
@@ -1982,6 +1984,7 @@ impl Runner {
             tracks,
             procedures,
             in_listen: false,
+            exact: false,
             revision: Value::Null,
             book,
             journey: Obj::new(),
@@ -6017,7 +6020,7 @@ impl Runner {
         }
         self.ensure_actor(actor);
         self.readable(resource, actor)?;
-        if !self.in_listen {
+        if !self.in_listen && !self.exact {
             let effects = self.effects.clone();
             for effect in effects {
                 if effect.get("listen").and_then(Value::as_str) != Some("adjust") {
