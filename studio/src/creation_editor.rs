@@ -223,6 +223,11 @@ fn section_head(
     on_press: impl Fn(&mut Studio) + 'static,
 ) -> El {
     use crate::parts::{Type, line, quiet_words, words};
+    let said = if kind.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{name}, {kind}")
+    };
     let mut face = row()
         .w_full()
         .min_h(44.0)
@@ -231,12 +236,12 @@ fn section_head(
         .center_y()
         .border_sides([0.0, 0.0, 1.0, 0.0], line(k))
         .child(words(k, Type::Body, if open { "▾" } else { "▸" }))
-        .child(words(k, Type::Heading, name).grow(1.0).min_w(0.0));
+        .child(words(k, Type::Heading, name).grow(1.0).min_w(80.0));
     if !kind.is_empty() {
-        face = face.child(quiet_words(k, Type::Label, kind));
+        face = face.child(quiet_words(k, Type::Label, kind).shrink());
     }
     face.role("button")
-        .label(name.to_owned())
+        .label(said)
         .expanded(open)
         .focusable(true)
         .press_on_return()

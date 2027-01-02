@@ -286,6 +286,100 @@ fn a_blank_book_keeps_a_running_total_a_pot_of_points_and_a_table() {
     );
 }
 
+fn find_a11y<'a>(node: &'a Value, key: &str) -> Option<&'a Value> {
+    if node.get("key").and_then(Value::as_str) == Some(key) {
+        return Some(node);
+    }
+    node.get("children")
+        .and_then(Value::as_array)?
+        .iter()
+        .find_map(|child| find_a11y(child, key))
+}
+
+fn bring_into_view(rt: &mut Runtime<Studio>, key: &str, width: f32, height: f32) {
+    for _ in 0..40 {
+        let Some((_, y)) = rt.find(key) else {
+            break;
+        };
+        if (80.0..height - 80.0).contains(&y) {
+            break;
+        }
+        rt.wheel(
+            width / 2.0,
+            height / 2.0,
+            if y >= height - 80.0 { -240.0 } else { 240.0 },
+        );
+        rt.frame(1.0 / 60.0);
+    }
+}
+
+/// A renamed part heading names its kind, and a narrow Characters page keeps the name readable.
+#[test]
+fn a_renamed_part_heading_names_its_kind_and_keeps_the_name_readable() {
+    let mut rt = blank_book();
+    press_key(&mut rt, "making-start");
+    press_key(&mut rt, "making-add-ratings");
+    let id = rt.state.book.clone().unwrap();
+    let book = rt.state.books.iter_mut().find(|row| row.id == id).unwrap();
+    book.creation["sections"][1]["title"] = json!("Nerve");
+    rt.invalidate();
+    settle(&mut rt);
+    press_key(&mut rt, "making-sections-1-open");
+
+    let json = rt.accessibility_json();
+    let first = find_a11y(&json, "making-sections-0-open").expect("questions heading");
+    assert_eq!(first["name"], "Character, Questions", "{first}");
+    let renamed = find_a11y(&json, "making-sections-1-open").expect("ratings heading");
+    assert_eq!(
+        renamed["name"], "Nerve, Ratings with points to spend",
+        "{renamed}"
+    );
+    assert!(
+        renamed["states"]
+            .as_array()
+            .is_some_and(|states| states.iter().any(|state| state == "collapsed")),
+        "{renamed}"
+    );
+
+    rt.set_viewport((900.0, 844.0), 1.0);
+    rt.invalidate();
+    settle(&mut rt);
+    bring_into_view(&mut rt, "making-sections-1-open", 900.0, 844.0);
+    let ([hx, _, hw, _], _) = rt
+        .presented("making-sections-1-open")
+        .expect("ratings heading drawn");
+    let name = rt
+        .elements()
+        .into_iter()
+        .find(|el| {
+            el.text.as_deref() == Some("Nerve")
+                && el.rect[0] >= hx - 0.5
+                && el.rect[0] + el.rect[2] <= hx + hw + 0.5
+        })
+        .expect("renamed part title");
+    let kind = rt
+        .elements()
+        .into_iter()
+        .find(|el| el.text.as_deref() == Some("Ratings with points to spend"))
+        .expect("kind beside the renamed title");
+    assert!(
+        name.rect[2] > 40.0,
+        "the part name was squeezed to {} in a {hw}-wide heading",
+        name.rect[2]
+    );
+    assert!(
+        kind.rect[0] + kind.rect[2] <= hx + hw + 0.5,
+        "kind {:?} overflows heading [{hx}, {hw}]",
+        kind.rect
+    );
+    assert!(
+        name.rect[0] + name.rect[2] <= kind.rect[0] + 1.0,
+        "name {:?} overlaps kind {:?}",
+        name.rect,
+        kind.rect
+    );
+}
+
 #[test]
 fn an_unfinished_form_says_what_to_repair() {
     let mut rt = blank_book();
