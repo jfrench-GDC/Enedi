@@ -4,7 +4,7 @@ use crate::{questions, seats};
 
 impl Runner {
     /// The seats an `ask` means, in the order they sit from whoever acts.
-    fn asked_seats(&mut self, ask: &Value) -> Result<Vec<String>, String> {
+    pub(super) fn asked_seats(&mut self, ask: &Value) -> Result<Vec<String>, String> {
         let who = ask["who"].as_str().unwrap_or("");
         let order = seats::order(&self.seating, &self.seats);
         let actor = json_str(&self.top().map["actor"]);
@@ -97,7 +97,7 @@ impl Runner {
         Ok(done)
     }
 
-    fn keep_answers(&mut self, question: &str, answers: Value) {
+    pub(super) fn keep_answers(&mut self, question: &str, answers: Value) {
         self.top_mut().map["locals"][questions::ledger(question)] = answers;
     }
 

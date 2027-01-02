@@ -539,6 +539,10 @@ impl Words<'_> {
             }
             "choice" => {
                 said.extend(["options", "prompt", "participant", "participants", "write"]);
+                let sealed = self.sealed(step);
+                if !sealed.is_empty() {
+                    said.push("sealed");
+                }
                 let who = if given("ask") {
                     said.push("ask");
                     self.seat_asked(&step["ask"])
@@ -583,7 +587,7 @@ impl Words<'_> {
                         listed(&step["write"])
                     ));
                 }
-                line
+                line + &sealed
             }
             "wait" => {
                 said.extend(["kind", "procedure", "optional", "prompt"]);
@@ -629,6 +633,39 @@ impl Words<'_> {
                     line.push_str(&format!(" until {}", amount("stop_when")));
                 }
                 format!("{line} ({})", self.steps(&step["steps"]))
+            }
+            "unseal" => {
+                said.extend(["asked", "whose", "next"]);
+                let next = if step["next"] == true { "next " } else { "" };
+                let whose = if step["whose"] == "self" {
+                    "their own"
+                } else {
+                    "every"
+                };
+                format!("opens {whose} {next}sealed answer to {}", text("asked"))
+            }
+            "each_answer" => {
+                said.extend(["asked", "order", "low_first", "rounds", "steps"]);
+                let low = step["low_first"] == true;
+                let order = match &step["order"] {
+                    Value::Null => "in the order they sit".to_string(),
+                    order => {
+                        let by = match order.get("by") {
+                            Some(by) => self.value(by),
+                            None => "answer".into(),
+                        };
+                        format!("{} {by} first", if low { "lowest" } else { "highest" })
+                    }
+                };
+                let rounds = match step["rounds"] == true {
+                    true => ", one answer from each at a time",
+                    false => "",
+                };
+                format!(
+                    "for each answer to {}, {order}{rounds} ({})",
+                    text("asked"),
+                    self.steps(&step["steps"])
+                )
             }
             "branch" => {
                 said.extend(["when", "then", "else"]);
@@ -1003,6 +1040,42 @@ impl Words<'_> {
         } else {
             lines.join(", then ")
         }
+    }
+
+    /// How a question keeps its answers secret.
+    fn sealed(&self, step: &Value) -> String {
+        let sealed = &step["sealed"];
+        if !sealed.is_object() {
+            return String::new();
+        }
+        let mut line = String::from(", in secret");
+        let (most, least) = crate::commitments::picks(step);
+        if most > 1 {
+            line.push_str(&match least == most {
+                true => format!(", {most} in order"),
+                false => format!(", {least} to {most} in order"),
+            });
+            if sealed["repeat"] == true {
+                line.push_str(" with repeats");
+            }
+        }
+        if sealed["amount"].is_object() {
+            line.push_str(&format!(
+                ", a number from {} to {}",
+                self.value(&sealed["amount"]["from"]),
+                self.value(&sealed["amount"]["to"])
+            ));
+        }
+        if sealed["change"] == true {
+            line.push_str(", changing it until they lock in");
+        }
+        if sealed["tells"] == "nothing" {
+            line.push_str(", without showing who has answered");
+        }
+        if sealed["keep"] == true {
+            line.push_str(", kept sealed until a rule opens it");
+        }
+        line
     }
 
     /// Which seat a question goes to.

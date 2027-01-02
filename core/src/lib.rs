@@ -17,6 +17,7 @@ mod catalogues;
 pub mod character_brief;
 pub mod checks;
 pub mod clocks;
+pub mod commitments;
 mod compiler;
 #[cfg(not(target_arch = "wasm32"))]
 mod connections;

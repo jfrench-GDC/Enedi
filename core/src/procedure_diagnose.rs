@@ -76,6 +76,8 @@ pub const OPS: &[&str] = &[
     "target",
     "reroll",
     "turn",
+    "unseal",
+    "each_answer",
 ];
 const MODES: &[&str] = &["sum", "highest", "lowest", "successes", "pool"];
 const ROUNDS: &[&str] = &["floor", "ceil", "nearest", "even", "zero"];
@@ -1251,10 +1253,11 @@ fn walk_steps(
                             "a written answer is the acting player's own words, with no others to pick",
                         ));
                     }
-                } else if step
-                    .get("options")
-                    .and_then(Value::as_array)
-                    .is_none_or(Vec::is_empty)
+                } else if step["sealed"]["amount"].is_null()
+                    && step
+                        .get("options")
+                        .and_then(Value::as_array)
+                        .is_none_or(Vec::is_empty)
                 {
                     diags.push(diag(&format!("{at}.options"), "a choice needs options"));
                 }
@@ -1335,6 +1338,21 @@ fn walk_steps(
                         );
                     }
                 }
+                if step.get("sealed").is_some() {
+                    for (field, text) in crate::commitments::faults(step) {
+                        diags.push(diag(&format!("{at}.{field}"), text));
+                    }
+                    if let Some(amount) = step["sealed"]["amount"].as_object() {
+                        for key in ["from", "to"] {
+                            let path = format!("{at}.sealed.amount.{key}");
+                            let end = amount.get(key).unwrap_or(&Value::Null);
+                            if end.is_null() || value_type(end, env, &path, diags) != "number" {
+                                diags.push(diag(&path, "give a number"));
+                            }
+                        }
+                    }
+                }
+                crate::commitments::declare(step, env);
                 if step.get("participants").is_some_and(|seats| {
                     seats.as_array().is_none_or(|rows| {
                         rows.len() < 2
@@ -1445,6 +1463,54 @@ fn walk_steps(
                         .and_then(Value::as_array)
                         .map(Vec::as_slice)
                         .unwrap_or(&[]),
+                    env,
+                    assigned,
+                    calls,
+                    &format!("{at}.steps"),
+                    diags,
+                    resources,
+                    procedures,
+                    tracks,
+                );
+            }
+            "unseal" | "each_answer" => {
+                let question = step["asked"].as_str().unwrap_or("");
+                let found = procedures
+                    .values()
+                    .find_map(|row| crate::commitments::asked_by(&row["steps"], question));
+                let kept = found.is_some_and(crate::commitments::keeps);
+                for (field, text) in crate::commitments::reader_faults(step, env, kept) {
+                    diags.push(diag(&format!("{at}.{field}"), text));
+                }
+                let here = env.get(&crate::commitments::rows_name(question)).cloned();
+                let kind = here.or_else(|| Some(crate::commitments::kind(found?).to_string()));
+                let kind = kind.unwrap_or_else(|| "text".into());
+                let mut known = |name: String, kind: String| {
+                    env.insert(name.clone(), kind);
+                    assigned.insert(name);
+                };
+                if let Some(name) = step["as"].as_str().filter(|name| !name.is_empty()) {
+                    known(name.to_string(), kind.clone());
+                    if op == "each_answer" {
+                        known(format!("{name}.place"), "number".into());
+                        known(format!("{name}.tied"), "number".into());
+                    }
+                }
+                if op == "unseal" {
+                    let answers = crate::questions::ANSWERS;
+                    known(question.to_string(), answers.into());
+                    known(crate::questions::ledger(question), answers.into());
+                    known(crate::commitments::rows_name(question), kind);
+                    continue;
+                }
+                if let Some(by) = step["order"].get("by") {
+                    let path = format!("{at}.order.by");
+                    if value_type(by, env, &path, diags) != "number" {
+                        diags.push(diag(&path, "rank the players by a number"));
+                    }
+                }
+                walk_steps(
+                    step["steps"].as_array().map_or(&[], Vec::as_slice),
                     env,
                     assigned,
                     calls,
@@ -2075,7 +2141,10 @@ pub fn step_keys(op: &str) -> Vec<&'static str> {
             "name_as",
             "write",
             "ask",
+            "sealed",
         ],
+        "unseal" => &["asked", "whose", "next"],
+        "each_answer" => &["asked", "order", "low_first", "rounds", "steps"],
         "wait" => &["kind", "procedure", "optional", "prompt"],
         "call" => &["procedure", "inputs", "max_depth"],
         "repeat" => &["max", "steps", "stop_when", "over"],

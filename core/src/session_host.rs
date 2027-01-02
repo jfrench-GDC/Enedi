@@ -920,7 +920,7 @@ fn apply_attached(
     if typed {
         tell_typed(&mut next, connection_id, words);
     }
-    for line in table_facts::told(&applied) {
+    for line in table_facts::told(campaign, &applied) {
         next.transcript.push(json!({
             "connection_id": connection_id, "role": "gm", "text": line, "meta": {"kind": "say"},
         }));
@@ -2133,7 +2133,10 @@ fn learner(campaign: &Value, session: &Value, command: &Value) -> Option<String>
     let begun = session
         .get("pause")
         .filter(|pause| pause.is_object())
-        .and_then(|_| session.pointer("/frames/0/actor"));
+        .and_then(|_| {
+            let begun = session.pointer("/frames/0")?;
+            begun.get("began").or_else(|| begun.get("actor"))
+        });
     let seats = scenario_play::seats(campaign);
     begun
         .into_iter()
@@ -2618,6 +2621,11 @@ fn pressed_answer(campaign: &Value, command: &Value) -> Option<Value> {
     } else if pause["kind"] == "waiting_reaction" {
         answer["choice"] = json!({"reaction": pressed});
     } else {
+        let open = pending_record(campaign)?["decision"].as_str().unwrap_or("");
+        if let Some(choice) = crate::commitments::pressed(pause, open, pressed, command) {
+            answer["choice"] = choice;
+            return Some(answer);
+        }
         let (decision, index) = pressed.strip_prefix("answer-")?.rsplit_once('-')?;
         if pending_record(campaign)?["decision"] != decision {
             return None;
@@ -2797,6 +2805,7 @@ fn visible_result(applied: &Value, campaign: &Value, seat: &str, role: &str) -> 
     let mut result = redact_value(applied, seat, &catalog);
     hide_gm_pause(&mut result);
     crate::questions::hide(&mut result, seat);
+    crate::commitments::hide(&mut result, seat);
     hide_piles(&mut result, campaign, seat);
     if let Some(all) = result.as_object_mut() {
         all.remove("rolled");
@@ -2923,6 +2932,7 @@ pub(crate) fn project_campaign(campaign: &Value, seat: &str, role: &str) -> Valu
     let catalog = fact_catalog(campaign, campaign);
     let mut view = redact_value(campaign, seat, &catalog);
     crate::questions::hide(&mut view, seat);
+    crate::commitments::hide(&mut view, seat);
     hide_piles(&mut view, campaign, seat);
     scenario_play::redact(&mut view, campaign, seat);
     view

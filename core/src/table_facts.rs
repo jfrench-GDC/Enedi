@@ -317,13 +317,15 @@ fn fell_short(roll: &Value) -> bool {
     matches!((number("total"), number("against")), (Some(total), Some(against)) if total < against)
 }
 
-/// The words an author wrote for what a rule just did, which the table reads.
-pub(crate) fn told(applied: &Value) -> Vec<String> {
-    rows(applied, "events")
+/// The words an author wrote for what a rule just did, which the table reads,
+/// after any sealed answers that it opened.
+pub(crate) fn told(campaign: &Value, applied: &Value) -> Vec<String> {
+    let opened = crate::commitments::told(applied, |seat| seat_name(campaign, seat));
+    let said = rows(applied, "events")
         .filter(|event| event["id"] == "say" && event["for"] == "narrative")
         .map(|event| text(&event["payload"], "text").trim().to_string())
-        .filter(|words| !words.is_empty())
-        .collect()
+        .filter(|words| !words.is_empty());
+    opened.into_iter().chain(said).collect()
 }
 
 /// What a command did, by its name on the desk.
@@ -444,7 +446,7 @@ pub(crate) fn remember_press(
             format!("{foe}: {}", text(&event["payload"], "text"))
         })
         .collect::<Vec<_>>());
-    entry["said"] = json!(told(applied));
+    entry["said"] = json!(told(before, applied));
     let empty = |key: &str| entry[key].as_array().is_none_or(Vec::is_empty);
     if text(&entry, "did").is_empty() && ["rolls", "changes", "foes", "said"].into_iter().all(empty)
     {
