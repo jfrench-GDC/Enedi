@@ -1,8 +1,8 @@
 # Visual baselines
 
-Screenshot comparison is not wired into CI yet. Agents still capture and look.
+`cargo enedi quality capture-studio` draws Studio's pages into `build/quality/studio`. Look at them, then `approve-studio` keeps them here in `studio/` at a quarter of their size, and `verify-visual` compares later pages with them. CI does not run it, and agents still capture and look.
 
-Native Studio already renders headless PNGs from ignored tests in `studio/src/main.rs`. They write to `/tmp`, not into this folder.
+Native Studio already renders headless PNGs from ignored tests in `studio/src/main.rs`. Apart from `shoot_platform_tour`, which the commands above use, they write to `/tmp`.
 
 ```sh
 cd studio
