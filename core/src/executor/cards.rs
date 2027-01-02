@@ -95,6 +95,7 @@ impl Runner {
         let key = piles::stored_key(&self.doc, &self.zones, hand, actor);
         let name = json_str(&step["cards"]["picked"]);
         let picked = self.top().map["locals"][selection::ledger(&name)].clone();
+        self.lies_in(&key, &selection::rows(&picked, &step["cards"]))?;
         let held = self.zones.get_mut(&key).and_then(Value::as_array_mut);
         let held = held.ok_or("That card is not in your hand")?;
         card_moves::take(held, &selection::rows(&picked, &step["cards"]))?;
@@ -190,8 +191,8 @@ impl Runner {
                 .to_string()
         };
         let laid = card_layouts::placed(&group, layer, number);
-        for card in laid.iter().filter(|card| cards.contains(&card_id(card))) {
-            self.record_zone(&hand, &table, card);
+        for card in &cards {
+            self.record_zone(&hand, &table, &json!(card));
         }
         if let Some(pile) = pile.as_array_mut() {
             let at = pile.iter().position(|card| card["group"] == number);
@@ -251,6 +252,7 @@ impl Runner {
             let mut held = held.cloned().unwrap_or_default();
             let mut cards = if let Some(name) = step["cards"]["picked"].as_str() {
                 let picked = &self.top().map["locals"][selection::ledger(name)];
+                self.lies_in(&source, &selection::rows(picked, &step["cards"]))?;
                 card_moves::take(&mut held, &selection::rows(picked, &step["cards"]))?
             } else {
                 let count = first.unwrap_or(held.len()).min(held.len());
@@ -267,12 +269,12 @@ impl Runner {
             let cards: Vec<Value> = cards.into_iter().map(card_moves::plain).collect();
             let count = cards.len();
             // Whoever deals to another player learns no more than that a card went.
-            let seen = |zone: &str| {
+            // A card that goes from one hidden pile to another is nobody else's business.
+            let open = |zone: &str| {
                 let zone = piles::zone_meta(&self.doc, zone);
-                zone.is_none_or(|zone| piles::visible(zone, &actor, false))
+                zone.is_none_or(|zone| !matches!(zone["visibility"].as_str(), Some("gm" | "owner")))
             };
-            let apart = seat != actor && self.kept_apart(&to);
-            let unseen = !seen(&from) && (!seen(&to) || apart);
+            let unseen = !open(&from) && !open(&to);
             for card in cards {
                 if self.pile_full(&to, &seat) {
                     return Err("There is no room there for those cards".into());
@@ -293,10 +295,13 @@ impl Runner {
         Ok("next")
     }
 
-    /// Whether each player has a pile here that the others cannot see.
-    fn kept_apart(&self, zone: &str) -> bool {
-        let zone = piles::zone_meta(&self.doc, zone);
-        zone.is_some_and(|zone| piles::personal(zone) && zone["visibility"] == "owner")
+    /// Refuse cards that were picked from another pile and still lie there.
+    fn lies_in(&self, pile: &str, rows: &[&Value]) -> Result<(), String> {
+        let astray = |row: &&Value| card_moves::elsewhere(row, pile, &self.zones);
+        match rows.iter().any(astray) {
+            true => Err("That card lies in another pile".into()),
+            false => Ok(()),
+        }
     }
 
     /// Note that a card moved, without which card it was.

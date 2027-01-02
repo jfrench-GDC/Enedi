@@ -230,7 +230,7 @@ impl Runner {
             if let Some(zone) = source.strip_prefix("zone.") {
                 let key = crate::piles::stored_key(&self.doc, &self.zones, zone, &by);
                 let held = self.zones.get(&key).and_then(Value::as_array);
-                piles.extend(held.into_iter().flatten().cloned());
+                piles.push((key, held.cloned().unwrap_or_default()));
             }
         }
         crate::card_moves::remember(&mut rows, &piles);

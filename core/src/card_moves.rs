@@ -40,6 +40,9 @@ fn named(row: &Value) -> (&str, &str) {
 
 /// Which copy of its card a handle names, counted from 0.
 fn copy_of(row: &Value) -> usize {
+    if let Some(copy) = row["copy"].as_u64() {
+        return copy as usize;
+    }
     let (handle, value) = named(row);
     let copy = handle
         .strip_prefix(value)
@@ -48,20 +51,38 @@ fn copy_of(row: &Value) -> usize {
     copy.max(1) - 1
 }
 
-/// Write down how each picked card lay in the piles it was picked from, so that the
-/// very same copy is found again after other copies have come or gone.
-pub fn remember(rows: &mut [Value], piles: &[Value]) {
+/// Write down in which pile each picked card lay and how, so that the very same copy is
+/// found again after other copies have come or gone. Its handle counts through all the
+/// piles it was picked from, and what is kept counts in its own.
+pub fn remember(rows: &mut [Value], piles: &[(String, Vec<Value>)]) {
     for row in rows.iter_mut().filter(|row| row["kind"] == "card") {
-        let (copy, value) = (copy_of(row), named(row).1);
-        let same: Vec<&Value> = (piles.iter())
-            .filter(|card| card_id(card) == value)
-            .collect();
-        if let (true, Some(card)) = (row["lay"].is_null(), same.get(copy)) {
-            let (card, copies) = ((*card).clone(), same.len());
-            row["lay"] = card;
-            row["copies"] = json!(copies);
+        if !row["lay"].is_null() {
+            continue;
+        }
+        let (mut copy, value) = (copy_of(row), named(row).1.to_string());
+        for (name, pile) in piles {
+            let same: Vec<&Value> = pile.iter().filter(|card| card_id(card) == value).collect();
+            if let Some(card) = same.get(copy) {
+                row["lay"] = (*card).clone();
+                row["copies"] = json!(same.len());
+                row["copy"] = json!(copy);
+                row["in"] = json!(name);
+                break;
+            }
+            copy -= same.len();
         }
     }
+}
+
+/// Whether a card was picked from another pile than this one, and still lies there.
+pub fn elsewhere(row: &Value, pile: &str, zones: &serde_json::Map<String, Value>) -> bool {
+    let Some(own) = row["in"].as_str().filter(|own| *own != pile) else {
+        return false;
+    };
+    let held = zones.get(own).and_then(Value::as_array);
+    let same = held.into_iter().flatten();
+    let same = same.filter(|card| card_id(card) == named(row).1).count() as u64;
+    row["copies"].as_u64().is_some_and(|copies| same >= copies)
 }
 
 /// Take the picked cards out of a pile, in the order they were picked. While a pile
@@ -236,7 +257,7 @@ mod tests {
         let worn = json!({"id": "coat", "exhausted": true});
         let all = [json!("coat"), json!("coat"), worn.clone(), json!("coat")];
         let mut rows = vec![json!({"id": "coat#3", "value": "coat", "kind": "card"})];
-        remember(&mut rows, &all);
+        remember(&mut rows, &[("rack".into(), all.to_vec())]);
         let mut pile = vec![json!("coat"), worn.clone(), json!("coat")];
         assert_eq!(take(&mut pile, &[&rows[0]]).unwrap(), [worn]);
         assert_eq!(pile, ["coat", "coat"]);
@@ -249,6 +270,33 @@ mod tests {
             "copies": 4})],
         );
         assert_eq!(taken.unwrap(), [worn]);
+    }
+
+    #[test]
+    fn a_copy_from_a_second_pile_is_counted_there() {
+        let worn = json!({"id": "coat", "exhausted": true});
+        let rack = vec![json!("coat"), json!("hat")];
+        let chest = vec![json!("coat"), worn.clone()];
+        let mut rows = vec![json!({"id": "coat#3", "value": "coat", "kind": "card"})];
+        remember(
+            &mut rows,
+            &[
+                ("rack".into(), rack.clone()),
+                ("chest".into(), chest.clone()),
+            ],
+        );
+        assert_eq!(
+            (&rows[0]["in"], &rows[0]["copy"]),
+            (&json!("chest"), &json!(1))
+        );
+        let mut pile = chest.clone();
+        assert_eq!(take(&mut pile, &[&rows[0]]).unwrap(), [worn]);
+        // While it lies in the chest, a coat on the rack is not the one that was picked.
+        let zones = json!({"rack": rack, "chest": chest});
+        let zones = zones.as_object().unwrap();
+        assert!(elsewhere(&rows[0], "rack", zones) && !elsewhere(&rows[0], "chest", zones));
+        let zones = json!({"rack": rack, "chest": pile});
+        assert!(!elsewhere(&rows[0], "rack", zones.as_object().unwrap()));
     }
 
     #[test]
