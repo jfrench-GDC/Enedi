@@ -223,8 +223,8 @@ impl Runner {
                 ..Limits::default()
             };
             let mover = self.mover(&table, &token, limits);
-            let last = walk.taken + 1 == walk.path.len();
-            let Ok(taken) = table.take(&walk.piece, &mover, &next, last) else {
+            let ends = (walk.taken == 0, walk.taken + 1 == walk.path.len());
+            let Ok(taken) = table.take(&walk.piece, &mover, &next, ends) else {
                 walk.off(&table, &token, When::Stops, &at, None);
                 walk.stopped = true;
                 continue;

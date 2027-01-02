@@ -72,6 +72,30 @@ pub struct Board {
     pub happens: Vec<Happening>,
 }
 
+impl Board {
+    /// Every edge and link, with those that the copies repeat. A copy names its
+    /// own by the copy's id, a dot and the id of the one it repeats.
+    pub fn crossings(&self) -> Vec<Link> {
+        let own = || self.edges.iter().chain(&self.links);
+        let mut all: Vec<Link> = own().cloned().collect();
+        for copy in &self.copies {
+            let there = |place: &str| {
+                let (layout, spot) = place.split_once('/')?;
+                (layout == copy.of).then(|| format!("{}/{spot}", copy.id))
+            };
+            all.extend(own().filter_map(|link| {
+                Some(Link {
+                    id: format!("{}.{}", copy.id, link.id),
+                    from: there(&link.from)?,
+                    to: there(&link.to)?,
+                    ..link.clone()
+                })
+            }));
+        }
+        all
+    }
+}
+
 /// A rule that runs when a piece moves somewhere. It looks at one place or one
 /// crossing, at every place with a tag, or, with neither, at all of them.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]

@@ -356,3 +356,36 @@ fn a_copied_layout_is_on_the_board_that_players_see() {
     let ids: Vec<&str> = shown.rows().iter().map(|row| row["id"].s()).collect();
     assert_eq!(ids, ["floor", "upstairs"]);
 }
+
+#[test]
+fn a_copied_layout_has_crossings_of_its_own() {
+    let mut board = yard();
+    board["copies"] = json!([{"id": "upstairs", "of": "floor"}]);
+    board["edges"][0]["marks"] = json!(["toll"]);
+    board["edges"][0]["open"] = json!(false);
+    board["pieces"][0]["start"] = json!(["upstairs/1,1", "upstairs/1,2"]);
+    board["happens"] = json!([happens("crosses", json!({"tag": "toll"}), "pay")]);
+    let mut lift = gate("open");
+    lift["crossing"] = json!("upstairs.gate");
+    let rows = json!([
+        action("lift", json!([lift]), json!({})),
+        action("walk", json!([go(json!({"spaces": lit(1)}))]), json!({})),
+        tally("pay", 1),
+    ]);
+    let table = two_seats(&crossing(rows, board));
+    let shut = || {
+        let crossings = table.view("ada")["boards"][0]["crossings"].clone();
+        let rows = crossings.rows().iter().filter(|row| row["open"] == false);
+        rows.map(|row| row["id"].s().to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(shut(), ["gate", "upstairs.gate"]);
+    table.play("lift", "ada", json!({}));
+    assert_eq!(shut(), ["gate"]);
+    table.play("walk", "ada", json!({}));
+    let to = keys(&table.answers("ada"));
+    let to = to.rows().iter().find(|row| row.s().contains("B1"));
+    table.answer(to.unwrap().s(), "ada");
+    assert_eq!(table.balance("tally", "ada"), 1);
+    table.proof();
+}

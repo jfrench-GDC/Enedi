@@ -448,19 +448,20 @@ impl Map {
     /// Checks one path in order, exactly as it was given. It is never swapped for
     /// a cheaper one. A refusal names the step that failed.
     pub fn walk(&self, mover: &Mover, from: &Position, path: &[Step]) -> Result<Arrival, Refusal> {
-        self.follow(mover, from, path, true)
+        self.follow(mover, from, path, (true, true))
     }
 
-    /// One crossing of a longer way. The piece need only be able to stop where
-    /// the last one leads.
+    /// One crossing of a longer way. `ends` says whether it is the first one, and
+    /// the last one. The piece must be able to go on from where every other one
+    /// starts, and to stop where the last one leads.
     pub fn cross(
         &self,
         mover: &Mover,
         from: &Position,
         step: &Step,
-        last: bool,
+        ends: (bool, bool),
     ) -> Result<Arrival, Refusal> {
-        self.follow(mover, from, std::slice::from_ref(step), last)
+        self.follow(mover, from, std::slice::from_ref(step), ends)
     }
 
     fn follow(
@@ -468,7 +469,7 @@ impl Map {
         mover: &Mover,
         from: &Position,
         path: &[Step],
-        ends: bool,
+        (first, last): (bool, bool),
     ) -> Result<Arrival, Refusal> {
         let going = Going::new(self, mover)?;
         let mut at = self.start(from)?;
@@ -494,7 +495,7 @@ impl Map {
         let mut previous = None;
         for (n, step) in path.iter().enumerate() {
             let fail = |refusal: Refusal| refusal.at(n);
-            if n > 0 {
+            if n > 0 || !first {
                 going.passes(at).map_err(fail)?;
             }
             let to = self.place(&step.to).map_err(fail)?;
@@ -523,7 +524,7 @@ impl Map {
             previous = Some(at);
             at = to;
         }
-        if ends {
+        if last {
             going
                 .stops(at)
                 .map_err(|refusal| refusal.at(path.len() - 1))?;

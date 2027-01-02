@@ -304,10 +304,10 @@ impl Table {
 
     /// The crossings with a name that a way uses, or the places it goes through.
     fn route(&self, arrival: &Arrival) -> String {
-        let links = || self.board.edges.iter().chain(&self.board.links);
+        let links = self.board.crossings();
         let crossed = arrival.path.iter().filter_map(|step| {
             let by = step.by.as_deref()?;
-            let link = links().find(|link| link.id == by)?;
+            let link = links.iter().find(|link| link.id == by)?;
             Some(crossing_name(&self.board, link))
         });
         let mut through: Vec<String> = crossed.collect();
@@ -330,8 +330,8 @@ impl Table {
             .place(place)
             .ok()
             .map(|at| &self.map.places[at].spot);
-        let links = || self.board.edges.iter().chain(&self.board.links);
-        let link = by.and_then(|by| links().find(|link| link.id == by));
+        let links = self.board.crossings();
+        let link = by.and_then(|by| links.iter().find(|link| link.id == by));
         let (id, tags) = match when {
             When::Crosses => (by, link.map(|link| &link.marks)),
             _ => (Some(place), spot.map(|spot| &spot.tags)),
@@ -357,12 +357,12 @@ impl Table {
         token: &str,
         mover: &Mover,
         step: &Step,
-        last: bool,
+        (first, last): (bool, bool),
     ) -> Result<Arrival, String> {
         let row = self.kept.pieces.iter_mut().find(|row| row.id == token);
         let row = row.ok_or("That piece is not on this board")?;
         let from = row.at.clone().ok_or("That piece is not on this board")?;
-        let taken = self.map.cross(mover, &from, step, last);
+        let taken = self.map.cross(mover, &from, step, (first, last));
         let taken = taken.map_err(|why| why.message)?;
         row.at = Some(Position::Place(taken.place.clone()));
         Ok(taken)
@@ -377,8 +377,8 @@ impl Table {
 
     /// Open a crossing, close it, or whichever it is not.
     pub fn open(&mut self, id: &str, how: &str) -> Result<bool, String> {
-        let mut links = self.board.edges.iter().chain(&self.board.links);
-        let link = links.find(|link| link.id == id);
+        let links = self.board.crossings();
+        let link = links.iter().find(|link| link.id == id);
         let link = link.ok_or("This board has no such crossing")?;
         let kept = self.kept.crossings.entry(id.to_string()).or_default();
         let open = match how {
@@ -399,8 +399,8 @@ impl Table {
             json!({"id": token.id, "name": name, "owner": token.owner, "whose": owner,
                 "at": token.at, "place": self.place_of(token)})
         });
-        let crossings = self.board.edges.iter().chain(&self.board.links);
-        let crossings = crossings.map(|link| {
+        let crossings = self.board.crossings();
+        let crossings = crossings.iter().map(|link| {
             let change = self.kept.crossings.get(&link.id);
             let open = change.and_then(|row| row.open).unwrap_or(link.open);
             json!({"id": link.id, "name": crossing_name(&self.board, link), "from": link.from,
@@ -454,8 +454,11 @@ pub fn part_name(document: &Value, step: &Value, key: &str) -> String {
             Some(or_id(&stock.name, id).to_string())
         }
         _ => {
-            let mut links = board.edges.iter().chain(&board.links);
-            Some(crossing_name(&board, links.find(|link| link.id == id)?))
+            let links = board.crossings();
+            Some(crossing_name(
+                &board,
+                links.iter().find(|link| link.id == id)?,
+            ))
         }
     });
     found.unwrap_or_else(|| id.to_string())
@@ -595,9 +598,9 @@ pub fn faults(document: &Value) -> Faults {
             let mut wrong = |field: &str, text: &str| {
                 out.push((format!("{at}.{field}"), text.into()));
             };
-            let mut links = board.edges.iter().chain(&board.links);
+            let links = board.crossings();
             let found = row.at.as_ref().is_none_or(|id| match row.when {
-                When::Crosses => links.any(|link| link.id == *id),
+                When::Crosses => links.iter().any(|link| link.id == *id),
                 _ => map.place(id).is_ok(),
             });
             if !found {
@@ -681,7 +684,9 @@ fn step_fault(document: &Value, step: &Value) -> Vec<(&'static str, &'static str
             }
         }
         Some("crossing") => {
-            if !has("edges", "crossing") && !has("links", "crossing") {
+            let links = Board::deserialize(board).map(|board| board.crossings());
+            let known = |id: &str| links.iter().flatten().any(|link| link.id == id);
+            if !step["crossing"].as_str().is_some_and(known) {
                 out.push(("crossing", "choose a crossing of this board"));
             }
             if !step["open"]
