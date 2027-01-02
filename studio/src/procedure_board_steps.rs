@@ -28,12 +28,13 @@ pub(super) fn fresh(doc: &serde_json::Map<String, Value>, name: &str) -> Value {
 
 /// What a move leaves for later steps, and what an author calls each.
 pub(super) fn bind(step: &Value, known: &mut Bindings) {
-    let Some(name) = name_of(step).filter(|name| !name.is_empty() && step["do"] == "move") else {
+    let Some(name) = name_of(step).filter(|name| !name.is_empty()) else {
         return;
     };
     let called = pretty(name);
-    for (part, kind) in play::GIVES {
+    for &(part, kind) in play::gives(step) {
         let label = match part {
+            "" if step["do"] != "move" => format!("{called}: it is open now"),
             "" => format!("{called}: it moved"),
             ".spent" => format!("{called}: movement used"),
             ".spaces" => format!("{called}: places crossed"),

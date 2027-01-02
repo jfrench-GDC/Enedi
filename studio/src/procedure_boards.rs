@@ -29,7 +29,17 @@ const BLOCKS: &[(&str, &str)] = &[
         "Others can neither pass it nor share its place",
     ),
 ];
-const SIDES: [(i64, i64); 4] = [(0, -1), (1, 0), (0, 1), (-1, 0)];
+/// Every cell around one, straight ones first.
+const AROUND: [(i64, i64); 8] = [
+    (0, -1),
+    (1, 0),
+    (0, 1),
+    (-1, 0),
+    (1, -1),
+    (1, 1),
+    (-1, 1),
+    (-1, -1),
+];
 
 /// A press that keeps its own width instead of filling the card.
 fn act(k: &Kit, words: &str, key: String, on_press: impl Fn(&mut Studio) + 'static) -> El {
@@ -130,7 +140,8 @@ fn edge_between(board: &Value, a: &str, b: &str) -> Option<usize> {
 fn neighbours(layout: &Value, cell: (i64, i64)) -> Vec<(i64, i64)> {
     let most = |key: &str| layout["shape"][key].as_i64().unwrap_or(0);
     let (columns, down) = (most("columns"), most("rows"));
-    SIDES
+    let corners = layout["shape"]["diagonals"].as_str().unwrap_or("no") != "no";
+    AROUND[..if corners { 8 } else { 4 }]
         .iter()
         .map(|(x, y)| (cell.0 + x, cell.1 + y))
         .filter(|(x, y)| (1..=columns).contains(x) && (1..=down).contains(y))
@@ -383,6 +394,14 @@ fn model(board: &Value) -> Option<boards::Board> {
     serde_json::from_value(board.clone()).ok()
 }
 
+/// The place that was pressed on this board, and on no other.
+fn pressed(s: &Studio, board: &Value) -> String {
+    let now = focus(s, PLACE);
+    let id = board["id"].as_str().unwrap_or("");
+    let place = now.strip_prefix(id).and_then(|now| now.strip_prefix('|'));
+    place.unwrap_or("").to_string()
+}
+
 /// The board as the table would show it before anyone has moved.
 fn picture(s: &Studio, k: &Kit, board: &Value, at: &str) -> El {
     let doc = json!({"boards": [board]});
@@ -401,7 +420,7 @@ fn picture(s: &Studio, k: &Kit, board: &Value, at: &str) -> El {
             }
         }
     }
-    let now = focus(s, PLACE);
+    let now = pressed(s, board);
     let model = model(board);
     let mut spots = BTreeMap::new();
     for layout in rows_of(&board["layouts"]) {
@@ -413,7 +432,8 @@ fn picture(s: &Studio, k: &Kit, board: &Value, at: &str) -> El {
                 let says = model
                     .as_ref()
                     .map_or_else(|| place.clone(), |board| play::place_name(board, &place));
-                let (chosen, pick) = (now == place, place.clone());
+                let board_id = board["id"].as_str().unwrap_or("");
+                let (chosen, pick) = (now == place, format!("{board_id}|{place}"));
                 let press = Rc::new(move |s: &mut Studio| {
                     s.drafts.retain(|key, _| !key.starts_with("@play-text:"));
                     remember(s, PLACE, &pick);
@@ -551,7 +571,7 @@ fn happening(s: &Studio, k: &Kit, doc: &Value, board: &Value, path: &str, at: us
                 .into_iter()
                 .map(|tag| (format!("tag:{tag}"), format!("a place marked {tag}"))),
         );
-        let now = focus(s, PLACE);
+        let now = pressed(s, board);
         for place in [text("at"), now] {
             let id = format!("at:{place}");
             if !place.is_empty() && !places.iter().any(|(have, _)| *have == id) {
@@ -699,7 +719,7 @@ fn card(s: &Studio, k: &Kit, doc: &Value, rows: &[Value], at: usize) -> El {
             ));
     }
     body = body.child(picture(s, k, board, &at.to_string()));
-    let place = focus(s, PLACE);
+    let place = pressed(s, board);
     let on_board = model(board)
         .and_then(|board| boards::Map::new(&board, &boards::Live::default()).ok())
         .is_none_or(|map| map.neighbours(&place).is_ok());

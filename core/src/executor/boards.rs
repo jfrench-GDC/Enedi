@@ -36,6 +36,10 @@ impl Runner {
                 self.keep_board(&table);
                 let now = if open { "opens" } else { "closes" };
                 self.line_top("board", &format!("{id} {now}"));
+                if let Some(name) = step["as"].as_str().filter(|name| !name.is_empty()) {
+                    let open = json!(open);
+                    self.bind(name, open, "boolean", "procedure", "temporary", "public");
+                }
                 Ok("next")
             }
             _ => Err("Choose what happens on the board".into()),

@@ -71,6 +71,13 @@ fn a_blank_book_moves_a_piece_and_shuts_a_crossing() {
         json!([{"id": "rule", "when": "stops", "tag": "mud", "piece": "piece",
             "procedure": "action-1"}])
     );
+    // Another board has the same squares, and a press belongs to one of them.
+    a.click("play-boards-add");
+    a.click("play-boards-1-layouts-0-shape-diagonals-free");
+    a.click("board-1-at-floor/2,2");
+    assert!(a.shows("play-boards-1-edge-floor-1,1"), "a corner is a way");
+    assert!(!a.shows("play-boards-0-edge-floor-1,2"));
+    a.click("play-boards-1-remove");
     // Taken off again, it leaves nothing behind.
     a.click("play-boards-0-happens-0-remove");
     assert!(a.doc()["boards"][0]["happens"].is_null());

@@ -32,6 +32,14 @@ pub const GIVES: [(&str, &str); 4] = [
     (".spaces", "number"),
 ];
 
+/// What a step keeps: everything about a move, or whether a crossing is open now.
+pub fn gives(step: &Value) -> &'static [(&'static str, &'static str)] {
+    match step["do"] == "move" {
+        true => &GIVES,
+        false => &GIVES[..1],
+    }
+}
+
 /// A piece as a table keeps it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -392,9 +400,19 @@ impl Table {
             json!({"id": link.id, "name": crossing_name(&self.board, link), "from": link.from,
                 "to": link.to, "open": open})
         });
+        let copies = self.board.copies.iter().filter_map(|copy| {
+            let of = self.board.layouts.iter().find(|row| row.id == copy.of)?;
+            let (id, name) = (copy.id.clone(), String::new());
+            Some(Layout {
+                id,
+                name,
+                ..of.clone()
+            })
+        });
+        let layouts = self.board.layouts.iter().cloned().chain(copies);
         json!({
             "id": self.board.id, "name": or_id(&self.board.name, &self.board.id),
-            "layouts": self.board.layouts, "pieces": pieces.collect::<Vec<_>>(),
+            "layouts": layouts.collect::<Vec<_>>(), "pieces": pieces.collect::<Vec<_>>(),
             "crossings": crossings.collect::<Vec<_>>(),
         })
     }

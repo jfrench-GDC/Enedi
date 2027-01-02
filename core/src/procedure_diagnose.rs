@@ -1610,8 +1610,8 @@ fn walk_steps(
                     }
                 }
                 if let Some(name) = step["as"].as_str() {
-                    for (part, kind) in crate::boards::play::GIVES {
-                        env.insert(format!("{name}{part}"), kind.into());
+                    for (part, kind) in crate::boards::play::gives(step) {
+                        env.insert(format!("{name}{part}"), (*kind).into());
                         assigned.insert(format!("{name}{part}"));
                     }
                 }

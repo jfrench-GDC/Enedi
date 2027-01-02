@@ -328,3 +328,31 @@ fn a_board_names_a_rule_that_is_missing() {
     assert!(said.contains("choose the rule that runs"), "{said}");
     assert!(said.contains("choose a crossing of this board"), "{said}");
 }
+
+#[test]
+fn a_step_that_turns_a_crossing_says_whether_it_is_open() {
+    let turn = merged(gate("switch"), json!({"as": "gate"}));
+    let then = branch(
+        ref_to("gate"),
+        json!([adjust("tally", 1, json!({}))]),
+        json!([adjust("tally", 10, json!({}))]),
+    );
+    let rows = json!([action("turn-gate", json!([turn, then]), json!({}))]);
+    let table = two_seats(&crossing(rows, yard()));
+    table.play("turn-gate", "ada", json!({}));
+    assert_eq!(table.balance("tally", "ada"), 10);
+    table.play("turn-gate", "ada", json!({}));
+    assert_eq!(table.balance("tally", "ada"), 11);
+    table.proof();
+}
+
+#[test]
+fn a_copied_layout_is_on_the_board_that_players_see() {
+    let mut board = yard();
+    board["copies"] = json!([{"id": "upstairs", "of": "floor"}]);
+    let rows = json!([action("walk", json!([go(json!({}))]), json!({}))]);
+    let table = two_seats(&crossing(rows, board));
+    let shown = table.view("ada")["boards"][0]["layouts"].clone();
+    let ids: Vec<&str> = shown.rows().iter().map(|row| row["id"].s()).collect();
+    assert_eq!(ids, ["floor", "upstairs"]);
+}

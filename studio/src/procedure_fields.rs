@@ -257,7 +257,7 @@ pub(super) fn entries(op: &str) -> &'static [Entry] {
         "board" => &[
             entry!("do", "What happens", Special),
             entry!("prompt", "Words the player sees", Words),
-            entry!("as", "Name of this move", Name),
+            entry!("as", "Name of the result", Name),
         ],
         "turn" => &[
             entry!("do", "What happens", Special),
