@@ -6,7 +6,7 @@ use super::{
 };
 use crate::journeys::chains::LONGEST_SETTLE;
 use crate::journeys::state::{self, Guard, State, Table};
-use crate::journeys::{Effect, Journeys, Who};
+use crate::journeys::{Cost, Effect, Journeys, Who};
 use serde_json::{json, Value};
 use std::rc::Rc;
 
@@ -253,7 +253,7 @@ impl Runner {
     }
 
     /// Ask the acting seat for one of `options`. `None` means the table waits.
-    fn ask(
+    pub(super) fn ask(
         &mut self,
         step: &Value,
         options: &[(String, String)],
@@ -338,6 +338,8 @@ impl Runner {
                 self.apply_effects(&book, &row.gives, &actor, None, 0)?;
             }
             "say" => self.tell(&text("text")),
+            "ruling" => return self.op_ruling(&book, step),
+            "tell" => return self.op_tell(&book, step),
             "count" => {
                 let slot = state::nested(&mut self.journey, "done", &actor);
                 if !slot.is_object() {
@@ -524,7 +526,7 @@ impl Runner {
     }
 
     /// Words the author wrote, shown to the table once this resolves.
-    fn tell(&mut self, words: &str) {
+    pub(super) fn tell(&mut self, words: &str) {
         if !words.trim().is_empty() {
             self.events
                 .push(json!({"id": "say", "for": "narrative", "payload": {"text": words}}));
@@ -1070,16 +1072,7 @@ impl Runner {
         let Some(chosen) = defences.into_iter().find(|row| row.deed.id == picked) else {
             return Ok("next");
         };
-        for cost in &chosen.deed.cost {
-            let due = cost
-                .when
-                .as_ref()
-                .is_none_or(|need| state::met(book, self, actor, &foe, need));
-            if due {
-                self.adjust_top(&cost.resource, actor, -cost.amount, "cost", false, None)?;
-                self.spent += cost.amount;
-            }
-        }
+        self.pay_costs(book, &chosen.deed.cost, actor)?;
         if chosen.deed.limit > 0 {
             self.op_journey(&json!({"do": "count", "deed": chosen.deed.id}))?;
         }
@@ -1087,16 +1080,31 @@ impl Runner {
         Ok("next")
     }
 
-    fn can_pay(&self, book: &Journeys, costs: &[crate::journeys::Cost], actor: &str) -> bool {
+    /// The costs whose own condition holds.
+    pub(super) fn due<'a>(&self, book: &Journeys, costs: &'a [Cost], actor: &str) -> Vec<&'a Cost> {
+        let facing = self.facing();
+        let holds = |need: &_| state::met(book, self, actor, &facing, need);
+        let due = |cost: &&Cost| cost.when.as_ref().is_none_or(holds);
+        costs.iter().filter(due).collect()
+    }
+
+    pub(super) fn pay_costs(
+        &mut self,
+        book: &Journeys,
+        costs: &[Cost],
+        actor: &str,
+    ) -> Result<(), String> {
+        for cost in self.due(book, costs, actor) {
+            self.adjust_top(&cost.resource, actor, -cost.amount, "cost", false, None)?;
+            self.spent += cost.amount;
+        }
+        Ok(())
+    }
+
+    pub(super) fn can_pay(&self, book: &Journeys, costs: &[Cost], actor: &str) -> bool {
         let mut totals: std::collections::BTreeMap<&str, i64> = Default::default();
-        for cost in costs {
-            let due = cost
-                .when
-                .as_ref()
-                .is_none_or(|need| state::met(book, self, actor, &self.facing(), need));
-            if due {
-                *totals.entry(&cost.resource).or_default() += cost.amount;
-            }
+        for cost in self.due(book, costs, actor) {
+            *totals.entry(&cost.resource).or_default() += cost.amount;
         }
         totals.into_iter().all(|(resource, need)| {
             let floor = self

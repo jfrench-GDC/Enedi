@@ -1204,6 +1204,31 @@ impl Words<'_> {
                 said.push("resources");
                 format!("gives back {}", listed(&step["resources"]))
             }
+            "ruling" => {
+                said.extend(["part", "attempt"]);
+                match step["part"].as_str().unwrap_or("") {
+                    "intent" => "asks what the player tries",
+                    "test" => "rules which test fits",
+                    "level" => "rules how hard it is",
+                    "stakes" => "rules what is at stake",
+                    "agree" => "asks whether the player goes through with it",
+                    "again" => "goes by an earlier ruling",
+                    _ => "keeps the ruling",
+                }
+                .into()
+            }
+            "tell" => {
+                said.extend(["part", "scene"]);
+                match step["part"].as_str().unwrap_or("") {
+                    "add" => "asks what the player adds to the story",
+                    "which" => "asks what the player puts another way",
+                    "words" => "asks for the player's own words",
+                    "when" => "asks when it happens",
+                    "agree" => "asks whether the others agree",
+                    _ => "keeps it once it is agreed",
+                }
+                .into()
+            }
             "count" => {
                 said.push("deed");
                 "counts this use".into()

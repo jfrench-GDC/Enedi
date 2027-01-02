@@ -83,6 +83,7 @@ mod shell;
 mod stats;
 mod stats_jobs;
 mod store;
+mod story_lines;
 mod table;
 #[cfg(not(feature = "native"))]
 #[path = "web/ureq.rs"]

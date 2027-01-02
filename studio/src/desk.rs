@@ -3914,7 +3914,10 @@ fn authored_journey(k: &Kit, authored: &Value) -> Option<El> {
         ("Carrying", items),
         ("On you", upon),
         ("Foes here", foes),
-    ] {
+    ]
+    .into_iter()
+    .chain(crate::story_lines::lines(journey))
+    {
         if !lines.is_empty() {
             column = column.child(shell::kicker(k, title));
         }

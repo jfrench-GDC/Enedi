@@ -17,6 +17,9 @@ mod responses;
 mod selection;
 mod watch;
 
+mod scenes;
+mod telling;
+
 pub(crate) use journey::FOE_WAITS;
 pub(crate) use selection::fresh_question;
 
@@ -3487,8 +3490,9 @@ impl Runner {
             }
         };
         if self.top().map["procedure"].get("journey").is_some() {
+            // What a player writes, and what a GM settles, is checked above.
             let offered = step.get("options").and_then(Value::as_array);
-            if !offered.into_iter().flatten().any(|row| row["id"] == value) {
+            if offered.is_some_and(|rows| !rows.iter().any(|row| row["id"] == value)) {
                 return Err("Unknown option".into());
             }
         }

@@ -229,6 +229,13 @@ pub enum Need {
         #[serde(default, skip_serializing_if = "is_false")]
         not: bool,
     },
+    /// Something a player added to the story has been agreed to. It is named by
+    /// its scene and what was added, as `scene/addition`.
+    Said {
+        said: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        not: bool,
+    },
     /// A foe still stands beside whoever acts.
     Foe {
         #[serde(default, skip_serializing_if = "is_false")]
@@ -875,6 +882,12 @@ pub struct Journeys {
     pub topics: Vec<Topic>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub doings: Vec<Doing>,
+    /// What a player may try that nobody wrote a rule for.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub attempts: Vec<crate::scenes::Attempt>,
+    /// What players may add to the story.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub scenes: Vec<crate::telling::Scene>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub climates: Vec<Climate>,
     #[serde(skip_serializing_if = "Vec::is_empty")]

@@ -7,8 +7,8 @@ use serde_json::{json, Value};
 /// The lists an adventure may add to. An entry with an id the book already has
 /// takes that entry's place.
 const LISTS: &[&str] = &[
-    "rewards", "topics", "doings", "climates", "statuses", "tokens", "alarms", "beats", "tables",
-    "slots", "items",
+    "rewards", "topics", "doings", "attempts", "scenes", "climates", "statuses", "tokens",
+    "alarms", "beats", "tables", "slots", "items",
 ];
 const FIGHT: &[&str] = &["attacks", "defences", "foes"];
 

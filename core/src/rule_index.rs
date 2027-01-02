@@ -147,8 +147,8 @@ const READABLE: &[&str] = &[
     "fields",
 ];
 const JOURNEY_LISTS: &[&str] = &[
-    "rewards", "topics", "doings", "climates", "statuses", "tokens", "alarms", "beats", "tables",
-    "slots", "items",
+    "rewards", "topics", "doings", "attempts", "scenes", "climates", "statuses", "tokens",
+    "alarms", "beats", "tables", "slots", "items",
 ];
 const FIGHT_LISTS: &[&str] = &["attacks", "defences", "foes"];
 const CARD_LISTS: &[&str] = &["draws", "plays", "markets", "commits", "passes", "triggers"];
@@ -1418,6 +1418,22 @@ impl Reader {
                 }
             }
             "doings" => self.field(from, Needs, &["places"], row, "place", path),
+            "attempts" => {
+                self.field(from, Needs, &["places"], row, "place", path);
+                for (at, test) in rows(row, "tests") {
+                    let at = under(&under(path, "tests"), at);
+                    self.check(from, &test["check"], &under(&at, "check"));
+                }
+                for (at, stakes) in rows(row, "stakes") {
+                    self.deed(from, stakes, &under(&under(path, "stakes"), at));
+                }
+            }
+            "scenes" => {
+                self.field(from, Needs, &["places"], row, "place", path);
+                for (at, add) in rows(row, "adds") {
+                    self.deed(from, add, &under(&under(path, "adds"), at));
+                }
+            }
             "alarms" => self.field(from, Reads, &["tracks"], row, "track", path),
             "tables" => {
                 for (at, band) in rows(row, "rows") {
@@ -1778,6 +1794,8 @@ impl Reader {
                 let list = match kind {
                     "talk" => "topics",
                     "do" => "doings",
+                    "attempt" | "again" => "attempts",
+                    "scene" | "reword" => "scenes",
                     "reward" => "rewards",
                     "attack" => "attacks",
                     "draw" => "draws",

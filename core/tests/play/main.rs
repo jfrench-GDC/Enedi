@@ -112,3 +112,6 @@ mod whose_turn;
 mod written;
 mod year_zero_push;
 mod year_zero_retain;
+
+mod told_scenes;
+mod unwritten_attempts;

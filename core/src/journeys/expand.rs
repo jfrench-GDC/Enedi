@@ -742,6 +742,75 @@ fn cards(book: &Journeys, out: &mut Vec<Value>) {
     }
 }
 
+/// An attempt nobody wrote, and a second action for going by a ruling again.
+fn attempts(book: &Journeys, out: &mut Vec<Value>) {
+    for attempt in &book.attempts {
+        for again in [false, true] {
+            if again && !attempt.kept {
+                continue;
+            }
+            let mut names = Names::default();
+            let steps = crate::scenes::steps(attempt, again, &check_steps, &mut |list| {
+                effects(book, list, &mut names)
+            });
+            let label = match again {
+                true => format!("{}, as ruled before", attempt.label),
+                false => attempt.label.clone(),
+            };
+            let mut deed = plain(&attempt.id, label);
+            deed.needs = attempt.needs.clone();
+            let mut made = row(Made {
+                kind: if again { "again" } else { "attempt" },
+                deed: &deed,
+                guard: scoped(Scope {
+                    at: (!attempt.place.is_empty()).then(|| attempt.place.clone()),
+                    ruled: again.then(|| attempt.id.clone()),
+                    ..Scope::default()
+                }),
+                aim: Aim::Nobody,
+                steps,
+            });
+            made["outputs"] = json!([{"name": "success", "type": "boolean"}]);
+            out.push(made);
+        }
+    }
+}
+
+/// What a player may add to the story, and a second action for putting
+/// something they said another way.
+fn scenes(book: &Journeys, out: &mut Vec<Value>) {
+    for scene in &book.scenes {
+        for again in [false, true] {
+            let mut names = Names::default();
+            let steps =
+                crate::telling::steps(scene, again, &mut |list| effects(book, list, &mut names));
+            let label = match again {
+                true => format!("{}: put it another way", scene.label),
+                false => scene.label.clone(),
+            };
+            let mut deed = plain(&scene.id, label);
+            let mut scope = Scope::default();
+            if again {
+                scope.spoke = Some(scene.id.clone());
+            } else {
+                deed.needs = scene.needs.clone();
+                deed.cost = scene.cost.clone();
+                scope.at = (!scene.place.is_empty()).then(|| scene.place.clone());
+                scope.speaks = Some(scene.id.clone());
+            }
+            let mut made = row(Made {
+                kind: if again { "reword" } else { "scene" },
+                deed: &deed,
+                guard: scoped(scope),
+                aim: Aim::Nobody,
+                steps,
+            });
+            made["outputs"] = json!([{"name": "success", "type": "boolean"}]);
+            out.push(made);
+        }
+    }
+}
+
 /// Procedures that only someone who was granted them may use.
 pub fn granted_procedures(book: &Journeys) -> BTreeSet<String> {
     let mut out: BTreeSet<String> = book
@@ -842,6 +911,8 @@ pub fn expand(doc: &Value) -> Result<Value, String> {
             steps: body(&book, &doing.deed, false, Vec::new(), &mut Names::default()),
         }));
     }
+    attempts(&book, &mut rows);
+    scenes(&book, &mut rows);
     for reward in &book.rewards {
         rows.push(row(Made {
             kind: "reward",
