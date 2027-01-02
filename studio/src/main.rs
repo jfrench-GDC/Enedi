@@ -57,6 +57,7 @@ mod pack_browser;
 mod pack_import;
 mod pages;
 mod paper;
+mod parts;
 mod pickers;
 mod pictures;
 mod pinned_checks;
