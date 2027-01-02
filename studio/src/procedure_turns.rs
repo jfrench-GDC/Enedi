@@ -179,6 +179,17 @@ impl Editor<'_> {
             }
         });
         let mut found = vec![];
+        all_steps(steps.unwrap_or_default(), &mut |step| {
+            let id = through(step, "as");
+            if step["op"] == "trick" && known.contains_key(id) {
+                let node = json!({"asked": id});
+                found.push(Answered {
+                    key: key_of(&node),
+                    label: format!("Whoever won the trick · {}", pretty(id)),
+                    node,
+                });
+            }
+        });
         for step in &questions {
             let id = through(step, "as");
             // These sit on one line, so a question is named only to tell two apart.

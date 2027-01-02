@@ -619,6 +619,9 @@ fn nothing_to_pick(view: &Value, actor: &str, row: &Value) -> bool {
     options.iter().all(|option| {
         let table = option["each"].as_str().unwrap_or("dice");
         let values = view["values"].as_object().into_iter().flatten();
+        if let Some(trick) = table.strip_prefix("trick.") {
+            return !crate::card_play::may_play(view, trick, actor);
+        }
         table != "dice"
             && !table.starts_with("zone.")
             && crate::sheet::own_entries(values, table, option, actor).is_empty()
@@ -800,6 +803,7 @@ fn zone_rows(view: &Value) -> Vec<Value> {
                     if let Some(shown) = crate::journeys::offer::cards_shown(view, id, cards) {
                         pile["cards"] = shown;
                     }
+                    crate::card_play::show(view, &mut pile, cards);
                     pile
                 })
                 .collect()
@@ -1156,7 +1160,15 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
             check_effect(view, step)?;
         } else if !matches!(
             op,
-            "roll" | "read" | "compare" | "set" | "commit" | "cancel" | "journey" | "turn"
+            "roll"
+                | "read"
+                | "compare"
+                | "set"
+                | "commit"
+                | "cancel"
+                | "journey"
+                | "turn"
+                | "trick"
         ) {
             return Err("This step needs another table adapter".into());
         }

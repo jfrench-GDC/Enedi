@@ -4,18 +4,18 @@ use super::*;
 
 const AT: &str = "w3-asking-action-1";
 
-fn press_on(rt: &mut Runtime<Studio>, key: &str) {
+pub(super) fn press_on(rt: &mut Runtime<Studio>, key: &str) {
     super::super::click(rt, key);
     settle(rt);
 }
 
-fn choose(rt: &mut Runtime<Studio>, key: &str, id: &str) {
+pub(super) fn choose(rt: &mut Runtime<Studio>, key: &str, id: &str) {
     press_on(rt, key);
     press_on(rt, &format!("{key}/{id}"));
 }
 
 /// Reach a control with the Tab key alone, and press it.
-fn by_keyboard(rt: &mut Runtime<Studio>, key: &str) {
+pub(super) fn by_keyboard(rt: &mut Runtime<Studio>, key: &str) {
     for _ in 0..400 {
         if rt.presented_focus_key() == Some(key) {
             press(rt, rune::Key::Enter);

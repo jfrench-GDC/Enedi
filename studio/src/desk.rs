@@ -3809,7 +3809,10 @@ fn authored_pile(zone: &Value) -> String {
             match (cites.is_empty(), truth(card, "gap")) {
                 (false, _) => format!("{name} (backed by {})", cites.join(", ")),
                 (true, true) => format!("{name} (nothing backs it yet)"),
-                _ => name,
+                _ => match card["by"].as_str() {
+                    Some(player) => format!("{name} ({player})"),
+                    None => name,
+                },
             }
         })
         .collect();
@@ -3819,7 +3822,11 @@ fn authored_pile(zone: &Value) -> String {
         (true, 1) => "1 card".into(),
         (true, count) => format!("{count} cards"),
     };
-    format!("{}: {held}", authored_label(zone, "label"))
+    let line = format!("{}: {held}", authored_label(zone, "label"));
+    match zone["says"].as_str() {
+        Some(says) => format!("{line} · {says}"),
+        None => line,
+    }
 }
 
 /// Where this character stands, what they carry, what is upon them and who is

@@ -408,7 +408,7 @@ impl Now<'_> {
     }
 }
 
-fn name_of<'a>(seat: &'a str, names: &'a Value) -> &'a str {
+pub(crate) fn name_of<'a>(seat: &'a str, names: &'a Value) -> &'a str {
     let mut rows = names.as_array().into_iter().flatten();
     rows.find(|row| row["id"] == seat)
         .and_then(|row| row["name"].as_str())
