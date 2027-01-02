@@ -1944,6 +1944,25 @@ fn no_session(state: &HostState) -> Value {
     )
 }
 
+/// Where a campaign keeps the chance drawn for it, when it names no seed.
+pub(crate) const LOT: &str = "lot";
+
+/// Draw what the deals and the secret roles of a new game go by. The name of a
+/// campaign is known to every player, and the next game has the same one. A game
+/// that names its own seed, or has dealt already, keeps what it has.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn draw_lot(campaign: &mut Value) -> Result<(), String> {
+    let session = &campaign["session"];
+    let dealt = !session["seating"].is_null() || !session["journey"]["seed"].is_null();
+    if !campaign.is_object() || dealt || !campaign["seed"].is_null() || !campaign[LOT].is_null() {
+        return Ok(());
+    }
+    let mut bytes = [0u8; 16];
+    getrandom::getrandom(&mut bytes).map_err(|err| err.to_string())?;
+    campaign[LOT] = json!(format!("{:032x}", u128::from_le_bytes(bytes)));
+    Ok(())
+}
+
 /// A seed nobody can foresee.
 #[cfg(not(target_arch = "wasm32"))]
 fn drawn_seed() -> Option<i64> {
@@ -2872,6 +2891,7 @@ pub(crate) fn visible_result(applied: &Value, campaign: &Value, seat: &str, role
     let catalog = fact_catalog(campaign, applied);
     let mut result = redact_value(applied, seat, &catalog);
     hide_gm_pause(&mut result);
+    hide_chance(&mut result);
     crate::questions::hide(&mut result, seat);
     crate::scoring::hide(&mut result);
     crate::teams::hide(&mut result, campaign, seat);
@@ -2884,6 +2904,26 @@ pub(crate) fn visible_result(applied: &Value, campaign: &Value, seat: &str, role
         all.remove("rolled");
     }
     result
+}
+
+/// Take out what this table's chance goes by. Whoever knew it could work out the
+/// secret roles, the order of the piles and the next dice.
+fn hide_chance(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            map.remove("seed_state");
+            if map.get("rng").is_some_and(Value::is_object) {
+                map.remove("rng");
+            }
+            if let Some(journey) = map.get_mut("journey").and_then(Value::as_object_mut) {
+                journey.remove("seed");
+                journey.remove("rng");
+            }
+            map.values_mut().for_each(hide_chance);
+        }
+        Value::Array(rows) => rows.iter_mut().for_each(hide_chance),
+        _ => {}
+    }
 }
 
 fn hide_gm_pause(value: &mut Value) {
@@ -3002,10 +3042,13 @@ pub(crate) fn project_campaign(campaign: &Value, seat: &str, role: &str) -> Valu
         // What characters are made from holds the dice of everyone's forms.
         all.remove("making");
         all.remove("lately");
+        all.remove("seed");
+        all.remove(LOT);
     }
     let campaign = &campaign;
     let catalog = fact_catalog(campaign, campaign);
     let mut view = redact_value(campaign, seat, &catalog);
+    hide_chance(&mut view);
     crate::questions::hide(&mut view, seat);
     crate::scoring::hide(&mut view);
     crate::teams::hide(&mut view, campaign, seat);
