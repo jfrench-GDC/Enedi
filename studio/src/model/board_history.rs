@@ -20,6 +20,8 @@ pub(crate) struct BoardHistory {
     redo: Vec<BoardSnap>,
     /// What Redo held when a card began to move, for a drag that is cancelled.
     held: Option<Vec<BoardSnap>>,
+    /// The steps of another scenario that such a move would replace.
+    held_undo: Option<Vec<BoardSnap>>,
     last: Option<(Selection, Instant)>,
 }
 
@@ -98,8 +100,7 @@ impl Studio {
             .undo
             .last()
             .is_some_and(|last| Some(&last.scene.id) != self.scenario.as_ref());
-        if self.surface != Surface::Board || other {
-            self.remember_board();
+        if self.surface != Surface::Board {
             return;
         }
         let Some(snap) = self.board_snap() else {
@@ -107,17 +108,23 @@ impl Studio {
         };
         let history = &mut self.board_history;
         history.held = Some(std::mem::take(&mut history.redo));
+        // Steps of another scenario give way to this one only if the move is kept.
+        history.held_undo = other.then(|| std::mem::take(&mut history.undo));
         history.undo.push(snap);
     }
 
     /// The move ended. A cancelled one leaves Undo and Redo as they were before it.
     pub(crate) fn end_card_move(&mut self, cancelled: bool) {
         let history = &mut self.board_history;
+        let before = history.held_undo.take();
         if let Some(redo) = history.held.take()
             && cancelled
         {
             history.undo.pop();
             history.redo = redo;
+            if let Some(undo) = before {
+                history.undo = undo;
+            }
         }
         if history.undo.len() > DEPTH {
             history.undo.remove(0);
