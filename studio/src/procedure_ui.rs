@@ -3560,13 +3560,9 @@ fn save_document(s: &mut Studio, mut doc: serde_json::Map<String, Value>) {
     }
     author::apply_sheet(s, &mut doc);
     s.set_mechanic("procedures", Value::Object(doc));
-    // Editing the document is the explicit submission. Keep and Clear stay
-    // until the author chooses them.
-    if s.open_book_doc()
-        .is_some_and(|book| book.procedures_intent != "clear")
-    {
-        s.set_procedures_intent("replace");
-    }
+    // Editing the document is the submission. The storage controls are gone,
+    // so a leftover Clear cannot keep the next save from storing these actions.
+    s.set_procedures_intent("replace");
 }
 
 pub(crate) fn add_procedure(s: &mut Studio) {

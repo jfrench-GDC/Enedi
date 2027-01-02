@@ -2212,8 +2212,8 @@ mod tests {
         crate::procedure_ui::add_procedure(&mut rt.state);
         assert_eq!(
             rt.state.open_book_doc().unwrap().procedures_intent,
-            "clear",
-            "a chosen intent stays"
+            "replace",
+            "editing an action replaces a leftover clear"
         );
     }
 

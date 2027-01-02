@@ -402,7 +402,7 @@ impl Studio {
                     .get("shipped")
                     .and_then(|value| value.as_array())
                     .map_or(0, Vec::len),
-            objects: ["items", "npcs", "enemies", "puzzles", "tokens"]
+            objects: ["items", "cards", "npcs", "enemies", "puzzles", "tokens"]
                 .iter()
                 .map(|kind| book.kit.table(kind).len())
                 .sum(),

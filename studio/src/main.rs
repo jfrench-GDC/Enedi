@@ -2962,6 +2962,48 @@ mod tests {
     }
 
     #[test]
+    fn check_opens_the_fix_and_back_returns_without_an_empty_inspector() {
+        use model::DesignTool;
+        let mut rt = studio();
+        rt.state.duplicate_ruleset("dicebound");
+        rt.state.show_design(DesignTool::Review);
+        rt.invalidate();
+        settle(&mut rt);
+        assert_eq!(rt.state.design_tool(), Some(DesignTool::Review));
+        assert!(rt.find("rules-review").is_some());
+        assert!(
+            rt.find("screen-settings-Cover").is_none(),
+            "Check does not keep Table's inspector"
+        );
+
+        let id = rt.state.book.clone().unwrap();
+        if let Some(book) = rt.state.books.iter_mut().find(|book| book.id == id) {
+            book.name.clear();
+        }
+        rt.state.show_design(DesignTool::Review);
+        rt.invalidate();
+        settle(&mut rt);
+        let mut checks = rt.state.ruleset_checks();
+        checks.sort_by_key(|check| match check.level {
+            checks::Level::Fail => 0,
+            checks::Level::Warn => 1,
+            checks::Level::Ok => 2,
+        });
+        let index = checks
+            .iter()
+            .position(|check| check.fix == Some(DesignTool::Overview))
+            .expect("a missing name opens Overview");
+        click(&mut rt, &format!("check-fix-{index}"));
+        settle(&mut rt);
+        assert_eq!(rt.state.design_tool(), Some(DesignTool::Overview));
+        assert!(rt.find("find-back").is_some());
+        click(&mut rt, "find-back");
+        settle(&mut rt);
+        assert_eq!(rt.state.design_tool(), Some(DesignTool::Review));
+        assert!(rt.find("rules-review").is_some());
+    }
+
+    #[test]
     fn a_generated_section_links_to_its_rule_and_stays_stale_when_the_rule_changes() {
         use model::DesignTool;
         use rune::TextEdit;

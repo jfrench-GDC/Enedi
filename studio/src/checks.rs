@@ -84,13 +84,17 @@ impl Studio {
         let mut out = Vec::new();
         out.extend(engine_check(book));
         if book.name.trim().is_empty() {
-            out.push(check(Level::Fail, "The ruleset has no name.", None));
+            out.push(check(
+                Level::Fail,
+                "The ruleset has no name.",
+                Some(DesignTool::Overview),
+            ));
         }
         if book.credit.designer.trim().is_empty() && book.credit.author.trim().is_empty() {
             out.push(check(
                 Level::Warn,
                 "No designer or author is credited.",
-                None,
+                Some(DesignTool::Table),
             ));
         }
         out.extend(self.kit_checks(book));
@@ -516,7 +520,10 @@ pub fn list(s: &Studio, k: &Kit) -> El {
             line = line.child(
                 Button::new(format!("Open {}", tool.label()))
                     .variant(ButtonVariant::Outline)
-                    .on_press(move |s: &mut Studio| s.show_design(tool))
+                    .on_press(move |s: &mut Studio| {
+                        crate::find::remember(s);
+                        s.show_design(tool);
+                    })
                     .build(k)
                     .key(format!("check-fix-{index}")),
             );
@@ -535,6 +542,11 @@ mod tests {
         let mut s = Studio::sample();
         s.duplicate_ruleset("dicebound");
         s
+    }
+
+    fn open_mut(s: &mut Studio) -> &mut Book {
+        let id = s.book.clone().unwrap();
+        s.books.iter_mut().find(|book| book.id == id).unwrap()
     }
 
     #[test]
@@ -587,5 +599,54 @@ mod tests {
                 .iter()
                 .any(|c| c.fix == Some(DesignTool::Engine))
         );
+    }
+
+    #[test]
+    fn a_card_only_kit_fills_items_and_cards() {
+        let mut s = fork();
+        {
+            let book = open_mut(&mut s);
+            for kind in ["items", "npcs", "enemies", "puzzles", "tokens"] {
+                book.kit.table_mut(kind).clear();
+            }
+            book.kit.table_mut("cards").clear();
+            book.kit.table_mut("cards").insert(
+                "omen".into(),
+                serde_json::json!({"id": "omen", "name": "Omen"}),
+            );
+        }
+        let step = s
+            .build_steps()
+            .into_iter()
+            .find(|step| step.tool == DesignTool::Kit)
+            .unwrap();
+        assert_eq!(step.progress, Progress::Done);
+        assert_eq!(s.design_count(DesignTool::Kit), Some(1));
+        open_mut(&mut s).kit.table_mut("cards").clear();
+        let step = s
+            .build_steps()
+            .into_iter()
+            .find(|step| step.tool == DesignTool::Kit)
+            .unwrap();
+        assert_eq!(step.progress, Progress::Optional);
+        assert_eq!(s.design_count(DesignTool::Kit), None);
+    }
+
+    #[test]
+    fn a_missing_name_and_credit_open_the_pages_that_edit_them() {
+        let mut s = fork();
+        {
+            let book = open_mut(&mut s);
+            book.name.clear();
+            book.credit.designer.clear();
+            book.credit.author.clear();
+        }
+        let checks = s.ruleset_checks();
+        assert!(checks.iter().any(|c| c.level == Level::Fail
+            && c.text.contains("no name")
+            && c.fix == Some(DesignTool::Overview)));
+        assert!(checks.iter().any(|c| c.level == Level::Warn
+            && c.text.contains("credited")
+            && c.fix == Some(DesignTool::Table)));
     }
 }

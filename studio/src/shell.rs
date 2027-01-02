@@ -155,7 +155,7 @@ fn has_inspector(s: &Studio) -> bool {
             !s.rules_mine && (s.shop_pick.is_some() || s.platform.store.pick.is_some())
         }
         Surface::Rules => match s.design_tool() {
-            Some(DesignTool::Overview) => false,
+            Some(DesignTool::Overview | DesignTool::Review) => false,
             Some(DesignTool::Engine) => {
                 crate::procedure_ui::pane(s) != "procedures" || crate::procedure_ui::inspects(s)
             }
@@ -2213,9 +2213,9 @@ pub fn color(hex: &str) -> rune::Color {
 #[cfg(test)]
 mod tests {
     use super::{
-        COVER_CARD_W, COVER_GAP, applied_ui_zoom, cover_columns, cover_initials, flash_opacity,
-        is_campaign_confirm, is_flash_status, nudge_user_zoom, toolbar_status, ui_zoom,
-        visible_status,
+        COVER_CARD_W, COVER_GAP, Studio, applied_ui_zoom, cover_columns, cover_initials,
+        flash_opacity, has_inspector, is_campaign_confirm, is_flash_status, nudge_user_zoom,
+        toolbar_status, ui_zoom, visible_status,
     };
 
     #[test]
@@ -2326,5 +2326,21 @@ mod tests {
         assert!((nudge_user_zoom(1.1, -1) - 1.0).abs() < 0.001);
         assert_eq!(nudge_user_zoom(0.5, -1), 0.5);
         assert_eq!(nudge_user_zoom(3.0, 1), 3.0);
+    }
+
+    #[test]
+    fn check_and_overview_leave_the_empty_inspector_off() {
+        use crate::model::DesignTool;
+        let mut s = Studio::sample();
+        s.duplicate_ruleset("dicebound");
+        s.show_design(DesignTool::Review);
+        assert!(!has_inspector(&s), "Check has nothing for a side panel");
+        s.show_design(DesignTool::Overview);
+        assert!(!has_inspector(&s), "Overview has nothing for a side panel");
+        s.show_design(DesignTool::Table);
+        assert!(
+            has_inspector(&s),
+            "Table still keeps its settings inspector"
+        );
     }
 }
