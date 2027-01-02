@@ -3,7 +3,7 @@ use super::*;
 use crate::selection::{self, Limits, Weighed};
 
 impl Runner {
-    fn acting_seat(&self) -> String {
+    pub(super) fn acting_seat(&self) -> String {
         self.top().map["actor"]
             .as_str()
             .unwrap_or("table")
@@ -11,7 +11,7 @@ impl Runner {
     }
 
     /// Work something out about one thing of a collection.
-    fn about<T>(
+    pub(super) fn about<T>(
         &mut self,
         row: &Value,
         work: impl FnOnce(&mut Self) -> Result<T, String>,
@@ -31,6 +31,8 @@ impl Runner {
             "self" => row["value"].clone(),
             "resource" => json!(self.amount(name, &id)?),
             "track" => json!(self.track(name, &id).1),
+            "derived" => self.derived(name, &id)?,
+            "condition" => json!(self.in_condition(name, &id)),
             "icon" => {
                 let (live, zones) = (self.live_doc(), json!(self.zones));
                 let card = format!("card.{id}");
@@ -81,6 +83,18 @@ impl Runner {
                 book.map(|book| crate::journeys::state::foes_beside(book, &self.journey, &actor));
             return Ok(foes.unwrap_or_default().iter().map(seat).collect());
         }
+        if source == "self" {
+            self.ensure_actor(&actor);
+            return Ok(vec![seat(&actor)]);
+        }
+        if let Some(answer) = source.strip_prefix("asked.") {
+            let (question, gave) = answer.split_once('.').unwrap_or((answer, ""));
+            let mut node = json!({"asked": question});
+            if !gave.is_empty() {
+                node["gave"] = json!(gave);
+            }
+            return Ok(self.answered(&node).iter().map(seat).collect());
+        }
         if selection::PEOPLE.contains(&source) {
             let order = crate::seats::order(&self.seating, &self.seats);
             let found =
@@ -110,7 +124,6 @@ impl Runner {
                     .map(|row| {
                         let mut row = row.clone();
                         if let Some(row) = row.as_object_mut() {
-                            row.remove("amount");
                             row.remove("slot");
                         }
                         row
@@ -155,7 +168,7 @@ impl Runner {
     }
 
     /// The things a step can pick from now.
-    fn open_to(&mut self, step: &Value) -> Result<Vec<Value>, String> {
+    pub(super) fn open_to(&mut self, step: &Value) -> Result<Vec<Value>, String> {
         let mut rows = Vec::new();
         for source in selection::sources(&step["from"]) {
             rows.extend(self.collection(source)?);
@@ -208,7 +221,7 @@ impl Runner {
     }
 
     /// Keep what was picked: as a list that steps repeat over, and in full.
-    fn keep_picked(&mut self, step: &Value, rows: Vec<Value>) {
+    pub(super) fn keep_picked(&mut self, step: &Value, rows: Vec<Value>) {
         let name = json_str(&step["as"]);
         let list: Vec<Value> = rows.iter().map(|row| row["value"].clone()).collect();
         let by = self.acting_seat();
@@ -224,7 +237,7 @@ impl Runner {
             json!({"rows": rows, "step": step, "by": by});
     }
 
-    fn whole(&mut self, node: &Value, otherwise: i64) -> Result<i64, String> {
+    pub(super) fn whole(&mut self, node: &Value, otherwise: i64) -> Result<i64, String> {
         match node {
             Value::Null => Ok(otherwise),
             node => Ok(int_or_zero(&self.eval(node)?)),
@@ -261,12 +274,23 @@ impl Runner {
     /// Ask a player to pick. Another seat picks when the author says so, from
     /// what is open to them.
     pub(super) fn op_select(&mut self, step: &Value) -> Result<&'static str, String> {
+        self.by_whom(step, Self::pick, Self::nothing)
+    }
+
+    /// Run a step that puts a question as whoever its `ask` names, from what that
+    /// seat has. `none` runs when there is no such seat.
+    pub(super) fn by_whom(
+        &mut self,
+        step: &Value,
+        work: fn(&mut Self, &Value, &str) -> Result<&'static str, String>,
+        none: fn(&mut Self, &Value, &str) -> Result<&'static str, String>,
+    ) -> Result<&'static str, String> {
         let key = self.key_of(self.stack.len() - 1);
         if self.mem_phase(&key) == "done" {
             return Ok("next");
         }
         let Some(ask) = step.get("ask").filter(|ask| !ask.is_null()) else {
-            return self.pick(step, &key);
+            return work(self, step, &key);
         };
         if self.mem_get(&key, "asked").is_none() {
             let seat = self.asked_seats(ask)?.into_iter().next();
@@ -277,11 +301,11 @@ impl Runner {
             .map(json_str)
             .unwrap_or_default();
         if seat.is_empty() {
-            return self.nothing(step, &key);
+            return none(self, step, &key);
         }
         let own = self.top().map["actor"].clone();
         self.top_mut().map.insert("actor".into(), json!(seat));
-        let done = self.pick(step, &key);
+        let done = work(self, step, &key);
         self.top_mut().map.insert("actor".into(), own);
         if done == Ok("wait") {
             self.pause["asked"] = json!(seat);
@@ -325,17 +349,24 @@ impl Runner {
             self.mem_set(key, "phase", json!("done"));
             return Ok("next");
         }
-        let answered = |frame: &Frame| {
-            let slots = frame.map["mem"].as_object().into_iter().flatten();
-            slots.into_iter().any(|(_, slot)| !slot["value"].is_null())
-        };
-        if self.stack.iter().any(answered) {
+        if self.has_answered() {
             return self.call_off();
         }
         Err("There is nothing to choose".into())
     }
 
-    fn call_off(&mut self) -> Result<&'static str, String> {
+    /// Whether this action has already put a question and had an answer.
+    pub(super) fn has_answered(&self) -> bool {
+        let answered = |frame: &Frame| {
+            let slots = frame.map["mem"].as_object().into_iter().flatten();
+            slots
+                .into_iter()
+                .any(|(_, slot)| !slot["value"].is_null() || slot["answered"] == true)
+        };
+        self.stack.iter().any(answered)
+    }
+
+    pub(super) fn call_off(&mut self) -> Result<&'static str, String> {
         self.op_cancel(&json!({"refund": ["cost", "staged"]}))
     }
 

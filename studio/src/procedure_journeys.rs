@@ -15,6 +15,8 @@ use rune::TextEdit;
 
 #[path = "procedure_cards.rs"]
 mod cards;
+#[path = "procedure_changes.rs"]
+mod changes;
 #[path = "procedure_rounds.rs"]
 mod rounds;
 #[path = "procedure_teams.rs"]
@@ -1076,6 +1078,7 @@ fn blank_defeat() -> Value {
 const TOPICS: &[(&str, &str)] = &[
     ("turns", "Setup and turns"),
     ("teams", "Teams and roles"),
+    ("changes", "Changing values"),
     ("travel", "Travel"),
     ("growth", "Growth"),
     ("talk", "Talk"),
@@ -2562,6 +2565,8 @@ pub(super) fn page(s: &Studio, k: &Kit) -> El {
         body = body.child(rounds::page(s, k, &doc));
     } else if open == "teams" {
         body = body.child(teams::page(s, k));
+    } else if open == "changes" {
+        body = body.child(changes::page(s, k));
     } else if open == "tricks" {
         body = body.child(cards::page(s, k, &doc));
     } else if open == "travel" {
