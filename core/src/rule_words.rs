@@ -292,7 +292,7 @@ fn mentioned(value: &Value, words: &mut BTreeSet<String>) {
 }
 
 /// A definition without its names and credits.
-fn plain(value: &Value) -> Value {
+pub(crate) fn plain(value: &Value) -> Value {
     match value {
         Value::Object(map) => map
             .iter()
