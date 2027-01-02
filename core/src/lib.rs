@@ -103,6 +103,7 @@ pub mod scenario_play;
 pub mod scenario_seed;
 pub mod scene_graph;
 pub mod scenes;
+pub mod scoring;
 pub mod seat_view;
 pub mod seats;
 pub mod selection;

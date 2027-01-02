@@ -14,6 +14,7 @@ mod journey;
 mod payments;
 mod questions;
 mod responses;
+mod scores;
 mod selection;
 mod watch;
 
@@ -26,6 +27,7 @@ mod scenes;
 mod telling;
 
 pub(crate) use journey::FOE_WAITS;
+pub use scores::score_now;
 pub(crate) use selection::fresh_question;
 
 type Obj = Map<String, Value>;
@@ -243,6 +245,8 @@ struct Runner {
     seats: Vec<String>,
     /// Who sits where, when a rule names a seat by its place.
     seating: Value,
+    /// Rounds played, a last round and the final score, for a book that scores.
+    scorebook: Value,
     /// Answers that seats have locked in and no rule has opened yet.
     sealed: Obj,
     profile: Obj,
@@ -726,6 +730,7 @@ fn end_turn_body(session: &str, command: &Value) -> Result<Value, String> {
     if !crate::teams::plays_on(&session["seating"], actor) {
         return Err(crate::teams::OUT.into());
     }
+    let mut whose = actor.to_string();
     let over = match turns_of(&session) {
         Some(now) => {
             if let Some(reason) = now.waits(actor, &command["view"]["seats"]) {
@@ -734,6 +739,9 @@ fn end_turn_body(session: &str, command: &Value) -> Result<Value, String> {
             let pass = command["pass"] == true;
             if pass && !now.passes() {
                 return Err("Nobody passes in this phase".into());
+            }
+            if !now.order().contains(&whose) {
+                whose = now.acting().first().copied().unwrap_or("").to_string();
             }
             if let Some(owed) = crate::offers::owed(&command["view"], actor, &now, pass) {
                 return Err(owed);
@@ -750,6 +758,7 @@ fn end_turn_body(session: &str, command: &Value) -> Result<Value, String> {
         runner.journey_turn()?;
         runner.tick();
     }
+    runner.judge(&whose, Some(over));
     Ok(settled(&mut runner))
 }
 
@@ -765,7 +774,7 @@ fn end_with_action(mut body: Value) -> Result<Value, String> {
     let seat = now.over().unwrap_or("").to_string();
     let (turn, over) = now.end(&seat, false);
     body["session"]["seating"]["turn"] = turn.clone();
-    if over == 0 {
+    if over == 0 && !crate::scoring::used(&table["document"]) {
         return Ok(body);
     }
     table["seating"]["turn"] = turn;
@@ -774,6 +783,7 @@ fn end_with_action(mut body: Value) -> Result<Value, String> {
         runner.journey_turn()?;
         runner.tick();
     }
+    runner.judge(&seat, Some(over));
     let mut ended = settled(&mut runner);
     for key in [
         "trace",
@@ -1530,6 +1540,10 @@ fn state_patch(body: &Value) -> Value {
             patch["seating"][part] = seating[part].clone();
         }
     }
+    let score = take(crate::scoring::KEPT);
+    if !score.is_null() {
+        patch[crate::scoring::KEPT] = score;
+    }
     patch
 }
 
@@ -1790,6 +1804,7 @@ impl Runner {
             })
             .unwrap_or_default();
         runner.seating = data["seating"].clone();
+        runner.scorebook = data[crate::scoring::KEPT].clone();
         runner.sealed = data["sealed"].as_object().cloned().unwrap_or_default();
         runner.effects = data
             .get("effects")
@@ -1979,6 +1994,7 @@ impl Runner {
             resources,
             seats: vec![],
             seating: Value::Null,
+            scorebook: Value::Null,
             sealed: Obj::new(),
             profile,
             tracks,
@@ -2354,6 +2370,10 @@ impl Runner {
                     .insert("status".into(), json!("cancelled"));
             }
             last = Some(self.close_top());
+        }
+        let done = last.as_ref().map(|frame| &frame.map);
+        if let Some(done) = done.filter(|done| done["status"] == "completed") {
+            self.judge(&json_str(&done["actor"]), None);
         }
         Ok(self.result(&last.unwrap_or_else(|| {
             let mut map = Obj::new();
@@ -6863,6 +6883,9 @@ impl Runner {
         }
         if !self.seating.is_null() {
             session["seating"] = self.seating.clone();
+        }
+        if !self.scorebook.is_null() {
+            session[crate::scoring::KEPT] = self.scorebook.clone();
         }
         if !self.sealed.is_empty() {
             session["sealed"] = json!(self.sealed);
