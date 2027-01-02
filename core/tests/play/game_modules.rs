@@ -165,3 +165,82 @@ fn a_rule_reads_the_modules_of_a_plain_book() {
         table.proof();
     }
 }
+
+#[test]
+fn the_next_hand_has_the_cards_that_a_module_brought() {
+    // One level keeps nothing, one the emptied box, and one the deck with its cards.
+    for (keeps, cards) in [(&[][..], 12), (&["box"][..], 12), (&["deck"][..], 10)] {
+        let mut book = voyage(SEA);
+        let game = &mut book["procedures"];
+        let stop = json!([{"op": "adjust", "resource": "coin", "amount": {"lit": 9}}]);
+        let list = game["procedures"].as_array_mut().unwrap();
+        list.push(action("stop", stop, json!({})));
+        let piles: Vec<Value> = keeps.iter().map(|id| json!({"pile": id})).collect();
+        let full = json!({"count": {"ref": "resource.coin"}, "is": "at_least", "than": 9});
+        game["scoring"] = json!({
+            "lines": [{"id": "coin", "label": "Coins", "count": {"ref": "resource.coin"}}],
+            "endings": [{"id": "rich", "label": "Somebody is rich", "needs": [full]}],
+            "series": [{"goal": 3, "by": "wins", "keeps": {"piles": piles}}],
+        });
+        // Two players take two cards each from what is left.
+        game["journeys"]["cards"]["deals"] = json!([{"from": "deck", "to": "hand", "count": 1}]);
+        let table = table(&book, 2, &["storm", "crew"]);
+        let all = || {
+            let (hands, deck) = (["ada", "bo"], held(&table, "deck", "ada"));
+            let hands: u64 = hands.iter().map(|seat| held(&table, "hand", seat)).sum();
+            (hands + deck, held(&table, "box", "ada"))
+        };
+        assert_eq!(all(), (12, 0), "{keeps:?}");
+        table.play("stop", "ada", json!({}));
+        assert_eq!(table.balance("coin", "ada"), 0, "a new hand");
+        assert_eq!(all(), (cards, 0), "{keeps:?}");
+        table.proof();
+    }
+}
+
+#[test]
+fn every_variant_needs_a_choice_of_modules_that_has_cards_enough() {
+    let mut book = voyage(SEA);
+    let game = &mut book["procedures"];
+    game["setup"]["variants"] = json!([{"id": "long", "label": "Long"}]);
+    let deals = game["journeys"]["cards"]["deals"].as_array_mut().unwrap();
+    deals.push(json!({"from": "deck", "to": "hand", "count": 4, "variant": "long"}));
+    let said = text(refused_publication(&book));
+    assert!(said.contains("no choice of modules"), "{said}");
+}
+
+#[test]
+fn trying_a_game_shows_what_its_modules_bring() {
+    use enedi_core::journeys::desk::{Desk, Person};
+    let book = voyage(SEA);
+    for modules in [&["storm", "crew"][..], &["calm"][..]] {
+        let people = ["Ada", "Bo"].map(|name| Person {
+            id: name.to_lowercase(),
+            name: name.into(),
+            kind: "pc".into(),
+            ..Person::default()
+        });
+        let named: Vec<String> = modules.iter().map(|id| id.to_string()).collect();
+        let desk = Desk::new(&book["procedures"], people.into(), "seed").unwrap();
+        let panel = desk.set_up("", &named).unwrap().panel("ada").unwrap();
+        let table = table(&book, 2, modules);
+        for zone in ["deck", "box", "hand"] {
+            let shown = by_id(&panel["zones"], zone)["count"].clone();
+            assert_eq!(shown, held(&table, zone, "ada"), "{zone} {modules:?}");
+        }
+        let offered = |rows: &Value| {
+            let rows = rows
+                .rows()
+                .iter()
+                .filter(|row| row["blocked"].as_str().unwrap_or("").is_empty());
+            list(rows.map(|row| &row["label"]))
+        };
+        let both = [&panel["actions"], &table.view("ada")["actions"]].map(offered);
+        let bails = |rows: &Value| rows.to_string().contains("Bail");
+        assert_eq!(
+            both.each_ref().map(bails),
+            [modules.len() == 2; 2],
+            "{both:?}"
+        );
+    }
+}

@@ -273,6 +273,10 @@ impl Desk {
             "table": self.document["table"], "seating": seating,
         });
         crate::card_play::carry(&self.document, &mut view);
+        if !self.document["setup"]["modules"].is_null() {
+            view["modules"] = json!({"rows": self.document["setup"]["modules"],
+                "modules": self.modules});
+        }
         if crate::boards::play::used(&self.document) {
             view["boards"] = self.document["boards"].clone();
             view["on_boards"] = crate::boards::unseen::seen(&self.document, &self.boards(), actor);

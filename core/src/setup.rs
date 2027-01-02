@@ -220,12 +220,15 @@ pub fn faults(document: &Value) -> Vec<(String, String)> {
         }
     }
     let (least, most) = held.unwrap_or((1, MOST));
-    out.extend(crate::modules::faults(
-        document,
-        least..=most,
-        held.is_none(),
-        |count, modules| short(document, count, "", modules),
-    ));
+    let modules = |variant: &str| {
+        let any = held.is_none();
+        crate::modules::faults(document, least..=most, any, |count, modules| {
+            short(document, count, variant, modules)
+        })
+    };
+    // Each way to play needs a choice of modules, and one reason is enough.
+    let mut each = variants.iter().map(|variant| modules(variant));
+    out.extend(each.find(|found| !found.is_empty()).unwrap_or_default());
     // Where there are modules, they can bring the cards that a deal takes.
     if held.is_none() || rows(setup, "modules").next().is_some() {
         return out;

@@ -325,6 +325,22 @@ pub fn pack(campaign: &Value, seed: u64) -> Value {
         }
     }
 
+    // The cards of a module lie in the pile that it put them in. Where that pile goes
+    // on, they are there already. Where it begins again, they come out of their box.
+    let mut modules = crate::modules::chosen(&campaign["scenario"]);
+    modules.extend(crate::modules::chosen(&session["journey"]));
+    for (from, into) in crate::modules::brings(document, &modules) {
+        let goes_on = rows(lasting, "piles")
+            .iter()
+            .any(|row| text(row, "pile") == into || names(row, "from").iter().any(|id| id == into));
+        let from = piles::pile_key(document, from, "");
+        if goes_on {
+            zones.entry(from).or_insert_with(|| json!([]));
+        } else {
+            zones.remove(&from);
+        }
+    }
+
     let mut abilities = Map::new();
     if lasting["abilities"] == true {
         abilities = session["unlocked"].as_object().cloned().unwrap_or_default();
