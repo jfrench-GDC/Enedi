@@ -26,10 +26,8 @@ pub fn unique_dir(prefix: &str) -> Result<PathBuf, String> {
 }
 
 /// A unique folder that is deleted with the value.
-#[cfg(test)]
 pub struct TempDir(PathBuf);
 
-#[cfg(test)]
 impl TempDir {
     pub fn new(prefix: &str) -> Result<Self, String> {
         unique_dir(prefix).map(Self)
@@ -40,7 +38,6 @@ impl TempDir {
     }
 }
 
-#[cfg(test)]
 impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);

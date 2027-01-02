@@ -47,6 +47,12 @@ verify-release:
 verify-acceptance:
     cargo enedi quality verify-acceptance
 
+verify-older:
+    cargo enedi quality verify-older
+
+verify-regression:
+    cargo enedi quality verify-regression
+
 verify-engine:
     cargo enedi quality verify-engine
 

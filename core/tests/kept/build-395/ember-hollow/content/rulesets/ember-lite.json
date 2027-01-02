@@ -1,0 +1,929 @@
+{
+  "id": "ember-lite",
+  "name": "Ember-Lite",
+  "family": "ember",
+  "sheet": "d20",
+  "kit": {
+    "items": {
+      "warm-stone": {
+        "id": "warm-stone",
+        "name": "Warm Hearthstone",
+        "kind": "clue",
+        "notes": "Still warm from Maren's fire."
+      }
+    }
+  },
+  "creation": {
+    "version": 1,
+    "title": "Adventurer",
+    "summary": "Nine ability points (0–3 each), a weapon and armour; HP, AC and to-hit follow.",
+    "starts": {
+      "armour_bonus": 0,
+      "to_hit": 0,
+      "weapon_die": "1d4"
+    },
+    "sections": [
+      {
+        "id": "identity",
+        "title": "Adventurer",
+        "kind": "fields",
+        "fields": [
+          {
+            "key": "name",
+            "label": "Name",
+            "type": "text",
+            "placeholder": "Your adventurer's name",
+            "required": true,
+            "says": "Name your adventurer."
+          },
+          {
+            "key": "concept",
+            "label": "Concept",
+            "type": "text",
+            "placeholder": "Who they are in a line"
+          },
+          {
+            "key": "class",
+            "label": "Calling",
+            "type": "text",
+            "placeholder": "Warden, hedge-witch, scout …"
+          },
+          {
+            "key": "background",
+            "label": "Background",
+            "type": "longtext",
+            "placeholder": "Where they come from and why they are here"
+          },
+          {
+            "key": "look",
+            "label": "Look",
+            "type": "longtext",
+            "placeholder": "What people notice first"
+          }
+        ]
+      },
+      {
+        "id": "abilities",
+        "title": "Abilities",
+        "kind": "ratings",
+        "key": "abilities",
+        "signed": true,
+        "items": [
+          {
+            "name": "STR",
+            "min": 0,
+            "max": 3,
+            "step": 1
+          },
+          {
+            "name": "DEX",
+            "min": 0,
+            "max": 3,
+            "step": 1
+          },
+          {
+            "name": "WIS",
+            "min": 0,
+            "max": 3,
+            "step": 1
+          },
+          {
+            "name": "INT",
+            "min": 0,
+            "max": 3,
+            "step": 1
+          },
+          {
+            "name": "CHA",
+            "min": 0,
+            "max": 3,
+            "step": 1
+          }
+        ],
+        "budget": {
+          "label": "Ability points",
+          "total": 9
+        }
+      },
+      {
+        "id": "kit",
+        "title": "Weapon & armour",
+        "kind": "fields",
+        "fields": [
+          {
+            "key": "weapon",
+            "label": "Weapon",
+            "type": "choice",
+            "options": [
+              {
+                "id": "Dagger",
+                "label": "Dagger",
+                "help": "1d4 + DEX",
+                "gives": [
+                  {
+                    "key": "weapon_die",
+                    "set": "1d4"
+                  },
+                  {
+                    "key": "to_hit",
+                    "set": {
+                      "ref": "abilities.DEX"
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "Short sword",
+                "label": "Short sword",
+                "help": "1d6 + DEX",
+                "gives": [
+                  {
+                    "key": "weapon_die",
+                    "set": "1d6"
+                  },
+                  {
+                    "key": "to_hit",
+                    "set": {
+                      "ref": "abilities.DEX"
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "Mace",
+                "label": "Mace",
+                "help": "1d6 + STR",
+                "gives": [
+                  {
+                    "key": "weapon_die",
+                    "set": "1d6"
+                  },
+                  {
+                    "key": "to_hit",
+                    "set": {
+                      "ref": "abilities.STR"
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "Spear",
+                "label": "Spear",
+                "help": "1d6 + STR",
+                "gives": [
+                  {
+                    "key": "weapon_die",
+                    "set": "1d6"
+                  },
+                  {
+                    "key": "to_hit",
+                    "set": {
+                      "ref": "abilities.STR"
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "Longsword",
+                "label": "Longsword",
+                "help": "1d8 + STR",
+                "gives": [
+                  {
+                    "key": "weapon_die",
+                    "set": "1d8"
+                  },
+                  {
+                    "key": "to_hit",
+                    "set": {
+                      "ref": "abilities.STR"
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "Warhammer",
+                "label": "Warhammer",
+                "help": "1d8 + STR",
+                "gives": [
+                  {
+                    "key": "weapon_die",
+                    "set": "1d8"
+                  },
+                  {
+                    "key": "to_hit",
+                    "set": {
+                      "ref": "abilities.STR"
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "Shortbow",
+                "label": "Shortbow",
+                "help": "1d6 + DEX",
+                "gives": [
+                  {
+                    "key": "weapon_die",
+                    "set": "1d6"
+                  },
+                  {
+                    "key": "to_hit",
+                    "set": {
+                      "ref": "abilities.DEX"
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "Sling",
+                "label": "Sling",
+                "help": "1d4 + DEX",
+                "gives": [
+                  {
+                    "key": "weapon_die",
+                    "set": "1d4"
+                  },
+                  {
+                    "key": "to_hit",
+                    "set": {
+                      "ref": "abilities.DEX"
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "Staff",
+                "label": "Staff",
+                "help": "1d6 + STR",
+                "gives": [
+                  {
+                    "key": "weapon_die",
+                    "set": "1d6"
+                  },
+                  {
+                    "key": "to_hit",
+                    "set": {
+                      "ref": "abilities.STR"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "key": "armour",
+            "label": "Armour",
+            "type": "choice",
+            "options": [
+              {
+                "id": "None",
+                "label": "None",
+                "help": "AC +0",
+                "gives": [
+                  {
+                    "key": "armour_bonus",
+                    "by": 0
+                  }
+                ]
+              },
+              {
+                "id": "Leather",
+                "label": "Leather",
+                "help": "AC +1",
+                "gives": [
+                  {
+                    "key": "armour_bonus",
+                    "by": 1
+                  }
+                ]
+              },
+              {
+                "id": "Mail",
+                "label": "Mail",
+                "help": "AC +2",
+                "gives": [
+                  {
+                    "key": "armour_bonus",
+                    "by": 2
+                  }
+                ]
+              },
+              {
+                "id": "Leather and shield",
+                "label": "Leather and shield",
+                "help": "AC +2",
+                "gives": [
+                  {
+                    "key": "armour_bonus",
+                    "by": 2
+                  }
+                ]
+              },
+              {
+                "id": "Mail and shield",
+                "label": "Mail and shield",
+                "help": "AC +3",
+                "gives": [
+                  {
+                    "key": "armour_bonus",
+                    "by": 3
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "derived",
+        "title": "Derived",
+        "kind": "derived",
+        "items": [
+          {
+            "key": "max_hp",
+            "label": "HP",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "lit": 8
+                },
+                {
+                  "calc": "mul",
+                  "of": [
+                    {
+                      "lit": 2
+                    },
+                    {
+                      "ref": "abilities.STR"
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "key": "hp",
+            "label": "HP now",
+            "hidden": true,
+            "value": {
+              "ref": "max_hp"
+            }
+          },
+          {
+            "key": "ac",
+            "label": "AC",
+            "value": {
+              "calc": "add",
+              "of": [
+                {
+                  "lit": 10
+                },
+                {
+                  "ref": "abilities.DEX"
+                },
+                {
+                  "ref": "armour_bonus"
+                }
+              ]
+            }
+          },
+          {
+            "key": "to_hit",
+            "label": "To hit"
+          },
+          {
+            "key": "damage",
+            "label": "Damage",
+            "value": {
+              "die": {
+                "ref": "weapon_die"
+              },
+              "plus": {
+                "ref": "to_hit"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "id": "gear",
+        "title": "Gear",
+        "kind": "list",
+        "key": "gear",
+        "min": 0,
+        "max": 10
+      }
+    ]
+  },
+  "procedures": {
+    "version": 1,
+    "binding_version": 2,
+    "revision": "ember-1",
+    "resources": [
+      {
+        "id": "hp",
+        "label": "Hit points",
+        "min": 0,
+        "max": 999,
+        "initial": 10,
+        "owner": "personal",
+        "sheet": {
+          "entry": "hp"
+        },
+        "read": "linked"
+      },
+      {
+        "id": "ac",
+        "label": "Armour",
+        "min": 0,
+        "max": 99,
+        "initial": 10,
+        "owner": "personal",
+        "sheet": {
+          "entry": "ac"
+        }
+      },
+      {
+        "id": "to-hit",
+        "label": "To hit",
+        "min": -20,
+        "max": 99,
+        "initial": 0,
+        "owner": "personal",
+        "sheet": {
+          "entry": "to_hit"
+        }
+      },
+      {
+        "id": "str",
+        "label": "Strength",
+        "min": -9,
+        "max": 9,
+        "initial": 0,
+        "owner": "personal",
+        "sheet": {
+          "entry": "abilities.STR"
+        }
+      },
+      {
+        "id": "dex",
+        "label": "Dexterity",
+        "min": -9,
+        "max": 9,
+        "initial": 0,
+        "owner": "personal",
+        "sheet": {
+          "entry": "abilities.DEX"
+        }
+      },
+      {
+        "id": "wis",
+        "label": "Wisdom",
+        "min": -9,
+        "max": 9,
+        "initial": 0,
+        "owner": "personal",
+        "sheet": {
+          "entry": "abilities.WIS"
+        }
+      },
+      {
+        "id": "int",
+        "label": "Intelligence",
+        "min": -9,
+        "max": 9,
+        "initial": 0,
+        "owner": "personal",
+        "sheet": {
+          "entry": "abilities.INT"
+        }
+      },
+      {
+        "id": "cha",
+        "label": "Charisma",
+        "min": -9,
+        "max": 9,
+        "initial": 0,
+        "owner": "personal",
+        "sheet": {
+          "entry": "abilities.CHA"
+        }
+      }
+    ],
+    "procedures": [
+      {
+        "id": "test",
+        "label": "Test an ability",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          }
+        ],
+        "player_action": true,
+        "available": {
+          "calc": "gte",
+          "of": [
+            {
+              "ref": "resource.hp"
+            },
+            {
+              "lit": 1
+            }
+          ]
+        },
+        "steps": [
+          {
+            "op": "choice",
+            "as": "ability",
+            "type": "number",
+            "prompt": "Which ability?",
+            "options": [
+              {
+                "id": "str",
+                "label": "Strength",
+                "value": 1
+              },
+              {
+                "id": "dex",
+                "label": "Dexterity",
+                "value": 2
+              },
+              {
+                "id": "wis",
+                "label": "Wisdom",
+                "value": 3
+              },
+              {
+                "id": "int",
+                "label": "Intelligence",
+                "value": 4
+              },
+              {
+                "id": "cha",
+                "label": "Charisma",
+                "value": 5
+              }
+            ]
+          },
+          {
+            "op": "set",
+            "name": "bonus",
+            "type": "number",
+            "value": {
+              "lit": 0
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "ability"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "bonus",
+                "type": "number",
+                "value": {
+                  "ref": "resource.str"
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "ability"
+                },
+                {
+                  "lit": 2
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "bonus",
+                "type": "number",
+                "value": {
+                  "ref": "resource.dex"
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "ability"
+                },
+                {
+                  "lit": 3
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "bonus",
+                "type": "number",
+                "value": {
+                  "ref": "resource.wis"
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "ability"
+                },
+                {
+                  "lit": 4
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "bonus",
+                "type": "number",
+                "value": {
+                  "ref": "resource.int"
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "ref": "ability"
+                },
+                {
+                  "lit": 5
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "bonus",
+                "type": "number",
+                "value": {
+                  "ref": "resource.cha"
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "roll",
+            "as": "die",
+            "count": {
+              "lit": 1
+            },
+            "sides": 20,
+            "mode": "sum",
+            "modifiers": [
+              {
+                "label": "Ability",
+                "value": {
+                  "ref": "bonus"
+                },
+                "source": "ability"
+              }
+            ],
+            "against": {
+              "lit": 15
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "read": "die",
+                  "reading": "margin"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "id": "blow",
+        "label": "Roll to hit",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          },
+          {
+            "name": "critical",
+            "type": "boolean"
+          }
+        ],
+        "player_action": false,
+        "steps": [
+          {
+            "op": "roll",
+            "as": "die",
+            "count": {
+              "lit": 1
+            },
+            "sides": 20,
+            "mode": "sum",
+            "modifiers": [
+              {
+                "label": "To hit",
+                "value": {
+                  "ref": "resource.to-hit"
+                },
+                "source": "to-hit"
+              }
+            ],
+            "against": {
+              "ref": "aim.resource.ac"
+            }
+          },
+          {
+            "op": "set",
+            "name": "critical",
+            "type": "boolean",
+            "value": {
+              "calc": "eq",
+              "of": [
+                {
+                  "read": "die",
+                  "reading": "highest"
+                },
+                {
+                  "lit": 20
+                }
+              ]
+            }
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gte",
+              "of": [
+                {
+                  "read": "die",
+                  "reading": "margin"
+                },
+                {
+                  "lit": 0
+                }
+              ]
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "ref": "critical"
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "success",
+                "type": "boolean",
+                "value": {
+                  "lit": true
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "branch",
+            "when": {
+              "calc": "eq",
+              "of": [
+                {
+                  "read": "die",
+                  "reading": "highest"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            },
+            "then": [
+              {
+                "op": "set",
+                "name": "success",
+                "type": "boolean",
+                "value": {
+                  "lit": false
+                }
+              }
+            ],
+            "else": []
+          }
+        ]
+      }
+    ],
+    "journeys": {
+      "version": 1,
+      "fight": {
+        "attacks": [
+          {
+            "id": "strike",
+            "label": "Attack",
+            "needs": [
+              {
+                "is": "resource",
+                "resource": "hp",
+                "at_least": 1
+              }
+            ],
+            "check": {
+              "uses": "blow"
+            },
+            "harm": {
+              "resource": "hp",
+              "amount": 0,
+              "own": true,
+              "twice": "critical"
+            },
+            "answered": "hit"
+          }
+        ],
+        "foes": [
+          {
+            "id": "enemy",
+            "label": "Any enemy",
+            "others": true,
+            "health": "hp",
+            "starts": {
+              "hp": 8,
+              "ac": 10,
+              "to-hit": 0
+            },
+            "reads": {
+              "hp": "hp",
+              "ac": "ac",
+              "to-hit": "to_hit"
+            },
+            "moves": [
+              {
+                "id": "strike",
+                "label": "Strikes back",
+                "check": {
+                  "uses": "blow"
+                },
+                "harm": {
+                  "resource": "hp",
+                  "amount": 0,
+                  "own": true,
+                  "twice": "critical"
+                }
+              }
+            ]
+          }
+        ],
+        "defeat": {
+          "resource": "hp",
+          "says": "Nobody is left standing."
+        }
+      }
+    }
+  }
+}
