@@ -90,18 +90,6 @@ impl Studio {
         }
     }
 
-    pub fn toggle_community(&mut self) {
-        self.community_open = !self.community_open;
-    }
-
-    pub fn toggle_shop(&mut self) {
-        self.shop_open = !self.shop_open;
-    }
-
-    pub fn toggle_stuff(&mut self) {
-        self.stuff_open = !self.stuff_open;
-    }
-
     pub(super) fn write_field(&mut self, selection: Selection, name: bool, text: String) {
         self.dirty = true;
         match selection {

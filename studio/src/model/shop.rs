@@ -68,7 +68,7 @@ impl Studio {
     }
 
     /// Shop shelf: catalog scenarios. Your own work reaches the Shop through review
-    /// and shows under Community; until then it stays in Your Stuff.
+    /// and shows under Community; until then it stays on your own shelf.
     pub fn in_shop_scenario(&self, scene: &Scenario) -> bool {
         self.catalog_scenario(scene) && !self.catalog_hidden("scenario", &scene.id)
     }
@@ -239,7 +239,7 @@ impl Studio {
         self.load_fields();
     }
 
-    /// Shop Rule Sets: select a listing for the side panel (does not open the editor).
+    /// Shop rulesets: select a listing for the side panel (does not open the editor).
     pub fn pick_shop_ruleset(&mut self, id: &str) {
         self.platform.store.pick = None;
         self.rules_mine = false;
@@ -267,7 +267,7 @@ impl Studio {
         }
     }
 
-    /// Acquire a shop ruleset into Your Stuff. Built-ins are already owned.
+    /// Acquire a shop ruleset into your library. Built-ins are already owned.
     pub fn buy_shop_ruleset(&mut self, id: &str) {
         if self.books.iter().any(|book| book.id == id) {
             self.status = "Already in your library.".into();
@@ -282,7 +282,7 @@ impl Studio {
         self.status = "That ruleset is not for sale yet.".into();
     }
 
-    /// Acquire a shop scenario into Your Stuff.
+    /// Acquire a shop scenario into your library.
     pub fn buy_shop_scenario(&mut self, id: &str) {
         if self
             .scenarios
@@ -301,7 +301,7 @@ impl Studio {
         self.status = "That scenario is not for sale yet.".into();
     }
 
-    /// Acquire a shop asset or pack into Your Stuff. Local files are already owned.
+    /// Acquire a shop asset or pack into your library. Local files are already owned.
     pub fn buy_shop_asset(&mut self, id: &str) {
         let _ = id;
         self.status = "Already in your library.".into();

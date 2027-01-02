@@ -370,7 +370,6 @@ fn human_kind(action: &str, kind: &str) -> String {
 
 impl Studio {
     pub fn show_pack_import(&mut self) {
-        self.stuff_open = true;
         self.enter_surface(Surface::PackImport);
     }
 

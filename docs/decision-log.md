@@ -473,6 +473,14 @@ see `docs/open-questions.md` O-007 for the staffing question.
 - **Why:** The platform's identity is the relationship between a human author, the systems they design, and the players who discover what happens. AI is support inside that frame.
 - **Links:** `README.md` (founding statement and creative principles), `AGENTS.md`, `design/DESIGN.md`. Where `concept.md` treats a model as the author of narrative, mechanics, or sheets, this decision wins.
 
+### D-040 — One frame for every Studio page
+- **Status:** accepted (2027-01-02)
+- **Finding:** the sidebar listed twelve authoring pages that all opened the same ruleset shelf beside an empty panel, and opening a ruleset then replaced the whole sidebar and turned the page from dark to paper.
+- **Decision:** one fixed bar that never changes, a second menu beside it while a ruleset or a scenario is open, and a paper page everywhere except the play table. A side panel shows only when something is selected. Questions such as New ruleset are dialogs over the page.
+- **Why:** you can tell where you are, and the way back is always in the same place.
+- **Links:** `design/DESIGN.md` (Studio layouts); `studio/src/shell.rs`; Studio tests `the_bar_stays_the_same_and_a_ruleset_adds_its_own_menu`, `new_ruleset_is_a_question_over_the_shelf`.
+- **Not done:** the scenario board does not have its menu yet, and the Shop, Scenarios, Assets, News, Play and Account pages are still dark.
+
 ---
 
 ## Open / unresolved (tracked in `open-questions.md`)

@@ -415,6 +415,7 @@ pub fn command(
         .role("button")
         .label(label.to_owned())
         .focusable(true)
+        .press_on_return()
         .key(key.into())
         .hover_fill(if red {
             shell::color("#6E1916")

@@ -101,8 +101,11 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     // The workbench is measured in the same pixels as the HTML: a 1250-wide column and
     // 17–44px type. The 4K desk zoom doubles those, so the column fills the paper and the
     // type looks twice the size of the workbench.
-    let workbench =
-        s.book.is_some() && matches!(s.surface, model::Surface::Rules | model::Surface::Desk);
+    let workbench = match s.surface {
+        model::Surface::Rules => s.rules_mine || s.book.is_some(),
+        model::Surface::Desk => s.book.is_some(),
+        _ => false,
+    };
     let zoom = shell::applied_ui_zoom(if workbench { 1.0 } else { auto }, s.ui_zoom_user);
     s.ui_zoom.set(zoom);
     // Prefer the measured shelf; otherwise seed from the window so the first
@@ -146,6 +149,9 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     if let Some(gate) = login::screen(s, &k, cx.window_size()) {
         layer.push(gate);
     } else if let Some(sheet) = welcome::sheet(s, &k, cx.window_size()) {
+        layer.push(sheet);
+    }
+    if let Some(sheet) = rules::new_ruleset(s, cx.window_size()) {
         layer.push(sheet);
     }
     let mut menus = Vec::new();
@@ -232,6 +238,10 @@ fn on_key(s: &mut Studio, ev: &KeyEvent, tx: &mut Tx) -> bool {
         crate::table::cancel_start();
         s.starting_table = None;
         s.status = "The table start was cancelled.".into();
+        return true;
+    }
+    if matches!(&ev.key, rune::Key::Escape) && s.asks_new_ruleset() {
+        s.new_ruleset = false;
         return true;
     }
     #[cfg(not(target_arch = "wasm32"))]
@@ -583,11 +593,50 @@ mod tests {
 
     fn click_view(rt: &mut Runtime<Studio>, key: &str, width: f32, height: f32) {
         rt.set_wheel_glide(false);
+        if rt.find(key).is_none() {
+            // A page opened through `rt.state` has not been drawn yet.
+            rt.invalidate();
+            rt.frame(1.0 / 60.0);
+        }
+        // The open ruleset's menu sits beside the bar.
+        let menu = if rt.find("project-nav").is_some() {
+            shell::RAIL_W + shell::PROJECT_W
+        } else {
+            shell::RAIL_W
+        };
+        // Opening a ruleset slides its menu in. Until it has, its rows are cut off.
+        for _ in 0..90 {
+            match rt.presented("sidebar-pane") {
+                Some(([_, _, w, _], _)) if w > 1.0 && (w - menu).abs() > 1.0 => {
+                    rt.frame(1.0 / 60.0);
+                }
+                _ => break,
+            }
+        }
         let right = width - 8.0;
         let bottom = height - 8.0;
+        let mut nudges = 0;
         for _ in 0..40 {
             let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
             if (8.0..right).contains(&x) && (8.0..bottom).contains(&y) {
+                // Scrolled under a header or a dialog's buttons, it is in the window and still
+                // out of reach.
+                let name = key.rsplit('/').next().unwrap_or(key);
+                let covered = rt
+                    .element_at(x, y)
+                    .is_some_and(|hit| !hit.path().split('/').any(|part| part == name));
+                if covered && nudges < 12 {
+                    nudges += 1;
+                    let dy = if y > height / 2.0 { -90.0 } else { 90.0 };
+                    let at = if x < menu {
+                        x
+                    } else {
+                        x.clamp(360.0, width - 340.0)
+                    };
+                    rt.wheel(at, 420.0, dy);
+                    rt.frame(1.0 / 60.0);
+                    continue;
+                }
                 rt.pointer_down(x, y);
                 rt.pointer_up(x, y);
                 rt.frame(1.0 / 60.0);
@@ -595,7 +644,7 @@ mod tests {
             }
             let dy = if y >= bottom { -480.0 } else { 480.0 };
             // A row in the sidebar scrolls the sidebar; anything else scrolls the page.
-            let at = if x < 240.0 {
+            let at = if x < menu {
                 x
             } else {
                 x.clamp(360.0, width - 340.0)
@@ -1196,7 +1245,7 @@ mod tests {
         );
         rt.state.show_shop(model::ShopSection::Scenarios);
         repaint(&mut rt);
-        assert!(rt.find("shop-scenario-the-haunting").is_none());
+        assert!(rt.find("scenario-the-haunting").is_none());
         assert!(
             !news::featurable(&rt.state)
                 .iter()
@@ -1576,7 +1625,6 @@ mod tests {
     fn the_library_opens_the_board_on_the_starting_place() {
         let mut rt = studio();
         rt.state.hold.scenarios.clear();
-        click(&mut rt, "Your Stuff/section-header");
         click(&mut rt, "nav-custom");
         click(&mut rt, "custom-ember-hollow");
         assert_eq!(rt.state.surface, model::Surface::Board);
@@ -1682,7 +1730,6 @@ mod tests {
                 scene.built_in = true;
             }
         }
-        click(&mut rt, "Your Stuff/section-header");
         click(&mut rt, "nav-custom");
         assert!(rt.find("delete-scenario-ember-hollow").is_none());
         assert!(rt.find("custom-copy-ember-hollow").is_some());
@@ -1696,7 +1743,6 @@ mod tests {
     fn check_names_the_starting_place_and_save_does_not_write() {
         let mut rt = studio();
         rt.state.hold.scenarios.clear();
-        click(&mut rt, "Your Stuff/section-header");
         click(&mut rt, "nav-custom");
         click(&mut rt, "custom-ember-hollow");
         rt.frame(0.5);
@@ -1735,7 +1781,6 @@ mod tests {
         rt.invalidate();
         rt.frame(0.2);
         assert!(rt.find("play-card-ember-hollow").is_none());
-        click(&mut rt, "Your Stuff/section-header");
         click(&mut rt, "nav-custom");
         rt.state.archived_view = true;
         rt.invalidate();
@@ -1748,7 +1793,6 @@ mod tests {
     #[test]
     fn the_rule_editor_lists_the_original_rulesets() {
         let mut rt = studio();
-        click(&mut rt, "Your Stuff/section-header");
         click(&mut rt, "nav-my-rules");
         assert_eq!(rt.state.surface, model::Surface::Rules);
         for id in [
@@ -1766,11 +1810,12 @@ mod tests {
     #[test]
     fn the_shelf_opens_the_ember_lite_book() {
         let mut rt = studio();
-        click(&mut rt, "Your Stuff/section-header");
         click(&mut rt, "nav-my-rules");
         assert_eq!(rt.state.surface, model::Surface::Rules);
         click(&mut rt, "book-ember-lite");
         assert_eq!(rt.state.book.as_deref(), Some("ember-lite"));
+        click(&mut rt, "nav-design-book");
+        click(&mut rt, "nav-design-book");
         assert!(rt.find("chapter-resolution").is_some());
         click(&mut rt, "chapter-sheet");
         assert_eq!(rt.state.chapter, "sheet");
@@ -1778,28 +1823,44 @@ mod tests {
     }
 
     #[test]
-    fn design_tools_have_their_own_sidebar_section() {
+    fn the_bar_stays_the_same_and_a_ruleset_adds_its_own_menu() {
         use model::DesignTool;
+        const BAR: [&str; 7] = [
+            "nav-play",
+            "nav-custom",
+            "nav-my-rules",
+            "nav-assets",
+            "open-exchange",
+            "nav-news",
+            "nav-account",
+        ];
         let mut rt = studio();
-        for tool in DesignTool::ALL {
+        let bar = |rt: &Runtime<Studio>| BAR.map(|key| rt.find(key).expect(key));
+        let before = bar(&rt);
+        // With no ruleset open nothing lists the pages a ruleset has.
+        for tool in DesignTool::ORDER {
+            assert!(rt.find(tool.key()).is_none(), "{} is listed", tool.label());
+        }
+        click(&mut rt, "nav-my-rules");
+        assert_eq!(rt.state.surface, model::Surface::Rules);
+        assert_eq!(rt.state.book, None);
+        assert_eq!(bar(&rt), before);
+        // The shelf offers nothing to check or save, and keeps no empty panel beside it.
+        for key in ["check", "save", "new-ruleset", "inspector"] {
+            assert!(rt.find(key).is_none(), "{key} is on the shelf");
+        }
+        click(&mut rt, "book-dicebound");
+        settle(&mut rt);
+        assert_eq!(rt.state.book.as_deref(), Some("dicebound"));
+        assert_eq!(rt.state.design_tool(), Some(DesignTool::Overview));
+        assert_eq!(bar(&rt), before, "opening a ruleset moved the bar");
+        for tool in DesignTool::ORDER {
             assert!(
                 rt.find(tool.key()).is_some(),
-                "sidebar lacks {}",
+                "the menu lacks {}",
                 tool.label()
             );
         }
-        // With no ruleset open the tool asks which one to work on.
-        click(&mut rt, "nav-design-kit");
-        assert_eq!(rt.state.surface, model::Surface::Rules);
-        assert_eq!(rt.state.book, None);
-        assert_eq!(rt.state.design_tool(), Some(DesignTool::Kit));
-        assert!(rt.find("design-pick-note").is_some());
-        click(&mut rt, "book-dicebound");
-        assert_eq!(rt.state.book.as_deref(), Some("dicebound"));
-        assert!(rt.state.kit, "the Kit opens on the ruleset that was picked");
-        assert_eq!(rt.state.design_tool(), Some(DesignTool::Kit));
-        // The toolbar names the ruleset and changes it; the sidebar is the only list of tools.
-        assert!(rt.find("design-change").is_some());
         for key in ["screens", "engine", "world", "kit"] {
             assert!(
                 rt.find(key).is_none(),
@@ -1812,18 +1873,14 @@ mod tests {
         assert_eq!(rt.state.book.as_deref(), Some("dicebound"));
         click(&mut rt, "nav-design-engine");
         assert!(rt.state.engine && !rt.state.screens);
-        // Change ruleset goes back to the picker for the same tool.
+        // The ruleset's name goes back to the shelf, and the next one opens on the same tool.
         click(&mut rt, "design-change");
         assert_eq!(rt.state.book, None);
         assert_eq!(rt.state.design_tool(), Some(DesignTool::Engine));
         click(&mut rt, "book-ember-lite");
         assert_eq!(rt.state.book.as_deref(), Some("ember-lite"));
         assert!(rt.state.engine);
-        // Rules in Your Stuff returns to that ruleset's book, then to the shelf.
-        click(&mut rt, "nav-my-rules");
-        assert_eq!(rt.state.book.as_deref(), Some("ember-lite"));
-        assert_eq!(rt.state.design_tool(), Some(DesignTool::Book));
-        assert!(rt.find("chapter-resolution").is_some());
+        // Rulesets always means the shelf.
         click(&mut rt, "nav-my-rules");
         assert_eq!(rt.state.book, None);
         assert!(rt.find("book-ember-lite").is_some());
@@ -1831,9 +1888,43 @@ mod tests {
     }
 
     #[test]
+    fn new_ruleset_is_a_question_over_the_shelf() {
+        let mut rt = studio();
+        rt.on_key = Some(on_key);
+        click(&mut rt, "nav-my-rules");
+        settle(&mut rt);
+        assert!(rt.find("write-ruleset").is_none());
+        click(&mut rt, "new-ruleset-open");
+        settle(&mut rt);
+        fully_inside(&rt, "write-ruleset", 1200.0, 760.0);
+        // No name yet: the question stays, and says what is missing.
+        click(&mut rt, "write-ruleset");
+        assert!(rt.find("new-ruleset-problem").is_some());
+        assert_eq!(rt.state.book, None);
+        rt.key(KeyEvent {
+            key: rune::Key::Escape,
+            mods: Default::default(),
+        });
+        settle(&mut rt);
+        assert!(rt.find("write-ruleset").is_none());
+        assert!(rt.find("book-dicebound").is_some());
+        // Leaving the page closes it too.
+        click(&mut rt, "new-ruleset-tile");
+        settle(&mut rt);
+        assert!(rt.find("write-ruleset").is_some());
+        rt.state.show_play();
+        rt.state.show_my_rules();
+        rt.invalidate();
+        settle(&mut rt);
+        assert!(rt.find("write-ruleset").is_none());
+    }
+
+    #[test]
     fn design_nav_opens_the_ruleset_map() {
         use model::DesignTool;
         let mut rt = studio();
+        click(&mut rt, "nav-my-rules");
+        click(&mut rt, "book-dicebound");
         for tool in [
             DesignTool::Overview,
             DesignTool::Engine,
@@ -1853,8 +1944,6 @@ mod tests {
                 tool.label()
             );
         }
-        click(&mut rt, "nav-design-overview");
-        click(&mut rt, "book-dicebound");
         assert!(rt.state.overview);
         assert_eq!(rt.state.design_tool(), Some(DesignTool::Overview));
         assert!(rt.find("overview-map").is_some());
@@ -1891,8 +1980,9 @@ mod tests {
     #[test]
     fn the_world_screen_edits_with_typed_controls() {
         let mut rt = studio();
-        click(&mut rt, "nav-design-world");
+        click(&mut rt, "nav-my-rules");
         click(&mut rt, "book-dicebound");
+        click(&mut rt, "nav-design-world");
         // A catalog ruleset shows the world read-only.
         assert!(rt.find("world-climates").is_some());
         assert!(rt.find("world-climate-weather-fog").is_none());
@@ -1944,8 +2034,9 @@ mod tests {
     #[test]
     fn the_world_test_panel_asks_the_engine_and_keeps_its_inputs() {
         let mut rt = studio();
-        click(&mut rt, "nav-design-world");
+        click(&mut rt, "nav-my-rules");
         click(&mut rt, "book-dicebound");
+        click(&mut rt, "nav-design-world");
         settle(&mut rt);
         // The nine families are one switch; Climates is first and carries the test panel.
         assert!(rt.find("world-family-climates").is_some());
@@ -1994,8 +2085,9 @@ mod tests {
     fn fog_and_the_dock_lantern_survive_the_slipway_beat() {
         let _older = crate::hold::older_games();
         let mut rt = studio();
-        click(&mut rt, "nav-design-world");
+        click(&mut rt, "nav-my-rules");
         click(&mut rt, "book-dicebound");
+        click(&mut rt, "nav-design-world");
         settle(&mut rt);
         let slipway_climate = rt
             .state
@@ -2486,8 +2578,9 @@ mod tests {
     fn the_sheet_opens_from_the_pool_and_a_test_roll_leaves_the_die() {
         let _older = crate::hold::older_games();
         let mut rt = studio();
-        click(&mut rt, "nav-design-overview");
+        click(&mut rt, "nav-my-rules");
         click(&mut rt, "book-dicebound");
+        click(&mut rt, "nav-design-overview");
         settle(&mut rt);
         rt.state.show_design(model::DesignTool::Engine);
         crate::procedure_ui::show_group(&mut rt.state, "Rounds and resolution");
@@ -2645,8 +2738,9 @@ mod tests {
     #[test]
     fn a_catalog_ruleset_refuses_engine_edits() {
         let mut rt = studio();
-        click(&mut rt, "nav-design-engine");
+        click(&mut rt, "nav-my-rules");
         click(&mut rt, "book-dicebound");
+        click(&mut rt, "nav-design-engine");
         let before = rt.state.mechanic("die_count");
         rt.state.set_mechanic("die_count", serde_json::json!(9));
         assert_eq!(rt.state.mechanic("die_count"), before);
@@ -2658,8 +2752,9 @@ mod tests {
     fn an_admin_edits_a_catalog_ruleset_in_place() {
         let mut rt = studio();
         rt.state.platform.session = Some(admin_session());
-        click(&mut rt, "nav-design-engine");
+        click(&mut rt, "nav-my-rules");
         click(&mut rt, "book-dicebound");
+        click(&mut rt, "nav-design-engine");
         settle(&mut rt);
         assert!(rt.state.open_book_doc().unwrap().built_in);
         assert!(rt.state.book_editable());
@@ -2682,8 +2777,9 @@ mod tests {
     fn an_admin_renames_an_engine_value_group() {
         let mut rt = studio();
         rt.state.platform.session = Some(admin_session());
-        click(&mut rt, "nav-design-values");
+        click(&mut rt, "nav-my-rules");
         click(&mut rt, "book-dicebound");
+        click(&mut rt, "nav-design-values");
         settle(&mut rt);
         let id = rt.state.open_book_doc().unwrap().ruling_sections[0]
             .id
@@ -6158,7 +6254,7 @@ mod tests {
             let mut rt = studio();
             rt.set_full_keyboard_access(true);
             rt.on_key = Some(on_key);
-            rt.state.show_my_rules();
+            rt.state.ask_new_ruleset();
             rt.invalidate();
             settle(&mut rt);
             rt.state.draft_name = rune::TextEdit::new("Night Watch");
@@ -6338,7 +6434,7 @@ mod tests {
         rt.frame(0.0);
         rt.set_full_keyboard_access(true);
         rt.on_key = Some(on_key);
-        rt.state.show_my_rules();
+        rt.state.ask_new_ruleset();
         rt.invalidate();
         settle(&mut rt);
         tab_to(&mut rt, "start-from-quorum");
@@ -6383,7 +6479,7 @@ mod tests {
     #[ignore]
     fn shoot_start_from_a_shipped_game() {
         let mut shelf = studio();
-        shelf.state.show_my_rules();
+        shelf.state.ask_new_ruleset();
         shelf.invalidate();
         settle(&mut shelf);
         let mut shelf_wide = Runtime::new(
@@ -6398,7 +6494,7 @@ mod tests {
         shelf_wide.frame(0.0);
         paint_studio(&mut shelf_wide, 1680, 1000, "/tmp/enedi-start-from.png");
         let mut rt = studio();
-        rt.state.show_my_rules();
+        rt.state.ask_new_ruleset();
         rt.invalidate();
         settle(&mut rt);
         rt.state.draft_name = rune::TextEdit::new("Night Watch");
@@ -8128,6 +8224,8 @@ mod tests {
     fn the_authoring_rail_lists_twelve_destinations_and_book_undoes_a_decision() {
         use model::DesignTool;
         let mut rt = studio();
+        click(&mut rt, "nav-my-rules");
+        click(&mut rt, "book-dicebound");
         for tool in DesignTool::ORDER {
             assert!(
                 rt.find(tool.key()).is_some(),
@@ -8136,7 +8234,6 @@ mod tests {
             );
         }
         click(&mut rt, "nav-design-gm");
-        click(&mut rt, "book-dicebound");
         assert_eq!(rt.state.design_tool(), Some(DesignTool::GmDesk));
         assert!(rt.find("gm-desk-page").is_some());
         rt.state.duplicate_ruleset("dicebound");
@@ -8488,6 +8585,124 @@ mod tests {
         shoot(&mut rt, "table");
     }
 
+    /// Every page reached from the navigation, at a laptop's size, for looking at how the
+    /// pages sit together. `cargo test shoot_platform_tour -- --ignored`.
+    #[test]
+    #[ignore]
+    fn shoot_platform_tour() {
+        use rune::render::{Gpu, OFFSCREEN_FORMAT, Offscreen, Renderer};
+        let dir = std::env::var("ENEDI_TOUR_DIR").unwrap_or_else(|_| "/tmp/tour".into());
+        std::fs::create_dir_all(&dir).expect("tour folder");
+        let gpu = Gpu::headless();
+        let env = Env {
+            system_dark: true,
+            scale: 2.0,
+        };
+        let mut rt = Runtime::new(Studio::sample(), view, (1440.0, 900.0), env);
+        // The shipped faces, as `main` loads them. Without them every label is a stand-in.
+        for font in [
+            &include_bytes!("../assets/fonts/IMFeENrm28P.ttf")[..],
+            include_bytes!("../assets/fonts/IMFeENsc28P.ttf"),
+            include_bytes!("../assets/fonts/Alegreya-Regular.ttf"),
+            include_bytes!("../assets/fonts/Alegreya-Medium.ttf"),
+        ] {
+            rt.add_font(font.to_vec());
+        }
+        rt.set_font_families("Alegreya", "ui-monospace");
+        rt.frame(0.0);
+        let mut renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
+        let target = Offscreen::new(&gpu.device, 2880, 1800);
+        let mut n = 0;
+        let mut shoot = |rt: &mut Runtime<Studio>, name: &str| {
+            rt.invalidate();
+            // Long enough for panes to slide and settle.
+            for _ in 0..20 {
+                rt.frame(1.0 / 30.0);
+            }
+            renderer.render_runtime_to_offscreen(&gpu.device, &gpu.queue, &target, rt);
+            let rgba = target.read(&gpu.device);
+            n += 1;
+            let path = format!("{dir}/{n:02}-{name}.png");
+            rune::render::write_png(std::path::Path::new(&path), 2880, 1800, &rgba).expect("png");
+        };
+        rt.state.show_news();
+        shoot(&mut rt, "news");
+        rt.state.show_play();
+        shoot(&mut rt, "play");
+        rt.state.show_exchange();
+        shoot(&mut rt, "shop");
+        rt.state.show_library();
+        shoot(&mut rt, "shop-scenarios");
+        rt.state.show_rules();
+        shoot(&mut rt, "shop-rules");
+        rt.state.show_shop(model::ShopSection::Assets);
+        shoot(&mut rt, "shop-assets");
+        rt.state.show_custom();
+        shoot(&mut rt, "scenarios");
+        rt.state.open_board();
+        shoot(&mut rt, "board");
+        rt.state.show_my_rules();
+        shoot(&mut rt, "rules");
+        rt.state.show_assets(true, model::AssetKind::Shelf);
+        shoot(&mut rt, "assets");
+        rt.state.show_pack_import();
+        shoot(&mut rt, "pack-import");
+        rt.state.show_account();
+        shoot(&mut rt, "account");
+        rt.state.show_my_rules();
+        rt.state.ask_new_ruleset();
+        shoot(&mut rt, "new-ruleset");
+        rt.state.duplicate_ruleset("dicebound");
+        for tool in model::DesignTool::ORDER {
+            rt.state.show_design(tool);
+            shoot(&mut rt, &format!("edit-{}", tool.key()));
+        }
+        rt.state.open_named_procedure("counter");
+        shoot(&mut rt, "procedure");
+    }
+
+    /// The frame in a small window, a laptop's and a phone's.
+    /// `cargo test shoot_frame_sizes -- --ignored`.
+    #[test]
+    #[ignore]
+    fn shoot_frame_sizes() {
+        for (name, width, height) in [
+            ("small", 1024, 700),
+            ("laptop", 1440, 900),
+            ("phone", 390, 844),
+        ] {
+            for page in ["shelf", "question", "engine", "book"] {
+                let env = Env {
+                    system_dark: true,
+                    scale: 1.0,
+                };
+                let size = (width as f32, height as f32);
+                let mut rt = Runtime::new(Studio::sample(), view, size, env);
+                rt.frame(0.0);
+                match page {
+                    "shelf" => rt.state.show_my_rules(),
+                    "question" => rt.state.ask_new_ruleset(),
+                    _ => {
+                        rt.state.duplicate_ruleset("dicebound");
+                        rt.state.show_design(if page == "engine" {
+                            model::DesignTool::Engine
+                        } else {
+                            model::DesignTool::Book
+                        });
+                    }
+                }
+                rt.invalidate();
+                settle(&mut rt);
+                paint_studio(
+                    &mut rt,
+                    width,
+                    height,
+                    &format!("/tmp/enedi-frame-{name}-{page}.png"),
+                );
+            }
+        }
+    }
+
     /// Every ruleset-nav page on Dicebound, for comparing with the studio map.
     /// `cargo test shoot_ruleset_nav -- --ignored`.
     #[test]
@@ -8715,7 +8930,6 @@ mod tests {
             )
             .expect("png");
         };
-        click(&mut rt, "Your Stuff/section-header");
         settle(&mut rt);
         click(&mut rt, "nav-my-rules");
         shoot(&mut rt, "shelf");
@@ -8826,6 +9040,7 @@ mod tests {
     #[test]
     fn the_shop_holds_store_work_and_play_holds_what_you_can_start() {
         let mut rt = studio();
+        rt.state.hold.scenarios.clear();
         if let Some(scene) = rt
             .state
             .scenarios
@@ -8852,16 +9067,16 @@ mod tests {
         rt.state.show_shop(model::ShopSection::Rules);
         rt.frame(1.0 / 60.0);
         click(&mut rt, "shop-section/segment0");
-        assert!(rt.find(&format!("shop-scenario-{catalog}")).is_some());
+        assert!(rt.find(&format!("scenario-{catalog}")).is_some());
         assert!(
-            rt.find(&format!("shop-scenario-{custom}")).is_none(),
+            rt.find(&format!("scenario-{custom}")).is_none(),
             "your own work reaches the Shop only through review"
         );
 
-        click(&mut rt, "shelf-vestry-lamp");
+        click(&mut rt, "scenario-vestry-lamp");
         click(&mut rt, "shop-buy-vestry-lamp");
         assert!(
-            rt.find("shelf-vestry-lamp").is_some(),
+            rt.find("scenario-vestry-lamp").is_some(),
             "a purchase stays on the shelf"
         );
         assert!(rt.find("shop-owned-vestry-lamp").is_some());
@@ -8870,8 +9085,8 @@ mod tests {
             "joining a table is not a shop item"
         );
 
-        click(&mut rt, &format!("shop-scenario-{catalog}"));
-        click(&mut rt, &format!("shop-play-{catalog}"));
+        click(&mut rt, &format!("scenario-{catalog}"));
+        click(&mut rt, "shop-open-play");
         assert_eq!(rt.state.surface, model::Surface::Play);
         assert_eq!(rt.state.table.scenario.as_deref(), Some(catalog.as_str()));
         assert!(rt.find(&format!("play-card-{custom}")).is_some());
@@ -8981,7 +9196,6 @@ mod tests {
     fn the_exchange_lists_and_adds_without_charging() {
         let mut rt = studio();
         rt.state.hold.scenarios.clear();
-        click(&mut rt, "Your Stuff/section-header");
         click(&mut rt, "nav-custom");
         click(&mut rt, "submit-scenario-ember-hollow");
         assert!(
@@ -8997,8 +9211,8 @@ mod tests {
         click(&mut rt, "submit-close");
         assert!(rt.find("submit-sheet").is_none());
         click(&mut rt, "open-exchange");
-        assert_eq!(rt.state.surface, model::Surface::Exchange);
-        click(&mut rt, "shelf-vestry-lamp");
+        assert_eq!(rt.state.surface, model::Surface::Library);
+        click(&mut rt, "scenario-vestry-lamp");
         click(&mut rt, "shop-buy-vestry-lamp");
         assert!(
             rt.state
@@ -9008,7 +9222,7 @@ mod tests {
         );
         assert!(rt.state.status.contains("Added"), "{}", rt.state.status);
         click(&mut rt, "shop-section/segment1");
-        click(&mut rt, "shelf-card-struggle");
+        click(&mut rt, "book-card-struggle");
         click(&mut rt, "shop-buy-card-struggle");
         assert!(
             rt.state
@@ -9023,7 +9237,6 @@ mod tests {
         let before = scenario_disk();
         let mut rt = studio();
         rt.state.hold.scenarios.clear();
-        click(&mut rt, "Your Stuff/section-header");
         click(&mut rt, "nav-custom");
         click(&mut rt, "custom-ember-hollow");
         click(&mut rt, "edit-scenario");
@@ -10700,8 +10913,9 @@ mod tests {
                 })
                 .unwrap_or_default()
         };
-        click(&mut rt, "nav-design-table");
+        click(&mut rt, "nav-my-rules");
         click(&mut rt, "book-dicebound");
+        click(&mut rt, "nav-design-table");
         settle(&mut rt);
         let catalog_play = zone(&rt, model::DeskFace::Player, "play");
         assert!(
@@ -11074,7 +11288,6 @@ mod tests {
     #[test]
     fn audio_cards_keep_the_mixer_behind_edit() {
         let mut rt = studio();
-        click(&mut rt, "Your Stuff/section-header");
         // The section opens with a short animation; the rows below it (Design) move while it runs.
         settle(&mut rt);
         click(&mut rt, "nav-assets");

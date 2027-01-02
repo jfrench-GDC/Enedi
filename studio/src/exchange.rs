@@ -1,4 +1,4 @@
-//! The shop: scenarios, rule sets, and assets from other tables.
+//! The Shop's assets. Scenarios and rulesets have their own shelves beside it.
 //!
 //! Adding a work copies it into this window. No price is taken.
 //! Audio is sold as packs: a pack cover opens the same Audio Asset cards
@@ -10,7 +10,7 @@ use rune::{El, col, row, text};
 use rune_kit::{Button, ButtonVariant, Kit, SegmentedControl};
 
 use crate::assets::{self, Filed};
-use crate::model::{AssetKind, ShopSection, Studio};
+use crate::model::{AssetKind, Studio};
 use crate::shell;
 
 pub fn panes(s: &Studio, k: &Kit) -> (El, El, El) {
@@ -18,11 +18,6 @@ pub fn panes(s: &Studio, k: &Kit) -> (El, El, El) {
 }
 
 fn main(s: &Studio, k: &Kit) -> El {
-    let section = match s.shop {
-        ShopSection::Scenarios => 0,
-        ShopSection::Rules => 1,
-        ShopSection::Assets => 2,
-    };
     let mut page = col()
         .key("exchange")
         .w_full()
@@ -36,84 +31,11 @@ fn main(s: &Studio, k: &Kit) -> El {
         .scroll(rune::ScrollSpec {
             stick_bottom: false,
         })
-        .child(
-            SegmentedControl::new(&["Scenarios", "Rule Sets", "Assets"], Some(section))
-                .label("Shop section")
-                .fit()
-                .on_pick(|studio: &mut Studio, i, _| {
-                    let section = match i {
-                        1 => ShopSection::Rules,
-                        2 => ShopSection::Assets,
-                        _ => ShopSection::Scenarios,
-                    };
-                    studio.show_shop(section);
-                })
-                .build(k)
-                .key("shop-section"),
-        );
+        .child(shell::shop_sections(s, k));
 
-    page = match s.shop {
-        ShopSection::Scenarios => page.child(shell::cover_rows(s, scenario_cards(s, k))),
-        ShopSection::Rules => page.child(shell::cover_rows(s, rule_cards(s, k))),
-        ShopSection::Assets => page.child(asset_filters(s, k)).child(assets_body(s, k)),
-    };
+    page = page.child(asset_filters(s, k)).child(assets_body(s, k));
 
     col().w_full().h_full().min_h(0.0).child(page)
-}
-
-fn scenario_cards(s: &Studio, k: &Kit) -> Vec<El> {
-    let mut cards = Vec::new();
-    for lamp in s.shop_offers() {
-        cards.push(offer(
-            k,
-            &s.listed_scenario(&lamp).title,
-            "shelf-vestry-lamp",
-            s.shop_pick.as_deref() == Some("vestry-lamp"),
-            |studio| studio.pick_shop("vestry-lamp"),
-        ));
-    }
-    for scene in s.scenarios.iter().filter(|scene| s.in_shop_scenario(scene)) {
-        let pick = format!("scenario:{}", scene.id);
-        let selected = s.shop_pick.as_deref() == Some(pick.as_str());
-        let shown = s.listed_scenario(scene);
-        let art = shown.art(shell::COVER_CARD_W, || {
-            crate::pictures::open_scenario_art(&scene.art)
-        });
-        let open = pick.clone();
-        cards.push(
-            shell::cover_with_art(k, &shown.title, &shown.system, selected, art.as_ref())
-                .on_press(move |studio: &mut Studio| studio.pick_shop(&open))
-                .key(format!("shop-scenario-{}", scene.id)),
-        );
-    }
-    cards
-}
-
-fn rule_cards(s: &Studio, k: &Kit) -> Vec<El> {
-    let mut cards = Vec::new();
-    if let Some(struggle) = s.shop_card_struggle() {
-        cards.push(offer(
-            k,
-            &struggle.title,
-            "shelf-card-struggle",
-            s.shop_pick.as_deref() == Some("card-struggle")
-                || s.shop_pick.as_deref() == Some("ruleset:card-struggle"),
-            |studio| studio.pick_shop("ruleset:card-struggle"),
-        ));
-    }
-    for book in s.books.iter().filter(|book| s.in_shop_ruleset(book)) {
-        let pick = format!("ruleset:{}", book.id);
-        let selected = s.shop_pick.as_deref() == Some(pick.as_str());
-        let open = pick.clone();
-        cards.push(offer(
-            k,
-            &s.listed_ruleset(book).title,
-            &format!("shop-ruleset-{}", book.id),
-            selected,
-            move |studio| studio.pick_shop(&open),
-        ));
-    }
-    cards
 }
 
 fn assets_body(s: &Studio, k: &Kit) -> El {
@@ -472,143 +394,7 @@ fn inspector(s: &Studio, k: &Kit) -> El {
                         .key("shop-open-assets-item"),
                 );
         }
-        "vestry-lamp" => {
-            let owned = s.scenarios.iter().any(|scene| scene.id == "vestry-lamp");
-            let cart_id = "vestry-lamp".to_string();
-            let in_cart = s.shop_cart_has(&cart_id);
-            let Some(shown) = crate::model::shop_offer_scenario(pick)
-                .map(|scene| s.listed_scenario(&scene))
-                .filter(|shown| owned || !shown.hidden)
-            else {
-                return column.child(shell::prose(k, "That scenario is not in the Shop."));
-            };
-            column = column
-                .child(shell::stack_title(k, &shown.title))
-                .child(shell::kicker(k, "Ember-Lite"))
-                .child(shell::prose(k, &shown.description))
-                .child(shell::prose(k, "Preview only — no file to run."))
-                .child(shell::shop_credit_pills(k, &crate::model::Credits::enedi()))
-                .child(shell::shop_library_line(k, owned))
-                .child(shell::shop_purchase_actions(
-                    k,
-                    owned,
-                    in_cart,
-                    "vestry-lamp",
-                    &shown.title,
-                    &cart_id,
-                    |studio| studio.buy_shop_scenario("vestry-lamp"),
-                ));
-        }
-        other => {
-            if let Some(scene_id) = other.strip_prefix("scenario:") {
-                if let Some(scene) = s.scenarios.iter().find(|scene| scene.id == scene_id) {
-                    let owned = !scene.file.is_empty();
-                    let cart_id = other.to_string();
-                    let in_cart = s.shop_cart_has(&cart_id);
-                    let buy_id = scene_id.to_string();
-                    let shown = s.listed_scenario(scene);
-                    column = column
-                        .child(shell::stack_title(k, &shown.title))
-                        .child(shell::kicker(k, &s.ruleset_label(&scene.ruleset)))
-                        .child(shell::prose(k, &shown.description))
-                        .child(shell::shop_credit_pills(k, &shown.credit))
-                        .child(shell::shop_library_line(k, owned))
-                        .child(shell::shop_purchase_actions(
-                            k,
-                            owned,
-                            in_cart,
-                            scene_id,
-                            &shown.title,
-                            &cart_id,
-                            move |studio| studio.buy_shop_scenario(&buy_id),
-                        ));
-                    if owned {
-                        let play_id = scene_id.to_string();
-                        column = column.child(
-                            Button::new("Open in Play")
-                                .variant(ButtonVariant::Outline)
-                                .on_press(move |studio: &mut Studio| {
-                                    studio.pick_table_scenario(&play_id);
-                                    studio.show_play();
-                                })
-                                .build(k)
-                                .key(format!("shop-play-{scene_id}")),
-                        );
-                    }
-                }
-            } else if let Some(book_id) = other
-                .strip_prefix("ruleset:")
-                .or_else(|| (other == "card-struggle").then_some("card-struggle"))
-            {
-                let owned = s.books.iter().any(|book| book.id == book_id);
-                let cart_id = if other.starts_with("ruleset:") {
-                    other.to_string()
-                } else {
-                    format!("ruleset:{book_id}")
-                };
-                let in_cart = s.shop_cart_has(&cart_id) || s.shop_cart_has(other);
-                if let Some(book) = s.books.iter().find(|book| book.id == book_id) {
-                    let shown = s.listed_ruleset(book);
-                    let buy_id = book_id.to_string();
-                    let open_id = book.id.clone();
-                    column = column
-                        .child(shell::stack_title(k, &shown.title))
-                        .child(shell::kicker(k, &shown.system))
-                        .child(shell::prose(
-                            k,
-                            if shown.description.trim().is_empty() {
-                                "Built-in ruleset."
-                            } else {
-                                shown.description.trim()
-                            },
-                        ))
-                        .child(shell::shop_credit_pills(k, &shown.credit))
-                        .child(shell::shop_library_line(k, owned))
-                        .child(shell::shop_purchase_actions(
-                            k,
-                            owned,
-                            in_cart,
-                            book_id,
-                            &shown.title,
-                            &cart_id,
-                            move |studio| studio.buy_shop_ruleset(&buy_id),
-                        ));
-                    if owned {
-                        column = column.child(
-                            Button::new("Open in Your Stuff")
-                                .variant(ButtonVariant::Outline)
-                                .on_press(move |studio: &mut Studio| {
-                                    studio.show_my_rules();
-                                    studio.open_rules_book(&open_id);
-                                })
-                                .build(k)
-                                .key(format!("shop-open-{book_id}")),
-                        );
-                    }
-                } else if book_id == "card-struggle" {
-                    let buy_id = book_id.to_string();
-                    column = column
-                        .child(shell::stack_title(k, "Card struggle"))
-                        .child(shell::kicker(k, "Ruleset"))
-                        .child(shell::prose(k, "Icons on cards, spent in a struggle."))
-                        .child(shell::prose(
-                            k,
-                            "Written only — the engine does not roll this ruleset yet.",
-                        ))
-                        .child(shell::shop_credit_pills(k, &crate::model::Credits::enedi()))
-                        .child(shell::shop_library_line(k, owned))
-                        .child(shell::shop_purchase_actions(
-                            k,
-                            owned,
-                            in_cart,
-                            book_id,
-                            "Card struggle",
-                            &cart_id,
-                            move |studio| studio.buy_shop_ruleset(&buy_id),
-                        ));
-                }
-            }
-        }
+        _ => {}
     }
     let status = s.page_status();
     if !status.is_empty() {

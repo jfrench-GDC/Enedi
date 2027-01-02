@@ -91,7 +91,7 @@ fn main(s: &Studio, k: &Kit) -> El {
             "Open Shop",
             "open-exchange",
             ButtonVariant::Outline,
-            |s| s.show_exchange(),
+            |s| s.show_library(),
         ))
         .child(status(s, k));
     col()

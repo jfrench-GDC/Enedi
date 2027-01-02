@@ -600,6 +600,10 @@ fn remove_value(s: &mut Studio, kind: &str, id: &str) {
 }
 
 /// Overview, Book, and Engine share this consumer and dangling-link block.
+pub(crate) fn has_broken_links(s: &Studio) -> bool {
+    !dangling(s).is_empty()
+}
+
 pub(crate) fn binding_report(s: &Studio, k: &Kit, page: &str) -> El {
     let mut body = col().w_full().gap(8.0).key(format!("{page}-bindings"));
     let broken = dangling(s);

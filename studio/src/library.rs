@@ -65,9 +65,7 @@ fn cards(s: &Studio, k: &Kit) -> El {
         .pb(32.0)
         .pl(shell::PAGE_INSET)
         .gap(16.0);
-    if !s.archived_view {
-        page = page.child(shell::kicker(k, "Catalog"));
-    }
+    page = page.child(shell::shop_sections(s, k));
     page = page.child(if covers.is_empty() {
         shell::prose(k, "Nothing archived yet.")
     } else {
@@ -92,29 +90,33 @@ fn status_line(k: &Kit, status: &str) -> El {
         .key("library-status")
 }
 
+/// The work the side panel describes: the offer picked, or the scenario you have open.
+fn shown(s: &Studio) -> Option<crate::model::Scenario> {
+    s.shop_pick
+        .as_deref()
+        .and_then(crate::model::shop_offer_scenario)
+        .or_else(|| {
+            s.open_scenario()
+                .filter(|scene| {
+                    s.shop_pick.is_none() && (s.in_shop_scenario(scene) || scene.file.is_empty())
+                })
+                .cloned()
+        })
+}
+
+/// A scenario is picked, so there is something to show beside the shelf.
+pub fn inspects(s: &Studio) -> bool {
+    s.platform.store.pick.is_some() || shown(s).is_some()
+}
+
 fn panel(s: &Studio, k: &Kit) -> El {
     if let Some(community) = crate::community::panel(s, k, "scenario") {
         return community;
     }
-    let offer = s
-        .shop_pick
-        .as_deref()
-        .and_then(crate::model::shop_offer_scenario)
-        .filter(|offer| !s.scenarios.iter().any(|scene| scene.id == offer.id));
-    let Some(scene) = offer.as_ref().or_else(|| {
-        s.open_scenario().filter(|scene| {
-            s.shop_pick.is_none() && (s.in_shop_scenario(scene) || scene.file.is_empty())
-        })
-    }) else {
-        return col()
-            .key("shop-scenario-inspector")
-            .padding(16.0)
-            .child(shell::prose(
-                k,
-                "Pick a scenario to see what it is, whether it is in your library, and add it to your cart.",
-            ));
+    let Some(scene) = &shown(s) else {
+        return col().key("shop-scenario-inspector");
     };
-    let owned = offer.is_none();
+    let owned = s.scenarios.iter().any(|row| row.id == scene.id);
     let shown = s.listed_scenario(scene);
     let cart_id = format!("scenario:{}", scene.id);
     let in_cart = s.shop_cart_has(&cart_id) || s.shop_cart_has(&scene.id);
