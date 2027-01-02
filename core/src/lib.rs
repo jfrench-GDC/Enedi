@@ -11,8 +11,8 @@ pub mod book_plan;
 mod book_playtest;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod campaign_backup;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod card_play;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod catalogue_play;
 mod catalogues;
 pub mod character_brief;
