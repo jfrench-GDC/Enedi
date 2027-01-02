@@ -11253,6 +11253,25 @@ mod tests {
     }
 
     #[test]
+    fn a_passing_note_sits_low_and_covers_no_title_or_toolbar() {
+        let mut rt = studio();
+        rt.state.status = "Copied the link.".to_string();
+        rt.invalidate();
+        rt.frame(0.0);
+        let (note, _) = rt
+            .presented("flash-banner")
+            .expect("the note is on the window");
+        assert!(
+            note[1] > 760.0 / 2.0,
+            "the note keeps to the lower half, below every title and toolbar: {note:?}"
+        );
+        assert!(
+            note[1] + note[3] <= 760.0 - shell::FLASH_FOOT + 1.0,
+            "and stays clear of a message box or bar at the foot: {note:?}"
+        );
+    }
+
+    #[test]
     fn the_story_column_switches_and_the_editor_lists_every_tab() {
         let mut rt = studio();
         rt.state.surface = model::Surface::Desk;
