@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 mod journey;
+mod watch;
 pub(crate) use journey::FOE_WAITS;
 
 type Obj = Map<String, Value>;
@@ -232,6 +233,8 @@ struct Runner {
     /// Pile, card and seat for each card that moved since the last settle.
     entered: Vec<(String, String, String)>,
     settling: bool,
+    /// Notes on each step, for a session that is being tested.
+    watch: Option<Vec<Value>>,
 }
 
 /// The most cards a table keeps, with the ones made in play.
@@ -1682,6 +1685,7 @@ impl Runner {
             .unwrap_or_default();
         runner.prompt_epoch = data.get("prompt_epoch").and_then(i64_of).unwrap_or(0);
         runner.revision = data.get("revision").cloned().unwrap_or(Value::Null);
+        runner.watch = data.get("watch").and_then(Value::as_array).cloned();
         runner.restore_journey(&data);
         let frames = data
             .get("frames")
@@ -1705,6 +1709,7 @@ impl Runner {
             };
             runner.stack.push(Frame { map, parent });
         }
+        runner.forget_waits();
         Ok(runner)
     }
 
@@ -1801,6 +1806,7 @@ impl Runner {
             journey: Obj::new(),
             entered: vec![],
             settling: false,
+            watch: None,
         };
         runner.facts = fact_ids(arr(&runner.doc, "facts").into_iter().cloned());
         runner.revision = runner.doc.get("revision").cloned().unwrap_or(Value::Null);
@@ -2291,7 +2297,7 @@ impl Runner {
         let label = text.map(json_str).unwrap_or_else(|| op.clone());
         self.line_top(&op, &label);
         let thrown = self.tape.len();
-        let done = self.perform(&op, &step)?;
+        let done = self.watched(&op, &step)?;
         if done == "next" && matches!(op.as_str(), "roll" | "reroll" | "pool") {
             self.show_roll(&op, &step, thrown);
         }
@@ -6477,6 +6483,9 @@ impl Runner {
         });
         if self.external_roller {
             session["external_roller"] = json!(true);
+        }
+        if let Some(notes) = &self.watch {
+            session["watch"] = json!(notes);
         }
         if !self.dice.is_empty() {
             session["dice"] = json!(self.dice);
