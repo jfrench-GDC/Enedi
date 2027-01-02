@@ -11,7 +11,7 @@
 //! phase or the round once the turn being played is over.
 //! A book with no `turns` plays as it always has.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{json, Value};
 
@@ -49,8 +49,8 @@ pub struct Now<'a> {
     extra: Vec<String>,
     /// Seats that miss their next turn, once for each time they are here.
     skip: Vec<String>,
-    /// What is over with this turn: the `phase` or the whole `round`.
-    stop: Option<String>,
+    /// What is over once a seat ends its turn: the `phase` or the whole `round`.
+    stop: BTreeMap<String, String>,
     /// Rounds that were over because seats left, and are not counted yet.
     owed: u64,
 }
@@ -99,7 +99,7 @@ pub fn now<'a>(book: &'a Value, seating: &Value, seats: &[String]) -> Option<Now
         up: kept["up"].as_str().map(str::to_string),
         extra: names(&kept["extra"]),
         skip: names(&kept["skip"]),
-        stop: kept["stop"].as_str().map(str::to_string),
+        stop: serde_json::from_value(kept["stop"].clone()).unwrap_or_default(),
         owed: seating["turn"]["owed"].as_u64().unwrap_or(0),
     };
     now.up = now.up.filter(|seat| now.order.contains(seat));
@@ -161,9 +161,11 @@ impl Now<'_> {
         match does {
             "again" => self.extra.push(seat.to_string()),
             "skip" => self.skip.push(seat.to_string()),
-            "end_phase" if self.stop.is_none() => self.stop = Some("phase".into()),
-            "end_phase" => {}
-            "end_round" => self.stop = Some("round".into()),
+            "end_phase" => {
+                let stop = self.stop.entry(seat.to_string());
+                stop.or_insert_with(|| "phase".into());
+            }
+            "end_round" => drop(self.stop.insert(seat.to_string(), "round".into())),
             _ => return Err("Choose what happens to the turn".into()),
         }
         Ok(self.kept())
@@ -255,6 +257,7 @@ impl Now<'_> {
             true => seat.to_string(),
             false => self.acting().first().copied().unwrap_or("").to_string(),
         };
+        let stop = self.stops(&seat);
         let given = self.up.take().is_some();
         match pass && self.passes() {
             true => self.passed.push(seat),
@@ -263,7 +266,7 @@ impl Now<'_> {
             false => self.done.push(seat),
         }
         let began = self.round;
-        match self.stop.take().as_deref() {
+        match stop.as_deref() {
             Some("round") => self.next_phase(true),
             Some(_) => self.next_phase(false),
             None => self.follow(),
@@ -285,11 +288,26 @@ impl Now<'_> {
         }
     }
 
+    /// What ends with this seat's turn. What another seat asked for waits for
+    /// that seat, unless it has no turn to end.
+    fn stops(&mut self, seat: &str) -> Option<String> {
+        let waiting: Vec<String> = self.acting().into_iter().map(str::to_string).collect();
+        let due = |by: &String| by == seat || !waiting.contains(by);
+        let ends = self.stop.iter().filter(|(by, _)| due(by));
+        let ends = ends.map(|(_, what)| what.clone()).max()?;
+        self.stop.retain(|by, _| !due(by));
+        Some(ends)
+    }
+
     /// The next turn a rule gave somebody, before the order goes on.
     fn follow(&mut self) {
         if self.phase["who"] == "everyone" {
-            let extra = std::mem::take(&mut self.extra);
-            self.done.retain(|seat| !extra.contains(seat));
+            // Whoever has not finished yet keeps what is owed until then.
+            let done = &mut self.done;
+            self.extra.retain(|seat| {
+                let at = done.iter().position(|name| name == seat);
+                at.map(|at| done.remove(at)).is_none()
+            });
             return;
         }
         while !self.extra.is_empty() {
@@ -333,6 +351,7 @@ impl Now<'_> {
         self.done.clear();
         self.passed.clear();
         self.extra.clear();
+        self.stop.clear();
         self.up = None;
         self.ranked = Value::Null;
         self.at += 1;
@@ -355,10 +374,11 @@ impl Now<'_> {
                 kept[key] = json!(rows);
             }
         }
-        for (key, held) in [("up", &self.up), ("stop", &self.stop)] {
-            if let Some(held) = held {
-                kept[key] = json!(held);
-            }
+        if let Some(up) = &self.up {
+            kept["up"] = json!(up);
+        }
+        if !self.stop.is_empty() {
+            kept["stop"] = json!(self.stop);
         }
         if self.owed > 0 {
             kept["owed"] = json!(self.owed);
@@ -632,9 +652,16 @@ mod tests {
         let (kept, _) = end(&kept, "cy");
         assert_eq!(kept["turn"]["phase"], "rest");
 
-        let (kept, over) = end(&give(&kept, "end_phase", ""), "bo");
+        // Everyone acts here. Two more turns are two more, and what Ada ends
+        // waits for Ada.
+        let kept = give(&give(&kept, "again", "bo"), "again", "bo");
+        let (kept, _) = end(&give(&kept, "end_phase", "ada"), "cy");
+        let (kept, _) = end(&kept, "bo");
+        let (kept, _) = end(&kept, "bo");
+        assert_eq!(acting(&kept), ["ada", "bo"]);
+        let (kept, over) = end(&kept, "ada");
         assert_eq!((over, &kept["turn"]["round"]), (1, &json!(2)));
-        let (kept, over) = end(&give(&kept, "end_round", ""), "ada");
+        let (kept, over) = end(&give(&kept, "end_round", "ada"), "ada");
         assert_eq!((over, acting(&kept)), (1, vec!["ada".to_string()]));
         assert_eq!(kept["turn"], json!({"round": 3, "phase": "go", "done": []}));
 
