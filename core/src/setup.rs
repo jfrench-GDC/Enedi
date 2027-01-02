@@ -111,6 +111,44 @@ fn short(document: &Value, count: u64, variant: &str, modules: &[String]) -> Opt
     })
 }
 
+/// Why this many players cannot deal this variant, trying each choice of modules.
+fn short_for(document: &Value, count: u64, variant: &str) -> Option<String> {
+    let names: Vec<String> = crate::modules::names(document)
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    if names.is_empty() {
+        return short(document, count, variant, &[]);
+    }
+    // Matches the bound `modules::faults` uses while an author writes.
+    if names.len() > 10 {
+        return None;
+    }
+    let mut why = None;
+    let works = (0..1usize << names.len()).any(|picks| {
+        let held: Vec<String> = names
+            .iter()
+            .enumerate()
+            .filter(|(at, _)| picks >> at & 1 == 1)
+            .map(|(_, id)| id.clone())
+            .collect();
+        if crate::modules::refuses(document, count, &held).is_some() {
+            return false;
+        }
+        match short(document, count, variant, &held) {
+            None => true,
+            Some(text) => {
+                why.get_or_insert(text);
+                false
+            }
+        }
+    });
+    match works {
+        true => None,
+        false => why,
+    }
+}
+
 /// Why this table cannot start, if it cannot.
 pub fn refuses(
     document: &Value,
@@ -226,15 +264,23 @@ pub fn faults(document: &Value) -> Vec<(String, String)> {
         held.is_none(),
         |count, modules| short(document, count, "", modules),
     ));
-    // Where there are modules, they can bring the cards that a deal takes.
-    if held.is_none() || rows(setup, "modules").next().is_some() {
+    if held.is_none() {
         return out;
     }
+    let with_modules = rows(setup, "modules").next().is_some();
     for variant in variants {
+        // The plain game with modules is already counted, choice by choice, above.
+        if with_modules && variant.is_empty() {
+            continue;
+        }
         // The most players need the most cards, unless a deal is for fewer.
-        let why = (least..=most)
-            .rev()
-            .find_map(|count| short(document, count, variant, &[]));
+        let why = (least..=most).rev().find_map(|count| {
+            if with_modules {
+                short_for(document, count, variant)
+            } else {
+                short(document, count, variant, &[])
+            }
+        });
         if let Some(why) = why {
             out.push(("journeys.cards.deals".into(), why));
             break;

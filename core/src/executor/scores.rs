@@ -199,6 +199,7 @@ impl Runner {
     fn deal_again(&mut self, level: &Value, seats: &[String], gone: &[String], first: &str) {
         let mut doc = self.doc.clone();
         doc["lasting"] = matches::keeps(&self.doc, level);
+        lay_modules(&mut doc, &self.journey);
         let shared = |runner: &Self| -> Obj {
             let mut held = Obj::new();
             for key in ["cast", "variant", "modules", "seed", "found"] {
@@ -322,6 +323,45 @@ impl Runner {
             !self.scorebook["settled"].is_null(),
         );
         matches::read(&now, name, seat)
+    }
+}
+
+/// The piles as they stand after the modules in play have brought their cards.
+fn lay_modules(doc: &mut Value, journey: &Map<String, Value>) {
+    let modules: Vec<String> = journey
+        .get("modules")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|id| id.as_str().map(str::to_string))
+        .collect();
+    let moves: Vec<(String, String)> = crate::modules::brings(doc, &modules)
+        .map(|(from, into)| (from.to_string(), into.to_string()))
+        .collect();
+    let Some(zones) = doc.get_mut("zones").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for (from, into) in moves {
+        let mut cards = Value::Null;
+        for zone in zones.iter_mut() {
+            if zone["id"] == from {
+                cards = zone.get("initial").cloned().unwrap_or_else(|| json!([]));
+                zone["initial"] = json!([]);
+            }
+        }
+        for zone in zones.iter_mut() {
+            if zone["id"] != into {
+                continue;
+            }
+            match (
+                zone.get_mut("initial").and_then(Value::as_array_mut),
+                cards.as_array(),
+            ) {
+                (Some(pile), Some(extra)) => pile.extend(extra.iter().cloned()),
+                (_, Some(_)) => zone["initial"] = cards.clone(),
+                _ => {}
+            }
+        }
     }
 }
 

@@ -1,6 +1,7 @@
 //! M19, row 8i. Parts of a game that a table plays with or leaves in the box: what
 //! goes together is checked before anything is dealt.
 
+use enedi_core::journeys::desk::{Desk, Person};
 use serde_json::{json, Value};
 
 use crate::projects::{action, book, published, refused_publication, Project};
@@ -164,4 +165,143 @@ fn a_rule_reads_the_modules_of_a_plain_book() {
         assert_eq!(table.balance("coin", "ada"), coin);
         table.proof();
     }
+}
+
+fn sit(book: &Value, modules: &[&str]) -> Desk {
+    let people = ["ada", "bo"]
+        .into_iter()
+        .map(|id| Person {
+            id: id.into(),
+            name: capital(id),
+            kind: "pc".into(),
+            ..Person::default()
+        })
+        .collect();
+    let held: Vec<String> = modules.iter().map(|id| (*id).to_string()).collect();
+    Desk::new(&book["procedures"], people, "4")
+        .unwrap()
+        .set_up("", &held)
+        .unwrap()
+}
+
+fn pile(desk: &Desk, zone: &str) -> u64 {
+    by_id(&desk.panel("ada").unwrap()["zones"], zone)["count"]
+        .as_u64()
+        .unwrap()
+}
+
+#[test]
+fn try_it_opens_and_offers_the_modules_a_table_would() {
+    let book = voyage(SEA);
+    let storm = sit(&book, &["storm", "crew"]);
+    let live = table(&book, 2, &["storm", "crew"]);
+    assert_eq!(pile(&storm, "hand"), held(&live, "hand", "ada"));
+    assert_eq!(pile(&storm, "deck"), held(&live, "deck", "ada"));
+    assert_eq!(pile(&storm, "box"), held(&live, "box", "ada"));
+    let dealt = storm.dealt().unwrap();
+    let deck = dealt["zones"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|zone| zone["id"] == "deck")
+        .unwrap();
+    assert_eq!(
+        deck["initial"].as_array().unwrap().len() as u64,
+        pile(&storm, "deck")
+    );
+    let offered = |desk: &Desk, id: &str| {
+        desk.panel("ada").unwrap()["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == id && row["blocked"].as_str().unwrap_or("").is_empty())
+    };
+    assert!(offered(&storm, "bail"));
+    let calm = sit(&book, &["calm"]);
+    assert!(!offered(&calm, "bail"));
+    assert_eq!(
+        pile(&calm, "hand"),
+        held(&table(&book, 2, &["calm"]), "hand", "ada")
+    );
+    assert_eq!(pile(&calm, "box"), 4);
+}
+
+#[test]
+fn a_variant_deal_that_runs_out_is_not_published_when_the_book_has_modules() {
+    let mut book = voyage(SEA);
+    book["procedures"]["setup"]["variants"] = json!([{"id": "lean", "label": "Lean"}]);
+    book["procedures"]["journeys"]["cards"]["deals"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"from": "deck", "to": "box", "count": 20, "variant": "lean"}));
+    let said = text(refused_publication(&book));
+    assert!(said.contains("Deck has"), "{said}");
+}
+
+fn cards(table: &Project) -> Vec<String> {
+    let mut ids = Vec::new();
+    for seat in ["ada", "bo"] {
+        for zone in ["deck", "box", "hand"] {
+            let pile = table.view(seat)["zones"].clone();
+            if seat == "bo" && zone != "hand" {
+                continue;
+            }
+            ids.extend(
+                by_id(&pile, zone)["cards"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|card| text(card["id"].clone())),
+            );
+        }
+    }
+    ids
+}
+
+fn scored(keeps: Value) -> Value {
+    let mut book = voyage(SEA);
+    book["procedures"]["scoring"] = json!({
+        "lines": [{"id": "coin", "label": "Coin", "count": {"ref": "resource.coin"}}],
+        "endings": [{"id": "rich", "label": "A coin is in",
+            "needs": [{"count": {"ref": "resource.coin"}, "is": "at_least", "than": 1}]}],
+        "series": [{"goal": 2, "by": "wins", "keeps": keeps}],
+    });
+    book
+}
+
+#[test]
+fn the_next_hand_keeps_module_cards_with_the_piles_the_series_keeps() {
+    let kept_deck = table(
+        &scored(json!({"piles": [{"pile": "deck"}]})),
+        2,
+        &["storm", "crew"],
+    );
+    let left = held(&kept_deck, "deck", "ada");
+    kept_deck.play("row", "ada", json!({}));
+    assert_eq!(held(&kept_deck, "box", "ada"), 0);
+    let now = cards(&kept_deck);
+    assert_eq!(now.len() as u64, left);
+    let mut unique = now.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(unique.len(), now.len());
+    kept_deck.proof();
+
+    let kept_box = table(
+        &scored(json!({"piles": [{"pile": "box"}]})),
+        2,
+        &["storm", "crew"],
+    );
+    kept_box.play("row", "ada", json!({}));
+    // The box was emptied into the deck, and keeping it empty must not drop those cards.
+    assert_eq!(held(&kept_box, "box", "ada"), 0);
+    assert_eq!(held(&kept_box, "hand", "ada"), 4);
+    assert_eq!(held(&kept_box, "hand", "bo"), 4);
+    let now = cards(&kept_box);
+    assert_eq!(now.len(), 12);
+    let mut unique = now.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(unique.len(), 12);
+    kept_box.proof();
 }
