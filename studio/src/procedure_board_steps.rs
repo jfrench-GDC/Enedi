@@ -65,6 +65,7 @@ const MEASURES: &[(&str, &str)] = &[
     ("full", "What the regions they fill are worth"),
     ("enclosed", "How many empty places they shut in"),
     ("joins", "Whether they join two places, as 1 or 0"),
+    ("route", "How many pieces their longest route has"),
 ];
 const FAR: &[(&str, &str)] = &[
     ("any", "As far as it can pay for"),
@@ -898,7 +899,7 @@ impl Editor<'_> {
                         let Some(row) = node.as_object_mut() else {
                             return;
                         };
-                        for key in ["measure", "slant", "first", "second"] {
+                        for key in ["measure", "slant", "first", "second", "through"] {
                             row.remove(key);
                         }
                         if id != "pieces" {
@@ -922,6 +923,19 @@ impl Editor<'_> {
                 on,
                 move |s| place.put(s, "slant", if on { Value::Null } else { json!(true) }),
             ));
+        }
+        if now == "route" {
+            let (place, on) = (here.clone(), held["through"].is_object());
+            panel = panel.child(pickers::switch(
+                self.k,
+                "Places between them join a route, such as towns between roads",
+                &here.key("through-on"),
+                on,
+                move |s| place.put(s, "through", if on { Value::Null } else { json!({}) }),
+            ));
+            if on {
+                panel = panel.child(self.joined(&here, held, "through", "What joins them", board));
+            }
         }
         if now == "joins" {
             for (key, label) in [("first", "They join"), ("second", "with")] {

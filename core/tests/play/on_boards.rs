@@ -1436,3 +1436,62 @@ fn a_secret_sheet_stays_with_its_player() {
     assert_ne!(one.view("ada")["boards"], other.view("ada")["boards"]);
     one.proof();
 }
+
+/// Roads between towns: a-b, b-c, c-d and d-b make a loop on a stalk, and
+/// another road leads from b to e.
+fn roads() -> Value {
+    let town = |id: &str| json!({"id": id, "name": id.to_uppercase(), "tags": ["town"]});
+    let road = |id: &str| json!({"id": id, "name": format!("Road {id}")});
+    let mut links = Vec::new();
+    for road in ["ab", "bc", "cd", "db", "be"] {
+        for end in road.split("").filter(|end| !end.is_empty()) {
+            links.push(json!({"id": format!("{road}-{end}"),
+                "from": format!("m/{road}"), "to": format!("m/{end}")}));
+        }
+    }
+    json!({
+        "id": "map", "name": "The roads", "links": links,
+        "layouts": [{"id": "m", "shape": {"kind": "points"}, "spots": [
+            town("a"), town("b"), town("c"), town("d"), town("e"),
+            road("ab"), road("bc"), road("cd"), road("db"), road("be")]}],
+        "pieces": [{"id": "token", "name": "Token", "each": 12, "blocks": "everything"}],
+    })
+}
+
+#[test]
+fn the_longest_route_passes_towns_and_uses_no_road_twice() {
+    let route = json!({"measure": "route", "through": {"tag": "town"}});
+    let book = crossing(
+        json!([
+            action("place", json!([put(json!({}))]), json!({})),
+            measure(route.clone())
+        ]),
+        roads(),
+    );
+    let ends = |ada: &[&str], bo: &[&str]| {
+        let table = two_seats(&book);
+        placed(&table, "ada", ada);
+        placed(&table, "bo", bo);
+        table.play("measure", "ada", json!({}));
+        table.balance("tally", "ada")
+    };
+    // Three roads that meet in one town are a route of two.
+    assert_eq!(ends(&["Road ab", "Road bc", "Road be"], &[]), 2);
+    // Round the loop, and out of it by the town it began in.
+    let all = ["Road ab", "Road bc", "Road cd", "Road db", "Road be"];
+    assert_eq!(ends(&all, &[]), 5);
+    // Somebody else's piece in the town breaks it there.
+    assert_eq!(ends(&all, &["B"]), 3);
+    // Without the towns no road follows another.
+    let plain = crossing(
+        json!([
+            action("place", json!([put(json!({}))]), json!({})),
+            measure(json!({"measure": "route"}))
+        ]),
+        roads(),
+    );
+    let table = two_seats(&plain);
+    placed(&table, "ada", &["Road ab", "Road bc"]);
+    table.play("measure", "ada", json!({}));
+    assert_eq!(table.balance("tally", "ada"), 1);
+}

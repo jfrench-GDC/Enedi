@@ -23,6 +23,7 @@ mod model;
 pub mod pick;
 pub mod play;
 mod route;
+pub(crate) mod set;
 mod sight;
 mod space;
 #[cfg(test)]

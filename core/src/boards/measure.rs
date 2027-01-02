@@ -1,7 +1,7 @@
 //! What the pieces on a board make together: groups, lines, joined places and
 //! whole regions.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
@@ -10,7 +10,7 @@ use super::play::{Table, Token};
 use super::*;
 
 /// What a rule can count about the pieces it means, the plain number first.
-pub const MEASURES: [&str; 9] = [
+pub const MEASURES: [&str; 10] = [
     // How many pieces.
     "pieces",  // How many different places they stand on.
     "places",  // How many places the largest group covers that hangs together.
@@ -22,7 +22,12 @@ pub const MEASURES: [&str; 9] = [
     "enclosed",
     // 1 when one group stands on both of two kinds of place, and 0 otherwise.
     "joins",
+    // How many pieces the longest route without a gap has, using no place twice.
+    "route",
 ];
+
+/// How much looking a route may take, so that a crowded board can't stop a table.
+const LOOKS: u32 = 2_000_000;
 
 impl Table {
     /// Whether none of a character's own pieces share a place's row, column,
@@ -67,6 +72,9 @@ impl Table {
         let listed: Vec<String> = places.iter().map(|place| place.to_string()).collect();
         let groups = || self.map.parts(&listed).map_err(|why| why.message);
         let whole = |count: usize| count as i64;
+        let [first, second, through] = joins else {
+            return Err("This count needs its places".into());
+        };
         Ok(match measure {
             "pieces" => whole(pieces.len()),
             "places" => whole(places.len()),
@@ -112,8 +120,12 @@ impl Table {
                     let meant = |place: &&str| filter.place(self, place, &from, actor);
                     group.iter().any(meant)
                 };
-                let both = |group: &Vec<&str>| joins.iter().all(|filter| on(filter, group));
+                let both = |group: &Vec<&str>| on(first, group) && on(second, group);
                 i64::from(groups()?.iter().any(both))
+            }
+            "route" => {
+                let given = what["through"].is_object();
+                self.longest_route(pieces, given.then_some(through), actor)?
             }
             _ => return Err("Choose what to count about these pieces".into()),
         })
@@ -160,5 +172,115 @@ impl Table {
             }
         }
         best
+    }
+
+    /// The longest route along these pieces. Two of their places follow each other
+    /// when they are next to each other, or when both are next to one place that
+    /// `through` means, such as the town between two roads. Nobody passes
+    /// a place that someone else's piece shuts.
+    fn longest_route(
+        &self,
+        pieces: &[&Token],
+        through: Option<&Where>,
+        actor: &str,
+    ) -> Result<i64, String> {
+        let map = &self.map;
+        let owners: BTreeSet<&str> = pieces.iter().map(|token| token.owner.as_str()).collect();
+        let shuts = |token: &Token| {
+            let stock = self.board.pieces.iter().find(|row| row.id == token.stock);
+            !owners.contains(token.owner.as_str())
+                && stock
+                    .is_some_and(|row| matches!(row.blocks, Blocks::Passing | Blocks::Everything))
+        };
+        let shut: BTreeSet<&str> = (self.kept.pieces.iter())
+            .filter(|token| shuts(token))
+            .filter_map(|token| match &token.at {
+                Some(Position::Place(place)) => Some(place.as_str()),
+                _ => None,
+            })
+            .collect();
+        let from = through.map_or(vec![], |filter| self.anchors(filter, actor, None));
+        let joint = |place: &str| through.is_some_and(|way| way.place(self, place, &from, actor));
+
+        // The places with these pieces, and how many stand on each.
+        let mut worth: BTreeMap<&str, i64> = BTreeMap::new();
+        for token in pieces {
+            if let Some(Position::Place(place)) = &token.at {
+                if !joint(place) {
+                    *worth.entry(place.as_str()).or_default() += 1;
+                }
+            }
+        }
+        let names: Vec<&str> = worth.keys().copied().collect();
+        // A way between two places counts from either side.
+        let mut next: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+        for place in map.places() {
+            for way in map.neighbours(place).map_err(|why| why.message)? {
+                if way.open {
+                    let to = &map.places[map.place(&way.place).map_err(|why| why.message)?];
+                    next.entry(place).or_default().insert(&to.id);
+                    next.entry(&to.id).or_default().insert(place);
+                }
+            }
+        }
+        let around = |place: &str| next.get(place).into_iter().flatten().copied();
+        let at = |place: &str| names.binary_search(&place).ok();
+        // For each place, the ones that follow it and the joint between them.
+        let follows = names.iter().map(|&place| {
+            let mut all: Vec<(Option<&str>, usize)> = Vec::new();
+            for near in around(place) {
+                if let Some(at) = at(near) {
+                    all.push((None, at));
+                } else if joint(near) && !shut.contains(near) {
+                    let beyond = around(near).filter(|&other| other != place).filter_map(at);
+                    all.extend(beyond.map(|at| (Some(near), at)));
+                }
+            }
+            all
+        });
+        let mut search = Search {
+            follows: follows.collect(),
+            worth: worth.into_values().collect(),
+            used: vec![false; names.len()],
+            left: LOOKS,
+            best: 0,
+        };
+        for start in 0..names.len() {
+            search.go(start, None, 0);
+        }
+        match search.left {
+            0 => Err("This board is too crowded to find the longest route".into()),
+            _ => Ok(search.best),
+        }
+    }
+}
+
+/// A search for the longest route, from one place on to the next.
+struct Search<'a> {
+    follows: Vec<Vec<(Option<&'a str>, usize)>>,
+    worth: Vec<i64>,
+    used: Vec<bool>,
+    left: u32,
+    best: i64,
+}
+
+impl Search<'_> {
+    fn go(&mut self, at: usize, entered: Option<&str>, before: i64) {
+        // Nothing can be longer than every piece there is.
+        if self.left == 0 || self.best == self.worth.iter().sum::<i64>() {
+            return;
+        }
+        self.left -= 1;
+        let long = before + self.worth[at];
+        self.best = self.best.max(long);
+        self.used[at] = true;
+        for n in 0..self.follows[at].len() {
+            let (by, to) = self.follows[at][n];
+            // A road that came into a town leaves from its other end.
+            if !self.used[to] && (by.is_none() || by != entered) {
+                self.go(to, by, long);
+            }
+        }
+        self.used[at] = false;
     }
 }

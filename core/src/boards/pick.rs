@@ -203,7 +203,7 @@ pub fn count(
     let on = |token: &&Token| filter.off || token.at.is_some();
     let found: Vec<&Token> = found.into_iter().filter(on).collect();
     let mut joins = Vec::new();
-    for key in ["first", "second"] {
+    for key in ["first", "second", "through"] {
         joins.push(settle(&what[key], eval)?);
     }
     table.measured(what, &found, &joins, actor)
@@ -229,8 +229,8 @@ pub fn count_fault(document: &Value, what: &Value) -> Option<&'static str> {
     if !measure::MEASURES.contains(&measure) {
         return Some("choose what to count");
     }
-    for key in ["first", "second"] {
-        if measure == "joins" && !what[key].is_object() {
+    for key in ["first", "second", "through"] {
+        if key != "through" && measure == "joins" && !what[key].is_object() {
             return Some("choose the two places that the pieces join");
         }
         if let Some(text) = fault(&board, &what[key]) {
@@ -238,7 +238,7 @@ pub fn count_fault(document: &Value, what: &Value) -> Option<&'static str> {
         }
     }
     let keys = [
-        "board", "piece", "whose", "where", "measure", "slant", "first", "second",
+        "board", "piece", "whose", "where", "measure", "slant", "first", "second", "through",
     ];
     let mut given = what.as_object().into_iter().flatten();
     if given.any(|(key, _)| !keys.contains(&key.as_str())) {

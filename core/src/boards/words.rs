@@ -322,6 +322,13 @@ pub fn count(doc: &Value, what: &Value, says: Says) -> String {
         "regions" => format!("the number of regions with {pieces}"),
         "full" => format!("the worth of the regions filled by {pieces}"),
         "enclosed" => format!("the number of empty places shut in by {pieces}"),
+        "route" => {
+            let by = match what["through"].is_object() {
+                true => format!(", joined by places{}", end("through")),
+                false => String::new(),
+            };
+            format!("the length of the longest route of {pieces}{by}")
+        }
         "joins" => format!(
             "whether {pieces} join a place{} with one{}",
             end("first"),

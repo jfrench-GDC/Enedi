@@ -338,6 +338,10 @@ fn a_blank_book_scores_whoever_holds_most_of_a_region() {
     }
     let by = format!("{found}/by");
     pick(&mut a, &format!("{by}/form"), "pieces");
+    pick(&mut a, &format!("{by}/pieces/measure"), "route");
+    flip(&mut a, &format!("{by}/pieces/through-on"));
+    let step = a.doc()["procedures"][0]["steps"][at].clone();
+    assert_eq!(step["by"]["pieces"]["through"], json!({}), "{step}");
     pick(&mut a, &format!("{by}/pieces/measure"), "full");
     pick(&mut a, &format!("{by}/pieces/measure"), "pieces");
     pick(&mut a, &format!("{by}/pieces/whose"), "each");

@@ -659,3 +659,83 @@ fn every_rule_of_a_shipped_game_can_have_a_case() {
     }
     assert!(ended > 40, "{ended}");
 }
+
+/// A yard of three places in a row, with a gate before the last.
+fn yard() -> Value {
+    json!({"mechanics": {"procedures": {
+        "version": 1, "binding_version": 2, "revision": "one", "values": [],
+        "resources": [{"id": "score", "label": "Score", "min": 0, "max": 9, "initial": 0, "owner": "personal"}],
+        "boards": [{"id": "yard", "name": "The yard",
+            "layouts": [{"id": "way", "shape": {"kind": "points"}, "spots": [
+                {"id": "1"}, {"id": "2"}, {"id": "3"}]}],
+            "links": [{"id": "path", "from": "way/1", "to": "way/2"},
+                      {"id": "gate", "from": "way/2", "to": "way/3", "open": false}],
+            "pieces": [{"id": "pawn", "name": "Pawn", "each": 2, "start": ["way/1"],
+                "blocks": "nothing"}]}],
+        "procedures": [{"id": "walk", "label": "Walk", "actor": "self", "player_action": true,
+            "automation_level": "automated", "inputs": [], "outputs": [],
+            "steps": [{"op": "board", "do": "move", "board": "yard", "piece": "pawn", "as": "went",
+                "spaces": {"lit": 1}}]}]
+    }}})
+}
+
+#[test]
+fn a_case_sets_a_board_up_and_says_where_the_pieces_end() {
+    let walk = |gate: &str, more: Value| {
+        let mut body = json!({"rule": "procedures.walk", "action": "walk",
+            "start": [{"who": "ada", "is": "piece", "id": "yard.pawn", "value": "way/2"},
+                      {"is": "crossing", "id": "yard.gate", "value": gate}]});
+        for (key, value) in more.as_object().unwrap() {
+            body[key] = value.clone();
+        }
+        run(&yard(), &case(body))
+    };
+    let expect = json!({"after": [
+        {"who": "ada", "is": "piece", "id": "yard.pawn", "value": ["way/3"]},
+        {"who": "bo", "is": "piece", "id": "yard.pawn", "value": ["way/1", "way/1"]},
+        {"is": "crossing", "id": "yard.gate", "value": "open"}]});
+    let out = walk(
+        "open",
+        json!({"answers": [{"option": "way/3"}], "expect": expect}),
+    );
+    assert_eq!(out.status, Status::Passed, "{out:#?}");
+    assert_eq!(
+        change(&out, "ada", "piece.yard.pawn"),
+        (&json!(["way/2"]), &json!(["way/3"]))
+    );
+    // With the gate shut that place is not an answer.
+    let shut = walk("close", json!({"answers": [{"option": "way/3"}]}));
+    assert_eq!(shut.status, Status::Broken, "{shut:#?}");
+
+    for (start, says) in [
+        (
+            json!({"is": "piece", "id": "moor.pawn", "value": []}),
+            "a board",
+        ),
+        (
+            json!({"is": "piece", "id": "yard.king", "value": []}),
+            "king",
+        ),
+        (
+            json!({"is": "piece", "id": "yard.pawn", "value": ["way/9"]}),
+            "way/9",
+        ),
+        (
+            json!({"is": "piece", "id": "yard.pawn", "value": ["way/1", "way/1", "way/1"]}),
+            "only 2",
+        ),
+        (
+            json!({"is": "crossing", "id": "yard.moat", "value": "open"}),
+            "moat",
+        ),
+    ] {
+        let mut start = start;
+        start["who"] = json!("ada");
+        let out = run(
+            &yard(),
+            &case(json!({"rule": "procedures.walk", "start": [start]})),
+        );
+        assert_eq!(out.status, Status::Broken, "{out:#?}");
+        assert!(out.reason.contains(says), "{says}: {}", out.reason);
+    }
+}
