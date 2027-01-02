@@ -333,7 +333,10 @@ impl Desk {
                 None => json!([pause["recipient"]]),
             },
         };
-        let options: Vec<Value> = pause["options"]
+        // In a sealed question each seat has answers of its own.
+        let own = &pause["sealed"]["open"][who[0].as_str().unwrap_or("")];
+        let listed = if own.is_object() { own } else { pause };
+        let options: Vec<Value> = listed["options"]
             .as_array()
             .into_iter()
             .flatten()
@@ -341,9 +344,9 @@ impl Desk {
             .collect();
         Some(
             json!({"who": who, "prompt": pause["prompt"], "rule": pause["procedure"],
-            "options": options, "writes": pause["write"].is_i64(),
+            "options": options, "writes": listed["write"].is_i64(),
             "approval": pause["automation"].is_string(),
-            "number": pause["external"].is_object()}),
+            "number": pause["external"].is_object() || own["to"].is_i64()}),
         )
     }
 
@@ -392,7 +395,9 @@ impl Desk {
         let mut choice = choice.clone();
         if let Some(pick) = choice["option"].as_str() {
             let listed = question["options"].as_array().into_iter().flatten();
-            let known = listed.into_iter().any(|row| row["id"] == pick)
+            // The rules say what may be picked in a sealed question.
+            let known = pause["sealed"].is_object()
+                || listed.into_iter().any(|row| row["id"] == pick)
                 || pause["handles"]
                     .as_array()
                     .is_some_and(|rows| rows.iter().any(|row| row == pick))

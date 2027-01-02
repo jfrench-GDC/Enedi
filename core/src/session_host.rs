@@ -875,6 +875,7 @@ fn apply_attached(
         let seed = campaign["seed"].as_i64().or_else(drawn_seed).unwrap_or(1);
         session["seed_state"] = crate::executor::fair_dice(seed);
     }
+    let heard = crate::commitments::heard(&session);
     let mut applied = match apply_command(&session.to_string(), &seen.to_string()) {
         Ok(body) => match serde_json::from_str::<Value>(&body) {
             Ok(value) => value,
@@ -913,14 +914,14 @@ fn apply_attached(
         &mut saved,
         pressed,
         &applied,
-        next.transcript.len(),
+        (next.transcript.len(), heard),
         typed,
     );
     table_facts::remember_move(campaign, &mut saved, next.transcript.len());
     if typed {
         tell_typed(&mut next, connection_id, words);
     }
-    for line in table_facts::told(&applied) {
+    for line in table_facts::told(campaign, &applied, heard) {
         next.transcript.push(json!({
             "connection_id": connection_id, "role": "gm", "text": line, "meta": {"kind": "say"},
         }));
@@ -2155,7 +2156,10 @@ fn learner(campaign: &Value, session: &Value, command: &Value) -> Option<String>
     let begun = session
         .get("pause")
         .filter(|pause| pause.is_object())
-        .and_then(|_| session.pointer("/frames/0/actor"));
+        .and_then(|_| {
+            let begun = session.pointer("/frames/0")?;
+            begun.get("began").or_else(|| begun.get("actor"))
+        });
     let seats = scenario_play::seats(campaign);
     begun
         .into_iter()
@@ -2672,6 +2676,11 @@ fn pressed_answer(campaign: &Value, command: &Value) -> Option<Value> {
     } else if pause["kind"] == "waiting_reaction" {
         answer["choice"] = json!({"reaction": pressed});
     } else {
+        let open = pending_record(campaign)?["decision"].as_str().unwrap_or("");
+        if let Some(choice) = crate::commitments::pressed(pause, open, pressed, command) {
+            answer["choice"] = choice;
+            return Some(answer);
+        }
         let (decision, index) = pressed.strip_prefix("answer-")?.rsplit_once('-')?;
         if pending_record(campaign)?["decision"] != decision {
             return None;
@@ -2856,6 +2865,7 @@ fn visible_result(applied: &Value, campaign: &Value, seat: &str, role: &str) -> 
     hide_gm_pause(&mut result);
     crate::questions::hide(&mut result, seat);
     crate::teams::hide(&mut result, campaign, seat);
+    crate::commitments::hide(&mut result, seat);
     crate::selection::hide(&mut result, seat);
     hide_piles(&mut result, campaign, seat);
     if let Some(all) = result.as_object_mut() {
@@ -2984,6 +2994,7 @@ pub(crate) fn project_campaign(campaign: &Value, seat: &str, role: &str) -> Valu
     let mut view = redact_value(campaign, seat, &catalog);
     crate::questions::hide(&mut view, seat);
     crate::teams::hide(&mut view, campaign, seat);
+    crate::commitments::hide(&mut view, seat);
     crate::selection::hide(&mut view, seat);
     hide_piles(&mut view, campaign, seat);
     scenario_play::redact(&mut view, campaign, seat);

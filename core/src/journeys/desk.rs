@@ -128,6 +128,12 @@ impl Desk {
             .find(|seat| questions::waits_for(pause, seat) == Some(true))
     }
 
+    /// Whether the open question still waits for this seat's answer.
+    pub fn waits_for(&self, seat: &str) -> bool {
+        let open = self.open.as_ref();
+        open.is_some_and(|open| questions::waits_for(&open["pause"], seat) == Some(true))
+    }
+
     fn place(&self, person: &Person) -> String {
         self.state
             .get("journey")
@@ -260,6 +266,7 @@ impl Desk {
             "turns": self.document["turns"], "tricks": self.document["tricks"],
             "table": self.document["table"], "seating": seating,
         });
+        view["sealed"] = crate::commitments::left(&kept("sealed", Value::Null));
         if let Some(open) = &self.open {
             let mut open = open.clone();
             if open["pause"]["pick"].is_object() {
@@ -306,6 +313,7 @@ impl Desk {
         let read = |raw: String| -> Result<Value, String> {
             serde_json::from_str(&raw).map_err(|err| err.to_string())
         };
+        let heard = crate::commitments::heard(&session);
         let mut body = read(crate::executor::apply_command(
             &session.to_string(),
             &command.to_string(),
@@ -349,6 +357,11 @@ impl Desk {
             &command.to_string(),
         )?)?;
         self.bench.keep(&body);
+        // Also where the rule goes on to ask something else.
+        told.says = crate::commitments::told(&body, heard, |seat| {
+            let found = self.people.iter().find(|person| person.id == seat);
+            found.map_or(seat, |person| &person.name).to_string()
+        });
         match body["status"].as_str().unwrap_or("") {
             "completed" | "ticked" => {
                 if let Some(state) = body["receipt"]["state"].as_object() {
@@ -370,7 +383,7 @@ impl Desk {
                     }
                 }
                 told.success = body["outputs"]["success"].as_bool();
-                told.says = spoken(&body);
+                told.says.extend(spoken(&body));
             }
             "waiting_choice" | "waiting_reaction" | "waiting_participant" => {
                 if let Some(state) = body["receipt"]["state"].as_object() {
@@ -419,7 +432,11 @@ impl Desk {
                 .rsplit('-')
                 .next()
                 .and_then(|at| at.parse::<usize>().ok());
-            let choice = if action.ends_with("-write") && open["pause"]["write"].is_i64() {
+            let pressed = json!({"actor": actor, "text": words});
+            let sealed = crate::commitments::pressed(&open["pause"], "try", action, &pressed);
+            let choice = if let Some(choice) = sealed {
+                choice
+            } else if action.ends_with("-write") && open["pause"]["write"].is_i64() {
                 json!({"text": words})
             } else if action.ends_with("-pick") && open["pause"]["pick"].is_object() {
                 let picked: Value = serde_json::from_str(words).unwrap_or(Value::Null);
