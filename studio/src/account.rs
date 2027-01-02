@@ -464,6 +464,10 @@ pub fn page(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> (El, El, El) {
         .child(identity)
         .child(gm)
         .child(voice);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        body = body.child(crate::problems::section(k));
+    }
     let status = s.page_status();
     if !status.is_empty() && s.surface == crate::model::Surface::Account {
         body = body.child(shell::prose(k, status).key("settings-status"));

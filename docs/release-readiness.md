@@ -2,7 +2,7 @@
 
 > The Python files named here were removed in M6. [The ownership ledger](ownership.md) says which Rust code does each job now.
 
-**Status:** working list, updated 2026-12-10 after the first fix pass. Opened 2026-12-10 from a code audit and a fresh-profile visual pass of the native Studio.
+**Status:** working list, updated 2027-01-02 for M23 part A. Opened 2026-12-10 from a code audit and a fresh-profile visual pass of the native Studio.
 **Goal:** a signed build a cold creator can install, open, edit Dicebound, Check, Save, play, quit, and resume — the U5/U6 gates in [roadmap-platform.md](./roadmap-platform.md) — without a facilitator, a terminal, or YAML.
 
 Status values: **open**, **done**, **needs decision** (blocked on an owner call, not engineering).
@@ -53,19 +53,57 @@ Status values: **open**, **done**, **needs decision** (blocked on an owner call,
 | P2-3 | Studio sidebar stays during play; narrow narrative column. | open |
 | P2-4 | `poll` redraws with no change (battery); duplicate `cover-shelf` key; main-thread stalls on Check. | partial — duplicate `cover-shelf` key removed (it made the shelf width flap and redraw); Check still runs on the main thread. |
 | P2-5 | Activity Open button stretches full width; Play panel layout shift. | partial — Activity button hugs its label; Play panel order fixed. |
-| P2-6 | Content versioning (O-024), crash reporting, log location, report-a-problem. | open |
-| P2-7 | Windows/Linux packaging; Linux `user_data_dir` points at a macOS path. | partial — Linux data goes to `$XDG_DATA_HOME/DungeonMaster`; Windows/Linux packaging not built. |
+| P2-6 | Content versioning (O-024), crash reporting, log location, report-a-problem. | done — see [Logs, crashes and problem reports](#logs-crashes-and-problem-reports). Scenarios and rule sets keep their versions, and a campaign stays on the one it began with. |
+| P2-7 | Windows/Linux packaging; Linux `user_data_dir` points at a macOS path. | partial — Linux data goes to `$XDG_DATA_HOME/DungeonMaster`; Windows has an installer (`packaging/windows/`). There is no Linux package. |
 | P2-8 | Undo/redo on Board and inspector. | open |
 
 ## Building a release
 
+Nobody builds a release by hand. Each push to `main` that changes more than documents starts the Studio workflow, which builds both packages from that one commit with locked dependencies, and plays them. When all of it passes, the Release workflow publishes:
+
+| File | What it is |
+|---|---|
+| `Enedi-macOS.dmg` | The Mac app |
+| `Enedi-Windows-Setup.exe` | The Windows installer, for one person and without administrator rights |
+| `SHA256SUMS.txt` | The checksums of both |
+
+Both are **unsigned for now**, by Justin's choice. macOS asks the person to approve the app in System Settings, and Windows shows "unknown publisher". Signing needs a Developer ID certificate and a Windows certificate. For the Mac the workflow already reads `MACOS_CERT_P12`, `MACOS_CERT_PASSWORD`, `CODESIGN_IDENTITY`, `NOTARY_APPLE_ID`, `NOTARY_TEAM_ID` and `NOTARY_PASSWORD`. `RUNE_TOKEN` is needed if Rune is private.
+
+To try a branch, start the Studio workflow by hand on it. It keeps the packages and a list of each package's files with their checksums (`contents-macOS`, `contents-Windows`), so two builds of one commit can be compared. `engine/build.json` inside a package names its version, build and commit.
+
+On one machine:
+
 ```sh
-CODESIGN_IDENTITY="Developer ID Application: …" \
-NOTARY_PROFILE=enedi-notary \
-packaging/macos/build-app.sh          # → dist/Enedi-<version>.dmg
+packaging/macos/build-app.sh                 # a Mac: dist/Enedi-<version>.dmg
+bash packaging/windows/build-installer.sh    # Windows, after the workflow's Package step
 ```
 
-Without `CODESIGN_IDENTITY` the build is ad-hoc signed (runs locally, Gatekeeper blocks it elsewhere). The script runs `packaging/check-table.sh`, which starts Dicebound from the finished app and fails the build if it can't. Edit `packaging/content-allowlist.txt` to change what ships. CI secrets: `RUNE_TOKEN` (if Rune is private), `MACOS_CERT_P12`, `MACOS_CERT_PASSWORD`, `CODESIGN_IDENTITY`, `NOTARY_APPLE_ID`, `NOTARY_TEAM_ID`, `NOTARY_PASSWORD`.
+`packaging/content-allowlist.txt` decides which games and rulebooks ship.
+
+## Before a release goes to people
+
+| Check | How |
+|---|---|
+| Everything one computer can check | `just verify-release`, about an hour. It fails until somebody has looked at Studio's pictures and run `just approve-studio`, which waits for the end of the redesign |
+| The two packages | The Studio workflow, green on the commit |
+| Older games and books | `just verify-older`, and `core/tests/kept_games.rs`. Keep this release's own games too: see [save-versions.md](./save-versions.md) |
+| Requirement 50 | `just verify-regression`, recorded below |
+
+**Known fault:** Studio's web page stops a phone from zooming (`studio/web/index.html`), which the accessibility check passes over by name.
+
+## Requirement 50, milestone by milestone
+
+The Tests workflow plays CP-01 to CP-09 for every pull request. When a milestone is finished, run `just verify-regression` on it and add a line.
+
+| Milestone | Commit | CP-01 to CP-09 |
+|---|---|---|
+| M23 part A | `cc71e907`, 2 January 2027 | All nine passed, 19 of 19 tests |
+
+## Logs, crashes and problem reports
+
+Studio writes what it starts, what fails and what a table's program said to `logs/enedi.log` in the person's Enedi folder: `~/Library/Application Support/DungeonMaster` on a Mac, `%APPDATA%\DungeonMaster` on Windows. At one megabyte it becomes `enedi-older.log`, and the one before that is deleted.
+
+After a crash, the next start asks whether the person wants to report it. **Account › Help** opens the same report at any time, and shows the log's folder. The report names the version and the system and holds the end of the log, without the person's home folder, email addresses, keys or what follows a `?` in an address. The person reads and edits it first. Enedi sends nothing by itself: it opens a new issue on the public GitHub repository for the person to post, or copies the text. A private route needs an address to send to, which is open.
 
 ## Browser build (wasm)
 

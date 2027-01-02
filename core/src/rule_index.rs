@@ -236,6 +236,20 @@ fn whole(book: &Value) -> Result<Value, String> {
     journeys::gather(document, &book["world"], &kit)
 }
 
+/// The document as a table opens it: with its places, and with each value at
+/// the setting of the same name.
+pub(crate) fn playable(book: &Value) -> Result<Value, String> {
+    let mut document = whole(book)?;
+    let settings = book.pointer(homes(book).settings).unwrap_or(&Value::Null);
+    for row in document["values"].as_array_mut().into_iter().flatten() {
+        let set = row["id"].as_str().and_then(|id| settings[id].as_i64());
+        if let Some(number) = set {
+            row["initial"] = json!(number);
+        }
+    }
+    Ok(document)
+}
+
 impl Index {
     pub fn of(book: &Value) -> Self {
         let mut read = Reader {
@@ -270,6 +284,46 @@ impl Index {
     pub fn entry(&self, key: &str) -> Option<&Entry> {
         let key = self.other_names.get(key).map_or(key, String::as_str);
         self.entries.get(key)
+    }
+
+    /// Everything that decides how a rule plays out, as the book has it now: what
+    /// it reads, needs, runs and changes, what answers those changes, and what
+    /// raises its rolls. Without a rule it is the whole book.
+    pub(crate) fn behind(&self, key: &str) -> BTreeMap<&str, &[Value]> {
+        // These act on their own once a number, a clock or a pile changes.
+        let answers = ["alarms", "beats", "events", "ends", "triggers", "defeat"];
+        let apart = ["cases", "controls", "offers", "book"];
+        let kind = |key: &str| {
+            self.entries
+                .get(key)
+                .map_or("", |entry| entry.kind.as_str())
+        };
+        let mut found: BTreeSet<&str> = BTreeSet::new();
+        let mut queue: Vec<&str> = match self.entry(key) {
+            Some(entry) => vec![&entry.key],
+            None => self.entries.keys().map(String::as_str).collect(),
+        };
+        while let Some(at) = queue.pop() {
+            if apart.contains(&kind(at)) || !found.insert(at) {
+                continue;
+            }
+            for link in &self.links {
+                if link.from == at && link.how != How::Unlocks {
+                    queue.push(&link.to);
+                }
+                if link.to == at
+                    && match link.how {
+                        How::Changes => self.is_rule(at),
+                        How::Unlocks => true,
+                        _ => answers.contains(&kind(&link.from)),
+                    }
+                {
+                    queue.push(&link.from);
+                }
+            }
+        }
+        let rows = |key| Some((key, self.rows.get(key)?.as_slice()));
+        found.into_iter().filter_map(rows).collect()
     }
 
     /// The definition that holds a field.
@@ -755,6 +809,12 @@ impl Reader {
                 self.entry(list, id, title, path, row);
             }
         }
+        for (at, row) in rows(&document["turns"], "phases") {
+            let id = named(row, "id").unwrap_or("");
+            let title = named(row, "label").unwrap_or(id);
+            let path = under(&under(&under(doc, "turns"), "phases"), at);
+            self.entry("phases", id, title, path, row);
+        }
         for list in ["pool", "pools"] {
             for (id, row) in members(document, list) {
                 self.entry(list, id, id, under(&under(doc, list), id), row);
@@ -862,6 +922,16 @@ impl Reader {
             let id = named(row, "id").unwrap_or("");
             let title = named(row, "name").unwrap_or(id);
             self.entry("characters", id, title, under("/characters", at), row);
+        }
+        for (at, row) in rows(book, "cases") {
+            let id = named(row, "id").unwrap_or("");
+            let title = named(row, "label").unwrap_or(id);
+            let mut row = row.clone();
+            if let Some(row) = row.as_object_mut() {
+                // A result is not part of what the case asks.
+                row.remove("last");
+            }
+            self.entry("cases", id, title, under("/cases", at), &row);
         }
         for list in ["fields", "tracks"] {
             for (at, row) in rows(&book["character"], list) {
@@ -1072,6 +1142,8 @@ impl Reader {
                 }
                 told.push("gives");
             }
+            // Whose turn it is, and when the phase is over.
+            "turn" => self.each(from, Changes, &["phases"], path),
             "react" => link(self, "blow", Reads, &["blows"]),
             "strike" => link(self, "penalty", Reads, RES),
             "effect" => {
@@ -1407,7 +1479,7 @@ impl Reader {
     }
 
     fn link(&mut self, book: &Value, settings: &Value, document: &Value, homes: &Homes) {
-        use How::{Changes, Needs, Reads};
+        use How::{Calls, Changes, Needs, Reads};
         let doc = homes.document;
         let play = &document["journeys"];
         self.offer_rows(book, document);
@@ -1440,6 +1512,7 @@ impl Reader {
                 }
             }
         }
+        self.phases(document, &under(&under(doc, "turns"), "phases"));
         for list in ["ends", "events"] {
             for (at, row) in rows(document, list) {
                 let place = at.to_string();
@@ -1463,6 +1536,22 @@ impl Reader {
                     let id = card.as_str().unwrap_or("");
                     self.to(&from, Reads, &["cards"], id, &under(&at, slot));
                 }
+            }
+        }
+
+        for (at, row) in rows(book, "cases") {
+            let from = format!("cases.{}", named(row, "id").unwrap_or(""));
+            let path = under(&under("/cases", at), "rule");
+            let rule = named(row, "rule").unwrap_or("");
+            match self.index.entry(rule).map(|entry| entry.key.clone()) {
+                Some(rule) => self.add(&from, Calls, rule, &path),
+                None if rule.is_empty() => {}
+                None => self.index.missing.push(Missing {
+                    from,
+                    kind: "procedures".into(),
+                    id: rule.into(),
+                    path,
+                }),
             }
         }
 
@@ -1544,6 +1633,41 @@ impl Reader {
                     paths: Vec::new(),
                 },
             );
+        }
+    }
+
+    /// A phase puts players in order by a number, and a rule that players can use
+    /// waits for a phase that allows it.
+    fn phases(&mut self, document: &Value, at: &str) {
+        for (slot, row) in rows(&document["turns"], "phases") {
+            let phase = format!("phases.{}", named(row, "id").unwrap_or(""));
+            let path = under(at, slot);
+            self.expression(&phase, How::Reads, &row["order"], &under(&path, "order"));
+            let listed = row["actions"].as_array();
+            let allows: Vec<(String, String)> = match listed {
+                Some(list) => (list.iter().enumerate())
+                    .filter_map(|(n, id)| {
+                        let at = under(&under(&path, "actions"), n);
+                        Some((format!("offers.{}", id.as_str()?), at))
+                    })
+                    .collect(),
+                None => (self.index.entries.values())
+                    .filter(|entry| entry.kind == "offers")
+                    .map(|entry| (entry.key.clone(), path.clone()))
+                    .collect(),
+            };
+            for (offer, at) in allows {
+                if self.index.entry(&offer).is_none() {
+                    let id = offer.trim_start_matches("offers.");
+                    self.to(&phase, How::Reads, &["offers"], id, &at);
+                }
+                let made = |link: &&Link| link.to == offer && link.how == How::Offers;
+                let rules = self.index.links.iter().filter(made);
+                let rules: BTreeSet<String> = rules.map(|link| link.from.clone()).collect();
+                for rule in rules {
+                    self.add(&rule, How::Needs, phase.clone(), &at);
+                }
+            }
         }
     }
 

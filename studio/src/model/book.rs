@@ -850,6 +850,9 @@ pub struct Book {
     /// Advice beside a generated section. The compiler never reads it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub advice: Vec<BookNote>,
+    /// Saved tests of the rules, as `enedi_core::rule_cases` reads them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cases: Vec<serde_json::Value>,
 }
 
 impl Book {
