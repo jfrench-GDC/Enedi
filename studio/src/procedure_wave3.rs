@@ -10,6 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 mod fields;
 #[cfg(test)]
 pub(crate) use fields::{fresh_step, keys as step_fields};
+#[path = "procedure_board_steps.rs"]
+mod board_steps;
 #[path = "procedure_turns.rs"]
 mod turns;
 
@@ -160,6 +162,9 @@ fn bind(step: &Value, known: &mut Bindings) {
                 .is_some_and(|other| other.kind == item.kind && other.capture == item.capture)
         }));
         return;
+    }
+    if step["op"] == "board" {
+        return board_steps::bind(step, known);
     }
     let (kind, capture) = match step["op"].as_str() {
         Some("roll") => ("number", Some("roll")),

@@ -1,0 +1,597 @@
+//! The Boards page: draw a board, name its places, shut and price its crossings,
+//! and say which pieces begin where.
+//!
+//! The author presses a place on the drawing and changes it below. The rules read
+//! the same rows at the table, and this page decides none of them.
+use super::*;
+use crate::table_board::{self, Drawn, Spot};
+use enedi_core::boards::{self, play};
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+/// The place that is being changed, by board.
+const PLACE: &str = "@engine.boards.place";
+/// Wider and higher boards are not drawn here yet.
+const WIDEST: i64 = 30;
+
+const DIAGONALS: &[(&str, &str)] = &[
+    ("no", "Only straight"),
+    ("free", "Diagonals too"),
+    ("one_clear", "Diagonals, unless both corners are blocked"),
+    ("both_clear", "Diagonals, unless a corner is blocked"),
+];
+const BLOCKS: &[(&str, &str)] = &[
+    ("stopping", "Others may pass it, not share its place"),
+    ("nothing", "Others may share its place"),
+    ("passing", "Others may share its place, not pass it"),
+    (
+        "everything",
+        "Others can neither pass it nor share its place",
+    ),
+];
+const SIDES: [(i64, i64); 4] = [(0, -1), (1, 0), (0, 1), (-1, 0)];
+
+/// A press that keeps its own width instead of filling the card.
+fn act(k: &Kit, words: &str, key: String, on_press: impl Fn(&mut Studio) + 'static) -> El {
+    row().w_full().child(press(k, words, key, false, on_press))
+}
+
+/// Save one part of the boards. What was being typed in the others stays.
+fn put(s: &mut Studio, path: &str, value: Value) {
+    let empty = value.is_null() || value == json!("") || value == json!({}) || value == json!([]);
+    write(s, path, (!empty).then_some(value));
+}
+
+fn all(s: &Studio) -> Vec<Value> {
+    let rows = read(s, "boards");
+    rows.as_array().cloned().unwrap_or_default()
+}
+
+fn keep(s: &mut Studio, rows: Vec<Value>) {
+    rewrite(s, "boards", (!rows.is_empty()).then(|| json!(rows)));
+}
+
+fn add(s: &mut Studio) {
+    let mut rows = all(s);
+    let id = fresh(&rows, "board");
+    let name = match rows.len() {
+        0 => "Board".to_string(),
+        n => format!("Board {}", n + 1),
+    };
+    rows.push(json!({
+        "id": id, "name": name,
+        "layouts": [{"id": "floor", "step": {play::MOVE: 1},
+            "shape": {"kind": "squares", "columns": 5, "rows": 5}}],
+        "pieces": [{"id": "piece", "name": "Piece", "start": ["floor/1,1"]}],
+    }));
+    keep(s, rows);
+}
+
+fn key_for(path: &str) -> String {
+    key_of(path)
+}
+
+/// Movement, then every number a character could pay with.
+fn kinds(doc: &Value) -> Vec<(String, String)> {
+    let mut kinds = vec![(play::MOVE.to_string(), "Movement".to_string())];
+    let own = rows_of(&doc["resources"]).filter(|row| row["each"] != true);
+    kinds.extend(named(&json!(own.collect::<Vec<_>>())));
+    kinds
+}
+
+/// One number for each thing a price may be in.
+fn price(s: &Studio, k: &Kit, doc: &Value, path: &str, held: &Value, words: &str) -> El {
+    let mut line = row().w_full().gap(8.0).flex_wrap();
+    for (kind, name) in kinds(doc) {
+        let (to, kind_key) = (path.to_string(), kind.clone());
+        let held = held.clone();
+        line = line.child(pickers::number_opt(
+            k,
+            s,
+            &format!("{}-{kind}", key_for(path)),
+            &name,
+            held[&kind].as_i64(),
+            0..=999,
+            true,
+            move |s, value| {
+                let mut next = held.as_object().cloned().unwrap_or_default();
+                match value.filter(|n| *n > 0) {
+                    Some(n) => next.insert(kind_key.clone(), json!(n)),
+                    None => next.remove(&kind_key),
+                };
+                // A crossing with an empty price of its own is free.
+                write(s, &to, Some(Value::Object(next)));
+            },
+        ));
+    }
+    col()
+        .w_full()
+        .gap(4.0)
+        .child(paper::label(k, words))
+        .child(line)
+}
+
+/// A row of a list found by its id, or where a new one goes.
+fn place_of_row(rows: &Value, id: &str) -> usize {
+    let rows = rows.as_array().map(Vec::as_slice).unwrap_or_default();
+    rows.iter()
+        .position(|row| row["id"] == id)
+        .unwrap_or(rows.len())
+}
+
+/// The crossing an author changed between two places, whichever way it was written.
+fn edge_between(board: &Value, a: &str, b: &str) -> Option<usize> {
+    let rows = board["edges"].as_array()?;
+    rows.iter().position(|row| {
+        (row["from"] == a && row["to"] == b) || (row["from"] == b && row["to"] == a)
+    })
+}
+
+fn neighbours(layout: &Value, cell: (i64, i64)) -> Vec<(i64, i64)> {
+    let most = |key: &str| layout["shape"][key].as_i64().unwrap_or(0);
+    let (columns, down) = (most("columns"), most("rows"));
+    SIDES
+        .iter()
+        .map(|(x, y)| (cell.0 + x, cell.1 + y))
+        .filter(|(x, y)| (1..=columns).contains(x) && (1..=down).contains(y))
+        .collect()
+}
+
+/// One crossing out of the chosen place.
+#[allow(clippy::too_many_arguments)]
+fn crossing(
+    s: &Studio,
+    k: &Kit,
+    doc: &Value,
+    board: &Value,
+    path: &str,
+    from: &str,
+    to: &str,
+    name: &str,
+) -> El {
+    let held = edge_between(board, from, to);
+    let key = format!("{}-edge-{}", key_for(path), to.replace('/', "-"));
+    let Some(at) = held else {
+        let (list, ends) = (format!("{path}/edges"), [from.to_string(), to.to_string()]);
+        return act(
+            k,
+            &format!("Change the crossing to {name}…"),
+            key,
+            move |s| {
+                let mut rows = read(s, &list).as_array().cloned().unwrap_or_default();
+                let id = fresh(&rows, "crossing");
+                rows.push(json!({"id": id, "name": "", "from": ends[0], "to": ends[1],
+                    "open": false}));
+                rewrite(s, &list, Some(json!(rows)));
+            },
+        );
+    };
+    let (row, at_edge) = (&board["edges"][at], format!("{path}/edges/{at}"));
+    let open = row["open"] != false;
+    let (flag, list) = (format!("{at_edge}/open"), format!("{path}/edges"));
+    let id = row["id"].as_str().unwrap_or("").to_string();
+    let mut body = pickers::card(k, &format!("The crossing to {name}"), &key)
+        .child(typed(
+            s,
+            k,
+            &format!("{at_edge}/name"),
+            "Name",
+            row["name"].as_str().unwrap_or(""),
+        ))
+        .child(pickers::switch(
+            k,
+            "Open when the game starts",
+            &key_for(&flag),
+            open,
+            move |s| write(s, &flag, Some(json!(!open))),
+        ));
+    if row["price"].is_object() {
+        body = body.child(price(
+            s,
+            k,
+            doc,
+            &format!("{at_edge}/price"),
+            &row["price"],
+            "It costs, instead of the usual",
+        ));
+    } else {
+        let to = format!("{at_edge}/price");
+        body = body.child(act(k, "Give it its own price", key_for(&to), move |s| {
+            write(s, &to, Some(json!({play::MOVE: 1})))
+        }));
+    }
+    body.child(act(
+        k,
+        "Make it an ordinary crossing again",
+        format!("{key}-remove"),
+        move |s| {
+            let mut rows = read(s, &list).as_array().cloned().unwrap_or_default();
+            rows.retain(|row| row["id"] != id.as_str());
+            put(s, &list, json!(rows));
+            s.drafts.retain(|key, _| !key.starts_with("@play-text:"));
+        },
+    ))
+}
+
+/// Everything about the place that was pressed on the drawing.
+fn chosen(s: &Studio, k: &Kit, doc: &Value, board: &Value, path: &str, place: &str) -> El {
+    let (layout_id, spot) = place.split_once('/').unwrap_or(("", place));
+    let layout_at = place_of_row(&board["layouts"], layout_id);
+    let layout = &board["layouts"][layout_at];
+    let model = model(board);
+    let called = |place: &str| match &model {
+        Some(board) => play::place_name(board, place),
+        None => place.to_string(),
+    };
+    let spots = format!("{path}/layouts/{layout_at}/spots");
+    let at = place_of_row(&layout["spots"], spot);
+    let held = &layout["spots"][at];
+    let exists = held.is_object();
+    let here = format!("{spots}/{at}");
+    // A place the author said nothing about has no row until something changes.
+    let set = {
+        let (here, id) = (here.clone(), spot.to_string());
+        move |s: &mut Studio, field: &str, value: Value| {
+            if read(s, &here).is_null() {
+                write(s, &here, Some(json!({"id": id})));
+            }
+            put(s, &format!("{here}/{field}"), value);
+        }
+    };
+    let gone = held["gone"] == true;
+    let mut body = pickers::card(k, &called(place), "play-board-place");
+    let rename = set.clone();
+    let name_key = format!("@play-text:{place}:name");
+    let saved = held["name"].as_str().unwrap_or("").to_string();
+    let start = TextEdit::new(&saved);
+    let edit = s.drafts.get(&name_key).unwrap_or(&start);
+    let (edit_key, commit_key) = (name_key.clone(), name_key);
+    body = body.child(
+        rune_kit::Field::new()
+            .label("Name")
+            .control(
+                rune_kit::TextInput::new(edit)
+                    .label("Name")
+                    .width(None)
+                    .on_edit(move |s: &mut Studio| {
+                        if !s.drafts.contains_key(&edit_key) {
+                            s.drafts.insert(edit_key.clone(), TextEdit::new(&saved));
+                        }
+                        s.draft_mut(&edit_key)
+                    })
+                    .on_change(move |s: &mut Studio, _| {
+                        let words = focus(s, &commit_key);
+                        rename(s, "name", json!(words));
+                    })
+                    .build(k)
+                    .key("play-board-place-name"),
+            )
+            .build(k),
+    );
+    let flag = set.clone();
+    body = body.child(pickers::switch(
+        k,
+        "Leave this place out of the board",
+        "play-board-place-gone",
+        gone,
+        move |s| flag(s, "gone", if gone { Value::Null } else { json!(true) }),
+    ));
+    if gone {
+        return body;
+    }
+    if exists {
+        body = body.child(price(
+            s,
+            k,
+            doc,
+            &format!("{here}/price"),
+            &held["price"],
+            "Going in costs more",
+        ));
+    } else {
+        let more = set.clone();
+        body = body.child(act(
+            k,
+            "Make it cost more to go in",
+            "play-board-place-price".into(),
+            move |s| more(s, "price", json!({play::MOVE: 1})),
+        ));
+    }
+    let stop = held["stop"] != false;
+    let halt = set.clone();
+    body = body.child(pickers::switch(
+        k,
+        "A move may end here",
+        "play-board-place-stop",
+        stop,
+        move |s| halt(s, "stop", if stop { json!(false) } else { Value::Null }),
+    ));
+    let starts: Vec<(String, String)> = named(&board["pieces"]);
+    let begins: Vec<String> = rows_of(&board["pieces"])
+        .filter(|row| rows_of(&row["start"]).any(|start| start == place))
+        .filter_map(|row| row["id"].as_str().map(str::to_string))
+        .collect();
+    let (pieces, spot_id) = (format!("{path}/pieces"), place.to_string());
+    body = body.child(chips(
+        k,
+        "board/place/starts",
+        "Begins here",
+        &starts,
+        &begins,
+        "No pieces yet. Add one below.",
+        move |s, id| {
+            let rows = read(s, &pieces);
+            let to = format!("{pieces}/{}/start", place_of_row(&rows, id));
+            let mut held: Vec<Value> = read(s, &to).as_array().cloned().unwrap_or_default();
+            let before = held.len();
+            held.retain(|row| *row != spot_id.as_str());
+            if held.len() == before {
+                held.push(json!(spot_id));
+            }
+            put(s, &to, json!(held));
+        },
+    ));
+    let cell = spot
+        .split_once(',')
+        .and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)));
+    if let Some(cell) = cell {
+        body = body.child(paper::label(k, "Crossings"));
+        for (x, y) in neighbours(layout, cell) {
+            let to = format!("{layout_id}/{x},{y}");
+            let name = called(&to);
+            body = body.child(crossing(s, k, doc, board, path, place, &to, &name));
+        }
+    }
+    body
+}
+
+fn model(board: &Value) -> Option<boards::Board> {
+    serde_json::from_value(board.clone()).ok()
+}
+
+/// The board as the table would show it before anyone has moved.
+fn picture(s: &Studio, k: &Kit, board: &Value, at: &str) -> El {
+    let doc = json!({"boards": [board]});
+    let people = ["1", "2"].map(str::to_string);
+    let shown = json!({"boards": [board], "on_boards": play::deal(&doc, &Value::Null, &people)});
+    // A board with a fault is still drawn, so that it can be put right.
+    let mut drawn = play::shown(&shown)
+        .and_then(|rows| rows.get(0).cloned())
+        .unwrap_or_else(|| json!({"layouts": board["layouts"]}));
+    // Everyone's pieces begin alike, so one of each is enough here.
+    if let Some(pieces) = drawn["pieces"].as_array_mut() {
+        pieces.clear();
+        for stock in rows_of(&board["pieces"]) {
+            for start in rows_of(&stock["start"]) {
+                pieces.push(json!({"name": stock["name"], "at": start}));
+            }
+        }
+    }
+    let now = focus(s, PLACE);
+    let model = model(board);
+    let mut spots = BTreeMap::new();
+    for layout in rows_of(&board["layouts"]) {
+        let id = layout["id"].as_str().unwrap_or("");
+        let size = |key: &str| layout["shape"][key].as_i64().unwrap_or(0).clamp(0, WIDEST);
+        for y in 1..=size("rows") {
+            for x in 1..=size("columns") {
+                let place = format!("{id}/{x},{y}");
+                let says = model
+                    .as_ref()
+                    .map_or_else(|| place.clone(), |board| play::place_name(board, &place));
+                let (chosen, pick) = (now == place, place.clone());
+                let press = Rc::new(move |s: &mut Studio| {
+                    s.drafts.retain(|key, _| !key.starts_with("@play-text:"));
+                    remember(s, PLACE, &pick);
+                });
+                spots.insert(
+                    place,
+                    Spot {
+                        says,
+                        press,
+                        offered: false,
+                        chosen,
+                    },
+                );
+            }
+        }
+    }
+    table_board::draw(
+        k,
+        &Drawn {
+            key: &format!("board-{at}"),
+            board: &drawn,
+            width: 480.0,
+            spots,
+        },
+    )
+}
+
+fn piece(s: &Studio, k: &Kit, rows: &Value, path: &str, at: usize) -> El {
+    let (held, here) = (&rows[at], format!("{path}/{at}"));
+    let name = held["name"].as_str().unwrap_or("");
+    let table = held["owner"] == "table";
+    let owner = format!("{here}/owner");
+    let mut whose = row().w_full().gap(6.0).flex_wrap();
+    for (id, words) in [
+        ("player", "Each player has their own"),
+        ("table", "Everyone shares it"),
+    ] {
+        let to = owner.clone();
+        whose = whose.child(press(
+            k,
+            words,
+            format!("{}-{id}", key_for(&owner)),
+            (id == "table") == table,
+            move |s| write(s, &to, Some(json!(id))),
+        ));
+    }
+    let blocks = format!("{here}/blocks");
+    let now = held["blocks"].as_str().unwrap_or("stopping").to_string();
+    let mut acts = row().w_full().gap(6.0).flex_wrap();
+    for (id, words) in BLOCKS {
+        let to = blocks.clone();
+        acts = acts.child(press(
+            k,
+            words,
+            format!("{}-{id}", key_for(&blocks)),
+            *id == now,
+            move |s| write(s, &to, Some(json!(id))),
+        ));
+    }
+    let (each, list) = (format!("{here}/each"), path.to_string());
+    pickers::card(k, name, &key_for(&here))
+        .child(typed(s, k, &format!("{here}/name"), "Name", name))
+        .child(whose)
+        .child(pickers::number(
+            k,
+            s,
+            &key_for(&each),
+            "How many",
+            held["each"].as_i64().unwrap_or(1),
+            1..=100,
+            move |s, n| write(s, &each, Some(json!(n))),
+        ))
+        .child(paper::label(k, "What it does to the others"))
+        .child(acts)
+        .child(act(
+            k,
+            &format!("Remove {name}"),
+            format!("{}-remove", key_for(&here)),
+            move |s| {
+                let mut rows = read(s, &list).as_array().cloned().unwrap_or_default();
+                if at < rows.len() {
+                    rows.remove(at);
+                    rewrite(s, &list, Some(json!(rows)));
+                }
+            },
+        ))
+}
+
+fn card(s: &Studio, k: &Kit, doc: &Value, rows: &[Value], at: usize) -> El {
+    let (board, path) = (&rows[at], format!("boards/{at}"));
+    let name = board["name"].as_str().unwrap_or("");
+    let mut body = pickers::card(k, name, &key_for(&path)).child(typed(
+        s,
+        k,
+        &format!("{path}/name"),
+        "Name",
+        name,
+    ));
+    for (n, layout) in rows_of(&board["layouts"]).enumerate() {
+        let here = format!("{path}/layouts/{n}");
+        let shape = &layout["shape"];
+        if shape["kind"] != "squares" {
+            continue;
+        }
+        let mut size = row().w_full().gap(8.0).flex_wrap();
+        for (key, words) in [("columns", "Across"), ("rows", "Down")] {
+            let to = format!("{here}/shape/{key}");
+            size = size.child(pickers::number(
+                k,
+                s,
+                &key_for(&to),
+                words,
+                shape[key].as_i64().unwrap_or(1),
+                1..=WIDEST,
+                move |s, n| write(s, &to, Some(json!(n))),
+            ));
+        }
+        let to = format!("{here}/shape/diagonals");
+        let now = shape["diagonals"].as_str().unwrap_or("no").to_string();
+        let mut ways = row().w_full().gap(6.0).flex_wrap();
+        for (id, words) in DIAGONALS {
+            let to = to.clone();
+            ways = ways.child(press(
+                k,
+                words,
+                format!("{}-{id}", key_for(&to)),
+                *id == now,
+                move |s| write(s, &to, Some(json!(id))),
+            ));
+        }
+        body = body
+            .child(size)
+            .child(paper::label(k, "How pieces go from place to place"))
+            .child(ways)
+            .child(price(
+                s,
+                k,
+                doc,
+                &format!("{here}/step"),
+                &layout["step"],
+                "Each step costs",
+            ));
+    }
+    body = body.child(picture(s, k, board, &at.to_string()));
+    let place = focus(s, PLACE);
+    let on_board = model(board)
+        .and_then(|board| boards::Map::new(&board, &boards::Live::default()).ok())
+        .is_none_or(|map| map.neighbours(&place).is_ok());
+    let left_out = rows_of(&board["layouts"]).any(|layout| {
+        rows_of(&layout["spots"]).any(|spot| {
+            let id = layout["id"].as_str().zip(spot["id"].as_str());
+            id.is_some_and(|(layout, spot)| format!("{layout}/{spot}") == place)
+        })
+    });
+    body = if place.is_empty() || !(on_board || left_out) {
+        body.child(paper::support(
+            k,
+            "Press a place to name it, price it, close a crossing or start a piece there.",
+        ))
+    } else {
+        body.child(chosen(s, k, doc, board, &path, &place))
+    };
+    let (list, pieces) = (format!("{path}/pieces"), &board["pieces"]);
+    body = body.child(paper::label(k, "Pieces"));
+    for n in 0..rows_of(pieces).count() {
+        body = body.child(piece(s, k, pieces, &list, n));
+    }
+    let buttons = row()
+        .w_full()
+        .gap(8.0)
+        .flex_wrap()
+        .child(press(
+            k,
+            "Add a kind of piece",
+            format!("{}-add", key_for(&list)),
+            false,
+            move |s| {
+                let mut rows = read(s, &list).as_array().cloned().unwrap_or_default();
+                let id = fresh(&rows, "piece");
+                let name = format!("Piece {}", rows.len() + 1);
+                rows.push(json!({"id": id, "name": name}));
+                rewrite(s, &list, Some(json!(rows)));
+            },
+        ))
+        .child(press(
+            k,
+            &format!("Remove {name}"),
+            format!("{}-remove", key_for(&path)),
+            false,
+            move |s| {
+                let mut rows = all(s);
+                if at < rows.len() {
+                    rows.remove(at);
+                    keep(s, rows);
+                }
+            },
+        ));
+    body.child(buttons)
+}
+
+pub(super) fn page(s: &Studio, k: &Kit, doc: &Value) -> El {
+    let rows = all(s);
+    let mut body = col().w_full().min_w(0.0).gap(12.0).child(paper::support(
+        k,
+        if rows.is_empty() {
+            "A board has places, ways between them and pieces that move. Add one, then let an action move a piece on it with the step \u{201c}Do something on a board\u{201d}."
+        } else {
+            "Movement is what one move has so much of. Any other price is paid from the character who moves."
+        },
+    ));
+    for at in 0..rows.len() {
+        body = body.child(card(s, k, doc, &rows, at));
+    }
+    body.child(press(k, "Add a board", "play-boards-add", true, add))
+}

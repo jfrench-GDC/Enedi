@@ -88,6 +88,7 @@ pub(super) const STEPS: &[(&str, &str)] = &[
     ("repeat", "Repeat some steps"),
     ("target", "Choose who a step is about"),
     ("turn", "Change whose turn comes next"),
+    ("board", "Do something on a board"),
     ("commit", "Commit changes"),
     ("cancel", "Cancel the action"),
     ("emit", "Teach a fact or announce an event"),
@@ -252,6 +253,11 @@ pub(super) fn entries(op: &str) -> &'static [Entry] {
         "unlock" => &[
             entry!("ability", "Ability", Name),
             entry!("target", "Who gains it", Special),
+        ],
+        "board" => &[
+            entry!("do", "What happens", Special),
+            entry!("prompt", "Words the player sees", Words),
+            entry!("as", "Name of this move", Name),
         ],
         "turn" => &[
             entry!("do", "What happens", Special),
@@ -466,6 +472,7 @@ pub(super) fn fresh(
         "branch" => json!({"op":"branch", "when":literal("boolean",0), "then":[], "else":[]}),
         "repeat" => json!({"op":"repeat", "max":2, "steps":[]}),
         "turn" => json!({"op":"turn", "do":"again"}),
+        "board" => super::board_steps::fresh(doc, name),
         "target" => json!({"op":"target", "as":name, "who":"self", "of":list}),
         "cancel" => json!({"op":"cancel", "refund":["cost", "staged"]}),
         "emit" => {
@@ -1293,6 +1300,7 @@ impl Editor<'_> {
                 }
                 panel
             }
+            ("board", "do") => self.on_board(site, step, known),
             ("turn", "do") => self.turn_does(site, step, label),
             ("turn", "target") => self.turn_of(site, step, label, known),
             ("token_transfer", "to") | ("unlock", "target") => {
@@ -2073,6 +2081,9 @@ mod tests {
             "place" => &["card", "new", "zone", "text", "cites", "keep_cites", "gap"],
             "amend" => &["card", "text", "cites", "keep_cites", "gap"],
             "reveal" | "search" => &["card", "zone"],
+            "board" => &[
+                "board", "piece", "points", "spaces", "exact", "optional", "crossing", "open",
+            ],
             _ => &[],
         }
     }
@@ -2102,6 +2113,7 @@ mod tests {
                 | "compare"
                 | "set"
                 | "choice"
+                | "board"
                 | "repeat"
                 | "reroll"
                 | "target"

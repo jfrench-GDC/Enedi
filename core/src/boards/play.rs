@@ -300,7 +300,7 @@ impl Table {
         let crossed = arrival.path.iter().filter_map(|step| {
             let by = step.by.as_deref()?;
             let link = links().find(|link| link.id == by)?;
-            Some(or_id(&link.name, &link.id).to_string())
+            Some(crossing_name(&self.board, link))
         });
         let mut through: Vec<String> = crossed.collect();
         if through.is_empty() {
@@ -354,7 +354,7 @@ impl Table {
         let crossings = crossings.map(|link| {
             let change = self.kept.crossings.get(&link.id);
             let open = change.and_then(|row| row.open).unwrap_or(link.open);
-            json!({"id": link.id, "name": or_id(&link.name, &link.id), "from": link.from,
+            json!({"id": link.id, "name": crossing_name(&self.board, link), "from": link.from,
                 "to": link.to, "open": open})
         });
         json!({
@@ -373,6 +373,33 @@ pub struct Limits {
     /// The most crossings it may make, or exactly how many.
     pub steps: Option<i64>,
     pub exact: bool,
+}
+
+/// What players call a crossing: its name, or the two places that it joins.
+pub fn crossing_name(board: &Board, link: &super::Link) -> String {
+    if !link.name.trim().is_empty() {
+        return link.name.clone();
+    }
+    let (from, to) = (place_name(board, &link.from), place_name(board, &link.to));
+    format!("the crossing from {from} to {to}")
+}
+
+/// What a step's piece or crossing is called.
+pub fn part_name(document: &Value, step: &Value, key: &str) -> String {
+    let id = step[key].as_str().unwrap_or("");
+    let row = rows(document, "boards").find(|row| row["id"] == step["board"]);
+    let board = row.and_then(|row| serde_json::from_value::<Board>(row.clone()).ok());
+    let found = board.and_then(|board| match key {
+        "piece" => {
+            let stock = board.pieces.iter().find(|stock| stock.id == id)?;
+            Some(or_id(&stock.name, id).to_string())
+        }
+        _ => {
+            let mut links = board.edges.iter().chain(&board.links);
+            Some(crossing_name(&board, links.find(|link| link.id == id)?))
+        }
+    });
+    found.unwrap_or_else(|| id.to_string())
 }
 
 /// What a step's board is called.

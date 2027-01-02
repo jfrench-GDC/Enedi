@@ -81,6 +81,7 @@ mod stats;
 mod stats_jobs;
 mod store;
 mod table;
+mod table_board;
 #[cfg(not(feature = "native"))]
 #[path = "web/ureq.rs"]
 mod ureq;
