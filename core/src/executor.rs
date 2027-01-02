@@ -7,6 +7,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
+mod cards;
 mod journey;
 mod questions;
 mod scores;
@@ -2534,6 +2535,7 @@ impl Runner {
             "unlock" => self.op_unlock(step),
             "target" => self.op_target(step),
             "turn" => self.op_turn(step),
+            "trick" => self.op_trick(step),
             "gather" => self.op_gather(step),
             "select" => self.op_select(step),
             "recheck" => self.op_recheck(step),
@@ -3255,11 +3257,14 @@ impl Runner {
         if table == "dice" {
             return crate::symbol_dice::faces_to_pick(self.dice.get(&actor), &row["shows"]);
         }
-        if let Some(zone) = table.strip_prefix("zone.") {
-            let key = crate::piles::stored_key(&self.doc, &self.zones, zone, &actor);
+        let cards = match table.split_once('.') {
+            Some(("zone", zone)) => Some(self.pile_ids(zone, &actor)),
+            Some(("trick", trick)) => Some(self.trick_cards(trick, &actor)),
+            _ => None,
+        };
+        if let Some(cards) = cards {
             let live = self.live_doc();
-            let pile = self.zones.get(&key).and_then(Value::as_array);
-            return (pile.into_iter().flatten().map(card_id))
+            return (cards.into_iter())
                 .map(|id| json!({"id": id, "label": crate::journeys::label(&live, "cards", &id)}))
                 .collect();
         }

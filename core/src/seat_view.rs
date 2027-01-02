@@ -386,6 +386,9 @@ pub fn view(campaign: &Value, seat: &str, kind: &str, pending: &Value) -> Result
         let reads = (kind != "gm").then_some(seat);
         view["score"] = score(kept.clone(), &document, &view["seats"], reads)?;
     }
+    if crate::card_play::used(&document) {
+        view["tricks"] = document["tricks"].clone();
+    }
     for part in ["seats", "scene_actors"] {
         for at in 0..view[part].as_array().map_or(0, Vec::len) {
             let row = &view[part][at];

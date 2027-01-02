@@ -95,6 +95,7 @@ const OPS: &[&str] = &[
     "target",
     "reroll",
     "turn",
+    "trick",
     "gather",
     "select",
     "recheck",
@@ -3422,6 +3423,7 @@ pub(crate) fn step_sentence(step: &Value) -> String {
         "token_return" => "Return a token".into(),
         "effect" => "Keep an effect for later procedures".into(),
         "unlock" => "Unlock an ability".into(),
+        "trick" => "Play a card to a trick".into(),
         "turn" => match step["do"].as_str().unwrap_or("") {
             "skip" => "Miss the next turn".into(),
             "end_phase" => "End the phase after this turn".into(),
