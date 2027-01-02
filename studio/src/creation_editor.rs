@@ -231,7 +231,11 @@ fn section_head(
         .center_y()
         .border_sides([0.0, 0.0, 1.0, 0.0], line(k))
         .child(words(k, Type::Body, if open { "▾" } else { "▸" }))
-        .child(words(k, Type::Heading, name).grow(1.0).min_w(0.0));
+        .child(
+            row()
+                .grow(1.0)
+                .child(words(k, Type::Heading, name).w_full()),
+        );
     if !kind.is_empty() {
         // The kind gives way first when the page is narrow.
         face = face.child(quiet_words(k, Type::Label, kind).min_w(0.0).truncate());
