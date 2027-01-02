@@ -23,9 +23,10 @@ pub const DOES: [&str; 12] = [
 /// What a `crossing` step can do to a crossing.
 pub const OPENS: [&str; 3] = ["open", "close", "switch"];
 /// The fields of a `board` step, after the ones every step has.
-pub const STEP_KEYS: [&str; 21] = [
+pub const STEP_KEYS: [&str; 24] = [
     "do", "board", "piece", "points", "spaces", "exact", "optional", "crossing", "open", "prompt",
     "whose", "from", "to", "into", "all", "toward", "over", "capture", "tile", "beside", "hidden",
+    "area", "sees", "way",
 ];
 
 /// What a move keeps under its name for later steps, and the kind of each.
@@ -45,12 +46,20 @@ pub fn gives(step: &Value) -> &'static [(&'static str, &'static str)] {
     match step["do"].as_str() {
         Some("move") => &GIVES,
         Some("put" | "jump") => &GIVES[..2],
-        Some("push") => &[
+        Some("push" | "drive") => &[
             ("", "boolean"),
             (".place", "entity"),
             (".spaces", "number"),
             (".hit", "boolean"),
         ],
+        Some("face") => &GIVES[..1],
+        Some("aim") => &[
+            ("", "boolean"),
+            (".place", "entity"),
+            (".spaces", "number"),
+            (".cover", "number"),
+        ],
+        Some("sweep") => &[("", "boolean"), (".place", "entity"), (".count", "number")],
         Some("lay" | "turn" | "shift" | "lift" | "reveal") => {
             &[("", "boolean"), (".touching", "number")]
         }
@@ -72,6 +81,9 @@ pub struct Token {
     /// Nowhere while it is off the board.
     #[serde(default)]
     pub at: Option<Position>,
+    /// The side it was turned to. Without one it faces as it did at the start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub facing: Option<u8>,
 }
 
 /// What a table keeps of one board.
@@ -176,6 +188,7 @@ fn dealt(board: &Board, kept: &Value, seats: &[String]) -> Kept {
                     stock: stock.id.clone(),
                     owner: owner.into(),
                     at: start.cloned().map(Position::Place),
+                    facing: None,
                 });
             }
         }
@@ -280,6 +293,7 @@ impl Table {
                 blocks: kind.blocks,
                 blocks_sight: kind.blocks_sight,
                 radius: 0,
+                cover: kind.cover,
                 tags: kind.tags.clone(),
             })
         });
@@ -516,7 +530,7 @@ impl Table {
             let name = stock.map_or("", |row| or_id(&row.name, &row.id));
             let owner = names(&token.owner);
             json!({"id": token.id, "name": name, "owner": token.owner, "whose": owner,
-                "at": token.at, "place": self.place_of(token)})
+                "at": token.at, "place": self.place_of(token), "facing": self.facing(token)})
         });
         let crossings = self.board.crossings();
         let crossings = crossings.iter().map(|link| {
@@ -666,7 +680,9 @@ pub fn stuck(
     }
     match step["do"].as_str() {
         Some("move") => {}
-        Some("put" | "take" | "become" | "push" | "jump") => return idle(view, actor, step, eval),
+        Some("put" | "take" | "become" | "push" | "jump" | "face" | "aim" | "drive") => {
+            return idle(view, actor, step, eval)
+        }
         Some(does) if super::tiles::DOES.contains(&does) => {
             return no_tile(view, actor, step, eval)
         }
@@ -916,7 +932,11 @@ fn step_fault(document: &Value, step: &Value) -> Vec<(&'static str, &'static str
     };
     let known = |key: &str| step[key].is_null() || has("pieces", key);
     match step["do"].as_str() {
-        Some(does @ ("put" | "take" | "become" | "push" | "jump")) => {
+        Some(
+            does @ ("put" | "take" | "become" | "push" | "jump" | "face" | "aim" | "sweep"
+            | "drive"),
+        ) => {
+            out.extend(super::aim::faults(board, step));
             if !known("piece") || (does == "put" && step["piece"].is_null()) {
                 out.push(("piece", "choose a piece of this board"));
             }
@@ -925,7 +945,7 @@ fn step_fault(document: &Value, step: &Value) -> Vec<(&'static str, &'static str
                 out.push(("whose", "choose whose pieces these are"));
             }
             places("from", &mut out);
-            if does == "put" {
+            if matches!(does, "put" | "sweep") {
                 places("to", &mut out);
                 if step["to"]["off"] == true {
                     out.push(("to", "take a piece away to have it off the board"));

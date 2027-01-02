@@ -93,7 +93,7 @@ impl Table {
 
     /// Whether a tile has a place that a rule means. A tile that lies face down
     /// shows no places, so it is meant only when nothing is said.
-    fn has(&self, laid: &Laid, filter: &Where, from: &[Position], actor: &str) -> bool {
+    fn has(&self, laid: &Laid, filter: &Where, from: &[super::aim::Anchor], actor: &str) -> bool {
         let prefix = format!("{}/{}.", laid.layout, laid.id);
         let mut places = self.map.places().filter(|place| place.starts_with(&prefix));
         *filter == Where::default() || places.any(|place| filter.place(self, place, from, actor))

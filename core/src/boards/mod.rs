@@ -15,6 +15,7 @@
 //! may do. The answers use all of `Live`, hidden pieces included. Whoever shows one to a
 //! seat must first take out what that seat may not know.
 
+pub mod aim;
 mod map;
 pub mod measure;
 mod measured;

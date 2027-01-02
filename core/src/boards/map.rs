@@ -61,6 +61,7 @@ pub(super) struct Crossing {
     pub price: Cost,
     pub open: bool,
     pub sees: Sees,
+    pub cover: u8,
     pub marks: Vec<usize>,
 }
 
@@ -415,6 +416,7 @@ impl<'a> Builder<'a> {
             price,
             open: true,
             sees: Sees::WhenOpen,
+            cover: 0,
             marks: Vec::new(),
         });
     }
@@ -906,6 +908,7 @@ impl<'a> Builder<'a> {
                 price: written.clone().unwrap_or(step),
                 open: link.open,
                 sees: link.sees,
+                cover: link.cover,
                 marks: marks.clone(),
             });
         }
@@ -993,6 +996,7 @@ impl<'a> Builder<'a> {
         row.name = Some(edge.id.clone());
         row.open = edge.open;
         row.sees = edge.sees;
+        row.cover = edge.cover;
         row.marks = marks;
         if let Some(price) = price {
             row.price = price;

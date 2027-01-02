@@ -183,6 +183,15 @@ pub struct Stock {
     /// is gone.
     #[serde(default)]
     pub stacks: bool,
+    /// It faces one side of its cell, so it has a front and a back.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub faces: bool,
+    /// The side it faces at the start, counted clockwise from the top.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub facing: u8,
+    /// How well it shelters a piece behind it.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub cover: u8,
     #[serde(default)]
     pub tags: Vec<String>,
 }
@@ -358,6 +367,9 @@ pub struct Spot {
     /// Blocks a line of sight that crosses it.
     #[serde(default)]
     pub opaque: bool,
+    /// How well it shelters a piece that stands on it or behind it.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub cover: u8,
     /// Ground higher than both ends of a line of sight blocks it.
     #[serde(default)]
     pub height: i64,
@@ -385,6 +397,7 @@ impl Spot {
             stop: true,
             room: None,
             opaque: false,
+            cover: 0,
             height: 0,
             tags: Vec::new(),
             marks: Vec::new(),
@@ -441,6 +454,9 @@ pub struct Link {
     pub price: Option<Price>,
     #[serde(default)]
     pub sees: Sees,
+    /// How well it shelters a piece from a shot across it, such as a low wall.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub cover: u8,
     /// Counted each time a route crosses, such as `lap`.
     #[serde(default)]
     pub marks: Vec<String>,
@@ -567,6 +583,8 @@ pub struct Piece {
     /// Its round base on a measured layout, in parts.
     #[serde(default)]
     pub radius: i64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub cover: u8,
     #[serde(default)]
     pub tags: Vec<String>,
 }

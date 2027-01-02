@@ -105,12 +105,28 @@ fn place(doc: &Value, node: &Value, key: &str, says: Says) -> String {
             (least, most) if least == most => format!("exactly {most} from {from}"),
             (least, most) => format!("{least} to {most} from {from}"),
         });
+        let side = |key: &str| match text(near, key) {
+            "ahead" => "straight ahead",
+            "front" => "in front",
+            "side" => "to the side",
+            "back" => "behind",
+            _ => "",
+        };
+        if !side("arc").is_empty() {
+            parts.push(side("arc").into());
+        }
+        if !side("flank").is_empty() {
+            parts.push(format!("with {from} {} of it", side("flank")));
+        }
         if near["sees"] == true {
             parts.push("with nothing in the way".into());
         }
     }
     if held["tile"].is_string() {
         parts.push("on the tile that was just laid".into());
+    }
+    if !held["area"].is_null() {
+        parts.push("in the area that was just hit".into());
     }
     if held["empty"] == true {
         parts.push("where nothing stands".into());
@@ -150,6 +166,37 @@ pub fn step(doc: &Value, step: &Value, says: Says) -> String {
         "put" => {
             let to = place(doc, step, "to", says);
             format!("{} {what} on {board}{to}", does("put", "puts"))
+        }
+        "aim" => format!("{} {what}{} on {board}", does("aim at", "aims at"), from()),
+        "face" => {
+            let by = match &step["spaces"] {
+                Value::Null => String::new(),
+                by => format!(" {} sides to the right", says(by)),
+            };
+            format!("{} {what}{}{by} on {board}", does("turn", "turns"), from())
+        }
+        "drive" => {
+            let parts = super::aim::parts(step).into_iter();
+            let parts = parts.map(|part| match part.as_str() {
+                "left" | "right" | "around" => format!("turn {part}"),
+                _ => part,
+            });
+            let way = parts.collect::<Vec<_>>().join(", ");
+            format!(
+                "{} {what}{} on {board}: {way}",
+                does("drive", "drives"),
+                from()
+            )
+        }
+        "sweep" => {
+            let what = pieces(doc, step, true);
+            let (size, to) = (says(&step["spaces"]), place(doc, step, "to", says));
+            let area = match text(step, "area") {
+                "line" => format!("a line of {size} places"),
+                "cone" => format!("a cone of {size} places"),
+                _ => format!("every place within {size} of one place"),
+            };
+            format!("{} {what} in {area}{to} on {board}", does("hit", "hits"))
         }
         "take" => format!("{} {what}{} off {board}", does("take", "takes"), from()),
         "become" => {
@@ -312,6 +359,20 @@ mod tests {
             (
                 json!({"do": "turn", "from": {"tile": "last"}, "optional": true}),
                 "the player may turn a tile (on the tile that was just laid) on The yard",
+            ),
+            (
+                json!({"do": "aim", "whose": "others", "from": {"near": {"of": "pawn",
+                    "least": {"lit": 1}, "most": {"lit": 4}, "arc": "front"}}}),
+                "the player aims at another player's Pawn (1 to 4 from their own Pawn, in front) on The yard",
+            ),
+            (
+                json!({"do": "sweep", "whose": "anyone", "area": "burst", "spaces": {"lit": 1},
+                    "to": {"tag": "road"}}),
+                "the player hits anybody's Pawn pieces in every place within 1 of one place (on a place marked road) on The yard",
+            ),
+            (
+                json!({"do": "drive", "way": ["ahead", "left"]}),
+                "the player drives their own Pawn on The yard: ahead, turn left",
             ),
             (json!({"do": "crossing", "crossing": "gate", "open": "close"}), "closes gate on The yard"),
         ] {

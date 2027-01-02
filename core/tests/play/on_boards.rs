@@ -1035,3 +1035,203 @@ fn a_drawn_card_says_which_tile_is_laid() {
     let name = table.view("ada")["boards"][0]["tiles"][1]["name"].clone();
     assert_eq!(name, "Dead end");
 }
+
+/// Five squares by five. Ada's tank looks right from A3, and Bo's looks left.
+fn field() -> Value {
+    json!({
+        "id": "field", "layouts": [{"id": "f", "step": {"move": 1},
+            "shape": {"kind": "squares", "columns": 5, "rows": 5},
+            "spots": [{"id": "3,3", "cover": 1, "tags": ["wood"]}, {"id": "4,4", "opaque": true}]}],
+        "pieces": [{"id": "tank", "name": "Tank", "faces": true, "facing": 1,
+            "start": ["f/1,3", "f/5,3"]}],
+        "edges": [{"id": "wall", "from": "f/4,3", "to": "f/5,3", "cover": 2}],
+    })
+}
+
+fn on_field(what: &str, more: Value) -> Value {
+    let step = json!({"op": "board", "do": what, "board": "field", "as": "did"});
+    merged(step, more)
+}
+
+fn seen_from(arc: &str, most: i64) -> Value {
+    json!({"near": {"of": "tank", "least": 1, "most": most, "arc": arc}})
+}
+
+fn facing(table: &Project, seat: &str) -> Value {
+    let boards = table.view(seat)["boards"].clone();
+    let pieces = boards[0]["pieces"].clone();
+    let own = pieces.rows().iter().find(|row| row["owner"] == *seat);
+    own.unwrap()["facing"].clone()
+}
+
+#[test]
+fn a_piece_aims_only_where_it_faces_and_cover_counts() {
+    let aim = on_field(
+        "aim",
+        json!({"whose": "others", "from": seen_from("front", 6)}),
+    );
+    let authored = crossing(
+        json!([
+            action(
+                "shoot",
+                json!([
+                    aim,
+                    adjust("tally", ref_to("did.cover"), json!({})),
+                    adjust("tally", ref_to("did.spaces"), json!({})),
+                    adjust(
+                        "tally",
+                        10,
+                        json!({"target": {"asked": "did", "gave": "theirs"}})
+                    ),
+                ]),
+                json!({})
+            ),
+            action(
+                "turn",
+                json!([on_field("face", json!({"piece": "tank"}))]),
+                json!({})
+            ),
+            action(
+                "turn-left",
+                json!([on_field(
+                    "face",
+                    json!({"piece": "tank", "spaces": lit(-1)})
+                )]),
+                json!({})
+            ),
+            action(
+                "ambush",
+                json!([on_field(
+                    "aim",
+                    json!({"whose": "others", "from":
+                        {"near": {"of": "tank", "least": 1, "most": 9, "flank": "back"}}})
+                )]),
+                json!({})
+            ),
+        ]),
+        field(),
+    );
+    let table = two_seats(&authored);
+    table.play("shoot", "ada", json!({}));
+    // Four places away, behind a wall that is worth more than the wood.
+    assert_eq!(table.balance("tally", "ada"), 6);
+    assert_eq!(table.balance("tally", "bo"), 10);
+    // Bo looks away from Ada, off the board, and is open to her from the back.
+    assert_eq!(table.blocked("shoot", "bo"), "There is no piece for this");
+    table.play("ambush", "ada", json!({}));
+    assert_eq!(table.blocked("ambush", "bo"), "There is no piece for this");
+    table.play("turn", "bo", json!({}));
+    assert_eq!(
+        keys(&table.answers("bo")),
+        json!(["Up", "Down", "To the left"])
+    );
+    table.reload();
+    table.answer("To the left", "bo");
+    assert_eq!(facing(&table, "bo"), 3);
+    table.play("turn-left", "ada", json!({}));
+    assert_eq!(facing(&table, "ada"), 0);
+    table.refuse("shoot", "ada", json!({}));
+    table.proof();
+}
+
+#[test]
+fn a_blast_and_a_cone_hit_everyone_in_them() {
+    let to = json!({"to": {"near": {"of": "tank", "most": 3, "least": 1}}});
+    let blast = merged(
+        json!({"area": "burst", "spaces": lit(1), "whose": "anyone"}),
+        to,
+    );
+    let cone = json!({"area": "cone", "spaces": lit(4), "whose": "others", "sees": true,
+        "to": seen_from("front", 1)});
+    let paid = json!({"target": {"asked": "did", "gave": "theirs"}});
+    let gone = json!({"op": "board", "do": "take", "board": "field", "whose": "anyone",
+        "all": true, "from": {"area": "last"}});
+    let authored = shared_tally(crossing(
+        json!([
+            action(
+                "blast",
+                json!([on_field("sweep", blast), adjust("tally", 1, paid.clone())]),
+                json!({})
+            ),
+            action(
+                "breathe",
+                json!([on_field("sweep", cone), adjust("tally", 10, paid), gone]),
+                json!({})
+            ),
+        ]),
+        field(),
+    ));
+    let table = two_seats(&authored);
+    table.play("blast", "ada", json!({}));
+    let asked = keys(&table.answers("ada")).to_string();
+    assert!(asked.contains("D3 · hits 1 piece"), "{asked}");
+    assert!(asked.contains("C3 · hits nothing"), "{asked}");
+    assert!(
+        !asked.contains("E3"),
+        "it is four places away, so out of reach: {asked}"
+    );
+    table.answer("D3 · hits 1 piece", "ada");
+    assert_eq!(table.balance("tally", "bo"), 1);
+    // The cone goes out the way she looks, so there is nothing to ask.
+    table.play("breathe", "ada", json!({}));
+    assert_eq!(table.balance("tally", "bo"), 11);
+    let boards = table.view("bo")["boards"].clone();
+    let gone = boards[0]["pieces"]
+        .rows()
+        .iter()
+        .filter(|row| row["at"].is_null());
+    assert_eq!(gone.count(), 1, "{boards}");
+    table.proof();
+}
+
+#[test]
+fn a_piece_drives_a_set_way_until_something_stops_it() {
+    let drive = |parts: Value| on_field("drive", json!({"piece": "tank", "way": parts}));
+    let hit = branch(
+        ref_to("did.hit"),
+        json!([adjust("tally", 1, json!({}))]),
+        json!([]),
+    );
+    let authored = crossing(
+        json!([
+            action(
+                "curve",
+                json!([drive(json!(["ahead", "ahead", "left", "ahead"])), hit]),
+                json!({})
+            ),
+            action(
+                "far",
+                json!([
+                    drive(json!(["ahead", "ahead", "ahead", "right"])),
+                    branch(
+                        ref_to("did.hit"),
+                        json!([adjust("tally", 1, json!({}))]),
+                        json!([])
+                    )
+                ]),
+                json!({})
+            ),
+            action(
+                "walk",
+                json!([on_field("move", json!({"piece": "tank", "spaces": lit(1)}))]),
+                json!({})
+            ),
+        ]),
+        field(),
+    );
+    let table = two_seats(&authored);
+    table.play("curve", "ada", json!({}));
+    assert_eq!(stands(&table, "ada"), "C2");
+    assert_eq!(facing(&table, "ada"), 0);
+    assert_eq!(table.balance("tally", "ada"), 0);
+    // One place on is the edge, and there it stays, still looking up.
+    table.play("far", "ada", json!({}));
+    assert_eq!(stands(&table, "ada"), "C1");
+    assert_eq!(facing(&table, "ada"), 0);
+    assert_eq!(table.balance("tally", "ada"), 1);
+    // A piece that walks looks the way it went.
+    table.play("walk", "ada", json!({}));
+    table.answer("B1 · 1 movement", "ada");
+    assert_eq!(facing(&table, "ada"), 3);
+    table.proof();
+}

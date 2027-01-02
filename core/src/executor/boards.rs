@@ -1,6 +1,9 @@
 //! Steps that happen on a board: a move along a way the player chose, and a
 //! crossing that opens or closes.
 use super::*;
+
+mod aim;
+
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -33,6 +36,7 @@ impl Runner {
         match step["do"].as_str() {
             Some("move") => self.op_go(step),
             Some("put" | "take" | "become" | "push" | "jump") => self.op_pick(step),
+            Some("face" | "aim" | "sweep" | "drive") => self.op_aim(step),
             Some("lay" | "turn" | "shift" | "lift" | "reveal") => self.op_tile(step),
             Some("crossing") => {
                 let mut table = self.table(step)?;
@@ -240,6 +244,11 @@ impl Runner {
                 walk.stopped = true;
                 continue;
             };
+            match walk.faces.get(walk.taken + 1) {
+                Some(side) => table.face(&walk.piece, *side),
+                None if walk.wanted.is_none() => table.look_along(&walk.piece, &at, &taken.place),
+                None => {}
+            }
             walk.off(
                 &table,
                 &token,
@@ -338,7 +347,7 @@ impl Runner {
                     ".spent" => json!(walk.spent),
                     ".spaces" => json!(walk.taken),
                     ".hit" => json!(walk.wanted.is_some_and(|most| walk.taken < most)),
-                    _ if walk.wanted.is_some() => json!(walk.taken > 0),
+                    _ if walk.wanted.is_some_and(|most| most > 0) => json!(walk.taken > 0),
                     _ => json!(walk.made && (walk.taken > 0 || walk.path.is_empty())),
                 };
                 let name = format!("{name}{part}");
@@ -379,6 +388,9 @@ impl Runner {
                 // No tile has an empty id, so without one nothing is meant.
                 let last = self.last_on_board("board_tile").unwrap_or_default();
                 node[key]["tile"] = json!(last);
+            }
+            if node[key]["area"] == "last" {
+                node[key]["area"] = self.last_area();
             }
         }
         node
@@ -803,6 +815,8 @@ struct Walk {
     due: Vec<String>,
     /// How many places a push should send it. Nothing is paid for a push.
     wanted: Option<usize>,
+    /// How it faces before the first step and after each, when that is laid down.
+    faces: Vec<u8>,
     /// Whose piece was jumped over.
     over: Option<String>,
 }

@@ -4,6 +4,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use super::aim::{Anchor, Arc};
 use super::play::{Table, Token};
 use super::*;
 
@@ -42,6 +43,9 @@ pub struct Where {
     pub tile: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub near: Option<Near>,
+    /// A place in the area that this action last swept. In a book it is `last`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub area: Option<Vec<String>>,
     /// A place whose row, column, region or neighbours hold none of the acting
     /// character's own pieces yet.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -72,6 +76,13 @@ pub struct Near {
     /// Nothing may block the line between the two.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub sees: bool,
+    /// Only this way from the piece that is counted from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub arc: Option<Arc>,
+    /// Only a piece that has the one counted from in this arc of its own, such as
+    /// one that is taken from the back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flank: Option<Arc>,
 }
 
 /// What a place may not share with a piece that is already there.
@@ -99,6 +110,10 @@ pub fn settle(node: &Value, eval: Eval) -> Result<Where, String> {
     let mut node = node.clone();
     if node.is_null() {
         return Ok(Where::default());
+    }
+    if node["area"].is_string() {
+        // Nothing was swept yet.
+        node["area"] = json!([]);
     }
     for key in ["least", "most"] {
         if node["near"][key].is_object() {
@@ -138,6 +153,9 @@ pub fn fault(board: &Board, node: &Value) -> Option<&'static str> {
         return Some("say where with the choices of the board page");
     };
     let map = Map::new(board, &board.start()).ok()?;
+    if let Some(text) = super::aim::arc_fault(board, &said) {
+        return Some(text);
+    }
     let stock = |id: &String| board.pieces.iter().any(|row| row.id == *id);
     if said.at.is_some_and(|at| map.place(&at).is_err()) {
         return Some("choose a place that is on this board");
@@ -232,7 +250,7 @@ pub fn count_fault(document: &Value, what: &Value) -> Option<&'static str> {
 impl Where {
     /// Whether this place of the board is meant. `from` is where the pieces
     /// stand that `near` counts from.
-    pub fn place(&self, table: &Table, place: &str, from: &[Position], actor: &str) -> bool {
+    pub fn place(&self, table: &Table, place: &str, from: &[Anchor], actor: &str) -> bool {
         let map = &table.map;
         let Ok(at) = map.place(place) else {
             return false;
@@ -248,22 +266,31 @@ impl Where {
             && self.tag.as_ref().is_none_or(|tag| spot.tags.contains(tag))
             && self.region.as_ref().is_none_or(in_region)
             && self.tile.as_ref().is_none_or(on_tile)
+            && (self.area.as_ref()).is_none_or(|all| all.iter().any(|at| at == place))
             && (self.alone.as_ref()).is_none_or(|alone| table.alone(alone, place, actor))
             && (!self.empty || map.pieces_on(place).is_ok_and(|all| all.is_empty()))
             && (self.near.as_ref()).is_none_or(|near| near.reaches(table, from, place))
     }
 
-    fn piece(&self, table: &Table, token: &Token, from: &[Position], actor: &str) -> bool {
+    fn piece(&self, table: &Table, token: &Token, from: &[Anchor], actor: &str) -> bool {
         match &token.at {
             None => self.off,
-            Some(Position::Place(place)) => self.place(table, place, from, actor),
+            Some(Position::Place(place)) => {
+                let flank = self.near.as_ref().and_then(|near| near.flank);
+                let own = table.anchor(token);
+                let taken = |flank: Arc| {
+                    let mut from = from.iter();
+                    own.is_some_and(|own| from.any(|from| table.in_arc(flank, &own, &from.at)))
+                };
+                self.place(table, place, from, actor) && flank.is_none_or(taken)
+            }
             Some(_) => *self == Where::default(),
         }
     }
 }
 
 impl Near {
-    fn reaches(&self, table: &Table, from: &[Position], place: &str) -> bool {
+    fn reaches(&self, table: &Table, from: &[Anchor], place: &str) -> bool {
         let to = Position::Place(place.to_string());
         let metrics: &[Metric] = match self.through {
             true => &[table.straight(place), Metric::Crossings],
@@ -272,13 +299,15 @@ impl Near {
         from.iter().any(|from| {
             // Places with no cells have only crossings to count.
             let mut far = metrics.iter().filter_map(|metric| {
-                let far = table.map.distance(*metric, from, &to);
+                let far = table.map.distance(*metric, &from.at, &to);
                 far.ok().flatten()
             });
             let close = far
                 .next()
                 .is_some_and(|far| (self.least..=self.most).contains(&far));
-            close && (!self.sees || matches!(table.map.sight(from, &to), Ok(Sight::Clear)))
+            close
+                && self.arc.is_none_or(|arc| table.in_arc(arc, from, &to))
+                && (!self.sees || matches!(table.map.sight(&from.at, &to), Ok(Sight::Clear)))
         })
     }
 }
@@ -295,7 +324,7 @@ pub struct Group {
 impl Table {
     /// How cells are counted through walls: with diagonals where pieces can go
     /// diagonally.
-    fn straight(&self, place: &str) -> Metric {
+    pub(super) fn straight(&self, place: &str) -> Metric {
         let layout = place.split('/').next().unwrap_or("");
         let copy = self.board.copies.iter().find(|copy| copy.id == layout);
         let of = copy.map_or(layout, |copy| copy.of.as_str());
@@ -321,7 +350,7 @@ impl Table {
 
     /// Where `near` counts from: a character's own pieces of a kind, or the one
     /// piece that moved.
-    pub fn anchors(&self, filter: &Where, actor: &str, moved: Option<&str>) -> Vec<Position> {
+    pub fn anchors(&self, filter: &Where, actor: &str, moved: Option<&str>) -> Vec<Anchor> {
         let Some(near) = &filter.near else {
             return vec![];
         };
@@ -330,7 +359,7 @@ impl Table {
             None => Some(token.id.as_str()) == moved,
         };
         let found = self.kept.pieces.iter().filter(own);
-        found.filter_map(|token| token.at.clone()).collect()
+        found.filter_map(|token| self.anchor(token)).collect()
     }
 
     /// The pieces a rule means. An empty `stock` means every kind.
@@ -443,15 +472,15 @@ impl Table {
 
     /// The places a push can end on. Every step leads further from where the push
     /// comes, or nearer to it, and the piece goes as far as it can.
-    fn pushed(&self, token: &Token, from: &[Position], spaces: usize, toward: bool) -> Vec<End> {
+    fn pushed(&self, token: &Token, from: &[Anchor], spaces: usize, toward: bool) -> Vec<End> {
         let Some(Position::Place(start)) = &token.at else {
             return vec![];
         };
-        let apart = |from: &Position, place: &str| {
+        let apart = |from: &Anchor, place: &str| {
             let to = Position::Place(place.to_string());
             let metrics = [Metric::Straight, Metric::Crossings];
             let mut far = (metrics.iter())
-                .filter_map(|metric| self.map.distance(*metric, from, &to).ok().flatten());
+                .filter_map(|metric| self.map.distance(*metric, &from.at, &to).ok().flatten());
             far.next()
         };
         let nearest = (from.iter()).min_by_key(|from| apart(from, start).unwrap_or(i64::MAX));
