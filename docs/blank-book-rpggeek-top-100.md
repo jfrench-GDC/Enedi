@@ -2,7 +2,7 @@
 
 **28 December 2026.** The [live Browse RPGs table](https://rpggeek.com/browse/rpg) supplied ranks 1–100, displayed game names and RPG record links. RPGGeek [distinguishes games from individual books](https://rpggeek.com/wiki/page/RPG_Geek_Ranking_Project). Keep the site's grouped editions together and its separately ranked editions apart. Rank 71 is a site-wide adventure. Its test concerns running an event. The date records retrieval. The live ranking can change.
 
-**Planning only.** Each entry contributes one proposed decision test in an original blank Book. Of these, 45 can plausibly combine procedures already in the [build queue](blank-book-playable-games.md#build-order). The other 55 expose missing detail across eight extensions. One row counts once, even when several procedures interact. These are coverage hypotheses. No game, edition, milestone or acceptance requirement is signed off. The current M2 routes must land before this queue starts. M2.1 combat remains first.
+**Planning only.** Each entry contributes one proposed decision test in an original blank Book. Of these, 45 can plausibly combine procedures already in the [build queue](blank-book-playable-games.md#build-order). The other 55 expose missing detail across eight extensions. One row counts once, even when several procedures interact. These are coverage hypotheses. No game, edition, milestone or acceptance requirement is signed off. The queue is open, and the [plan](plan.md#m9-to-m23--after-the-port) gives each row a milestone.
 
 ## What the board-game tests missed
 

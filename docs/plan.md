@@ -32,9 +32,9 @@ The M milestones below sequence the original P phases and numbered requirements.
 | M6 | Safe campaign transition and retirement of the Python runtime | R1–R6, 24, 28, 30 |
 | M7 | Rust test, build, asset, quality and release tools | 01, 25–31, 50 |
 | M8 | Independently verify the complete Rust distribution | 01, 50–54 |
-| P2–P4 | Dedicated v1.3 visual and usability pass, packages and release | 32–54 |
+| M9–M23 | Rules editor, Studio design, the blank-book procedures, complete games and release. See [the order](#order-and-what-can-run-together) | 32–54 and the blank-book queue |
 
-Start measurement, compatibility fixtures and Rust test replacements in M0. Extract modules as their boundaries become testable. Storage and host work can proceed against stable command fixtures while catalogue migration continues. Finish M0–M8 before the dedicated visual redesign. Preserve functional authoring, keyboard access, error recovery and regression testing throughout. Repeat release gates after the visual pass.
+Start measurement, compatibility fixtures and Rust test replacements in M0. Extract modules as their boundaries become testable. Storage and host work can proceed against stable command fixtures while catalogue migration continues. M0 to M7 are finished. On 2 January 2027 Justin asked for M9 to M23 to start while M8 waits for final checks. Preserve functional authoring, keyboard access, error recovery and regression testing throughout. Repeat release gates after the visual pass.
 
 ## Verification
 
@@ -141,7 +141,7 @@ Limits at this sign-off. Campaigns saved on the old rules of these games are ref
 
 ### After the current M2 routes land
 
-Keep the [blank-book playable games queue](blank-book-playable-games.md) blocked while any current M2 route remains open. M2.1 combat is already queued. The linked plan sequences the remaining Studio procedures, separates named travel from eight forms of board movement, and defines the seated proof for each. The [additional procedure catalogue](blank-book-procedures.md) covers setup through campaign carryover, including hidden decisions, alternative turn structures and author-defined endings. The [32-game stress test](blank-book-stress-test.md) adds decision-level cases and eight workstreams. The [boss campaigns](blank-book-boss-campaigns.md) and [ten further campaign tests](blank-book-campaign-tests.md) extend the review to 44 titles and rulesets. [Solitaire and programmed movement](blank-book-solitaire-and-programs.md) add five comparisons, bringing the total to 49.
+The M2 routes are signed off, so the [blank-book playable games queue](blank-book-playable-games.md) is open. [M9 to M23](#m9-to-m23--after-the-port) give every row in it a milestone, and the [procedure audit](procedure-audit.md) says what each one already has. The queue sequences the remaining Studio procedures, separates named travel from eight forms of board movement, and defines the seated proof for each. The [additional procedure catalogue](blank-book-procedures.md) covers setup through campaign carryover, including hidden decisions, alternative turn structures and author-defined endings. The [32-game stress test](blank-book-stress-test.md) adds decision-level cases and eight workstreams. The [boss campaigns](blank-book-boss-campaigns.md) and [ten further campaign tests](blank-book-campaign-tests.md) extend the review to 44 titles and rulesets. [Solitaire and programmed movement](blank-book-solitaire-and-programs.md) add five comparisons, bringing the total to 49.
 
 The [BGG Top 100 register](blank-book-bgg-top-100.md) adds a dated comparison with overlapping titles and six extensions. The [RPGGeek Top 100 register](blank-book-rpggeek-top-100.md) adds eight extensions and three RPG playthroughs. The [BGG Card Game review](blank-book-card-games.md) adds a separate ranked 100, trading and living card game tests and eight extensions. The [wargames and miniatures review](blank-book-wargames.md) adds 100 ranked decisions, eleven extensions and playable briefs for three miniature systems and a linked campaign. These plans leave milestone sign-offs and locked requirements unchanged.
 
@@ -301,6 +301,303 @@ These runs were started by hand on 1 January 2027 on `a5d4dcbd`, without any sav
 
 - **The Mac package.** At `f295d791` the package was built without either language, and the finished app was played. Opening its window and making the guide there is new in the commit that adds this line.
 - **Limits of these runs.** Studio's full tests do not run on Windows, only the book that Studio writes and the finished app. Windows has no traps, so a start that failed quietly there would not be told. macOS keeps an empty `/usr/bin/python3` that cannot be deleted and no longer runs anything.
+
+---
+
+# M9 to M23 — After the port
+
+On 2 January 2027 Justin asked for the rest of the work to be planned as full milestones and started: the [additional procedure catalogue](blank-book-procedures.md), P2, P3 and P4. This section does that. It lifts the block on the [blank-book queue](blank-book-playable-games.md), whose M2 routes are signed off. M8 stays open for Justin's own checks and does not hold any of this back.
+
+The [procedure audit](procedure-audit.md) says what exists for each of the 60 catalogue rows and gives all 51 companion rows a milestone. None of the 60 is finished: 35 are partly there and 25 are missing. P2, P3 and P4 further down keep their numbered checklists, and the milestones below say who finishes each one.
+
+## Order and what can run together
+
+| ID | Milestone | Covers | Needs first | Wave |
+|---|---|---|---|---|
+| M9 | Rules editor | P2: 32–36, 41, 43, 44 | Part A nothing. Part B the new ruleset pages from M10 | 1 |
+| M10 | Studio design and usability | P2: 45–47. P3: 37–40, 42, 48, 49 and the eight workspaces | Nothing. Already being built from the UI review | 1 |
+| M11 | Turns, phases and who answers | 0a, 0e | Nothing | 1 |
+| M12 | Rule composition and timing | 0b, 0c, 0d, 0f, 0h | M11 part A | 2 |
+| M13 | Cards and piles | 1a, 1e–1n, 8k | M11 part A. Drafts also need M14 part A | 2 |
+| M14 | Joint decisions and hidden information | 1b, 1c, 1d, 0g | M11 part A | 2 |
+| M15 | Boards, pieces and movement | Rows 2, 3, 4, 4a–4d | Part A nothing. Part B M11 part A | 1 |
+| M16 | Characters, scenes and investigation | Rows 1 and 5, 5a–5g, 8j | M11 part A | 2 |
+| M17 | Opponents and the living world | M2.1, rows 6 and 8, 6a–6d, 8h | M12. Movement cases need M15 part B | 3 |
+| M18 | Production, trade and supply | Row 7, 7a–7c | M12. Routes need M15 part B | 3 |
+| M19 | Scoring, endings and campaigns | 8b, 8f, 8g, 8i | M11 part A. 8f also needs M17 | 2 |
+| M20 | Real time, communication and seat controls | 8a, 8c, 8d, 8e | M14 part A | 3 |
+| M21 | Wargames and miniatures | 1o, 4e–4h, 6e–6h, 7d, 8l | M12, M15, M17 and M18 | 4 |
+| M22 | Complete games from empty books | Row 9 and every full playthrough | The milestones each game uses | 4 |
+| M23 | Release | P4: 50–52, 54 and [release readiness](release-readiness.md) | Part A nothing. Part B everything else | 1 and last |
+
+**Wave 1 starts now:** M9 part A, M10, M11, M15 part A and M23 part A. They do not share files, apart from the small hooks described below. **Wave 2 starts when M11 part A merges,** because that is where a question gets a seat to answer it. Waves 3 and 4 follow the table.
+
+## Rules for working side by side
+
+1. **New behaviour goes in new files.** Each milestone adds its own modules under `core/src/` and its own Studio file for its controls. The table under each milestone names what it owns.
+2. **Shared files take hooks only.** `core/src/executor.rs`, `procedure_diagnose.rs`, `offers.rs`, `session_host.rs`, `seat_view.rs` and `model.rs`, and Studio's `procedure_ui.rs` and `procedure_author.rs`, get the few lines that call the new module. Put a hook in its own short pull request, merge it quickly and bring main into the branch often.
+3. **M10 holds the Studio pages** until it hands each one over: `rules*.rs`, `shell.rs`, `desk.rs`, `table_designer.rs` and the shared parts. An engine milestone still gives every new field a Studio control, in its own file, built from the shared parts.
+4. **Ship by decision, not by layer.** Each pull request delivers one decision that an author can build and a player can use. Start with the first slice named under the milestone.
+5. **Use one general step where two would do.** Look for an existing step first. A shipped game's name or words never enter the engine, and `core/tests/mechanical_neutrality.rs` checks that.
+6. **Old campaigns keep their pins.** A new field is optional and leaves recorded tapes unchanged. Locked requirement text and sign-offs are not edited.
+
+## What finishes any of these milestones
+
+- [ ] Every row it covers has the [seated proof](blank-book-playable-games.md#seated-proof), recorded with its source revision, including the table test written beside the row.
+- [ ] An author can build each decision from an empty book in Studio, by pointer and by keyboard, with no file editing.
+- [ ] A refused, stale, repeated or wrong-seat request changes nothing. Play survives a restart in the middle of each new question, and replay gives the same result.
+- [ ] Nothing hidden shows through offers, counts, reasons, history or spectator views.
+- [ ] A second, unrelated use of each new step works after renaming its labels.
+- [ ] At least one shipped or example game uses the new steps, so a designer can open it and learn from it.
+- [ ] `cargo enedi gate` passes on the recorded revision, and the limits are written down.
+
+Sign-off stays with Justin.
+
+## M9 — Rules editor
+
+Studio already has much of P2: the saved and working-copy line, counts, groups, search, typed values, nested steps, calls, and a try-out with a forced die. What is missing is a full answer to "what does this change affect?" and tests an author can keep.
+
+**Part A, in the core. Owns** `core/src/rule_index.rs`, `core/src/rule_cases.rs` and their tests. It changes no Studio screen.
+
+- [ ] One index of what each rule, value, item, card, place and control reads, changes, calls, unlocks, offers and is used by, including indirect readers (33, 35, 36).
+- [ ] An impact answer for a proposed change or removal: what breaks, what changes and where to go (35, 36).
+- [ ] Saved test cases: starting state, actor, target, forced draws and several answers, kept with the book (43).
+- [ ] A case result with the before and after, the actions that became available and the reason for each step (43).
+- [ ] A coverage report: rules with no case, failed cases, results older than the rule, and fields that nothing reads (32, 44).
+
+First slice: change one difficulty and list every rule, item and offer that it reaches, directly and indirectly.
+
+**Part B, in Studio, after M10 finishes the ruleset pages.**
+
+- [ ] Overview shows recent tests, dependencies between systems, and which actions run or are incomplete (32).
+- [ ] The catalogue separates player actions from helpers, shows authority and keeps its selection (33).
+- [ ] The step outline gets redo, and every decision and target the engine supports has a setting (34).
+- [ ] The inspector and Numbers page show impact before a change is saved, and jump to the exact field (35, 36).
+- [ ] Rulebook links show stale or broken references with a repair (41).
+- [ ] Saved cases can be made, run, compared and repaired from the action they test (43).
+- [ ] Check lists coverage, failures and stale results, each with a way to the cause (44).
+
+## M10 — Studio design and usability
+
+Being built now from the UI review. Its own list is the order of work: the defects, the shared parts, the ruleset path, the scenario path, the remaining pages, the play table and GM desk, the Shop and long forms, small windows with keyboard and screen reader use, and last the features that make Enedi feel like a game engine and a store.
+
+**Owns** the Studio pages and shared parts, until each page is handed over.
+
+- [ ] Characters (37), items and cards (38), world (39), Table Designer (40) and scenario board (42), against their lists in P3.
+- [ ] Keyboard, focus, recovery, undo and search on every page (48).
+- [ ] Try It beside the thing being edited, with an explanation and a way to fix it (49).
+- [ ] The eight workspaces: Look harder, Roll the pool, Check a play, Light, React, Boss dice, Omens and Dock clock. Each runs the real engine.
+- [ ] Parity with the v1.3 pictures, responsive layouts and editor quality (45, 46, 47), read with Justin's later choices: one frame, paper everywhere except the play table, and the new page names.
+
+## M11 — Turns, phases and who answers
+
+Today one button ends the turn for the whole table, and only the person acting can be asked a question, apart from the GM and one kind of shared choice. Most later milestones need both to change, so this one comes first.
+
+**Owns** `core/src/turns.rs`, `core/src/seats.rs`, `core/src/questions.rs` and `studio/src/procedure_turns.rs`.
+
+**Part A, the foundation. Merge this first.**
+
+- [ ] A question can go to any chosen seat, to several seats, or to seats picked by a rule. It keeps its seat, choices and place through a restart.
+- [ ] Authored rounds, phases and turns, with whose turn it is checked by the engine. A book that sets none plays as it does now.
+
+**Part B.**
+
+- [ ] Initiative, reverse order, passes, extra turns, skips and round reset (0a).
+- [ ] Action types, mandatory actions, per-unit budgets and exact reset points (0a).
+- [ ] Setup: player counts, variants, quantities, first player, and a shortage refused before anything is dealt (0a).
+- [ ] Roles and teams, control separate from ownership, several characters per seat, delegation (0a).
+- [ ] Nobody can act, surrender, elimination, replacement and takeover of an open question. A lost connection is not an elimination (0a).
+- [ ] Shared phases with individual bonuses and timing (0e).
+
+First slice: three seats take turns in order, one asks another a question, the table restarts, and only the asked seat can answer.
+
+## M12 — Rule composition and timing
+
+**Owns** `core/src/selection.rs`, `core/src/contests.rs`, `core/src/responses.rs`, `core/src/modifiers.rs` and `studio/src/procedure_compose.rs`.
+
+- [ ] Filter, group, sort, rank, count, pair and allocate over any collection, with ties and empty results authored (0b).
+- [ ] Modifier order, snapshots, suppression, source lifetime and refusal of cycles (0b).
+- [ ] Alternative payments, several payers, reservation, refunds and delayed settlement (0b).
+- [ ] Weights, spinners, assignment of dice and an authored empty-bag rule (0b). Dice whose role decides the consequence (0f).
+- [ ] Opposed, group, assisted and extended checks, wagers and banking a result (0b).
+- [ ] Nested responses with priority, passing, countering, prevention and redirection (0b, 0h).
+- [ ] Prohibitions, exceptions, precedence and a repair for conflicts (0b).
+- [ ] History queries and authored reset windows (0b).
+- [ ] Offer a first step only when the whole decision can be completed (0c). Pay now and choose later, and forced changes before responses (0d).
+
+First slice: split five points between two different targets, remove one target while the question is open, and ask again with what is still legal.
+
+## M13 — Cards and piles
+
+**Owns** `core/src/card_play.rs`, `core/src/card_lists.rs`, `core/src/card_layouts.rs` and `studio/src/procedure_cards.rs`. It builds on `core/src/piles.rs`.
+
+- [ ] Each copy keeps its identity across zones, apart from who owns or controls it (1a, 1k).
+- [ ] Player-built lists with limits, legality, printings, shared pools and linked decks (1a, 1i, 1j).
+- [ ] Mulligans, drafts and unequal deals (1a).
+- [ ] Private peek, ordered return, partial search, ordered hands and deck cycles (1a, 1m).
+- [ ] Attach, stack, copy, transform and layers that expose symbols (1a, 1l).
+- [ ] Tricks: follow duty, trump, winner and next leader. Climbing and shedding plays (1a).
+- [ ] Sets, runs, lay-offs and private layouts (1a). Piles and runs that move together (1g).
+- [ ] Tableau engines, trashing and costs that read the tableau (1a). Offers that change as they are taken (1h).
+- [ ] Card parts and slot sequences (1e), mixed draws with the origin of each result (1f).
+- [ ] Public claims about a private hand (1n) and deck changes between games (8k).
+
+First slice: three seats play one trick with follow duty and trump, restart after two cards, and the winner leads.
+
+## M14 — Joint decisions and hidden information
+
+**Owns** `core/src/commitments.rs`, `core/src/auctions.rs`, `core/src/agreements.rs` and `studio/src/procedure_joint.rs`.
+
+**Part A.**
+
+- [ ] Private choices by several seats with an authored lock and reveal. Another seat learns only that an answer is in, if the author allows that (1b).
+
+**Part B.**
+
+- [ ] Auctions: open, sealed, fixed rounds, passing, reserves and ties (1b).
+- [ ] Votes: ballots, weights, quorum, abstention and ties (1b).
+- [ ] Trades and contracts with counter-offers, conditions, lasting promises and settlement (1b, 0g).
+- [ ] Claims, challenges and proof that shows no more than it must (1b).
+- [ ] Playing a hand its owner can see and the player cannot, and clues that reveal one fact (1c).
+- [ ] Orders that depend on each other, unequal contributions and obligations (1d).
+
+First slice: three sealed bids arrive in different orders, the table restarts between lock and reveal, and the result is the same.
+
+## M15 — Boards, pieces and movement
+
+**Owns** `core/src/boards/` and `studio/src/procedure_boards.rs`. The GM desk's battle map stays as it is until the new board can replace it.
+
+**Part A, a self-contained module with no change to the executor.**
+
+- [ ] One description for node, square, hex, section, track, lane, measured, modular and layered boards (2, 3, 4).
+- [ ] Positions, paths with typed costs, reach, adjacency, distance, regions and sight, answered from that description and tested on their own.
+- [ ] Sensible limits on size and search, with a clear refusal.
+
+**Part B, in play.**
+
+- [ ] Choose a route or a stop, see the cost first, pay and arrive. Triggers on leaving, crossing and entering (2, 3, 4).
+- [ ] Placing, rotating, matching edges, stacking, support and removal. Worker slots and displacement (4a).
+- [ ] Range, arcs, cover and templates. Jumps, pushes, collisions, capture and promotion (4a).
+- [ ] Regions, networks, majority, patterns and private grids (4a). Route awards and constrained manoeuvres (4b).
+- [ ] Sight per seat, remembered places and concealed trails (4a).
+- [ ] Layouts that change or move with pieces on them (4c, 4d).
+- [ ] A board editor in Studio, and the board on the play table with a list that does the same by keyboard.
+
+First slice: choose a route across a small square board, change one crossing, and the reachable stops change.
+
+## M16 — Characters, scenes and investigation
+
+**Owns** `core/src/scenes.rs`, `core/src/bonds.rs`, `core/src/careers.rs` and `studio/src/procedure_scenes.rs`. It builds on the creation plans, the knowledge graph and the travel and talk families.
+
+- [ ] Learning a fact opens a route, and arriving changes the next choice, with the full proof (1). Advancement and talk that change a later offer (5).
+- [ ] Life paths, templates, factions and joint creation (5a). Careers and advancement records (5d).
+- [ ] Preparation, sustained and combined powers (5a), and powers an author or player designs within limits (5e).
+- [ ] Injuries by place, recovery, dying and a successor (5a, 5b).
+- [ ] An attempt nobody wrote a rule for: agreed stakes, a check, and a ruling that is remembered (5a).
+- [ ] Who frames, narrates and agrees to a scene, and scenes set earlier (5a, 5b, 5f).
+- [ ] Clues, theories and oracles (5a, 5g). Leverage, bonds and obligations (5c).
+- [ ] Chases, social and mass conflicts with a way to leave (5a). Projects and time away (5a).
+- [ ] Identity and memory that change between sessions (8j).
+
+What characters can know and say stays tied to the knowledge graph. First slice: a player tries something unwritten, the stakes are agreed, and the outcome changes the next scene.
+
+## M17 — Opponents and the living world
+
+**Owns** `core/src/opponents.rs`, `core/src/world_turn.rs` and `studio/src/procedure_world.rs`.
+
+- [ ] Finish the proof of M2.1 combat from an empty book: limb, defence by another seat, statuses and the enemy deck.
+- [ ] Opponents that choose by authored priorities and ties, and factions with goals, with no AI model (6a).
+- [ ] Spawning, reinforcement and scaling (6a). Spread, outbreaks and standing orders (6a).
+- [ ] Random scenarios with constraints and hidden objectives (6a).
+- [ ] Clocks, tables and climate that change a later cost (6). Rest, stealth and crafting (8).
+- [ ] Boss encounters whose behaviour changes with wounds (6b). Initiative and arrivals in the middle of a round (6c).
+- [ ] Lasting command sequences that can be damaged and repaired (6d). Hidden hazards and private endings (8h).
+
+First slice: an opponent takes a full turn by authored rules, explains its choice, and does the same on replay.
+
+## M18 — Production, trade and supply
+
+**Owns** `core/src/economy.rs` and `studio/src/procedure_economy.rs`.
+
+- [ ] Finish equip, stow, markets and in-game shops from an empty book: buy the last one, ready it, and lose its action on stowing it (7).
+- [ ] Production, shared supply, upkeep and who goes short (7a).
+- [ ] Rates that move, loans, interest, shares and payouts (7a).
+- [ ] Buildings, chains and development trees (7a).
+- [ ] Routing resources and repricing the next unit (7b). Workers with skills, capacity and availability (7c).
+
+First slice: production and upkeep run when supply cannot meet demand, and the author's order decides who goes short.
+
+## M19 — Scoring, endings and campaigns
+
+**Owns** `core/src/scoring.rs`, `core/src/campaign_path.rs` and `studio/src/procedure_endings.rs`.
+
+- [ ] Scoring by comparison, hidden objectives, tie-breaks and a score sheet players can follow (8b).
+- [ ] Final rounds, several winners, shared losses and ends that happen together (8b).
+- [ ] Hands, matches, series and dealer rotation (8b).
+- [ ] Branches between scenarios, lasting changes, retirement and carried secrets (8b).
+- [ ] Authored checkpoints and rewind with consent, including what people still know (8b).
+- [ ] Modules and player counts that are checked before dealing (8i).
+- [ ] A base, calendar, supplies and discovery between missions (8g). Expeditions, losses and a changed rematch (8f).
+
+First slice: finish a tied round, break the tie as authored, and carry one chosen value into the next scenario.
+
+## M20 — Real time, communication and seat controls
+
+**Owns** `core/src/timers.rs`, `core/src/table_talk.rs`, `core/src/linked_tables.rs` and `studio/src/procedure_seats.rs`.
+
+- [ ] Timers that the host owns, with pause, late answers, reconnects and races (8a).
+- [ ] Clues and talk limited by the rules (8a).
+- [ ] Judging by other seats, disputes and physical results (8a).
+- [ ] An on-screen skill test with an equal alternative for players who cannot use it (8a).
+- [ ] Every required question has a control on the published table, and one device can pass between players without showing a secret (8c).
+- [ ] Proposals, agreement and taking back a ruling (8c).
+- [ ] A shared drawing or map that is kept, and a physical challenge that can stop and resume (8d).
+- [ ] Two tables that play the same deal and compare results without leaking them (8e).
+
+First slice: a timed answer races its own deadline, the player reconnects, and replay settles it the same way.
+
+## M21 — Wargames and miniatures
+
+**Owns** `core/src/forces/` and `studio/src/procedure_forces.rs`.
+
+- [ ] Force lists, deployment and reserves (1o).
+- [ ] Formations, engagement and coherency (4e). Model facing, arcs and line of sight (4f).
+- [ ] Contacts and uncertain positions (4g). Movement interrupted and resumed (4h).
+- [ ] Command and activation (6e). Attack groups and losses (6f). Results and retreat (6g). Component damage and heat (6h).
+- [ ] Supply and mobilisation (7d). Battles linked to a larger campaign (8l).
+
+First slice: lock a legal force, deploy it, and delay one reserve.
+
+## M22 — Complete games from empty books
+
+This is where the pieces are proved together. Each game is original, built in Studio from an empty book and played to its end with at least two seats where the game allows it. Every rule that cannot be built goes back to its milestone.
+
+- [ ] An RPG, a board game and a card game (row 9).
+- [ ] The six [cross-family games](blank-book-procedures.md#cross-family-games).
+- [ ] The four [card playthroughs](blank-book-card-games.md#complete-playthroughs) and the three [miniature playthroughs](blank-book-wargames.md#miniature-playthroughs).
+- [ ] The full-session briefs in the [campaign tests](blank-book-campaign-tests.md) and the three RPG playthroughs in the [RPGGeek register](blank-book-rpggeek-top-100.md).
+- [ ] Two example games Justin asked for, in the spirit of Escape the Dark Castle and Dice Throne, with original names, words and art.
+
+Example games can start as soon as their parts exist. A dungeon card crawl needs M11, M12 and M17. A dice duel needs M11 and M12.
+
+## M23 — Release
+
+**Part A, now. Owns** the release tools, `packaging/`, the release workflow and `docs/release-readiness.md`. It changes no feature.
+
+- [ ] Build the unfinished stages of `just verify-release`.
+- [ ] A Windows installer and a repeatable release build for both systems. Downloads stay unsigned for now, as Justin chose.
+- [ ] Keep requirement 50 green as milestones land, with the nine CP cases run against each one.
+- [ ] Logs a person can find, a crash report they choose to send, and a way to report a problem.
+- [ ] Automatic checks that older books and campaigns still open.
+
+**Part B, last.**
+
+- [ ] The authoring benchmarks (51–52), including the cold sessions with someone who has never used Enedi.
+- [ ] Joining from real phones, a microphone test, and a purchase, update and rollback by a second person in the live shop.
+- [ ] Every milestone's proof run again on one release candidate, installed on macOS and Windows.
+- [ ] Final release approval (54).
+
+**Only Justin can do or decide:** the cold sessions' people, content rights, the mnestic licence, app signing, paid services and keys, changes to the live shop, charging money, and the final approval. Payments stay out until Justin says otherwise.
 
 ---
 
@@ -542,7 +839,7 @@ An executable reference must have an observable mechanical consequence. Label ex
 
 # P2 — Rules editor and v1.3 mockup parity
 
-This is the dedicated Rules editor pass.
+This is the dedicated Rules editor pass. [M9](#m9--rules-editor) finishes 32–36, 41, 43 and 44. [M10](#m10--studio-design-and-usability) finishes 45–47.
 
 ## 32 — Overview
 
@@ -664,6 +961,8 @@ This is the dedicated Rules editor pass.
 
 # P3 — Wider Studio UI and usability
 
+[M10](#m10--studio-design-and-usability) finishes this phase.
+
 | ID | Area | Remaining work |
 |---|---|---|
 | 37 | Characters | Sheet designer, tracks, face grids, budgets, character creation and loadouts |
@@ -690,6 +989,8 @@ Each workspace must demonstrate real engine behaviour, reproducible inputs, a cl
 ---
 
 # P4 — Release readiness and marketplace
+
+[M23](#m23--release) finishes this phase.
 
 ## 50 — Cross-system regression testing
 
@@ -759,7 +1060,7 @@ Apply these throughout the migration and subsequent product work.
 11. Preserve existing campaigns throughout migration.
 12. Complete the dedicated visual overhaul after the underlying architecture stabilises.
 
-**Next change.** Finish M8. M0 to M6 stay signed off. Keep production changes separate from evidence registration. For each PR record the milestone, original IDs, source caller, Rust replacement, retained legacy paths, test commands, results, remaining gaps and rollback route. Update the ownership ledger with each transfer. Never claim a full port from passing procedure tapes or a successful wheel alone.
+**Next change.** Start the first wave of [M9 to M23](#order-and-what-can-run-together) and keep M8 open for its final checks. M0 to M7 stay signed off. Keep production changes separate from evidence registration. For each PR record the milestone, original IDs, source caller, Rust replacement, retained legacy paths, test commands, results, remaining gaps and rollback route. Update the ownership ledger with each transfer. Never claim a full port from passing procedure tapes or a successful wheel alone.
 
 ## Development quality enforcement
 

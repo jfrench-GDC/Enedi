@@ -1,6 +1,6 @@
 # Blank-book boss campaigns
 
-This follow-up to the [32-game review](blank-book-stress-test.md) adds two campaign-scale probes. **Planning only.** The [build queue](blank-book-playable-games.md#build-order) stays blocked until the current M2 routes land. M2.1 combat stays first. Its shuffled enemy deck is a prerequisite for these cases. It does not establish that a creator can run either campaign.
+This follow-up to the [32-game review](blank-book-stress-test.md) adds two campaign-scale probes. **Planning only.** The [build queue](blank-book-playable-games.md#build-order) is open, and the [plan](plan.md#m9-to-m23--after-the-port) gives each row a milestone. Its shuffled enemy deck is a prerequisite for these cases. It does not establish that a creator can run either campaign.
 
 The hardest question is what a wound changes **next**. Does it remove a possible future attack, introduce a harder one, change a persistent injury, unlock a reward, or do several of those together? Can an author change one of those bindings without rewriting the encounter?
 

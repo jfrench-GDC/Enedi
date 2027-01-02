@@ -1,6 +1,6 @@
 # Blank-book procedure catalogue
 
-Part of the [blank-book build queue](blank-book-playable-games.md#build-order). **Blocked until the current M2 routes land.** M2.1 combat stays first. Section numbers locate proposed work in that queue. They confer no acceptance status.
+Part of the [blank-book build queue](blank-book-playable-games.md#build-order). **Open since 2 January 2027.** The [plan](plan.md#m9-to-m23--after-the-port) gives each section a milestone, and the [procedure audit](procedure-audit.md) says what exists today. Section numbers locate proposed work in that queue. They confer no acceptance status.
 
 The [published-game stress test](blank-book-stress-test.md) extends this catalogue. See 0c–0d for decisions and timing, 1c–1d for private information and settlement, 4b for spatial rules, 5b for scenes and succession, and 8d–8e for persistent play and linked tables. Apply the same evidence requirements to both documents.
 

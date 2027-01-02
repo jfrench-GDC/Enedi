@@ -1,6 +1,6 @@
 # Solitaire and programmed movement
 
-Add these five decision tests to the [blank-book queue](blank-book-playable-games.md#build-order). Implementation stays blocked until the current M2 routes land. M2.1 combat remains first. This is a design review of selected rules, with original tests to build in Studio.
+Add these five decision tests to the [blank-book queue](blank-book-playable-games.md#build-order). The queue is open, and the [plan](plan.md#m9-to-m23--after-the-port) gives each row a milestone. This is a design review of selected rules, with original tests to build in Studio.
 
 ## 1g Piles and legal transfers
 

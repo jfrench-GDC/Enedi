@@ -1,6 +1,6 @@
 # Blank-book campaign stress tests
 
-This review adds ten titles to the [32 decision tests](blank-book-stress-test.md) and [two boss campaigns](blank-book-boss-campaigns.md). It tests the design against selected rules. It makes no claim that any complete title runs. **Keep implementation blocked until the current M2 routes land. M2.1 combat stays first.**
+This review adds ten titles to the [32 decision tests](blank-book-stress-test.md) and [two boss campaigns](blank-book-boss-campaigns.md). It tests the design against selected rules. It makes no claim that any complete title runs. The queue is open, and the [plan](plan.md#m9-to-m23--after-the-port) gives each row a milestone.
 
 The first five games each supply a full-session test brief. Five more test whether the same controls work outside those briefs. Use the editions named here. Publisher material, rulebook copies and player aids are linked beside the mechanics they informed. Check edition and errata before recording parity. The examples and numbers in the tests are proposed author choices.
 
