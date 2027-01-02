@@ -78,6 +78,76 @@ pub(super) const ATTEMPTS: Set = Set {
     alone: false,
 };
 
+const AGREES: &[(&str, &str)] = &[
+    ("others", "Every other player"),
+    ("next", "The next player"),
+    ("gm", "The GM"),
+    ("nobody", "Nobody, it stands at once"),
+];
+
+const ADD: &[Field] = &[
+    Text("label", "What it is called"),
+    Kinds("needs", "Can be added when", false),
+    Kinds("gives", "Once it is agreed", true),
+];
+
+/// Scenes players tell, one addition at a time.
+pub(super) const SCENES: Set = Set {
+    at: "scenes",
+    topic: "scenes",
+    title: "Scenes players tell",
+    note: "A player adds something in their own words. Once it is agreed, other rules can count on it.",
+    add: "Name a scene, such as Tell of the city",
+    blank: || json!({"agrees": "others", "adds": [{"id": "option", "label": "Something happens"}]}),
+    fields: &[
+        Text("label", "Name players see"),
+        Text("asks", "What the player is asked (empty asks what happens)"),
+        List(
+            "adds",
+            "What they may add",
+            "+ Addition",
+            || json!({"label": ""}),
+            ADD,
+        ),
+        Choice("agrees", "Who has to agree", AGREES),
+        Flag("round", "The right to speak goes round the table"),
+        Flag("earlier", "It may be set before something already told"),
+        List("cost", "Costs", "+ Cost", blank_cost, COST),
+        One("place", "Where (none is anywhere)", From::Places, true),
+        Kinds("needs", "Needs", false),
+    ],
+    aims: false,
+    alone: false,
+};
+
+/// A requirement that something has been told.
+pub(super) const SAID: Kind = Kind {
+    tag: "said",
+    title: "Something told",
+    needs: Some(From::Said),
+    blank: |id| json!({"is": "said", "said": id}),
+    fields: &[
+        One("said", "What was agreed to", From::Said, false),
+        Flag("not", "Must not be told yet"),
+    ],
+    rolls: false,
+};
+
+/// Everything a scene lets players add, by the name a rule uses for it.
+pub(super) fn said(doc: &Value) -> Vec<(String, String)> {
+    let scenes = rows_of(&doc["journeys"]["scenes"]);
+    let adds = scenes.flat_map(|scene| rows_of(&scene["adds"]).map(move |add| (scene, add)));
+    let text = |row: &Value, key: &str| row[key].as_str().unwrap_or("").to_string();
+    let named = adds.map(|(scene, add)| {
+        let id = format!("{}/{}", text(scene, "id"), text(add, "id"));
+        (
+            id,
+            format!("{}: {}", text(scene, "label"), text(add, "label")),
+        )
+    });
+    named.collect()
+}
+
 /// The numbers the check beside this asks for, one of which takes the difficulty.
 pub(super) fn input(k: &Kit, doc: &Value, to: String, label: &str, held: &Value) -> El {
     let uses = &held["check"]["uses"];

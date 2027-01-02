@@ -102,6 +102,13 @@ pub fn describe(doc: &Value, need: &Need) -> String {
             (_, true) => format!("Equip something {tag} first"),
             _ => format!("Needs something {tag}"),
         },
+        Need::Said { said, not } => {
+            let name = crate::telling::label(doc, said);
+            match not {
+                true => format!("Not once this is told: {name}"),
+                false => format!("Not until this is told: {name}"),
+            }
+        }
         Need::Reward { reward, not } => {
             let name = label(doc, "rewards", reward);
             if *not {

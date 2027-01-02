@@ -339,6 +339,7 @@ impl Runner {
             }
             "say" => self.tell(&text("text")),
             "ruling" => return self.op_ruling(&book, step),
+            "tell" => return self.op_tell(&book, step),
             "count" => {
                 let slot = state::nested(&mut self.journey, "done", &actor);
                 if !slot.is_object() {

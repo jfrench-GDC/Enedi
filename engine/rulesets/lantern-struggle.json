@@ -85,6 +85,12 @@
         "kind": "rule",
         "title": "Your procedures",
         "text": "This book starts empty of resolution rules. Write how attempts are rolled in the rules editor, then follow those pages at the table. Until then, use Speak for pure fiction and avoid Act checks the engine cannot resolve."
+      },
+      {
+        "id": "play-mark",
+        "kind": "rule",
+        "title": "Telling of the mark",
+        "text": "Take turns to say who made the mark, what it cost them, and the name it answers to, each in your own words. A line stands once every other player agrees. If somebody objects, put it another way. You can set a line before one that has already been told. Once the name is known, anyone may spend their move to say it and gain 1 resolve."
       }
     ],
     "run": [
@@ -925,6 +931,72 @@
                   "by": 2
                 }
               ]
+            }
+          ]
+        }
+      ],
+      "scenes": [
+        {
+          "id": "mark",
+          "label": "Tell of the mark",
+          "asks": "What is told of the mark?",
+          "adds": [
+            {
+              "id": "maker",
+              "label": "Who made it"
+            },
+            {
+              "id": "price",
+              "label": "What it cost them",
+              "needs": [
+                {
+                  "is": "said",
+                  "said": "mark/maker"
+                }
+              ]
+            },
+            {
+              "id": "name",
+              "label": "The name it answers to",
+              "needs": [
+                {
+                  "is": "said",
+                  "said": "mark/price"
+                },
+                {
+                  "is": "said",
+                  "said": "mark/name",
+                  "not": true
+                }
+              ]
+            }
+          ],
+          "agrees": "others",
+          "round": true,
+          "earlier": true
+        }
+      ],
+      "doings": [
+        {
+          "id": "say-name",
+          "label": "Say its name",
+          "needs": [
+            {
+              "is": "said",
+              "said": "mark/name"
+            }
+          ],
+          "cost": [
+            {
+              "resource": "actions",
+              "amount": 1
+            }
+          ],
+          "gives": [
+            {
+              "do": "change",
+              "resource": "resolve",
+              "by": 1
             }
           ]
         }

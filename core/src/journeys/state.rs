@@ -44,6 +44,12 @@ pub(crate) struct Scope {
     /// An attempt that somebody has already ruled on here.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ruled: Option<String>,
+    /// A scene this character may add to now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub speaks: Option<String>,
+    /// A scene this character has added to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spoke: Option<String>,
 }
 
 /// The `journey` guard on a derived procedure.
@@ -398,6 +404,16 @@ pub(crate) fn in_scope(book: &Journeys, table: &dyn Table, actor: &str, scope: &
             return false;
         }
     }
+    if let Some(scene) = &scope.speaks {
+        if !crate::telling::may_speak(book, table, actor, scene) {
+            return false;
+        }
+    }
+    if let Some(scene) = &scope.spoke {
+        if crate::telling::own(book, state, actor, scene).is_empty() {
+            return false;
+        }
+    }
     true
 }
 
@@ -462,6 +478,7 @@ pub(crate) fn met(
             }),
             *not,
         ),
+        Need::Said { said, not } => (crate::telling::stands(state, said), *not),
         Need::Reward { reward, not } => (times(state, actor, reward) > 0, *not),
         Need::Token {
             token,

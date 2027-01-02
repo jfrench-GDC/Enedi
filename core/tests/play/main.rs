@@ -96,6 +96,7 @@ mod table_desk;
 mod table_seats;
 mod table_studio;
 mod tiny_test;
+mod told_scenes;
 mod trap;
 mod tricks;
 mod unwritten_attempts;

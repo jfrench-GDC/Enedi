@@ -958,6 +958,18 @@ impl Words<'_> {
                 }
                 .into()
             }
+            "tell" => {
+                said.extend(["part", "scene"]);
+                match step["part"].as_str().unwrap_or("") {
+                    "add" => "asks what the player adds to the story",
+                    "which" => "asks what the player puts another way",
+                    "words" => "asks for the player's own words",
+                    "when" => "asks when it happens",
+                    "agree" => "asks whether the others agree",
+                    _ => "keeps it once it is agreed",
+                }
+                .into()
+            }
             "count" => {
                 said.push("deed");
                 "counts this use".into()

@@ -37,6 +37,8 @@ enum From {
     Places,
     Items,
     Rewards,
+    /// What a scene lets players add to the story.
+    Said,
     Tokens,
     Actions,
     Piles,
@@ -332,6 +334,7 @@ const ANSWERED: &[(&str, &str)] = &[
 ];
 
 const NEEDS: &[Kind] = &[
+    scenes::SAID,
     Kind {
         tag: "resource",
         title: "A number",
@@ -697,6 +700,7 @@ struct Set {
 
 const SETS: &[Set] = &[
     scenes::ATTEMPTS,
+    scenes::SCENES,
     Set {
         at: "rewards",
         topic: "growth",
@@ -1381,6 +1385,7 @@ fn options(s: &Studio, doc: &Value, from: From) -> Vec<(String, String)> {
         From::Encounters => named(&play["encounters"]),
         From::Cast => named(&play["people"]),
         From::Items => named(&play["items"]),
+        From::Said => scenes::said(doc),
         From::Rewards => named(&play["rewards"]),
         From::Tokens => named(&play["tokens"]),
         From::Actions => named(&doc["procedures"]),
@@ -1459,6 +1464,7 @@ fn home(from: From) -> &'static str {
         From::Climates => "No climates yet. Name one under World.",
         From::Places => "No places yet. Name one under Travel.",
         From::Items => "No items yet. Name one under Kit.",
+        From::Said => "No scenes yet. Name one under Scenes.",
         From::Rewards => "No rewards yet. Name one under Growth.",
         From::Tokens => "No tokens yet. Name one under World.",
         From::Actions => "No actions yet. Add one on the Engine page.",
@@ -1838,7 +1844,7 @@ fn field(
                 move |s| {
                     let mut entry = blank();
                     let named = [
-                        "/choose", "/parts", "/moves", "/tests", "/levels", "/stakes",
+                        "/choose", "/parts", "/moves", "/tests", "/levels", "/stakes", "/adds",
                     ];
                     if named.iter().any(|end| list.ends_with(end)) {
                         let taken: Vec<Value> =
@@ -2254,6 +2260,7 @@ fn line_of(doc: &Value, row: &Value) -> String {
     for (key, one, many) in [
         ("needs", "requirement", "requirements"),
         ("connections", "way out", "ways out"),
+        ("adds", "addition", "additions"),
         ("rows", "row", "rows"),
         ("moves", "move", "moves"),
         ("choose", "option", "options"),
@@ -3070,6 +3077,12 @@ fn screen(k: &Kit, panel: &Value) -> El {
     ] {
         if !row.is_empty() {
             lines.push(format!("{title}: {}", row.join(", ")));
+        }
+    }
+    for (title, rows) in crate::story_lines::lines(journey) {
+        if !rows.is_empty() {
+            lines.push(title.to_string());
+            lines.extend(rows);
         }
     }
     for pile in rows_of(&panel["zones"]) {

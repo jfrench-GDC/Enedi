@@ -49,6 +49,7 @@ impl Report<'_> {
             "tables" => ("roll table", "Name one under World"),
             "tokens" => ("token", "Name one under World"),
             "rewards" => ("reward", "Name one under Growth"),
+            "said" => ("addition to the story", "Add one to a scene under Scenes"),
             "aims" => ("aim", "Add one to the adventure"),
             "foes" => ("foe", "Name one under Fights"),
             "features" => ("thing to find", "Add one to a place in the adventure"),
@@ -134,6 +135,7 @@ impl Report<'_> {
             Need::Place { place, .. } => self.known(path, "places", place),
             Need::Item { item, .. } => self.known(path, "items", item),
             Need::Tag { tag, .. } => self.known(path, "tags", tag),
+            Need::Said { said, .. } => self.known(path, "said", said),
             Need::Reward { reward, .. } => self.known(path, "rewards", reward),
             Need::Token { token, .. } => self.known(path, "tokens", token),
             Need::Foe { .. } => {}
@@ -435,6 +437,33 @@ impl Report<'_> {
         }
     }
 
+    fn scene(&mut self, path: &str, scene: &crate::telling::Scene) {
+        if !scene.place.is_empty() {
+            self.known(path, "places", &scene.place);
+        }
+        for (at, what, mend) in crate::telling::faults(scene) {
+            self.say(&format!("{path}.{at}"), what, mend);
+        }
+        let deed = Deed {
+            label: scene.label.clone(),
+            needs: scene.needs.clone(),
+            cost: scene.cost.clone(),
+            ..Deed::default()
+        };
+        self.deed(path, &deed, false, true);
+        for (index, add) in scene.adds.iter().enumerate() {
+            let at = format!("{path}.adds.{index}");
+            let deed = Deed {
+                // `faults` has already asked for the name.
+                label: "Addition".into(),
+                needs: add.needs.clone(),
+                gives: add.gives.clone(),
+                ..Deed::default()
+            };
+            self.deed(&at, &deed, false, true);
+        }
+    }
+
     /// The results of one kind an authored action ends with.
     fn results(&self, action: &str, kind: &str) -> Vec<&str> {
         let rows = self.doc["procedures"].as_array().into_iter().flatten();
@@ -533,6 +562,9 @@ pub(super) fn each_effect(book: &Journeys, see: &mut dyn FnMut(&str, &Effect)) {
         deed("doings", &row.deed, see);
     }
     crate::scenes::each_effect(book, &mut |effect| see("attempts", effect));
+    for add in book.scenes.iter().flat_map(|row| &row.adds) {
+        list("scenes", &add.gives, see);
+    }
     for row in &book.climates {
         list("climates", &row.each_turn, see);
     }
@@ -668,6 +700,7 @@ pub fn diagnose(doc: &Value) -> Vec<Diagnostic> {
     known.insert("tables", own(&mut book.tables.iter().map(|row| &row.id)));
     known.insert("tokens", own(&mut book.tokens.iter().map(|row| &row.id)));
     known.insert("rewards", own(&mut book.rewards.iter().map(|row| &row.id)));
+    known.insert("said", crate::telling::names(&book));
     known.insert("aims", own(&mut book.aims.iter()));
     known.insert(
         "features",
@@ -765,6 +798,9 @@ pub fn diagnose(doc: &Value) -> Vec<Diagnostic> {
     }
     for (index, attempt) in book.attempts.iter().enumerate() {
         report.attempt(&format!("attempts.{index}"), attempt);
+    }
+    for (index, scene) in book.scenes.iter().enumerate() {
+        report.scene(&format!("scenes.{index}"), scene);
     }
     let untended = (book.alarms.iter().enumerate())
         .map(|(index, row)| (format!("alarms.{index}"), &row.gives))

@@ -776,6 +776,41 @@ fn attempts(book: &Journeys, out: &mut Vec<Value>) {
     }
 }
 
+/// What a player may add to the story, and a second action for putting
+/// something they said another way.
+fn scenes(book: &Journeys, out: &mut Vec<Value>) {
+    for scene in &book.scenes {
+        for again in [false, true] {
+            let mut names = Names::default();
+            let steps =
+                crate::telling::steps(scene, again, &mut |list| effects(book, list, &mut names));
+            let label = match again {
+                true => format!("{}: put it another way", scene.label),
+                false => scene.label.clone(),
+            };
+            let mut deed = plain(&scene.id, label);
+            let mut scope = Scope::default();
+            if again {
+                scope.spoke = Some(scene.id.clone());
+            } else {
+                deed.needs = scene.needs.clone();
+                deed.cost = scene.cost.clone();
+                scope.at = (!scene.place.is_empty()).then(|| scene.place.clone());
+                scope.speaks = Some(scene.id.clone());
+            }
+            let mut made = row(Made {
+                kind: if again { "reword" } else { "scene" },
+                deed: &deed,
+                guard: scoped(scope),
+                aim: Aim::Nobody,
+                steps,
+            });
+            made["outputs"] = json!([{"name": "success", "type": "boolean"}]);
+            out.push(made);
+        }
+    }
+}
+
 /// Procedures that only someone who was granted them may use.
 pub fn granted_procedures(book: &Journeys) -> BTreeSet<String> {
     let mut out: BTreeSet<String> = book
@@ -877,6 +912,7 @@ pub fn expand(doc: &Value) -> Result<Value, String> {
         }));
     }
     attempts(&book, &mut rows);
+    scenes(&book, &mut rows);
     for reward in &book.rewards {
         rows.push(row(Made {
             kind: "reward",

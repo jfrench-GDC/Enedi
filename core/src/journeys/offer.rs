@@ -315,6 +315,7 @@ pub(crate) fn summary(view: &Value) -> Option<Value> {
     if !foes.is_empty() {
         out.insert("foes".into(), json!(foes));
     }
+    crate::telling::add_shown(&mut out, &book, kept);
     crate::scenes::add_shown(&mut out, &book, kept, actor);
     Some(Value::Object(out))
 }
