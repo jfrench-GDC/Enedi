@@ -100,6 +100,7 @@ pub(super) const STEPS: &[(&str, &str)] = &[
     ("respond", "Let others answer before it happens"),
     ("affect", "Change what this answers"),
     ("turn", "Change whose turn comes next"),
+    ("board", "Do something on a board"),
     ("seat", "Change a character's team, role or player"),
     ("unseal", "Open sealed answers"),
     ("each_answer", "Go through the answers"),
@@ -289,6 +290,11 @@ pub(super) fn entries(op: &str) -> &'static [Entry] {
         "unlock" => &[
             entry!("ability", "Ability", Name),
             entry!("target", "Who gains it", Special),
+        ],
+        "board" => &[
+            entry!("do", "What happens", Special),
+            entry!("prompt", "Words the player sees", Words),
+            entry!("as", "Name of the result", Name),
         ],
         "trick" => &[
             entry!("trick", "Which trick", Special),
@@ -597,6 +603,7 @@ pub(super) fn fresh(
         "branch" => json!({"op":"branch", "when":literal("boolean",0), "then":[], "else":[]}),
         "repeat" => json!({"op":"repeat", "max":2, "steps":[]}),
         "turn" => json!({"op":"turn", "do":"again"}),
+        "board" => super::board_steps::fresh(doc, name),
         "seat" => json!({"op":"seat", "do":"out"}),
         "unseal" => json!({"op":"unseal", "asked":""}),
         "each_answer" => json!({"op":"each_answer", "asked":"", "as":name, "steps":[]}),
@@ -1484,6 +1491,7 @@ impl Editor<'_> {
                 }
                 panel
             }
+            ("board", "do") => self.on_board(site, step, known),
             ("turn", "do") => self.turn_does(site, step, label),
             ("unseal" | "each_answer" | "tally", "asked") => {
                 self.whose_answers(site, step, label, known)
@@ -2317,6 +2325,11 @@ mod tests {
             "place" => &["card", "new", "zone", "text", "cites", "keep_cites", "gap"],
             "amend" => &["card", "text", "cites", "keep_cites", "gap"],
             "reveal" | "search" => &["card", "zone"],
+            "board" => &[
+                "board", "piece", "points", "spaces", "exact", "optional", "crossing", "open",
+                "whose", "from", "to", "into", "all", "toward", "over", "capture", "tile",
+                "beside", "hidden", "area", "sees", "way", "trail",
+            ],
             "turn" => &["kind", "amount", "phase"],
             "seat" => &["team", "role"],
             _ => &[],
@@ -2348,6 +2361,7 @@ mod tests {
                 | "compare"
                 | "set"
                 | "choice"
+                | "board"
                 | "repeat"
                 | "unseal"
                 | "each_answer"
