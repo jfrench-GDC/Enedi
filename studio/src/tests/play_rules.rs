@@ -4,6 +4,9 @@ use super::*;
 use rune::TextEdit;
 use serde_json::{Value, json};
 
+mod campaigns;
+mod going_back;
+mod hands;
 mod scoring;
 mod sealed;
 mod teams_and_roles;
