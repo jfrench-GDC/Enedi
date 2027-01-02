@@ -217,6 +217,8 @@ fn learned(before: &Value, after: &Value) -> bool {
 pub struct Ends {
     pub log: u64,
     pub memories: u64,
+    /// Whether the last command was refused.
+    pub refused: bool,
 }
 
 struct Shelf {
@@ -319,8 +321,10 @@ pub(crate) fn keep(
         let (mark, label) = stands(after);
         let moved = setting(&after["document"], "at") != "step" && shelf.index["mark"] != mark;
         let mut due = moved.then_some(label);
-        // What an action did stays in its session until the next one.
-        let played = ends.1.log > ends.0.log;
+        // What an action did stays in its session until the next one, and a
+        // refusal is logged without one. and a
+        // refusal is logged without one.
+        let played = ends.1.log > ends.0.log && !ends.1.refused;
         let told = rows(&after["session"], "events").iter();
         for event in told.filter(|event| played && event["id"] == "moment") {
             match text(&event["payload"], "do") {

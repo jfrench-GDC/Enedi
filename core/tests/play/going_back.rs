@@ -193,6 +193,20 @@ fn nobody_goes_back_past_what_cannot_be_forgotten() {
 }
 
 #[test]
+fn a_refused_action_keeps_and_closes_nothing() {
+    let table = table(json!({"at": "step", "keep": 9}));
+    table.play("camp", "ada", json!({}));
+    let kept = list_for(&table, "ada")["list"].clone();
+    table.refuse("dig", "bo", json!({}));
+    assert_eq!(list_for(&table, "ada")["list"], kept);
+    table.play("open", "ada", json!({}));
+    table.play("camp", "ada", json!({}));
+    let kept = list_for(&table, "ada")["list"].clone();
+    table.refuse("dig", "bo", json!({}));
+    assert_eq!(list_for(&table, "ada")["list"], kept);
+}
+
+#[test]
 fn the_host_alone_can_decide_and_the_dice_fall_as_the_book_says() {
     for (dice, same) in [("same", true), ("new", false)] {
         let table = table(json!({"agree": "host", "dice": dice}));

@@ -397,7 +397,8 @@ impl NativeHost {
         if let (Some(path), true) = (&path, launch == Launch::NewGame) {
             let now = self.world().campaign;
             if let Some(campaign) = campaign_path::again(&now, path, &self.campaign_id) {
-                return self.put(Some(path.clone()), launch, &running, |_| campaign);
+                let path = Some(path.clone());
+                return self.put(launch, &running, |_| Ok((path, campaign?)));
             }
         }
         let campaign = match (&path, &running.seed) {
@@ -405,7 +406,7 @@ impl NativeHost {
             (Some(path), _) => campaign_from_scenario(path, &self.campaign_id)?,
             _ => return Err("This table has no scenario to start again.".into()),
         };
-        self.put(path, launch, &running, |_| Ok(campaign))
+        self.put(launch, &running, |_| Ok((path, campaign)))
     }
 
     /// Go on from a scenario that is over, by one of the paths open from it. What
@@ -413,30 +414,26 @@ impl NativeHost {
     pub fn go_on(&self, path: &str) -> Result<(), String> {
         let running = locked(&self.running).clone();
         let here = running.scenario.clone().ok_or(NO_SCENARIO)?;
-        let mut file = None;
         let seed = crate::host_http::random_secret();
         let seed = u64::from_str_radix(&seed[..16], 16).unwrap_or_default();
-        let set_out = |now: &Value| {
+        self.put(Launch::Fresh, &running, |now| {
             let (to, next) = campaign_path::go_on(now, path, &here, &self.campaign_id, seed)?;
-            file = Some(to);
-            Ok(next)
-        };
-        self.put(None, Launch::Fresh, &running, set_out)?;
-        locked(&self.running).scenario = file;
-        Ok(())
+            Ok((Some(to), next))
+        })
     }
 
-    /// Put the campaign that `make` gives on the table, in place of the one there.
+    /// Put the campaign that `make` gives on the table, with the scenario file it
+    /// is from, in place of the one there.
     fn put(
         &self,
-        path: Option<PathBuf>,
         launch: Launch,
         running: &Running,
-        make: impl FnOnce(&Value) -> Result<Value, String>,
+        make: impl FnOnce(&Value) -> Result<(Option<PathBuf>, Value), String>,
     ) -> Result<(), String> {
         let mut state = locked(&self.state);
         let before = self.whole(&state);
-        let campaign = lift_campaign(make(&before["campaigns"][&self.campaign_id])?);
+        let (path, campaign) = make(&before["campaigns"][&self.campaign_id])?;
+        let campaign = lift_campaign(campaign);
         if launch != Launch::Resume {
             let leaving = &before["campaigns"][&self.campaign_id]["title"];
             let title = leaving.as_str().unwrap_or(&self.campaign_id);

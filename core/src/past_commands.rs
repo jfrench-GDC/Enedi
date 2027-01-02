@@ -114,7 +114,10 @@ impl Past {
             let last = rows.map(|(_, row)| number(row)).max().unwrap_or(0);
             u64::try_from(last).unwrap_or(0)
         };
+        let log = self.0.get(&log_of(campaign)).into_iter().flatten();
+        let newest = log.map(|(_, row)| row).max_by_key(|row| number(row));
         Ends {
+            refused: newest.is_some_and(|row| row["status"] == "refused"),
             log: last(log_of(campaign)),
             memories: last(memory_of(campaign)),
         }
