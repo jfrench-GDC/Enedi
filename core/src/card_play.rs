@@ -11,8 +11,11 @@ use std::collections::BTreeSet;
 
 use serde_json::{json, Map, Value};
 
+use crate::card_layouts::{mark, rows};
 use crate::piles::{card_id, card_meta, personal, zone_meta};
 
+/// What a book lists about playing cards, as each player's screen needs it.
+pub const LISTS: [&str; 4] = ["tricks", "groups", "climbs", "layouts"];
 /// The fields of one trick.
 pub const TRICK_KEYS: [&str; 10] = [
     "id", "label", "hand", "table", "taken", "suits", "rank", "low", "follow", "trump",
@@ -23,14 +26,6 @@ pub const FOLLOW: [&str; 3] = ["suit", "trump", "free"];
 /// What the winner of a trick is said to have answered, for the steps that read it.
 pub const WON: &str = "won";
 
-fn rows<'a>(node: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
-    node[key].as_array().into_iter().flatten()
-}
-
-fn mark(doc: &Value, card: &str, name: &str) -> i64 {
-    card_meta(doc, card).map_or(0, |row| row["icons"][name].as_i64().unwrap_or(0))
-}
-
 /// What the author calls a mark.
 fn mark_name(doc: &Value, id: &str) -> String {
     doc["presents"]["studio_icons"][id]
@@ -38,9 +33,17 @@ fn mark_name(doc: &Value, id: &str) -> String {
         .map_or_else(|| id.replace(['-', '_'], " "), str::to_string)
 }
 
-/// Whether this book plays tricks.
-pub fn used(document: &Value) -> bool {
-    rows(document, "tricks").next().is_some()
+/// Give a player's screen what the book lists about playing cards.
+pub fn carry(document: &Value, view: &mut Value) {
+    let sent = crate::card_moves::piles(document);
+    if !sent.is_empty() {
+        view["card_piles"] = json!(sent);
+    }
+    for list in LISTS {
+        if rows(document, list).next().is_some() {
+            view[list] = document[list].clone();
+        }
+    }
 }
 
 /// Whether an answer stands for each card a trick lets a player play.
@@ -210,17 +213,20 @@ fn face_down(book: &Value, zone: &Value) -> bool {
 /// the table, and what was led. `pile` is the row a seat reads, with its id.
 pub fn show(view: &Value, pile: &mut Value, cards: &Value) {
     let zone = pile["id"].clone();
-    let Some(row) = rows(view, "tricks").find(|row| {
+    let uses = |row: &&Value| {
         let piles = [&row["hand"], &row["table"], &row["taken"]];
         piles.contains(&&zone) || row["trump"]["last_in"] == zone
-    }) else {
-        return;
     };
-    let doc = json!({"cards": view["cards"], "presents": view["presents"]});
-    let cards = || cards.as_array().into_iter().flatten();
+    let sent = rows(view, "card_piles").any(|id| *id == zone);
+    if !sent && !(LISTS.iter()).any(|list| rows(view, list).any(|row| uses(&row))) {
+        return;
+    }
+    let doc =
+        json!({"cards": view["cards"], "groups": view["groups"], "presents": view["presents"]});
+    let held = || cards.as_array().into_iter().flatten();
     // A book with card rules of its own says which piles lie face down.
     if view["journeys"]["cards"].is_null() {
-        let open = cards().map(|card| {
+        let open = held().map(|card| {
             let id = card_id(card);
             let label = card_meta(&doc, &id).and_then(|row| row["label"].as_str());
             json!({"id": id, "label": label.unwrap_or(&id)})
@@ -228,19 +234,23 @@ pub fn show(view: &Value, pile: &mut Value, cards: &Value) {
         pile["cards"] = open.collect();
     }
     let hidden = |id: &Value| view["kind"] != "gm" && face_down(view, id);
-    if row["table"] != zone || hidden(&zone) {
+    if hidden(&zone) {
         return;
     }
-    for (shown, card) in (pile["cards"].as_array_mut().into_iter().flatten()).zip(cards()) {
+    for (shown, card) in (pile["cards"].as_array_mut().into_iter().flatten()).zip(held()) {
         if let Some(seat) = played_by(card) {
             shown["by"] = json!(crate::turns::name_of(seat, &view["seats"]));
         }
     }
+    crate::card_layouts::show(view, &doc, pile, cards);
     // The trump would tell what a pile lying face down holds.
-    let zones = (view["zones"].as_object()).filter(|_| !hidden(&row["trump"]["last_in"]));
-    let says = zones.map(|zones| Trick::read(&doc, zones, row).says());
-    if let Some(says) = says.filter(|says| !says.is_empty()) {
-        pile["says"] = json!(says);
+    let trick =
+        rows(view, "tricks").find(|row| row["table"] == zone && !hidden(&row["trump"]["last_in"]));
+    if let (Some(row), Some(zones)) = (trick, view["zones"].as_object()) {
+        let says = Trick::read(&doc, zones, row).says();
+        if !says.is_empty() {
+            pile["says"] = json!(says);
+        }
     }
 }
 

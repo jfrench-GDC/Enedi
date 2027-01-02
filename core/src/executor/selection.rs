@@ -232,10 +232,19 @@ impl Runner {
     }
 
     /// Keep what was picked: as a list that steps repeat over, and in full.
-    pub(super) fn keep_picked(&mut self, step: &Value, rows: Vec<Value>) {
+    pub(super) fn keep_picked(&mut self, step: &Value, mut rows: Vec<Value>) {
         let name = json_str(&step["as"]);
         let list: Vec<Value> = rows.iter().map(|row| row["value"].clone()).collect();
         let by = self.acting_seat();
+        let mut piles = Vec::new();
+        for source in selection::sources(&step["from"]) {
+            if let Some(zone) = source.strip_prefix("zone.") {
+                let key = crate::piles::stored_key(&self.doc, &self.zones, zone, &by);
+                let held = self.zones.get(&key).and_then(Value::as_array);
+                piles.push((key, held.cloned().unwrap_or_default()));
+            }
+        }
+        crate::card_moves::remember(&mut rows, &piles);
         self.bind(
             &name,
             json!(list),

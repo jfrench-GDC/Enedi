@@ -219,7 +219,7 @@ fn bind(step: &Value, known: &mut Bindings) {
         {
             return joint::bind_answers(step, known);
         }
-        Some("trick") => ("answers", None),
+        Some("trick" | "climb") => ("answers", None),
         Some("set" | "choice") => match step["type"].as_str() {
             Some("boolean") => ("boolean", None),
             Some("text") => ("text", None),
