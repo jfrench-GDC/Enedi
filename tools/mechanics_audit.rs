@@ -96,6 +96,7 @@ fn main() {
                     "icrpg",
                     "deathtodice",
                     "lantern-struggle",
+                    "fogbound",
                     "ash-ledger",
                     "gutterlight-duel",
                     "relay-compact",
