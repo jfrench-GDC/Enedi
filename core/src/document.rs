@@ -2273,6 +2273,9 @@ fn host_ops() -> &'static [&'static str] {
         "seat",
         "trick",
         "moment",
+        "send",
+        "climb",
+        "lay",
     ]
 }
 
