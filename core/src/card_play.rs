@@ -79,6 +79,8 @@ impl<'a> Trick<'a> {
             table: pile(&row["table"]),
             trump: row["trump"].as_str().map(str::to_string),
         };
+        // A card that lay there before anyone played goes to the winner, no more.
+        trick.table.retain(|card| played_by(card).is_some());
         if let Some(card) = pile(&row["trump"]["last_in"]).last() {
             trick.trump = trick.suit(&card_id(card)).map(str::to_string);
         }
@@ -155,7 +157,7 @@ impl<'a> Trick<'a> {
             let suit = self.suit(&id);
             let class = match suit {
                 Some(suit) if self.trump.as_deref() == Some(suit) => 2,
-                suit if suit == led => 1,
+                Some(_) if suit == led => 1,
                 _ => 0,
             };
             let rank = mark(self.doc, &id, self.row["rank"].as_str().unwrap_or(""));
@@ -198,6 +200,12 @@ pub fn may_play(view: &Value, id: &str, seat: &str) -> bool {
     })
 }
 
+/// Whether a book's own card rules lay this pile face down.
+fn face_down(book: &Value, zone: &Value) -> bool {
+    let piles = book["journeys"]["cards"]["face_down"].as_array();
+    !zone.is_null() && piles.is_some_and(|piles| piles.contains(zone))
+}
+
 /// Show a pile that tricks use as the players see it: its cards, who played each to
 /// the table, and what was led. `pile` is the row a seat reads, with its id.
 pub fn show(view: &Value, pile: &mut Value, cards: &Value) {
@@ -219,11 +227,8 @@ pub fn show(view: &Value, pile: &mut Value, cards: &Value) {
         });
         pile["cards"] = open.collect();
     }
-    // What was led, or the trump, would tell what a pile lying face down holds.
-    let face_down = view["journeys"]["cards"]["face_down"].as_array();
-    let told = [&row["table"], &row["trump"]["last_in"]];
-    let hidden = (face_down.into_iter().flatten()).any(|id| told.contains(&id));
-    if row["table"] != zone || (hidden && view["kind"] != "gm") {
+    let hidden = |id: &Value| view["kind"] != "gm" && face_down(view, id);
+    if row["table"] != zone || hidden(&zone) {
         return;
     }
     for (shown, card) in (pile["cards"].as_array_mut().into_iter().flatten()).zip(cards()) {
@@ -231,7 +236,9 @@ pub fn show(view: &Value, pile: &mut Value, cards: &Value) {
             shown["by"] = json!(crate::turns::name_of(seat, &view["seats"]));
         }
     }
-    let says = (view["zones"].as_object()).map(|zones| Trick::read(&doc, zones, row).says());
+    // The trump would tell what a pile lying face down holds.
+    let zones = (view["zones"].as_object()).filter(|_| !hidden(&row["trump"]["last_in"]));
+    let says = zones.map(|zones| Trick::read(&doc, zones, row).says());
     if let Some(says) = says.filter(|says| !says.is_empty()) {
         pile["says"] = json!(says);
     }
@@ -304,6 +311,14 @@ fn trick_faults(document: &Value, row: &Value, at: &str, out: &mut Faults) {
     if !follow.is_null() && !follow.as_str().is_some_and(|id| FOLLOW.contains(&id)) {
         fault("follow", "choose what a player has to follow with");
     }
+    let secret = face_down(document, &row["table"])
+        || (follow == "trump" && face_down(document, &row["trump"]["last_in"]));
+    if secret && follow != "free" {
+        fault(
+            "follow",
+            "let players play anything, or what they may play tells them what lies face down",
+        );
+    }
     let trump = &row["trump"];
     let turned = trump.is_object() && pile(&trump["last_in"]).is_some_and(open);
     if !trump.is_null() && !turned && !suits.contains(&trump) {
@@ -356,6 +371,10 @@ mod tests {
         json!({"cards": cards, "tricks": [row], "zones": [
             {"id": "hand", "owner": "personal", "visibility": "owner"},
             {"id": "table"}, {"id": "won", "owner": "personal"}, {"id": "turned"}]})
+    }
+
+    fn rows_mut(book: &mut Value) -> &mut Vec<Value> {
+        book["cards"].as_array_mut().unwrap()
     }
 
     fn zones(cards: &[(&str, &str)], turned: &[&str]) -> Map<String, Value> {
@@ -418,6 +437,17 @@ mod tests {
         let turned = json!({"trump": {"last_in": "turned"}});
         assert_eq!(wins(turned.clone(), &["star2", "moon1"]), "b");
         assert_eq!(wins(turned, &[]), "c", "no card shows a trump yet");
+
+        // A card that was there first is nobody's, and a lead without a suit sets none.
+        let mut book = doc(json!({"trump": null}));
+        rows_mut(&mut book).push(json!({"id": "blank", "icons": {"rank": 9}}));
+        let mut zones = zones(&[("a", "blank"), ("b", "sun2")], &[]);
+        zones["table"]
+            .as_array_mut()
+            .unwrap()
+            .insert(0, json!("star3"));
+        let trick = Trick::find(&book, &zones, "t").unwrap();
+        assert_eq!((trick.led(), trick.winner()), (None, Some("a")));
     }
 
     #[test]

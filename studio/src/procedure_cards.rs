@@ -80,7 +80,11 @@ fn marks(doc: &Value) -> (Vec<String>, Option<String>) {
 fn add(s: &mut Studio) {
     change(s, |doc| {
         let hand = pile(doc, "personal", "owner", "Hand", &[]);
-        let table = pile(doc, "shared", "public", "On the table", &[]);
+        // Two tricks can share a hand, but not the cards lying on the table.
+        let used: Vec<String> = rows_of(&doc["tricks"])
+            .filter_map(|row| row["table"].as_str().map(str::to_string))
+            .collect();
+        let table = pile(doc, "shared", "public", "On the table", &used);
         let taken = pile(doc, "personal", "public", "Tricks won", &[]);
         let (suits, rank) = marks(doc);
         let held: Vec<Value> = rows_of(&doc["tricks"]).cloned().collect();
@@ -144,6 +148,23 @@ fn make_cards(s: &mut Studio) {
         }
     });
     s.drafts.remove(SUITS);
+}
+
+/// Take out the actions that do nothing but play a card to this trick.
+fn drop_actions(doc: &mut Value, trick: &str) {
+    let card = json!(format!("trick.{trick}"));
+    let only = |row: &Value| {
+        let mut steps = rows_of(&row["steps"]).peekable();
+        steps.peek().is_some()
+            && steps.all(|step| match step["op"].as_str() {
+                Some("trick") => step["trick"] == trick,
+                Some("choice") => rows_of(&step["options"]).all(|row| row["each"] == card),
+                _ => false,
+            })
+    };
+    if let Some(rows) = doc["procedures"].as_array_mut() {
+        rows.retain(|row| !only(row));
+    }
 }
 
 fn bound(s: &Studio, key: &str) -> i64 {
@@ -344,8 +365,14 @@ fn card(s: &Studio, k: &Kit, doc: &Value, row: &Value, at: usize) -> El {
         move |s| {
             let mut rows: Vec<Value> = rows_of(&read(s, "tricks")).cloned().collect();
             if at < rows.len() {
-                rows.remove(at);
-                rewrite(s, "tricks", (!rows.is_empty()).then(|| json!(rows)));
+                let gone = rows.remove(at);
+                change(s, |doc| {
+                    doc["tricks"] = json!(rows);
+                    drop_actions(doc, gone["id"].as_str().unwrap_or(""));
+                    if let Some(doc) = doc.as_object_mut().filter(|_| rows.is_empty()) {
+                        doc.remove("tricks");
+                    }
+                });
             }
         },
     ))

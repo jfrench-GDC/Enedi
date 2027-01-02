@@ -132,6 +132,10 @@ fn a_book_that_cannot_play_its_trick_is_not_published() {
     broken["procedures"]["procedures"][0]["steps"][1]["trick"] = json!("other");
     let said = text(refused_publication(&broken));
     assert!(said.contains("choose a trick"), "{said}");
+    broken = book_of_tricks(json!({}));
+    broken["procedures"]["journeys"] = json!({"version": 1, "cards": {"face_down": ["middle"]}});
+    let said = text(refused_publication(&broken));
+    assert!(said.contains("lies face down"), "{said}");
 }
 
 /// A game about something else: the smallest lantern takes the haul, and the colour

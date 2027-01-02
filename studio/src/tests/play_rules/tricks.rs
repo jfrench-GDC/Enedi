@@ -40,6 +40,13 @@ fn a_blank_book_makes_its_cards_and_plays_a_trick() {
         json!({"id": "moon-2", "label": "Moon 2", "icons": {"moon": 1, "rank": 2}})
     );
     by_keyboard(&mut a.0, "play-tricks-add");
+    // Another trick gets a table of its own, and takes its action with it again.
+    let actions = a.doc()["procedures"].clone();
+    a.click("play-tricks-add");
+    let two = a.doc()["tricks"].clone();
+    assert_ne!(two[0]["table"], two[1]["table"], "{two}");
+    a.click("play-tricks-1-remove");
+    assert_eq!(a.doc()["procedures"], actions);
     a.click("play-tricks-0-trump-suit/moon");
     a.shot(1280, 1400, "/tmp/tricks-page.png");
     let trick = a.doc()["tricks"][0].clone();
