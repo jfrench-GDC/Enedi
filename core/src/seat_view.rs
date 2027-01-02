@@ -301,7 +301,11 @@ pub fn session(campaign: &Value, session: &Value) -> Result<Value, String> {
     }
     let document = &session["document"];
     let teams = crate::teams::used(document);
-    if teams || crate::questions::used(document) || crate::turns::used(document) {
+    if teams
+        || crate::questions::used(document)
+        || crate::turns::used(document)
+        || crate::selection::used(document)
+    {
         let seats = scenario_play::seats(campaign);
         let seed = seed(campaign).to_string();
         let seats = crate::setup::seated(&session["document"], &seed, &seats);
@@ -313,7 +317,7 @@ pub fn session(campaign: &Value, session: &Value) -> Result<Value, String> {
     if !session["pause"].is_object() {
         session = crate::executor::rank_turn(session)?;
     }
-    Ok(session)
+    Ok(crate::executor::fresh_question(session))
 }
 
 /// Who sits at a table whose book has teams, roles or characters that change
@@ -396,6 +400,9 @@ pub fn view(campaign: &Value, seat: &str, kind: &str, pending: &Value) -> Result
     if !document["journeys"].is_null() {
         view["journeys"] = document["journeys"].clone();
         view["journey"] = kept["journey"].clone();
+    }
+    if view["pending"]["pause"]["pick"].is_object() && kept["pause"]["pick"].is_object() {
+        view["pending"]["pause"] = kept["pause"].clone();
     }
     if crate::turns::used(&document) {
         view["turns"] = document["turns"].clone();

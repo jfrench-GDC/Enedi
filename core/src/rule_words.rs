@@ -503,7 +503,7 @@ impl Words<'_> {
                 } else {
                     name
                 };
-                let whose = if step["target"]["asked"].is_string() {
+                let whose = if crate::selection::finds_seats(&step["target"]) {
                     format!("for {}, ", self.gave(&step["target"]))
                 } else if given("target") {
                     format!("{}'s ", text("target"))
@@ -524,7 +524,7 @@ impl Words<'_> {
             "condition" => {
                 said.extend(["id", "target", "remove"]);
                 let name = self.name("condition", &step["id"]);
-                let who = if step["target"]["asked"].is_string() {
+                let who = if crate::selection::finds_seats(&step["target"]) {
                     self.gave(&step["target"])
                 } else if given("target") {
                     text("target")
@@ -812,6 +812,84 @@ impl Words<'_> {
                     _ => "gives a character back to its own player".into(),
                 }
             }
+            "gather" => {
+                said.extend([
+                    "from", "without", "where", "same", "size", "by", "order", "take", "ties",
+                ]);
+                let mut line = format!("finds {}", self.collection(step));
+                if given("same") {
+                    line.push_str(&format!(" that share {}", self.value(&step["same"])));
+                }
+                if given("by") {
+                    let first = if step["order"] == "lowest" {
+                        "lowest"
+                    } else {
+                        "highest"
+                    };
+                    line.push_str(&format!(", {first} {} first", self.value(&step["by"])));
+                }
+                if given("take") {
+                    line.push_str(&format!(", and keeps {}", self.value(&step["take"])));
+                    line.push_str(match step["ties"].as_str().unwrap_or("") {
+                        "all" => " with every tie",
+                        "none" => " without a tie",
+                        "chance" => " with a tie broken by chance",
+                        _ => "",
+                    });
+                }
+                line
+            }
+            "select" => {
+                said.extend([
+                    "from",
+                    "without",
+                    "where",
+                    "how",
+                    "least",
+                    "most",
+                    "total",
+                    "each_least",
+                    "each_most",
+                    "spare",
+                    "slots",
+                    "ordered",
+                    "prompt",
+                    "none",
+                    "ask",
+                ]);
+                let who = match given("ask") {
+                    true => self.seat_asked(&step["ask"]),
+                    false => "the player".into(),
+                };
+                let from = self.collection(step);
+                let limit = |field: &str| self.value(&step[field]);
+                let count = match (given("least"), given("most")) {
+                    (true, true) => format!("{} to {} of ", limit("least"), limit("most")),
+                    (true, false) => format!("at least {} of ", limit("least")),
+                    (false, true) => format!("at most {} of ", limit("most")),
+                    _ => String::new(),
+                };
+                match step["how"].as_str().unwrap_or("some") {
+                    "share" => format!("{who} shares {} over {count}{from}", limit("total")),
+                    "assign" => {
+                        let slots = step["slots"].as_array().into_iter().flatten();
+                        let names: Vec<String> = slots
+                            .map(|slot| listed(slot.get("label").unwrap_or(&slot["id"])))
+                            .collect();
+                        format!("{who} gives {from} a job: {}", names.join(", "))
+                    }
+                    _ => format!("{who} chooses {count}{from}"),
+                }
+            }
+            "recheck" => {
+                said.extend(["of", "gone"]);
+                let gone = match step["gone"].as_str().unwrap_or("drop") {
+                    "again" => "asks again",
+                    "stop" => "calls the action off",
+                    _ => "leaves it out",
+                };
+                format!("checks {} again and {gone} if any is gone", text("of"))
+            }
             "target" => {
                 said.push("who");
                 format!("chooses {} as the target", text("who"))
@@ -1054,8 +1132,40 @@ impl Words<'_> {
         format!("{who}{when}{none}")
     }
 
+    /// What a step picks from, and which of it fits.
+    fn collection(&self, step: &Value) -> String {
+        let names = |from: &Value| -> String {
+            let names: Vec<String> = crate::selection::sources(from)
+                .into_iter()
+                .map(|source| match source.split_once('.') {
+                    _ if source == "others" => "the other seats".into(),
+                    _ if source == "everyone" => "every seat".into(),
+                    _ if source == "foes" => "the foes here".into(),
+                    Some(("zone", id)) => self.name("zone", &serde_json::json!(id)),
+                    Some(("roll", id)) => format!("the dice of {}", spaced(id)),
+                    Some((_, id)) => spaced(id),
+                    None => spaced(source),
+                })
+                .collect();
+            names.join(" and ")
+        };
+        let mut line = names(&step["from"]);
+        if !step["without"].is_null() {
+            line.push_str(&format!(" except {}", names(&step["without"])));
+        }
+        if !step["where"].is_null() {
+            line.push_str(&format!(" with {}", self.value(&step["where"])));
+        }
+        line
+    }
+
     /// The seats that gave an answer.
     fn gave(&self, node: &Value) -> String {
+        if let Some(name) = node["picked"].as_str() {
+            let job = node["slot"].as_str();
+            let job = job.map(|slot| format!(" for {}", spaced(slot)));
+            return format!("each of {}{}", spaced(name), job.unwrap_or_default());
+        }
         match &node["gave"] {
             Value::Null => format!("the seats asked {}", listed(&node["asked"])),
             answer => format!(
@@ -1087,6 +1197,27 @@ impl Words<'_> {
         }
         if let Some(roll) = map.get("read") {
             return format!("the {}", self.reading(roll, value));
+        }
+        if let Some(field) = map.get("item").and_then(Value::as_str) {
+            return match field.split_once('.') {
+                Some((sort, id)) => {
+                    format!("its {}", self.name(sort, &serde_json::json!(id)))
+                }
+                None => format!("its {}", spaced(field)),
+            };
+        }
+        if map.contains_key("picked") {
+            let does = map.get("do").and_then(Value::as_str).unwrap_or("count");
+            let of = match map.get("of") {
+                Some(of) => self.value(of),
+                None => "its amount".into(),
+            };
+            let of = if does == "count" {
+                String::new()
+            } else {
+                format!(" {of}")
+            };
+            return format!("the {does}{of} over {}", self.gave(value));
         }
         if map.contains_key("asked") {
             return format!("the number of {}", self.gave(value));

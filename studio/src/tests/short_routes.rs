@@ -327,6 +327,36 @@ fn every_page_but_places_is_a_plain_list() {
 }
 
 #[test]
+fn arrow_keys_walk_a_board_list_and_rows_name_their_kind() {
+    let mut author = Author::at_board("ember-hollow");
+    author.press("section-2");
+    let scene = author.rt.state.open_scenario().expect("scenario").clone();
+    let items: Vec<_> = scene.items.iter().filter(|item| !item.is_gear()).collect();
+    assert!(items.len() >= 2, "two items to walk between");
+    author.press(&format!("graph-item-{}", items[0].id));
+    for key in [rune::Key::Down, rune::Key::Enter] {
+        author.rt.key(KeyEvent {
+            key,
+            mods: Default::default(),
+        });
+        settle(&mut author.rt);
+    }
+    assert_eq!(
+        author.rt.state.selection,
+        Selection::Item(items[1].id.clone()),
+        "Down moves to the next row and Enter opens it"
+    );
+
+    let mut item = items[0].clone();
+    for (kind, word) in [("clue", "Clue"), ("document", "Document")] {
+        item.kind = kind.into();
+        assert_eq!(crate::board::kind_word(&item).as_deref(), Some(word));
+    }
+    item.kind = "no-such-kind".into();
+    assert_eq!(crate::board::kind_word(&item), None);
+}
+
+#[test]
 fn a_place_shows_who_is_there_and_opens_them() {
     let mut author = Author::at_board("ember-hollow");
     let scene = author.rt.state.open_scenario().expect("scenario").clone();

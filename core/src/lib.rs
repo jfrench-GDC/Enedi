@@ -92,6 +92,7 @@ pub mod scenario_seed;
 pub mod scene_graph;
 pub mod seat_view;
 pub mod seats;
+pub mod selection;
 pub mod session_host;
 pub mod setup;
 pub mod sheet;

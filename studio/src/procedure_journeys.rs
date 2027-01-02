@@ -2938,6 +2938,34 @@ fn offer_row(s: &Studio, k: &Kit, seat: &str, offer: &Value) -> El {
                 move |s| press_offer(s, &seat, &said, &action, None),
             ));
     }
+    if offer["pick"].is_object() {
+        let (seat, action, said) = (seat.to_string(), id.clone(), label.clone());
+        let why = crate::picking::unfinished(s, offer);
+        let picked = Value::Array(crate::picking::picked(s, offer)).to_string();
+        let mut body = col()
+            .w_full()
+            .gap(6.0)
+            .child(paper::lead(k, &label))
+            .child(crate::picking::panel(s, k, offer));
+        if let Some(why) = why {
+            return body.child(paper::support(k, &why));
+        }
+        body = body.child(press(
+            k,
+            "Done",
+            format!("play-offer-{id}"),
+            false,
+            move |s| {
+                // The table takes an answer as words. These say what was picked.
+                let written = format!("@engine.play.words.{action}");
+                s.drafts
+                    .insert(written, rune::TextEdit::new(picked.clone()));
+                press_offer(s, &seat, &said, &action, None);
+                s.drafts.remove(&crate::picking::draft_key(&action));
+            },
+        ));
+        return body;
+    }
     let mut line = row().w_full().gap(8.0).flex_wrap().items_center();
     let aimed = offer["target"] == "other";
     if !blocked.is_empty() || !aimed {

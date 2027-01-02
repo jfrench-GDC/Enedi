@@ -9,7 +9,8 @@ cd core && cargo test --locked --test play -- whose_turn set_up teams_and_roles 
 cd studio && cargo test --locked -- play_rules
 ```
 
-**Source revision:** REVISION. `cargo enedi gate` GATE.
+**Source revision:** f2b3a0cf. `cargo enedi gate` passed on it on 2 January 2027, with Studio's browser
+build in place. Later commits bring in other milestones' work, which GitHub's checks cover.
 
 Sign-off stays with Justin.
 

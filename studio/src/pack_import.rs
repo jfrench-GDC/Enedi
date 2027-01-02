@@ -1,7 +1,7 @@
 //! Pack Import: local folder / PDF → review queue → scenario + kit + assets.
 
 use rune::{El, col, row, text};
-use rune_kit::{Button, ButtonVariant, Field, Kit, TextInput};
+use rune_kit::{Button, ButtonVariant, Field, Kit, Select, SelectAppearance, TextInput};
 use serde_json::Value;
 
 use crate::model::{Studio, Surface};
@@ -53,7 +53,7 @@ const REMAP_KINDS: &[&str] = &[
     "audio",
 ];
 
-pub fn page(s: &Studio, k: &Kit) -> (El, El, El) {
+pub fn page(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> (El, El, El) {
     let books: Vec<(String, String)> = s
         .books
         .iter()
@@ -76,8 +76,9 @@ pub fn page(s: &Studio, k: &Kit) -> (El, El, El) {
         .gap(14.0)
         .child(shell::prose(
             k,
-            "Choose a PDF or a folder, then Scan. Review what turns up, skip anything you don't want, and Commit to create the scenario.",
-        ));
+            "Three steps: choose a PDF or a folder, check what was found in it, then create the scenario.",
+        ))
+        .child(shell::kicker(k, "1 · Choose a file"));
 
     body = body.child(
         Field::new()
@@ -113,26 +114,63 @@ pub fn page(s: &Studio, k: &Kit) -> (El, El, El) {
     );
 
     if !books.is_empty() {
-        body = body.child(shell::kicker(k, "Ruleset"));
-        let mut picks = row().gap(8.0).w_full().min_w(0.0).flex_wrap().items_start();
-        for (index, (id, label)) in books.iter().enumerate() {
-            let on = s.pack_ruleset == *id;
-            let pick = id.clone();
-            picks = picks.child(
-                Button::new(label.clone())
-                    .variant(if on {
-                        ButtonVariant::Submit
-                    } else {
-                        ButtonVariant::Outline
-                    })
-                    .on_press(move |s: &mut Studio| {
-                        s.pack_ruleset = pick.clone();
-                    })
-                    .build(k)
-                    .key(format!("pack-ruleset-{index}")),
-            );
-        }
-        body = body.child(picks.key("pack-ruleset-picks"));
+        const MENU: &str = "pick-pack-ruleset";
+        // The list answers with the name chosen, so two books of one name each show their id.
+        let books: Vec<(String, String)> = books
+            .iter()
+            .map(|(id, label)| {
+                let twice = books.iter().filter(|(_, other)| other == label).count() > 1;
+                let label = if twice {
+                    format!("{label} ({id})")
+                } else {
+                    label.clone()
+                };
+                (id.clone(), label)
+            })
+            .collect();
+        let labels: Vec<String> = books.iter().map(|(_, label)| label.clone()).collect();
+        let shown = books
+            .iter()
+            .find(|(id, _)| *id == s.pack_ruleset)
+            .map(|(_, label)| label.as_str());
+        let choices = books.clone();
+        body = body.child(
+            col().w_full().max_w(420.0).key("pack-ruleset-picks").child(
+                Field::new()
+                    .label("Ruleset")
+                    .control(
+                        Select::new(MENU, &labels)
+                            .appearance(SelectAppearance::Field)
+                            .fill()
+                            .label("Ruleset")
+                            .placeholder("Choose a ruleset")
+                            .current(shown)
+                            .open(s.audio_menu == MENU)
+                            .on_toggle(|s: &mut Studio| {
+                                if s.audio_menu == MENU {
+                                    s.audio_menu.clear();
+                                } else {
+                                    s.audio_menu = MENU.to_string();
+                                }
+                            })
+                            .on_close(|s: &mut Studio| {
+                                if s.audio_menu == MENU {
+                                    s.audio_menu.clear();
+                                }
+                            })
+                            .on_choose(move |s: &mut Studio, value: &str, _| {
+                                if let Some((id, _)) =
+                                    choices.iter().find(|(_, label)| label == value)
+                                {
+                                    s.pack_ruleset = id.clone();
+                                }
+                                s.audio_menu.clear();
+                            })
+                            .build(k, layer),
+                    )
+                    .build(k),
+            ),
+        );
     }
 
     let ready_to_commit = s.pack_session.as_ref().is_some_and(|session| {
@@ -142,18 +180,26 @@ pub fn page(s: &Studio, k: &Kit) -> (El, El, El) {
         row()
             .gap(8.0)
             .child(
-                Button::new("Scan")
-                    .variant(ButtonVariant::Submit)
+                Button::new("Check the file")
+                    .variant(if s.pack_session.is_none() {
+                        ButtonVariant::Submit
+                    } else {
+                        ButtonVariant::Outline
+                    })
                     .on_press(|s: &mut Studio| s.scan_pack())
                     .build(k)
                     .key("pack-scan"),
             )
             .child(
-                Button::new("Commit")
-                    .variant(ButtonVariant::Submit)
+                Button::new("Create scenario")
+                    .variant(if ready_to_commit {
+                        ButtonVariant::Submit
+                    } else {
+                        ButtonVariant::Outline
+                    })
                     .disabled(!ready_to_commit)
                     .help(if s.pack_session.is_none() {
-                        "Scan first"
+                        "Check the file first"
                     } else {
                         "Keep at least one item and fix any problems"
                     })
@@ -168,13 +214,13 @@ pub fn page(s: &Studio, k: &Kit) -> (El, El, El) {
         body = body.child(shell::kicker(
             k,
             &format!(
-                "Review · {} of {} kept{}",
+                "2 · Check what was found · {} of {} kept{}",
                 accepted,
                 session.rows.len(),
                 if session.validation_ok {
                     ""
                 } else {
-                    " · fix before commit"
+                    " · fix the problems first"
                 }
             ),
         ));
@@ -576,7 +622,7 @@ impl Studio {
 
     pub fn commit_pack(&mut self) {
         let Some(session) = self.pack_session.clone() else {
-            self.status = "Scan first, then Commit.".into();
+            self.status = "Check the file first, then create the scenario.".into();
             return;
         };
         let payload = serde_json::json!({
@@ -595,7 +641,7 @@ impl Studio {
                                 .collect::<Vec<_>>()
                                 .join("; ")
                         })
-                        .unwrap_or_else(|| "Commit failed.".into());
+                        .unwrap_or_else(|| "The scenario could not be created.".into());
                     self.status = issues;
                     return;
                 }
@@ -652,7 +698,7 @@ impl PackSession {
             return Err(result
                 .get("error")
                 .and_then(|v| v.as_str())
-                .unwrap_or("Scan failed.")
+                .unwrap_or("The file could not be read.")
                 .to_string());
         }
         let queue = result.get("queue").cloned().unwrap_or(Value::Null);

@@ -277,6 +277,11 @@ fn seen(state: &State, actor: &str) -> bool {
 
 /// How many foes still stand beside this character.
 pub(crate) fn foes_near(book: &Journeys, state: &State, actor: &str) -> usize {
+    foes_beside(book, state, actor).len()
+}
+
+/// Those foes, by id.
+pub(crate) fn foes_beside(book: &Journeys, state: &State, actor: &str) -> Vec<String> {
     let place = place_of(book, state, actor);
     let cast = state.get("cast").and_then(Value::as_object);
     (cast.into_iter().flatten())
@@ -286,7 +291,8 @@ pub(crate) fn foes_near(book: &Journeys, state: &State, actor: &str) -> usize {
                 && !is_out(state, id)
                 && place_of(book, state, id) == place
         })
-        .count()
+        .map(|(id, _)| id.clone())
+        .collect()
 }
 
 /// The next foe beside this character that has moves and has not acted.
