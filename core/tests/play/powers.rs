@@ -286,6 +286,26 @@ fn a_design_is_worked_out_once_and_used_again() {
 }
 
 #[test]
+fn nobody_keeps_more_designs_than_there_is_room_for() {
+    let mut section = spells();
+    section["crafts"][0]["works_out"] = json!({"label": "Work one out"});
+    let table = open(section, Dice::from([]));
+    for n in 0..40 {
+        table.play(
+            "ada",
+            "work-spell",
+            &["Mend", "A lot", &format!("Mend {n}")],
+        );
+    }
+    assert_eq!(
+        table.offer("ada", "work-spell")["blocked"],
+        "You can keep no more of these"
+    );
+    table.refuses(|| table.play("ada", "work-spell", &[]));
+    assert!(!table.blocked("bo", "work-spell"));
+}
+
+#[test]
 fn the_gm_has_to_agree_to_what_the_author_marked() {
     for yes in [true, false] {
         let table = open(spells(), Dice::from([20]));

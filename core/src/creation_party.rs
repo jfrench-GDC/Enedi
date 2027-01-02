@@ -29,14 +29,21 @@ pub(crate) fn keeps_dice(plan: &Value) -> bool {
     rows(plan, "sections").iter().any(|row| row["once"] == true)
 }
 
+/// The seat of a row of the party. One without an id goes by its name.
+fn seated(row: &Value) -> &str {
+    match word(row, "id") {
+        "" => word(row, "name"),
+        id => id,
+    }
+}
+
 /// The form this seat fills in, with everyone else at the table on it.
 pub(crate) fn plan_for(campaign: &Value, seat: &str) -> Value {
     let mut plan = campaign["making"]["plan"].clone();
     let party = rows(&campaign["scenario"], "party")
         .iter()
         .filter_map(|row| {
-            let id = Some(word(row, "id")).filter(|id| !id.is_empty());
-            let id = id.unwrap_or_else(|| word(row, "name"));
+            let id = seated(row);
             (id != seat).then(|| json!({"id": id, "label": named(row, "name")}))
         });
     let party: Vec<Value> = party.collect();
@@ -147,7 +154,7 @@ fn others<'a>(campaign: &'a Value, seat: &str) -> Vec<(&'a str, &'a Value)> {
     let party = rows(&campaign["scenario"], "party").iter();
     party
         .filter(|row| {
-            let id = word(row, "id");
+            let id = seated(row);
             id != seat && !made[id].is_null()
         })
         .map(|row| (word(row, "name"), row))

@@ -933,5 +933,9 @@ mod tests {
         );
         assert_eq!(read("cy", "player"), ("open".into(), json!({})));
         assert_eq!(read("", "gm").0, "open pact grudge gone");
+        // The answer to a command carries the same state.
+        let sent = crate::session_host::visible_result(&campaign, &campaign, "cy", "player");
+        let bonds = sent["session"]["journey"]["bonds"].as_array().unwrap();
+        assert_eq!(bonds.len(), 1, "{sent}");
     }
 }

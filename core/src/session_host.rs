@@ -2865,7 +2865,7 @@ fn refuse_bound_connection(
     }
 }
 
-fn visible_result(applied: &Value, campaign: &Value, seat: &str, role: &str) -> Value {
+pub(crate) fn visible_result(applied: &Value, campaign: &Value, seat: &str, role: &str) -> Value {
     if role == "gm" {
         return applied.clone();
     }
@@ -2875,6 +2875,7 @@ fn visible_result(applied: &Value, campaign: &Value, seat: &str, role: &str) -> 
     crate::questions::hide(&mut result, seat);
     crate::scoring::hide(&mut result);
     crate::teams::hide(&mut result, campaign, seat);
+    crate::bonds::hide(&mut result, campaign, seat);
     crate::commitments::hide(&mut result, seat);
     crate::selection::hide(&mut result, seat);
     hide_piles(&mut result, campaign, seat);
