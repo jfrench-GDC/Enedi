@@ -466,12 +466,16 @@ fn browser(s: &Studio, k: &Kit, world: &Value) -> El {
                 .child(line(k, &st(prompt, "actor")))
                 .child(line(k, &st(prompt, "prompt")));
             if let Some(options) = prompt["allowed"].as_array().filter(|a| !a.is_empty()) {
-                for value in options {
+                for option in options {
+                    // An answer can carry a name of its own.
+                    let value = option.get("value").unwrap_or(option);
+                    let name = option.get("label").unwrap_or(value);
+                    let name = name
+                        .as_str()
+                        .map_or_else(|| name.to_string(), str::to_string);
                     decision = decision.child(act(
                         k,
-                        &value
-                            .as_str()
-                            .map_or_else(|| value.to_string(), str::to_string),
+                        &name,
                         format!("{key}-{value}"),
                         json!({"op":"procedure_answer","decision":token,"value":value}),
                     ));

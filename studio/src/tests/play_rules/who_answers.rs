@@ -16,9 +16,14 @@ fn choose(rt: &mut Runtime<Studio>, key: &str, id: &str) {
 
 /// Reach a control with the Tab key alone, and press it.
 fn by_keyboard(rt: &mut Runtime<Studio>, key: &str) {
+    by_key(rt, key, rune::Key::Enter);
+}
+
+/// The same with another key. A button takes the space bar.
+pub(super) fn by_key(rt: &mut Runtime<Studio>, key: &str, with: rune::Key) {
     for _ in 0..400 {
         if rt.presented_focus_key() == Some(key) {
-            press(rt, rune::Key::Enter);
+            press(rt, with);
             settle(rt);
             return;
         }

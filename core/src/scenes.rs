@@ -18,7 +18,7 @@ use crate::journeys::{Check, Cost, Effect, Journeys, Need};
 /// How long a player's words may be, and how many rulings a table keeps.
 const WORDS: i64 = 240;
 const KEPT: usize = 60;
-/// The answer that turns an attempt down, and the one that walks away from it.
+/// The answer that turns an attempt down or walks away from it.
 pub(crate) const NO: &str = "no";
 
 /// Who decides which test an attempt takes, how hard it is and what is at stake.
@@ -206,8 +206,8 @@ fn options<'a>(rows: impl Iterator<Item = (&'a String, String)>) -> Vec<Value> {
         .collect()
 }
 
-/// One of the questions that settle an attempt, as a `choice` step. `None` when
-/// there is only one answer, which then stands.
+/// One of the questions that settle an attempt, as a `choice` step, or the only
+/// answer there is, which then stands.
 pub(crate) enum Put {
     Ask(Value),
     Stands(String),

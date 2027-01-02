@@ -817,7 +817,118 @@
       ],
       "cards": {
         "face_down": []
-      }
+      },
+      "attempts": [
+        {
+          "id": "improvise",
+          "label": "Try something else",
+          "ruled": "next",
+          "kept": true,
+          "needs": [
+            {
+              "is": "resource",
+              "resource": "actions",
+              "at_least": 1
+            }
+          ],
+          "tests": [
+            {
+              "id": "nerve",
+              "label": "Nerve, with your resolve",
+              "check": {
+                "dice": {
+                  "count": 1,
+                  "sides": 6
+                },
+                "plus": [
+                  "resolve"
+                ],
+                "against": 5
+              }
+            },
+            {
+              "id": "force",
+              "label": "Force, with your effort",
+              "check": {
+                "dice": {
+                  "count": 1,
+                  "sides": 6
+                },
+                "plus": [
+                  "effort"
+                ],
+                "against": 5
+              }
+            }
+          ],
+          "levels": [
+            {
+              "id": "fair",
+              "label": "Fair",
+              "against": 5
+            },
+            {
+              "id": "desperate",
+              "label": "Desperate",
+              "against": 7
+            }
+          ],
+          "stakes": [
+            {
+              "id": "breath",
+              "label": "You win back one resolve, or the alarm rises by one",
+              "cost": [
+                {
+                  "resource": "actions",
+                  "amount": 1
+                }
+              ],
+              "success": [
+                {
+                  "do": "change",
+                  "resource": "resolve",
+                  "by": 1
+                }
+              ],
+              "failure": [
+                {
+                  "do": "clock",
+                  "track": "alarm",
+                  "by": 1
+                }
+              ]
+            },
+            {
+              "id": "mark",
+              "label": "You settle the mark at once, or the alarm rises by two",
+              "cost": [
+                {
+                  "resource": "actions",
+                  "amount": 1
+                },
+                {
+                  "resource": "effort",
+                  "amount": 1
+                }
+              ],
+              "success": [
+                {
+                  "do": "clock",
+                  "track": "settled",
+                  "by": 1
+                }
+              ],
+              "failure": [
+                {
+                  "do": "clock",
+                  "track": "alarm",
+                  "by": 2
+                }
+              ]
+            }
+          ]
+        }
+      ]
     },
     "tracks": [
       {
