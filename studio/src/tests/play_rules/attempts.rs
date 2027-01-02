@@ -62,6 +62,7 @@ fn a_new_attempt_is_ready_for_a_gm_and_the_author_can_play_both_sides() {
     // One test, so the other answer turns it down. Then Hard is ruled.
     a.click("play-try-gm-1");
     assert!(!a.shows("play-try-gm"));
+    assert!(told(&a).ends_with("That was ruled out."), "{}", told(&a));
     say(&mut a, "I climb it again");
     a.click("play-try-gm-0");
     a.click("play-try-gm-1");

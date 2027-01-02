@@ -2773,6 +2773,7 @@ fn tell(
     let Some((mut desk, _)) = table(s, &doc) else {
         return;
     };
+    let asked = desk.asking().is_some();
     let told = match act(&mut desk) {
         Ok(told) => {
             let mut lines = vec![label.to_string()];
@@ -2795,6 +2796,12 @@ fn tell(
             keep_table(s, &doc.to_string(), &desk);
             s.drafts.remove(written);
             lines.join("\n")
+        }
+        // The rules called it off after an answer, so its question is gone too.
+        Err(reason) if asked && desk.asking().is_none() => {
+            keep_table(s, &doc.to_string(), &desk);
+            s.drafts.remove(written);
+            format!("{label}\n{reason}.")
         }
         Err(reason) => format!("{label}\nRefused: {reason}. Nothing changed."),
     };

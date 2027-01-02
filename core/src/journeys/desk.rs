@@ -237,7 +237,6 @@ impl Desk {
         session.map_or(Value::Null, |session| session["seating"]["turn"].clone())
     }
 
-    /// The seat's own screen: its offers, balances, piles and journey.
     /// What waits for the GM: the question, and each answer by the name it has.
     pub fn gm_asked(&self) -> Option<(String, Vec<(String, Value)>)> {
         let pause = &self.open.as_ref()?["pause"];
@@ -269,6 +268,7 @@ impl Desk {
         self.apply(session, command, &acting)
     }
 
+    /// The seat's own screen: its offers, balances, piles and journey.
     pub fn panel(&self, actor: &str) -> Result<Value, String> {
         let shown = crate::offers::offers(&self.view(actor).to_string())?;
         serde_json::from_str(&shown).map_err(|err| err.to_string())
@@ -334,15 +334,15 @@ impl Desk {
         )?)?;
         self.bench.keep(&body);
         match body["status"].as_str().unwrap_or("") {
-            // Called off. What it had taken is back, and the table goes on.
+            // Called off, so the question is over and the table goes on.
             "cancelled" => {
                 if let Some(state) = body["receipt"]["state"].as_object() {
                     self.state = state.clone();
                 }
                 self.open = None;
                 self.asked = Value::Null;
-                let why = body["reason"].as_str().filter(|why| *why != "cancelled");
-                told.says = vec![why.unwrap_or("Called off").into()];
+                let why = body["reason"].as_str().unwrap_or("cancelled");
+                return Err(why.into());
             }
             "completed" | "ticked" => {
                 if let Some(state) = body["receipt"]["state"].as_object() {
