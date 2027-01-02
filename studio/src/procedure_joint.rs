@@ -155,8 +155,14 @@ impl Editor<'_> {
     /// The questions a step that goes through answers can name.
     fn readable(&self, known: &Bindings) -> Vec<Value> {
         let mut found = self.questions(known);
-        let kept = self.kept().into_iter();
-        found.extend(kept.filter(|step| !known.contains_key(through(step, "as"))));
+        // A kept set can still be gone through while sealed, even when its name
+        // is already bound for another result.
+        let kept: Vec<_> = self
+            .kept()
+            .into_iter()
+            .filter(|step| !found.contains(step))
+            .collect();
+        found.extend(kept);
         found
     }
 

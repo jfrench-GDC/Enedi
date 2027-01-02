@@ -147,3 +147,49 @@ fn a_blank_book_plans_moves_and_opens_them_one_by_one() {
         assert!(!heard.contains(": Refuse"), "{heard}");
     });
 }
+
+#[test]
+fn a_kept_question_stays_offered_when_another_result_shares_its_name() {
+    let mut a = asking();
+    let at = steps(&a).as_array().map_or(0, Vec::len);
+    let ask = format!("{AT}/steps/{at}");
+    let rt = &mut a.0;
+    choose(rt, &format!("{AT}/add-step"), "choice");
+    press_on(rt, &format!("engine-step-{at}"));
+    choose(rt, &format!("{ask}/participant"), "others");
+    press_on(rt, &format!("{ask}/sealed"));
+    choose(rt, &format!("{ask}/sealed/keep"), "keep");
+    let question = steps(&a)[at]["as"].as_str().unwrap().to_owned();
+
+    let rt = &mut a.0;
+    press_on(rt, "engine-proc-back");
+    press_on(rt, "procedure-create");
+    press_on(rt, "engine-tab-steps");
+    let later = "w3-asking-action-2";
+    choose(rt, &format!("{later}/add-step"), "set");
+    let saved = a.doc()["procedures"][1]["steps"].clone();
+    let stored = saved
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|step| step["op"] == "set")
+        .unwrap();
+    assert_eq!(stored["name"], question, "{saved}");
+    let rt = &mut a.0;
+    choose(rt, &format!("{later}/add-step"), "each_answer");
+    let saved = a.doc()["procedures"][1]["steps"].clone();
+    let each = saved
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|step| step["op"] == "each_answer")
+        .unwrap();
+    assert_eq!(saved[each]["asked"], question, "{saved}");
+    let rt = &mut a.0;
+    press_on(rt, &format!("engine-step-{each}"));
+    press_on(rt, &format!("{later}/steps/{each}/asked"));
+    assert!(
+        a.shows(&format!("{later}/steps/{each}/asked/{question}")),
+        "the kept question should still be offered"
+    );
+}
