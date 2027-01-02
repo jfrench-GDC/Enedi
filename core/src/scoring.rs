@@ -423,8 +423,8 @@ fn listed(names: &[&str]) -> String {
 /// What one seat reads of the score, or whoever runs the table, who sees every
 /// line, when there is no seat. `sheet` is the score now, or the final one.
 /// A line that others keep hidden is left out of their total while play goes on.
-/// Once the game is over every total is whole, and a line kept secret has a
-/// share in it without its name.
+/// Once the game is over every total is whole, and a line kept secret shows only
+/// as the difference it makes, which can be less where it took the place of a line.
 pub fn shown(
     document: &Value,
     kept: &Value,
@@ -476,7 +476,7 @@ pub fn shown(
             let whole = row["total"].as_i64().unwrap_or(0);
             let points = whole.saturating_sub(total);
             total = whole;
-            parts.push(json!({"label": "Kept secret", "points": points}));
+            parts.push(json!({"label": "Difference made by secrets", "points": points}));
         }
         let mut told =
             json!({"id": id, "name": name_of(id, names), "total": total, "parts": parts});
@@ -854,8 +854,8 @@ mod tests {
             let now = sheet(&book, &seats);
             let bo = |kept: &Value, seat| {
                 let told = shown(&book, kept, &now, &Value::Null, seat);
-                let rows = told["rows"].as_array().unwrap().iter();
-                rows.cloned().find(|row| row["id"] == "bo").unwrap()
+                let mut rows = told["rows"].as_array().unwrap().iter();
+                rows.find(|row| row["id"] == "bo").unwrap().clone()
             };
             let open = json!([{"label": "Open", "points": 2}]);
             let told = bo(&Value::Null, Some("ada"));
@@ -867,7 +867,14 @@ mod tests {
             let told = bo(&kept, Some("ada"));
             assert_eq!(told["total"], 5);
             let names = told["parts"][1]["label"].clone();
-            assert_eq!(names, if secret { "Kept secret" } else { "Shut" });
+            assert_eq!(
+                names,
+                if secret {
+                    "Difference made by secrets"
+                } else {
+                    "Shut"
+                }
+            );
             assert_eq!(told["parts"][0]["spare"] == true, !secret);
         }
     }

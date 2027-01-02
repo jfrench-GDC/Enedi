@@ -210,7 +210,10 @@ fn a_hidden_line_comes_out_at_the_end_and_a_secret_one_keeps_its_name() {
         let parts = parts.rows().iter().filter(|part| part["points"] != 0);
         list(parts.map(|part| json!([part["label"], part["points"]])))
     };
-    assert_eq!(parts("bo"), json!([["The pact", 1], ["Kept secret", 10]]));
+    assert_eq!(
+        parts("bo"),
+        json!([["The pact", 1], ["Difference made by secrets", 10]])
+    );
     assert_eq!(parts("ada"), json!([["The pact", 1], ["The plot", 10]]));
     table.proof();
 }
