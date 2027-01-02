@@ -1588,6 +1588,14 @@ fn listed(s: &Studio, scene: &crate::model::Scenario) -> Option<Vec<Note>> {
 }
 
 /// What one row says: its name, a line about it, and its kind at the end.
+/// The label of the kind the author chose for an item, if it is one its tab offers.
+pub(crate) fn kind_word(item: &crate::model::Item) -> Option<String> {
+    item.kinds()
+        .iter()
+        .find(|(id, _)| *id == item.kind)
+        .map(|(_, label)| (*label).to_owned())
+}
+
 fn row_words(scene: &crate::model::Scenario, note: &Note) -> (String, String, String) {
     let kind = note.kind.to_owned();
     match &note.press {
@@ -1618,14 +1626,7 @@ fn row_words(scene: &crate::model::Scenario, note: &Note) -> (String, String, St
             };
             let about = item.map(|item| brief(&item.note)).unwrap_or_default();
             // The kind the author chose: a clue, a document, a weapon.
-            let kind = item
-                .and_then(|item| {
-                    item.kinds()
-                        .iter()
-                        .find(|(id, _)| *id == item.kind)
-                        .map(|(_, label)| (*label).to_owned())
-                })
-                .unwrap_or(kind);
+            let kind = item.and_then(kind_word).unwrap_or(kind);
             (note.title.clone(), join_words(&at, &about), kind)
         }
         // A fact has no name of its own, so its text leads.

@@ -202,6 +202,13 @@ fn start_button(s: &Studio, k: &Kit) -> El {
         !(scene.is_none() || missing_file || starting),
         |s: &mut Studio| s.play_table(),
     )
+    .help(if missing_file {
+        "No scenario file"
+    } else if scene.is_none() {
+        "Choose a scenario first"
+    } else {
+        "Start or resume"
+    })
 }
 
 fn table_options(s: &Studio, k: &Kit) -> El {
