@@ -10518,6 +10518,47 @@ mod tests {
     }
 
     #[test]
+    fn the_full_skill_list_narrows_by_name() {
+        let mut rt = studio();
+        rt.state.surface = model::Surface::Desk;
+        rt.state.table_state = Some(serde_json::json!({
+            "pc":{"id":"finder","name":"Finder","skills":{
+                "Listen":45,"Library Use":70,"Dodge":30,"Spot Hidden":20,"Psychology":25,
+                "Stealth":35,"Persuade":40,"Medicine":66,"History":55,"Charm":5}},
+            "system":{"id":"house","family":"brp","sheet":"percentile",
+                "layout":{"player":{"play":["actions"]}}}
+        }));
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(
+            rt.find("checks-find").is_none(),
+            "the short list needs no find box"
+        );
+        click(&mut rt, "checks-more");
+        assert!(rt.find("checks-find").is_some());
+        assert!(rt.find("check-charm").is_some());
+        rt.state.set_draft("desk-checks-find", "li");
+        rt.invalidate();
+        rt.frame(0.0);
+        for (skill, shown) in [("listen", true), ("library-use", true), ("charm", false)] {
+            assert_eq!(
+                rt.find(&format!("check-{skill}")).is_some(),
+                shown,
+                "{skill}"
+            );
+        }
+        rt.state.set_draft("desk-checks-find", "zz");
+        rt.invalidate();
+        rt.frame(0.0);
+        assert!(rt.find("checks-none").is_some());
+        assert!(
+            rt.find("checks-more").is_some(),
+            "the way back stays on show"
+        );
+        click(&mut rt, "checks-more");
+    }
+
+    #[test]
     fn quorum_rail_shows_ledger_pulse_and_gated_protocol_moves() {
         let mut rt = studio();
         rt.state.surface = model::Surface::Desk;
