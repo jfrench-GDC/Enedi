@@ -44,7 +44,11 @@ fn key_of(node: &Value) -> String {
 fn put_to(step: &mut serde_json::Map<String, Value>, who: &str) {
     let ruled = step.get("participant").is_some_and(|seat| seat == "gm");
     if who == "gm" || who.is_empty() {
-        step.remove("sealed");
+        // One player picks from a list again, whatever each of them gave before.
+        if step.contains_key("sealed") {
+            joint::give(step, "one");
+            step.remove("sealed");
+        }
     }
     if who == "gm" {
         step.remove("ask");
@@ -351,4 +355,25 @@ fn named_answers(step: &Value) -> Vec<(String, String)> {
             ))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_secret_number_put_back_to_one_player_has_answers_again() {
+        for who in ["", "gm", "next"] {
+            let mut step = json!({"op": "choice", "as": "bid", "type": "boolean",
+                "prompt": "Bid", "ask": {"who": "everyone"}, "sealed": {},
+                "options": [{"id": "accept", "label": "Accept", "value": true}]});
+            let row = step.as_object_mut().unwrap();
+            joint::give(row, "number");
+            put_to(row, who);
+            let sealed = who == "next";
+            assert_eq!(row.contains_key("sealed"), sealed, "{who}: {row:?}");
+            let listed = row.get("options").is_some_and(Value::is_array);
+            assert_eq!(listed, !sealed, "{who}: {row:?}");
+        }
+    }
 }

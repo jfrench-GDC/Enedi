@@ -46,7 +46,7 @@ fn gives(step: &Value) -> &'static str {
 }
 
 /// Change what a player gives, and drop what the new kind has no use for.
-fn give(step: &mut serde_json::Map<String, Value>, kind: &str) {
+pub(super) fn give(step: &mut serde_json::Map<String, Value>, kind: &str) {
     let Some(sealed) = step.get_mut("sealed").and_then(Value::as_object_mut) else {
         return;
     };
@@ -134,14 +134,20 @@ impl Editor<'_> {
     /// The questions whose answers these steps can read, as the steps before them
     /// left things.
     pub(super) fn questions(&self, known: &Bindings) -> Vec<Value> {
+        let kept = self.kept();
         let mut found = vec![];
         let steps = self.proc["steps"].as_array().map(Vec::as_slice);
         all_steps(steps.unwrap_or_default(), &mut |step| {
             if step["op"] == "choice" && step["ask"].is_object() && !commitments::keeps(step) {
                 found.push(step.clone());
             }
+            // Answers that were kept can be read from where they are opened.
+            if step["op"] == "unseal" {
+                let opened = |asked: &&Value| asked["as"] == step["asked"];
+                let asked = kept.iter().find(opened).cloned();
+                found.extend(asked.filter(|asked| !found.contains(asked)));
+            }
         });
-        found.extend(self.kept());
         found.retain(|step| known.contains_key(through(step, "as")));
         found
     }
