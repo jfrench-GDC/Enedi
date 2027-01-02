@@ -32,11 +32,12 @@ fn book() -> Value {
                      ]},
                     {"id": "rest", "label": "Rest", "actor": "self", "player_action": true, "inputs": [],
                      "cost": [{"resource": "coins", "amount": 1}],
-                     "steps": [{"op": "adjust", "resource": "vigour", "by": {"lit": 1}}]}
+                     "steps": [{"op": "adjust", "resource": "vigour", "amount": {"lit": 1}}]}
                 ],
                 "journeys": {
                     "version": 1,
                     "travel": {"start": "gate"},
+                    "cards": {"draws": []},
                     "items": [{"id": "hammer", "label": "Hammer"}, {"id": "ribbon", "label": "Ribbon"}],
                     "alarms": [{"id": "late", "label": "Late", "track": "watch", "at": 4,
                         "gives": [{"do": "change", "resource": "vigour", "by": -1}]}],
@@ -215,6 +216,7 @@ fn an_edit_that_fits_nothing_is_refused() {
         json!({}),
         json!({"remove": "procedures.nobody"}),
         json!({"remove": "offers.rest"}),
+        json!({"remove": "journeys.cards"}),
         json!({"set": "/mechanics/nowhere/deep", "value": 1}),
         json!({"set": "/mechanics/procedures/resources/9", "value": {}}),
         json!({"set": "/mechanics/difficulty"}),
@@ -259,6 +261,59 @@ fn one_definition_tells_both_sides() {
         ways,
         BTreeSet::from(["offers.travel-gate-yard", "offers.travel-yard-gate"])
     );
+}
+
+#[test]
+fn another_source_for_an_input_is_a_change() {
+    let inputs = "/mechanics/procedures/procedures/1/inputs";
+    let taken = |name: &str| json!([{"name": "many", "type": "number", "source": {"ref": name}}]);
+    let one = propose(
+        &book(),
+        &json!({"set": inputs, "value": taken("resource.coins")}),
+    )
+    .unwrap();
+    let change = set(&one, inputs, taken("resource.dust"));
+    assert_eq!(change.changed, ["procedures.rest"]);
+    assert!(found(&change, "offers.rest").is_some());
+}
+
+#[test]
+fn a_bonus_for_every_roll_reaches_what_rolls_and_not_the_other_rules() {
+    let attack = "/mechanics/procedures/journeys/fight/attacks/0/bonuses";
+    let raised = propose(&book(), &json!({"set": attack, "value": [{"by": 1}]})).unwrap();
+    let change = impact(&book(), &raised);
+    assert!(found(&change, "procedures.try").is_some(), "{change:#?}");
+    assert!(found(&change, "procedures.rest").is_none());
+
+    // An item that raises one rule and allows another is not spread between them.
+    let item = "/mechanics/procedures/journeys/items/1";
+    let ribbon = json!({"id": "ribbon", "label": "Ribbon", "grants": ["rest"],
+        "bonuses": [{"to": "try", "by": 1}]});
+    let worn = propose(&book(), &json!({"set": item, "value": ribbon})).unwrap();
+    let sides = "/mechanics/procedures/procedures/0/steps/0/sides";
+    let change = set(&worn, sides, json!(12));
+    assert!(found(&change, "journeys.items.ribbon").is_some());
+    assert!(found(&change, "offers.rest").is_none(), "{change:#?}");
+}
+
+#[test]
+fn roads_between_places_with_dashes_keep_their_own_field() {
+    let mut book = book();
+    book["world"]["places"] = json!({
+        "gate": {"name": "Gate", "connections": ["old-yard"]},
+        "gate-old": {"name": "Old gate", "connections": ["yard"]},
+        "yard": {"name": "Yard"}, "old-yard": {"name": "Old yard"}
+    });
+    let index = Index::of(&book);
+    let from = |key: &str| -> BTreeSet<&str> {
+        let links = index
+            .links()
+            .filter(|link| link.how == How::Offers && link.from == key);
+        links.map(|link| link.to.as_str()).collect()
+    };
+    assert!(from("world.places.gate").contains("offers.travel-old-yard-gate"));
+    assert!(!from("world.places.gate").contains("offers.travel-yard-gate-old"));
+    assert!(from("world.places.gate-old").contains("offers.travel-yard-gate-old"));
 }
 
 #[test]

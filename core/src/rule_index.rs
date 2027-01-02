@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
-use crate::rule_words::plain;
+use crate::rule_words::DRESS;
 use crate::{journeys, procedure_diagnose};
 
 /// How one definition uses another. The first named is the one that uses.
@@ -168,6 +168,36 @@ fn named<'a>(node: &'a Value, key: &str) -> Option<&'a str> {
 fn under(path: &str, part: impl std::fmt::Display) -> String {
     let part = part.to_string().replace('~', "~0").replace('/', "~1");
     format!("{path}/{part}")
+}
+
+/// A definition without its names and credits. An input's `source` says which
+/// number it reads, so that one stays, and only a credit goes.
+fn plain(value: &Value) -> Value {
+    let Value::Object(map) = value else {
+        return match value {
+            Value::Array(rows) => rows.iter().map(plain).collect(),
+            other => other.clone(),
+        };
+    };
+    let kept = map.iter().filter(|(key, value)| {
+        !DRESS.contains(&key.as_str()) || (*key == "source" && value.is_object())
+    });
+    Value::Object(
+        kept.map(|(key, value)| (key.clone(), plain(value)))
+            .collect(),
+    )
+}
+
+/// Whether a roll is raised by a bonus that names no rule, anywhere below.
+fn raises_every_roll(node: &Value) -> bool {
+    match node {
+        Value::Object(map) => {
+            rows(node, "bonuses").any(|(_, bonus)| named(bonus, "to").is_none())
+                || map.values().any(raises_every_roll)
+        }
+        Value::Array(list) => list.iter().any(raises_every_roll),
+        _ => false,
+    }
 }
 
 fn parts(pointer: &str) -> Vec<String> {
@@ -338,9 +368,10 @@ impl Index {
         let mut queue: VecDeque<&str> = roots.iter().copied().collect();
         while let Some(at) = queue.pop_front() {
             let root = roots.contains(at);
-            // An item whose action changed does not change its other actions.
+            // An item whose action changed does not change its other actions, and
+            // neither does a rule that only writes a changed number.
             let holder = came.get(at).is_some_and(|(_, link)| {
-                link.from == at && matches!(link.how, How::Unlocks | How::Shows)
+                link.from == at && matches!(link.how, How::Unlocks | How::Shows | How::Changes)
             });
             let back = used.get(at).unwrap_or(&none).iter();
             let back = back
@@ -369,7 +400,8 @@ impl Index {
             .chain(order.iter().map(|(key, _)| *key))
             .filter(|key| {
                 !came.get(key).is_some_and(|(_, link)| {
-                    link.from == *key && matches!(link.how, How::Unlocks | How::Shows)
+                    link.from == *key
+                        && matches!(link.how, How::Unlocks | How::Shows | How::Changes)
                 })
             })
             .collect();
@@ -476,6 +508,10 @@ pub fn propose(book: &Value, edit: &Value) -> Result<Value, String> {
     let entry = (index.entry(key))
         .filter(|entry| entry.kind != "offers" && !entry.paths.is_empty())
         .ok_or("Nothing in this book has that name")?;
+    if entry.kind == "cards_setup" {
+        // Its place in the book holds the actions of the piles too.
+        return Err("Change how the piles open one field at a time".into());
+    }
     for pointer in &entry.paths {
         let (home, field) = pointer.rsplit_once('/').unwrap_or(("", pointer));
         let field = parts(&format!("/{field}")).remove(0);
@@ -568,7 +604,9 @@ fn faults(book: &Value, index: &Index) -> Vec<Break> {
         })
         .collect();
     for gone in &index.missing {
-        let told = |fault: &Break| gone.path.starts_with(&fault.path);
+        // The checker points at the field or at what holds it.
+        let holder = gone.path.rsplit_once('/').map_or("", |(holder, _)| holder);
+        let told = |fault: &Break| fault.path == gone.path || fault.path == holder;
         if out
             .iter()
             .any(|fault| fault.key == gone.from && told(fault))
@@ -1357,7 +1395,7 @@ impl Reader {
         let doc = homes.document;
         let play = &document["journeys"];
         self.offer_rows(book, document);
-        self.every_roll(play);
+        self.every_roll(book, play);
 
         for (at, row) in rows(document, "procedures") {
             let from = format!("procedures.{}", named(row, "id").unwrap_or(""));
@@ -1478,13 +1516,8 @@ impl Reader {
 
     /// Bonuses that name no rule raise every roll. Without one there is no need
     /// to say that a rule rolls.
-    fn every_roll(&mut self, play: &Value) {
-        let raised = ["climates", "statuses", "tokens", "items"]
-            .iter()
-            .flat_map(|list| rows(play, list))
-            .flat_map(|(_, row)| rows(row, "bonuses"))
-            .any(|(_, bonus)| named(bonus, "to").is_none());
-        if raised {
+    fn every_roll(&mut self, book: &Value, play: &Value) {
+        if raises_every_roll(play) || raises_every_roll(&book["world"]["places"]) {
             self.index.entries.insert(
                 ROLLS.into(),
                 Entry {
@@ -1531,7 +1564,16 @@ impl Reader {
         let from = named(&row["journey"], "from").unwrap_or("");
         let key = match row["journey"]["kind"].as_str() {
             None => format!("procedures.{id}"),
-            Some("travel") => return self.way(book, from),
+            Some("travel") => {
+                let guard = &row["available"];
+                let guard = if guard["journey"].is_null() {
+                    &guard["all"][0]
+                } else {
+                    guard
+                };
+                let at = guard["journey"]["scope"]["at"].as_str().unwrap_or("");
+                return self.way(book, from, at);
+            }
             Some("foe") => {
                 let foes = self.index.entries.values();
                 return foes
@@ -1564,7 +1606,7 @@ impl Reader {
 
     /// The connection behind one way out of a place. A way back is made from the
     /// connection of the other place.
-    fn way(&self, book: &Value, id: &str) -> Vec<(String, String)> {
+    fn way(&self, book: &Value, id: &str, at: &str) -> Vec<(String, String)> {
         let places = &book["world"]["places"];
         let edge = |from: &str, to: &str| {
             let found = rows(&places[from], "connections").find(|(_, edge)| {
@@ -1574,7 +1616,9 @@ impl Reader {
             found.map(|(at, _)| (format!("world.places.{from}"), under(&path, at)))
         };
         let ends = (id.match_indices('-')).map(|(at, _)| (&id[..at], &id[at + 1..]));
-        ends.filter(|(from, to)| places[*from].is_object() && places[*to].is_object())
+        // An id may hold a dash itself, so the place it leaves from decides.
+        ends.filter(|(from, _)| at.is_empty() || *from == at)
+            .filter(|(from, to)| places[*from].is_object() && places[*to].is_object())
             .find_map(|(from, to)| edge(from, to).or_else(|| edge(to, from)))
             .into_iter()
             .collect()

@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use crate::journeys;
 
 /// Fields that hold no rule: names, credits and pictures.
-const DRESS: &[&str] = &[
+pub(crate) const DRESS: &[&str] = &[
     "art", "credit", "group", "image", "label", "portrait", "source", "sources", "version",
 ];
 /// The lists of a procedure document that a procedure can name a row of.
@@ -292,7 +292,7 @@ fn mentioned(value: &Value, words: &mut BTreeSet<String>) {
 }
 
 /// A definition without its names and credits.
-pub(crate) fn plain(value: &Value) -> Value {
+fn plain(value: &Value) -> Value {
     match value {
         Value::Object(map) => map
             .iter()
