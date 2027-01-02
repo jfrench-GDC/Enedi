@@ -121,6 +121,14 @@ fn a_favour_broken_while_it_is_asked_for_goes_as_the_author_says() {
         hand(&table, "ada", "bo", json!({"amount": 2}), "h1");
         table.play("ada", ASK, &[]);
         hand(&table, "ada", "bo", json!({"end": true}), "h2");
+        // Losing some of what is over does not bring it back.
+        let _ = table.reply(
+            "gm",
+            "/api/gm/act",
+            Some(json!({"op": "bond", "bond": "favour",
+            "target": "ada", "about": "bo", "amount": 0, "command_id": "h3"})),
+        );
+        assert_eq!(read(&table, "bo"), json!([["Ada", "Bo", "over"]]));
         table.reload();
         answer(&table, "bo", "I will");
         let store = if falls { 5 } else { 7 };

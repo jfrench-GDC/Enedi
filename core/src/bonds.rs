@@ -352,6 +352,10 @@ pub(crate) fn change(
         rows.len() - 1
     });
     let tie = &mut rows[at];
+    // One that is over stays over until there is something to it again.
+    if tie.over && amount == 0 {
+        return;
+    }
     if tie.over || (was == 0 && amount > 0) {
         tie.left = row.lasts;
         if tie.over {
