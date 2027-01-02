@@ -95,6 +95,7 @@ mod table_cli;
 mod table_desk;
 mod table_seats;
 mod table_studio;
+mod teams_and_roles;
 mod tiny_test;
 mod trap;
 mod wave4_remaining;

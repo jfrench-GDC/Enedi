@@ -16,6 +16,13 @@ const ORDER: &[(&str, &str)] = &[
     ("rotate", "A new first player each round"),
     ("high", "Highest number first"),
     ("low", "Lowest number first"),
+    ("choosers", "Whoever chose the phase first"),
+];
+
+/// Whether a phase is part of every round.
+const WHEN: &[(&str, &str)] = &[
+    ("", "Every round"),
+    ("chosen", "Only when somebody chooses it"),
 ];
 
 /// When a phase of turns is over.
@@ -23,6 +30,7 @@ const UNTIL: &[(&str, &str)] = &[
     ("", "Each player has had a turn"),
     ("passed", "Every player has passed"),
     ("in_a_row", "All pass one after another"),
+    ("ended", "A rule ends it"),
 ];
 
 /// When the count of a kind of action starts again.
@@ -56,7 +64,16 @@ fn one_of(
             name,
             format!("{}-{part}", key_of(path)),
             on,
-            move |s| write(s, &to, (at > 0).then(|| json!(id))),
+            move |s| {
+                write(s, &to, (at > 0).then(|| json!(id)));
+                if let Some(phase) = to
+                    .strip_suffix("/until")
+                    .filter(|_| matches!(*id, "" | "ended"))
+                {
+                    // Nobody passes here, so nothing is left open after a pass.
+                    write(s, &format!("{phase}/after_pass"), None);
+                }
+            },
         ));
     }
     col()
@@ -166,7 +183,14 @@ fn phases(s: &Studio) -> Vec<Value> {
 }
 
 /// Keep these phases. A round with none is no round, so the book drops it.
-fn keep(s: &mut Studio, rows: Vec<Value>) {
+fn keep(s: &mut Studio, mut rows: Vec<Value>) {
+    if let Some(first) = rows.first_mut().and_then(Value::as_object_mut) {
+        // A round needs somewhere to begin, so its first phase is always played.
+        first.remove("when");
+        if first.get("order").is_some_and(|order| order == "choosers") {
+            first.remove("order");
+        }
+    }
     if rows.is_empty() {
         rewrite(s, "turns", None);
     } else {
@@ -213,6 +237,9 @@ fn order(s: &Studio, k: &Kit, doc: &Value, phase: &Value, path: &str) -> El {
     let mut line = row().w_full().gap(6.0).flex_wrap();
     for (id, name) in ORDER {
         if matches!(*id, "high" | "low") && first.is_none() && !ranked {
+            continue;
+        }
+        if *id == "choosers" && phase["when"] != "chosen" && now != *id {
             continue;
         }
         let by = match ranked {
@@ -279,17 +306,37 @@ fn card(
                 write(s, &to, Some(json!(id)));
                 if *id == "everyone" {
                     // Nobody waits for a turn here, so there is no order to keep.
-                    for part in ["order", "until"] {
+                    for part in ["order", "until", "after_pass"] {
                         write(s, &format!("{at_phase}/{part}"), None);
                     }
                 }
             },
         ));
     }
-    let mut body = pickers::card(k, &format!("{}. {name}", at + 1), &key_of(&path))
-        .child(typed(s, k, &format!("{path}/label"), "Name", name))
-        .child(paper::label(k, "Who acts"))
-        .child(acts);
+    let mut body = pickers::card(k, &format!("{}. {name}", at + 1), &key_of(&path)).child(typed(
+        s,
+        k,
+        &format!("{path}/label"),
+        "Name",
+        name,
+    ));
+    if at > 0 {
+        let now = phase["when"].as_str().unwrap_or("");
+        body = body.child(one_of(
+            k,
+            "When it is played",
+            &format!("{path}/when"),
+            WHEN,
+            now,
+        ));
+        if now == "chosen" {
+            body = body.child(paper::support(
+                k,
+                "Add the step Change whose turn comes next to an action, and have it choose this phase. However many players choose it, it is played once. A rule can ask who chose it, to give them a bonus.",
+            ));
+        }
+    }
+    body = body.child(paper::label(k, "Who acts")).child(acts);
     if who != "everyone" {
         body = body.child(order(s, k, doc, phase, &path));
         body = body.child(one_of(
@@ -316,6 +363,19 @@ fn card(
             k,
             "With none chosen, a player can take any action in this phase.",
         ));
+    if matches!(phase["until"].as_str(), Some("passed" | "in_a_row")) {
+        let chosen = ids(&phase["after_pass"]);
+        let (to, held) = (format!("{path}/after_pass"), chosen.clone());
+        body = body.child(chips(
+            k,
+            &to.clone(),
+            "Still open to a player who has passed",
+            open,
+            &chosen,
+            "No player actions yet. Add one on the Engine page.",
+            move |s, id| write(s, &to, toggle(&held, id)),
+        ));
+    }
     let mut line = row().w_full().gap(8.0).flex_wrap();
     for (words, id, to) in [
         ("Earlier", "up", at.checked_sub(1)),
@@ -353,16 +413,20 @@ fn card(
     body.child(line)
 }
 
-/// Keep one part of the setup. A book that says nothing about it keeps none.
 fn set_up(s: &mut Studio, part: &str, value: Option<Value>) {
-    let mut held = read(s, "setup");
+    keep_in(s, "setup", part, value);
+}
+
+/// Keep one part of a section. A book that says nothing in it keeps no section.
+pub(super) fn keep_in(s: &mut Studio, section: &str, part: &str, value: Option<Value>) {
+    let mut held = read(s, section);
     let steps: Vec<&str> = part.split('/').collect();
     put(&mut held, &steps, value);
     if let Some(parts) = held.as_object_mut() {
         parts.retain(|_, part| *part != json!({}) && *part != json!([]));
     }
     let kept = held.as_object().is_some_and(|parts| !parts.is_empty());
-    rewrite(s, "setup", kept.then_some(held));
+    rewrite(s, section, kept.then_some(held));
 }
 
 /// What a table needs before the first turn: players, variants and who starts.

@@ -22,6 +22,10 @@ pub fn offers(view: &str) -> Result<String, String> {
     if let Some(turn) = turn(view) {
         body["turn"] = turn.shown(&view["seats"]);
     }
+    if crate::teams::used(view) {
+        let actor = view["actor"].as_str().unwrap_or("");
+        body["table"] = json!(crate::teams::shown(view, &view["seating"], actor));
+    }
     serde_json::to_string(&body).map_err(|err| err.to_string())
 }
 
@@ -401,12 +405,13 @@ pub(crate) fn target_use(doc: &Value, row: &Value) -> TargetUse {
                 if op == Some("strike") {
                     usage.another = true;
                 }
-                if (matches!(op, Some("advance" | "condition" | "turn"))
+                if (matches!(op, Some("advance" | "condition" | "turn" | "seat"))
                     && node["target"] == "other")
+                    || (op == Some("seat") && (node["do"] == "give" || node["do"] == "take"))
                     || (op == Some("choice") && node["ask"]["who"] == "target")
                     || node["ref"]
                         .as_str()
-                        .is_some_and(|r| r.starts_with("aim.zone."))
+                        .is_some_and(|r| r.starts_with("aim.zone.") || r.starts_with("aim.seat."))
                 {
                     usage.another = true;
                 }
@@ -564,6 +569,9 @@ fn blocked(view: &Value, actor: &str, row: &Value) -> Result<String, String> {
     let alive = alive || (view["down"] == true && asks_about_health(view, row));
     if !present || kind != "pc" || !alive || view.get("ended") == Some(&json!(true)) {
         return Ok("Actor unavailable".into());
+    }
+    if !crate::teams::plays_on(&view["seating"], actor) {
+        return Ok(crate::teams::OUT.into());
     }
     let id = text(row.get("id"));
     if let Some(reason) = turn(view).and_then(|now| now.refuses(actor, &id, &view["seats"])) {
@@ -1174,7 +1182,7 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
             check_effect(view, step)?;
         } else if !matches!(
             op,
-            "roll" | "read" | "compare" | "set" | "commit" | "cancel" | "journey" | "turn"
+            "roll" | "read" | "compare" | "set" | "commit" | "cancel" | "journey" | "turn" | "seat"
         ) {
             return Err("This step needs another table adapter".into());
         }
@@ -1467,7 +1475,10 @@ fn resolve(view: &Value, actor: &str, row: &Value, reference: &str) -> Result<Va
     if let Some(name) = reference.strip_prefix("track.") {
         return Ok(json!(track_value(view, name)));
     }
-    Err(format!("missing reference {reference}"))
+    crate::teams::read(&view["seating"], reference, actor, "")
+        .or_else(|| turn(view)?.read(reference, actor))
+        .map(|number| json!(number))
+        .ok_or_else(|| format!("missing reference {reference}"))
 }
 
 fn calc(op: &str, args: &[Value], rounding: &str) -> Result<Value, String> {

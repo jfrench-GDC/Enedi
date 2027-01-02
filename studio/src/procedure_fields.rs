@@ -88,6 +88,7 @@ pub(super) const STEPS: &[(&str, &str)] = &[
     ("repeat", "Repeat some steps"),
     ("target", "Choose who a step is about"),
     ("turn", "Change whose turn comes next"),
+    ("seat", "Change a character's team, role or player"),
     ("commit", "Commit changes"),
     ("cancel", "Cancel the action"),
     ("emit", "Teach a fact or announce an event"),
@@ -256,6 +257,10 @@ pub(super) fn entries(op: &str) -> &'static [Entry] {
         "turn" => &[
             entry!("do", "What happens", Special),
             entry!("target", "Whose turn", Special),
+        ],
+        "seat" => &[
+            entry!("do", "What happens", Special),
+            entry!("target", "Which character", Special),
         ],
         "target" => &[
             entry!("who", "Choose", One(TARGETS)),
@@ -466,6 +471,7 @@ pub(super) fn fresh(
         "branch" => json!({"op":"branch", "when":literal("boolean",0), "then":[], "else":[]}),
         "repeat" => json!({"op":"repeat", "max":2, "steps":[]}),
         "turn" => json!({"op":"turn", "do":"again"}),
+        "seat" => json!({"op":"seat", "do":"out"}),
         "target" => json!({"op":"target", "as":name, "who":"self", "of":list}),
         "cancel" => json!({"op":"cancel", "refund":["cost", "staged"]}),
         "emit" => {
@@ -1294,7 +1300,8 @@ impl Editor<'_> {
                 panel
             }
             ("turn", "do") => self.turn_does(site, step, label),
-            ("turn", "target") => self.turn_of(site, step, label, known),
+            ("turn" | "seat", "target") => self.turn_of(site, step, label, known),
+            ("seat", "do") => self.seat_does(site, step, label),
             ("token_transfer", "to") | ("unlock", "target") => {
                 let mut people = character_seats(self.s);
                 people.insert(0, (String::new(), "The acting character".into()));

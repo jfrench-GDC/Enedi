@@ -383,3 +383,155 @@ fn each_kind_of_action_runs_out_and_a_must_is_not_paid_by_another() {
     assert_eq!(table.blocked("roar", "ada"), "");
     table.proof();
 }
+
+/// Everyone plans at once, and only what somebody planned is then played.
+fn expedition() -> Value {
+    let coin = |by: i64| adjust("coin", by, json!({}));
+    let plan = |phase: &str| json!([{"op": "turn", "do": "choose_phase", "phase": phase}]);
+    let dig = json!([
+        coin(1),
+        branch(ref_to("turn.chose"), json!([coin(2)]), json!([])),
+    ]);
+    book(
+        "expedition",
+        json!([
+            action("plan-dig", plan("dig"), json!({})),
+            action("plan-trade", plan("trade"), json!({})),
+            action("dig", dig, json!({})),
+            action("trade", json!([coin(-1)]), json!({})),
+            action("rest", json!([coin(1)]), json!({})),
+        ]),
+        json!({
+            "resources": [resource("coin", 0, 30, "personal", json!({}))],
+            "turns": {
+                "phases": [
+                    {"id": "plan", "label": "Plan", "who": "everyone",
+                        "actions": ["plan-dig", "plan-trade"]},
+                    {"id": "dig", "label": "Dig", "who": "everyone", "when": "chosen",
+                        "actions": ["dig"]},
+                    {"id": "trade", "label": "Trade", "who": "each", "when": "chosen",
+                        "order": "choosers", "until": "passed",
+                        "actions": ["trade"], "after_pass": ["rest"]},
+                ],
+                "kinds": [
+                    {"id": "plan", "label": "plan", "limit": 1, "per": "round", "must": true,
+                        "actions": ["plan-dig", "plan-trade"]},
+                    {"id": "dig", "label": "dig", "limit": 1, "per": "phase", "actions": ["dig"]},
+                    {"id": "rest", "label": "rest", "limit": 1, "per": "phase",
+                        "actions": ["rest"]},
+                ],
+            },
+        }),
+    )
+}
+
+#[test]
+fn a_phase_two_players_chose_is_played_once_and_rewards_both() {
+    let table = three_seats(&expedition());
+    let says = |table: &Project| table.view("ada")["turn"]["says"].s().to_string();
+    let coins = |table: &Project| {
+        ["ada", "bo", "cy"].map(|seat| table.balance("coin", seat).as_i64().unwrap())
+    };
+    assert_eq!(table.blocked("end-turn", "ada"), "Take a plan first");
+    table.play("plan-dig", "ada", json!({}));
+    table.play("plan-dig", "cy", json!({}));
+    table.refuse("plan-trade", "ada", json!({}));
+    table.play("plan-trade", "bo", json!({}));
+    for seat in ["ada", "bo"] {
+        table.play("end-turn", seat, json!({}));
+    }
+    table.reload();
+    table.play("end-turn", "cy", json!({}));
+
+    // The dig happens once, and whoever chose it gets more out of it.
+    assert!(says(&table).contains("Dig") && says(&table).contains("chosen by Ada, Cy"));
+    for seat in ["ada", "bo", "cy"] {
+        table.play("dig", seat, json!({}));
+        table.refuse("dig", seat, json!({}));
+        table.play("end-turn", seat, json!({}));
+    }
+    assert_eq!(coins(&table), [3, 1, 3]);
+
+    // Bo chose the trade and begins it. After a pass only the rest is left.
+    assert_eq!(acting(&table), ["Bo"]);
+    table.play("pass-turn", "bo", json!({}));
+    assert_eq!(table.blocked("trade", "bo"), "You have passed");
+    table.reload();
+    table.play("rest", "bo", json!({}));
+    table.refuse("rest", "bo", json!({}));
+    assert_eq!(table.blocked("rest", "ada"), "Not in the Trade phase");
+    table.play("trade", "ada", json!({}));
+    table.play("pass-turn", "ada", json!({}));
+    table.play("pass-turn", "cy", json!({}));
+    assert_eq!(coins(&table), [2, 2, 3]);
+
+    // A new round begins with nothing chosen, and what nobody plans is left out.
+    assert!(says(&table).contains("Round 2 · Plan"), "{}", says(&table));
+    for seat in ["ada", "bo", "cy"] {
+        table.play("plan-trade", seat, json!({}));
+        table.play("end-turn", seat, json!({}));
+    }
+    assert!(
+        says(&table).contains("Trade · Ada's turn"),
+        "{}",
+        says(&table)
+    );
+}
+
+#[test]
+fn a_phase_nobody_can_choose_is_not_published() {
+    let mut book = expedition();
+    book["procedures"]["procedures"][0]["steps"][0]["phase"] = json!("trade");
+    let why = text(refused_publication(&book));
+    assert!(why.contains("no action chooses this phase yet"), "{why}");
+}
+
+/// One card each, and whoever plays the highest goes first in the next trick.
+#[test]
+fn the_winner_of_a_trick_goes_first_and_a_rule_ends_the_hand() {
+    let turn = |does: &str| json!({"op": "turn", "do": does});
+    let coin = |by: i64| adjust("coin", by, json!({}));
+    let tricks = book(
+        "tricks",
+        json!([
+            action("play-low", json!([coin(1), turn("done")]), json!({})),
+            action("play-high", json!([turn("first"), turn("done")]), json!({})),
+            action("close", json!([turn("end_phase"), turn("done")]), json!({})),
+            action(
+                "nap",
+                json!([{"op": "condition", "id": "tired", "duration": {"rounds": 1}}]),
+                json!({})
+            ),
+        ]),
+        json!({
+            "resources": [resource("coin", 0, 9, "personal", json!({}))],
+            "conditions": [{"id": "tired", "label": "Tired"}],
+            "turns": {"phases": [{"id": "hand", "label": "Hand", "who": "each", "until": "ended"}]},
+        }),
+    );
+    let table = three_seats(&tricks);
+    table.play("play-low", "ada", json!({}));
+    table.refuse("play-low", "ada", json!({}));
+    table.play("play-high", "bo", json!({}));
+    table.reload();
+    table.play("play-low", "cy", json!({}));
+    assert_eq!(acting(&table), ["Bo"], "the winner leads");
+    table.play("play-low", "bo", json!({}));
+    assert_eq!(acting(&table), ["Cy"]);
+
+    // Ending the phase ends the round, and what lasts for rounds counts down.
+    table.play("nap", "cy", json!({}));
+    assert!(text(table.state()).contains("tired"));
+    table.play("close", "cy", json!({}));
+    let says = table.view("ada")["turn"]["says"].s().to_string();
+    assert!(
+        says.contains("Round 2") && says.contains("Bo's turn"),
+        "{says}"
+    );
+    assert_eq!(table.state()["conditions"], json!([]), "{}", table.state());
+
+    let mut open = tricks.clone();
+    open["procedures"]["procedures"][2]["steps"] = json!([turn("done")]);
+    let why = text(refused_publication(&open));
+    assert!(why.contains("this phase never ends"), "{why}");
+}

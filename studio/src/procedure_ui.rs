@@ -95,6 +95,7 @@ const OPS: &[&str] = &[
     "target",
     "reroll",
     "turn",
+    "seat",
 ];
 
 pub fn pane(s: &Studio) -> String {
@@ -3419,9 +3420,22 @@ pub(crate) fn step_sentence(step: &Value) -> String {
         "token_return" => "Return a token".into(),
         "effect" => "Keep an effect for later procedures".into(),
         "unlock" => "Unlock an ability".into(),
+        "seat" => match step["do"].as_str().unwrap_or("") {
+            "out" => "Leave the game".into(),
+            "back" => "Come back into the game".into(),
+            "team" => "Join a team".into(),
+            "role" => "Get a role".into(),
+            "show" => "Show a role to the table".into(),
+            "give" => "Hand over a character".into(),
+            "take" => "Play another character as well".into(),
+            _ => "Give a character back".into(),
+        },
         "turn" => match step["do"].as_str().unwrap_or("") {
             "skip" => "Miss the next turn".into(),
             "more" => "Get more actions of a kind".into(),
+            "choose_phase" => "Choose a phase to play".into(),
+            "first" => "Go first the next time round".into(),
+            "done" => "End this turn with the action".into(),
             "end_phase" => "End the phase after this turn".into(),
             "end_round" => "End the round after this turn".into(),
             _ => "Give another turn".into(),

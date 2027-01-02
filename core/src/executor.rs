@@ -459,6 +459,7 @@ pub fn apply_command(session: &str, command: &str) -> Result<String, String> {
         "cancel" => resume_body(session, &command, "cancel")?,
         other => return Err(format!("unknown command {other}")),
     };
+    let body = end_with_action(body, &session_value)?;
     require_known_facts(&body, &command)?;
     Ok(finish_command(body, &session_value, &command).to_string())
 }
@@ -699,9 +700,12 @@ fn end_turn_body(session: &str, command: &Value) -> Result<Value, String> {
     if session.get("pause").is_some_and(Value::is_object) {
         return Err("Resolve the open choice before the turn ends".into());
     }
+    let actor = command["actor"].as_str().unwrap_or("");
+    if !crate::teams::plays_on(&session["seating"], actor) {
+        return Err(crate::teams::OUT.into());
+    }
     let over = match turns_of(&session) {
         Some(now) => {
-            let actor = command["actor"].as_str().unwrap_or("");
             if let Some(reason) = now.waits(actor, &command["view"]["seats"]) {
                 return Err(reason);
             }
@@ -726,6 +730,46 @@ fn end_turn_body(session: &str, command: &Value) -> Result<Value, String> {
         runner.tick();
     }
     Ok(settled(&mut runner))
+}
+
+/// End the turn being played where a rule said it is over with this action.
+fn end_with_action(mut body: Value, before: &Value) -> Result<Value, String> {
+    if body["status"] != "completed" || !body["session"]["seating"]["turn"]["over"].is_string() {
+        return Ok(body);
+    }
+    let mut table = body["session"].clone();
+    table["document"] = before["document"].clone();
+    table["seats"] = before["seats"].clone();
+    let Some(now) = turns_of(&table) else {
+        return Ok(body);
+    };
+    let seat = now.over().unwrap_or("").to_string();
+    let (turn, over) = now.end(&seat, false);
+    body["session"]["seating"]["turn"] = turn.clone();
+    if over == 0 {
+        return Ok(body);
+    }
+    table["seating"]["turn"] = turn;
+    let mut runner = Runner::from_session(table)?;
+    for _ in 0..over {
+        runner.journey_turn()?;
+        runner.tick();
+    }
+    let mut ended = settled(&mut runner);
+    for key in [
+        "trace",
+        "explanation",
+        "events",
+        "mutations",
+        "ended",
+        "conditions",
+        "zones",
+        "session",
+        "values",
+    ] {
+        body[key] = ended[key].take();
+    }
+    Ok(body)
 }
 
 /// Work out the order of a phase that goes by a number, once, as it begins.
@@ -942,6 +986,9 @@ fn play_body(session: &str, command: &Value) -> Result<Value, String> {
         .cloned()
     {
         session_owned["seats"] = seats;
+    }
+    if !crate::teams::plays_on(&session_owned["seating"], actor) {
+        return Err(crate::teams::OUT.into());
     }
     let turn = turns_of(&session_owned);
     let names = &command["view"]["seats"];
@@ -1448,9 +1495,11 @@ fn state_patch(body: &Value) -> Value {
         }
         patch["journey"] = kept;
     }
-    let turn = &body["session"]["seating"]["turn"];
-    if !turn.is_null() {
-        patch["seating"] = json!({ "turn": turn });
+    let seating = &body["session"]["seating"];
+    for part in ["turn"].iter().chain(&crate::teams::KEPT) {
+        if !seating[part].is_null() {
+            patch["seating"][part] = seating[part].clone();
+        }
     }
     patch
 }
@@ -2487,7 +2536,9 @@ impl Runner {
 
     fn perform(&mut self, op: &str, step: &Value) -> Result<&'static str, String> {
         match op {
-            "adjust" | "advance" | "condition" | "turn" if step["target"]["asked"].is_string() => {
+            "adjust" | "advance" | "condition" | "turn" | "seat"
+                if step["target"]["asked"].is_string() =>
+            {
                 self.for_each_answer(op, step)
             }
             "roll" => self.op_roll(step),
@@ -2529,6 +2580,7 @@ impl Runner {
             "unlock" => self.op_unlock(step),
             "target" => self.op_target(step),
             "turn" => self.op_turn(step),
+            "seat" => self.op_seat(step),
             "reroll" => self.op_reroll(step),
             "journey" => self.op_journey(step),
             _ => Err(format!("unknown operation {op}")),
@@ -4402,6 +4454,37 @@ impl Runner {
         Ok("next")
     }
 
+    /// Put a character in a team or a role, hand it to another player, or take
+    /// it out of the game.
+    fn op_seat(&mut self, step: &Value) -> Result<&'static str, String> {
+        let actor = json_str(&self.top().map["actor"]);
+        let (seat, other) = match step["do"].as_str() {
+            // What is taken goes to whoever acts, and what is given to whoever was chosen.
+            Some("take") => (self.aim.clone(), actor),
+            _ if step["target"] == "other" => (self.aim.clone(), actor),
+            _ => (self.target_actor(step.get("target"))?, self.aim.clone()),
+        };
+        if !self.seating["order"].is_array() {
+            self.seating = crate::seats::seating(&self.seating, &self.seats);
+        }
+        let next = crate::teams::change(&self.doc, &self.seating, step, &seat, &other)?;
+        let sits = crate::seats::order(&next, &[]);
+        let gone = crate::teams::plays_on(&self.seating, &seat);
+        self.seating = next;
+        if step["do"] == "out" && gone {
+            // They take no more turns from here on.
+            let sits: Vec<String> = sits.into_iter().filter(|name| *name != seat).collect();
+            self.seating = crate::seats::seating(&self.seating, &sits);
+        } else if step["do"] == "back" && !gone {
+            let sits: Vec<String> = sits.into_iter().chain([seat.clone()]).collect();
+            self.seating = crate::seats::seating(&self.seating, &sits);
+        }
+        crate::teams::mark_piles(&mut self.doc, &self.seating);
+        let does = step["do"].as_str().unwrap_or("").to_string();
+        self.line_top("seat", &format!("{does} {seat}"));
+        Ok("next")
+    }
+
     fn op_target(&mut self, step: &Value) -> Result<&'static str, String> {
         let items = self
             .eval(step.get("of").unwrap_or(&Value::Null))?
@@ -5528,6 +5611,19 @@ impl Runner {
             let near = (self.book.as_deref())
                 .map(|book| crate::journeys::state::foes_near(book, &self.journey, actor));
             return Ok(json!(near.unwrap_or(0)));
+        }
+        if refer.contains("seat.") || refer.starts_with("seats.") {
+            let actor = frame.map["actor"].as_str().unwrap_or("table");
+            if let Some(number) = crate::teams::read(&self.seating, refer, actor, &self.aim) {
+                return Ok(json!(number));
+            }
+        }
+        if refer.starts_with("turn.") {
+            let actor = frame.map["actor"].as_str().unwrap_or("table");
+            let now = crate::turns::now(&self.doc, &self.seating, &self.seats);
+            if let Some(number) = now.and_then(|now| now.read(refer, actor)) {
+                return Ok(json!(number));
+            }
         }
         if let Some(name) = refer.strip_prefix("track.") {
             let actor = frame.map["actor"].as_str().unwrap_or("table");

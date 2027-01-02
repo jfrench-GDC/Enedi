@@ -62,7 +62,12 @@ fn short(document: &Value, count: u64, variant: &str) -> Option<String> {
         .filter(here)
         .filter(|deal| personal(&deal.to));
     for deal in shared.chain(hands).filter(|deal| !personal(&deal.from)) {
-        let takers = if personal(&deal.to) { count as i64 } else { 1 };
+        let teams = rows(&document["table"], "teams").count() as u64;
+        let takers = match crate::piles::zone_meta(document, &deal.to) {
+            Some(zone) if crate::piles::personal(zone) => count as i64,
+            Some(zone) if crate::piles::of_team(zone) => teams.min(count).max(1) as i64,
+            _ => 1,
+        };
         let needs = deal.count.max(0) * takers;
         let held = piles.entry(&deal.from).or_default();
         if *held < needs {

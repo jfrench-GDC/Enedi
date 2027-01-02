@@ -9,7 +9,7 @@ impl Runner {
         let order = seats::order(&self.seating, &self.seats);
         let actor = json_str(&self.top().map["actor"]);
         let mut found = Vec::new();
-        for seat in seats::meant(who, &order, &actor, &self.aim) {
+        for seat in seats::meant(who, &order, &actor, &self.aim, &self.seating["team"]) {
             self.ensure_actor(&seat);
             let fits = match ask.get("when") {
                 // The rule is about the seat that would answer, not whoever asks.

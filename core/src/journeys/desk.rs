@@ -157,6 +157,15 @@ impl Desk {
         seats
     }
 
+    /// Who sits here, in which team and role, and who plays whom.
+    fn seating(&self) -> Value {
+        let seats: Vec<String> = self.seats().iter().map(|seat| seat.to_string()).collect();
+        let kept = self.state.get("seating").unwrap_or(&Value::Null);
+        let mut seating = crate::seats::seating(kept, &seats);
+        crate::teams::start(&self.document, &mut seating, &self.seed, &seats);
+        seating
+    }
+
     /// What each seat's dice are now. Nobody here has a sheet to bring them on.
     fn dice(&self) -> Value {
         let mut dice = self.state.get("dice").cloned().unwrap_or(json!({}));
@@ -209,6 +218,10 @@ impl Desk {
             .collect();
         let here = self.people.iter().find(|person| person.id == actor);
         let kept = |key: &str, empty: Value| self.state.get(key).cloned().unwrap_or(empty);
+        let mut seating = crate::teams::seen(&self.document, &self.seating(), actor);
+        seating["turn"] = self.turn();
+        let mut piles = json!({"zones": self.list("zones")});
+        crate::teams::mark_piles(&mut piles, &seating);
         let mut view = json!({
             "actor": actor, "kind": here.map_or("", |person| &person.kind), "present": here.is_some(),
             "alive": true, "ended": false,
@@ -217,7 +230,7 @@ impl Desk {
             "scene_actors": people,
             "procedures": self.document["procedures"], "instruments": self.list("instruments"),
             "resources": self.by_id("resources"), "tracks": self.by_id("tracks"),
-            "zones": kept("zones", json!({})), "zone_meta": self.list("zones"),
+            "zones": kept("zones", json!({})), "zone_meta": piles["zones"],
             "cards": crate::piles::seed_cards(&crate::piles::live_doc(&self.document, &kept("cards", Value::Null))),
             "presents": self.document["presents"],
             "values": kept("values", json!({})), "conditions": kept("conditions", json!([])),
@@ -226,7 +239,7 @@ impl Desk {
             "done_procs": kept("done_procs", json!([])), "dice": self.dice(),
             "journeys": self.document["journeys"], "journey": self.journey(),
             "turns": self.document["turns"],
-            "seating": {"order": self.seats(), "turn": self.turn()},
+            "table": self.document["table"], "seating": seating,
         });
         if let Some(open) = &self.open {
             view["pending"] = json!({"decision": "try", "actor": self.asking(),
@@ -253,6 +266,9 @@ impl Desk {
     fn session(&self, actor: &str) -> Value {
         let mut session = Value::Object(self.state.clone());
         session["document"] = self.document.clone();
+        let seating = self.seating();
+        crate::teams::mark_piles(&mut session["document"], &seating);
+        session["seating"] = seating;
         session["dice"] = self.dice();
         session["journey"] = self.journey();
         session["seats"] = json!(self.seats());

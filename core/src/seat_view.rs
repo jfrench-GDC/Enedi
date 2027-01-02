@@ -299,16 +299,33 @@ pub fn session(campaign: &Value, session: &Value) -> Result<Value, String> {
     if !session["document"]["journeys"].is_null() {
         session["journey"] = journey(campaign, &session, &people(campaign));
     }
-    if crate::questions::used(&session["document"]) || crate::turns::used(&session["document"]) {
+    let document = &session["document"];
+    let teams = crate::teams::used(document);
+    if teams || crate::questions::used(document) || crate::turns::used(document) {
         let seats = scenario_play::seats(campaign);
         let seed = seed(campaign).to_string();
         let seats = crate::setup::seated(&session["document"], &seed, &seats);
-        session["seating"] = crate::seats::seating(&session["seating"], &seats);
+        let mut seating = crate::seats::seating(&session["seating"], &seats);
+        crate::teams::start(&session["document"], &mut seating, &seed, &seats);
+        crate::teams::mark_piles(&mut session["document"], &seating);
+        session["seating"] = seating;
     }
     if !session["pause"].is_object() {
         session = crate::executor::rank_turn(session)?;
     }
     Ok(session)
+}
+
+/// Who sits at a table whose book has teams, roles or characters that change
+/// hands. `Null` for any other book.
+pub fn seating(campaign: &Value) -> Value {
+    let document = document_of(campaign);
+    if !crate::teams::used(&document) {
+        return Value::Null;
+    }
+    let mut kept = session_of(campaign).clone();
+    kept["document"] = document;
+    session(campaign, &kept).map_or(Value::Null, |kept| kept["seating"].clone())
 }
 
 /// The view the rules check an action against. Only the enemy it is aimed at may
@@ -382,7 +399,13 @@ pub fn view(campaign: &Value, seat: &str, kind: &str, pending: &Value) -> Result
     }
     if crate::turns::used(&document) {
         view["turns"] = document["turns"].clone();
-        view["seating"] = kept["seating"].clone();
+    }
+    if crate::turns::used(&document) || crate::teams::used(&document) {
+        view["table"] = document["table"].clone();
+        view["seating"] = match kind {
+            "gm" => kept["seating"].clone(),
+            _ => crate::teams::seen(&document, &kept["seating"], seat),
+        };
     }
     for part in ["seats", "scene_actors"] {
         for at in 0..view[part].as_array().map_or(0, Vec::len) {
