@@ -1,5 +1,5 @@
 //! What a session that is watched says about each step.
-use enedi_core::executor::apply_command;
+use enedi_core::executor::{apply_command, resume};
 use enedi_core::journeys;
 use serde_json::{json, Value};
 
@@ -39,6 +39,53 @@ fn burn(least: i64) -> Vec<Value> {
     let body = apply_command(&session.to_string(), &command.to_string()).unwrap();
     let body: Value = serde_json::from_str(&body).unwrap();
     body["session"]["watch"].as_array().unwrap().clone()
+}
+
+/// The table after `act`, whose rule has these steps and may pay from three coins.
+fn act(steps: Value) -> Value {
+    let document = json!({"version": 1, "binding_version": 2, "revision": "one",
+        "values": [], "tracks": [],
+        "resources": [{"id": "coins", "label": "Coins", "min": 0, "max": 9, "initial": 3, "owner": "personal"}],
+        "procedures": [{"id": "act", "label": "Act", "actor": "self", "player_action": true,
+            "automation_level": "automated", "inputs": [], "outputs": [],
+            "cost": [{"resource": "coins", "amount": 2}], "steps": steps}]});
+    let session =
+        json!({"document": document, "seats": ["ada"], "watch": [], "external_roller": true});
+    let command = json!({"schema": 1, "type": "play", "procedure": "act", "actor": "ada",
+        "inputs": {"actor": "ada"}, "facts": []});
+    let body = apply_command(&session.to_string(), &command.to_string()).unwrap();
+    serde_json::from_str(&body).unwrap()
+}
+
+/// A roll that stops for more dice is noted once, with every die.
+#[test]
+fn a_roll_that_waited_is_noted_with_all_its_faces() {
+    let mut body = act(json!([
+        {"op": "roll", "as": "pool", "count": {"lit": 1}, "sides": 6, "again": 6}
+    ]));
+    for face in [6, 6, 2] {
+        assert_eq!(body["status"], "waiting_roll", "{body:#}");
+        let given = json!({"faces": [face]}).to_string();
+        let said = resume(&body["session"].to_string(), &given, false).unwrap();
+        body = serde_json::from_str(&said).unwrap();
+    }
+    assert_eq!(body["status"], "completed", "{body:#}");
+    let notes = body["session"]["watch"].as_array().unwrap();
+    assert_eq!(notes.len(), 1, "{notes:#?}");
+    assert_eq!(notes[0]["faces"], json!([6, 6, 2]));
+}
+
+/// A refund marks the old payment and adds no change of its own.
+#[test]
+fn a_refund_is_noted_as_a_change() {
+    let body = act(json!([{"op": "cancel", "refund": ["cost"], "stop": true}]));
+    let notes = body["session"]["watch"].as_array().unwrap();
+    let changes = &note(notes, "cancel").unwrap()["changes"];
+    assert_eq!(changes[0]["key"][1], "coins", "{notes:#?}");
+    assert_eq!(
+        (&changes[0]["before"], &changes[0]["after"]),
+        (&json!(1), &json!(3))
+    );
 }
 
 fn shipped() -> Vec<(String, Value)> {
