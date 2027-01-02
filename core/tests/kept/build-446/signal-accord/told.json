@@ -1,0 +1,798 @@
+{
+  "release": "build-446",
+  "scenario": "signal_accord.yaml",
+  "seats": [
+    "composer",
+    "critic",
+    "scout"
+  ],
+  "next": [
+    {
+      "who": "critic",
+      "path": "/api/act",
+      "body": {
+        "type": "kernel_action",
+        "action": "retrieve",
+        "command_id": "retrieve-2"
+      }
+    }
+  ],
+  "then": {},
+  "people": {
+    "composer": {
+      "dm_claim": "claim-desk-26160b350460033f",
+      "dm_seat": "composer",
+      "dm_token": "the-guest-key",
+      "enedi_conn": "desk-26160b350460033f",
+      "enedi_token": "7c1cb27a1e8f40bf394fca358ea7652547325bfdcce8a70b37316d11e820f472"
+    },
+    "critic": {
+      "dm_claim": "claim-desk-c09f8a4702724008",
+      "dm_seat": "critic",
+      "dm_token": "the-guest-key",
+      "enedi_conn": "desk-c09f8a4702724008",
+      "enedi_token": "0d8a50c1e613e23552488cba9f7f0c51dc7867a6efd2a5dbc37c46c3b8cc52b6"
+    },
+    "gm": {
+      "dm_gm": "1",
+      "dm_token": "the-gm-key",
+      "enedi_conn": "desk-77dfcd4a75483c33",
+      "enedi_token": "a9ed99f884c4d9bb86069ca3c086d23b12c23bfc84bf218e8d7da1f54f96f1a0"
+    },
+    "scout": {
+      "dm_claim": "claim-desk-16fb35108134b4c2",
+      "dm_seat": "scout",
+      "dm_token": "the-guest-key",
+      "enedi_conn": "desk-16fb35108134b4c2",
+      "enedi_token": "8773b55cc4be108c000a3a44dbb71d507473d2dba5510fe7dc92d752f2dc09d0"
+    }
+  },
+  "shown": {
+    "composer": {
+      "seat": "composer",
+      "pc": {
+        "id": "composer",
+        "name": "Composer",
+        "role": "composer",
+        "composer": 1,
+        "attention": 3,
+        "refresh_attention": 3,
+        "stance": [
+          "Speaks In Specs",
+          "Hates Silent Drift"
+        ],
+        "hp": 1,
+        "max_hp": 1
+      },
+      "facts": [
+        {
+          "id": "seed-carrier",
+          "text": "Carrier residual still holds at 19.2 kHz",
+          "kind": "world",
+          "known_by": [
+            "composer",
+            "critic",
+            "scout"
+          ]
+        },
+        {
+          "id": "seed-scope",
+          "text": "Scope is this station only — no off-site relays",
+          "kind": "world",
+          "known_by": [
+            "composer",
+            "critic",
+            "scout"
+          ]
+        },
+        {
+          "id": "seed-seals",
+          "text": "The lock takes a Seal from everyone at the table, on one Frame",
+          "kind": "world",
+          "known_by": [
+            "composer",
+            "critic",
+            "scout"
+          ]
+        }
+      ],
+      "objectives": [
+        {
+          "name": "Lock the Beacon Frame before blackout",
+          "description": "",
+          "status": "open"
+        },
+        {
+          "name": "Keep Drift below 3",
+          "description": "",
+          "status": "open"
+        }
+      ],
+      "journal": [],
+      "ground": [],
+      "transcript": [],
+      "turn_order": [
+        "composer",
+        "critic",
+        "scout"
+      ],
+      "ruleset": "quorum",
+      "location": "relay-core",
+      "waiting": false,
+      "authored": {
+        "tracks": [
+          {
+            "id": "pulses",
+            "label": "Pulses gone",
+            "kind": "clock",
+            "current": 0,
+            "maximum": 6,
+            "filled": false
+          },
+          {
+            "id": "drift",
+            "label": "Drift",
+            "kind": "clock",
+            "current": 2,
+            "maximum": 3,
+            "filled": false
+          },
+          {
+            "id": "seals",
+            "label": "Seals on this Frame",
+            "kind": "clock",
+            "current": 3,
+            "maximum": 9,
+            "filled": false
+          },
+          {
+            "id": "locked",
+            "label": "Frame locked",
+            "kind": "clock",
+            "current": 0,
+            "maximum": 1,
+            "filled": false
+          }
+        ],
+        "resources": [
+          {
+            "id": "attention",
+            "label": "Attention",
+            "maximum": 9,
+            "current": 3
+          },
+          {
+            "id": "actions",
+            "label": "Moves left this Pulse",
+            "maximum": 1,
+            "current": 0
+          }
+        ],
+        "zones": [
+          {
+            "id": "frame",
+            "count": 0,
+            "label": "The Frame",
+            "cards": []
+          },
+          {
+            "id": "ledger",
+            "count": 5,
+            "label": "The Ledger",
+            "cards": [
+              {
+                "id": "seed-carrier",
+                "label": "Carrier residual still holds at 19.2 kHz"
+              },
+              {
+                "id": "seed-scope",
+                "label": "Scope is this station only. No off-site relays"
+              },
+              {
+                "id": "seed-seals",
+                "label": "The lock takes a Seal from everyone at the table, on one Frame"
+              },
+              {
+                "id": "tel-bearing",
+                "label": "Last good bearing was 041 true before the scrub"
+              },
+              {
+                "id": "tel-guard",
+                "label": "Guard interval must stay 12 ms or the handshake slips"
+              }
+            ]
+          },
+          {
+            "id": "cache",
+            "count": 1,
+            "label": "Cache"
+          },
+          {
+            "id": "challenged",
+            "count": 0,
+            "label": "Just challenged",
+            "cards": []
+          },
+          {
+            "id": "answering",
+            "count": 0,
+            "label": "Struck unless answered this Pulse",
+            "cards": []
+          },
+          {
+            "id": "struck",
+            "count": 0,
+            "label": "Struck out",
+            "cards": []
+          }
+        ]
+      }
+    },
+    "critic": {
+      "seat": "critic",
+      "pc": {
+        "id": "critic",
+        "name": "Critic",
+        "role": "critic",
+        "critic": 1,
+        "attention": 3,
+        "refresh_attention": 3,
+        "stance": [
+          "Demands Evidence",
+          "Soft Spot For Honest Gaps"
+        ],
+        "hp": 1,
+        "max_hp": 1
+      },
+      "facts": [
+        {
+          "id": "seed-carrier",
+          "text": "Carrier residual still holds at 19.2 kHz",
+          "kind": "world",
+          "known_by": [
+            "composer",
+            "critic",
+            "scout"
+          ]
+        },
+        {
+          "id": "seed-scope",
+          "text": "Scope is this station only — no off-site relays",
+          "kind": "world",
+          "known_by": [
+            "composer",
+            "critic",
+            "scout"
+          ]
+        },
+        {
+          "id": "seed-seals",
+          "text": "The lock takes a Seal from everyone at the table, on one Frame",
+          "kind": "world",
+          "known_by": [
+            "composer",
+            "critic",
+            "scout"
+          ]
+        }
+      ],
+      "objectives": [
+        {
+          "name": "Lock the Beacon Frame before blackout",
+          "description": "",
+          "status": "open"
+        },
+        {
+          "name": "Keep Drift below 3",
+          "description": "",
+          "status": "open"
+        }
+      ],
+      "journal": [],
+      "ground": [],
+      "transcript": [],
+      "turn_order": [
+        "composer",
+        "critic",
+        "scout"
+      ],
+      "ruleset": "quorum",
+      "location": "relay-core",
+      "waiting": false,
+      "authored": {
+        "tracks": [
+          {
+            "id": "pulses",
+            "label": "Pulses gone",
+            "kind": "clock",
+            "current": 0,
+            "maximum": 6,
+            "filled": false
+          },
+          {
+            "id": "drift",
+            "label": "Drift",
+            "kind": "clock",
+            "current": 2,
+            "maximum": 3,
+            "filled": false
+          },
+          {
+            "id": "seals",
+            "label": "Seals on this Frame",
+            "kind": "clock",
+            "current": 3,
+            "maximum": 9,
+            "filled": false
+          },
+          {
+            "id": "locked",
+            "label": "Frame locked",
+            "kind": "clock",
+            "current": 0,
+            "maximum": 1,
+            "filled": false
+          }
+        ],
+        "resources": [
+          {
+            "id": "attention",
+            "label": "Attention",
+            "maximum": 9,
+            "current": 3
+          },
+          {
+            "id": "actions",
+            "label": "Moves left this Pulse",
+            "maximum": 1,
+            "current": 1
+          }
+        ],
+        "zones": [
+          {
+            "id": "frame",
+            "count": 0,
+            "label": "The Frame",
+            "cards": []
+          },
+          {
+            "id": "ledger",
+            "count": 5,
+            "label": "The Ledger",
+            "cards": [
+              {
+                "id": "seed-carrier",
+                "label": "Carrier residual still holds at 19.2 kHz"
+              },
+              {
+                "id": "seed-scope",
+                "label": "Scope is this station only. No off-site relays"
+              },
+              {
+                "id": "seed-seals",
+                "label": "The lock takes a Seal from everyone at the table, on one Frame"
+              },
+              {
+                "id": "tel-bearing",
+                "label": "Last good bearing was 041 true before the scrub"
+              },
+              {
+                "id": "tel-guard",
+                "label": "Guard interval must stay 12 ms or the handshake slips"
+              }
+            ]
+          },
+          {
+            "id": "cache",
+            "count": 1,
+            "label": "Cache"
+          },
+          {
+            "id": "challenged",
+            "count": 0,
+            "label": "Just challenged",
+            "cards": []
+          },
+          {
+            "id": "answering",
+            "count": 0,
+            "label": "Struck unless answered this Pulse",
+            "cards": []
+          },
+          {
+            "id": "struck",
+            "count": 0,
+            "label": "Struck out",
+            "cards": []
+          }
+        ]
+      }
+    },
+    "gm": {
+      "seat": null,
+      "pc": {
+        "id": "",
+        "name": "",
+        "inventory": [],
+        "portrait": ""
+      },
+      "facts": [
+        {
+          "id": "seed-carrier",
+          "text": "Carrier residual still holds at 19.2 kHz",
+          "kind": "world",
+          "known_by": [
+            "composer",
+            "critic",
+            "scout"
+          ],
+          "secret": false
+        },
+        {
+          "id": "seed-scope",
+          "text": "Scope is this station only — no off-site relays",
+          "kind": "world",
+          "known_by": [
+            "composer",
+            "critic",
+            "scout"
+          ],
+          "secret": false
+        },
+        {
+          "id": "seed-seals",
+          "text": "The lock takes a Seal from everyone at the table, on one Frame",
+          "kind": "world",
+          "known_by": [
+            "composer",
+            "critic",
+            "scout"
+          ],
+          "secret": false
+        },
+        {
+          "id": "ghost-claims",
+          "text": "The Ghost Accord claims three agents locked a Frame here before.",
+          "kind": "world",
+          "known_by": [],
+          "secret": false
+        },
+        {
+          "id": "ghost-true",
+          "text": "The old lock was real. Its last bearing is in the Ledger.",
+          "kind": "world",
+          "known_by": [],
+          "secret": false
+        }
+      ],
+      "objectives": [
+        {
+          "name": "Lock the Beacon Frame before blackout",
+          "description": "",
+          "status": "open",
+          "requires_fact": "",
+          "when": "start"
+        },
+        {
+          "name": "Keep Drift below 3",
+          "description": "",
+          "status": "open",
+          "requires_fact": "",
+          "when": "start"
+        },
+        {
+          "name": "Settle what the Ghost Accord is",
+          "description": "",
+          "status": "open",
+          "requires_fact": "ghost-claims",
+          "when": "start"
+        }
+      ],
+      "journal": [],
+      "ground": [],
+      "transcript": [],
+      "turn_order": [
+        "composer",
+        "critic",
+        "scout"
+      ],
+      "ruleset": "quorum",
+      "location": "relay-core",
+      "waiting": false,
+      "authored": {
+        "tracks": [
+          {
+            "id": "pulses",
+            "label": "Pulses gone",
+            "kind": "clock",
+            "current": 0,
+            "maximum": 6,
+            "filled": false
+          },
+          {
+            "id": "drift",
+            "label": "Drift",
+            "kind": "clock",
+            "current": 2,
+            "maximum": 3,
+            "filled": false
+          },
+          {
+            "id": "seals",
+            "label": "Seals on this Frame",
+            "kind": "clock",
+            "current": 3,
+            "maximum": 9,
+            "filled": false
+          },
+          {
+            "id": "locked",
+            "label": "Frame locked",
+            "kind": "clock",
+            "current": 0,
+            "maximum": 1,
+            "filled": false
+          }
+        ],
+        "resources": [
+          {
+            "id": "attention",
+            "label": "Attention",
+            "maximum": 9,
+            "current": 3
+          },
+          {
+            "id": "actions",
+            "label": "Moves left this Pulse",
+            "maximum": 1,
+            "current": 1
+          }
+        ],
+        "zones": [
+          {
+            "id": "frame",
+            "count": 0,
+            "label": "The Frame",
+            "cards": []
+          },
+          {
+            "id": "ledger",
+            "count": 5,
+            "label": "The Ledger",
+            "cards": [
+              {
+                "id": "seed-carrier",
+                "label": "Carrier residual still holds at 19.2 kHz"
+              },
+              {
+                "id": "seed-scope",
+                "label": "Scope is this station only. No off-site relays"
+              },
+              {
+                "id": "seed-seals",
+                "label": "The lock takes a Seal from everyone at the table, on one Frame"
+              },
+              {
+                "id": "tel-bearing",
+                "label": "Last good bearing was 041 true before the scrub"
+              },
+              {
+                "id": "tel-guard",
+                "label": "Guard interval must stay 12 ms or the handshake slips"
+              }
+            ]
+          },
+          {
+            "id": "cache",
+            "count": 1,
+            "label": "Cache",
+            "cards": [
+              {
+                "id": "tel-prior",
+                "label": "A prior accord in this station used three Seals. The signature is faint"
+              }
+            ]
+          },
+          {
+            "id": "challenged",
+            "count": 0,
+            "label": "Just challenged",
+            "cards": []
+          },
+          {
+            "id": "answering",
+            "count": 0,
+            "label": "Struck unless answered this Pulse",
+            "cards": []
+          },
+          {
+            "id": "struck",
+            "count": 0,
+            "label": "Struck out",
+            "cards": []
+          }
+        ]
+      }
+    },
+    "scout": {
+      "seat": "scout",
+      "pc": {
+        "id": "scout",
+        "name": "Scout",
+        "role": "scout",
+        "scout": 1,
+        "attention": 3,
+        "refresh_attention": 3,
+        "stance": [
+          "Brings Evidence From Scrap",
+          "Never Invents A Cite"
+        ],
+        "hp": 1,
+        "max_hp": 1
+      },
+      "facts": [
+        {
+          "id": "seed-carrier",
+          "text": "Carrier residual still holds at 19.2 kHz",
+          "kind": "world",
+          "known_by": [
+            "composer",
+            "critic",
+            "scout"
+          ]
+        },
+        {
+          "id": "seed-scope",
+          "text": "Scope is this station only — no off-site relays",
+          "kind": "world",
+          "known_by": [
+            "composer",
+            "critic",
+            "scout"
+          ]
+        },
+        {
+          "id": "seed-seals",
+          "text": "The lock takes a Seal from everyone at the table, on one Frame",
+          "kind": "world",
+          "known_by": [
+            "composer",
+            "critic",
+            "scout"
+          ]
+        }
+      ],
+      "objectives": [
+        {
+          "name": "Lock the Beacon Frame before blackout",
+          "description": "",
+          "status": "open"
+        },
+        {
+          "name": "Keep Drift below 3",
+          "description": "",
+          "status": "open"
+        }
+      ],
+      "journal": [],
+      "ground": [],
+      "transcript": [],
+      "turn_order": [
+        "composer",
+        "critic",
+        "scout"
+      ],
+      "ruleset": "quorum",
+      "location": "relay-core",
+      "waiting": false,
+      "authored": {
+        "tracks": [
+          {
+            "id": "pulses",
+            "label": "Pulses gone",
+            "kind": "clock",
+            "current": 0,
+            "maximum": 6,
+            "filled": false
+          },
+          {
+            "id": "drift",
+            "label": "Drift",
+            "kind": "clock",
+            "current": 2,
+            "maximum": 3,
+            "filled": false
+          },
+          {
+            "id": "seals",
+            "label": "Seals on this Frame",
+            "kind": "clock",
+            "current": 3,
+            "maximum": 9,
+            "filled": false
+          },
+          {
+            "id": "locked",
+            "label": "Frame locked",
+            "kind": "clock",
+            "current": 0,
+            "maximum": 1,
+            "filled": false
+          }
+        ],
+        "resources": [
+          {
+            "id": "attention",
+            "label": "Attention",
+            "maximum": 9,
+            "current": 3
+          },
+          {
+            "id": "actions",
+            "label": "Moves left this Pulse",
+            "maximum": 1,
+            "current": 1
+          }
+        ],
+        "zones": [
+          {
+            "id": "frame",
+            "count": 0,
+            "label": "The Frame",
+            "cards": []
+          },
+          {
+            "id": "ledger",
+            "count": 5,
+            "label": "The Ledger",
+            "cards": [
+              {
+                "id": "seed-carrier",
+                "label": "Carrier residual still holds at 19.2 kHz"
+              },
+              {
+                "id": "seed-scope",
+                "label": "Scope is this station only. No off-site relays"
+              },
+              {
+                "id": "seed-seals",
+                "label": "The lock takes a Seal from everyone at the table, on one Frame"
+              },
+              {
+                "id": "tel-bearing",
+                "label": "Last good bearing was 041 true before the scrub"
+              },
+              {
+                "id": "tel-guard",
+                "label": "Guard interval must stay 12 ms or the handshake slips"
+              }
+            ]
+          },
+          {
+            "id": "cache",
+            "count": 1,
+            "label": "Cache"
+          },
+          {
+            "id": "challenged",
+            "count": 0,
+            "label": "Just challenged",
+            "cards": []
+          },
+          {
+            "id": "answering",
+            "count": 0,
+            "label": "Struck unless answered this Pulse",
+            "cards": []
+          },
+          {
+            "id": "struck",
+            "count": 0,
+            "label": "Struck out",
+            "cards": []
+          }
+        ]
+      }
+    }
+  }
+}

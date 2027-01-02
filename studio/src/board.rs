@@ -484,6 +484,15 @@ fn main(s: &Studio, layer: &mut Vec<El>) -> El {
                     .child(crate::stats::sidebar(s, k))
                     .child(crate::stats::canvas(s, k).grow(1.0).min_h(0.0).min_w(0.0)),
             )
+    } else if let Some(notes) = listed(s, scene) {
+        col()
+            .key("board")
+            .w_full()
+            .h_full()
+            .min_w(0.0)
+            .min_h(0.0)
+            .child(head)
+            .child(plain_list(s, k, scene, notes).grow(1.0).min_h(0.0))
     } else {
         col()
             .key("board")
@@ -1242,6 +1251,40 @@ fn location_card(
     }
 }
 
+/// Who and what is at a place, counted for its card: "2 people · 1 item".
+pub(crate) fn here_line(scene: &Scenario, place: &str) -> String {
+    let count = |n: usize, one: &str, many: &str| match n {
+        0 => None,
+        1 => Some(format!("1 {one}")),
+        _ => Some(format!("{n} {many}")),
+    };
+    [
+        count(
+            scene.people.iter().filter(|row| row.place == place).count(),
+            "person",
+            "people",
+        ),
+        count(
+            scene
+                .threats
+                .iter()
+                .filter(|row| row.place == place)
+                .count(),
+            "threat",
+            "threats",
+        ),
+        count(
+            scene.items.iter().filter(|row| row.at == place).count(),
+            "item",
+            "items",
+        ),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" · ")
+}
+
 fn place_has_lock(place: &Place) -> bool {
     place.doors.iter().any(|door| door.locked)
 }
@@ -1532,6 +1575,148 @@ struct Note {
     press: Press,
 }
 
+/// The pages that are lists. Only places have positions worth a map.
+fn listed(s: &Studio, scene: &crate::model::Scenario) -> Option<Vec<Note>> {
+    match s.section {
+        Section::People => Some(people_nodes(s, scene)),
+        Section::Items => Some(item_nodes(s, scene, false)),
+        Section::Weapons => Some(item_nodes(s, scene, true)),
+        Section::Flow => Some(flow_nodes(s, scene)),
+        Section::Sheets => Some(sheet_nodes(s, scene)),
+        Section::Locations | Section::Stats | Section::Rules => None,
+    }
+}
+
+/// What one row says: its name, a line about it, and its kind at the end.
+fn row_words(scene: &crate::model::Scenario, note: &Note) -> (String, String, String) {
+    let kind = note.kind.to_owned();
+    match &note.press {
+        Press::Person(id) => {
+            let at = scene
+                .people
+                .iter()
+                .find(|person| &person.id == id)
+                .map(|person| where_named(scene, &person.place))
+                .unwrap_or_default();
+            (note.title.clone(), join_words(&at, &note.detail), kind)
+        }
+        Press::Threat(id) => {
+            let at = scene
+                .threats
+                .iter()
+                .find(|threat| &threat.id == id)
+                .map(|threat| where_named(scene, &threat.place))
+                .unwrap_or_default();
+            (note.title.clone(), join_words(&at, &note.detail), kind)
+        }
+        Press::Item(id) => {
+            let item = scene.items.iter().find(|item| &item.id == id);
+            let at = match item {
+                Some(item) if item.at.is_empty() => "Not placed".to_owned(),
+                Some(item) => where_named(scene, &item.at),
+                None => String::new(),
+            };
+            let about = item.map(|item| brief(&item.note)).unwrap_or_default();
+            (note.title.clone(), join_words(&at, &about), kind)
+        }
+        // A fact has no name of its own, so its text leads.
+        Press::Fact(_) if !note.detail.is_empty() => (note.detail.clone(), String::new(), kind),
+        _ => (note.title.clone(), note.detail.clone(), kind),
+    }
+}
+
+fn join_words(first: &str, second: &str) -> String {
+    match (first.is_empty(), second.is_empty()) {
+        (true, _) => second.to_owned(),
+        (_, true) => first.to_owned(),
+        _ => format!("{first}. {second}"),
+    }
+}
+
+/// A page of the scenario as a plain list: one row each, pressed to open it
+/// in the panel beside.
+fn plain_list(s: &Studio, k: &Kit, scene: &crate::model::Scenario, notes: Vec<Note>) -> El {
+    let name = page_name(s);
+    let mut list = col()
+        .w_full()
+        .max_w(860.0)
+        .min_w(0.0)
+        .role("list")
+        .label(name.to_owned())
+        .key("board-list");
+    if notes.is_empty() {
+        list = list.child(crate::parts::empty(
+            k,
+            "board-list-empty",
+            &format!("No {} yet", name.to_lowercase()),
+            "Add the first one from the menu on the left.",
+            None,
+        ));
+    }
+    for note in notes {
+        let (title, about, kind) = row_words(scene, &note);
+        let press = note.press.clone();
+        let line = crate::parts::list_row(
+            k,
+            note.key.clone(),
+            &title,
+            &about,
+            &kind,
+            note.selected,
+            move |s: &mut Studio| match &press {
+                Press::Person(id) => s.select_person(id),
+                Press::Item(id) => s.select_item(id),
+                Press::Threat(id) => s.select_threat(id),
+                Press::Fact(id) => s.select_fact(id),
+                Press::Aim(index) => s.select_aim(*index),
+                Press::Sheet(id) => s.select_sheet(id),
+                _ => {}
+            },
+        );
+        // A row says its kind first, as its card did.
+        let line = line.label(
+            [format!("{kind} {title}"), about.clone()]
+                .into_iter()
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
+        let menu = match note.press {
+            Press::Person(id) => Some(BoardMenuKind::Person(id)),
+            Press::Item(id) => Some(BoardMenuKind::Item(id)),
+            Press::Threat(id) => Some(BoardMenuKind::Threat(id)),
+            Press::Fact(id) => Some(BoardMenuKind::Fact(id)),
+            Press::Sheet(id) => Some(BoardMenuKind::Sheet(id)),
+            _ => None,
+        };
+        list = list.child(match menu {
+            Some(menu) => line.on_secondary_press(move |s: &mut Studio, press: PointerPress, _| {
+                match &menu {
+                    BoardMenuKind::Person(id) => s.select_person(id),
+                    BoardMenuKind::Item(id) => s.select_item(id),
+                    BoardMenuKind::Threat(id) => s.select_threat(id),
+                    BoardMenuKind::Fact(id) => s.select_fact(id),
+                    BoardMenuKind::Sheet(id) => s.select_sheet(id),
+                    _ => {}
+                }
+                s.open_board_menu(menu.clone(), press);
+            }),
+            None => line,
+        });
+    }
+    shell::scrolling(
+        col()
+            .w_full()
+            .min_w(0.0)
+            .px(34.0)
+            .pt(23.0)
+            .pb(65.0)
+            .gap(12.0)
+            .child(crate::paper::section_title(k, name))
+            .child(list),
+    )
+}
+
 fn lay_notes(s: &Studio, notes: Vec<Note>) -> Laid {
     let cols = (notes.len() as f32).sqrt().ceil().max(1.0) as usize;
     let mut cards = Vec::new();
@@ -1681,9 +1866,17 @@ fn paint_card(s: &Studio, k: &Kit, card: Card, place_hits: &[(String, f32, f32, 
     };
     let width = if card.selected { 2.0 } else { 1.0 };
     let mut head = row().w_full().gap(6.0).items_center().child(
-        text(card.kind.to_owned())
-            .font(k.ty.small)
-            .color(shell::color("#6b4a1e")),
+        // The menu and the panel call them places.
+        text(
+            if card.kind == "Location" {
+                "Place"
+            } else {
+                card.kind
+            }
+            .to_owned(),
+        )
+        .font(k.ty.small)
+        .color(shell::color("#6b4a1e")),
     );
     if let Some(mark) = card.mark {
         head = head.child(
@@ -1691,6 +1884,25 @@ fn paint_card(s: &Studio, k: &Kit, card: Card, place_hits: &[(String, f32, f32, 
                 .font(k.ty.small)
                 .color(shell::color("#C6A15A")),
         );
+    }
+    // Who is there sits on the card's top line, so it costs the card no height.
+    if let Press::Place(id) | Press::Keep(id) = &card.press {
+        let here = s
+            .open_scenario()
+            .map(|scene| here_line(scene, id))
+            .unwrap_or_default();
+        if !here.is_empty() {
+            // A long count gives way with an ellipsis rather than leave the card.
+            head = head.child(
+                row().grow(1.0).min_w(0.0).justify_end().child(
+                    text(here)
+                        .font(k.ty.small)
+                        .color(shell::color("#6B4A1E"))
+                        .truncate()
+                        .min_w(0.0),
+                ),
+            );
+        }
     }
     let connecting = s
         .board_connect

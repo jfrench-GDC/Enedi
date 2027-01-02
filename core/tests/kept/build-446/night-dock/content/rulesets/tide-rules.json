@@ -1,0 +1,43 @@
+{
+  "id": "tide-rules",
+  "name": "Tide rules",
+  "procedures": {
+    "procedures": [
+      {
+        "id": "haul",
+        "label": "Haul the net",
+        "player_action": true,
+        "steps": [
+          {"op": "roll", "as": "pull", "count": {"lit": 1}, "sides": {"lit": 6}, "reduce": "sum"},
+          {"op": "emit", "event": "learn", "for": "scenario", "payload": {"fact": "tide-table"}},
+          {"op": "advance", "track": "rope", "amount": {"lit": 2}}
+        ]
+      },
+      {
+        "id": "signal",
+        "label": "Signal the shore",
+        "player_action": true,
+        "steps": [
+          {
+            "op": "choice",
+            "as": "answer",
+            "type": "number",
+            "participant": "gm",
+            "prompt": "How many lamps answer?",
+            "external": {
+              "domain": {"type": "integer", "min": 1, "max": 6},
+              "audience": "gm",
+              "timeout": "hold",
+              "continuation": "resume"
+            }
+          },
+          {"op": "advance", "track": "lamps", "amount": {"ref": "answer"}}
+        ]
+      }
+    ],
+    "tracks": [
+      {"id": "lamps", "label": "Lamps", "initial": 0, "max": 6},
+      {"id": "rope", "label": "Rope", "initial": 0, "max": 8}
+    ]
+  }
+}

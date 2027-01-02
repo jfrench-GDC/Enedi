@@ -1,0 +1,292 @@
+{
+  "release": "build-446",
+  "scenario": "ember_hollow.yaml",
+  "seats": [
+    "pc"
+  ],
+  "next": [
+    {
+      "who": "pc",
+      "path": "/api/act",
+      "body": {
+        "type": "kernel_action",
+        "action": "label:Strength",
+        "command_id": "test-4"
+      }
+    },
+    {
+      "who": "pc",
+      "path": "/api/move",
+      "body": {
+        "location": "the-square"
+      }
+    }
+  ],
+  "then": {
+    "/authored/waiting": "",
+    "/location/id": "the-square"
+  },
+  "people": {
+    "gm": {
+      "dm_gm": "1",
+      "dm_token": "the-gm-key",
+      "enedi_conn": "desk-703b5e57634aff77",
+      "enedi_token": "6710838bb30c9f3bc887bc0c533a1b38f057cea050b3e6688bf22e0664fb2a5b"
+    },
+    "pc": {
+      "dm_claim": "claim-desk-dfdb77bedabcdb04",
+      "dm_seat": "pc",
+      "dm_token": "the-guest-key",
+      "enedi_conn": "desk-dfdb77bedabcdb04",
+      "enedi_token": "0571dfb630e3131031aea80a6a2999b8cbba27690d3e58c9aee1a3c706cf5739"
+    }
+  },
+  "shown": {
+    "gm": {
+      "seat": null,
+      "pc": {
+        "id": "",
+        "name": "",
+        "inventory": [],
+        "portrait": ""
+      },
+      "facts": [
+        {
+          "id": "cold-began",
+          "text": "The cold began three nights ago, spreading from the Hollow.",
+          "kind": "world",
+          "known_by": [
+            "maren",
+            "halven",
+            "wren"
+          ],
+          "secret": false
+        },
+        {
+          "id": "guardian-true",
+          "text": "The guardian Ashward feeds on the cold and can be driven back by a warm hearth-stone.",
+          "kind": "gm_secret",
+          "known_by": [],
+          "secret": true
+        },
+        {
+          "id": "rescued_wren",
+          "text": "The party rescued Wren from a collapsing tunnel two days ago.",
+          "kind": "world",
+          "known_by": [
+            "pc",
+            "halven"
+          ],
+          "secret": false
+        },
+        {
+          "id": "passage",
+          "text": "The way over the Cold Bridge is open to the party.",
+          "kind": "world",
+          "known_by": [],
+          "secret": false
+        }
+      ],
+      "objectives": [
+        {
+          "name": "Learn why the fires died",
+          "description": "Discover the cause of the cold",
+          "status": "open",
+          "requires_fact": "",
+          "when": "start"
+        },
+        {
+          "name": "Reach the Hollow",
+          "description": "Get past the bridge to the Hollow",
+          "status": "open",
+          "requires_fact": "",
+          "when": "start"
+        },
+        {
+          "name": "End the cold",
+          "description": "Deal with whatever is in the Hollow",
+          "status": "open",
+          "requires_fact": "",
+          "when": "start"
+        }
+      ],
+      "journal": [],
+      "ground": [],
+      "transcript": [],
+      "turn_order": [
+        "pc"
+      ],
+      "ruleset": "ember-lite",
+      "location": "the-cottage",
+      "waiting": true,
+      "authored": {
+        "tracks": [],
+        "resources": [
+          {
+            "id": "hp",
+            "label": "Hit points",
+            "maximum": 999,
+            "current": 10
+          },
+          {
+            "id": "ac",
+            "label": "Armour",
+            "maximum": 99,
+            "current": 10
+          },
+          {
+            "id": "to-hit",
+            "label": "To hit",
+            "maximum": 99,
+            "current": 0
+          },
+          {
+            "id": "str",
+            "label": "Strength",
+            "maximum": 9,
+            "current": 0
+          },
+          {
+            "id": "dex",
+            "label": "Dexterity",
+            "maximum": 9,
+            "current": 0
+          },
+          {
+            "id": "wis",
+            "label": "Wisdom",
+            "maximum": 9,
+            "current": 0
+          },
+          {
+            "id": "int",
+            "label": "Intelligence",
+            "maximum": 9,
+            "current": 0
+          },
+          {
+            "id": "cha",
+            "label": "Charisma",
+            "maximum": 9,
+            "current": 0
+          }
+        ],
+        "zones": []
+      }
+    },
+    "pc": {
+      "seat": "pc",
+      "pc": {
+        "id": "pc",
+        "name": "Vessa",
+        "hp": 12,
+        "max_hp": 12,
+        "ac": 12,
+        "to_hit": 2,
+        "damage": "1d6+2",
+        "abilities": {
+          "STR": 2,
+          "DEX": 1,
+          "WIS": 3,
+          "INT": 2,
+          "CHA": 1
+        },
+        "inventory": [
+          "ring",
+          "hearth-charm"
+        ]
+      },
+      "facts": [
+        {
+          "id": "rescued_wren",
+          "text": "The party rescued Wren from a collapsing tunnel two days ago.",
+          "kind": "world",
+          "known_by": [
+            "pc",
+            "halven"
+          ]
+        }
+      ],
+      "objectives": [
+        {
+          "name": "Learn why the fires died",
+          "description": "Discover the cause of the cold",
+          "status": "open"
+        },
+        {
+          "name": "Reach the Hollow",
+          "description": "Get past the bridge to the Hollow",
+          "status": "open"
+        },
+        {
+          "name": "End the cold",
+          "description": "Deal with whatever is in the Hollow",
+          "status": "open"
+        }
+      ],
+      "journal": [],
+      "ground": [],
+      "transcript": [],
+      "turn_order": [
+        "pc"
+      ],
+      "ruleset": "ember-lite",
+      "location": "the-cottage",
+      "waiting": true,
+      "authored": {
+        "tracks": [],
+        "resources": [
+          {
+            "id": "hp",
+            "label": "Hit points",
+            "maximum": 999,
+            "current": 12
+          },
+          {
+            "id": "ac",
+            "label": "Armour",
+            "maximum": 99,
+            "current": 12
+          },
+          {
+            "id": "to-hit",
+            "label": "To hit",
+            "maximum": 99,
+            "current": 2
+          },
+          {
+            "id": "str",
+            "label": "Strength",
+            "maximum": 9,
+            "current": 2
+          },
+          {
+            "id": "dex",
+            "label": "Dexterity",
+            "maximum": 9,
+            "current": 1
+          },
+          {
+            "id": "wis",
+            "label": "Wisdom",
+            "maximum": 9,
+            "current": 3
+          },
+          {
+            "id": "int",
+            "label": "Intelligence",
+            "maximum": 9,
+            "current": 2
+          },
+          {
+            "id": "cha",
+            "label": "Charisma",
+            "maximum": 9,
+            "current": 1
+          }
+        ],
+        "zones": []
+      }
+    }
+  }
+}
