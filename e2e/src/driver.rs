@@ -205,7 +205,7 @@ impl Driver {
         let late = Instant::now() + Duration::from_secs(20);
         // An open port is not enough: the driver itself has to say that it takes a browser.
         while !driver
-            .request("GET", "/status", None)
+            .request_within(Duration::from_secs(2), "GET", "/status", None)
             .is_ok_and(|status| status["ready"] == true)
         {
             assert!(Instant::now() < late, "the {kind:?} driver never answered");
@@ -228,8 +228,19 @@ impl Driver {
     }
 
     fn request(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value, String> {
+        self.request_within(Duration::from_secs(90), method, path, body)
+    }
+
+    /// `patience` is how long each part of the answer may take.
+    fn request_within(
+        &self,
+        patience: Duration,
+        method: &str,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<Value, String> {
         let mut stream = TcpStream::connect(&self.address).map_err(|e| e.to_string())?;
-        let _ = stream.set_read_timeout(Some(Duration::from_secs(90)));
+        let _ = stream.set_read_timeout(Some(patience));
         let body = body.map(Value::to_string).unwrap_or_default();
         write!(
             stream,
