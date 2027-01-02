@@ -51,6 +51,10 @@ fn a_blank_book_makes_its_cards_and_plays_a_trick() {
     let two = a.doc()["tricks"].clone();
     assert_eq!(two[1]["table"], "on-the-table-2", "{two}");
     a.click("play-tricks-1-remove");
+    let piles = a.doc()["zones"].clone();
+    a.click("play-tricks-add");
+    a.click("play-tricks-1-remove");
+    assert_eq!(a.doc()["zones"], piles, "the free table is used again");
     assert_eq!(a.doc()["procedures"], actions);
     a.click("play-tricks-0-trump-suit/moon");
     a.shot(1280, 1400, "/tmp/tricks-page.png");
