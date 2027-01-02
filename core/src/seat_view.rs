@@ -252,7 +252,10 @@ fn up(view: &Value, seat: &str) -> Option<bool> {
 /// What this table's chance goes by.
 fn seed(campaign: &Value) -> Value {
     match &campaign["seed"] {
-        Value::Null => campaign["id"].clone(),
+        Value::Null => match &campaign[crate::session_host::LOT] {
+            Value::Null => campaign["id"].clone(),
+            lot => lot.clone(),
+        },
         seed => json!(seed.to_string()),
     }
 }

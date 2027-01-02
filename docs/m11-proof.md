@@ -36,6 +36,7 @@ Files: `whose_turn`, `set_up`, `teams_and_roles` and `who_answers` in `core/test
 | | An action that ends the turn, a roll in it included | `whose_turn::the_winner_of_a_trick_goes_first_and_a_rule_ends_the_hand` |
 | Seat changes | The only player who can answer is away: the question waits, and the one the book allows takes over | `teams_and_roles::a_character_in_another_hand_refuses_its_own_player` |
 | | Somebody the book does not allow is refused | the same test, and `teams::tests::nobody_stands_in_for_a_character_a_rule_gave_to_somebody` |
+| | No player receives what the deals and secret roles were drawn from, and the next game draws again | `native_host::tests::a_game_draws_its_own_chance_and_tells_no_player_what_it_was` |
 | | Giving up, and being put out of the game | `teams_and_roles::whoever_is_out_takes_no_turn_and_the_round_goes_on` |
 | | A phase that can never end is explained before publishing | `whose_turn::the_winner_of_a_trick_goes_first_and_a_rule_ends_the_hand`, `whose_turn::a_phase_nobody_can_choose_is_not_published` |
 | Shared phases (0e) | Two players choose one phase. It is played once and both get the bonus | `whose_turn::a_phase_two_players_chose_is_played_once_and_rewards_both` |
@@ -65,6 +66,8 @@ Files: `whose_turn`, `set_up`, `teams_and_roles` and `who_answers` in `core/test
 - A limit on a kind of action counts for a character. A card or a piece has no budget of its own yet: the
   step that exhausts a card marks it, and no rule reads the mark. Cards belong to M13 and pieces to M15.
 - A turn ends when its player or a rule ends it. It does not end by itself when nothing is left to do.
+- The check that a deal has enough cards gives teams out in turn. A random team order that hands cards back
+  to a pile the next team draws from can come out differently at the table.
 - What a character begins with does not vary with the number of players. The deals do.
 - Which phases were chosen, and by whom, is shown to everyone. A hidden choice belongs to M14.
 - A season or an age of one player's own is a number that the author gives each character. The round counts
