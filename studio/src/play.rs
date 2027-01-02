@@ -118,7 +118,7 @@ fn setup(s: &Studio, k: &Kit) -> El {
         let line = if book.is_some_and(|book| book.runs) {
             ruleset_name
         } else {
-            format!("{ruleset_name} · Rulebook only, so the table cannot roll for it yet")
+            format!("{ruleset_name} · The table cannot roll for it yet")
         };
         head = head
             .child(shell::stack_title(k, &scene.title))
