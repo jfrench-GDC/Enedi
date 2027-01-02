@@ -212,6 +212,52 @@ fn typed_as(
         .build(k)
 }
 
+/// The head of one part of the form: its name, its kind, and a mark that says whether
+/// it is open.
+fn section_head(
+    k: &Kit,
+    name: &str,
+    kind: &str,
+    open: bool,
+    key: String,
+    on_press: impl Fn(&mut Studio) + 'static,
+) -> El {
+    use crate::parts::{Type, line, quiet_words, words};
+    let face = row()
+        .w_full()
+        .min_h(44.0)
+        .px(4.0)
+        .gap(10.0)
+        .center_y()
+        .border_sides([0.0, 0.0, 1.0, 0.0], line(k))
+        .child(words(k, Type::Body, if open { "▾" } else { "▸" }));
+    // The kind sits under the name, so neither takes the other's room: a long name
+    // wraps and a long kind is cut short.
+    let mut names = col()
+        .w(0.0)
+        .grow(1.0)
+        .min_w(0.0)
+        .py(6.0)
+        .child(words(k, Type::Heading, name));
+    if !kind.is_empty() {
+        names = names.child(quiet_words(k, Type::Label, kind).truncate());
+    }
+    let face = face.child(names);
+    let spoken = if kind.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{name}, {kind}")
+    };
+    face.role("button")
+        .label(spoken)
+        .expanded(open)
+        .focusable(true)
+        .press_on_return()
+        .focus_ring(2.0, 2.0, shell::brass())
+        .on_press(on_press)
+        .key(key)
+}
+
 fn press(k: &Kit, label: &str, key: String, on_press: impl Fn(&mut Studio) + 'static) -> El {
     // In a row, so the button is as wide as its words.
     row().child(
@@ -1955,26 +2001,44 @@ pub fn screen(s: &Studio, k: &Kit, layer: &mut Vec<El>, book: &Book) -> El {
             title => title,
         };
         let to = path.clone();
-        let head = Button::new(name)
-            .variant(if on {
-                ButtonVariant::Submit
-            } else {
-                ButtonVariant::Outline
-            })
-            .on_press(move |s: &mut Studio| {
+        // A heading that opens, not a button the width of the page.
+        let kind = KINDS
+            .iter()
+            .find(|(id, _)| *id == word(part, "kind"))
+            .map_or("", |(_, label)| *label);
+        let head = section_head(
+            k,
+            name,
+            if kind == name { "" } else { kind },
+            on,
+            format!("{}-open", key(&path)),
+            move |s: &mut Studio| {
                 s.draft_mut("@making-part").text = if on { String::new() } else { to.clone() };
-            })
-            .build(k)
-            .key(format!("{}-open", key(&path)))
-            .press_on_return();
+            },
+        );
         page = page.child(head);
         if on {
             page = page.child(ui.part(&path, part));
         }
     }
     let count = list(plan, "sections").len();
-    let mut add = row().w_full().gap(8.0).flex_wrap();
-    for (kind, label) in KINDS {
+    // One button opens the kinds as a list, so nine choices do not crowd the page.
+    let adding = s.drafts.contains_key("@making-add");
+    let mut add = col().w_full().max_w(480.0).key("making-add-list");
+    add = add.child(row().child(crate::parts::button(
+        k,
+        crate::parts::Rank::Normal,
+        if adding { "Cancel" } else { "Add a part" },
+        "making-add",
+        move |s: &mut Studio| {
+            if adding {
+                s.drafts.remove("@making-add");
+            } else {
+                s.draft_mut("@making-add").text = "open".into();
+            }
+        },
+    )));
+    for (kind, label) in KINDS.iter().filter(|_| adding) {
         let start = json!({"id": format!("{kind}-{count}"), "kind": kind,
                            "title": if matches!(*kind, "rules" | "points") { "" } else { *label }});
         let start = match *kind {
@@ -2018,13 +2082,22 @@ pub fn screen(s: &Studio, k: &Kit, layer: &mut Vec<El>, book: &Book) -> El {
             }
             _ => start,
         };
-        add = add.child(press(k, label, format!("making-add-{kind}"), move |s| {
-            let path = format!("sections/{count}");
-            rewrite(s, &path, Some(start.clone()));
-            s.draft_mut("@making-part").text = path;
-        }));
+        add = add.child(crate::parts::list_row(
+            k,
+            format!("making-add-{kind}"),
+            label,
+            "",
+            "",
+            false,
+            move |s: &mut Studio| {
+                let path = format!("sections/{count}");
+                rewrite(s, &path, Some(start.clone()));
+                s.draft_mut("@making-part").text = path;
+                s.drafts.remove("@making-add");
+            },
+        ));
     }
-    page.child(paper::label(k, "Add a part")).child(add)
+    page.child(add)
 }
 
 /// A fault's place in the author's own words.
