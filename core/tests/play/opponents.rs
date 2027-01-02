@@ -373,3 +373,29 @@ fn opponents_that_never_stop_are_refused_and_nothing_changes() {
     let why = table.refuse("end-turn", "cy", json!({}));
     assert!(why.contains("no player gets a turn"), "{why}");
 }
+
+/// Sixty opponents acting three times finish, even though that takes more than
+/// two hundred follow passes once turn endings are counted.
+#[test]
+fn finite_opponent_turns_are_not_refused_as_a_loop() {
+    let authored = book(
+        "swarm",
+        json!([
+            action("rest", json!([adjust("nerve", 0, json!({}))]), json!({})),
+            {"id": "hum", "label": "Hum", "player_action": false, "steps": [
+                adjust("nerve", 1, json!({}))]},
+        ]),
+        json!({
+            "resources": [resource("nerve", 0, 200, "personal", json!({}))],
+            "opponents": [{
+                "id": "gnat", "label": "Gnat", "count": lit(60), "acts": lit(3),
+                "rules": [{"id": "hum", "label": "Hum", "does": "hum"}],
+            }],
+        }),
+    );
+    let table = published(&authored, Dice::Seed(1), &Value::Null, &Value::Null);
+    table.play("end-turn", "ada", json!({}));
+    assert_eq!(held(&table, "nerve", "gnat-1"), 3);
+    assert_eq!(held(&table, "nerve", "gnat-60"), 3);
+    table.proof();
+}

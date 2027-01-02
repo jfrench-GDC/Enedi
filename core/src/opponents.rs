@@ -47,8 +47,10 @@ pub const KEPT: &str = "opponents";
 pub const COLLECTION: &str = "opponents";
 /// The most that can be in play at once.
 pub const MOST: usize = 60;
-/// How often opponents may act before a player does.
+/// How many opponent turns may end before a player does.
 pub const IN_A_ROW: usize = 200;
+/// How many follow steps a finite phase may take, including actions, falls and turn endings.
+pub const MOST_PASSES: usize = 100_000;
 
 type Faults = Vec<(String, &'static str)>;
 

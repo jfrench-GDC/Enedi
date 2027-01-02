@@ -155,7 +155,14 @@ pub(super) fn follow(mut body: Value, by: &str) -> Result<Value, String> {
     }
     stamp(&mut body, by);
     let mut by = by.to_string();
-    for _ in 0..opponents::IN_A_ROW {
+    let mut steps = 0usize;
+    let mut turns = 0usize;
+    loop {
+        steps += 1;
+        // A turn that never ends is a loop, even when no turn has ended yet.
+        if steps > opponents::MOST_PASSES {
+            return Err("The opponents keep acting and no player gets a turn".into());
+        }
         let status = body["status"].as_str().unwrap_or("");
         // An opponent whose action was called off still has its turn.
         let called_off = matches!(status, "cancelled" | "refused")
@@ -176,6 +183,11 @@ pub(super) fn follow(mut body: Value, by: &str) -> Result<Value, String> {
         let (name, done) = match next {
             Next::Nothing => return Ok(settle(body, table)),
             Next::Over(name, idle) => {
+                turns += 1;
+                // Turns that keep ending with no player to follow are a loop.
+                if turns > opponents::IN_A_ROW {
+                    return Err("The opponents keep acting and no player gets a turn".into());
+                }
                 end_turn(&mut table, &name, idle);
                 body["session"] = table;
                 continue;
@@ -218,7 +230,6 @@ pub(super) fn follow(mut body: Value, by: &str) -> Result<Value, String> {
             body = with_lead(body);
         }
     }
-    Err("The opponents keep acting and no player gets a turn".into())
 }
 
 fn arr_owned_of(body: &Value, key: &str) -> Vec<Value> {
