@@ -2208,7 +2208,8 @@ fn folk_hex(hex: &str) -> &str {
     } else if body.eq_ignore_ascii_case("F6E2A8") {
         "#E8C8C4"
     } else if body.eq_ignore_ascii_case("5A4010") || body.eq_ignore_ascii_case("1a0a00") {
-        "#3A1412"
+        // These were the inks for text on gold. Gold is now the red, so the ink is bone.
+        "#F5E8D0"
     } else if body.eq_ignore_ascii_case("C4B7A4")
         || body.eq_ignore_ascii_case("B8B0A0")
         || body.eq_ignore_ascii_case("BBB0A0")

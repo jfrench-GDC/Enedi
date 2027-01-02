@@ -223,16 +223,16 @@ fn faint(k: &Kit, value: &str) -> El {
 }
 
 fn tag(k: &Kit, value: &str, tone: &str) -> El {
+    let tone = shell::color(tone);
     rune::row()
         .px(7.0)
         .py(2.0)
-        .radius(8.0)
-        .fill(shell::color(tone).alpha(0.2))
-        .border(1.0, shell::color(tone).alpha(0.55))
+        .fill(tone.alpha(0.2))
+        .border(1.0, tone.alpha(0.55))
         .child(
             text(value.to_string())
-                .font(small(k, 10.5, 650.0))
-                .color(shell::color(tone))
+                .font(small(k, 13.0, 650.0))
+                .color(tone)
                 .nowrap(),
         )
         .shrink()
@@ -506,21 +506,18 @@ fn browser(s: &Studio, k: &Kit, world: &Value) -> El {
             .gap(6.0)
             .child(
                 text(if closed { "▸" } else { "▾" })
-                    .font(small(k, 11.0, 600.0))
+                    .font(small(k, 13.0, 600.0))
                     .color(shell::muted()),
             )
             .child(
-                text(title.to_uppercase())
-                    .font(TextStyle {
-                        tracking: 0.8,
-                        ..small(k, 10.5, 720.0)
-                    })
-                    .color(shell::brass())
+                text(title.to_string())
+                    .font(shell::small_caps(k, 13.0))
+                    .color(shell::dark_kicker())
                     .grow(1.0),
             )
             .child(
                 text(items.len().to_string())
-                    .font(small(k, 10.5, 600.0))
+                    .font(small(k, 13.0, 600.0))
                     .color(shell::muted()),
             )
             .on_press(move |s: &mut Studio| s.gm_toggle_section(kind))
@@ -544,8 +541,8 @@ fn browser(s: &Studio, k: &Kit, world: &Value) -> El {
         .w(BROWSER_W)
         .h_full()
         .min_h(0.0)
-        .fill(shell::color("#101720"))
-        .border(1.0, shell::color("#E8DCC8").alpha(0.06))
+        .fill(shell::ink_deep())
+        .border_sides([0.0, 1.0, 0.0, 0.0], crate::parts::line(k))
         .child(
             col()
                 .w_full()
@@ -560,6 +557,10 @@ fn browser(s: &Studio, k: &Kit, world: &Value) -> El {
         .key("gm-browser")
 }
 
+/// The design system's warning and danger text on ink.
+const WARM: &str = "#E6C27A";
+const ALARM: &str = "#F0A090";
+
 fn browser_row(s: &Studio, k: &Kit, world: &Value, kind: &'static str, item: &Value) -> El {
     let id = row_id(kind, item);
     let on =
@@ -567,7 +568,8 @@ fn browser_row(s: &Studio, k: &Kit, world: &Value, kind: &'static str, item: &Va
             .as_ref()
             .is_some_and(|(pk, pid)| pk == kind && *pid == id);
     let mut meta = String::new();
-    let mut tone = "#BBB0A0";
+    // Most rows carry a plain note. Only what the GM must not miss takes a colour.
+    let mut tone = shell::muted();
     match kind {
         "party" | "enemies" | "npcs" => {
             if let (Some(hp), Some(max)) = (num(item, "hp"), num(item, "max_hp")) {
@@ -575,23 +577,22 @@ fn browser_row(s: &Studio, k: &Kit, world: &Value, kind: &'static str, item: &Va
             }
             if kind == "enemies" && !flag(item, "alive") {
                 meta = "down".into();
-                tone = "#7D756B";
             }
         }
+        // A place the players have not found is the usual case, so it is left bare.
         "locations" => {
             if flag(item, "here") {
                 meta = "party here".into();
-                tone = "#E2C27A";
-            } else if !flag(item, "known") {
-                meta = "unknown".into();
-                tone = "#7D756B";
+                tone = shell::color(WARM);
+            } else if flag(item, "known") {
+                meta = "seen".into();
             }
         }
         "encounters" => meta = st(item, "state"),
         "facts" => {
             if flag(item, "secret") {
                 meta = "secret".into();
-                tone = "#D27A63";
+                tone = shell::color(ALARM);
             } else if rows(item, "known_by").is_empty() {
                 meta = "unrevealed".into();
             }
@@ -619,44 +620,65 @@ fn browser_row(s: &Studio, k: &Kit, world: &Value, kind: &'static str, item: &Va
         .gap(6.0)
         .items_center()
         .px(8.0)
-        .py(4.0)
-        .radius(6.0)
+        .py(6.0)
         .fill(if on {
-            shell::brass().alpha(0.18)
+            shell::bone().alpha(0.08)
         } else {
             shell::ink().alpha(0.0)
         })
+        .border_sides(
+            [0.0, 0.0, 0.0, 3.0],
+            if on {
+                shell::brass()
+            } else {
+                shell::ink().alpha(0.0)
+            },
+        )
         .child(
             text(row_name(kind, item))
-                .font(small(k, 12.5, if on { 620.0 } else { 460.0 }))
+                .font(small(k, 15.0, if on { 620.0 } else { 460.0 }))
                 .color(if on { shell::bone() } else { shell::bone_2() })
                 .truncate()
                 .grow(1.0)
                 .min_w(0.0),
         )
-        .child(
-            text(meta)
-                .font(small(k, 10.5, 560.0))
-                .color(shell::color(tone))
-                .nowrap(),
-        )
+        .child(text(meta).font(small(k, 13.0, 560.0)).color(tone).nowrap())
         .on_press(move |s: &mut Studio| s.gm_pick(kind, &pick_id))
         .key(format!("gm-row-{kind}-{id}"))
 }
 
 fn stage(s: &Studio, k: &Kit, world: &Value, layer: &mut Vec<El>) -> El {
-    let mut tabs = rune::row().gap(4.0).items_center();
+    let mut tabs = rune::row()
+        .w_full()
+        .gap(24.0)
+        .flex_wrap()
+        .border_sides([0.0, 0.0, 1.0, 0.0], crate::parts::line(k))
+        .role("tablist")
+        .focus_group();
     for (id, label) in STAGES {
         let on = s.gm.stage == id;
         tabs = tabs.child(
-            Button::new(label)
-                .variant(if on {
-                    ButtonVariant::Submit
+            col()
+                .h(crate::parts::CONTROL_H)
+                .justify_between()
+                .role("tab")
+                .label(label)
+                .checked(on)
+                .focusable(true)
+                .focus_selected(on)
+                .press_on_return()
+                .child(el().h(3.0))
+                .child(
+                    text(label)
+                        .font(crate::parts::Type::Label.style(k))
+                        .color(if on { shell::bone() } else { shell::muted() }),
+                )
+                .child(el().h(3.0).w_full().fill(if on {
+                    shell::brass()
                 } else {
-                    ButtonVariant::Ghost
-                })
+                    shell::ink().alpha(0.0)
+                }))
                 .on_press(move |s: &mut Studio| s.gm_stage(id))
-                .build(k)
                 .key(format!("gm-stage-{id}")),
         );
     }
@@ -676,12 +698,12 @@ fn stage(s: &Studio, k: &Kit, world: &Value, layer: &mut Vec<El>) -> El {
         .h_full()
         .min_h(0.0)
         .min_w(0.0)
-        .child(top_bar(s, k, world))
+        .child(top_bar(s, k, world, layer))
         .child(
             rune::row()
                 .w_full()
-                .px(14.0)
-                .py(6.0)
+                .px(16.0)
+                .pb(8.0)
                 .child(tabs)
                 .key("gm-stages"),
         )
@@ -689,7 +711,7 @@ fn stage(s: &Studio, k: &Kit, world: &Value, layer: &mut Vec<El>) -> El {
         .key("gm-stage")
 }
 
-fn top_bar(s: &Studio, k: &Kit, world: &Value) -> El {
+fn top_bar(s: &Studio, k: &Kit, world: &Value, layer: &mut Vec<El>) -> El {
     let desk = world.get("desk").cloned().unwrap_or(Value::Null);
     let curtain = desk
         .get("curtain")
@@ -700,59 +722,99 @@ fn top_bar(s: &Studio, k: &Kit, world: &Value) -> El {
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    let mut clock = rune::row().gap(6.0).items_center().child(
+    // One line says where the table stands: the fight, the date and the weather. Time
+    // moves from one menu, not five buttons.
+    let mut status = rune::row().gap(12.0).items_center().flex_wrap();
+    if flag(world, "threat") {
+        status = status.child(tag(
+            k,
+            &format!("Fight · round {}", num(world, "combat_round").unwrap_or(1)),
+            ALARM,
+        ));
+    }
+    status = status.child(
         text(st(world, "calendar_label"))
-            .font(small(k, 12.5, 620.0))
+            .font(small(k, 15.0, 620.0))
             .color(shell::bone())
             .nowrap()
             .key("gm-clock"),
     );
     if !weather.is_empty() {
-        clock = clock.child(tag(k, &weather, "#8FB3D9"));
+        status = status.child(
+            text(weather)
+                .font(small(k, 15.0, 420.0))
+                .color(shell::muted())
+                .nowrap(),
+        );
     }
-    for (label, minutes) in [("+10m", 10), ("+1h", 60), ("+8h", 480), ("+1 day", 1440)] {
-        clock = clock.child(act(
-            k,
-            label,
-            format!("gm-time-{minutes}"),
-            json!({"op": "time", "minutes": minutes}),
-        ));
-    }
-    clock = clock.child(act(
+    let spans = [
+        ("10", "10 minutes"),
+        ("60", "1 hour"),
+        ("480", "8 hours"),
+        ("1440", "1 day"),
+    ];
+    let advance = menu(
+        s,
+        k,
+        layer,
+        "gm-time",
+        "Advance time",
+        "Advance time",
+        spans
+            .iter()
+            .map(|(minutes, label)| (minutes.to_string(), label.to_string()))
+            .collect(),
+        |s: &mut Studio, minutes: &str| {
+            // Like every other table action, time waits its turn.
+            if crate::table::busy() {
+                return;
+            }
+            if let Ok(minutes) = minutes.parse::<i64>() {
+                s.gm_act(json!({"op": "time", "minutes": minutes}));
+            }
+        },
+    );
+    status = status.child(el().w(168.0).child(advance)).child(act(
         k,
         "Roll weather",
         "gm-weather".into(),
         json!({"op": "weather_roll"}),
     ));
-    let threat = flag(world, "threat");
-    let mut status = rune::row().gap(6.0).items_center();
-    if threat {
-        status = status.child(tag(
-            k,
-            &format!("Fight · round {}", num(world, "combat_round").unwrap_or(1)),
-            "#D27A63",
-        ));
-    }
-    status = status.child(
-        Button::new(if curtain {
-            "Curtain down"
+    // The curtain is named for what it does, as the action the button will take.
+    let seen = text(if curtain {
+        "Players see a curtain"
+    } else {
+        "Players can see the table"
+    })
+    .font(small(k, 15.0, 420.0))
+    .color(if curtain {
+        shell::color(WARM)
+    } else {
+        shell::muted()
+    })
+    .nowrap()
+    .key("gm-curtain-state");
+    let curtain_button = crate::parts::button_gated(
+        k,
+        if curtain {
+            crate::parts::Rank::Main
         } else {
-            "Curtain up"
-        })
-        .variant(if curtain {
-            ButtonVariant::Submit
+            crate::parts::Rank::Normal
+        },
+        if curtain {
+            "Show them the table"
         } else {
-            ButtonVariant::Outline
-        })
-        .on_press(move |s: &mut Studio| s.gm_act(json!({"op": "curtain", "on": !curtain})))
-        .build(k)
-        .help(if curtain {
-            "Players see nothing you show. Raise it to reveal."
-        } else {
-            "Hide the player screen while you set up."
-        })
-        .key("gm-curtain"),
-    );
+            "Hide it"
+        },
+        "gm-curtain",
+        !crate::table::busy(),
+        move |s: &mut Studio| s.gm_act(json!({"op": "curtain", "on": !curtain})),
+    )
+    .help(if curtain {
+        "Players see nothing you show. Raise the curtain to reveal the table."
+    } else {
+        "Lower a curtain over the player screen while you set up."
+    });
     let here = rows(world, "locations")
         .into_iter()
         .find(|place| flag(place, "here"))
@@ -765,27 +827,36 @@ fn top_bar(s: &Studio, k: &Kit, world: &Value) -> El {
     };
     col()
         .w_full()
-        .px(14.0)
-        .pt(10.0)
-        .gap(6.0)
+        .px(16.0)
+        .pt(12.0)
+        .pb(8.0)
+        .gap(8.0)
         .child(
-            text(party_at)
-                .font(shell::serif(k, 17.0))
-                .color(shell::bone())
+            rune::row()
                 .w_full()
-                .min_w(0.0)
-                .truncate_fade()
-                .key("gm-here"),
+                .items_center()
+                .gap(12.0)
+                .child(
+                    text(party_at)
+                        .font(shell::serif(k, 21.0))
+                        .color(shell::bone())
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate_fade()
+                        .key("gm-here"),
+                )
+                .child(el().shrink().child(crate::desk::face_switch(s, k))),
         )
         .child(
             rune::row()
                 .w_full()
                 .items_center()
-                .gap(10.0)
-                .child(status)
-                .child(crate::desk::face_switch(s, k)),
+                .gap(12.0)
+                .flex_wrap()
+                .child(status.grow(1.0).min_w(0.0))
+                .child(seen)
+                .child(curtain_button),
         )
-        .child(clock.flex_wrap())
         .key("gm-top")
 }
 
