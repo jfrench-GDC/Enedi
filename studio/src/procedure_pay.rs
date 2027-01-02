@@ -151,7 +151,7 @@ fn new_pot(doc: &mut serde_json::Map<String, Value>) -> String {
 }
 
 impl Editor<'_> {
-    fn named(&self, group: &str) -> Vec<(String, String)> {
+    pub(super) fn named(&self, group: &str) -> Vec<(String, String)> {
         let rows = self.definitions(group);
         rows.map(|row| (pid(row), label_of(row))).collect()
     }
