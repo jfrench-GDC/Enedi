@@ -10196,11 +10196,29 @@ mod tests {
             rt.find(&format!("gm-inspect-enemies-{foe}")).is_some(),
             "the place links to its foes"
         );
-        for stage in [
-            "table", "combat", "map", "battle", "notes", "tables", "sound", "show", "story",
+        // Five tabs hold the nine pages. A tab opens on its first page, and the others are
+        // one press away on the switch under the tabs.
+        for (tab, pages) in [
+            ("table", &["tables", "sound", "show", "table"][..]),
+            ("combat", &["battle", "combat"][..]),
+            ("map", &[][..]),
+            ("notes", &[][..]),
+            ("story", &[][..]),
         ] {
-            click(&mut rt, &format!("gm-stage-{stage}"));
-            assert_eq!(rt.state.gm.stage, stage);
+            click(&mut rt, &format!("gm-stage-{tab}"));
+            assert_eq!(rt.state.gm.stage, tab);
+            assert_eq!(
+                rt.find("gm-page-switch").is_some(),
+                !pages.is_empty(),
+                "only a tab with several pages shows a switch: {tab}"
+            );
+            for page in pages {
+                click(&mut rt, &format!("gm-page-{page}"));
+                assert_eq!(rt.state.gm.stage, *page);
+            }
+        }
+        for gone in ["battle", "tables", "sound", "show"] {
+            assert!(rt.find(&format!("gm-stage-{gone}")).is_none());
         }
     }
 

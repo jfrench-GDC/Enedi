@@ -14,16 +14,22 @@ use crate::shell;
 const BROWSER_W: f32 = 268.0;
 const MAP_W: f32 = 760.0;
 const MAP_H: f32 = 470.0;
-const STAGES: [(&str, &str); 9] = [
-    ("story", "Story"),
-    ("table", "Table"),
-    ("combat", "Combat"),
-    ("map", "Map"),
-    ("battle", "Battle"),
-    ("notes", "Notes"),
-    ("tables", "Tables"),
-    ("sound", "Sound"),
-    ("show", "Show"),
+/// The desk's five tabs, each with the pages it holds. A tab with several pages shows a
+/// switch between them under the tabs.
+const STAGES: [(&str, &[(&str, &str)]); 5] = [
+    ("Story", &[("story", "Story")]),
+    ("Fight", &[("combat", "Turns"), ("battle", "Battle map")]),
+    ("Map", &[("map", "Map")]),
+    ("Notes", &[("notes", "Notes")]),
+    (
+        "Tools",
+        &[
+            ("table", "Player's view"),
+            ("tables", "Random tables"),
+            ("sound", "Sound"),
+            ("show", "Show players"),
+        ],
+    ),
 ];
 
 /// Every collection in the world, the kind it opens as, and its browser title.
@@ -655,8 +661,14 @@ fn stage(s: &Studio, k: &Kit, world: &Value, layer: &mut Vec<El>) -> El {
         .border_sides([0.0, 0.0, 1.0, 0.0], crate::parts::line(k))
         .role("tablist")
         .focus_group();
-    for (id, label) in STAGES {
-        let on = s.gm.stage == id;
+    let mut pages: &[(&str, &str)] = &[];
+    for (label, held) in STAGES {
+        let on = held.iter().any(|(id, _)| s.gm.stage == *id);
+        if on {
+            pages = held;
+        }
+        // A tab opens on its first page, and is named for it in the keys.
+        let id = held[0].0;
         tabs = tabs.child(
             col()
                 .h(crate::parts::CONTROL_H)
@@ -678,7 +690,11 @@ fn stage(s: &Studio, k: &Kit, world: &Value, layer: &mut Vec<El>) -> El {
                 } else {
                     shell::ink().alpha(0.0)
                 }))
-                .on_press(move |s: &mut Studio| s.gm_stage(id))
+                .on_press(move |s: &mut Studio| {
+                    if !on {
+                        s.gm_stage(id)
+                    }
+                })
                 .key(format!("gm-stage-{id}")),
         );
     }
@@ -707,6 +723,19 @@ fn stage(s: &Studio, k: &Kit, world: &Value, layer: &mut Vec<El>) -> El {
                 .child(tabs)
                 .key("gm-stages"),
         )
+        .children((pages.len() > 1).then(|| {
+            rune::row()
+                .w_full()
+                .px(16.0)
+                .pb(8.0)
+                .child(crate::parts::switch(
+                    k,
+                    "gm-page",
+                    pages,
+                    &s.gm.stage,
+                    |s: &mut Studio, id: &str| s.gm_stage(id),
+                ))
+        }))
         .child(body.grow(1.0).min_h(0.0).min_w(0.0))
         .key("gm-stage")
 }
