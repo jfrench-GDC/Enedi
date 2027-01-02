@@ -27,6 +27,7 @@ const NAMED: &[&str] = &[
     "tokens",
     "values",
     "instruments",
+    "boards",
 ];
 
 /// The definition an owner such as `procedures.search` or `kit.items.lamp`
@@ -781,6 +782,32 @@ impl Words<'_> {
                     "skip" => "takes the next turn away".into(),
                     "end_phase" => "ends the phase after this turn".into(),
                     _ => "ends the round after this turn".into(),
+                }
+            }
+            "board" => {
+                said.extend(crate::boards::play::STEP_KEYS);
+                let board = crate::boards::play::name(&self.mechanics["procedures"], step);
+                if step["do"] == "crossing" {
+                    let does = match text("open").as_str() {
+                        "open" => "opens",
+                        "close" => "closes",
+                        _ => "opens or closes",
+                    };
+                    format!("{does} {} on {board}", text("crossing"))
+                } else {
+                    let far = match (given("points"), given("spaces")) {
+                        (true, _) => format!(" with {} movement", amount("points")),
+                        (_, true) if step["exact"] == true => {
+                            format!(" exactly {} spaces", amount("spaces"))
+                        }
+                        (_, true) => format!(" up to {} spaces", amount("spaces")),
+                        _ => String::new(),
+                    };
+                    let may = match step["optional"] == true {
+                        true => "may move",
+                        false => "moves",
+                    };
+                    format!("the player {may} {} on {board}{far}", text("piece"))
                 }
             }
             "target" => {

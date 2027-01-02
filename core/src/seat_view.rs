@@ -295,6 +295,11 @@ pub fn session(campaign: &Value, session: &Value) -> Result<Value, String> {
         let seats = scenario_play::seats(campaign);
         session["seating"] = crate::seats::seating(&session["seating"], &seats);
     }
+    if crate::boards::play::used(&session["document"]) {
+        let seats = scenario_play::seats(campaign);
+        session["boards"] =
+            crate::boards::play::deal(&session["document"], &session["boards"], &seats);
+    }
     if !session["pause"].is_object() {
         session = crate::executor::rank_turn(session)?;
     }
@@ -373,6 +378,10 @@ pub fn view(campaign: &Value, seat: &str, kind: &str, pending: &Value) -> Result
     if crate::turns::used(&document) {
         view["turns"] = document["turns"].clone();
         view["seating"] = kept["seating"].clone();
+    }
+    if crate::boards::play::used(&document) {
+        view["boards"] = document["boards"].clone();
+        view["on_boards"] = kept["boards"].clone();
     }
     for part in ["seats", "scene_actors"] {
         for at in 0..view[part].as_array().map_or(0, Vec::len) {

@@ -34,6 +34,10 @@ fn yes() -> bool {
     true
 }
 
+fn one() -> u32 {
+    1
+}
+
 fn is_zero(turn: &u8) -> bool {
     *turn == 0
 }
@@ -60,6 +64,43 @@ pub struct Board {
     /// The kinds of tile that can be laid.
     #[serde(default)]
     pub tiles: Vec<Tile>,
+    /// The pieces a game starts with.
+    #[serde(default)]
+    pub pieces: Vec<Stock>,
+}
+
+/// A kind of piece, and the ones each game starts with.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Stock {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub owner: Owner,
+    /// How many each player has, or the table.
+    #[serde(default = "one")]
+    pub each: u32,
+    /// Where they begin. The first piece takes the first place, and the list
+    /// starts again when it runs out. With none they begin off the board.
+    #[serde(default)]
+    pub start: Vec<String>,
+    #[serde(default)]
+    pub blocks: Blocks,
+    #[serde(default)]
+    pub blocks_sight: bool,
+    #[serde(default)]
+    pub tags: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Owner {
+    /// Every player has their own.
+    #[default]
+    Player,
+    /// The whole table shares them.
+    Table,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -292,6 +333,9 @@ pub enum Sees {
 #[serde(deny_unknown_fields)]
 pub struct Link {
     pub id: String,
+    /// What players call it, such as `the bridge`.
+    #[serde(default)]
+    pub name: String,
     pub from: String,
     pub to: String,
     #[serde(default)]

@@ -7,6 +7,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
+mod boards;
 mod journey;
 mod questions;
 mod watch;
@@ -225,6 +226,8 @@ struct Runner {
     seats: Vec<String>,
     /// Who sits where, when a rule names a seat by its place.
     seating: Value,
+    /// What this table keeps of each board.
+    boards: Value,
     profile: Obj,
     tracks: Obj,
     procedures: Obj,
@@ -1426,6 +1429,10 @@ fn state_patch(body: &Value) -> Value {
     if !turn.is_null() {
         patch["seating"] = json!({ "turn": turn });
     }
+    let boards = &body["session"]["boards"];
+    if !boards.is_null() {
+        patch["boards"] = boards.clone();
+    }
     patch
 }
 
@@ -1682,6 +1689,7 @@ impl Runner {
             })
             .unwrap_or_default();
         runner.seating = data["seating"].clone();
+        runner.boards = data["boards"].clone();
         runner.effects = data
             .get("effects")
             .and_then(Value::as_array)
@@ -1869,6 +1877,7 @@ impl Runner {
             resources,
             seats: vec![],
             seating: Value::Null,
+            boards: Value::Null,
             profile,
             tracks,
             procedures,
@@ -2503,6 +2512,7 @@ impl Runner {
             "unlock" => self.op_unlock(step),
             "target" => self.op_target(step),
             "turn" => self.op_turn(step),
+            "board" => self.op_board(step),
             "reroll" => self.op_reroll(step),
             "journey" => self.op_journey(step),
             _ => Err(format!("unknown operation {op}")),
@@ -6616,6 +6626,9 @@ impl Runner {
         }
         if !self.seating.is_null() {
             session["seating"] = self.seating.clone();
+        }
+        if !self.boards.is_null() {
+            session["boards"] = self.boards.clone();
         }
         if json!(self.cards) != crate::piles::seed_cards(&self.doc) {
             session["cards"] = json!(self.cards);

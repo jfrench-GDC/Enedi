@@ -22,6 +22,9 @@ pub fn offers(view: &str) -> Result<String, String> {
     if let Some(turn) = turn(view) {
         body["turn"] = turn.shown(&view["seats"]);
     }
+    if let Some(boards) = crate::boards::play::shown(view) {
+        body["boards"] = boards;
+    }
     serde_json::to_string(&body).map_err(|err| err.to_string())
 }
 
@@ -251,12 +254,13 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
                         .and_then(Value::as_str)
                         .filter(|s| !s.is_empty())
                         .unwrap_or(id);
-                    actions.push(chip(
-                        &format!("answer-{decision}-{index}"),
-                        label,
-                        json!({}),
-                        "",
-                    ));
+                    let mut row = chip(&format!("answer-{decision}-{index}"), label, json!({}), "");
+                    // Where on a board this answer is, so that pressing it there gives it.
+                    if item["to"].is_string() {
+                        row["to"] = item["to"].clone();
+                        row["board"] = pause["board"].clone();
+                    }
+                    actions.push(row);
                 }
             }
         }
@@ -576,6 +580,10 @@ fn blocked(view: &Value, actor: &str, row: &Value) -> Result<String, String> {
     }
     if nothing_to_pick(view, actor, row) {
         return Ok("You have nothing to choose here".into());
+    }
+    let number = |node: &Value| i64_of(&eval(view, actor, row, node).ok()?);
+    if let Some(reason) = crate::boards::play::stuck(view, actor, row, &number) {
+        return Ok(reason);
     }
     if let Err(reason) = check_path(view, row, &[], &json!({})) {
         if reason.starts_with("Bind the input ")
@@ -1156,7 +1164,15 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
             check_effect(view, step)?;
         } else if !matches!(
             op,
-            "roll" | "read" | "compare" | "set" | "commit" | "cancel" | "journey" | "turn"
+            "roll"
+                | "read"
+                | "compare"
+                | "set"
+                | "commit"
+                | "cancel"
+                | "journey"
+                | "turn"
+                | "board"
         ) {
             return Err("This step needs another table adapter".into());
         }

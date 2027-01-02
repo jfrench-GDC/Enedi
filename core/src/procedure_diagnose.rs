@@ -76,6 +76,7 @@ pub const OPS: &[&str] = &[
     "target",
     "reroll",
     "turn",
+    "board",
 ];
 const MODES: &[&str] = &["sum", "highest", "lowest", "successes", "pool"];
 const ROUNDS: &[&str] = &["floor", "ceil", "nearest", "even", "zero"];
@@ -122,6 +123,7 @@ const DOC_KEYS: &[&str] = &[
     "instruments",
     "journeys",
     "turns",
+    "boards",
 ];
 const PROC_KEYS: &[&str] = &[
     "id",
@@ -574,6 +576,10 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
         if let Some(id) = row.get("id").and_then(Value::as_str) {
             known.insert(id.to_string(), row);
         }
+    }
+    let boards = crate::boards::play::faults(document).into_iter();
+    for (at, text) in boards.chain(crate::boards::play::step_faults(document)) {
+        diags.push(diag(&at, &text));
     }
     for (at, text) in crate::turns::step_faults(document) {
         diags.push(diag(&at, text));
@@ -1593,6 +1599,23 @@ fn walk_steps(
                     }
                 }
             }
+            "board" => {
+                for field in ["points", "spaces"] {
+                    let Some(node) = step.get(field) else {
+                        continue;
+                    };
+                    let path = format!("{at}.{field}");
+                    if value_type(node, env, &path, diags) != "number" {
+                        diags.push(diag(&path, "how far a piece goes is a number"));
+                    }
+                }
+                if let Some(name) = step["as"].as_str() {
+                    for (part, kind) in crate::boards::play::GIVES {
+                        env.insert(format!("{name}{part}"), kind.into());
+                        assigned.insert(format!("{name}{part}"));
+                    }
+                }
+            }
             "condition" | "turn" if step["target"]["asked"].is_string() => {
                 if let Some(text) = crate::questions::unread(&step["target"], env) {
                     diags.push(diag(&format!("{at}.target"), text));
@@ -2154,6 +2177,7 @@ pub fn step_keys(op: &str) -> Vec<&'static str> {
         "unlock" => &["ability", "target"],
         "target" => &["who", "of"],
         "turn" => &["do", "target"],
+        "board" => &crate::boards::play::STEP_KEYS,
         "reroll" => &["roll", "count", "indices", "success_at", "sides"],
         _ => &[],
     };

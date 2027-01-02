@@ -1,0 +1,583 @@
+//! Boards in a game: who has which pieces, where they may go now, and what the
+//! author's `board` steps say.
+//!
+//! A book lists its boards in `boards`. A table keeps what changed on each, by
+//! the board's id: the pieces, the laid tiles and the changed crossings. A price
+//! is in movement, which one move has so much of, or in one of the book's own
+//! resources, which the character who moves pays.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use super::*;
+
+/// The kind of price that is movement. Any other kind is a resource.
+pub const MOVE: &str = "move";
+/// What a `board` step can do.
+pub const DOES: [&str; 2] = ["move", "crossing"];
+/// What a `crossing` step can do to a crossing.
+pub const OPENS: [&str; 3] = ["open", "close", "switch"];
+/// The fields of a `board` step, after the ones every step has.
+pub const STEP_KEYS: [&str; 10] = [
+    "do", "board", "piece", "points", "spaces", "exact", "optional", "crossing", "open", "prompt",
+];
+
+/// What a move keeps under its name for later steps, and the kind of each.
+pub const GIVES: [(&str, &str); 4] = [
+    ("", "boolean"),
+    (".place", "entity"),
+    (".spent", "number"),
+    (".spaces", "number"),
+];
+
+/// A piece as a table keeps it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Token {
+    pub id: String,
+    /// The kind of piece in the book.
+    pub stock: String,
+    /// The character it belongs to. Empty when the table shares it.
+    #[serde(default)]
+    pub owner: String,
+    /// Nowhere while it is off the board.
+    #[serde(default)]
+    pub at: Option<Position>,
+}
+
+/// What a table keeps of one board.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Kept {
+    pub pieces: Vec<Token>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tiles: Vec<Laid>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub crossings: BTreeMap<String, Change>,
+    /// The characters who have been given their pieces.
+    pub seats: Vec<String>,
+}
+
+/// One place a move may end, with the way there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Way {
+    /// The place, with a number behind it when there is more than one way.
+    pub id: String,
+    pub label: String,
+    pub arrival: Arrival,
+}
+
+/// A board as a table has it now.
+pub struct Table {
+    pub board: Board,
+    pub kept: Kept,
+    map: Map,
+}
+
+fn rows<'a>(node: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
+    node[key].as_array().into_iter().flatten()
+}
+
+/// Whether this book has a board.
+pub fn used(document: &Value) -> bool {
+    rows(document, "boards").next().is_some()
+}
+
+fn read(document: &Value, id: &str) -> Result<Board, String> {
+    let row = rows(document, "boards").find(|row| row["id"] == id);
+    let row = row.ok_or_else(|| "This book has no such board".to_string())?;
+    Board::deserialize(row).map_err(|err| err.to_string())
+}
+
+/// Give every seat the pieces it starts with, where it has not had them yet.
+/// `kept` is what the table saved, and may be nothing.
+pub fn deal(document: &Value, kept: &Value, seats: &[String]) -> Value {
+    let mut all = json!({});
+    for row in rows(document, "boards") {
+        let id = row["id"].as_str().unwrap_or("");
+        // A board that cannot be read is refused when something uses it.
+        let Ok(board) = Board::deserialize(row) else {
+            all[id] = kept[id].clone();
+            continue;
+        };
+        let fresh = !kept[id].is_object();
+        let mut table = Kept::deserialize(&kept[id]).unwrap_or_default();
+        for stock in &board.pieces {
+            let owners: Vec<(usize, &str)> = match stock.owner {
+                Owner::Table if fresh => vec![(0, "")],
+                Owner::Table => vec![],
+                Owner::Player => (seats.iter().enumerate())
+                    .filter(|(_, seat)| !table.seats.contains(seat))
+                    .map(|(at, seat)| (at, seat.as_str()))
+                    .collect(),
+            };
+            for (seat, owner) in owners {
+                for n in 0..stock.each as usize {
+                    let turn = seat * stock.each as usize + n;
+                    let start = stock.start.get(turn % stock.start.len().max(1));
+                    table.pieces.push(Token {
+                        id: format!("{}:{owner}:{}", stock.id, n + 1),
+                        stock: stock.id.clone(),
+                        owner: owner.into(),
+                        at: start.cloned().map(Position::Place),
+                    });
+                }
+            }
+        }
+        for seat in seats {
+            if !table.seats.contains(seat) {
+                table.seats.push(seat.clone());
+            }
+        }
+        all[id] = json!(table);
+    }
+    all
+}
+
+/// `A` to `Z`, then `AA`, as on a spreadsheet.
+fn letters(column: u64) -> String {
+    let mut n = column;
+    let mut out = Vec::new();
+    while n > 0 {
+        n -= 1;
+        out.push((b'A' + (n % 26) as u8) as char);
+        n /= 26;
+    }
+    out.iter().rev().collect()
+}
+
+/// What players call a place: its own name, or `B3` on a grid.
+pub fn place_name(board: &Board, place: &str) -> String {
+    let (layout, spot) = place.split_once('/').unwrap_or(("", place));
+    let copy = board.copies.iter().find(|copy| copy.id == layout);
+    let of = copy.map_or(layout, |copy| copy.of.as_str());
+    let found = board.layouts.iter().find(|row| row.id == of);
+    let named = found.and_then(|row| row.spots.iter().find(|row| row.id == spot));
+    let cell = spot
+        .split_once(',')
+        .and_then(|(column, row)| Some((column.parse::<u64>().ok()?, row.parse::<u64>().ok()?)));
+    let name = match (named, cell) {
+        (Some(row), _) if !row.name.is_empty() => row.name.clone(),
+        (_, Some((column, row))) => format!("{}{row}", letters(column)),
+        _ => spot.to_string(),
+    };
+    if board.layouts.len() + board.copies.len() < 2 {
+        return name;
+    }
+    let of = found.filter(|row| copy.is_none() && !row.name.is_empty());
+    format!("{} {name}", of.map_or(layout, |row| row.name.as_str()))
+}
+
+fn or_id<'a>(name: &'a str, id: &'a str) -> &'a str {
+    match name.trim().is_empty() {
+        true => id,
+        false => name,
+    }
+}
+
+/// What a price says, such as `2 movement and 1 Coin`. `names` maps a resource
+/// to what players call it.
+pub fn price_words(price: &Price, names: &dyn Fn(&str) -> String) -> String {
+    let mut some: Vec<(&String, &i64)> = price.iter().filter(|(_, n)| **n > 0).collect();
+    some.sort_by_key(|(kind, _)| *kind != MOVE);
+    let parts: Vec<String> = some
+        .into_iter()
+        .map(|(kind, n)| match kind.as_str() {
+            MOVE => format!("{n} movement"),
+            kind => format!("{n} {}", names(kind)),
+        })
+        .collect();
+    match parts.is_empty() {
+        true => "free".into(),
+        false => parts.join(" and "),
+    }
+}
+
+impl Table {
+    /// Read one board of a book as a table has it. `kept` holds every board.
+    pub fn new(document: &Value, kept: &Value, id: &str) -> Result<Table, String> {
+        let board = read(document, id)?;
+        let mut kept = Kept::deserialize(&kept[id]).map_err(|err| err.to_string())?;
+        let stock = |id: &str| board.pieces.iter().find(|row| row.id == id);
+        // A kind that the book dropped is off the table.
+        kept.pieces.retain(|token| stock(&token.stock).is_some());
+        let pieces = kept.pieces.iter().filter_map(|token| {
+            let kind = stock(&token.stock)?;
+            Some(Piece {
+                id: token.id.clone(),
+                at: token.at.clone()?,
+                blocks: kind.blocks,
+                blocks_sight: kind.blocks_sight,
+                radius: 0,
+                tags: kind.tags.clone(),
+            })
+        });
+        let live = Live {
+            pieces: pieces.collect(),
+            tiles: kept.tiles.clone(),
+            crossings: kept.crossings.clone(),
+        };
+        let map = Map::new(&board, &live).map_err(|why| why[0].message.clone())?;
+        Ok(Table { board, kept, map })
+    }
+
+    /// The pieces of one kind that a character may move.
+    pub fn pieces(&self, stock: &str, actor: &str) -> Vec<&Token> {
+        let own = |token: &&Token| token.owner.is_empty() || token.owner == actor;
+        let rows = self.kept.pieces.iter().filter(|row| row.stock == stock);
+        rows.filter(own).collect()
+    }
+
+    pub fn place_of(&self, token: &Token) -> String {
+        match &token.at {
+            Some(Position::Place(place)) => place_name(&self.board, place),
+            Some(Position::Point { x, y, .. }) => format!("{x}, {y}"),
+            None => "off the board".into(),
+        }
+    }
+
+    /// Who is moving and what this move may use. `have` says how much of a
+    /// resource its character can pay.
+    pub fn mover(&self, token: &Token, limits: Limits, have: &dyn Fn(&str) -> i64) -> Mover {
+        let kinds = self.map.kinds.iter().map(|kind| {
+            let most = match kind.as_str() {
+                MOVE => limits.points.unwrap_or(MAX_PRICE),
+                kind => have(kind),
+            };
+            (kind.clone(), most.clamp(0, MAX_PRICE))
+        });
+        Mover {
+            piece: Some(token.id.clone()),
+            allowance: Some(kinds.collect()),
+            steps: limits.steps.map(|n| n.clamp(0, MAX_PATH as i64) as u32),
+            exact: limits.exact,
+            ..Mover::default()
+        }
+    }
+
+    /// Every place a piece may go now, and the ways there that differ.
+    pub fn ways(
+        &self,
+        token: &Token,
+        mover: &Mover,
+        names: &dyn Fn(&str) -> String,
+    ) -> Result<Vec<Way>, String> {
+        let Some(at) = &token.at else {
+            return Ok(vec![]);
+        };
+        let found = self.map.reach(mover, at).map_err(|why| why.message)?;
+        let mut times: BTreeMap<&str, usize> = BTreeMap::new();
+        for arrival in &found {
+            *times.entry(&arrival.place).or_default() += 1;
+        }
+        let mut shown: BTreeMap<&str, usize> = BTreeMap::new();
+        let ways = found.iter().map(|arrival| {
+            let place = arrival.place.as_str();
+            let n = shown.entry(place).or_default();
+            *n += 1;
+            let id = match *n {
+                1 => place.to_string(),
+                n => format!("{place}#{n}"),
+            };
+            let mut label = place_name(&self.board, place);
+            if times[place] > 1 {
+                label += &format!(" by {}", self.route(arrival));
+            }
+            Way {
+                id,
+                label: format!("{label} · {}", price_words(&arrival.cost, names)),
+                arrival: arrival.clone(),
+            }
+        });
+        Ok(ways.collect())
+    }
+
+    /// The crossings with a name that a way uses, or the places it goes through.
+    fn route(&self, arrival: &Arrival) -> String {
+        let links = || self.board.edges.iter().chain(&self.board.links);
+        let crossed = arrival.path.iter().filter_map(|step| {
+            let by = step.by.as_deref()?;
+            let link = links().find(|link| link.id == by)?;
+            Some(or_id(&link.name, &link.id).to_string())
+        });
+        let mut through: Vec<String> = crossed.collect();
+        if through.is_empty() {
+            let before = &arrival.path[..arrival.path.len().saturating_sub(1)];
+            let names = before.iter().map(|step| place_name(&self.board, &step.to));
+            through = names.collect();
+        }
+        match through.is_empty() {
+            true => "the straight way".into(),
+            false => through.join(", "),
+        }
+    }
+
+    /// Move a piece along a way, after checking every step of it once more.
+    pub fn go(&mut self, token: &str, mover: &Mover, path: &[Step]) -> Result<Arrival, String> {
+        let at = self.kept.pieces.iter().position(|row| row.id == token);
+        let at = at.ok_or("That piece is not on this board")?;
+        let from = self.kept.pieces[at].at.clone();
+        let from = from.ok_or("That piece is not on this board")?;
+        let walked = self.map.walk(mover, &from, path);
+        let walked = walked.map_err(|why| why.message)?;
+        self.kept.pieces[at].at = Some(Position::Place(walked.place.clone()));
+        Ok(walked)
+    }
+
+    /// Open a crossing, close it, or whichever it is not.
+    pub fn open(&mut self, id: &str, how: &str) -> Result<bool, String> {
+        let mut links = self.board.edges.iter().chain(&self.board.links);
+        let link = links.find(|link| link.id == id);
+        let link = link.ok_or("This board has no such crossing")?;
+        let kept = self.kept.crossings.entry(id.to_string()).or_default();
+        let open = match how {
+            "open" => true,
+            "close" => false,
+            _ => !kept.open.unwrap_or(link.open),
+        };
+        kept.open = Some(open);
+        Ok(open)
+    }
+
+    /// What players see of this board.
+    fn shown(&self, names: &dyn Fn(&str) -> String) -> Value {
+        let pieces = self.kept.pieces.iter().map(|token| {
+            let stock = self.board.pieces.iter().find(|row| row.id == token.stock);
+            let name = stock.map_or("", |row| or_id(&row.name, &row.id));
+            let owner = names(&token.owner);
+            json!({"id": token.id, "name": name, "owner": token.owner, "whose": owner,
+                "at": token.at, "place": self.place_of(token)})
+        });
+        let crossings = self.board.edges.iter().chain(&self.board.links);
+        let crossings = crossings.map(|link| {
+            let change = self.kept.crossings.get(&link.id);
+            let open = change.and_then(|row| row.open).unwrap_or(link.open);
+            json!({"id": link.id, "name": or_id(&link.name, &link.id), "from": link.from,
+                "to": link.to, "open": open})
+        });
+        json!({
+            "id": self.board.id, "name": or_id(&self.board.name, &self.board.id),
+            "layouts": self.board.layouts, "pieces": pieces.collect::<Vec<_>>(),
+            "crossings": crossings.collect::<Vec<_>>(),
+        })
+    }
+}
+
+/// How far one move may go.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Limits {
+    /// The most movement it may spend.
+    pub points: Option<i64>,
+    /// The most crossings it may make, or exactly how many.
+    pub steps: Option<i64>,
+    pub exact: bool,
+}
+
+/// What a step's board is called.
+pub fn name(document: &Value, step: &Value) -> String {
+    let id = step["board"].as_str().unwrap_or("");
+    let row = rows(document, "boards").find(|row| row["id"] == id);
+    or_id(row.and_then(|row| row["name"].as_str()).unwrap_or(""), id).to_string()
+}
+
+/// What players call a resource.
+pub fn resource_name(resources: &Value, id: &str) -> String {
+    let row = match resources {
+        Value::Array(rows) => rows.iter().find(|row| row["id"] == id),
+        rows => rows.get(id),
+    };
+    let label = row.and_then(|row| row["label"].as_str()).unwrap_or("");
+    or_id(label, id).to_string()
+}
+
+/// The boards on a seat's own screen.
+pub fn shown(view: &Value) -> Option<Value> {
+    if !used(view) {
+        return None;
+    }
+    let name = |seat: &str| {
+        let mut seats = rows(view, "seats").chain(rows(view, "scene_actors"));
+        let row = seats.find(|row| row["id"] == seat);
+        row.and_then(|row| row["name"].as_str())
+            .unwrap_or(seat)
+            .to_string()
+    };
+    let boards = rows(view, "boards").filter_map(|row| {
+        let id = row["id"].as_str()?;
+        let table = Table::new(view, &view["on_boards"], id).ok()?;
+        Some(table.shown(&name))
+    });
+    Some(Value::Array(boards.collect()))
+}
+
+/// Why an action that begins with a move can do nothing now. It says nothing
+/// when that hangs on something the action works out first.
+pub fn stuck(
+    view: &Value,
+    actor: &str,
+    row: &Value,
+    eval: &dyn Fn(&Value) -> Option<i64>,
+) -> Option<String> {
+    let step = rows(row, "steps").find(|step| step["op"] != "set")?;
+    if step["op"] != "board" || step["do"] != "move" || step["optional"] == true {
+        return None;
+    }
+    let table = Table::new(view, &view["on_boards"], step["board"].as_str()?).ok()?;
+    let limit = |key: &str| match &step[key] {
+        Value::Null => Some(None),
+        node => eval(node).map(Some),
+    };
+    let limits = Limits {
+        points: limit("points")?,
+        steps: limit("spaces")?,
+        exact: step["exact"] == true,
+    };
+    let have = |id: &str| {
+        let min = view["resources"][id]["min"].as_i64().unwrap_or(0);
+        crate::offers::amount(view, id, actor) - min
+    };
+    let pieces = table.pieces(step["piece"].as_str()?, actor);
+    let open = pieces.iter().any(|token| {
+        let mover = table.mover(token, limits, &have);
+        // A search that is refused is refused again, in words, when it is tried.
+        (table.ways(token, &mover, &|id| id.into())).map_or(true, |ways| !ways.is_empty())
+    });
+    (!open).then(|| "There is nowhere to go".into())
+}
+
+type Faults = Vec<(String, String)>;
+
+/// What is wrong with the boards an author wrote, and where.
+pub fn faults(document: &Value) -> Faults {
+    let mut out = Faults::new();
+    let Some(boards) = document["boards"].as_array() else {
+        if document
+            .get("boards")
+            .is_some_and(|boards| !boards.is_null())
+        {
+            out.push(("boards".into(), "list the boards of this book".into()));
+        }
+        return out;
+    };
+    let resources: BTreeSet<&str> = rows(document, "resources")
+        .filter_map(|row| row["id"].as_str())
+        .collect();
+    let mut seen = BTreeSet::new();
+    for (index, row) in boards.iter().enumerate() {
+        let at = format!("boards.{index}");
+        let board = match Board::deserialize(row) {
+            Ok(board) => board,
+            Err(err) => {
+                out.push((at, err.to_string()));
+                continue;
+            }
+        };
+        if !seen.insert(board.id.clone()) {
+            out.push((format!("{at}.id"), "two boards have this id".into()));
+        }
+        let map = match Map::new(&board, &Live::default()) {
+            Ok(map) => map,
+            Err(why) => {
+                let rows = why.into_iter().map(|why| {
+                    let path = why.path.replace('/', ".");
+                    (format!("{at}{path}"), why.message)
+                });
+                out.extend(rows);
+                continue;
+            }
+        };
+        for kind in &map.kinds {
+            let text = match (kind == MOVE, resources.contains(kind.as_str())) {
+                (true, true) => {
+                    "a resource cannot be called move here, because a price in move is movement"
+                        .into()
+                }
+                (false, false) => format!(
+                    "a price is in movement or in a resource of this book, and {kind} is neither"
+                ),
+                _ => continue,
+            };
+            out.push((at.clone(), text));
+        }
+        let mut kinds = BTreeSet::new();
+        for (n, stock) in board.pieces.iter().enumerate() {
+            let at = format!("{at}.pieces.{n}");
+            if stock.id.trim().is_empty() || stock.id.contains(':') || !kinds.insert(&stock.id) {
+                let text = "each kind of piece needs an id of its own, without a colon";
+                out.push((format!("{at}.id"), text.into()));
+            }
+            if !(1..=100).contains(&stock.each) {
+                let text = "a player or the table has 1 to 100 of a piece";
+                out.push((format!("{at}.each"), text.into()));
+            }
+            for (i, place) in stock.start.iter().enumerate() {
+                if map.place(place).is_err() {
+                    let text = "choose a place that is on this board";
+                    out.push((format!("{at}.start.{i}"), text.into()));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// What is wrong with the steps that use a board, and where.
+pub fn step_faults(document: &Value) -> Faults {
+    fn walk(document: &Value, steps: &Value, path: &str, out: &mut Faults) {
+        for (index, step) in steps.as_array().into_iter().flatten().enumerate() {
+            let at = format!("{path}.{index}");
+            if step["op"] == "board" {
+                let found = step_fault(document, step).into_iter();
+                out.extend(found.map(|(field, text)| (format!("{at}.{field}"), text.into())));
+            }
+            for key in ["steps", "then", "else"] {
+                walk(document, &step[key], &format!("{at}.{key}"), out);
+            }
+        }
+    }
+    let mut out = Faults::new();
+    for row in rows(document, "procedures") {
+        let path = format!("procedures.{}.steps", row["id"].as_str().unwrap_or("?"));
+        walk(document, &row["steps"], &path, &mut out);
+    }
+    out
+}
+
+/// What is wrong with one `board` step: the field, and why.
+fn step_fault(document: &Value, step: &Value) -> Vec<(&'static str, &'static str)> {
+    let mut out = Vec::new();
+    let board = rows(document, "boards").find(|row| row["id"] == step["board"]);
+    let Some(board) = board.filter(|_| step["board"].is_string()) else {
+        out.push(("board", "choose a board from the Boards page"));
+        return out;
+    };
+    let has = |list: &str, key: &str| {
+        let id = &step[key];
+        id.is_string() && rows(board, list).any(|row| row["id"] == *id)
+    };
+    match step["do"].as_str() {
+        Some("move") => {
+            if !has("pieces", "piece") {
+                out.push(("piece", "choose which piece moves"));
+            }
+            if step["exact"] == true && step["spaces"].is_null() {
+                out.push(("exact", "say exactly how many spaces"));
+            }
+        }
+        Some("crossing") => {
+            if !has("edges", "crossing") && !has("links", "crossing") {
+                out.push(("crossing", "choose a crossing of this board"));
+            }
+            if !step["open"]
+                .as_str()
+                .is_some_and(|how| OPENS.contains(&how))
+            {
+                out.push(("open", "say whether the crossing opens or closes"));
+            }
+        }
+        _ => out.push(("do", "choose what happens on the board")),
+    }
+    out
+}

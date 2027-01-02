@@ -47,6 +47,7 @@ mod number_sources;
 mod older;
 mod older_rulebooks;
 mod older_rulebooks_restart;
+mod on_boards;
 mod open_pool;
 mod opposed;
 mod ore_resolve;
