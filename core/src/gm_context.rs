@@ -98,6 +98,7 @@ pub fn prompt_to<'a>(
     let person = person.filter(|person| graph.stands_here(person));
     let past = history(
         campaign,
+        &graph,
         transcript,
         line,
         person.map(|person| (&*graph, person)),
@@ -115,7 +116,7 @@ pub fn prompt_to<'a>(
             let name = graph.name(person);
             state.push_str(&format!("\n{name} has these habits: {}", habits.join("; ")));
         }
-        let hidden = hidden(campaign, transcript, line, Some((&graph, person)));
+        let hidden = hidden(campaign, &graph, transcript, line, Some((&graph, person)));
         state.push_str(&recalled(&graph, person, line, &past, &hidden));
     }
     let speaker = if seat.is_empty() {
@@ -637,11 +638,12 @@ fn recalled(
 /// before is somewhere else now.
 fn history(
     campaign: &Value,
+    graph: &SceneGraph,
     transcript: &[Value],
     line: &str,
     person: Option<(&SceneGraph, &str)>,
 ) -> Vec<Value> {
-    let hidden = hidden(campaign, transcript, line, person);
+    let hidden = hidden(campaign, graph, transcript, line, person);
     let at = |entry: &Value| entry["at"].as_u64().unwrap_or(0) as usize;
     let arrived = table_facts::lately(campaign)
         .rfind(|entry| entry["moved"] == true)
@@ -685,6 +687,7 @@ fn history(
 /// may also name the places and people that they know of, and tell their own facts.
 fn hidden(
     campaign: &Value,
+    graph: &SceneGraph,
     transcript: &[Value],
     line: &str,
     person: Option<(&SceneGraph, &str)>,
@@ -707,7 +710,8 @@ fn hidden(
         .map(|row| text(row, "text"))
         .chain([line])
         .collect();
-    scenario_play::unspoken(campaign)
+    graph
+        .unspoken(campaign)
         .into_iter()
         .filter(|name| !heard.iter().any(|words| phrase_in_sentence(words, name)))
         .filter(|name| !theirs.iter().any(|known| known.eq_ignore_ascii_case(name)))
@@ -735,6 +739,7 @@ pub fn grounded<'a>(
         words,
         &hidden(
             campaign,
+            &graph,
             transcript,
             line,
             person.map(|person| (&*graph, person)),
@@ -777,7 +782,8 @@ fn says_alone(sentence: &str) -> bool {
 }
 
 /// Read a reply from [`crate::provider::http_chat`].
-pub fn proposal(campaign: &Value, reply: &Value) -> Proposal {
+pub fn proposal<'a>(table: impl Into<Seen<'a>>, reply: &Value) -> Proposal {
+    let Seen { campaign, graph } = table.into();
     if let Some(error) = reply.get("error").and_then(Value::as_str) {
         return Proposal {
             narration: String::new(),
@@ -802,7 +808,7 @@ pub fn proposal(campaign: &Value, reply: &Value) -> Proposal {
         })
         .collect();
     Proposal {
-        narration: ground_speech(text(reply, "narration"), &scenario_play::unspoken(campaign)),
+        narration: ground_speech(text(reply, "narration"), &graph.unspoken(campaign)),
         refused: asked.len() - commands.len(),
         commands,
         error: None,
@@ -880,7 +886,7 @@ pub fn context<'a>(table: impl Into<Seen<'a>>) -> String {
 /// and that person's own knowledge is put in.
 fn told(campaign: &Value, graph: &SceneGraph, person: Option<&str>) -> String {
     let doc = scenario_play::document(campaign);
-    let open = scenario_play::shared(campaign);
+    let open = graph.shared(campaign);
     let scene = graph.scene();
     let mut lines = vec![format!("# {}", text(campaign, "title"))];
     push_text(&mut lines, "", text(doc, "description"));
@@ -979,7 +985,7 @@ fn told(campaign: &Value, graph: &SceneGraph, person: Option<&str>) -> String {
                 text(row, "description")
             )
         });
-        earlier(&mut lines, campaign);
+        earlier(&mut lines, campaign, graph);
         lines.push(withheld(campaign, &open));
     }
     if campaign.get("pending").is_some_and(|row| !row.is_null()) {
@@ -1291,9 +1297,9 @@ fn standings(lines: &mut Vec<String>, graph: &SceneGraph) {
 }
 
 /// What the players did in other places, so that the story still remembers it.
-fn earlier(lines: &mut Vec<String>, campaign: &Value) {
+fn earlier(lines: &mut Vec<String>, campaign: &Value, graph: &SceneGraph) {
     let here = text(campaign, "current_location");
-    let hidden = scenario_play::unspoken(campaign);
+    let hidden = graph.unspoken(campaign);
     let mut past: Vec<String> = table_facts::lately(campaign)
         .rev()
         .filter(|entry| entry["moved"] != true && entry["place"] != here)

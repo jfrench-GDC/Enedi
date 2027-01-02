@@ -179,7 +179,7 @@ fn requirement_21_a_rule_teaches_one_seat_and_opens_its_door_journal_and_links()
     table.refuses("bram", json!({"type": "move", "location": "vault"}));
 
     let links = table.view("gm");
-    let links = enedi_core::scenario_play::links(&links);
+    let links = enedi_core::scene_graph::SceneGraph::of(&links).links(&links);
     assert!(links
         .contains(&json!({"from": "mara", "to": "tide-table", "kind": "reacts_to", "met": true})));
     assert!(links.contains(

@@ -13,6 +13,7 @@ use serde_json::{json, Map, Value};
 use crate::gm_words::{
     Words, CIVIL_MONTHS, GENRES, INVENTED_MONTHS, LOOKS, MOTIVATIONS, TRAITS, VOICES,
 };
+use crate::scene_graph::{fight_node, SceneGraph};
 
 const DAY_MINUTES: i64 = 24 * 60;
 const DAYS_PER_MONTH: i64 = 30;
@@ -1273,11 +1274,9 @@ pub fn session_log(title: &str, desk: &Value, transcript: &[Value]) -> String {
 }
 
 /// Who and what is where on a table whose rules run here.
-pub fn table_scene(campaign: &Value) -> Value {
-    let world = crate::scenario_play::world(campaign);
+pub fn table_scene(campaign: &Value, graph: &SceneGraph) -> Value {
+    let world = graph.world(campaign);
     let document = &campaign["scenario"];
-    let mut defeated = lines(&campaign["progress"]["defeated"]);
-    defeated.extend(lines(&campaign["session"]["journey"]["down"]));
     let named = |row: &Value| {
         let name = text(row, "name");
         if name.is_empty() {
@@ -1327,13 +1326,11 @@ pub fn table_scene(campaign: &Value) -> Value {
         entities.push(person(&row, "pc", &Value::Null, true));
     }
     let mut foes = BTreeSet::new();
-    for fight in rows(&world, "encounters") {
-        for foe in rows(fight, "enemies") {
+    for (at, fight) in rows(&world, "encounters").iter().enumerate() {
+        let now = rows(graph.node(&fight_node(at)), "foes");
+        for (foe, now) in rows(fight, "enemies").iter().zip(now) {
             let id = foe_id(foe);
-            let beaten = text(fight, "state") == "defeated"
-                || defeated.contains(&id)
-                || defeated.contains(&text(foe, "name"));
-            let mut row = person(foe, "enemy", &fight["location"], !beaten);
+            let mut row = person(foe, "enemy", &fight["location"], now["beaten"] != true);
             if row["id"].is_null() {
                 row["id"] = json!(id);
             }
@@ -1416,7 +1413,7 @@ fn public_card(world: &Value, id: &str) -> Value {
 
 /// Run one power on a table kept here. The dice come from the operating system.
 pub fn act_at_table(campaign: &Value, body: &Value) -> Result<Value, String> {
-    let scene = table_scene(campaign);
+    let scene = table_scene(campaign, &SceneGraph::story(campaign));
     let mut draws = Vec::new();
     loop {
         match act(&campaign["gm_desk"], body, &scene, &draws) {

@@ -26,6 +26,7 @@ use crate::rules_file;
 use crate::scenario_edit;
 use crate::scenario_file;
 use crate::scenario_play;
+use crate::scene_graph::SceneGraph;
 use crate::seat_view;
 use crate::table_ai::{self, Turn};
 use crate::table_host::{cookie_token, stream_event};
@@ -1187,12 +1188,12 @@ fn export_log(host: &NativeHost, session: &DeskSession) -> DeskReply {
 
 /// The player screen and the sound the GM chose. Everyone at the table gets
 /// this, so it holds only what the desk already redacted.
-fn show_gm_screen(state: &mut Value, campaign: &Value) {
+fn show_gm_screen(state: &mut Value, campaign: &Value, graph: &SceneGraph) {
     let mut desk = gm_desk::open(
         &campaign["gm_desk"],
         campaign["scenario"]["genre"].as_str().unwrap_or(""),
     );
-    state["shown"] = gm_desk::shown(&mut desk, &gm_desk::table_scene(campaign));
+    state["shown"] = gm_desk::shown(&mut desk, &gm_desk::table_scene(campaign, graph));
     for key in ["ambience", "music"] {
         let Some(file) = desk["sound"][key].as_str().filter(|file| !file.is_empty()) else {
             continue;
@@ -1376,7 +1377,7 @@ fn desk_state(
             .to_string());
     }
     let view = projected.get("view").cloned().unwrap_or(json!({}));
-    let snapshot = host.table();
+    let (snapshot, graph) = host.moment();
     let campaign = campaign_of(&snapshot, &host.campaign_id);
     let party = roster(&snapshot, campaign);
     let seated = !session.seat.is_empty();
@@ -1440,7 +1441,7 @@ fn desk_state(
         "can_stop_turn": host.may_stop_reply(&session.seat, session.role == "gm"),
     });
     if campaign.get("scenario").is_some_and(Value::is_object) {
-        show_scenario(&mut state, campaign, &view, session);
+        show_scenario(&mut state, campaign, &graph, session);
         show_looks(host, &mut state, campaign);
     }
     let choice = own_creation::choice(campaign, &session.seat);
@@ -1449,7 +1450,7 @@ fn desk_state(
         state["pc"]["id"] = json!(session.seat);
         state["character_choice"] = choice;
     }
-    show_gm_screen(&mut state, campaign);
+    show_gm_screen(&mut state, campaign, &graph);
     if let Some(prompt) = projected
         .get("prompt")
         .cloned()
@@ -1495,13 +1496,9 @@ fn desk_state(
 }
 
 /// Put what this seat may see of the scenario where the desks already look.
-fn show_scenario(state: &mut Value, campaign: &Value, view: &Value, session: &DeskSession) {
+fn show_scenario(state: &mut Value, campaign: &Value, graph: &SceneGraph, session: &DeskSession) {
     let gm = session.role == "gm";
-    let play = if gm {
-        scenario_play::view(campaign, &session.seat)
-    } else {
-        view.get("play").cloned().unwrap_or(json!({}))
-    };
+    let play = graph.view(campaign, &session.seat);
     for key in ["location", "present", "objectives", "journal"] {
         if !play[key].is_null() {
             state[key] = play[key].clone();
@@ -1523,10 +1520,10 @@ fn show_scenario(state: &mut Value, campaign: &Value, view: &Value, session: &De
         .map(|row| json!({"id": row["id"], "name": row["name"]}))
         .collect();
     state["ground"] = play.get("items").cloned().unwrap_or(json!([]));
-    state["journal_codex"] = scenario_play::codex(campaign, &session.seat);
+    state["journal_codex"] = graph.codex(campaign, &session.seat);
     state["play"] = play;
     if gm {
-        let world = scenario_play::world(campaign);
+        let world = graph.world(campaign);
         for (key, rows) in world.as_object().into_iter().flatten() {
             state[key] = rows.clone();
         }
@@ -2069,14 +2066,10 @@ fn gm_world(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> Des
 
 /// What only the GM's own screen shows: the desk, its tables, and every board.
 fn add_gm_desk(host: &NativeHost, state: &mut Value) {
-    let snapshot = host.table();
+    let (snapshot, graph) = host.moment();
     let campaign = campaign_of(&snapshot, &host.campaign_id);
-    // A table whose rules cannot be read still opens the rest of the desk.
-    let table = Some(campaign)
-        .filter(|campaign| campaign["scenario"].is_object())
-        .and_then(|campaign| gm_hand::world(campaign).ok())
-        .unwrap_or_default();
-    let mut scene = gm_desk::table_scene(campaign);
+    let table = graph.rules(campaign);
+    let mut scene = gm_desk::table_scene(campaign, &graph);
     let people: Vec<&Value> = ["party", "enemies"]
         .iter()
         .flat_map(|list| table[list].as_array().into_iter().flatten())
@@ -2097,7 +2090,7 @@ fn add_gm_desk(host: &NativeHost, state: &mut Value) {
             state[key] = value.clone();
         }
     }
-    add_the_table(&table, state);
+    add_the_table(table, state);
     for place in state["locations"].as_array_mut().into_iter().flatten() {
         if let Some(at) = place["id"]
             .as_str()

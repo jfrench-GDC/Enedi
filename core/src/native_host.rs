@@ -780,6 +780,12 @@ impl NativeHost {
         }
     }
 
+    /// The whole table and its live graph, of one moment.
+    pub fn moment(&self) -> (Value, Arc<SceneGraph>) {
+        let state = locked(&self.state);
+        (state.clone(), locked(&self.graph).clone())
+    }
+
     pub fn request(&self, body: Value) -> Result<Value, String> {
         self.apply(body, false)
     }

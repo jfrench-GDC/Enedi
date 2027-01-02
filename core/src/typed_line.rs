@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use crate::native_desk::authored_panel;
 use crate::scenario_play;
-use crate::scene_graph::SceneGraph;
+use crate::scene_graph::{SceneGraph, Seen};
 use crate::table_facts::{self, seat_name};
 
 /// What the request for a choice starts with.
@@ -59,7 +59,8 @@ fn rows<'a>(row: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
 }
 
 /// Everything this seat could do now, as its desk would show it.
-pub fn choices(campaign: &Value, seat: &str, line: &str) -> Vec<Choice> {
+pub fn choices<'a>(table: impl Into<Seen<'a>>, seat: &str, line: &str) -> Vec<Choice> {
+    let Seen { campaign, graph } = table.into();
     if seat.is_empty() || scenario_play::over(campaign) {
         return Vec::new();
     }
@@ -69,7 +70,7 @@ pub fn choices(campaign: &Value, seat: &str, line: &str) -> Vec<Choice> {
     let asking = only_asks(line) || only_muses(line);
     let mut out = Vec::new();
     if !waiting && !asking {
-        go_and_handle(campaign, seat, &mut out);
+        go_and_handle(campaign, &graph, seat, &mut out);
     }
     let desk = authored_panel(campaign, campaign, seat, "player");
     let doc = crate::seat_view::document_of(campaign);
@@ -125,8 +126,8 @@ pub fn choices(campaign: &Value, seat: &str, line: &str) -> Vec<Choice> {
 }
 
 /// Ways to go, and the things lying here.
-fn go_and_handle(campaign: &Value, seat: &str, out: &mut Vec<Choice>) {
-    let view = scenario_play::view(campaign, seat);
+fn go_and_handle(campaign: &Value, graph: &SceneGraph, seat: &str, out: &mut Vec<Choice>) {
+    let view = graph.view(campaign, seat);
     let mut add = |label: String, blocked: String, command: Value| {
         out.push(Choice {
             label,

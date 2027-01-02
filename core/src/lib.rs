@@ -38,6 +38,7 @@ pub mod gm_desk;
 mod gm_hand;
 #[cfg(not(target_arch = "wasm32"))]
 mod gm_words;
+mod graph_view;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod host_http;
 #[cfg(not(target_arch = "wasm32"))]

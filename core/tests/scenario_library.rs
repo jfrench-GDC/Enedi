@@ -5,6 +5,7 @@ use enedi_core::native_host::{serve, serve_forever, NativeHost};
 use enedi_core::scenario_file;
 use enedi_core::scenario_play::{self, Authority};
 use enedi_core::scenario_seed::campaign_from_scenario;
+use enedi_core::scene_graph::SceneGraph;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -190,7 +191,7 @@ fn requirement_28_a_scenario_goes_in_and_out_and_plays_the_same() {
         let campaign = play(&campaign, json!({"op": "examine", "feature": "crate"}));
         let campaign = play(&campaign, json!({"op": "take", "item": "ledger"}));
         let campaign = play(&campaign, json!({"op": "talk", "npc": "mara"}));
-        scenario_play::view(&campaign, "ada")
+        SceneGraph::of(&campaign).view(&campaign, "ada")
     };
     let seen = played(here);
     assert!(seen.to_string().contains("You came by night"), "{seen}");
