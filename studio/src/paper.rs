@@ -439,21 +439,25 @@ pub fn side_button(
 ) -> El {
     let fill = if on { brass() } else { shell::color("#241E19") };
     let edge = if on { brass() } else { shell::color("#57473A") };
+    // A long label wraps inside the button instead of running out of both sides.
+    let long = label.chars().count() > 30;
+    let mut words = text(label.to_owned())
+        .font(shell::sans(k, 15.0))
+        .color(shell::bone());
+    if long {
+        words = words.wrap().grow(1.0).min_w(0.0);
+    }
     row()
         .w_full()
-        .h(38.0)
         .min_h(38.0)
         .px(12.0)
+        .py(if long { 8.0 } else { 0.0 })
         .center_y()
         .justify_center()
         .fill(fill)
         .border(1.0, edge)
         .radius(2.0)
-        .child(
-            text(label.to_owned())
-                .font(shell::sans(k, 15.0))
-                .color(shell::bone()),
-        )
+        .child(words)
         .role("button")
         .label(label.to_owned())
         .focusable(true)

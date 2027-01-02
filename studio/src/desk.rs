@@ -956,18 +956,9 @@ fn foe_cards(s: &Studio, k: &Kit, state: &Value) -> Option<El> {
     if foes.is_empty() {
         return None;
     }
-    let system = state.get("system").cloned().unwrap_or(Value::Null);
-    let scale = match foes.len() {
-        1 | 2 => 0.72,
-        3 => 0.62,
-        _ => 0.54,
-    };
-    let mut line = row()
-        .gap(10.0)
-        .items_end()
-        .justify_center()
-        .flex_wrap()
-        .w_full();
+    // A card drawn small enough to fit here had text about 7 points tall. The line shows
+    // who is in the fight and how hurt they are; the full card opens in the journal.
+    let mut line = row().gap(8.0).justify_center().flex_wrap().w_full();
     for foe in foes {
         let id = string(&foe, "id");
         let template = string(&foe, "template");
@@ -976,14 +967,80 @@ fn foe_cards(s: &Studio, k: &Kit, state: &Value) -> Option<El> {
             if template.is_empty() { &id } else { &template }
         );
         let hp = foe.get("hp").and_then(Value::as_i64).unwrap_or(0);
-        let max = foe.get("max_hp").and_then(Value::as_i64).unwrap_or(hp);
+        let max = foe
+            .get("max_hp")
+            .and_then(Value::as_i64)
+            .unwrap_or(hp)
+            .max(1);
+        let part = (hp.max(0) as f32 / max as f32).clamp(0.0, 1.0);
+        let tier = string(&foe, "tier");
+        let mut chip = col()
+            .w(200.0)
+            .gap(5.0)
+            .px(12.0)
+            .py(9.0)
+            .radius(8.0)
+            .fill(shell::ink_raise())
+            .border(1.0, shell::bone().alpha(0.16));
+        if !tier.is_empty() {
+            chip = chip.child(
+                text(tier.to_uppercase())
+                    .font(TextStyle {
+                        size: 11.0,
+                        weight: 650.0,
+                        tracking: 0.8,
+                        ..k.ty.small
+                    })
+                    .color(shell::dark_kicker()),
+            );
+        }
+        chip = chip
+            .child(
+                text(string(&foe, "name"))
+                    .font(TextStyle {
+                        size: 15.0,
+                        weight: 650.0,
+                        ..k.ty.body
+                    })
+                    .color(shell::bone())
+                    .wrap()
+                    .w_full(),
+            )
+            .child(
+                row()
+                    .w_full()
+                    .gap(8.0)
+                    .items_center()
+                    .child(
+                        el().grow(1.0)
+                            .h(6.0)
+                            .radius(3.0)
+                            .fill(shell::ink_deep())
+                            .child(
+                                el().pin(Some(0.0), Some(0.0), None, Some(0.0))
+                                    .w(176.0 * 0.72 * part)
+                                    .radius(3.0)
+                                    .fill(shell::color("#7DDBA0")),
+                            ),
+                    )
+                    .child(
+                        text(format!("{hp} / {max}"))
+                            .font(TextStyle {
+                                size: 13.0,
+                                weight: 600.0,
+                                ..k.ty.small
+                            })
+                            .color(shell::muted()),
+                    ),
+            );
         line = line.child(
-            kit_card(s, k, &system, "enemies", &foe, scale, Some((hp, max)))
-                .on_press(move |s: &mut Studio| s.open_journal_entry("enemies", &entry))
-                .help("Open in the journal")
+            chip.on_press(move |s: &mut Studio| s.open_journal_entry("enemies", &entry))
+                .help("Open this foe's card in the journal")
+                .label(format!("{}, {hp} of {max} health", string(&foe, "name")))
                 .key(format!("foe-card-{id}")),
         );
     }
+    let _ = s;
     Some(
         col()
             .w_full()
@@ -3282,16 +3339,17 @@ fn scene_block(s: &Studio, k: &Kit, state: &Value) -> El {
 }
 
 fn scene_facts(s: &Studio, k: &Kit, env: &str, lamp: &str, present: Option<&Value>) -> Option<El> {
-    let mut row = row().w_full().gap(6.0).key("scene-facts");
+    // One fact to a line. Side by side in a narrow panel, three tiles cut their words off.
+    let mut row = col().w_full().gap(6.0).key("scene-facts");
     let mut any = false;
     let air = scene_air(env);
     if !air.is_empty() {
         any = true;
-        row = row.child(scene_fact(k, "Air", &air).grow(1.0).min_w(0.0));
+        row = row.child(scene_fact(k, "Air", &air));
     }
     if !lamp.is_empty() {
         any = true;
-        row = row.child(scene_fact(k, "Light", lamp).grow(1.0).min_w(0.0));
+        row = row.child(scene_fact(k, "Light", lamp));
     }
     let people = present
         .and_then(Value::as_array)
@@ -3304,29 +3362,35 @@ fn scene_facts(s: &Studio, k: &Kit, env: &str, lamp: &str, present: Option<&Valu
         .collect();
     if !names.is_empty() {
         any = true;
-        row = row.child(company_fact(s, k, &people, &names).grow(1.4).min_w(0.0));
+        row = row.child(company_fact(s, k, &people, &names));
     }
     any.then_some(row)
 }
 
 fn scene_fact(k: &Kit, label: &str, value: &str) -> El {
-    col()
-        .gap(2.0)
-        .padding(10.0)
-        .radius(8.0)
-        .fill(shell::color("#2a2622"))
-        .border(1.0, shell::color("#E8DCC8").alpha(0.12))
-        .child(kicker_line(k, label))
+    row()
+        .w_full()
+        .gap(8.0)
+        .child(
+            text(label.to_owned())
+                .font(TextStyle {
+                    weight: 650.0,
+                    size: 13.0,
+                    ..k.ty.small
+                })
+                .color(shell::dark_kicker())
+                .w(44.0),
+        )
         .child(
             text(value.to_owned())
                 .font(TextStyle {
                     size: 14.0,
-                    weight: 650.0,
+                    weight: 600.0,
                     ..k.ty.body
                 })
                 .color(shell::cream())
                 .wrap()
-                .w_full()
+                .grow(1.0)
                 .min_w(0.0),
         )
 }
@@ -4155,7 +4219,7 @@ fn actions_block(s: &Studio, k: &Kit, state: &Value) -> Option<El> {
     {
         any = true;
         column = column.child(
-            play_face(k, "Look around", "", true)
+            play_face(k, "Look around", "", Face::Next)
                 .on_press(|s: &mut Studio| s.desk_act("/api/glance", serde_json::json!({})))
                 .key("desk-look"),
         );
@@ -4171,10 +4235,10 @@ fn actions_block(s: &Studio, k: &Kit, state: &Value) -> Option<El> {
             let look_label = label_of(&system, "look", "Look harder");
             let look = if vision < 1 {
                 // The server still refuses; the face just stops offering it.
-                play_face(k, &look_label, "Needs Vision 1", false)
+                play_face(k, &look_label, "Needs Vision 1", Face::Short)
                     .help("Needs a Vision die this round")
             } else {
-                play_face(k, &look_label, "Vision 1", true).on_press(|s: &mut Studio| {
+                play_face(k, &look_label, "Vision 1", Face::Ready).on_press(|s: &mut Studio| {
                     s.desk_act("/api/look", serde_json::json!({}));
                 })
             };
@@ -4196,7 +4260,7 @@ fn actions_block(s: &Studio, k: &Kit, state: &Value) -> Option<El> {
                     "Needs Insight 1"
                 };
                 column = column.child(
-                    play_face(k, "Ask him to wait", wait_hint, insight >= 1)
+                    play_face(k, "Ask him to wait", wait_hint, Face::ready(insight >= 1))
                         .on_press(|s: &mut Studio| {
                             s.desk_act("/api/talk", serde_json::json!({ "topic": "wait" }));
                         })
@@ -4220,11 +4284,16 @@ fn actions_block(s: &Studio, k: &Kit, state: &Value) -> Option<El> {
                     "Vision 1"
                 };
                 column = column.child(
-                    play_face(k, "Examine the barrel", study_hint, vision >= 1)
-                        .on_press(|s: &mut Studio| {
-                            s.desk_act("/api/study", serde_json::json!({ "feature": "barrel" }));
-                        })
-                        .key("desk-study-barrel"),
+                    play_face(
+                        k,
+                        "Examine the barrel",
+                        study_hint,
+                        Face::ready(vision >= 1),
+                    )
+                    .on_press(|s: &mut Studio| {
+                        s.desk_act("/api/study", serde_json::json!({ "feature": "barrel" }));
+                    })
+                    .key("desk-study-barrel"),
                 );
             }
             if state
@@ -4239,11 +4308,16 @@ fn actions_block(s: &Studio, k: &Kit, state: &Value) -> Option<El> {
                     "Insight 1"
                 };
                 column = column.child(
-                    play_face(k, "Remember the mark", recall_hint, insight >= 1)
-                        .on_press(|s: &mut Studio| {
-                            s.desk_act("/api/recall", serde_json::json!({ "feature": "barrel" }));
-                        })
-                        .key("desk-recall-barrel"),
+                    play_face(
+                        k,
+                        "Remember the mark",
+                        recall_hint,
+                        Face::ready(insight >= 1),
+                    )
+                    .on_press(|s: &mut Studio| {
+                        s.desk_act("/api/recall", serde_json::json!({ "feature": "barrel" }));
+                    })
+                    .key("desk-recall-barrel"),
                 );
             }
             // Gated place opens (crate / barrel) — costs belong on the chip.
@@ -4285,14 +4359,19 @@ fn actions_block(s: &Studio, k: &Kit, state: &Value) -> Option<El> {
                     }
                     let target = id.clone();
                     column = column.child(
-                        play_face(k, &format!("Strike {}", string(&foe, "name")), &hint, false)
-                            .on_press(move |s: &mut Studio| {
-                                s.desk_act(
-                                    "/api/strike",
-                                    serde_json::json!({ "target": target, "attribute": attribute }),
-                                );
-                            })
-                            .key(format!("desk-strike-{id}")),
+                        play_face(
+                            k,
+                            &format!("Strike {}", string(&foe, "name")),
+                            &hint,
+                            Face::Ready,
+                        )
+                        .on_press(move |s: &mut Studio| {
+                            s.desk_act(
+                                "/api/strike",
+                                serde_json::json!({ "target": target, "attribute": attribute }),
+                            );
+                        })
+                        .key(format!("desk-strike-{id}")),
                     );
                     // A mark you have already made out is its own blow. The body
                     // chip stays; this one names the weak point so the strike aims it.
@@ -4304,7 +4383,7 @@ fn actions_block(s: &Studio, k: &Kit, state: &Value) -> Option<El> {
                         }
                         let aim = mark_id.clone();
                         column = column.child(
-                            play_face(k, &format!("Strike {mark_name}"), &hint, false)
+                            play_face(k, &format!("Strike {mark_name}"), &hint, Face::Ready)
                                 .on_press(move |s: &mut Studio| {
                                     s.desk_act("/api/strike", serde_json::json!({ "target": aim, "attribute": attribute }));
                                 })
@@ -4421,7 +4500,7 @@ fn actions_block(s: &Studio, k: &Kit, state: &Value) -> Option<El> {
             any = true;
             let target = id.clone();
             column = column.child(
-                play_face(k, &format!("Attack {name}"), "Attack roll", false)
+                play_face(k, &format!("Attack {name}"), "Attack roll", Face::Ready)
                     .on_press(move |s: &mut Studio| {
                         s.desk_act(
                             "/api/act",
@@ -4733,7 +4812,7 @@ fn pool_abilities(s: &Studio, k: &Kit, state: &Value, pc: &Value, system: &Value
                 .then(|| string(&enemies[0], "id"))
                 .filter(|id| !id.is_empty());
             list = list.child(
-                play_face(k, &name, &string(&card, "name"), false)
+                play_face(k, &name, &string(&card, "name"), Face::Ready)
                     .on_press(move |s: &mut Studio| {
                         s.desk_ability = Some(crate::model::AbilityDraft {
                             item: pick_item.clone(),
@@ -4792,13 +4871,18 @@ fn pool_abilities(s: &Studio, k: &Kit, state: &Value, pc: &Value, system: &Value
                     let selected = draft.target.as_deref() == Some(id.as_str());
                     let key = format!("ability-target-{id}");
                     confirm = confirm.child(
-                        play_face(k, &string(enemy, "name"), "Target", selected)
-                            .on_press(move |s: &mut Studio| {
-                                if let Some(d) = s.desk_ability.as_mut() {
-                                    d.target = Some(id.clone());
-                                }
-                            })
-                            .key(key),
+                        play_face(
+                            k,
+                            &string(enemy, "name"),
+                            "Target",
+                            if selected { Face::Picked } else { Face::Ready },
+                        )
+                        .on_press(move |s: &mut Studio| {
+                            if let Some(d) = s.desk_ability.as_mut() {
+                                d.target = Some(id.clone());
+                            }
+                        })
+                        .key(key),
                     );
                 }
             }
@@ -5065,22 +5149,49 @@ fn prompt_chip(k: &Kit, label: &str, hint: &str, line: &str, key: &str) -> El {
 
 fn prompt_button(k: &Kit, label: &str, line: &str, key: &str) -> El {
     let line = line.to_string();
-    play_face(k, label, "", false)
+    play_face(k, label, "", Face::Ready)
         .on_press(move |s: &mut Studio| s.desk_prompt(&line))
         .key(key)
 }
 
 /// Full-width play control. Orange is the one primary act; cream is a chip.
-fn play_face(k: &Kit, title: &str, hint: &str, orange: bool) -> El {
-    let ink = shell::color("#1a1206");
-    let mut face = col()
+/// How a play button stands: the one thing to do next, something you can do, something
+/// you can't yet, or the choice already made in a picker.
+#[derive(Clone, Copy, PartialEq)]
+enum Face {
+    Next,
+    Ready,
+    Short,
+    Picked,
+}
+
+impl Face {
+    fn ready(can: bool) -> Self {
+        if can { Face::Ready } else { Face::Short }
+    }
+}
+
+fn play_face(k: &Kit, title: &str, hint: &str, face: Face) -> El {
+    // A hint that begins "Needs" says what is missing, so the button stands back.
+    let face = if face == Face::Ready && hint.starts_with("Needs ") {
+        Face::Short
+    } else {
+        face
+    };
+    let next = face == Face::Next;
+    let (ink, soft) = if next {
+        (shell::bone(), shell::bone().alpha(0.86))
+    } else {
+        (crate::paper::ink(), crate::paper::soft())
+    };
+    let mut el = col()
         .w_full()
         .min_h(if hint.is_empty() { 44.0 } else { 52.0 })
         .radius(8.0)
-        .fill(if orange {
-            shell::color("#C6A15A")
-        } else {
-            shell::color("#E8DCC8")
+        .fill(match face {
+            Face::Next => shell::brass(),
+            Face::Short => shell::bone().alpha(0.42),
+            _ => shell::bone(),
         })
         .center()
         .px(12.0)
@@ -5090,23 +5201,26 @@ fn play_face(k: &Kit, title: &str, hint: &str, orange: bool) -> El {
             text(title.to_owned())
                 .font(TextStyle {
                     weight: 700.0,
-                    size: if orange { 16.0 } else { 15.0 },
+                    size: if next { 16.0 } else { 15.0 },
                     ..k.ty.body
                 })
                 .color(ink),
         );
+    if face == Face::Picked {
+        el = el.border(2.0, shell::brass());
+    }
     if !hint.is_empty() {
-        face = face.child(
+        el = el.child(
             text(hint.to_owned())
                 .font(TextStyle {
                     weight: 550.0,
-                    size: 12.0,
+                    size: 13.0,
                     ..k.ty.small
                 })
-                .color(shell::color("#5c5146")),
+                .color(soft),
         );
     }
-    face
+    el
 }
 
 /// Grid play control: a short title and a hint. Cream like `play_face`, sized to sit three across.
@@ -6102,12 +6216,17 @@ fn fate_actions(k: &Kit, pc: &Value, hands: bool) -> El {
         ] {
             let ability = skill.clone();
             column = column.child(
-                play_face(k, label, &format!("{skill} {}", signed_num(bonus)), false)
-                    .on_press(move |s: &mut Studio| {
-                        s.desk_act("/api/act",
+                play_face(
+                    k,
+                    label,
+                    &format!("{skill} {}", signed_num(bonus)),
+                    Face::Ready,
+                )
+                .on_press(move |s: &mut Studio| {
+                    s.desk_act("/api/act",
                     serde_json::json!({"type":"check","ability":ability,"purpose":purpose,"dc":0}))
-                    })
-                    .key(format!("fate-{purpose}")),
+                })
+                .key(format!("fate-{purpose}")),
             );
         }
     }
@@ -7589,15 +7708,20 @@ fn hands_block(k: &Kit, state: &Value) -> El {
         };
         let item = id.clone();
         column = column.child(
-            play_face(k, &format!("{verb} · {}", string(&card, "name")), "", false)
-                .on_press(move |s: &mut Studio| {
-                    let mut body = serde_json::json!({"item": item});
-                    if let Some(replace) = &replace {
-                        body["replace"] = serde_json::json!(replace);
-                    }
-                    s.desk_act("/api/equip", body);
-                })
-                .key(format!("ready-{id}")),
+            play_face(
+                k,
+                &format!("{verb} · {}", string(&card, "name")),
+                "",
+                Face::Ready,
+            )
+            .on_press(move |s: &mut Studio| {
+                let mut body = serde_json::json!({"item": item});
+                if let Some(replace) = &replace {
+                    body["replace"] = serde_json::json!(replace);
+                }
+                s.desk_act("/api/equip", body);
+            })
+            .key(format!("ready-{id}")),
         );
     }
     column
@@ -11220,7 +11344,7 @@ fn dice_well(s: &Studio, k: &Kit, state: &Value, pc: &Value) -> (El, El) {
         };
         well = well.child(shell::prose(k, hint));
     }
-    let next = play_face(k, &roll, "", true)
+    let next = play_face(k, &roll, "", Face::Next)
         .on_press(|s: &mut Studio| s.begin_dice_roll())
         .key("roll-pool");
     (well, next)
@@ -11776,7 +11900,7 @@ fn action_list(
                 player_carries(owner, &requires_item),
             );
             block = block.child(
-                play_face(k, &name, &face_hint, affordable)
+                play_face(k, &name, &face_hint, Face::ready(affordable))
                     .on_press(move |s: &mut Studio| {
                         let mut body = serde_json::Map::new();
                         body.insert(field.clone(), Value::String(sent.clone()));

@@ -1027,7 +1027,14 @@ fn library_header(k: &Kit, book: &Book, schema: &Value, mode: &str) -> El {
         ))
 }
 
-fn action_bar() -> El {
+/// The bar under a character page. It takes the page's own ground: the buttons are drawn
+/// for that ground, and on the wrong one they can hardly be seen.
+fn action_bar(k: &Kit) -> El {
+    let (fill, edge) = if k.dark {
+        (shell::ink_deep(), shell::edge(k))
+    } else {
+        (shell::bone_2(), crate::paper::rule())
+    };
     row()
         .key("chargen-actions")
         .w_full()
@@ -1035,12 +1042,12 @@ fn action_bar() -> El {
         .padding(16.0)
         .pl(shell::PAGE_INSET)
         .pr(24.0)
-        .fill(shell::color("#12100e"))
-        .border_sides([1.0, 0.0, 0.0, 0.0], shell::color("#E8DCC8").alpha(0.14))
+        .fill(fill)
+        .border_sides([1.0, 0.0, 0.0, 0.0], edge)
 }
 
 fn library_actions(s: &Studio, k: &Kit, book: &Book, entry: Option<&Entry>) -> El {
-    let mut bar = action_bar();
+    let mut bar = action_bar(k);
     if let Some(entry) = entry {
         bar = bar.child(roll_buttons(s, k, &entry.sheet));
     }
@@ -1133,7 +1140,7 @@ fn library_actions(s: &Studio, k: &Kit, book: &Book, entry: Option<&Entry>) -> E
 
 fn author_actions(s: &Studio, k: &Kit) -> El {
     let ready = checked_ok(s).is_some();
-    action_bar()
+    action_bar(k)
         .child(
             Button::new("Cancel")
                 .variant(ButtonVariant::Outline)
