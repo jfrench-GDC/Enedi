@@ -107,7 +107,8 @@ impl Runner {
                         return Ok("wait");
                     };
                     // Those who had answered have won the race already.
-                    self.spend_time()?;
+                    let time = self.pause["time"].clone();
+                    self.spend_time(&time)?;
                     self.pause = Value::Null;
                     self.mem_set(&key, "value", rows);
                 }

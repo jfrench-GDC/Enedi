@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 mod measured;
 mod pushed;
+mod scoring;
 mod sealed;
 mod teams_and_roles;
 mod timed;
@@ -14,6 +15,7 @@ mod what_changes;
 mod what_is_answered;
 mod what_is_picked;
 mod what_it_costs;
+mod what_was_done;
 mod who_answers;
 mod whose_turn;
 

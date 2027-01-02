@@ -153,6 +153,13 @@ const JOURNEY_LISTS: &[&str] = &[
 const FIGHT_LISTS: &[&str] = &["attacks", "defences", "foes"];
 const CARD_LISTS: &[&str] = &["draws", "plays", "markets", "commits", "passes", "triggers"];
 
+/// What a book says of scoring, and the kind each list is known by.
+const SCORING: [(&str, &str); 3] = [
+    ("lines", "score_lines"),
+    ("ties", "ties"),
+    ("endings", "endings"),
+];
+
 fn rows<'a>(node: &'a Value, key: &str) -> impl Iterator<Item = (usize, &'a Value)> {
     node[key].as_array().into_iter().flatten().enumerate()
 }
@@ -815,6 +822,15 @@ impl Reader {
                 self.entry(list, id, title, path, row);
             }
         }
+        for (list, kind) in SCORING {
+            for (at, row) in rows(&document["scoring"], list) {
+                let place = at.to_string();
+                let id = named(row, "id").unwrap_or(&place);
+                let title = named(row, "label").unwrap_or(id);
+                let path = under(&under(&under(doc, "scoring"), list), at);
+                self.entry(kind, id, title, path, row);
+            }
+        }
         for (at, row) in rows(&document["turns"], "phases") {
             let id = named(row, "id").unwrap_or("");
             let title = named(row, "label").unwrap_or(id);
@@ -1043,6 +1059,14 @@ impl Reader {
             }
             Value::Object(map) => {
                 self.field(from, how, &["pots"], node, "pot", path);
+                let done = under(path, "done");
+                for (at, id) in rows(node, "done") {
+                    let id = id.as_str().unwrap_or("");
+                    self.to(from, how, &["procedures"], id, &under(&done, at));
+                }
+                let since = under(path, "since");
+                let since = (&node["since"], &since);
+                self.field(from, how, &["procedures"], since.0, "played", since.1);
                 if map.contains_key("pot") || map.contains_key("amount") {
                     // A price, or what a pot holds of one thing.
                     self.field(from, how, &["resources"], node, "resource", path);
@@ -1272,6 +1296,10 @@ impl Reader {
                     self.to(from, How::Reads, &[list], name, &under(&at, "name"));
                 }
             }
+        }
+        let most = under(&under(path, "whole"), "most");
+        for (at, node) in rows(&row["whole"], "most") {
+            self.expression(from, How::Reads, node, &under(&most, at));
         }
         let to = under(&under(path, "responds"), "to");
         for (at, event) in rows(&row["responds"], "to") {
@@ -1557,6 +1585,15 @@ impl Reader {
                         self.add(&from, Reads, to, &under(&at, key));
                     }
                 }
+            }
+        }
+        for (list, kind) in SCORING {
+            for (at, row) in rows(&document["scoring"], list) {
+                let place = at.to_string();
+                let from = format!("{kind}.{}", named(row, "id").unwrap_or(&place));
+                let at = under(&under(&under(doc, "scoring"), list), at);
+                self.expression(&from, Reads, &row["count"], &under(&at, "count"));
+                self.expression(&from, Needs, &row["needs"], &under(&at, "needs"));
             }
         }
         self.phases(document, &under(&under(doc, "turns"), "phases"));

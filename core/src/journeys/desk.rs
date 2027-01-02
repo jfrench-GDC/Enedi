@@ -255,7 +255,7 @@ impl Desk {
         crate::piles::seed_personal(&marked, &mut piles, actor);
         let mut view = json!({
             "actor": actor, "kind": here.map_or("", |person| &person.kind), "present": here.is_some(),
-            "alive": true, "ended": false,
+            "alive": true, "ended": self.state.get("ended").is_some_and(|ended| !ended.is_null()),
             "location": here.map(|person| self.place(person)).unwrap_or_default(),
             "seats": people.iter().filter(|row| row["kind"] == "pc").collect::<Vec<_>>(),
             "scene_actors": people,
@@ -272,6 +272,13 @@ impl Desk {
             "turns": self.document["turns"], "tricks": self.document["tricks"],
             "table": self.document["table"], "seating": seating,
         });
+        if crate::scoring::used(&self.document) {
+            let mut session = self.session(actor);
+            session["seating"] = view["seating"].clone();
+            let read =
+                crate::seat_view::score(session, &self.document, &view["seats"], Some(actor));
+            view["score"] = read.unwrap_or_default();
+        }
         view["sealed"] = crate::commitments::left(&kept("sealed", Value::Null));
         view["observed"] = kept("observed", Value::Null);
         view["signals"] = kept("signals", Value::Null);

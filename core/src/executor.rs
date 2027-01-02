@@ -7,20 +7,26 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
+mod ahead;
 mod cards;
 mod commitments;
 mod contests;
+mod history;
 mod journey;
 mod payments;
 mod questions;
 mod responses;
+mod scores;
 mod selection;
 mod skill_tests;
+mod spinners;
 mod table_talk;
 mod timers;
 mod watch;
 
+pub(crate) use ahead::can_finish;
 pub(crate) use journey::FOE_WAITS;
+pub use scores::score_now;
 pub(crate) use selection::fresh_question;
 
 type Obj = Map<String, Value>;
@@ -187,6 +193,8 @@ struct Frame {
 
 struct Runner {
     doc: Value,
+    /// Set while trying out whether an action can be finished.
+    ahead: Option<ahead::Ahead>,
     rng: Rng,
     force: Obj,
     queue: Vec<Value>,
@@ -238,6 +246,8 @@ struct Runner {
     seats: Vec<String>,
     /// Who sits where, when a rule names a seat by its place.
     seating: Value,
+    /// Rounds played, a last round and the final score, for a book that scores.
+    scorebook: Value,
     /// Answers that seats have locked in and no rule has opened yet.
     sealed: Obj,
     /// What somebody at the table wrote down, by the name of the result and by
@@ -736,6 +746,7 @@ fn end_turn_body(session: &str, command: &Value) -> Result<Value, String> {
     if !crate::teams::plays_on(&session["seating"], actor) {
         return Err(crate::teams::OUT.into());
     }
+    let mut whose = actor.to_string();
     let over = match turns_of(&session) {
         Some(now) => {
             if let Some(reason) = now.waits(actor, &command["view"]["seats"]) {
@@ -744,6 +755,9 @@ fn end_turn_body(session: &str, command: &Value) -> Result<Value, String> {
             let pass = command["pass"] == true;
             if pass && !now.passes() {
                 return Err("Nobody passes in this phase".into());
+            }
+            if !now.order().contains(&whose) {
+                whose = now.acting().first().copied().unwrap_or("").to_string();
             }
             if let Some(owed) = crate::offers::owed(&command["view"], actor, &now, pass) {
                 return Err(owed);
@@ -756,10 +770,12 @@ fn end_turn_body(session: &str, command: &Value) -> Result<Value, String> {
     };
     // What lasts for rounds counts down when the round is over, not before.
     let mut runner = Runner::from_session(session)?;
+    runner.turn_over();
     for _ in 0..over {
         runner.journey_turn()?;
         runner.tick();
     }
+    runner.judge(&whose, Some(over));
     Ok(settled(&mut runner))
 }
 
@@ -775,7 +791,7 @@ fn end_with_action(mut body: Value) -> Result<Value, String> {
     let seat = now.over().unwrap_or("").to_string();
     let (turn, over) = now.end(&seat, false);
     body["session"]["seating"]["turn"] = turn.clone();
-    if over == 0 {
+    if over == 0 && !crate::scoring::used(&table["document"]) {
         return Ok(body);
     }
     table["seating"]["turn"] = turn;
@@ -784,6 +800,7 @@ fn end_with_action(mut body: Value) -> Result<Value, String> {
         runner.journey_turn()?;
         runner.tick();
     }
+    runner.judge(&seat, Some(over));
     let mut ended = settled(&mut runner);
     for key in [
         "trace",
@@ -1218,6 +1235,7 @@ fn resume_body(session: &str, command: &Value, kind: &str) -> Result<Value, Stri
         if session_value["pause"]["pick"].is_null() {
             crate::questions::require_answer(&session_value["pause"], &choice)?;
         }
+        crate::whole::require_open(&session_value, &choice)?;
     }
     let break_after_pay = command
         .get("break_after_pay")
@@ -1548,6 +1566,10 @@ fn state_patch(body: &Value) -> Value {
             patch["seating"][part] = seating[part].clone();
         }
     }
+    let score = take(crate::scoring::KEPT);
+    if !score.is_null() {
+        patch[crate::scoring::KEPT] = score;
+    }
     patch
 }
 
@@ -1672,31 +1694,9 @@ pub fn resume_value(
         // A before or after window accepts play or pass from its one seat.
         // Anything else is refused before the choice is stored.
         accept_timing_answer(&runner.pause, choice)?;
-        let key = runner
-            .stack
-            .last()
-            .and_then(|f| f.map.get("waiting_key"))
-            .cloned();
-        if let Some(key) = key.as_ref().and_then(Value::as_str) {
-            let mem = runner
-                .stack
-                .last_mut()
-                .unwrap()
-                .map
-                .entry("mem")
-                .or_insert_with(|| json!({}));
-            let slot = mem
-                .as_object_mut()
-                .unwrap()
-                .entry(key)
-                .or_insert_with(|| json!({"phase": "ready"}));
-            slot["value"] = choice.clone();
-        }
-        if choice.get("step").and_then(Value::as_str) == Some("finish") {
-            runner.stepping = false;
-        }
-        runner.spend_time()?;
-        runner.pause = Value::Null;
+        let time = runner.pause["time"].take();
+        runner.give(choice);
+        runner.spend_time(&time)?;
     }
     runner.drive()
 }
@@ -1810,6 +1810,7 @@ impl Runner {
             })
             .unwrap_or_default();
         runner.seating = data["seating"].clone();
+        runner.scorebook = data[crate::scoring::KEPT].clone();
         runner.sealed = data["sealed"].as_object().cloned().unwrap_or_default();
         runner.observed = data["observed"].as_object().cloned().unwrap_or_default();
         runner.boards = data["boards"].as_object().cloned().unwrap_or_default();
@@ -1958,6 +1959,7 @@ impl Runner {
             .unwrap_or_default();
         let mut runner = Self {
             doc,
+            ahead: None,
             rng: Rng::from_seed(seed),
             force: Obj::new(),
             queue: vec![],
@@ -2003,6 +2005,7 @@ impl Runner {
             resources,
             seats: vec![],
             seating: Value::Null,
+            scorebook: Value::Null,
             sealed: Obj::new(),
             observed: Obj::new(),
             boards: Obj::new(),
@@ -2319,6 +2322,25 @@ impl Runner {
             .insert("waiting_key".into(), json!("automation"));
     }
 
+    /// Keep an answer for the step that waits for one.
+    fn give(&mut self, choice: &Value) {
+        let frame = self.top_mut();
+        let key = frame.map.get("waiting_key").cloned();
+        if let Some(key) = key.as_ref().and_then(Value::as_str) {
+            let mem = frame.map.entry("mem").or_insert_with(|| json!({}));
+            let slot = mem
+                .as_object_mut()
+                .unwrap()
+                .entry(key)
+                .or_insert_with(|| json!({"phase": "ready"}));
+            slot["value"] = choice.clone();
+        }
+        if choice.get("step").and_then(Value::as_str) == Some("finish") {
+            self.stepping = false;
+        }
+        self.pause = Value::Null;
+    }
+
     fn drive(&mut self) -> Result<Value, String> {
         let mut guard = 0;
         let mut last: Option<Frame> = None;
@@ -2338,6 +2360,7 @@ impl Runner {
             }
             let signal = self.advance()?;
             if signal == "wait" || signal == "paid" {
+                self.narrow()?;
                 self.snapshots.push(self.snapshot());
                 let frame = if signal == "paid" && self.stack.len() > 1 {
                     let index = self.stack.len() - 2;
@@ -2382,6 +2405,10 @@ impl Runner {
                     .insert("status".into(), json!("cancelled"));
             }
             last = Some(self.close_top());
+        }
+        let done = last.as_ref().map(|frame| &frame.map);
+        if let Some(done) = done.filter(|done| done["status"] == "completed") {
+            self.judge(&json_str(&done["actor"]), None);
         }
         Ok(self.result(&last.unwrap_or_else(|| {
             let mut map = Obj::new();
@@ -2485,9 +2512,11 @@ impl Runner {
     }
 
     fn finish_frame(&mut self) -> Result<(), String> {
+        self.measure()?;
         self.bind_outputs();
         let id = self.top().map["id"].clone();
         self.done_procs.push(id);
+        self.remember_done();
         self.top_mut()
             .map
             .insert("status".into(), json!("completed"));
@@ -2506,6 +2535,9 @@ impl Runner {
             .filter(|v| truthy(Some(v)))
             .or_else(|| step.get("name").filter(|v| truthy(Some(v))));
         let label = text.map(json_str).unwrap_or_else(|| op.clone());
+        if self.stops_before(&op) {
+            return Ok("wait");
+        }
         self.line_top(&op, &label);
         let thrown = self.tape.len();
         let done = self.watched(&op, &step)?;
@@ -2664,6 +2696,7 @@ impl Runner {
             "recheck" => self.op_recheck(step),
             "contest" => self.op_contest(step),
             "grade" => self.op_grade(step),
+            "spin" => self.op_spin(step),
             "pay" => self.op_pay(step),
             "pot" => self.op_pot(step),
             "respond" => self.op_respond(step),
@@ -4333,6 +4366,12 @@ impl Runner {
             .and_then(Value::as_array)
             .map(Vec::len)
             .unwrap_or(0);
+        let len = match len {
+            0 if self.bag_filled(step, &source)? => {
+                self.zones[&source].as_array().map_or(0, Vec::len)
+            }
+            len => len,
+        };
         if len == 0 {
             self.events
                 .push(json!({"id": "empty_supply", "for": "table", "payload": {"zone": source}}));
@@ -4346,11 +4385,13 @@ impl Runner {
             .as_array_mut()
             .unwrap()
             .remove(index);
+        let kept = token.clone();
         let reveal = step.get("reveal").and_then(Value::as_bool).unwrap_or(true);
         if token.is_object() {
             token["hidden"] = json!(!reveal);
         }
         let dest = if reveal { "revealed" } else { "held" };
+        let keep_in = step["keep_in"] == true;
         if let Some(name) = step.get("as").and_then(Value::as_str) {
             let face = token.get("face").cloned().unwrap_or(Value::Null);
             let visibility = if reveal { "public" } else { "owner" };
@@ -4369,6 +4410,13 @@ impl Runner {
                 "temporary",
                 visibility,
             );
+        }
+        if keep_in {
+            // What came up is known, and the token itself never left the bag.
+            if let Some(bag) = self.zones[&source].as_array_mut() {
+                bag.insert(index, kept);
+            }
+            return Ok("next");
         }
         self.zones
             .entry(dest.to_string())
@@ -4646,8 +4694,21 @@ impl Runner {
             .and_then(Value::as_array)
             .map(Vec::len)
             .unwrap_or(0);
-        let indices: Vec<usize> = if let Some(list) = step.get("indices").and_then(Value::as_array)
-        {
+        let indices: Vec<usize> = if let Some(pick) = step["picked"].as_str() {
+            // The player picked these out of the same roll. None picked throws none.
+            let held = &self.top().map["locals"][crate::selection::ledger(pick)];
+            let picked = crate::selection::rows(held, &Value::Null).into_iter();
+            let at = |row: &Value| {
+                let (from, at) = row["id"].as_str()?.rsplit_once('-')?;
+                let at = at.parse::<usize>().ok()?.checked_sub(1)?;
+                (from == roll && at < faces_len).then_some(at)
+            };
+            let picked: Vec<usize> = picked.filter_map(at).collect();
+            if picked.is_empty() {
+                return Ok("next");
+            }
+            picked
+        } else if let Some(list) = step.get("indices").and_then(Value::as_array) {
             list.iter().filter_map(i64_of).map(|n| n as usize).collect()
         } else {
             (0..count.min(faces_len)).collect()
@@ -5581,6 +5642,9 @@ impl Runner {
         }
         if object.contains_key("event") {
             return self.of_event(node);
+        }
+        if object.contains_key("done") {
+            return Ok(self.of_history(node));
         }
         if object.contains_key("pot") {
             return Ok(self.of_pot(node));
@@ -6884,6 +6948,9 @@ impl Runner {
         }
         if !self.seating.is_null() {
             session["seating"] = self.seating.clone();
+        }
+        if !self.scorebook.is_null() {
+            session[crate::scoring::KEPT] = self.scorebook.clone();
         }
         if !self.sealed.is_empty() {
             session["sealed"] = json!(self.sealed);

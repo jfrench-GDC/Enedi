@@ -43,6 +43,7 @@ mod gm_hand;
 #[cfg(not(target_arch = "wasm32"))]
 mod gm_words;
 mod graph_view;
+pub mod history;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod host_http;
 #[cfg(not(target_arch = "wasm32"))]
@@ -96,6 +97,7 @@ pub mod scenario_play;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod scenario_seed;
 pub mod scene_graph;
+pub mod scoring;
 pub mod seat_controls;
 pub mod seat_view;
 pub mod seats;
@@ -105,6 +107,7 @@ pub mod setup;
 pub mod sheet;
 pub mod skill_tests;
 pub mod source;
+pub mod spinners;
 mod staged;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod stats;
@@ -129,6 +132,7 @@ pub mod typed_line;
 pub mod voice;
 pub mod wav;
 pub mod wave3;
+pub mod whole;
 pub mod yaml_out;
 pub use compiler::{compile, Report};
 use model::Ruleset;

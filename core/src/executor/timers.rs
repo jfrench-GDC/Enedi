@@ -108,7 +108,8 @@ impl Runner {
             return Ok(self.result(&frame));
         };
         self.pause = pause;
-        self.spend_time()?;
+        let time = self.pause["time"].clone();
+        self.spend_time(&time)?;
         let key = json_str(&self.pause["key"]);
         self.mem_set(&key, "value", value);
         self.pause = Value::Null;
@@ -117,12 +118,11 @@ impl Runner {
 
     /// A question is over: keep how long each seat took, and take it from the
     /// balance that the time came from.
-    pub(super) fn spend_time(&mut self) -> Result<(), String> {
-        let time = self.pause["time"].clone();
+    pub(super) fn spend_time(&mut self, time: &Value) -> Result<(), String> {
         if !time.is_object() {
             return Ok(());
         }
-        let taken = timers::taken(&time);
+        let taken = timers::taken(time);
         if let Some(question) = time["question"].as_str() {
             self.top_mut().map["locals"][timers::times_name(question)] = taken.clone();
         }
@@ -171,7 +171,8 @@ impl Runner {
         let stands = self.pause["time"]["out"].clone();
         if !questions::together(&self.pause) {
             self.time_taken(&late[0], true);
-            self.spend_time()?;
+            let time = self.pause["time"].clone();
+            self.spend_time(&time)?;
             let key = json_str(&self.pause["key"]);
             let given = match self.pause["write"].is_i64() {
                 true => json!({"text": stands}),

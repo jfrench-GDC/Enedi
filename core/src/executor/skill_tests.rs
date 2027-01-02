@@ -32,20 +32,20 @@ impl Runner {
             }
             "count" => {
                 let whose = step["whose"].as_str().unwrap_or("own");
-                self.scored(step, skill::total(&board, &pieces, whose, &actor));
+                self.push_scored(step, skill::total(&board, &pieces, whose, &actor));
             }
             _ => {
                 let Some(points) = self.push(step, &key, &board, pieces, &actor)? else {
                     return Ok("wait");
                 };
-                self.scored(step, points);
+                self.push_scored(step, points);
             }
         }
         self.mem_set(&key, "phase", json!("done"));
         Ok("next")
     }
 
-    fn scored(&mut self, step: &Value, points: i64) {
+    fn push_scored(&mut self, step: &Value, points: i64) {
         if let Some(name) = step["as"].as_str().filter(|name| !name.is_empty()) {
             let name = name.to_string();
             self.bind(
