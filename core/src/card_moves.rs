@@ -144,7 +144,7 @@ fn step_faults(document: &Value, step: &Value) -> Vec<(&'static str, &'static st
                 "only a pile that each player has can be another player's",
             ));
         }
-        let several = seat.as_str().is_some_and(crate::seats::several) || seat.is_object();
+        let several = seat.as_str().is_some_and(crate::seats::several);
         if several && cards["first"].is_null() {
             out.push(("cards", "give each player the next few cards of a pile"));
         }

@@ -90,11 +90,15 @@ impl Runner {
             .ok_or_else(|| "There is no such way to play cards".into())
     }
 
-    fn leave_hand(&mut self, hand: &str, actor: &str, cards: &[String]) {
+    /// Take the picked copies themselves out of a hand, not others of the same card.
+    fn leave_hand(&mut self, hand: &str, actor: &str, step: &Value) -> Result<(), String> {
         let key = piles::stored_key(&self.doc, &self.zones, hand, actor);
-        for card in cards {
-            take_card(&mut self.zones, &json!(card), Some(&key));
-        }
+        let name = json_str(&step["cards"]["picked"]);
+        let picked = self.top().map["locals"][selection::ledger(&name)].clone();
+        let held = self.zones.get_mut(&key).and_then(Value::as_array_mut);
+        let held = held.ok_or("That card is not in your hand")?;
+        card_moves::take(held, &selection::rows(&picked, &step["cards"]))?;
+        Ok(())
     }
 
     /// Play cards that beat the last play, or pass. Once everyone else who holds
@@ -125,7 +129,7 @@ impl Runner {
                 return Err("You have passed, so you wait until the table is clear".into());
             }
             let group = card_layouts::play(&doc, &row, top.as_ref(), &cards)?;
-            self.leave_hand(&hand, &actor, &cards);
+            self.leave_hand(&hand, &actor, step)?;
             let number = card_layouts::next_group(&pile);
             let laid = card_layouts::placed(&group, |_| actor.clone(), number);
             for card in &laid {
@@ -176,7 +180,7 @@ impl Runner {
             let onto = self.named_card(&json!({"card": step["onto"]}))?;
             card_layouts::added(&doc, &row, &pile, &onto, &actor, &cards)?
         };
-        self.leave_hand(&hand, &actor, &cards);
+        self.leave_hand(&hand, &actor, step)?;
         let was = pile.clone();
         let layer = |id: &str| {
             let mut held = was.as_array().into_iter().flatten();
@@ -235,7 +239,11 @@ impl Runner {
             Some(count) => Some(usize::try_from(int_or_zero(&self.eval(count)?)).unwrap_or(0)),
             None => None,
         };
-        for seat in self.seats_meant(&step["seat"], &actor) {
+        let seats = self.seats_meant(&step["seat"], &actor);
+        if seats.len() > 1 && first.is_none() {
+            return Err("Those cards can go to one player only".into());
+        }
+        for seat in seats {
             self.ensure_actor(&seat);
             let source = piles::stored_key(&self.doc, &self.zones, &from, &actor);
             let dest = piles::stored_key(&self.doc, &self.zones, &to, &seat);

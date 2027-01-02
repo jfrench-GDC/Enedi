@@ -281,3 +281,29 @@ fn a_step_that_cannot_send_cards_is_not_published() {
         assert!(said.contains(why), "{why}: {said}");
     }
 }
+
+#[test]
+fn a_picked_card_goes_to_a_picked_player() {
+    let give = json!([
+        pick("gift", "hand", json!({"most": {"lit": 1}})),
+        {"op": "select", "as": "friend", "prompt": "To whom?", "from": "others",
+            "most": {"lit": 2}},
+        send(json!({"picked": "gift"}), "hand", "hand", json!({"seat": {"picked": "friend"}})),
+    ]);
+    let deal = json!([send(first(2), "stock", "hand", json!({}))]);
+    let table = three_seats(&woods(json!([
+        action("deal", deal, json!({})),
+        action("give", give, json!({})),
+    ])));
+    table.play("deal", "ada", json!({}));
+    table.play("give", "ada", json!({}));
+    table.play(&question(&table, "ada"), "ada", picked(&["birch"]));
+    // One card cannot go to two players.
+    let both = merged(picked(&["bo", "cy"]), json!({"command_id": "both"}));
+    let said = table.refuse(&question(&table, "ada"), "ada", both);
+    assert!(said.contains("one player only"), "{said}");
+    table.play(&question(&table, "ada"), "ada", picked(&["cy"]));
+    assert_eq!(table.zone("hand", "cy"), json!(["birch"]));
+    assert_eq!(table.zone("hand", "ada"), json!(["ash"]));
+    table.proof();
+}

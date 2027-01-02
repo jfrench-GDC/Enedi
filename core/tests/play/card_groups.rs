@@ -247,3 +247,13 @@ fn shapes_that_cannot_be_played_are_not_published() {
     let said = text(refused_publication(&authored));
     assert!(said.contains("earlier step picked"), "{said}");
 }
+
+#[test]
+fn the_copy_a_player_picks_is_the_one_that_leaves_the_hand() {
+    let mut book = climbing(json!({}));
+    let worn = json!({"id": "sun3", "exhausted": true});
+    book["procedures"]["zones"][0]["starts"]["ada"] = json!(["sun3", worn]);
+    let table = three_seats(&book);
+    play(&table, "ada", &["sun3#2"]);
+    assert_eq!(table.zone("hand", "ada"), json!(["sun3"]));
+}
