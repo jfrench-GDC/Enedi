@@ -485,6 +485,10 @@ pub fn blocked(left: &Value, procedure: &Value, seat: &str) -> Option<&'static s
 /// A step under a branch may never run, so only what always runs is looked at.
 fn blocked_in(left: &Value, procedure: &Value, steps: &Value, seat: &str) -> Option<&'static str> {
     for step in rows(steps) {
+        // Another rule run from here may ask the question before it is read.
+        if has_op(step, "call") {
+            return None;
+        }
         if step["op"] == "repeat" && step["over"].is_null() && step["stop_when"].is_null() {
             if let Some(reason) = blocked_in(left, procedure, &step["steps"], seat) {
                 return Some(reason);
@@ -524,6 +528,15 @@ fn asks(node: &Value, question: &str) -> bool {
             (node["op"] == "choice" && node["as"] == question && !question.is_empty())
                 || (!map.contains_key("lit") && map.values().any(|row| asks(row, question)))
         }
+        _ => false,
+    }
+}
+
+/// Whether this step, or any inside it, is one of these.
+fn has_op(node: &Value, op: &str) -> bool {
+    match node {
+        Value::Array(rows) => rows.iter().any(|row| has_op(row, op)),
+        Value::Object(map) => node["op"] == op || map.values().any(|row| has_op(row, op)),
         _ => false,
     }
 }
@@ -839,5 +852,26 @@ mod tests {
         assert_eq!(at(json!({"picks": 99})), ["sealed.picks"]);
         assert_eq!(at(json!({"amount": {}})), ["sealed.amount"]);
         assert_eq!(at(json!({"extra": 1})), ["sealed.extra"]);
+    }
+
+    #[test]
+    fn an_action_is_held_back_only_when_nothing_can_be_sealed_by_then() {
+        let open = json!({"op": "unseal", "asked": "bid"});
+        let held = |steps: Value| blocked(&json!({}), &json!({ "steps": steps }), "a");
+        assert_eq!(held(json!([open])), Some(NOTHING));
+        assert_eq!(
+            held(json!([{"op": "repeat", "max": 1, "steps": [open]}])),
+            Some(NOTHING)
+        );
+        assert_eq!(
+            held(json!([{"op": "call", "procedure": "ask"}, open])),
+            None
+        );
+        let inside = json!([{"op": "call", "procedure": "ask"}, open]);
+        assert_eq!(
+            held(json!([{"op": "repeat", "max": 1, "steps": inside}])),
+            None
+        );
+        assert_eq!(held(json!([{"op": "branch", "then": [open]}])), None);
     }
 }

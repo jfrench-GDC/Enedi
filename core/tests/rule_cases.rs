@@ -678,8 +678,5 @@ fn a_case_locks_in_sealed_answers_and_acts_on_them_in_order() {
         {"who": "ada", "value": 3}, {"who": "ada", "option": "lock"}]});
     let out = run(&book, &case(bids));
     assert_eq!(out.changes.len(), 1, "{out:#?}");
-    assert_eq!(
-        change(&out, "bo", "resources.picks"),
-        (&json!(2), &json!(6))
-    );
+    assert_eq!(change(&out, "bo", "resource.picks"), (&json!(2), &json!(6)));
 }
