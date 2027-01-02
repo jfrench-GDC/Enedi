@@ -119,6 +119,28 @@ pub fn distinct(rows: Vec<Value>) -> Vec<Value> {
     out
 }
 
+/// The picked things that are still there. Copies of a card have no identity of
+/// their own, so one copy stands for another when the first has gone.
+pub fn still_there(held: &[Value], mut open: Vec<Value>) -> Vec<Value> {
+    // The very same handles first, so that a stand-in never takes one of them.
+    let mut there: Vec<bool> = (held.iter())
+        .map(|row| {
+            let at = open.iter().position(|one| one["id"] == row["id"]);
+            at.map(|at| open.remove(at)).is_some()
+        })
+        .collect();
+    for (row, there) in held.iter().zip(&mut there) {
+        if !*there && row["kind"] == "card" {
+            let at = open.iter().position(|one| one["value"] == row["value"]);
+            *there = at.map(|at| open.remove(at)).is_some();
+        }
+    }
+    (held.iter().zip(there))
+        .filter(|(_, there)| *there)
+        .map(|(row, _)| row.clone())
+        .collect()
+}
+
 /// One thing that a `gather` step weighs.
 pub struct Weighed {
     pub row: Value,
@@ -247,26 +269,26 @@ impl Limits {
         }
         if self.how == "share" {
             self.each_most = self.each_most.min(self.total);
-            let room = self.each_most.checked_mul(self.most)?;
-            let need = self.each_least.checked_mul(self.least.max(1))?;
-            if self.each_least > self.each_most || need > self.total || room < self.total {
-                return None;
-            }
-            // Five points at three or more apiece cannot all go out to two.
-            let some = (self.least.max(1)..=self.most).any(|count| {
-                count * self.each_least <= self.total && count * self.each_most >= self.total
-            });
-            if !some && !self.spare {
-                return None;
-            }
+            self.shares().next()?;
         }
         if self.how == "assign" {
             let need: i64 = self.slots.iter().map(|slot| number(&slot["least"])).sum();
-            if need > things {
+            if need > self.most {
                 return None;
             }
         }
         Some(self)
+    }
+
+    /// How many things can share the total out. Five points at three or more
+    /// apiece cannot all go out to two, unless some may be left over.
+    fn shares(&self) -> impl Iterator<Item = i64> + '_ {
+        (self.least..=self.most).filter(|count| {
+            let reach = |each: i64| count.saturating_mul(each);
+            (*count == 0 || self.each_least <= self.each_most)
+                && reach(self.each_least) <= self.total
+                && (self.spare || reach(self.each_most) >= self.total)
+        })
     }
 }
 
@@ -367,11 +389,11 @@ pub fn simplest(limits: &Limits, options: &[Value]) -> Vec<Value> {
     };
     match limits.how.as_str() {
         "share" => {
-            let fits = |count: &i64| {
-                count.saturating_mul(limits.each_most) >= limits.total || *count == limits.most
+            let count = limits.shares().next().unwrap_or(0);
+            let mut left = match limits.spare {
+                true => 0,
+                false => limits.total - count * limits.each_least,
             };
-            let count = (limits.least.max(1)..=limits.most).find(fits).unwrap_or(0);
-            let mut left = limits.total - count * limits.each_least;
             named(count)
                 .map(|id| {
                     let more = left.min(limits.each_most - limits.each_least).max(0);
@@ -563,6 +585,61 @@ mod tests {
             each_most: 5,
             ..Limits::default()
         }
+    }
+
+    #[test]
+    fn a_question_opens_only_when_an_answer_could_stand() {
+        let share = |least, total, each_least, each_most, spare| {
+            let limits = Limits {
+                least,
+                total,
+                each_least,
+                each_most,
+                spare,
+                ..five()
+            };
+            limits.fitted(3).is_some()
+        };
+        assert!(
+            !share(1, 5, 1, 2, false),
+            "two at two apiece leave one over"
+        );
+        assert!(share(1, 5, 1, 2, true), "and that one may be left over");
+        assert!(!share(2, 5, 3, 5, true), "two cannot have three each");
+        assert!(share(0, 0, 1, 5, false), "nothing can go to nobody");
+        assert!(!share(1, 0, 1, 5, false));
+        let jobs = |most| {
+            let slots = vec![json!({"id": "hit", "least": 2})];
+            let limits = Limits {
+                how: "assign".into(),
+                most,
+                slots,
+                ..Limits::default()
+            };
+            limits.fitted(3).is_some()
+        };
+        assert!(jobs(2));
+        assert!(!jobs(1), "one thing cannot fill two places");
+    }
+
+    #[test]
+    fn a_copy_that_stays_is_still_there_when_another_leaves() {
+        let cards = |ids: &[&str]| -> Vec<Value> {
+            let rows = ids.iter();
+            distinct(
+                rows.map(|id| json!({"id": id, "value": id, "kind": "card"}))
+                    .collect(),
+            )
+        };
+        let held = cards(&["ash", "ash", "elm"]);
+        let left = |ids: &[&str]| still_there(&held[1..], cards(ids)).len();
+        assert_eq!(
+            left(&["ash", "elm"]),
+            2,
+            "one ash was picked, and one is left"
+        );
+        assert_eq!(left(&["elm"]), 1);
+        assert_eq!(still_there(&held, cards(&["ash", "elm"])).len(), 2);
     }
 
     #[test]

@@ -359,11 +359,7 @@ impl Runner {
         self.top_mut().map.insert("actor".into(), own);
         let rows = rows?;
         let held: Vec<Value> = arr(&held, "rows").into_iter().cloned().collect();
-        let still: Vec<Value> = held
-            .iter()
-            .filter(|row| rows.iter().any(|open| open["id"] == row["id"]))
-            .cloned()
-            .collect();
+        let still = selection::still_there(&held, rows);
         if still.len() < held.len() {
             match step["gone"].as_str().unwrap_or("drop") {
                 "stop" => return self.call_off(),
