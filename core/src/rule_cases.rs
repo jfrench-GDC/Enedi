@@ -19,6 +19,9 @@ use crate::rule_words;
 
 /// The list in a book that holds its cases.
 pub const LIST: &str = "cases";
+/// Actions of a turn, which belong to no rule.
+const END: &str = "end-turn";
+const PASS: &str = "pass-turn";
 
 /// An answer to a question, in the order the questions come.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -265,7 +268,7 @@ fn based(index: &Index, case: &Case) -> String {
     };
     // The end of a turn is no rule of its own, and any rule can answer it.
     let behind = match case.action.as_str() {
-        "end-turn" => index.behind(""),
+        END | PASS => index.behind(""),
         _ if index.entry(&case.rule).is_none() => BTreeMap::new(),
         _ => index.behind(&case.rule),
     };
@@ -301,7 +304,7 @@ pub fn kept(case: &Case, outcome: &Outcome) -> Case {
 /// The action that plays a rule, and the document it is played in.
 fn pressed(book: &Value, index: &Index, case: &Case) -> Result<(String, Value), String> {
     let mut document = playable(book)?;
-    if case.action == "end-turn" {
+    if [END, PASS].contains(&case.action.as_str()) {
         return Ok((case.action.clone(), document));
     }
     let gone = || format!("{} is not in this book any more", case.rule);
@@ -521,6 +524,7 @@ fn turned(
                 "fact" => &["facts"],
                 "condition" => &["conditions"],
                 "pile" => &["zones"],
+                "phase" => &["phases"],
                 "item" | "worn" => &["journeys.items"],
                 _ => return None,
             };
@@ -594,7 +598,7 @@ fn check(
     }
     for row in &want.after {
         let what = match row.is.as_str() {
-            "place" => "place".to_string(),
+            kind @ ("place" | "turn" | "round") => kind.to_string(),
             kind => format!("{kind}.{}", row.id),
         };
         let held = |who: &str| out.after.get(who).and_then(|all| all.get(&what));
@@ -602,7 +606,7 @@ fn check(
         let got = held(&row.who).or_else(|| held("")).cloned();
         let (hope, got) = match row.is.as_str() {
             "place" => (json!(row.id), got.unwrap_or(Value::Null)),
-            "fact" | "condition" => {
+            "fact" | "condition" | "phase" | "turn" => {
                 let hope = row.value != json!(false);
                 let got = if row.who.is_empty() {
                     // Known to, or on, anyone at the table.
@@ -697,7 +701,7 @@ pub fn report(book: &Value) -> Result<Report, String> {
         let basis = based(&index, case);
         match &case.last {
             // A case whose rule is gone fails, however it went before.
-            _ if key.is_none() && case.action != "end-turn" => {
+            _ if key.is_none() && ![END, PASS].contains(&case.action.as_str()) => {
                 out.failed.push(noted(Some(Status::Broken)));
             }
             Some(last) => {

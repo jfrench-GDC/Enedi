@@ -415,6 +415,116 @@ fn two_seats_answer_and_a_pile_is_set() {
     assert_eq!(run(&kitchen(), &unknown).status, Status::Failed);
 }
 
+/// The lock book with a round of two phases, and a rule that asks other seats.
+fn rounds() -> Value {
+    let mut book = book();
+    let play = &mut book["mechanics"]["procedures"];
+    play["turns"] = json!({"phases": [
+        {"id": "plan", "label": "Plan", "who": "each", "actions": ["deal"]},
+        {"id": "act", "label": "Act", "who": "each", "until": "passed",
+         "order": {"by": {"ref": "resource.skill"}}}
+    ]});
+    play["resources"][0]["other_write"] = json!(true);
+    let offer = |ask: Value| {
+        json!({"op": "choice", "as": "deal", "type": "text", "prompt": "Deal?", "ask": ask,
+            "options": [{"id": "yes", "label": "Yes", "value": "yes"},
+                        {"id": "no", "label": "No", "value": "no"}]})
+    };
+    let gave = json!({"asked": "deal", "gave": "yes"});
+    let row = |id: &str, steps: Value| {
+        json!({"id": id, "label": id, "actor": "self", "player_action": true, "inputs": [],
+            "automation_level": "automated", "outputs": [], "steps": steps})
+    };
+    let rows = play["procedures"].as_array_mut().unwrap();
+    rows.push(row(
+        "deal",
+        json!([offer(json!({"who": "next"})),
+            {"op": "adjust", "resource": "picks", "amount": {"lit": 1}, "target": gave}]),
+    ));
+    rows.push(row(
+        "poll",
+        json!([offer(json!({"who": "others"})),
+            {"op": "adjust", "resource": "open", "amount": gave},
+            {"op": "turn", "do": "end_phase"}]),
+    ));
+    book
+}
+
+#[test]
+fn a_question_goes_to_the_seats_a_rule_chose() {
+    let one = case(
+        json!({"rule": "procedures.deal", "answers": [{"option": "yes"}],
+        "expect": {"after": [{"who": "bo", "is": "resource", "id": "picks", "value": 3},
+                             {"who": "ada", "is": "resource", "id": "picks", "value": 2}]}}),
+    );
+    let out = run(&rounds(), &one);
+    assert_eq!(out.status, Status::Passed, "{out:#?}");
+
+    let mut asking = one.clone();
+    asking.answers.clear();
+    let out = run(&rounds(), &asking);
+    assert_eq!(out.status, Status::Unfinished);
+    assert_eq!(out.asking.unwrap()["who"], json!(["bo"]));
+
+    // The one who asks cannot answer for the other.
+    let mut own = one;
+    own.answers[0].who = "ada".into();
+    let out = run(&rounds(), &own);
+    assert_eq!(out.status, Status::Broken);
+    assert!(out.reason.contains("bo"), "{}", out.reason);
+
+    // A list of seats that is one long is still a list.
+    let poll = case(
+        json!({"rule": "procedures.poll", "answers": [{"option": "yes"}],
+        "start": [{"is": "phase", "id": "act", "who": "ada"}],
+        "expect": {"after": [{"is": "resource", "id": "open", "value": 1}]}}),
+    );
+    let out = run(&rounds(), &poll);
+    assert_eq!(out.status, Status::Passed, "{out:#?}");
+}
+
+#[test]
+fn a_case_starts_in_a_phase_and_sees_whose_turn_comes() {
+    // It is nobody else's turn, and only some actions fit the phase.
+    for (who, rule, words) in [
+        ("bo", "procedures.deal", "Ada's turn"),
+        ("ada", "procedures.pick", "Not in the Plan phase"),
+    ] {
+        let one = case(json!({"actor": who, "rule": rule, "expect": {"refused": words}}));
+        let out = run(&rounds(), &one);
+        assert_eq!(out.status, Status::Passed, "{out:#?}");
+    }
+    // The last seat of a phase ends its turn, and the next phase opens its actions.
+    let over = case(json!({"rule": "", "action": "end-turn", "actor": "bo",
+        "start": [{"who": "bo", "is": "resource", "id": "skill", "value": 5},
+                  {"is": "phase", "id": "plan", "who": "bo", "value": 3}],
+        "expect": {"opens": ["pick"],
+            "after": [{"is": "phase", "id": "act"}, {"is": "phase", "id": "plan", "value": false},
+                      {"is": "round", "value": 3}, {"who": "bo", "is": "turn"},
+                      {"who": "ada", "is": "turn", "value": false}]}}));
+    let out = run(&rounds(), &over);
+    assert_eq!(out.status, Status::Passed, "{out:#?}");
+    let pick = out.opened.iter().find(|row| row.action == "pick").unwrap();
+    assert_eq!(pick.because, ["phase.act"]);
+
+    // Passing is an action of its own, and only where the phase has it.
+    let pass = |phase: &str| {
+        case(json!({"rule": "", "action": "pass-turn",
+            "start": [{"is": "phase", "id": phase, "who": "ada"}]}))
+    };
+    assert_eq!(run(&rounds(), &pass("act")).status, Status::Ran);
+    assert_eq!(run(&rounds(), &pass("plan")).status, Status::Failed);
+
+    let gone = case(json!({"start": [{"is": "phase", "id": "sleep"}]}));
+    assert_eq!(run(&rounds(), &gone).status, Status::Broken);
+
+    // Moving a rule out of its phase makes an older result out of date.
+    let deal = case(json!({"rule": "procedures.deal"}));
+    let at = "/mechanics/procedures/turns/phases/0/actions/0";
+    let moved = propose(&rounds(), &json!({"set": at, "value": "pick"})).unwrap();
+    assert_ne!(basis(&rounds(), &deal), basis(&moved, &deal));
+}
+
 #[test]
 fn the_same_seed_gives_the_same_result() {
     let one = case(json!({}));

@@ -20,7 +20,7 @@
 - `table_host` (`core/src/table_host.rs`) owns join URLs, LAN addresses, the bind address, `/api/state` revision headers and `/api/stream`. `host_http` serves those routes.
 - `native_host` (`core/src/native_host.rs`) is the table host. `enedi_host` starts that process with `--db`, `--campaign` and `--bind`. `--scenario` starts a shipped or edited adventure. `native_desk` serves the wasm player desk, join cookies, `/api/state`, seats, and procedure `/api/act`.
 - `rule_index` (`core/src/rule_index.rs`) answers what each definition of a book reads, needs, changes, calls, unlocks and offers, and what an edit reaches or breaks. A new field that names another definition needs a link there. `core/tests/rule_index.rs` fails when a shipped ruleset holds a name the index overlooks.
-- `rule_cases` (`core/src/rule_cases.rs`) plays saved tests on the trial table (`journeys/desk.rs`) and reports rules without a test, failed and outdated results, and fields nothing reads. Cases live under `cases` in the book, outside the rules document, so they change no digest. A session that carries `watch` notes each step (`executor/watch.rs`); its result and save stay the same as without it.
+- `rule_cases` (`core/src/rule_cases.rs`) plays saved tests on the trial table (`journeys/desk.rs`) and reports rules without a test, failed and outdated results, and fields nothing reads. Cases live under `cases` in the book, outside the rules document, so they change no digest. A case for a book with `turns` can start in a phase and at a seat's turn. A session that carries `watch` notes each step (`executor/watch.rs`); its result and save stay the same as without it.
 
 ## When you add a mechanic
 

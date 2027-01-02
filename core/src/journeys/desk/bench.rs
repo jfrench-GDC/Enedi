@@ -3,6 +3,7 @@
 //! the table before and after.
 use super::{Desk, Told};
 use crate::journeys::{state, Journeys};
+use crate::{questions, turns};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
@@ -29,7 +30,8 @@ pub struct Draw {
 pub struct Held {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub who: String,
-    /// `resource`, `clock`, `fact`, `condition`, `pile`, `item` or `place`.
+    /// `resource`, `clock`, `fact`, `condition`, `pile`, `item`, `place`, `phase`,
+    /// `turn` or `round`. A table starts in a phase, at the turn of whoever is named.
     pub is: String,
     pub id: String,
     /// The number, how many, the cards in order, or `false` for not at all.
@@ -167,6 +169,10 @@ impl Desk {
         Ok(())
     }
 
+    fn seating(&self) -> Value {
+        json!({"order": self.seats(), "turn": self.turn()})
+    }
+
     /// Where a number or a clock is kept.
     fn slot(&self, clock: bool, id: &str, who: &str) -> String {
         if clock {
@@ -276,6 +282,31 @@ impl Desk {
                     self.state["journey"]["at"][&row.who] = json!(row.id);
                 }
             }
+            "phase" => {
+                let phases = self.document["turns"]["phases"].as_array();
+                let known = phases.is_some_and(|rows| rows.iter().any(|one| one["id"] == row.id));
+                if !known {
+                    return Err(gone(&format!("a phase ({})", row.id)));
+                }
+                let round = row.value.as_u64().unwrap_or(1).max(1);
+                self.state.insert(
+                    "seating".into(),
+                    json!({"turn": {"round": round, "phase": row.id}}),
+                );
+                // Whoever acts before them has had their turn.
+                for _ in 0..self.people.len() {
+                    let seating = self.seating();
+                    let now = turns::now(&self.document, &seating, &[]);
+                    let now = now.ok_or("A case with turns needs a player")?;
+                    if row.who.is_empty() || now.acting().contains(&row.who.as_str()) {
+                        return Ok(());
+                    }
+                    let first = now.acting().first().map_or("", |seat| *seat).to_string();
+                    let (turn, _) = now.end(&first, false);
+                    self.state.insert("seating".into(), json!({ "turn": turn }));
+                }
+                return Err(format!("{} has no turn in the {} phase", row.who, row.id));
+            }
             other => return Err(format!("A case cannot start with a {other}")),
         }
         Ok(())
@@ -285,13 +316,16 @@ impl Desk {
     pub(crate) fn question(&self) -> Option<Value> {
         let pause = &self.open.as_ref()?["pause"];
         let who = match pause["participants"].as_array() {
-            Some(seats) if seats.len() > 1 => {
+            Some(seats) if questions::together(pause) => {
                 let open = seats
                     .iter()
                     .filter(|seat| pause["answers"][seat.as_str().unwrap_or("")].is_null());
                 json!(open.collect::<Vec<_>>())
             }
-            _ => json!([pause["recipient"]]),
+            _ => match questions::asked(pause) {
+                Some(seat) => json!([seat]),
+                None => json!([pause["recipient"]]),
+            },
         };
         let options: Vec<Value> = pause["options"]
             .as_array()
@@ -361,9 +395,8 @@ impl Desk {
                 return Err(format!("{pick} is not one of the answers"));
             }
         }
-        if pause["participants"]
-            .as_array()
-            .is_some_and(|rows| rows.len() > 1)
+        if questions::together(pause)
+            || questions::put_to_seats(pause)
             || pause["kind"] == "waiting_reaction"
         {
             choice["actor"] = json!(who);
@@ -447,6 +480,13 @@ impl Desk {
         for one in &self.people {
             let place = self.place(one);
             note(&one.id, "place".into(), json!(place));
+        }
+        if let Some(now) = turns::now(&self.document, &self.seating(), &[]) {
+            note("", format!("phase.{}", now.id()), json!(true));
+            note("", "round".into(), json!(now.round));
+            for who in now.acting() {
+                note(who, "turn".into(), json!(true));
+            }
         }
         let journey = self.state.get("journey").and_then(Value::as_object);
         let mut items: BTreeMap<(String, String), i64> = BTreeMap::new();

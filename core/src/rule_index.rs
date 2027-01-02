@@ -809,6 +809,12 @@ impl Reader {
                 self.entry(list, id, title, path, row);
             }
         }
+        for (at, row) in rows(&document["turns"], "phases") {
+            let id = named(row, "id").unwrap_or("");
+            let title = named(row, "label").unwrap_or(id);
+            let path = under(&under(&under(doc, "turns"), "phases"), at);
+            self.entry("phases", id, title, path, row);
+        }
         for list in ["pool", "pools"] {
             for (id, row) in members(document, list) {
                 self.entry(list, id, id, under(&under(doc, list), id), row);
@@ -1136,6 +1142,8 @@ impl Reader {
                 }
                 told.push("gives");
             }
+            // Whose turn it is, and when the phase is over.
+            "turn" => self.each(from, Changes, &["phases"], path),
             "react" => link(self, "blow", Reads, &["blows"]),
             "strike" => link(self, "penalty", Reads, RES),
             "effect" => {
@@ -1494,6 +1502,7 @@ impl Reader {
                 }
             }
         }
+        self.phases(document, &under(&under(doc, "turns"), "phases"));
         for list in ["ends", "events"] {
             for (at, row) in rows(document, list) {
                 let place = at.to_string();
@@ -1614,6 +1623,41 @@ impl Reader {
                     paths: Vec::new(),
                 },
             );
+        }
+    }
+
+    /// A phase puts players in order by a number, and a rule that players can use
+    /// waits for a phase that allows it.
+    fn phases(&mut self, document: &Value, at: &str) {
+        for (slot, row) in rows(&document["turns"], "phases") {
+            let phase = format!("phases.{}", named(row, "id").unwrap_or(""));
+            let path = under(at, slot);
+            self.expression(&phase, How::Reads, &row["order"], &under(&path, "order"));
+            let listed = row["actions"].as_array();
+            let allows: Vec<(String, String)> = match listed {
+                Some(list) => (list.iter().enumerate())
+                    .filter_map(|(n, id)| {
+                        let at = under(&under(&path, "actions"), n);
+                        Some((format!("offers.{}", id.as_str()?), at))
+                    })
+                    .collect(),
+                None => (self.index.entries.values())
+                    .filter(|entry| entry.kind == "offers")
+                    .map(|entry| (entry.key.clone(), path.clone()))
+                    .collect(),
+            };
+            for (offer, at) in allows {
+                if self.index.entry(&offer).is_none() {
+                    let id = offer.trim_start_matches("offers.");
+                    self.to(&phase, How::Reads, &["offers"], id, &at);
+                }
+                let made = |link: &&Link| link.to == offer && link.how == How::Offers;
+                let rules = self.index.links.iter().filter(made);
+                let rules: BTreeSet<String> = rules.map(|link| link.from.clone()).collect();
+                for rule in rules {
+                    self.add(&rule, How::Needs, phase.clone(), &at);
+                }
+            }
         }
     }
 
