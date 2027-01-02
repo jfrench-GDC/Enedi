@@ -180,7 +180,8 @@ fn plain(value: &Value) -> Value {
         };
     };
     let kept = map.iter().filter(|(key, value)| {
-        !DRESS.contains(&key.as_str()) || (*key == "source" && value.is_object())
+        let dress = DRESS.contains(&key.as_str()) && !(*key == "source" && value.is_object());
+        !dress && !value.is_null()
     });
     Value::Object(
         kept.map(|(key, value)| (key.clone(), plain(value)))
@@ -365,65 +366,70 @@ impl Index {
         // How each thing was first reached: the thing before it, and the link.
         let mut came: BTreeMap<&str, (&str, &Link)> = BTreeMap::new();
         let mut order: Vec<(&str, bool)> = Vec::new();
+        // What plays differently itself. An item whose action changed does not
+        // change its other actions, and neither does a rule that only writes a
+        // changed number, unless they are reached another way too.
+        let mut differs = roots.clone();
         let mut queue: VecDeque<&str> = roots.iter().copied().collect();
         while let Some(at) = queue.pop_front() {
-            let root = roots.contains(at);
-            // An item whose action changed does not change its other actions, and
-            // neither does a rule that only writes a changed number.
-            let holder = came.get(at).is_some_and(|(_, link)| {
-                link.from == at && matches!(link.how, How::Unlocks | How::Shows | How::Changes)
-            });
+            let (root, whole) = (roots.contains(at), differs.contains(at));
             let back = used.get(at).unwrap_or(&none).iter();
             let back = back
                 .filter(|link| link.how != How::Offers && (root || link.how != How::Changes))
-                .map(|link| (link.from.as_str(), *link));
+                .map(|link| {
+                    let holds = matches!(link.how, How::Unlocks | How::Shows | How::Changes);
+                    (link.from.as_str(), *link, !holds)
+                });
             let on = uses.get(at).unwrap_or(&none).iter();
             let on = on
                 .filter(|link| match link.how {
                     How::Offers => true,
-                    How::Unlocks => !holder,
+                    How::Unlocks => whole,
                     // A bonus changes the rule it names, not a number that rule keeps.
-                    How::Changes => !holder && self.is_rule(&link.to),
+                    How::Changes => whole && self.is_rule(&link.to),
                     _ => false,
                 })
-                .map(|link| (link.to.as_str(), *link));
-            for (next, link) in back.chain(on) {
-                if !roots.contains(next) && !came.contains_key(next) {
+                .map(|link| (link.to.as_str(), *link, true));
+            for (next, link, itself) in back.chain(on) {
+                if roots.contains(next) {
+                    continue;
+                }
+                let fresh = !came.contains_key(next);
+                if fresh {
                     came.insert(next, (at, link));
                     order.push((next, false));
+                }
+                if (itself && differs.insert(next)) || fresh {
                     queue.push_back(next);
                 }
             }
         }
         // What the affected rules write, and who reads that.
-        let mut queue: VecDeque<&str> = (roots.iter().copied())
-            .chain(order.iter().map(|(key, _)| *key))
-            .filter(|key| {
-                !came.get(key).is_some_and(|(_, link)| {
-                    link.from == *key
-                        && matches!(link.how, How::Unlocks | How::Shows | How::Changes)
-                })
-            })
-            .collect();
+        let mut played: BTreeSet<&str> = BTreeSet::new();
+        let mut queue: VecDeque<&str> = differs.iter().copied().collect();
         while let Some(at) = queue.pop_front() {
             let on = uses.get(at).unwrap_or(&none).iter();
             let on = on
                 .filter(|link| matches!(link.how, How::Changes | How::Unlocks | How::Offers))
                 .map(|link| (link.to.as_str(), *link));
-            // A rule's own readers were all found above.
-            let written = came.get(at).is_some_and(|(_, link)| link.to == at)
-                || order.iter().any(|(key, play)| *key == at && *play);
+            // The readers of what differs by itself were all found above.
             let back = used.get(at).unwrap_or(&none).iter();
             let back = back
                 .filter(|link| {
-                    written && matches!(link.how, How::Reads | How::Needs | How::Calls | How::Shows)
+                    played.contains(at)
+                        && matches!(link.how, How::Reads | How::Needs | How::Calls | How::Shows)
                 })
                 .map(|link| (link.from.as_str(), *link));
-            for (next, link) in on.chain(back) {
-                if !roots.contains(next) && !came.contains_key(next) {
+            let found: Vec<(&str, &Link)> = on.chain(back).collect();
+            for (next, link) in found {
+                if !differs.insert(next) {
+                    continue;
+                }
+                played.insert(next);
+                queue.push_back(next);
+                if !came.contains_key(next) {
                     came.insert(next, (at, link));
                     order.push((next, true));
-                    queue.push_back(next);
                 }
             }
         }

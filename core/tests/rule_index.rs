@@ -297,6 +297,32 @@ fn a_bonus_for_every_roll_reaches_what_rolls_and_not_the_other_rules() {
 }
 
 #[test]
+fn a_rule_that_calls_and_changes_what_changed_is_reached_in_full() {
+    // Rest calls the changed rule and raises it, and writes health either way.
+    let steps = "/mechanics/procedures/procedures/1/steps";
+    let both = json!([{"op": "call", "procedure": "try", "inputs": {}},
+        {"op": "adjust", "resource": "dust", "amount": {"lit": 1}}]);
+    let attack = "/mechanics/procedures/journeys/fight/attacks/0/bonuses";
+    let book = propose(&book(), &json!({"set": steps, "value": both})).unwrap();
+    let raised = json!([{"to": "try", "by": 1}]);
+    let book = propose(&book, &json!({"set": attack, "value": raised})).unwrap();
+    let sides = "/mechanics/procedures/procedures/0/steps/0/sides";
+    let change = set(&book, sides, json!(12));
+    // The attack both raises the rule and runs it, so what it writes differs.
+    assert!(found(&change, "tracks.watch").is_some_and(|row| row.in_play));
+    assert!(found(&change, "resources.dust").is_some_and(|row| row.in_play));
+    // An empty field is the same as none.
+    assert_eq!(
+        set(
+            &book,
+            "/mechanics/procedures/procedures/0/cost",
+            Value::Null
+        ),
+        Impact::default()
+    );
+}
+
+#[test]
 fn roads_between_places_with_dashes_keep_their_own_field() {
     let mut book = book();
     book["world"]["places"] = json!({
