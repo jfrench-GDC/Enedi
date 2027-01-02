@@ -647,6 +647,60 @@ fn shows(row: &Bond, tie: (&str, &str), seat: &str) -> bool {
     }
 }
 
+/// Leave out of a player's campaign what the table would not show them: bonds
+/// they cannot read, and what other characters learned, made ready or worked
+/// out.
+pub(crate) fn hide(view: &mut Value, campaign: &Value, seat: &str) {
+    let found = [&campaign["document"], &campaign["session"]["document"]];
+    let mut found = found.into_iter();
+    let Some(document) = found.find(|document| document["journeys"].is_object()) else {
+        return;
+    };
+    // A book that cannot be read names no bond, so nobody reads one.
+    let book = Journeys::shared(document).ok().flatten();
+    hide_in(view, book.as_deref(), seat);
+}
+
+fn hide_in(value: &mut Value, book: Option<&Journeys>, seat: &str) {
+    match value {
+        Value::Object(map) => {
+            for (key, child) in map {
+                if key == "journey" && child.is_object() {
+                    own_only(child, book, seat);
+                }
+                hide_in(child, book, seat);
+            }
+        }
+        Value::Array(rows) => rows.iter_mut().for_each(|row| hide_in(row, book, seat)),
+        _ => {}
+    }
+}
+
+fn own_only(state: &mut Value, book: Option<&Journeys>, seat: &str) {
+    if let Some(rows) = state.get_mut("bonds").and_then(Value::as_array_mut) {
+        rows.retain(|tie| {
+            let text = |key: &str| tie[key].as_str().unwrap_or("");
+            let row = book.and_then(|book| bond(book, text("bond")));
+            row.is_some_and(|row| shows(row, (text("by"), text("to")), seat))
+        });
+    }
+    let mut keep = |at: &str| {
+        if let Some(Value::Object(held)) = state.pointer_mut(at) {
+            held.retain(|who, _| who == seat);
+        }
+    };
+    for at in [
+        "careers",
+        "marks",
+        "powers/known",
+        "powers/ready",
+        "powers/rests",
+        "powers/designs",
+    ] {
+        keep(&format!("/{at}"));
+    }
+}
+
 /// Every bond there is or could be now, for the GM to change by hand.
 pub(crate) fn listed(book: &Value, state: &Value) -> Vec<Value> {
     let (Ok(Some(book)), Some(state)) = (Journeys::shared(book), state.as_object()) else {
@@ -814,7 +868,8 @@ pub(crate) fn known_to(campaign: &Value, person: &str) -> Vec<String> {
 /// Whether an action is done to somebody its own steps found.
 pub(crate) fn names_its_own(row: &Value) -> bool {
     let kind = row.pointer("/journey/kind").and_then(Value::as_str);
-    matches!(kind, Some("bind" | "claim" | "due"))
+    let asks = matches!(kind, Some("power" | "craft")) && row["target"] != "other_actor";
+    asks || matches!(kind, Some("bind" | "claim" | "due"))
 }
 
 /// Whether this book ever puts a bond to another player.
@@ -849,5 +904,34 @@ mod tests {
             ["A debt: Ada has this with The keeper, worth 2. Ada said of it: \u{201c}For the boat\u{201d}"]
         );
         assert!(known_to(&campaign, "nobody").is_empty());
+    }
+
+    #[test]
+    fn a_players_campaign_holds_only_the_bonds_they_may_read() {
+        let bond = |id: &str, seen: &str| json!({"id": id, "label": id, "seen": seen});
+        let tie = |id: &str| json!({"bond": id, "by": "ada", "to": "bo", "amount": 1, "words": id});
+        let book = json!({"bonds": [bond("open", "everyone"), bond("pact", "both"), bond("grudge", "holder")]});
+        let campaign = json!({"session": {"document": {"journeys": book}, "journey": {
+            "bonds": [tie("open"), tie("pact"), tie("grudge"), tie("gone")],
+            "powers": {"known": {"ada": ["light"], "bo": ["dark"]}}}}});
+        let read = |seat: &str, role: &str| {
+            let sent = crate::session_host::project_campaign(&campaign, seat, role);
+            let state = &sent["session"]["journey"];
+            let words = state["bonds"].as_array().unwrap().iter();
+            let words: Vec<String> = words
+                .map(|row| row["words"].as_str().unwrap().into())
+                .collect();
+            (words.join(" "), state["powers"]["known"].clone())
+        };
+        assert_eq!(
+            read("ada", "player"),
+            ("open pact grudge".into(), json!({"ada": ["light"]}))
+        );
+        assert_eq!(
+            read("bo", "player"),
+            ("open pact".into(), json!({"bo": ["dark"]}))
+        );
+        assert_eq!(read("cy", "player"), ("open".into(), json!({})));
+        assert_eq!(read("", "gm").0, "open pact grudge gone");
     }
 }

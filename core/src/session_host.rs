@@ -3005,6 +3005,7 @@ pub(crate) fn project_campaign(campaign: &Value, seat: &str, role: &str) -> Valu
     let mut view = redact_value(campaign, seat, &catalog);
     crate::questions::hide(&mut view, seat);
     crate::teams::hide(&mut view, campaign, seat);
+    crate::bonds::hide(&mut view, campaign, seat);
     crate::commitments::hide(&mut view, seat);
     crate::selection::hide(&mut view, seat);
     hide_piles(&mut view, campaign, seat);
