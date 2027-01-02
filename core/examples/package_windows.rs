@@ -26,6 +26,30 @@ fn program(from: &Path, to: &Path) {
     std::fs::copy(from, to).unwrap();
 }
 
+/// Which build this is, as packaging/macos/build-app.sh writes it for the Mac.
+fn build() -> String {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(&root)
+            .output()
+            .expect("git");
+        assert!(out.status.success(), "git {args:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    };
+    let studio = std::fs::read_to_string(root.join("studio/Cargo.toml")).unwrap();
+    let version = studio
+        .lines()
+        .find_map(|line| line.strip_prefix("version = "))
+        .expect("Studio's version");
+    format!(
+        "{{\"version\": {version}, \"build\": {}, \"commit\": \"{}\"}}\n",
+        git(&["rev-list", "--count", "HEAD"]),
+        git(&["rev-parse", "HEAD"])
+    )
+}
+
 fn main() {
     let args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
     let [studio, host, web, app] = args.as_slice() else {
@@ -43,6 +67,7 @@ fn main() {
     program(host, &app.join("enedi_host.exe"));
     let pages = content::copy(web, &app.join("studio-web"), &|_| true);
     let games = content::shipped(&app.join("engine"));
+    std::fs::write(app.join("engine/build.json"), build()).unwrap();
     println!(
         "{}: 2 programs, {pages} browser files and {games} content files",
         app.display()

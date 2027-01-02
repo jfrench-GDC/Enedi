@@ -77,8 +77,8 @@ fn panel(s: &Studio, k: &Kit) -> El {
     let mut body = col()
         .w_full()
         .h_full()
-        .fill(shell::color("#121A24"))
-        .border_sides([0.0, 0.0, 0.0, 1.0], shell::color("#E8DCC8").alpha(0.10))
+        .fill(shell::ink_deep())
+        .border_sides([0.0, 0.0, 0.0, 1.0], crate::parts::line(k))
         .key("design-sheet")
         .child(header(k, &title, s.editor_open))
         .child(tabs(k, &s.editor_tab))
@@ -98,14 +98,14 @@ fn panel(s: &Studio, k: &Kit) -> El {
         body = body.child(confirm_line(k));
     }
     let status_color = if s.editor_status.starts_with("Saved") {
-        shell::color("#b8d4a8")
+        shell::color("#7DDBA0")
     } else if s.editor_status == "Unsaved changes"
         || s.editor_status == "Saving…"
         || s.editor_status.is_empty()
     {
-        shell::color("#C4B7A4")
+        shell::muted()
     } else {
-        shell::color("#e8a090")
+        shell::color("#F0A090")
     };
     body.child(
         text(s.editor_status.clone())
@@ -128,7 +128,7 @@ fn header(k: &Kit, title: &str, open: bool) -> El {
         .gap(8.0)
         .px(16.0)
         .py(12.0)
-        .border_sides([0.0, 0.0, 1.0, 0.0], shell::color("#243447"))
+        .border_sides([0.0, 0.0, 1.0, 0.0], crate::parts::line(k))
         .child(
             text(title.to_owned())
                 .font(TextStyle {
@@ -159,57 +159,54 @@ fn header(k: &Kit, title: &str, open: bool) -> El {
 }
 
 fn tabs(k: &Kit, current: &str) -> El {
-    let mut line = row().w_full().gap(6.0).items_center().px(12.0).py(8.0);
+    // Each page shows its name under its mark, as the table's own panel does.
+    let mut line = row()
+        .w_full()
+        .items_stretch()
+        .px(12.0)
+        .border_sides([0.0, 0.0, 1.0, 0.0], crate::parts::line(k))
+        .role("tablist")
+        .focus_group()
+        .key("design-tabs");
     for (id, label) in TABS {
         let on = *id == current;
         let page = (*id).to_string();
-        let ink = if on {
-            shell::color("#1a0a00")
-        } else {
-            shell::color("#7a6f62")
-        };
-        let mut tab = row()
-            .h(44.0)
-            .min_w(0.0)
-            .grow(if on { 2.6 } else { 1.0 })
-            .items_center()
-            .justify_center()
-            .gap(if on { 6.0 } else { 0.0 })
-            .px(if on { 8.0 } else { 0.0 })
-            .radius(4.0)
-            .fill(if on {
-                shell::color("#C6A15A")
-            } else {
-                shell::color("#243447")
-            })
-            .border(
-                1.0,
-                if on {
-                    shell::color("#C6A15A")
+        let ink = if on { shell::bone() } else { shell::muted() };
+        line = line.child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .min_h(56.0)
+                .pt(8.0)
+                .gap(4.0)
+                .items_center()
+                .justify_between()
+                .child(icon(tab_icon(id), 20.0).color(ink).a11y_hidden())
+                .child(
+                    text(*label)
+                        .font(crate::parts::Type::Fine.style(k))
+                        .color(ink)
+                        .min_w(0.0)
+                        .truncate_fade(),
+                )
+                .child(el().h(3.0).w_full().fill(if on {
+                    shell::brass()
                 } else {
-                    shell::color("#E8DCC8").alpha(0.10)
-                },
-            )
-            .child(icon(tab_icon(id), 16.0).color(ink))
-            .on_press(move |s: &mut Studio| {
-                s.editor_tab = page.clone();
-                s.editor_menu.clear();
-                s.seed_editor_fields();
-            })
-            .key(format!("design-tab-{id}"));
-        if on {
-            tab = tab.child(
-                text(label.to_uppercase())
-                    .font(TextStyle {
-                        weight: 650.0,
-                        size: 10.0,
-                        tracking: 0.8,
-                        ..k.ty.small
-                    })
-                    .color(ink),
-            );
-        }
-        line = line.child(tab);
+                    shell::bone().alpha(0.0)
+                }))
+                .on_press(move |s: &mut Studio| {
+                    s.editor_tab = page.clone();
+                    s.editor_menu.clear();
+                    s.seed_editor_fields();
+                })
+                .key(format!("design-tab-{id}"))
+                .role("tab")
+                .checked(on)
+                .focusable(true)
+                .focus_selected(on)
+                .press_on_return()
+                .label(*label),
+        );
     }
     line
 }
@@ -922,7 +919,7 @@ fn locked(k: &Kit, label: &str, value: &str) -> El {
         .child(
             text(value.to_owned())
                 .font(k.ty.body)
-                .color(shell::color("#7a6f62"))
+                .color(shell::muted())
                 .wrap(),
         )
         .key("design-field-place.id")
@@ -959,11 +956,11 @@ fn section(k: &Kit, label: &str) -> El {
     text(label.to_uppercase())
         .font(TextStyle {
             weight: 650.0,
-            size: 11.0,
+            size: 13.0,
             tracking: 1.2,
             ..k.ty.small
         })
-        .color(shell::color("#cbbba6"))
+        .color(shell::muted())
 }
 
 fn card_title(k: &Kit, label: &str) -> El {
