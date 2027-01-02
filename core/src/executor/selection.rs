@@ -469,6 +469,8 @@ impl Runner {
             .collect();
         self.pause["handles"] = rows.iter().map(|row| row["id"].clone()).collect();
         self.pause["pick"] = limits;
+        // With nothing left that can be finished, all of it stays open.
+        let _ = self.narrow();
         Ok(())
     }
 }

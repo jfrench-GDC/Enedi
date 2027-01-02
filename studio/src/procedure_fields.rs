@@ -96,6 +96,7 @@ pub(super) const STEPS: &[(&str, &str)] = &[
     ("recheck", "Check a pick again"),
     ("contest", "Several characters roll against each other"),
     ("grade", "Turn a number into a result"),
+    ("spin", "Turn a spinner"),
     ("respond", "Let others answer before it happens"),
     ("affect", "Change what this answers"),
     ("turn", "Change whose turn comes next"),
@@ -168,6 +169,7 @@ pub(super) fn entries(op: &str) -> &'static [Entry] {
         entry!("sides", "Die sides", Whole(2, 1000, 6)),
         entry!("count", "Dice to roll again, from the first", Maybe(1, 100)),
         entry!("indices", "Or name the dice", Special),
+        entry!("picked", "Or let the player pick", Special),
         entry!(
             "success_at",
             "Success on, for a roll that counts successes",
@@ -247,6 +249,17 @@ pub(super) fn entries(op: &str) -> &'static [Entry] {
         "token_draw" => &[
             entry!("from", "Draw from", Pick(Of::Zones)),
             entry!("reveal", "Show it to everyone", Flag(true)),
+            entry!("keep_in", "Put it straight back", Flag(false)),
+            entry!(
+                "empty",
+                "When nothing is left",
+                First(&[
+                    ("skip", "Go on without one"),
+                    ("refuse", "Do not allow this action"),
+                    ("refill", "Fill it again from a pile"),
+                ]),
+            ),
+            entry!("refill", "Fill it from", Pick(Of::Zones)),
             entry!("as", "Name of the token", Name),
         ],
         "token_transfer" => &[
@@ -369,6 +382,7 @@ pub(super) fn entries(op: &str) -> &'static [Entry] {
             entry!("cost", "Marks to pay", Whole(1, 999, 1)),
             entry!("defence", "Defence added on a success", Whole(1, 9999, 1)),
         ],
+        "spin" => memory::entries(),
         op @ ("pay" | "pot") => pay::entries(op),
         op @ ("respond" | "affect") => answers::entries(op),
         op => compose::entries(op),
@@ -392,6 +406,7 @@ fn matters(step: &Value, key: &str) -> bool {
         ("gather" | "select" | "contest", _) => compose::matters(step, key),
         ("pay" | "pot", _) => pay::matters(step, key),
         ("respond" | "affect", _) => answers::matters(step, key),
+        ("token_draw", "refill") => step["empty"] == "refill",
         ("place", "as") => step["new"] == true,
         ("send", "beside") => matches!(through(step, "at"), "before" | "after"),
         ("climb", "cards") => step["pass"] != true,
@@ -484,7 +499,7 @@ fn common(op: &str) -> Vec<&'static Entry> {
             "visibility" => {
                 matches!(
                     op,
-                    "roll" | "set" | "choice" | "compare" | "read" | "contest"
+                    "roll" | "set" | "choice" | "compare" | "read" | "contest" | "spin"
                 )
             }
             "scope" | "lifetime" => op == "set",
@@ -591,6 +606,7 @@ pub(super) fn fresh(
             json!({"op":"strike", "attribute":mark, "cost":1, "sides":20, "ac":10, "damage":1})
         }
         "react" => json!({"op":"react", "blow":"", "attribute":mark, "cost":1, "defence":1}),
+        "spin" => memory::fresh(name),
         op @ ("pay" | "pot") => {
             return pay::fresh(op, name, &first("resources"), &first("pots"));
         }
@@ -1261,9 +1277,19 @@ impl Editor<'_> {
             ("gather" | "select" | "recheck" | "contest" | "grade", _) => {
                 self.composing(site, step, key, label, known)
             }
+            ("spin", _) => self.parts(site, step, label, known),
             ("pay" | "pot", _) => self.paying(site, step, key, label, known),
             ("respond" | "affect", _) => self.answering(site, step, key, label, known),
             ("roll", "modifiers") => self.modifiers(site, now, known),
+            ("reroll", "picked") => {
+                let mut picks = choices(&[("", "The player does not pick")]);
+                picks.extend(compose::dice_picks(known));
+                let now = now.as_str().unwrap_or("");
+                chooser(self.s, self.k, &at, label, &picks, now, move |s, pick| {
+                    let pick = Some(pick).filter(|pick| !pick.is_empty());
+                    put(s, pick.map_or(Value::Null, |pick| json!(pick)));
+                })
+            }
             ("reroll", "indices") => {
                 let shown = now
                     .as_array()
@@ -2263,6 +2289,7 @@ mod tests {
                 | "select"
                 | "contest"
                 | "grade"
+                | "spin"
                 | "pay"
         )
     }

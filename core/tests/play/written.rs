@@ -45,7 +45,7 @@ pub fn construct(id: &str, label: &str, steps: Value, more: Value) -> Value {
         match key.as_str() {
             "actor" | "inputs" | "outputs" => {}
             "cost" | "available" | "reads" if !value.truthy() => {}
-            "cost" | "available" | "reads" => procedure[key] = value.clone(),
+            "cost" | "available" | "reads" | "whole" => procedure[key] = value.clone(),
             other => panic!("a procedure has no {other}"),
         }
     }

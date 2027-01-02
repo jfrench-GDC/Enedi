@@ -18,6 +18,8 @@ mod card_steps;
 mod compose;
 #[path = "procedure_joint.rs"]
 pub(crate) mod joint;
+#[path = "procedure_memory.rs"]
+mod memory;
 #[path = "procedure_pay.rs"]
 mod pay;
 #[path = "procedure_turns.rs"]
@@ -193,6 +195,9 @@ fn bind(step: &Value, known: &mut Bindings) {
     ) {
         return compose::bind(step, known);
     }
+    if step["op"] == "spin" {
+        return memory::bind(step, known);
+    }
     if step["op"] == "pay" {
         return pay::bind(step, known);
     }
@@ -352,7 +357,7 @@ fn expr_form(node: &Value) -> &str {
     } else {
         [
             "all", "any", "not", "fact", "after", "asked", "item", "event", "pot", "picked",
-            "graded",
+            "graded", "done",
         ]
         .into_iter()
         .find(|key| node.get(*key).is_some())
@@ -614,6 +619,7 @@ impl<'a> Editor<'a> {
         let first_grade = self.first_grade(known);
         let first_pot = self.first_pot(kind);
         let first_event = self.first_event(known, kind);
+        let first_done = memory::first_done(&self.doc);
         let mut forms = choices(&[(
             kind,
             if kind == "boolean" {
@@ -656,6 +662,9 @@ impl<'a> Editor<'a> {
             }
             if first_sum.is_some() || form == "picked" {
                 forms.extend(choices(&[("picked", "Over what was picked")]));
+            }
+            if first_done.is_some() || form == "done" {
+                forms.extend(choices(&[("done", "How often something was done")]));
             }
             forms.extend(choices(if self.offer { &MATH[..2] } else { MATH }));
         }
@@ -707,6 +716,7 @@ impl<'a> Editor<'a> {
                     "picked" => first_sum.clone().unwrap_or_else(|| literal(kind, default)),
                     "graded" => first_grade.clone().unwrap_or_else(|| literal(kind, default)),
                     "pot" => first_pot.clone().unwrap_or_else(|| literal(kind, default)),
+                    "done" => first_done.clone().unwrap_or_else(|| literal(kind, default)),
                     "event" => first_event.clone().unwrap_or_else(|| literal(kind, default)),
                     "fact" => json!({"fact": first_fact.as_deref().unwrap_or("")}),
                     "after" => json!({"after": first_proc.as_deref().unwrap_or("")}),
@@ -834,6 +844,7 @@ impl<'a> Editor<'a> {
             "item" => panel = panel.child(self.of_each(site, node, known, kind, store)),
             "graded" => panel = panel.child(self.which_result(site, node, known, store)),
             "pot" => panel = panel.child(self.of_pot(site, node, kind, store)),
+            "done" => panel = panel.child(self.counting(site, node, store)),
             "event" => panel = panel.child(self.of_event(site, node, known, kind, store)),
             "picked" => panel = panel.child(self.sum_of(site, node, known, store)),
             "fact" | "after" => {
@@ -1623,6 +1634,7 @@ pub(super) fn rule_at(
 }
 
 pub(super) use answers::played_in_answer;
+pub(super) use memory::to_finish;
 
 pub(super) fn availability(s: &Studio, k: &Kit, proc: &Value) -> El {
     let mut panel = column();
