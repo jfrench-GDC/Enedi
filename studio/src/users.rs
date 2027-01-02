@@ -651,18 +651,16 @@ fn stats(s: &Studio, k: &Kit) -> El {
         .child(stat(k, "Banned", stats.banned, "users-stat-banned"));
     let reviews = stats.pending_reviews;
     let reports = stats.open_reports;
-    line = line.child(
-        card(k)
-            .w(150.0)
-            .key("users-stat-review")
-            .child(
-                text(format!("{reviews} · {reports}"))
-                    .font(shell::serif(k, 26.0))
-                    .color(shell::strong(k)),
-            )
-            .child(meta(k, "To review · reports"))
-            .on_press(|s: &mut Studio| s.show_review()),
-    );
+    // Two counts, two tiles. Both open the Store review page.
+    line = line
+        .child(
+            stat(k, "To review", reviews, "users-stat-review")
+                .on_press(|s: &mut Studio| s.show_review()),
+        )
+        .child(
+            stat(k, "Open reports", reports, "users-stat-reports")
+                .on_press(|s: &mut Studio| s.show_review()),
+        );
     line
 }
 
