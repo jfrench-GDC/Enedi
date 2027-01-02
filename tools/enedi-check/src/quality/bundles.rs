@@ -15,7 +15,7 @@ use std::process::Command;
 use serde::Serialize;
 
 use super::register::{self, Source};
-use super::{structure, studio_pictures};
+use super::{nine_cases, older_books, structure, studio_pictures};
 use crate::process::without_cargo_env;
 
 const EVERYDAY: &[&str] = &[
@@ -32,6 +32,7 @@ const EVERYDAY: &[&str] = &[
 const RELEASE: &[&str] = &[
     "website-build",
     "host-build",
+    "older-books",
     "studio-web-build",
     "quality-tests",
     "acceptance",
@@ -56,6 +57,8 @@ fn plan(name: &str) -> Option<&'static [&'static str]> {
         "verify-studio" => Some(&["studio"]),
         "verify-accessibility" => Some(&["accessibility"]),
         "verify-architecture" => Some(&["architecture"]),
+        "verify-older" => Some(&["host-build", "older-books"]),
+        "verify-regression" => Some(&["nine-cases"]),
         "capture-studio" => Some(&["studio-pictures"]),
         "verify-visual" => Some(&["studio-pictures", "visual"]),
         "approve-studio" => Some(&["approval"]),
@@ -105,6 +108,8 @@ fn stage(root: &Path, name: &str) -> Result<Stage, String> {
     let tests = |manifest| words(&["cargo", "test", "--locked", "--manifest-path", manifest]);
     let line = match name {
         "architecture" => return Ok(Stage::Inside(architecture)),
+        "older-books" => return Ok(Stage::Inside(older_books::open)),
+        "nine-cases" => return Ok(Stage::Inside(nine_cases::run)),
         "visual" => return Ok(Stage::Inside(studio_pictures::compare)),
         "approval" => return Ok(Stage::Inside(studio_pictures::approve)),
         "reference" => return Ok(Stage::Inside(studio_pictures::reference)),
@@ -354,6 +359,8 @@ mod tests {
             "verify-studio",
             "verify-accessibility",
             "verify-architecture",
+            "verify-older",
+            "verify-regression",
         ];
         let all = named.iter().flat_map(|name| plan(name).unwrap());
         for name in all.chain(EVERYDAY).chain(RELEASE) {

@@ -221,8 +221,13 @@ impl Now<'_> {
         left.take(most).map(String::as_str).collect()
     }
 
+    /// The phase by its id.
+    pub fn id(&self) -> &str {
+        self.phase["id"].as_str().unwrap_or("")
+    }
+
     pub fn phase(&self) -> &str {
-        let id = self.phase["id"].as_str().unwrap_or("");
+        let id = self.id();
         self.phase["label"]
             .as_str()
             .filter(|label| !label.trim().is_empty())
