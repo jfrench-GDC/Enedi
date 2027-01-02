@@ -38,54 +38,73 @@ fn players(document: &Value) -> Option<(u64, u64)> {
         .then(|| (least, held["max"].as_u64().unwrap_or(MOST).max(least)))
 }
 
-/// The pile that cannot give what the opening takes from it, if there is one.
+/// The pile that cannot give what the opening takes from it, if there is one. This
+/// deals with numbers alone, in the order that `journeys::state` deals the cards.
 fn short(document: &Value, count: u64, variant: &str) -> Option<String> {
     let book: Journeys = serde_json::from_value(document["journeys"].clone()).ok()?;
-    let personal =
-        |zone: &str| crate::piles::zone_meta(document, zone).is_some_and(crate::piles::personal);
+    let is = |zone: &str, kind: fn(&Value) -> bool| {
+        crate::piles::zone_meta(document, zone).is_some_and(kind)
+    };
+    let (personal, team) = (crate::piles::personal, crate::piles::of_team);
     let cards = book.cards.unwrap_or_default();
-    let here = |deal: &&crate::journeys::Deal| deal.applies(count as usize, variant);
-    let mut piles: BTreeMap<&str, i64> = BTreeMap::new();
-    for zone in rows(document, "zones").filter(|zone| !crate::piles::personal(zone)) {
+    let teams = rows(&document["table"], "teams").count() as u64;
+    // A pile of one's own goes by the player, and a team's by the team.
+    let holder = |zone: &str, seat: u64| match zone {
+        zone if is(zone, personal) => seat,
+        zone if is(zone, team) => seat % teams.max(1),
+        _ => 0,
+    };
+    let mut piles: BTreeMap<(&str, u64), i64> = BTreeMap::new();
+    for zone in rows(document, "zones") {
         let held = zone["initial"].as_array().map_or(0, Vec::len) as i64;
-        piles.insert(zone["id"].as_str().unwrap_or(""), held);
-    }
-    let team =
-        |zone: &str| crate::piles::zone_meta(document, zone).is_some_and(crate::piles::of_team);
-    let teams = (rows(&document["table"], "teams").count() as u64).clamp(1, count.max(1));
-    // The table's own deals come first, as they do in play, and a team's last. A
-    // team's pile counts as what each of them holds.
-    let mut deals: Vec<&crate::journeys::Deal> = cards.deals.iter().filter(here).collect();
-    deals.retain(|deal| !personal(&deal.from));
-    deals.sort_by_key(|deal| match (team(&deal.from), team(&deal.to)) {
-        (false, false) => i64::from(personal(&deal.to)),
-        _ => 2 + i64::from(personal(&deal.to)),
-    });
-    for deal in deals {
-        let each = deal.count.max(0);
-        let (takes, gives) = match (team(&deal.from), team(&deal.to)) {
-            (true, _) if personal(&deal.to) => (each * count.div_ceil(teams) as i64, 0),
-            (true, true) => (each, each),
-            (true, false) => (each, each * teams as i64),
-            (false, true) => (each * teams as i64, each),
-            _ if personal(&deal.to) => (each * count as i64, 0),
-            _ => (each, each),
-        };
-        let held = piles.entry(&deal.from).or_default();
-        if *held < takes {
-            return Some(format!(
-                "{} has {} cards left and the opening deal takes {takes} from it with {count} {}",
-                crate::journeys::label(document, "zones", &deal.from),
-                held,
-                if count == 1 { "player" } else { "players" },
-            ));
-        }
-        *held -= takes;
-        if !personal(&deal.to) {
-            *piles.entry(&deal.to).or_default() += gives;
+        let id = zone["id"].as_str().unwrap_or("");
+        for seat in 0..count.max(1) {
+            piles.insert((id, holder(id, seat)), held);
         }
     }
-    None
+    let mut deal = |seat: u64, whole: bool, teams: bool| -> Option<String> {
+        for row in &cards.deals {
+            let skips = teams != (is(&row.from, team) || is(&row.to, team))
+                || whole == is(&row.to, personal)
+                || (whole && is(&row.from, personal));
+            if skips || !row.applies(count as usize, variant) {
+                continue;
+            }
+            let wants = row.count.max(0);
+            let from = piles
+                .entry((&row.from, holder(&row.from, seat)))
+                .or_default();
+            let takes = wants.min(*from);
+            // What a player has in hand differs from one to the next, so only a
+            // pile on the table can be found short.
+            if takes < wants && !is(&row.from, personal) {
+                return Some(row.from.clone());
+            }
+            *from -= takes;
+            *piles.entry((&row.to, holder(&row.to, seat))).or_default() += takes;
+        }
+        None
+    };
+    let mut found = deal(0, true, false);
+    for seat in 0..count {
+        found = found.or_else(|| deal(seat, false, false));
+        if teams > 0 && seat < teams {
+            found = found.or_else(|| deal(seat, true, true));
+        }
+        if teams > 0 {
+            found = found.or_else(|| deal(seat, false, true));
+        }
+    }
+    found.map(|pile| {
+        format!(
+            "{} has {} cards at the start, and the opening deal runs out of them with {count} {}",
+            crate::journeys::label(document, "zones", &pile),
+            crate::piles::zone_meta(document, &pile)
+                .and_then(|zone| zone["initial"].as_array())
+                .map_or(0, Vec::len),
+            if count == 1 { "player" } else { "players" },
+        )
+    })
 }
 
 /// Why this table cannot start, if it cannot.
@@ -242,7 +261,7 @@ mod tests {
         let mut book = book();
         book["journeys"]["cards"]["deals"][1]["count"] = json!(3);
         let why = refuses(&book, 4, "").unwrap();
-        assert!(why.starts_with("Deck has 8 cards left"), "{why}");
+        assert!(why.starts_with("Deck has 8 cards"), "{why}");
         assert_eq!(faults(&book).len(), 1);
         // A table of two is not touched by what four would need.
         assert_eq!(refuses(&book, 2, ""), None);
@@ -275,6 +294,8 @@ mod tests {
         // Given back to the middle, it is given once by each team.
         assert_eq!(deals(json!([to_box(4), out("deck", 4)])), [true; 3]);
         assert_eq!(deals(json!([to_box(4), out("deck", 5)])), [false; 3]);
+        // What the first team gives back is there for the next one.
+        assert_eq!(deals(json!([to_box(5), out("deck", 5)])), [true; 3]);
     }
 
     #[test]

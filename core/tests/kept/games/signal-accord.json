@@ -1,0 +1,12 @@
+{
+  "scenario": "signal_accord.yaml",
+  "ruleset": "quorum",
+  "seats": ["composer", "critic", "scout"],
+  "play": [
+    {"who": "composer", "path": "/api/act", "body": {"type": "kernel_action", "action": "peek", "command_id": "peek-1"}}
+  ],
+  "next": [
+    {"who": "critic", "path": "/api/act", "body": {"type": "kernel_action", "action": "retrieve", "command_id": "retrieve-2"}}
+  ],
+  "then": {}
+}

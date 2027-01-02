@@ -142,8 +142,9 @@ pub fn mark_piles(document: &mut Value, seating: &Value) {
 }
 
 /// Whether the player of `own` may act as another character: it is in their
-/// hands, or its own player is away and the book lets them stand in.
-pub fn may_play(campaign: &Value, own: &str, name: &str, away: bool) -> bool {
+/// hands, or whoever plays it is away and the book lets them stand in. `away` is
+/// asked about the seat of that player, who can have several characters.
+pub fn may_play(campaign: &Value, own: &str, name: &str, away: impl Fn(&str) -> bool) -> bool {
     let seating = crate::seat_view::seating(campaign);
     if seating.is_null() {
         return false;
@@ -157,9 +158,7 @@ pub fn may_play(campaign: &Value, own: &str, name: &str, away: bool) -> bool {
         .into_iter()
         .find(|document| used(document))
         .map_or(&Value::Null, |document| &document["table"]);
-    // Once a rule gave the character to somebody, that is who plays it.
-    sits && away
-        && player(&seating, name) == name
+    sits && away(player(&seating, name))
         && match table["stand_in"].as_str() {
             Some("anyone") => true,
             Some("team") => !team[own].is_null() && team[own] == team[name],
@@ -527,12 +526,15 @@ mod tests {
         let (mut seating, _) = sat(&book, "1");
         let people = ["a", "b", "c", "d"].map(|seat| json!({"id": seat, "hp": 1}));
         let table = |seating: &Value| json!({"document": book, "seats": people, "session": {"seating": seating.clone()}});
-        let may = |seating: &Value, own| may_play(&table(seating), own, "c", true);
-        assert!(may(&seating, "a"));
-        assert!(!may(&seating, "b"), "another team");
+        let may = |seating: &Value, own, gone: &str| {
+            may_play(&table(seating), own, "c", |seat| seat == gone)
+        };
+        assert!(may(&seating, "a", "c"));
+        assert!(!may(&seating, "b", "c"), "another team");
         seating = change(&book, &seating, &json!({"do": "give"}), "c", "b").unwrap();
-        assert!(may(&seating, "b"));
-        assert!(!may(&seating, "a"));
+        assert!(may(&seating, "b", "c"));
+        assert!(!may(&seating, "a", "c"), "it is in another player's hands");
+        assert!(may(&seating, "a", "b"), "who is away as well");
     }
 
     #[test]

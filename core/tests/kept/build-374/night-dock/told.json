@@ -1,0 +1,241 @@
+{
+  "release": "build-374",
+  "scenario": "night-dock.yaml",
+  "seats": [
+    "ada",
+    "bram"
+  ],
+  "next": [
+    {
+      "who": "gm",
+      "path": "/api/gm/act",
+      "body": {
+        "op": "procedure_answer",
+        "value": 4
+      }
+    },
+    {
+      "who": "ada",
+      "path": "/api/act",
+      "body": {
+        "type": "play",
+        "procedure": "haul",
+        "command_id": "haul-2"
+      }
+    }
+  ],
+  "then": {
+    "/authored/tracks/0/current": 4,
+    "/authored/tracks/1/current": 4
+  },
+  "people": {
+    "ada": {
+      "dm_claim": "claim-desk-c0c201b7c28912e8",
+      "dm_seat": "ada",
+      "dm_token": "the-guest-key",
+      "enedi_conn": "desk-c0c201b7c28912e8",
+      "enedi_token": "15c664c0488a5c4c65d2fbe658622ee51c13eb3d9472fc742f678c91c4c73159"
+    },
+    "bram": {
+      "dm_claim": "claim-desk-d48e29359b244719",
+      "dm_seat": "bram",
+      "dm_token": "the-guest-key",
+      "enedi_conn": "desk-d48e29359b244719",
+      "enedi_token": "56df25a7dcd2452728bf0465c79a5a71fb5f04225fda036d001924563b3d9fd4"
+    },
+    "gm": {
+      "dm_gm": "1",
+      "dm_token": "the-gm-key",
+      "enedi_conn": "desk-fa459c2da1e8b4ce",
+      "enedi_token": "b2f0bf23305795e47a692b46a779db3990f40cd35264c6c949d1194afe828ce8"
+    }
+  },
+  "shown": {
+    "ada": {
+      "seat": "ada",
+      "pc": {
+        "id": "ada",
+        "name": "ada",
+        "inventory": [
+          {
+            "id": "ledger",
+            "name": "A ledger",
+            "readable": true,
+            "text": "Nine crates are missing."
+          }
+        ]
+      },
+      "facts": [
+        {
+          "id": "tide-table",
+          "text": "The tide turns at nine.",
+          "kind": "world",
+          "known_by": [
+            "ada"
+          ]
+        }
+      ],
+      "objectives": [
+        {
+          "name": "Open the vault",
+          "description": "Find a way in.",
+          "status": "open"
+        }
+      ],
+      "journal": [],
+      "ground": [],
+      "transcript": [],
+      "turn_order": [
+        "ada",
+        "bram"
+      ],
+      "location": "vault",
+      "waiting": true,
+      "authored": {
+        "tracks": [
+          {
+            "id": "lamps",
+            "label": "Lamps",
+            "kind": "clock",
+            "current": 0,
+            "maximum": 6,
+            "filled": false
+          },
+          {
+            "id": "rope",
+            "label": "Rope",
+            "kind": "clock",
+            "current": 2,
+            "maximum": 8,
+            "filled": false
+          }
+        ],
+        "resources": [],
+        "zones": []
+      }
+    },
+    "bram": {
+      "seat": "bram",
+      "pc": {
+        "id": "bram",
+        "name": "bram",
+        "inventory": []
+      },
+      "facts": [],
+      "objectives": [
+        {
+          "name": "Open the vault",
+          "description": "Find a way in.",
+          "status": "open"
+        }
+      ],
+      "journal": [],
+      "ground": [],
+      "transcript": [],
+      "turn_order": [
+        "ada",
+        "bram"
+      ],
+      "location": "vault",
+      "waiting": true,
+      "authored": {
+        "tracks": [
+          {
+            "id": "lamps",
+            "label": "Lamps",
+            "kind": "clock",
+            "current": 0,
+            "maximum": 6,
+            "filled": false
+          },
+          {
+            "id": "rope",
+            "label": "Rope",
+            "kind": "clock",
+            "current": 2,
+            "maximum": 8,
+            "filled": false
+          }
+        ],
+        "resources": [],
+        "zones": []
+      }
+    },
+    "gm": {
+      "seat": null,
+      "pc": {
+        "id": "",
+        "name": "",
+        "inventory": []
+      },
+      "facts": [
+        {
+          "id": "tide-table",
+          "text": "The tide turns at nine.",
+          "kind": "world",
+          "known_by": [
+            "ada"
+          ],
+          "secret": false
+        },
+        {
+          "id": "smuggler",
+          "text": "Mara runs the smugglers.",
+          "kind": "gm_secret",
+          "known_by": [],
+          "secret": true
+        }
+      ],
+      "objectives": [
+        {
+          "name": "Open the vault",
+          "description": "Find a way in.",
+          "status": "open",
+          "requires_fact": "",
+          "when": "start"
+        }
+      ],
+      "journal": [],
+      "ground": [],
+      "transcript": [],
+      "procedure_prompt": {
+        "decision": "pending",
+        "prompt": "How many lamps answer?",
+        "actor": "",
+        "participant": "gm",
+        "automation": null,
+        "allowed": null,
+        "min": 1,
+        "max": 6
+      },
+      "turn_order": [
+        "ada",
+        "bram"
+      ],
+      "location": "vault",
+      "waiting": true,
+      "authored": {
+        "tracks": [
+          {
+            "id": "lamps",
+            "label": "Lamps",
+            "kind": "clock",
+            "current": 0,
+            "maximum": 6,
+            "filled": false
+          },
+          {
+            "id": "rope",
+            "label": "Rope",
+            "kind": "clock",
+            "current": 2,
+            "maximum": 8,
+            "filled": false
+          }
+        ],
+        "resources": [],
+        "zones": []
+      }
+    }
+  }
+}

@@ -884,5 +884,213 @@
         "marks": "The mark"
       }
     }
-  }
+  },
+  "cases": [
+    {
+      "id": "survey-heard",
+      "label": "A poor look round raises the alarm twice",
+      "rule": "procedures.survey",
+      "people": [
+        {
+          "id": "ada",
+          "name": "Ada",
+          "kind": "pc"
+        }
+      ],
+      "draws": [
+        {
+          "roll": "look",
+          "faces": [
+            2
+          ]
+        }
+      ],
+      "expect": {
+        "success": false,
+        "after": [
+          {
+            "is": "clock",
+            "id": "alarm",
+            "value": 2
+          },
+          {
+            "who": "ada",
+            "is": "resource",
+            "id": "actions",
+            "value": 0
+          }
+        ],
+        "shuts": [
+          "survey"
+        ]
+      }
+    },
+    {
+      "id": "survey-six",
+      "label": "A six steadies the one who looks",
+      "rule": "procedures.survey",
+      "people": [
+        {
+          "id": "ada",
+          "name": "Ada",
+          "kind": "pc"
+        }
+      ],
+      "draws": [
+        {
+          "roll": "look",
+          "faces": [
+            6
+          ]
+        }
+      ],
+      "expect": {
+        "success": true,
+        "after": [
+          {
+            "is": "clock",
+            "id": "alarm",
+            "value": 0
+          },
+          {
+            "who": "ada",
+            "is": "resource",
+            "id": "resolve",
+            "value": 3
+          }
+        ]
+      }
+    },
+    {
+      "id": "survey-last-straw",
+      "label": "The alarm that fills ends the scene",
+      "rule": "procedures.survey",
+      "people": [
+        {
+          "id": "ada",
+          "name": "Ada",
+          "kind": "pc"
+        }
+      ],
+      "start": [
+        {
+          "is": "clock",
+          "id": "alarm",
+          "value": 3
+        }
+      ],
+      "draws": [
+        {
+          "roll": "look",
+          "faces": [
+            4
+          ]
+        }
+      ],
+      "expect": {
+        "says": "Somebody has heard"
+      }
+    },
+    {
+      "id": "interpret-settles",
+      "label": "Reading the scrolls settles the mark",
+      "rule": "procedures.interpret",
+      "people": [
+        {
+          "id": "ada",
+          "name": "Ada",
+          "kind": "pc"
+        }
+      ],
+      "expect": {
+        "success": true,
+        "after": [
+          {
+            "is": "clock",
+            "id": "settled",
+            "value": 1
+          },
+          {
+            "who": "ada",
+            "is": "resource",
+            "id": "effort",
+            "value": 1
+          },
+          {
+            "is": "pile",
+            "id": "spent",
+            "value": [
+              "lantern_notes"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "strike-lands",
+      "label": "A ten hits an enemy's guard",
+      "rule": "journeys.attacks.strike",
+      "people": [
+        {
+          "id": "ada",
+          "name": "Ada",
+          "kind": "pc"
+        },
+        {
+          "id": "shade",
+          "name": "Shade",
+          "kind": "enemy"
+        }
+      ],
+      "target": "shade",
+      "draws": [
+        {
+          "roll": "swing",
+          "faces": [
+            10
+          ]
+        }
+      ],
+      "expect": {
+        "success": true,
+        "after": [
+          {
+            "who": "shade",
+            "is": "resource",
+            "id": "guard",
+            "value": 3
+          }
+        ]
+      }
+    },
+    {
+      "id": "strike-too-tired",
+      "label": "Without effort there is no strike",
+      "rule": "journeys.attacks.strike",
+      "people": [
+        {
+          "id": "ada",
+          "name": "Ada",
+          "kind": "pc"
+        },
+        {
+          "id": "shade",
+          "name": "Shade",
+          "kind": "enemy"
+        }
+      ],
+      "target": "shade",
+      "start": [
+        {
+          "who": "ada",
+          "is": "resource",
+          "id": "effort",
+          "value": 0
+        }
+      ],
+      "expect": {
+        "refused": ""
+      }
+    }
+  ]
 }

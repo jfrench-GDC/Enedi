@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(crate) mod bench;
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Person {
@@ -37,6 +39,9 @@ pub struct Desk {
     open: Option<Value>,
     asked: Value,
     rolled: usize,
+    /// What a saved test case decides ahead and wants to know. Empty in a try.
+    #[serde(skip)]
+    bench: bench::Bench,
 }
 
 /// What one command did, in words a player would see.
@@ -46,6 +51,14 @@ pub struct Told {
     pub success: Option<bool>,
     pub says: Vec<String>,
     pub rolls: Vec<Value>,
+}
+
+/// What a finished rule said aloud.
+fn spoken(body: &Value) -> Vec<String> {
+    (body["events"].as_array().into_iter().flatten())
+        .filter(|row| row["id"] == "say")
+        .filter_map(|row| row["payload"]["text"].as_str().map(str::to_string))
+        .collect()
 }
 
 impl Desk {
@@ -276,6 +289,7 @@ impl Desk {
         session["seats"] = json!(self.seats());
         session["facts"] = self.known(actor);
         session["external_roller"] = json!(true);
+        self.bench.watch(&mut session);
         session
     }
 
@@ -301,7 +315,8 @@ impl Desk {
                 super::state::draw(&self.seed, "try", rolled, sides) as i64 + 1
             };
             let supply = &pause["supply"];
-            let faces: Value = match supply.as_array().filter(|rows| !rows.is_empty()) {
+            let given = self.bench.given(&pause)?;
+            let mut faces: Value = match supply.as_array().filter(|rows| !rows.is_empty()) {
                 Some(_) => {
                     let sides = pause["tickets"].as_u64().unwrap_or(1) as usize;
                     let tickets: Vec<i64> = (0..count).map(|_| face(sides)).collect();
@@ -312,6 +327,7 @@ impl Desk {
                     json!((0..count).map(|_| face(sides)).collect::<Vec<i64>>())
                 }
             };
+            self.bench.replace(given, &mut faces);
             told.rolls.push(faces.clone());
             body = read(crate::executor::resume(
                 &body["session"].to_string(),
@@ -323,6 +339,7 @@ impl Desk {
             &body.to_string(),
             &command.to_string(),
         )?)?;
+        self.bench.keep(&body);
         match body["status"].as_str().unwrap_or("") {
             "completed" | "ticked" => {
                 if let Some(state) = body["receipt"]["state"].as_object() {
@@ -344,13 +361,7 @@ impl Desk {
                     }
                 }
                 told.success = body["outputs"]["success"].as_bool();
-                told.says = body["events"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter(|row| row["id"] == "say")
-                    .filter_map(|row| row["payload"]["text"].as_str().map(str::to_string))
-                    .collect();
+                told.says = spoken(&body);
             }
             "waiting_choice" | "waiting_reaction" | "waiting_participant" => {
                 if let Some(state) = body["receipt"]["state"].as_object() {

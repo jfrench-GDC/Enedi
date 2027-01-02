@@ -1427,9 +1427,8 @@ fn desk_at(
         let own = own.unwrap_or_default();
         for row in authored["table"].as_array_mut().into_iter().flatten() {
             let name = row["id"].as_str().unwrap_or("").to_string();
-            let held = snapshot["seats"][&name]["connection_id"].as_str();
-            let away = held.is_none_or(|held| snapshot["connections"][held].is_null());
-            row["mine"] = json!(crate::teams::may_play(campaign, &own, &name, away));
+            let mine = crate::teams::may_play(campaign, &own, &name, |seat| away(snapshot, seat));
+            row["mine"] = json!(mine);
         }
         if own == session.seat {
             if let Some(reason) = crate::teams::in_hand(&own)(campaign) {
@@ -1892,15 +1891,18 @@ fn session_seat(host: &NativeHost, role: &str, connection_id: &str, held_seat: &
     })
 }
 
+/// Whether nobody is at the table for this seat now.
+fn away(snapshot: &Value, seat: &str) -> bool {
+    let held = snapshot["seats"][seat]["connection_id"].as_str();
+    held.is_none_or(|held| snapshot["connections"][held].is_null())
+}
+
 fn claimed_seat(host: &NativeHost, connection_id: &str) -> Option<String> {
     let snapshot = host.table();
     let (own, plays) = own_seat(&snapshot, connection_id)?;
     let campaign = campaign_of(&snapshot, &host.campaign_id);
-    let plays = plays.filter(|name| {
-        let held = snapshot["seats"][name.as_str()]["connection_id"].as_str();
-        let away = held.is_none_or(|held| snapshot["connections"][held].is_null());
-        crate::teams::may_play(campaign, &own, name, away)
-    });
+    let plays = plays
+        .filter(|name| crate::teams::may_play(campaign, &own, name, |seat| away(&snapshot, seat)));
     Some(plays.unwrap_or(own))
 }
 

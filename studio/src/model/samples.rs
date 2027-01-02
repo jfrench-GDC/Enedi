@@ -125,5 +125,6 @@ pub(super) fn card_struggle() -> Book {
         procedures_revision: String::new(),
         procedures_intent: String::new(),
         advice: Vec::new(),
+        cases: Vec::new(),
     }
 }

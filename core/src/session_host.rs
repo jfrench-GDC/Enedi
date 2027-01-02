@@ -2311,9 +2311,11 @@ fn may_play(state: &HostState, connection_id: &str, own: &str, name: &str) -> bo
     let Some(campaign) = campaign_at(state, connection_id) else {
         return false;
     };
-    let away = (state.seats.get(name))
-        .and_then(|held| held["connection_id"].as_str())
-        .is_none_or(|held| !state.connections.contains_key(held));
+    let away = |seat: &str| {
+        (state.seats.get(seat))
+            .and_then(|held| held["connection_id"].as_str())
+            .is_none_or(|held| !state.connections.contains_key(held))
+    };
     crate::teams::may_play(campaign, own, name, away)
 }
 
