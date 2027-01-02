@@ -507,3 +507,48 @@ fn a_blank_book_lets_a_piece_face_aim_and_breathe_fire() {
     let saved = save_book(a.0.state.open_book_doc().unwrap());
     assert_eq!(saved["compiled"]["ok"], true, "{}", saved["compiled"]);
 }
+
+#[test]
+fn a_blank_book_hides_a_piece_and_looks_for_it() {
+    let mut a = super::who_answers::asking();
+    boards(&mut a);
+    a.click("play-boards-add");
+    a.number("play-boards-0-layouts-0-shape-columns", 4);
+    a.number("play-boards-0-layouts-0-shape-rows", 2);
+    flip(&mut a, "play-boards-0-sight");
+    a.number("play-boards-0-sight-range", 1);
+    flip(&mut a, "play-boards-0-sight-ground");
+    flip(&mut a, "play-boards-0-pieces-0-hidden");
+    a.click("board-0-at-floor/4,2");
+    a.click("play-board-place-starts-piece");
+    a.click("board-0-at-floor/3,1");
+    a.words("play-board-place-name", "Vault");
+    let board = a.doc()["boards"][0].clone();
+    assert_eq!(
+        board["sight"],
+        json!({"range": 1, "ground": true}),
+        "{board}"
+    );
+    assert_eq!(board["pieces"][0]["hidden"], true, "{board}");
+    let (seek, at) = board_step(&mut a, "seek");
+    flip(&mut a, &format!("{seek}/trail"));
+    a.shot(1280, 1300, "/tmp/board-seek.png");
+    let (show, next) = board_step(&mut a, "show");
+    flip(&mut a, &format!("{show}/far"));
+    board_step(&mut a, "conceal");
+    board_step(&mut a, "expose");
+    let steps = a.doc()["procedures"][0]["steps"].clone();
+    assert_eq!(steps[at]["trail"], true, "{steps}");
+    assert!(steps[next]["spaces"].is_object(), "{steps}");
+    let saved = save_book(a.0.state.open_book_doc().unwrap());
+    assert_eq!(saved["compiled"]["ok"], true, "{}", saved["compiled"]);
+    boards(&mut a);
+    a.topic("try");
+    a.click("play-try-start");
+    a.click("play-offer-action-1");
+    // She can look only at the ground that she knows.
+    assert_eq!(answers(&mut a), 4, "{}", told(&a));
+    a.shot(1280, 1300, "/tmp/board-fog.png");
+    a.click("table-board-board-at-floor/2,1");
+    assert!(!told(&a).contains("Refused"), "{}", told(&a));
+}

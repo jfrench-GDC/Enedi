@@ -352,6 +352,11 @@ fn place(k: &Kit, drawn: &Drawn, cell: &Cell, size: f32, fills: f32) -> El {
     let gone = cell.spot["gone"] == true;
     let name = cell.spot["name"].as_str().unwrap_or("");
     let here = standing(drawn.board, &cell.place);
+    let among = |list: &str| rows(drawn.board, list).any(|row| *row == *cell.place);
+    let (unknown, unseen) = (among("unknown"), among("unseen"));
+    let ghosts: Vec<&Value> = rows(drawn.board, "last_seen")
+        .filter(|piece| piece["at"] == *cell.place)
+        .collect();
     let side = size * fills;
     let mut plate = el()
         .absolute(cell.at.0 * size - side / 2.0, cell.at.1 * size - side / 2.0)
@@ -360,6 +365,10 @@ fn place(k: &Kit, drawn: &Drawn, cell: &Cell, size: f32, fills: f32) -> El {
         .border(1.0, shell::line(k))
         .fill(if gone {
             Color::TRANSPARENT
+        } else if unknown {
+            shell::quiet(k).alpha(0.55)
+        } else if unseen {
+            shell::quiet(k).alpha(0.22)
         } else {
             shell::plate(k)
         })
@@ -411,6 +420,20 @@ fn place(k: &Kit, drawn: &Drawn, cell: &Cell, size: f32, fills: f32) -> El {
             );
         }
         plate = plate.child(stand);
+    } else if let Some(piece) = ghosts.first() {
+        // Only a ring, because it may have gone on since.
+        let token = (size * 0.5).max(9.0);
+        plate = plate.child(
+            el().size(token, token)
+                .center()
+                .radius(token / 2.0)
+                .border(1.5, shell::quiet(k))
+                .child(
+                    text(letter(piece["whose"].as_str().unwrap_or("")))
+                        .font(shell::sans(k, token * 0.6))
+                        .color(shell::quiet(k)),
+                ),
+        );
     } else if !name.is_empty() && size >= 34.0 {
         plate = plate.child(
             text(name.chars().take(3).collect::<String>())
@@ -421,6 +444,17 @@ fn place(k: &Kit, drawn: &Drawn, cell: &Cell, size: f32, fills: f32) -> El {
     let mut says = spot.map_or_else(|| name.to_string(), |spot| spot.says.clone());
     for piece in &here {
         says += &format!(", {}", called(piece));
+        if piece["hidden"] == true {
+            says += ", hidden from the others";
+        }
+    }
+    for piece in &ghosts {
+        says += &format!(", {} was last seen here", called(piece));
+    }
+    if unknown {
+        says += ", unknown";
+    } else if unseen {
+        says += ", out of sight";
     }
     if says.is_empty() {
         return plate;

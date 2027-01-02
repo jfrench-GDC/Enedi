@@ -94,6 +94,13 @@ pub(super) fn piece(s: &Studio, k: &Kit, board: &Value, held: &Value, path: &str
     let mut body = col()
         .w_full()
         .gap(6.0)
+        .child(flag(
+            k,
+            path,
+            held,
+            "hidden",
+            "Only its own player sees it, until a rule shows it",
+        ))
         .child(flag(k, path, held, "blocks_sight", "Nobody sees past it"))
         .child(shelter(
             s,
@@ -137,4 +144,52 @@ pub(super) fn piece(s: &Studio, k: &Kit, board: &Value, held: &Value, path: &str
             .child(row);
     }
     body
+}
+
+/// What players can't see of a whole board.
+pub(super) fn board(s: &Studio, k: &Kit, held: &Value, path: &str) -> El {
+    let mut body = col().w_full().gap(6.0);
+    if held["each"] == true {
+        body = body.child(flag(
+            k,
+            path,
+            held,
+            "secret",
+            "Nobody sees another player's",
+        ));
+    }
+    let (to, on) = (format!("{path}/sight"), held["sight"].is_object());
+    body = body.child(pickers::switch(
+        k,
+        "Players see only what their own pieces see",
+        &key_for(&to),
+        on,
+        {
+            let to = to.clone();
+            move |s| put(s, &to, if on { Value::Null } else { json!({"range": 0}) })
+        },
+    ));
+    if !on {
+        return body;
+    }
+    let (range, sight) = (format!("{to}/range"), &held["sight"]);
+    body.child(pickers::number(
+        k,
+        s,
+        &key_for(&range),
+        "How many places away. 0 is as far as nothing is in the way",
+        sight["range"].as_i64().unwrap_or(0),
+        0..=WIDEST,
+        {
+            let range = range.clone();
+            move |s, n| write(s, &range, Some(json!(n)))
+        },
+    ))
+    .child(flag(
+        k,
+        &to,
+        sight,
+        "ground",
+        "Ground stays unknown until a player has seen it",
+    ))
 }

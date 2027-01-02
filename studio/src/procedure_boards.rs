@@ -837,6 +837,7 @@ fn card(s: &Studio, k: &Kit, doc: &Value, rows: &[Value], at: usize) -> El {
         own,
         move |s| put(s, &to, if own { Value::Null } else { json!(true) }),
     ));
+    body = body.child(sight::board(s, k, board, &path));
     body = body.child(picture(s, k, board, &at.to_string()));
     let place = pressed(s, board);
     let on_board = model(board)

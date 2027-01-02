@@ -1,6 +1,6 @@
 //! The fields of a step that happens on a board.
 use super::*;
-use enedi_core::boards::{aim, pick, play, tiles};
+use enedi_core::boards::{aim, pick, play, tiles, unseen};
 
 #[path = "procedure_board_aims.rs"]
 mod aims;
@@ -16,6 +16,10 @@ const DOES: &[(&str, &str)] = &[
     ("sweep", "Everything in an area is hit"),
     ("face", "A piece turns to face another way"),
     ("drive", "A piece goes a set way"),
+    ("show", "Everyone is shown where a hidden piece is"),
+    ("conceal", "A piece goes into hiding"),
+    ("expose", "A piece comes out of hiding"),
+    ("seek", "The player looks for hidden pieces"),
     ("crossing", "A crossing opens or closes"),
 ];
 /// What can happen to a tile, on a board that has any.
@@ -91,6 +95,8 @@ pub(super) fn bind(step: &Value, known: &mut Bindings) {
             ".count" => format!("{called}: how many pieces"),
             ".cover" => format!("{called}: the cover it has"),
             ".spaces" if step["do"] == "aim" => format!("{called}: how far away it is"),
+            "" if step["do"] == "seek" => format!("{called}: something was found"),
+            "" if unseen::DOES.contains(&through(step, "do")) => format!("{called}: it was done"),
             "" if aim::DOES.contains(&through(step, "do")) => format!("{called}: it was done"),
             ".touching" => format!("{called}: how many tiles it touches"),
             ".hit" => format!("{called}: something stopped it"),
@@ -196,6 +202,10 @@ impl Editor<'_> {
                         "face" | "aim" | "sweep" | "drive" => {
                             aims::fresh(does, &board, &first(&piece))
                         }
+                        "show" | "conceal" | "expose" => json!({"op": "board", "do": does,
+                            "board": board, "piece": first(&piece), "whose": "own"}),
+                        "seek" => json!({"op": "board", "do": does, "board": board,
+                            "whose": "others"}),
                         "lay" => json!({"op": "board", "do": does, "board": board,
                             "tile": first(&tile), "beside": {}}),
                         "turn" | "shift" | "lift" | "reveal" => {
@@ -490,6 +500,15 @@ impl Editor<'_> {
         let mut panel = column().child(self.which_pieces(site, step, pieces, does != "put", false));
         match does.as_str() {
             "put" => panel = panel.child(self.where_is(site, step, "to", "Where to", board, known)),
+            "seek" => {
+                let words = "Where the player can look";
+                panel = panel
+                    .child(self.where_is(site, step, "to", words, board, known))
+                    .child(flag(
+                        "trail",
+                        "Find tracks too, where it ever was while hidden",
+                    ));
+            }
             "jump" => {
                 let now = step["over"].as_str().unwrap_or("anyone");
                 panel = panel
@@ -525,7 +544,33 @@ impl Editor<'_> {
             }
             _ => {}
         }
-        if matches!(does.as_str(), "take" | "become") {
+        if does == "show" {
+            let (place, on) = (site.clone(), !step["spaces"].is_null());
+            panel = panel.child(pickers::switch(
+                self.k,
+                "Show the places it was before too",
+                &site.key("far"),
+                on,
+                move |s| {
+                    let n = if on {
+                        Value::Null
+                    } else {
+                        literal("number", 1)
+                    };
+                    place.put(s, "spaces", n)
+                },
+            ));
+            if on {
+                let node = &step["spaces"];
+                let words = "How many places back";
+                panel =
+                    panel.child(self.expression(site, "spaces", words, node, known, "number", 1));
+            }
+        }
+        if matches!(
+            does.as_str(),
+            "take" | "become" | "show" | "conceal" | "expose"
+        ) {
             panel = panel.child(flag("all", "All of them at once, without asking"));
         }
         panel.child(flag("optional", "The player may say no"))
