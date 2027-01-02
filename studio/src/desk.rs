@@ -3895,7 +3895,7 @@ fn authored_pile(zone: &Value) -> String {
         })
         .collect();
     let held = match (cards.is_empty(), int_of(zone, "count")) {
-        (false, _) => cards.join(", "),
+        (false, _) => enedi_core::card_layouts::line(&zone["cards"], &cards),
         (true, 0) => "empty".into(),
         (true, 1) => "1 card".into(),
         (true, count) => format!("{count} cards"),
