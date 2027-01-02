@@ -875,6 +875,7 @@ fn apply_attached(
         let seed = campaign["seed"].as_i64().or_else(drawn_seed).unwrap_or(1);
         session["seed_state"] = crate::executor::fair_dice(seed);
     }
+    let heard = crate::commitments::heard(&session);
     let mut applied = match apply_command(&session.to_string(), &seen.to_string()) {
         Ok(body) => match serde_json::from_str::<Value>(&body) {
             Ok(value) => value,
@@ -913,14 +914,14 @@ fn apply_attached(
         &mut saved,
         pressed,
         &applied,
-        next.transcript.len(),
+        (next.transcript.len(), heard),
         typed,
     );
     table_facts::remember_move(campaign, &mut saved, next.transcript.len());
     if typed {
         tell_typed(&mut next, connection_id, words);
     }
-    for line in table_facts::told(campaign, &applied) {
+    for line in table_facts::told(campaign, &applied, heard) {
         next.transcript.push(json!({
             "connection_id": connection_id, "role": "gm", "text": line, "meta": {"kind": "say"},
         }));

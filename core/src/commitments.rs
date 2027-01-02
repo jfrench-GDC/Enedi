@@ -364,9 +364,9 @@ fn hide_question(pause: &mut Value, seat: &str) {
 }
 
 /// The words the table hears when sealed answers are opened.
-pub fn told(applied: &Value, name: impl Fn(&str) -> String) -> Vec<String> {
-    let opened = rows(&applied["events"]).filter(|event| event["id"] == "revealed");
-    opened
+pub fn told(applied: &Value, said: usize, name: impl Fn(&str) -> String) -> Vec<String> {
+    let new = rows(&applied["events"]).skip(said);
+    new.filter(|event| event["id"] == "revealed")
         .filter_map(|event| {
             let said = rows(&event["payload"]["rows"]).filter_map(|row| {
                 let labels = rows(&row["picks"]).filter_map(|pick| pick["label"].as_str());
@@ -402,6 +402,16 @@ pub fn open_next(set: &mut Value, only: Option<&str>, next: bool) -> Value {
     }
     rows.retain(|row| row["picks"].as_array().is_some_and(|rows| !rows.is_empty()));
     json!(opened)
+}
+
+/// How much of a rule that still runs the table has heard already. What it did
+/// before a question comes along again with the answer.
+pub fn heard(session: &Value) -> usize {
+    if session["pause"].is_object() {
+        rows(&session["events"]).count()
+    } else {
+        0
+    }
 }
 
 /// The order in which answers are acted on, one answer to a row. `numbers` is

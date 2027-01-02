@@ -411,6 +411,13 @@ fn a_question_inside_goes_to_the_seat_the_steps_run_for() {
         1,
         "the action is still Ada's"
     );
+    let told = table.engine.ask("ada", "/api/state")["transcript"].clone();
+    for name in ["Bo", "Cy", "Di"] {
+        let line = format!("{name}: Go north.");
+        let lines = told.as_array().into_iter().flatten();
+        let heard = lines.filter(|row| row["text"] == line.as_str()).count();
+        assert_eq!(heard, 1, "{line} {told}");
+    }
     table.proof();
 }
 

@@ -271,6 +271,7 @@ impl Desk {
         let read = |raw: String| -> Result<Value, String> {
             serde_json::from_str(&raw).map_err(|err| err.to_string())
         };
+        let heard = crate::commitments::heard(&session);
         let mut body = read(crate::executor::apply_command(
             &session.to_string(),
             &command.to_string(),
@@ -314,6 +315,11 @@ impl Desk {
             &command.to_string(),
         )?)?;
         self.bench.keep(&body);
+        // Also where the rule goes on to ask something else.
+        told.says = crate::commitments::told(&body, heard, |seat| {
+            let found = self.people.iter().find(|person| person.id == seat);
+            found.map_or(seat, |person| &person.name).to_string()
+        });
         match body["status"].as_str().unwrap_or("") {
             "completed" | "ticked" => {
                 if let Some(state) = body["receipt"]["state"].as_object() {
@@ -335,11 +341,6 @@ impl Desk {
                     }
                 }
                 told.success = body["outputs"]["success"].as_bool();
-                let name = |seat: &str| {
-                    let found = self.people.iter().find(|person| person.id == seat);
-                    found.map_or(seat, |person| &person.name).to_string()
-                };
-                told.says = crate::commitments::told(&body, name);
                 told.says.extend(spoken(&body));
             }
             "waiting_choice" | "waiting_reaction" | "waiting_participant" => {

@@ -319,23 +319,35 @@ fn fell_short(roll: &Value) -> bool {
 
 /// The words an author wrote for what a rule just did, which the table reads,
 /// after any sealed answers that it opened.
-pub(crate) fn told(campaign: &Value, applied: &Value) -> Vec<String> {
-    let opened = crate::commitments::told(applied, |seat| seat_name(campaign, seat));
+pub(crate) fn told(campaign: &Value, applied: &Value, said: usize) -> Vec<String> {
+    let opened = crate::commitments::told(applied, said, |seat| seat_name(campaign, seat));
     let said = rows(applied, "events")
+        .skip(said)
         .filter(|event| event["id"] == "say" && event["for"] == "narrative")
         .map(|event| text(&event["payload"], "text").trim().to_string())
         .filter(|words| !words.is_empty());
     opened.into_iter().chain(said).collect()
 }
 
+fn open_question(campaign: &Value) -> &Value {
+    let pending = &campaign["pending"];
+    [&pending["session"]["pause"], &pending["pause"]]
+        .into_iter()
+        .find(|pause| pause.is_object())
+        .unwrap_or(&Value::Null)
+}
+
+/// Whether this answers a question that a rule put to named seats. The others see
+/// at most that it was answered, so what was answered is not repeated either.
+fn in_private(campaign: &Value, command: &Value) -> bool {
+    command["type"] == "answer"
+        && crate::questions::waits_for(open_question(campaign), "").is_some()
+}
+
 /// What a command did, by its name on the desk.
 fn done(before: &Value, command: &Value) -> (String, String) {
     if command["type"] == "answer" {
-        let pending = &before["pending"];
-        let pause = [&pending["session"]["pause"], &pending["pause"]]
-            .into_iter()
-            .find(|pause| pause.is_object())
-            .unwrap_or(&Value::Null);
+        let pause = open_question(before);
         let choice = &command["choice"];
         let label = rows(pause, "options")
             .find(|row| row["id"] == choice["option"])
@@ -381,14 +393,14 @@ fn named(campaign: &Value, id: &str) -> String {
 }
 
 /// Remember what a press did, in words every seat may hear. `at` is how much of
-/// the transcript came before it. A `typed` one was already said to the table.
+/// the transcript came before it, and `heard` how much of a rule that still runs did. A `typed` one was already said to the table.
 /// Returns what was done and what its dice came to, in a line.
 pub(crate) fn remember_press(
     before: &Value,
     saved: &mut Value,
     command: &Value,
     applied: &Value,
-    at: usize,
+    (at, heard): (usize, usize),
     typed: bool,
 ) -> String {
     if !saved["scenario"].is_object() {
@@ -397,7 +409,7 @@ pub(crate) fn remember_press(
     let mut entry = json!({"at": at, "place": before["current_location"]});
     let who = seat_name(before, text(command, "actor"));
     let alone = scenario_play::seats(before).len() == 1;
-    if typed || in_the_open(before) {
+    if (typed || in_the_open(before)) && !in_private(before, command) {
         let (label, with) = done(before, command);
         entry["who"] = json!(who);
         entry["did"] = json!(label);
@@ -440,13 +452,14 @@ pub(crate) fn remember_press(
     entry["their_rolls"] = json!(theirs);
     entry["changes"] = json!(changes(&standings(before), &standings(saved)));
     entry["foes"] = json!(rows(applied, "events")
+        .skip(heard)
         .filter(|event| event["id"] == "foe_move")
         .map(|event| {
             let foe = named(before, text(&event["payload"], "actor"));
             format!("{foe}: {}", text(&event["payload"], "text"))
         })
         .collect::<Vec<_>>());
-    entry["said"] = json!(told(before, applied));
+    entry["said"] = json!(told(before, applied, heard));
     let empty = |key: &str| entry[key].as_array().is_none_or(Vec::is_empty);
     if text(&entry, "did").is_empty() && ["rolls", "changes", "foes", "said"].into_iter().all(empty)
     {
@@ -668,6 +681,22 @@ mod tests {
         assert!(!rolled(14).contains(FAILED));
         // A roll with nothing to beat neither fails nor succeeds.
         assert!(!fell_short(&json!({"total": 5})));
+    }
+
+    #[test]
+    fn an_answer_to_named_seats_is_not_repeated_to_the_table() {
+        let command = json!({"type": "answer", "actor": "bo", "choice": {"text": "42"}});
+        let lately = |pause: Value| {
+            let before = json!({"scenario": {}, "document": {"journeys": {}},
+                "pending": {"session": {"pause": pause}}});
+            let mut saved = before.clone();
+            remember_press(&before, &mut saved, &command, &json!({}), (0, 0), false);
+            saved["lately"].to_string()
+        };
+        let asked = json!({"chosen": true, "participants": ["bo", "cy"], "answers": {}});
+        assert!(!lately(asked).contains("42"));
+        // What a player says of their own action still is.
+        assert!(lately(json!({"options": []})).contains("42"));
     }
 
     #[test]
