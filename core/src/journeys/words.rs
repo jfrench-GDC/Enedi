@@ -138,6 +138,20 @@ pub fn describe(doc: &Value, need: &Need) -> String {
                 (false, false) => format!("Only while in {what}{served}"),
             }
         }
+        Need::Power { power, how, not } => {
+            use crate::powers::Stand;
+            let what = label(doc, "powers", power);
+            match (not, how) {
+                (false, Stand::Known) => format!("Needs {what}"),
+                (true, Stand::Known) => format!("Not once you have {what}"),
+                (false, Stand::Ready) => format!("Needs {what} made ready"),
+                (true, Stand::Ready) => format!("Not with {what} ready"),
+                (false, Stand::Held) => format!("Only while you hold {what}"),
+                (true, Stand::Held) => format!("Not while you hold {what}"),
+                (false, Stand::Under) => format!("Only under {what}"),
+                (true, Stand::Under) => format!("Not under {what}"),
+            }
+        }
         Need::Advance { advance, not } => {
             let what = label(doc, "advances", advance);
             match not {
@@ -250,6 +264,17 @@ pub(crate) fn effect(doc: &Value, effect: &Value) -> Option<String> {
             }
         }
         Effect::Mark { study, .. } => format!("marks {}", label(doc, "studies", &study)),
+        Effect::Teach { power, remove, who } => {
+            let what = label(doc, "powers", &power);
+            match remove {
+                true => format!("takes away {what}{}", on(&who)),
+                false => format!("teaches {what}{}", on(&who)),
+            }
+        }
+        Effect::Break { power, who, .. } => match power.as_str() {
+            "" => format!("breaks every power{}", on(&who)),
+            id => format!("breaks {}{}", label(doc, "powers", id), on(&who)),
+        },
         Effect::Dismiss { who } => format!("ends the career{}", on(&who)),
         Effect::Die { who } => format!("ends a life{}", on(&who)),
         Effect::Go { place } => format!("goes to {}", label(doc, "places", &place)),

@@ -315,6 +315,8 @@ pub(crate) fn summary(view: &Value) -> Option<Value> {
     if !foes.is_empty() {
         out.insert("foes".into(), json!(foes));
     }
+    crate::powers::add_shown(&mut out, &book, kept, actor);
+    crate::crafts::add_shown(&mut out, &book, kept, actor);
     crate::careers::add_shown(&mut out, &book, kept, actor);
     crate::bonds::add_shown(&mut out, &book, kept, actor);
     crate::body::add_shown(&mut out, &book, kept, actor);

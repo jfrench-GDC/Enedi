@@ -149,7 +149,7 @@ const READABLE: &[&str] = &[
 const JOURNEY_LISTS: &[&str] = &[
     "rewards", "topics", "doings", "attempts", "scenes", "climates", "statuses", "tokens",
     "alarms", "beats", "tables", "slots", "items", "spots", "injuries", "heirs", "bonds", "claims",
-    "dues", "factions", "careers", "advances", "studies",
+    "dues", "factions", "careers", "advances", "studies", "powers", "crafts",
 ];
 const FIGHT_LISTS: &[&str] = &["attacks", "defences", "foes"];
 const CARD_LISTS: &[&str] = &["draws", "plays", "markets", "commits", "passes", "triggers"];
@@ -1305,6 +1305,8 @@ impl Reader {
                     link("bond", Changes, "bonds")
                 }
                 "mark" => link("study", Changes, "studies"),
+                "teach" => link("power", Unlocks, "powers"),
+                "break" => link("power", Changes, "powers"),
                 "go" => link("place", Calls, "places"),
                 "climate" => {
                     link("climate", Changes, "climates");
@@ -1353,6 +1355,7 @@ impl Reader {
             }
             "career" => ("career", "careers"),
             "advance" => ("advance", "advances"),
+            "power" => ("power", "powers"),
             "tag" => {
                 let tag = &need["tag"];
                 let tagged: Vec<String> = (self.index.rows.iter())
@@ -1486,6 +1489,42 @@ impl Reader {
                 for (at, id) in rows(row, "careers") {
                     let at = under(&under(path, "careers"), at);
                     self.to(from, Needs, &["careers"], id.as_str().unwrap_or(""), &at);
+                }
+            }
+            "powers" => {
+                for key in ["learns", "prepares"] {
+                    self.deed(from, &row[key], &under(path, key));
+                }
+                self.field(from, Reads, &["resources"], row, "room", path);
+                self.effects(from, &row["broken"], &under(path, "broken"));
+                let at = under(path, "holds");
+                let hold = &row["holds"];
+                for (index, cost) in rows(hold, "upkeep") {
+                    let at = under(&under(&at, "upkeep"), index);
+                    self.field(from, Changes, &["resources"], cost, "resource", &at);
+                }
+                for (index, need) in rows(hold, "needs") {
+                    self.need(from, need, &under(&under(&at, "needs"), index));
+                }
+                for key in ["each_turn", "falls"] {
+                    self.effects(from, &hold[key], &under(&at, key));
+                }
+            }
+            "crafts" => {
+                self.deed(from, &row["works_out"], &under(path, "works_out"));
+                for key in ["pays", "covers"] {
+                    self.field(from, Reads, &["resources"], row, key, path);
+                }
+                for (index, part) in rows(row, "parts") {
+                    let at = under(&under(path, "parts"), index);
+                    for (index, one) in rows(part, "options") {
+                        let at = under(&under(&at, "options"), index);
+                        self.field(from, Reads, &["resources"], one, "adds", &at);
+                        self.effects(from, &one["gives"], &under(&at, "gives"));
+                        for (index, need) in rows(one, "needs") {
+                            self.need(from, need, &under(&under(&at, "needs"), index));
+                        }
+                    }
                 }
             }
             "studies" => self.field(from, Reads, &["resources"], row, "ability", path),
@@ -1886,6 +1925,8 @@ impl Reader {
                     "join" | "serve" | "leave" => "careers",
                     "advance" => "advances",
                     "study" => "studies",
+                    "learn" | "ready" | "power" | "drop" => "powers",
+                    "craft" | "work" => "crafts",
                     "follow" | "help" | "revive" => return self.body_row(),
                     "reward" => "rewards",
                     "attack" => "attacks",

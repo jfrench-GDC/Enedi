@@ -117,5 +117,6 @@ mod bonds;
 mod careers;
 mod lives;
 mod made_together;
+mod powers;
 mod told_scenes;
 mod unwritten_attempts;

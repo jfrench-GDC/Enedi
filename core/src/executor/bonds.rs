@@ -186,7 +186,7 @@ impl Runner {
     }
 
     /// Ask whoever the bond is about. The GM answers for the story's people.
-    fn put_to(
+    pub(super) fn put_to(
         &mut self,
         with: With,
         name: &str,

@@ -55,6 +55,7 @@ impl Report<'_> {
                 "thing to hand on",
                 "Choose a number, a clock, a token or an item",
             ),
+            "powers" => ("power", "Name one under Powers"),
             "careers" => ("career", "Name one under Careers"),
             "advances" => ("advance", "Name one under Careers"),
             "studies" => ("study", "Name one under Careers"),
@@ -165,6 +166,7 @@ impl Report<'_> {
                     self.known(path, "careers", career);
                 }
             }
+            Need::Power { power, .. } => self.known(path, "powers", power),
             Need::Advance { advance, .. } => self.known(path, "advances", advance),
             Need::Bond { bond, about, .. } => {
                 self.known(path, "bonds", bond);
@@ -189,6 +191,8 @@ impl Report<'_> {
                 | Effect::Bond { who, .. }
                 | Effect::Die { who }
                 | Effect::Dismiss { who }
+                | Effect::Teach { who, .. }
+                | Effect::Break { who, .. }
                 | Effect::Gain { who, .. }
                 | Effect::Lose { who, .. }
                 | Effect::Token { who, .. } => *who,
@@ -252,6 +256,12 @@ impl Report<'_> {
                     }
                 }
                 Effect::Mark { study, .. } => self.known(&path, "studies", study),
+                Effect::Teach { power, .. } => self.known(&path, "powers", power),
+                Effect::Break { power, .. } => {
+                    if !power.is_empty() {
+                        self.known(&path, "powers", power);
+                    }
+                }
                 Effect::Dismiss { .. } => {
                     if self.known["careers"].is_empty() {
                         self.say(
@@ -601,6 +611,82 @@ impl Report<'_> {
         }
     }
 
+    fn powers(&mut self, book: &Journeys) {
+        use crate::powers::Onto;
+        let wrong = crate::powers::faults(book).into_iter();
+        for (at, what, mend) in wrong.chain(crate::crafts::faults(book)) {
+            self.say(&at, what, mend);
+        }
+        for (index, row) in book.powers.iter().enumerate() {
+            let at = format!("powers.{index}");
+            let target = row.onto != Onto::Myself;
+            self.deed(&at, &row.deed, target, row.charge > 0);
+            for (part, deed) in [("learns", &row.learns), ("prepares", &row.prepares)] {
+                if let Some(deed) = deed {
+                    self.deed(&format!("{at}.{part}"), deed, false, false);
+                }
+            }
+            if !row.room.is_empty() {
+                self.known(&format!("{at}.room"), "resources", &row.room);
+            }
+            self.still(&format!("{at}.broken"), &row.broken, target);
+            let Some(hold) = &row.holds else { continue };
+            let at = format!("{at}.holds");
+            for (index, cost) in hold.upkeep.iter().enumerate() {
+                let at = format!("{at}.upkeep.{index}");
+                self.known(&at, "resources", &cost.resource);
+                if cost.amount < 1 {
+                    self.say(&at, "This costs nothing.", "Set an amount, or remove it.");
+                }
+            }
+            for (index, need) in hold.needs.iter().enumerate() {
+                self.need(&format!("{at}.needs.{index}"), need, target);
+            }
+            self.still(&format!("{at}.each_turn"), &hold.each_turn, target);
+            self.still(&format!("{at}.falls"), &hold.falls, target);
+        }
+        for (index, row) in book.crafts.iter().enumerate() {
+            let at = format!("crafts.{index}");
+            let target = row.onto != Onto::Myself;
+            self.deed(&at, &row.deed, target, false);
+            if let Some(deed) = &row.works_out {
+                self.deed(&format!("{at}.works_out"), deed, false, false);
+            }
+            let numbers = [("pays", &row.pays), ("covers", &row.covers)];
+            for (part, id) in numbers.into_iter().filter(|(_, id)| !id.is_empty()) {
+                self.known(&format!("{at}.{part}"), "resources", id);
+            }
+            for (part, options) in row.parts.iter().enumerate() {
+                for (index, one) in options.options.iter().enumerate() {
+                    let at = format!("{at}.parts.{part}.options.{index}");
+                    self.effects(&format!("{at}.gives"), &one.gives, Site::Chosen { target });
+                    for need in &one.needs {
+                        self.need(&format!("{at}.needs"), need, false);
+                    }
+                    if !one.adds.is_empty() {
+                        self.known(&format!("{at}.adds"), "resources", &one.adds);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Effects that come as a turn ends, and may still be on somebody.
+    fn still(&mut self, path: &str, list: &[Effect], target: bool) {
+        self.effects(path, list, Site::Chosen { target });
+        for (index, _) in list
+            .iter()
+            .enumerate()
+            .filter(|(_, one)| crate::powers::rolls(one))
+        {
+            self.say(
+                &format!("{path}.{index}"),
+                "This happens without a player, so nobody can roll for it.",
+                "Use a fixed amount.",
+            );
+        }
+    }
+
     fn bonds(&mut self, book: &Journeys) {
         for (at, what, mend) in crate::bonds::faults(book) {
             self.say(&at, what, mend);
@@ -781,6 +867,26 @@ pub(crate) fn each_effect(book: &Journeys, see: &mut dyn FnMut(&str, &Effect)) {
     for row in &book.studies {
         deed("studies", &row.deed, see);
     }
+    for row in &book.powers {
+        deed("powers", &row.deed, see);
+        for part in [&row.learns, &row.prepares].into_iter().flatten() {
+            deed("powers", part, see);
+        }
+        list("powers", &row.broken, see);
+        if let Some(hold) = &row.holds {
+            list("powers", &hold.each_turn, see);
+            list("powers", &hold.falls, see);
+        }
+    }
+    for row in &book.crafts {
+        deed("crafts", &row.deed, see);
+        if let Some(part) = &row.works_out {
+            deed("crafts", part, see);
+        }
+        for one in row.parts.iter().flat_map(|part| &part.options) {
+            list("crafts", &one.gives, see);
+        }
+    }
     for row in &book.bonds {
         if let Some(made) = &row.made {
             deed("bonds", made, see);
@@ -946,6 +1052,8 @@ pub fn diagnose(doc: &Value) -> Vec<Diagnostic> {
     known.insert("advances", own(&mut advances.into_iter()));
     let studies = book.studies.iter().map(|row| &row.deed.id);
     known.insert("studies", own(&mut studies.into_iter()));
+    let powers = book.powers.iter().map(|row| &row.deed.id);
+    known.insert("powers", own(&mut powers.into_iter()));
     known.insert("bonds", own(&mut book.bonds.iter().map(|row| &row.id)));
     let abouts = book.factions.iter().map(|row| &row.id);
     known.insert(
@@ -1057,6 +1165,7 @@ pub fn diagnose(doc: &Value) -> Vec<Diagnostic> {
     report.body(&book);
     report.bonds(&book);
     report.careers(&book);
+    report.powers(&book);
     let untended = (book.alarms.iter().enumerate())
         .map(|(index, row)| (format!("alarms.{index}"), &row.gives))
         .chain(
@@ -1092,6 +1201,11 @@ pub fn diagnose(doc: &Value) -> Vec<Diagnostic> {
             }
         }
     };
+    for (index, row) in book.powers.iter().enumerate() {
+        if let Some(hold) = &row.holds {
+            bonus(&mut report, format!("powers.{index}.holds"), &hold.bonuses);
+        }
+    }
     for (index, row) in book.climates.iter().enumerate() {
         let at = format!("climates.{index}");
         bonus(&mut report, at.clone(), &row.bonuses);

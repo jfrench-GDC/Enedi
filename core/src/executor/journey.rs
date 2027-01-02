@@ -69,6 +69,8 @@ fn shared_effect(runner: &Runner, effect: &Effect) -> bool {
         | Effect::Bond { who, .. }
         | Effect::Die { who }
         | Effect::Dismiss { who }
+        | Effect::Teach { who, .. }
+        | Effect::Break { who, .. }
         | Effect::Gain { who, .. }
         | Effect::Lose { who, .. }
         | Effect::Token { who, .. } => *who == Who::Party,
@@ -188,7 +190,7 @@ impl Runner {
     }
 
     /// The chosen target, the person being spoken to, or the foe that is acting.
-    fn facing(&self) -> String {
+    pub(super) fn facing(&self) -> String {
         if !self.aim.is_empty() {
             return self.aim.clone();
         }
@@ -350,6 +352,8 @@ impl Runner {
             "tell" => return self.op_tell(&book, step),
             "body" => return self.op_body(&book, step),
             "bond" => return self.op_bond(&book, step),
+            "power" => return self.op_power(&book, step),
+            "craft" => return self.op_craft(&book, step),
             "career" => return self.op_career(&book, step),
             "count" => {
                 let slot = state::nested(&mut self.journey, "done", &actor);
@@ -486,6 +490,7 @@ impl Runner {
                 self.apply_effects(&book, &follows, &actor, None, 0)?;
                 self.land_blow(&book, &who, &resource, amount);
                 self.fall(&book, &who, &resource, &actor)?;
+                self.harm_breaks(&book, &who, amount)?;
             }
             "dice" => {
                 let who = if text("by") == "foe" {
@@ -567,7 +572,7 @@ impl Runner {
         }
     }
 
-    fn apply_effects(
+    pub(super) fn apply_effects(
         &mut self,
         book: &Rc<Journeys>,
         list: &[Effect],
@@ -613,6 +618,7 @@ impl Runner {
                 Effect::Injure { injury, spot, who } => {
                     for one in self.who(*who, actor) {
                         self.injure(book, &one, injury, spot);
+                        self.harm_breaks(book, &one, 1)?;
                     }
                 }
                 Effect::Bond {
@@ -629,6 +635,19 @@ impl Runner {
                 Effect::Mark { study, at } => {
                     let facing = self.facing();
                     self.mark_attempt(book, actor, study, *at, &facing);
+                }
+                Effect::Teach { power, remove, who } => {
+                    for one in self.who(*who, actor) {
+                        crate::powers::teach(&mut self.journey, &one, power, !*remove);
+                    }
+                }
+                Effect::Break { power, upon, who } => {
+                    for one in self.who(*who, actor) {
+                        self.break_powers(book, |row| {
+                            (power.is_empty() || row.power == *power)
+                                && one == if *upon { &row.on[..] } else { &row.by[..] }
+                        })?;
+                    }
                 }
                 Effect::Dismiss { who } => {
                     for one in self.who(*who, actor) {
@@ -853,7 +872,7 @@ impl Runner {
             .and_then(i64_of)
             .unwrap_or(0);
         if self.life_moves(book, who, resource, floor) {
-            return Ok(());
+            return self.harm_breaks(book, who, 0);
         }
         let Some(foe) = state::foe_of(book, &self.journey, who).cloned() else {
             let lost = book.fight.as_ref().and_then(|fight| fight.defeat.as_ref());
@@ -1456,7 +1475,7 @@ impl Runner {
         Ok(())
     }
 
-    fn as_actor(
+    pub(super) fn as_actor(
         &mut self,
         actor: &str,
         run: impl FnOnce(&mut Self) -> Result<(), String>,
@@ -1543,6 +1562,7 @@ impl Runner {
             })?;
         }
         self.bonds_ebb(&book);
+        self.powers_turn(&book)?;
         let round = state::round(&self.journey) + 1;
         self.journey.insert("round".into(), json!(round));
         for beat in &book.beats {

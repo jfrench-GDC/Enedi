@@ -69,6 +69,12 @@ pub(crate) struct Scope {
     /// What this character has to have marked enough attempts for.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub studies: Option<String>,
+    /// What this character would do with a power, and which.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub power: Option<(String, String)>,
+    /// Working out a design, while there is room to keep one.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub works: bool,
     /// Something a bond lets this character ask of somebody.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub claims: Option<String>,
@@ -461,6 +467,11 @@ pub(crate) fn in_scope(book: &Journeys, table: &dyn Table, actor: &str, scope: &
     }) {
         return false;
     }
+    if let Some((part, id)) = &scope.power {
+        if !crate::powers::offers(book, state, actor, (part, id)) {
+            return false;
+        }
+    }
     if let Some(claim) = &scope.claims {
         if crate::bonds::claimed(book, state, actor, claim).is_empty() {
             return false;
@@ -573,6 +584,9 @@ pub(crate) fn met(
             let served = crate::careers::served(state, actor, career, *past);
             (served.is_some_and(|served| served >= *terms), *not)
         }
+        Need::Power { power, how, not } => {
+            (crate::powers::stands(book, state, actor, power, *how), *not)
+        }
         Need::Advance { advance, not } => (crate::careers::has(state, actor, advance), *not),
         Need::Said { said, not } => (crate::telling::stands(state, said), *not),
         Need::Reward { reward, not } => (times(state, actor, reward) > 0, *not),
@@ -653,6 +667,12 @@ pub(crate) fn refusal(
         (_, Some(id)) => crate::careers::unready(book, table.state(), actor, id),
         _ => None,
     };
+    let short = short.or_else(|| {
+        let (part, id) = guard.scope.power.as_ref()?;
+        crate::powers::unready(book, table, actor, (part, id))
+    });
+    let works = guard.scope.works;
+    let short = short.or_else(|| crate::crafts::full(table.state(), actor).filter(|_| works));
     if short.is_some() {
         return short;
     }
@@ -751,6 +771,9 @@ pub(crate) fn bonuses(
     }
     for (wound, row) in crate::body::hurting(book, state, actor) {
         add(&crate::body::name(book, &wound), &row.id, &row.bonuses, 1);
+    }
+    for (power, hold) in crate::powers::upon(book, state, actor) {
+        add(&power.deed.label, &power.deed.id, &hold.bonuses, 1);
     }
     for held in copies(state, actor).filter(|row| worn(row)) {
         if let Some(item) = book.item(str_at(held, "item")) {

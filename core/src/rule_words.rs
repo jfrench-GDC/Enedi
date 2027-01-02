@@ -1217,6 +1217,34 @@ impl Words<'_> {
                 }
                 .into()
             }
+            "power" => {
+                said.extend(["part", "id"]);
+                match step["part"].as_str().unwrap_or("") {
+                    "learn" => "learns the power",
+                    "ready" => "makes one use ready",
+                    "whom" => "asks whom it is on",
+                    "use" => "uses up what was ready",
+                    "hold" => "begins to hold the power",
+                    "rest" => "lets the power rest",
+                    "which" => "asks which one ends",
+                    _ => "lets the power go",
+                }
+                .into()
+            }
+            "craft" => {
+                said.extend(["part", "id", "at"]);
+                match step["part"].as_str().unwrap_or("") {
+                    "start" => "asks for a new one or one worked out before",
+                    "pick" => "asks for one part of it",
+                    "whom" => "asks whom it is on",
+                    "approve" => "asks the GM where an option needs it",
+                    "terms" => "says the price, and is paid after a yes",
+                    "name" => "asks what it is called",
+                    "keep" => "keeps the design",
+                    _ => "does what was put together",
+                }
+                .into()
+            }
             "career" => {
                 said.extend(["part", "id", "checked"]);
                 match step["part"].as_str().unwrap_or("") {

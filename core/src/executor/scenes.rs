@@ -41,7 +41,7 @@ impl Runner {
     }
 
     /// Nothing has been paid or rolled, so the attempt leaves nothing behind.
-    fn leave_off(&mut self, why: &str) -> Result<&'static str, String> {
+    pub(super) fn leave_off(&mut self, why: &str) -> Result<&'static str, String> {
         let done = self.op_cancel(&json!({"refund": ["cost"], "stop": true}))?;
         self.top_mut().map.insert("reason".into(), json!(why));
         Ok(done)

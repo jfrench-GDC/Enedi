@@ -949,6 +949,116 @@ fn careers(book: &Journeys, out: &mut Vec<Value>) {
     }
 }
 
+/// Learning a power, making it ready, using it and letting it go.
+fn powers(book: &Journeys, out: &mut Vec<Value>) {
+    use crate::powers::{begun, part, Onto};
+    let mut made = |kind: &'static str, id: &str, deed: &Deed, aim, steps| {
+        let mut deed = deed.clone();
+        deed.id = id.into();
+        let scope = Scope {
+            power: Some((kind.into(), id.into())),
+            ..Scope::default()
+        };
+        out.push(row(Made {
+            kind,
+            deed: &deed,
+            guard: scoped(scope),
+            aim,
+            steps,
+        }));
+    };
+    for power in &book.powers {
+        let id = &power.deed.id;
+        let whole = |deed: &Deed, hit| body(book, deed, false, hit, &mut Names::default());
+        if let Some(deed) = &power.learns {
+            let steps = whole(deed, vec![part("learn", id)]);
+            made("learn", id, deed, Aim::Nobody, steps);
+        }
+        if let Some(deed) = &power.prepares {
+            let steps = whole(deed, vec![part("ready", id)]);
+            made("ready", id, deed, Aim::Nobody, steps);
+        }
+        let held = power.charge > 0 || power.holds.is_some();
+        let mut steps = vec![part("whom", id), part("use", id)];
+        let hit = if held {
+            vec![part("hold", id)]
+        } else {
+            Vec::new()
+        };
+        steps.extend(whole(&begun(power), hit));
+        steps.push(part("rest", id));
+        let aim = match power.onto {
+            Onto::Foe => Aim::Foe,
+            _ => Aim::Nobody,
+        };
+        made("power", id, &power.deed, aim, steps);
+        if held {
+            let deed = plain(id, format!("Let go: {}", power.deed.label));
+            let steps = vec![part("which", id), part("drop", id)];
+            made("drop", id, &deed, Aim::Nobody, steps);
+        }
+    }
+}
+
+/// Putting a power together and using it, or working one out to keep.
+fn crafts(book: &Journeys, out: &mut Vec<Value>) {
+    use crate::crafts::{part, picks};
+    use crate::powers::Onto;
+    for craft in &book.crafts {
+        let id = &craft.deed.id;
+        let mut steps = Vec::new();
+        if craft.works_out.is_some() {
+            steps.push(part("start", id));
+        }
+        steps.extend(picks(craft));
+        steps.extend(["whom", "approve", "terms"].map(|name| part(name, id)));
+        let hit = vec![part("work", id)];
+        let mut rest = body(book, &craft.deed, false, hit, &mut Names::default());
+        for step in rest.iter_mut().filter(|step| step["as"] == "check") {
+            let base = step["against"].take();
+            step["against"] = json!({"calc": "add", "of": [base, {"ref": "harder"}]});
+            if let Some(adds) = step["modifiers"].as_array_mut() {
+                adds.push(
+                    json!({"label": craft.deed.label, "value": {"ref": "adds"}, "source": id}),
+                );
+            }
+        }
+        steps.extend(rest);
+        // The price is known once it is put together, so it is paid then.
+        let mut deed = craft.deed.clone();
+        deed.cost = Vec::new();
+        out.push(row(Made {
+            kind: "craft",
+            deed: &deed,
+            guard: Guard::default(),
+            aim: match craft.onto {
+                Onto::Foe => Aim::Foe,
+                _ => Aim::Nobody,
+            },
+            steps,
+        }));
+        let Some(deed) = &craft.works_out else {
+            continue;
+        };
+        let mut deed = deed.clone();
+        deed.id.clone_from(id);
+        let mut steps = picks(craft);
+        steps.extend([part("approve", id), part("name", id)]);
+        let hit = vec![part("keep", id)];
+        steps.extend(body(book, &deed, false, hit, &mut Names::default()));
+        out.push(row(Made {
+            kind: "work",
+            deed: &deed,
+            guard: scoped(Scope {
+                works: true,
+                ..Scope::default()
+            }),
+            aim: Aim::Nobody,
+            steps,
+        }));
+    }
+}
+
 /// Making a bond, using one, and the rolls that call one in.
 fn bonds(book: &Journeys, out: &mut Vec<Value>) {
     use crate::bonds::part;
@@ -1163,6 +1273,8 @@ pub fn expand(doc: &Value) -> Result<Value, String> {
     lives(&book, &mut rows);
     bonds(&book, &mut rows);
     careers(&book, &mut rows);
+    powers(&book, &mut rows);
+    crafts(&book, &mut rows);
     kit(&book, &mut rows);
     fight(&book, &mut rows);
     cards(&book, &mut rows);

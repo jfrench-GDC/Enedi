@@ -27,6 +27,7 @@ mod compiler;
 mod connections;
 pub mod content;
 pub mod contests;
+pub mod crafts;
 mod creation_party;
 pub mod creation_plan;
 #[cfg(not(target_arch = "wasm32"))]
@@ -79,6 +80,7 @@ pub mod payments;
 pub mod piles;
 mod place_sounds;
 pub mod platform;
+pub mod powers;
 pub mod procedure_diagnose;
 pub mod protocol;
 pub mod provider;

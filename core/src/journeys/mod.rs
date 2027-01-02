@@ -108,6 +108,24 @@ pub enum Effect {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         at: Option<i64>,
     },
+    /// Somebody can use a power from now on, or can no longer.
+    Teach {
+        power: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        remove: bool,
+        #[serde(default)]
+        who: Who,
+    },
+    /// Ends what somebody holds or gathers. `upon` ends what is held on them
+    /// instead. Without a name it is every power.
+    Break {
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        power: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        upon: bool,
+        #[serde(default)]
+        who: Who,
+    },
     /// A career is over, without what leaving it gives.
     Dismiss {
         #[serde(default)]
@@ -306,6 +324,14 @@ pub enum Need {
         /// One they have left counts too.
         #[serde(default, skip_serializing_if = "is_false")]
         past: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        not: bool,
+    },
+    /// How somebody stands with a power.
+    Power {
+        power: String,
+        #[serde(default)]
+        how: crate::powers::Stand,
         #[serde(default, skip_serializing_if = "is_false")]
         not: bool,
     },
@@ -1013,6 +1039,12 @@ pub struct Journeys {
     pub advances: Vec<crate::careers::Advance>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub studies: Vec<crate::careers::Study>,
+    /// Powers that are learned, made ready and held, and those that players
+    /// put together.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub powers: Vec<crate::powers::Power>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub crafts: Vec<crate::crafts::Craft>,
     /// The adventure's aims by name, filled by [`bring`] for its own rules.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub aims: Vec<String>,
