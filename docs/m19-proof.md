@@ -9,7 +9,8 @@ cd core && cargo test --locked --test play -- scores hands campaigns going_back 
 cd studio && cargo test --locked -- play_rules
 ```
 
-**Source revision:** SHA_HERE
+**Source revision:** 0715d670. `cargo enedi gate` passed on it on 2 January 2027, with Studio's browser
+build in place. Later commits bring in other milestones' work, which GitHub's checks cover.
 
 Sign-off stays with Justin. The rest of M19 (rows 8f and 8g) is not part of this record.
 
@@ -28,6 +29,7 @@ Files: `scores`, `hands`, `campaigns`, `going_back`, `game_modules` and `lamplig
 | | Refuse play after the end, and still show the result | `scores::a_tied_round_is_played_out_and_the_tie_is_broken_as_written` |
 | Hands and series | End a hand without ending the match, pass the start on, keep the score and clear temporary effects | `hands::a_hand_ends_without_the_match_and_the_match_ends_when_it_is_decided` |
 | | End early when nobody can catch up | the same test |
+| | The pieces go back to where they start on a board | `hands::the_pieces_go_back_to_where_they_start_for_the_next_hand` |
 | | Matches that make a series, and players who drop out of it | `hands::matches_make_a_series_and_play_goes_on_until_one_is_left` |
 | Campaigns | Choose a branch, retire a card, unlock a rule, and reload the next scenario with exactly those changes | `campaigns::chosen_things_go_on_and_the_rest_begins_again` |
 | | A new campaign and the other branch stay as they were | `campaigns::another_branch_and_a_new_campaign_stay_as_they_were` |
