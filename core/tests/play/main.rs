@@ -98,6 +98,8 @@ mod tiny_test;
 mod trap;
 mod wave4_remaining;
 mod wave5_live;
+mod who_answers;
+mod whose_turn;
 mod written;
 mod year_zero_push;
 mod year_zero_retain;

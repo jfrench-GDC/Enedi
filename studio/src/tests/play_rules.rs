@@ -4,6 +4,9 @@ use super::*;
 use rune::TextEdit;
 use serde_json::{Value, json};
 
+mod who_answers;
+mod whose_turn;
+
 /// One pressed control at a time, on a window tall enough to hold a form.
 const VIEW: (f32, f32) = (1280.0, 1000.0);
 

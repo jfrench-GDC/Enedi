@@ -3923,6 +3923,9 @@ fn authored_actions(s: &Studio, k: &Kit, state: &Value, authored: &Value, previe
     {
         column = column.child(shell::prose(k, waiting));
     }
+    if let Some(turn) = authored["turn"]["says"].as_str() {
+        column = column.child(shell::prose(k, turn).key("authored-turn"));
+    }
     // A player's own dice stay in view below the page.
     if s.desk_face != DeskFace::Player {
         if let Some(rolled) = authored_rolls(s, k, authored) {

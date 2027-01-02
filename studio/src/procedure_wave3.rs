@@ -10,6 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 mod fields;
 #[cfg(test)]
 pub(crate) use fields::{fresh_step, keys as step_fields};
+#[path = "procedure_turns.rs"]
+mod turns;
 
 const MATH: &[(&str, &str)] = &[
     ("add", "Add"),
@@ -163,6 +165,8 @@ fn bind(step: &Value, known: &mut Bindings) {
         Some("roll") => ("number", Some("roll")),
         Some("compare") => ("number", Some("compare")),
         Some("read") => ("number", None),
+        // Several answers are no one value. Later steps count them instead.
+        Some("choice") if step["ask"].is_object() && turns::together(step) => ("answers", None),
         Some("set" | "choice") => match step["type"].as_str() {
             Some("boolean") => ("boolean", None),
             Some("text") => ("text", None),
@@ -303,7 +307,7 @@ fn expr_form(node: &Value) -> &str {
     } else if let Some(op) = node["calc"].as_str() {
         op
     } else {
-        ["all", "any", "not", "fact", "after"]
+        ["all", "any", "not", "fact", "after", "asked"]
             .into_iter()
             .find(|key| node.get(*key).is_some())
             .unwrap_or("")
@@ -534,6 +538,7 @@ impl<'a> Editor<'a> {
     ) -> El {
         let form = expr_form(node);
         let refs = self.references(known, kind);
+        let first_count = self.first_count(known);
         let mut forms = choices(&[(
             kind,
             if kind == "boolean" {
@@ -561,6 +566,9 @@ impl<'a> Editor<'a> {
         } else {
             if known.values().any(|entry| entry.capture.is_some()) || form == "read" {
                 forms.extend(choices(&[("read", "Read a result")]));
+            }
+            if first_count.is_some() || form == "asked" {
+                forms.extend(choices(&[("asked", "How many players answered")]));
             }
             forms.extend(choices(if self.offer { &MATH[..2] } else { MATH }));
         }
@@ -601,6 +609,7 @@ impl<'a> Editor<'a> {
                 let change = |old: &Value| match next {
                     "ref" => json!({"ref": first_ref.as_deref().unwrap_or("")}),
                     "read" => json!({"read": first_capture.as_deref().unwrap_or(""), "reading":"sum"}),
+                    "asked" => first_count.clone().unwrap_or_else(|| literal(kind, default)),
                     "fact" => json!({"fact": first_fact.as_deref().unwrap_or("")}),
                     "after" => json!({"after": first_proc.as_deref().unwrap_or("")}),
                     "all" | "any" => json!({(next): [old.as_object().map(|_| old.clone()).unwrap_or_else(|| literal("boolean",0)), literal("boolean",0)]}),
@@ -723,6 +732,7 @@ impl<'a> Editor<'a> {
                 }
             }
             "read" => panel = panel.child(self.reading(site, node, known, "read", false)),
+            "asked" => panel = panel.child(self.count_of(site, node, known, store)),
             "fact" | "after" => {
                 let field = if form == "fact" { "fact" } else { "after" };
                 let (label, items) = if field == "fact" {
@@ -1022,12 +1032,13 @@ impl Editor<'_> {
         let resource = self
             .definitions("resources")
             .find(|row| pid(row) == current);
-        let target = step["target"].as_str().unwrap_or("self");
+        let held = Self::target_key(step);
+        let target = held.as_str();
         let allowed = |r: &Value| r["owner"] == "personal" && r["other_write"] == true;
         let may_target = resource.is_some_and(allowed);
         let resources: Vec<_> = self
             .definitions("resources")
-            .filter(|r| target != "other" || allowed(r) || pid(r) == current)
+            .filter(|r| target == "self" || allowed(r) || pid(r) == current)
             .map(|r| (pid(r), label_of(r)))
             .collect();
         let place = site.clone();
@@ -1063,7 +1074,10 @@ impl Editor<'_> {
         if may_target || target == "other" {
             targets.push(("other".into(), "Selected other character".into()));
         }
-        let place = site.clone();
+        if may_target || target != "self" {
+            targets.extend(self.answerers(known));
+        }
+        let (place, write) = (site.clone(), self.target_node(known));
         panel = panel.child(chooser(
             self.s,
             self.k,
@@ -1073,8 +1087,8 @@ impl Editor<'_> {
             target,
             move |s, pick| {
                 place.edit(s, |step| {
-                    if pick == "other" && may_target {
-                        step["target"] = json!("other");
+                    if pick != "self" && may_target {
+                        step["target"] = write(pick);
                     } else if pick == "self" {
                         step.as_object_mut().unwrap().remove("target");
                     }
@@ -1082,7 +1096,7 @@ impl Editor<'_> {
             },
         ));
         if !may_target {
-            panel = panel.child(shell::prose(self.k, if target == "other" {
+            panel = panel.child(shell::prose(self.k, if target != "self" {
                 "Another character cannot change this resource. Choose the acting character or allow other characters to change the resource in Engine values."
             } else {
                 "To change another character’s resource, allow that change on a personal resource in Engine values."
