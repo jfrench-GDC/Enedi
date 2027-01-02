@@ -195,7 +195,9 @@ pub fn frame(s: &Studio, cx: &mut Cx<Studio>, k: &Kit, sidebar: El, main: El, in
             | Surface::Account
             | Surface::Users
     );
-    let main = if paper {
+    // On a phone the side panel can take the page's place, and it is drawn for ink.
+    let side_as_page = phone && attach_inspector && s.phone_side;
+    let main = if paper && !side_as_page {
         main.fill(crate::paper::paper())
     } else {
         main
