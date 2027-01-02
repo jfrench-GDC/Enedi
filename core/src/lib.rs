@@ -93,6 +93,7 @@ pub mod scene_graph;
 pub mod scenes;
 pub mod seat_view;
 pub mod seats;
+pub mod selection;
 pub mod session_host;
 pub mod sheet;
 pub mod source;

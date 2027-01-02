@@ -5,6 +5,7 @@ use rune::TextEdit;
 use serde_json::{Value, json};
 
 mod attempts;
+mod what_is_picked;
 mod who_answers;
 mod whose_turn;
 

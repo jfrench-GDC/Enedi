@@ -2,20 +2,20 @@
 //! by keyboard, and two seats play it.
 use super::*;
 
-const AT: &str = "w3-asking-action-1";
+pub(super) const AT: &str = "w3-asking-action-1";
 
-fn press_on(rt: &mut Runtime<Studio>, key: &str) {
+pub(super) fn press_on(rt: &mut Runtime<Studio>, key: &str) {
     super::super::click(rt, key);
     settle(rt);
 }
 
-fn choose(rt: &mut Runtime<Studio>, key: &str, id: &str) {
+pub(super) fn choose(rt: &mut Runtime<Studio>, key: &str, id: &str) {
     press_on(rt, key);
     press_on(rt, &format!("{key}/{id}"));
 }
 
 /// Reach a control with the Tab key alone, and press it.
-fn by_keyboard(rt: &mut Runtime<Studio>, key: &str) {
+pub(super) fn by_keyboard(rt: &mut Runtime<Studio>, key: &str) {
     by_key(rt, key, rune::Key::Enter);
 }
 
@@ -51,7 +51,7 @@ pub(super) fn asking() -> Author {
     a
 }
 
-fn steps(a: &Author) -> Value {
+pub(super) fn steps(a: &Author) -> Value {
     a.doc()["procedures"][0]["steps"].clone()
 }
 
@@ -156,7 +156,7 @@ fn a_question_for_everyone_drops_what_only_one_seat_could_answer() {
 }
 
 /// Publish, open the saved book again, and press the action at its table.
-fn reopen_and_play(a: &mut Author, answer: impl Fn(&mut Author)) {
+pub(super) fn reopen_and_play(a: &mut Author, answer: impl Fn(&mut Author)) {
     let saved = save_book(a.0.state.open_book_doc().unwrap());
     assert_eq!(saved["compiled"]["ok"], true, "{}", saved["compiled"]);
     a.0.set_viewport(VIEW, 1.0);

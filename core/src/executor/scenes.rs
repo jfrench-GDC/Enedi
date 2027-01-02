@@ -41,7 +41,7 @@ impl Runner {
     }
 
     /// Nothing has been paid or rolled, so the attempt leaves nothing behind.
-    fn call_off(&mut self, why: &str) -> Result<&'static str, String> {
+    fn leave_off(&mut self, why: &str) -> Result<&'static str, String> {
         let done = self.op_cancel(&json!({"refund": ["cost"], "stop": true}))?;
         self.top_mut().map.insert("reason".into(), json!(why));
         Ok(done)
@@ -119,7 +119,7 @@ impl Runner {
                 if part == "test" && self.said("test") == NO {
                     let intent = self.said("intent");
                     self.tell(&format!("\u{201c}{intent}\u{201d} That cannot be tried."));
-                    return self.call_off("That was ruled out");
+                    return self.leave_off("That was ruled out");
                 }
                 if part == "level" {
                     self.bind_level(attempt);
@@ -165,7 +165,7 @@ impl Runner {
         match self.ask(&json!({"prompt": prompt}), &options)?.as_deref() {
             None => return Ok("wait"),
             Some("yes") => {}
-            Some(_) => return self.call_off("You left it"),
+            Some(_) => return self.leave_off("You left it"),
         }
         self.pay(book, costs, actor)?;
         Ok("next")
