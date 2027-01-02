@@ -473,8 +473,9 @@ pub(crate) fn handled(before: &Value, seat: &str, command: &Value, after: &Value
             scenario_play::place_name(after, text(after, "current_location"))
         ),
         "examine" => {
-            let here = scenario_play::view(before, seat);
-            let feature = rows(&here["location"], "features")
+            let feature = scenario_play::place(before, text(before, "current_location"))
+                .into_iter()
+                .flat_map(|place| rows(place, "features"))
                 .find(|row| row["id"] == command["feature"])
                 .map_or(String::new(), |row| text(row, "name").to_string());
             format!("{who} looks closely at {feature}.")

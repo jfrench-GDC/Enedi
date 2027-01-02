@@ -18,7 +18,11 @@ The Rust table keeps one graph in memory ([`core/src/scene_graph.rs`](../core/sr
 - things no player has seen, only when the character carries them or the author's notes for them name them. A reply may not name one until a player has.
 - what they remember: each deed and each spoken line is one row with the ids of all who stood there ([`core/src/remembered.rs`](../core/src/remembered.rs)). The rows are saved beside the campaign, so backups and reopened games hold them. A reply is given the few that bear on the line. No desk shows them.
 
-"Knows nothing of" in an author's notes wins over the map. The Mnestic copy described below belongs to the Python engine and is not used by the Rust table.
+"Knows nothing of" in an author's notes wins over the map.
+
+The screens read the same graph ([`core/src/graph_view.rs`](../core/src/graph_view.rs)). Who is present, what a player has found, learned or holds, which ways are open to them, their aims and their journal come from it, and so do the GM's map, people, foes, facts and links. What the rules count, such as health, packs and clocks, is kept with the graph for the GM's desk. It is no node in it, so no character knows a number. The author's own words are read from the scenario. What a press may do is still decided by the rules, from the engine's state.
+
+The Mnestic copy described below belongs to the Python engine and is not used by the Rust table.
 
 ---
 

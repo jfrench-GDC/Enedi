@@ -347,7 +347,7 @@ pub fn turn(
         let Some(reply) = host.wait_for_reply(seat, move || reply(&request)) else {
             return Turn::Stopped;
         };
-        let proposal = gm_context::proposal(&host.world().campaign, &reply);
+        let proposal = gm_context::proposal(&host.world(), &reply);
         if proposal.error.is_some() {
             return unanswered(model.unavailable());
         }
@@ -388,7 +388,7 @@ pub fn turn(
         }
         // The words are checked after the changes, since a move can teach a name.
         let now = host.world();
-        let words = gm_context::proposal(&now.campaign, &reply).narration;
+        let words = gm_context::proposal(&now, &reply).narration;
         let raw = reply["narration"].as_str().unwrap_or("");
         let words = if model.kind == SCRIPTED {
             words
@@ -493,7 +493,7 @@ fn play_line(
     for _ in 0..MOST_STEPS {
         let world = host.world();
         let now = &world.campaign;
-        let mut choices = typed_line::choices(now, said.seat, said.line);
+        let mut choices = typed_line::choices(&world, said.seat, said.line);
         // A step already taken keeps its number, so that a model which gives the
         // same answer twice does not press whatever has moved up in its place.
         been.push(now["current_location"].clone());

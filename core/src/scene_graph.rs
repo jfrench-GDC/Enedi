@@ -8,7 +8,7 @@
 //! bounds what that person says.
 
 use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use serde_json::{json, Map, Value};
 
@@ -29,6 +29,9 @@ pub struct SceneGraph {
     counts: Vec<Standing>,
     looks: Vec<Looks>,
     memories: usize,
+    /// What the rules count of everyone at the table, for the GM alone. It is
+    /// nobody's to know in the story, so it is no node.
+    rules: OnceLock<Value>,
 }
 
 /// A campaign with the graph that is in step with it.
@@ -91,6 +94,33 @@ pub enum Familiar {
     Near,
     /// It is in what they know, and nothing says they have been there.
     HeardOf,
+}
+
+/// The ids in a list, or the one id written without a list.
+pub(crate) fn names(value: &Value) -> impl Iterator<Item = &str> {
+    let one = value.as_str();
+    one.into_iter().chain(
+        value
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str),
+    )
+}
+
+pub(crate) fn fight_node(at: usize) -> String {
+    format!("fight:{at}")
+}
+
+/// Every fact, with who has learned it as a list. An author may write one line.
+fn facts_of(campaign: &Value) -> Vec<Value> {
+    let mut facts: Vec<Value> = rows(campaign, "facts").cloned().collect();
+    for fact in &mut facts {
+        if let Some(line) = fact["known_by"].as_str() {
+            fact["known_by"] = line.split(',').map(str::trim).collect();
+        }
+    }
+    facts
 }
 
 /// What a person's name begins with, which names nobody by itself.
@@ -461,6 +491,19 @@ impl SceneGraph {
 
     /// The same, for a campaign whose `memories` are kept beside it.
     pub(crate) fn recalling(campaign: &Value, memories: Vec<&Value>) -> Self {
+        Self::written(campaign, memories, table_facts::readings(campaign))
+    }
+
+    /// The story alone, without what the rules count: enough for what a seat sees.
+    pub(crate) fn story(campaign: &Value) -> Self {
+        Self::written(campaign, Vec::new(), Default::default())
+    }
+
+    fn written(
+        campaign: &Value,
+        memories: Vec<&Value>,
+        (counts, looks): (Vec<Standing>, Vec<Looks>),
+    ) -> Self {
         let doc = document(campaign);
         let here = text(campaign, "current_location").to_string();
         let seats = scenario_play::seats(campaign);
@@ -479,7 +522,13 @@ impl SceneGraph {
 
         for place in rows(doc, "locations") {
             let id = text(place, "id");
-            node(id, "location", text(place, "name"), json!({}));
+            let been = id == here || names(&progress["visited"]).any(|place| place == id);
+            node(
+                id,
+                "location",
+                text(place, "name"),
+                json!({"visited": been}),
+            );
             for feature in rows(place, "features") {
                 let own = feature_node(id, text(feature, "id"));
                 node(
@@ -491,7 +540,13 @@ impl SceneGraph {
                 edges.push(edge(id, &own, "has_feature"));
             }
             for to in scenario_play::exits_of(campaign, id) {
-                edges.push(edge(id, &to, "leads_to"));
+                let open_to: Vec<&String> = seats
+                    .iter()
+                    .filter(|seat| scenario_play::way_open(campaign, id, &to, seat))
+                    .collect();
+                let mut way = edge(id, &to, "leads_to");
+                way["data"] = json!({ "open_to": open_to });
+                edges.push(way);
             }
         }
         for person in rows(doc, "npcs") {
@@ -500,12 +555,9 @@ impl SceneGraph {
                 true => "",
                 false => scenario_play::stands(campaign, person),
             };
-            node(
-                text(person, "id"),
-                "npc",
-                text(person, "name"),
-                mind(campaign, person, place),
-            );
+            let mut own = mind(campaign, person, place);
+            own["stands"] = json!(scenario_play::stands(campaign, person));
+            node(text(person, "id"), "npc", text(person, "name"), own);
             for (at, thing) in rows(person, "hidden_things").enumerate() {
                 if text(thing, "item").is_empty() {
                     let id = thing_node(text(person, "id"), at);
@@ -529,7 +581,32 @@ impl SceneGraph {
                 );
             }
         }
-        let (counts, looks) = table_facts::readings(campaign);
+        for (at, fight) in rows(doc, "encounters").enumerate() {
+            let down = |row: &Value| {
+                names(&campaign["session"]["journey"]["down"])
+                    .any(|name| name == text(row, "id") || name == text(row, "name"))
+            };
+            let met = |name: &str| names(&progress["met"]).any(|met| met == name);
+            let foes: Vec<Value> = rows(fight, "enemies")
+                .map(|foe| {
+                    let (row, beaten) = scenario_play::foe_row(campaign, fight, foe);
+                    let seen = [text(fight, "id"), text(&row, "id"), text(&row, "name")];
+                    json!({"id": row["id"], "beaten": beaten,
+                        "down": beaten || down(&row),
+                        "met": seen.into_iter().any(met)})
+                })
+                .collect();
+            let beaten = [text(fight, "id"), text(fight, "name")]
+                .iter()
+                .any(|name| names(&progress["defeated"]).any(|down| down == *name));
+            node(
+                &fight_node(at),
+                "fight",
+                text(fight, "name"),
+                json!({"stands": scenario_play::stands(campaign, fight), "beaten": beaten,
+                    "foes": foes}),
+            );
+        }
         for item in rows(doc, "items") {
             let id = text(item, "id");
             node(id, "object", text(item, "name"), json!({}));
@@ -543,8 +620,7 @@ impl SceneGraph {
                     edges.push(edge(&owner, id, relation));
                 }
                 None => {
-                    let at = [text(item, "at"), text(item, "location")];
-                    if let Some(at) = at.into_iter().find(|at| !at.is_empty()) {
+                    if let Some(at) = scenario_play::lies_at(campaign, item) {
                         let mut lies = edge(id, at, "located_at");
                         lies["data"] = json!({"feature": text(item, "feature")});
                         edges.push(lies);
@@ -554,9 +630,12 @@ impl SceneGraph {
         }
         for seat in &seats {
             let list = |key: &str| progress[key][seat.as_str()].clone();
-            let found: Vec<Value> = rows(progress.get("found").unwrap_or(&Value::Null), seat)
-                .cloned()
-                .collect();
+            let found: Vec<&str> = names(&progress["found"][seat.as_str()]).collect();
+            for item in rows(doc, "items") {
+                if scenario_play::item_noticed(campaign, item, seat) {
+                    edges.push(edge(seat, text(item, "id"), "noticed"));
+                }
+            }
             let noticed: Vec<&str> = rows(doc, "items")
                 .filter(|item| {
                     [text(item, "at"), text(item, "location")].contains(&here.as_str())
@@ -568,7 +647,8 @@ impl SceneGraph {
                 .find(|row| row["id"] == seat.as_str())
                 .map_or("", |row| text(row, "name"));
             let scene = json!({"features": found, "revealed": noticed, "threat": !foes.is_empty()});
-            let mut own = json!({"known_places": list("known_places"),
+            let mut own = json!({"known_places": names(&list("known_places")).collect::<Vec<_>>(),
+                "found": found, "journal": list("journal"), "read": list("read"),
                 "scenes": {here.as_str(): scene}});
             let sheet = rows(doc, "party").find(|row| text(row, "id") == seat);
             for key in LOOKS {
@@ -579,6 +659,11 @@ impl SceneGraph {
         for aim in rows(doc, "objectives") {
             let name = text(aim, "name");
             let status = scenario_play::objective_status(campaign, name);
+            for seat in &seats {
+                if scenario_play::pursues(campaign, seat, aim) {
+                    edges.push(edge(seat, &format!("aim:{name}"), "pursues"));
+                }
+            }
             node(
                 &format!("aim:{name}"),
                 "aim",
@@ -603,14 +688,43 @@ impl SceneGraph {
                 "current_location": here,
                 "entities": nodes,
                 "edges": edges,
-                "facts": campaign.get("facts").cloned().unwrap_or(json!([])),
+                "facts": facts_of(campaign),
             }),
             here,
             seats,
             counts,
             looks,
             memories: memories.len(),
+            rules: OnceLock::new(),
         }
+    }
+
+    pub(crate) fn node(&self, id: &str) -> &Value {
+        &self.graph["entities"][id]["data"]
+    }
+
+    pub(crate) fn facts(&self) -> impl Iterator<Item = &Value> {
+        rows(&self.graph, "facts")
+    }
+
+    pub(crate) fn here(&self) -> &str {
+        &self.here
+    }
+
+    pub(crate) fn seats(&self) -> &[String] {
+        &self.seats
+    }
+
+    /// Who has what left, what they carry, and the clocks. Reading the rules is
+    /// slow, so this is done once, when a GM first looks. `campaign` is the one
+    /// that this graph is in step with. A table whose rules cannot be read has none.
+    pub(crate) fn rules(&self, campaign: &Value) -> &Value {
+        self.rules.get_or_init(|| {
+            Some(campaign)
+                .filter(|campaign| campaign["scenario"].is_object())
+                .and_then(|campaign| crate::gm_hand::world(campaign).ok())
+                .unwrap_or_default()
+        })
     }
 
     pub(crate) fn memories(&self) -> usize {
@@ -681,7 +795,7 @@ impl SceneGraph {
         words.join("; ")
     }
 
-    fn known<'a>(
+    pub(crate) fn known<'a>(
         &'a self,
         person: &'a str,
         relation: &'a str,
@@ -689,6 +803,14 @@ impl SceneGraph {
         rows(&self.graph, "edges")
             .filter(move |row| row["src"] == person && row["relation"] == relation)
             .map(|row| (text(row, "dst"), &row["data"]))
+    }
+
+    /// Who has a thing, in sight or out of it.
+    pub(crate) fn holder_of(&self, item: &str) -> Option<&str> {
+        rows(&self.graph, "edges")
+            .filter(|row| row["relation"] == "holds" || row["relation"] == "carries")
+            .find(|row| row["dst"] == item)
+            .map(|row| text(row, "src"))
     }
 
     /// The places a person knows, by id: their home first.
@@ -1152,6 +1274,88 @@ mod tests {
         }
         assert!(graph.reach("ada").contains("oath"));
         assert!(graph.reach("ada").contains("key"));
+    }
+
+    #[test]
+    fn a_screen_shows_what_its_player_reaches() {
+        let mut campaign = village();
+        let shown = |campaign: &Value, seat: &str| {
+            let graph = SceneGraph::of(campaign);
+            let view = graph.view(campaign, seat);
+            let reach = graph.reach(seat);
+            let ids = |list: &Value| -> Vec<String> {
+                let rows = list.as_array().into_iter().flatten();
+                rows.map(|row| text(row, "id").to_string()).collect()
+            };
+            for id in ids(&view["present"])
+                .into_iter()
+                .chain(ids(&view["items"]))
+                .chain(ids(&view["held"]))
+                .chain(ids(&view["places"]))
+            {
+                assert!(
+                    reach.contains(&id),
+                    "{seat} sees {id} and does not reach it"
+                );
+            }
+            (ids(&view["location"]["features"]), ids(&view["items"]))
+        };
+        let (well, door, key) = ("well", "door", "key");
+        assert_eq!(shown(&campaign, "ada").0, [well, door]);
+        assert_eq!(shown(&campaign, "ada").1, [key]);
+        assert_eq!(shown(&campaign, "bram").0, [well]);
+        assert!(shown(&campaign, "bram").1.is_empty());
+        // What one player takes lies there for nobody.
+        campaign["progress"]["held"]["key"] = json!("bram");
+        assert!(shown(&campaign, "ada").1.is_empty());
+    }
+
+    #[test]
+    fn a_fact_kept_for_the_gm_is_told_to_nobody() {
+        let mut campaign = village();
+        campaign["facts"] = json!([
+            {"id": "plot", "text": "The mayor is a ghost.", "known_by": ["ada", "bram"],
+             "gm_only": true},
+            {"id": "toll", "text": "The bridge has a toll.", "known_by": "ada, bram"}]);
+        let graph = SceneGraph::of(&campaign);
+        let shared = graph.shared(&campaign);
+        let told: Vec<&str> = rows(&shared, "facts").map(|row| text(row, "id")).collect();
+        assert_eq!(told, ["toll"]);
+        let hidden = graph.unspoken(&campaign);
+        assert!(
+            hidden.contains(&"mayor is a ghost".to_string()),
+            "{hidden:?}"
+        );
+        // A line of names is read as a list of who knows it.
+        assert!(graph.reach("bram").contains("toll"));
+    }
+
+    #[test]
+    fn a_downed_foe_shows_its_health_once_it_is_defeated() {
+        let mut campaign = village();
+        campaign["scenario"]["encounters"][0]["enemies"][0]["hp"] = json!(7);
+        campaign["progress"]["met"] = json!(["wolves"]);
+        campaign["session"] = json!({"journey": {"down": ["wolf"]}});
+        let look = |campaign: &Value| {
+            let graph = SceneGraph::of(campaign);
+            let card = graph.codex(campaign, "ada")["enemies"][0].clone();
+            let scene = crate::gm_desk::table_scene(campaign, &graph);
+            let wolf = rows(&scene, "entities").find(|row| row["id"] == "wolf");
+            (card["hp"].clone(), wolf.unwrap()["alive"].clone())
+        };
+        assert_eq!(look(&campaign), (Value::Null, json!(false)));
+        campaign["progress"]["defeated"] = json!(["wolf"]);
+        assert_eq!(look(&campaign), (json!(7), json!(false)));
+    }
+
+    #[test]
+    fn what_was_used_up_lies_nowhere() {
+        let mut campaign = village();
+        campaign["scenario"]["play"] = json!({"items": [{"id": "key"}]});
+        campaign["session"] = json!({"journey": {"opened": ["item:key"], "items": []}});
+        let graph = SceneGraph::of(&campaign);
+        assert!(graph.known("key", "located_at").next().is_none());
+        assert_eq!(graph.view(&campaign, "ada")["items"], json!([]));
     }
 
     #[test]
