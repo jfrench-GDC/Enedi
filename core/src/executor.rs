@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 mod journey;
+mod questions;
 pub(crate) use journey::FOE_WAITS;
 
 type Obj = Map<String, Value>;
@@ -221,6 +222,8 @@ struct Runner {
     revealed: bool,
     resources: Obj,
     seats: Vec<String>,
+    /// Who sits where, when a rule names a seat by its place.
+    seating: Value,
     profile: Obj,
     tracks: Obj,
     procedures: Obj,
@@ -1065,13 +1068,10 @@ fn check_live_pause(
     if pause["kind"] == "waiting_roll" {
         return Err("Waiting for the roll".into());
     }
-    if pause
-        .get("participants")
-        .and_then(Value::as_array)
-        .is_some_and(|seats| seats.len() >= 2)
-    {
+    if crate::questions::together(pause) {
         return check_simultaneous_pause(pause, command, choice, kind);
     }
+    crate::questions::require_seat(pause, command, choice)?;
     if pause["kind"] != "waiting_reaction" {
         return Ok(());
     }
@@ -1427,11 +1427,7 @@ pub fn resume_value(
             .map(Vec::len)
             .unwrap_or(0)
     );
-    if pause
-        .get("participants")
-        .and_then(Value::as_array)
-        .is_some_and(|seats| seats.len() >= 2)
-    {
+    if crate::questions::together(&pause) {
         let answered = pause
             .get("answers")
             .and_then(Value::as_object)
@@ -1461,12 +1457,7 @@ pub fn resume_value(
         return runner.cancel_window(choice);
     }
     if !runner.stack.is_empty() && !choice.is_null() {
-        if runner
-            .pause
-            .get("participants")
-            .and_then(Value::as_array)
-            .is_some_and(|seats| seats.len() >= 2)
-        {
+        if crate::questions::together(&runner.pause) {
             return runner.resume_simultaneous(choice.clone());
         }
         // A before or after window accepts play or pass from its one seat.
@@ -1608,6 +1599,7 @@ impl Runner {
                     .collect()
             })
             .unwrap_or_default();
+        runner.seating = data["seating"].clone();
         runner.effects = data
             .get("effects")
             .and_then(Value::as_array)
@@ -1792,6 +1784,7 @@ impl Runner {
             revealed: false,
             resources,
             seats: vec![],
+            seating: Value::Null,
             profile,
             tracks,
             procedures,
@@ -2383,12 +2376,16 @@ impl Runner {
 
     fn perform(&mut self, op: &str, step: &Value) -> Result<&'static str, String> {
         match op {
+            "adjust" | "advance" | "condition" if step["target"]["asked"].is_string() => {
+                self.for_each_answer(op, step)
+            }
             "roll" => self.op_roll(step),
             "read" => self.op_read(step),
             "compare" => self.op_compare(step),
             "set" => self.op_set(step),
             "adjust" => self.op_adjust(step),
             "condition" => self.op_condition(step),
+            "choice" if step["ask"].is_object() => self.op_ask(step),
             "choice" => self.op_choice(step),
             "wait" => self.op_wait(step),
             "call" => self.op_call(step),
@@ -3207,7 +3204,7 @@ impl Runner {
                 }
             }
         }
-        if simultaneous_seats(step).len() >= 2 {
+        if crate::questions::together(step) {
             let raw = self.mem_get(&key, "value").cloned().unwrap_or(Value::Null);
             let answers = raw.get("answers").cloned().unwrap_or(raw);
             if let Some(name) = step.get("as").and_then(Value::as_str) {
@@ -5233,6 +5230,9 @@ impl Runner {
         if let Some(fact) = object.get("fact") {
             return Ok(json!(fact_known(&self.facts, fact)));
         }
+        if object.contains_key("asked") {
+            return Ok(json!(self.answered(node).len()));
+        }
         Ok(node.clone())
     }
 
@@ -6032,8 +6032,11 @@ impl Runner {
             "participant": step.get("participant").cloned().unwrap_or(Value::Null),
             "key": key
         });
-        if seats.len() >= 2 {
+        if crate::questions::together(step) {
             pause["participants"] = json!(seats);
+            if step["chosen"] == true {
+                pause["chosen"] = json!(true);
+            }
             pause["answers"] = json!({});
             pause["prompt"] = step
                 .get("prompt")
@@ -6084,6 +6087,11 @@ impl Runner {
         if picked.is_null() {
             return Err("Unknown option".into());
         }
+        // A rule chose these seats, and later steps look for the answer by its id.
+        let picked = match pause["chosen"] == true {
+            true => choice.get("option").cloned().unwrap_or(picked),
+            false => picked,
+        };
         answers.insert(seat, picked);
         let key = self
             .stack
@@ -6498,6 +6506,9 @@ impl Runner {
         }
         if !self.seats.is_empty() {
             session["seats"] = json!(self.seats);
+        }
+        if !self.seating.is_null() {
+            session["seating"] = self.seating.clone();
         }
         if json!(self.cards) != crate::piles::seed_cards(&self.doc) {
             session["cards"] = json!(self.cards);

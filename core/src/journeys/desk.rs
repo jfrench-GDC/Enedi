@@ -2,6 +2,7 @@
 //! and submits the same commands a live table submits, so the opening hand,
 //! the offers and every result are the ones players will get.
 use super::expand;
+use crate::questions;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -86,10 +87,17 @@ impl Desk {
         &self.people
     }
 
-    /// The seat that has a question open.
+    /// The seat that has a question open. When a rule put it to other seats, the
+    /// first of them that has not answered.
     pub fn asking(&self) -> Option<&str> {
-        self.open.as_ref()?;
-        self.asked["actor"].as_str()
+        let pause = &self.open.as_ref()?["pause"];
+        let acting = self.asked["actor"].as_str();
+        if questions::waits_for(pause, "").is_none() {
+            return acting;
+        }
+        self.seats()
+            .into_iter()
+            .find(|seat| questions::waits_for(pause, seat) == Some(true))
     }
 
     fn place(&self, person: &Person) -> String {
@@ -199,7 +207,7 @@ impl Desk {
             "journeys": self.document["journeys"], "journey": self.journey(),
         });
         if let Some(open) = &self.open {
-            view["pending"] = json!({"decision": "try", "actor": self.asked["actor"],
+            view["pending"] = json!({"decision": "try", "actor": self.asking(),
                 "pause": open["pause"]});
         }
         view
@@ -350,17 +358,24 @@ impl Desk {
                     .and_then(|at| Some(json!({"option": options?.get(at)?["id"]})))
                     .ok_or("Resolve the open choice before another action")?
             };
-            if self.asked["actor"] != actor {
-                return Err("Waiting for the acting player".into());
+            match questions::waits_for(&open["pause"], actor) {
+                Some(false) => return Err("Waiting for another player".into()),
+                None if self.asked["actor"] != actor => {
+                    return Err("Waiting for the acting player".into())
+                }
+                _ => {}
             }
+            // What happens next still happens to whoever began the action.
+            let acting = self.asked["actor"].as_str().unwrap_or(actor).to_owned();
             let mut session = open;
             session["document"] = self.document.clone();
-            let mut command = json!({"schema": 1, "type": "answer",
+            let mut command = json!({"schema": 1, "type": "answer", "actor": actor,
                 "choice": choice, "facts": facts});
+            command["choice"]["actor"] = json!(actor);
             if self.asked["target"].is_string() {
-                command["view"] = self.view(actor);
+                command["view"] = self.view(&acting);
             }
-            return self.apply(session, command, actor);
+            return self.apply(session, command, &acting);
         }
         if action == "end-turn" {
             let command = json!({"schema": 1, "type": "end_turn", "facts": facts});

@@ -4285,7 +4285,9 @@ fn step_controls(s: &Studio, k: &Kit, at: usize, step: &Value) -> El {
         }
         "choice" => {
             // A player who writes or picks from their own things answers alone.
-            if !matches!(step["type"].as_str(), Some("text" | "card" | "face")) {
+            if step["ask"].is_null()
+                && !matches!(step["type"].as_str(), Some("text" | "card" | "face"))
+            {
                 panel = panel.child(choice_seats(s, k, at, step));
             }
         }

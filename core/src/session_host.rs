@@ -842,7 +842,15 @@ fn apply_attached(
         let actor = seen["actor"].as_str().unwrap_or("").to_string();
         let target = seen["target"].as_str().unwrap_or("").to_string();
         if campaign["scenario"].is_object() && scenario_play::seats(campaign).contains(&actor) {
-            match seat_view::command_view(campaign, &actor, &target) {
+            // An answer may come from another seat. What the action may still reach
+            // is checked for the character whose action it is.
+            let asker = campaign["pending"]["session"]["pause"]
+                .is_object()
+                .then(|| crate::questions::asker(&campaign["pending"]["session"]))
+                .flatten()
+                .filter(|_| seen["type"] == "answer")
+                .unwrap_or(&actor);
+            match seat_view::command_view(campaign, asker, &target) {
                 Ok(view) => seen["view"] = view,
                 Err(err) => {
                     return keep_refusal(state, campaign_id, &session, &command, &seen, err)
@@ -2138,11 +2146,11 @@ fn learner(campaign: &Value, session: &Value, command: &Value) -> Option<String>
 /// once names nobody here, and the pause lists them.
 fn asked_seat(session: &Value) -> Value {
     let pause = &session["pause"];
-    if pause["participants"]
-        .as_array()
-        .is_some_and(|seats| seats.len() > 1)
-    {
+    if crate::questions::together(pause) {
         return json!("");
+    }
+    if let Some(seat) = crate::questions::asked(pause) {
+        return json!(seat);
     }
     // The step can name its player, or only say that a player answers. The
     // question is then for whoever is acting, innermost rule first.
@@ -2205,6 +2213,9 @@ fn prompt_for(campaign: &Value, seat: &str, role: &str) -> Option<Value> {
             .or_else(|| pause.get("actor").and_then(Value::as_str))
             .unwrap_or("");
         if !actor.is_empty() && actor != seat {
+            return None;
+        }
+        if crate::questions::waits_for(pause, seat) == Some(false) {
             return None;
         }
     }
@@ -2784,6 +2795,7 @@ fn visible_result(applied: &Value, campaign: &Value, seat: &str, role: &str) -> 
     let catalog = fact_catalog(campaign, applied);
     let mut result = redact_value(applied, seat, &catalog);
     hide_gm_pause(&mut result);
+    crate::questions::hide(&mut result, seat);
     hide_piles(&mut result, campaign, seat);
     if let Some(all) = result.as_object_mut() {
         all.remove("rolled");
@@ -2909,6 +2921,7 @@ pub(crate) fn project_campaign(campaign: &Value, seat: &str, role: &str) -> Valu
     let campaign = &campaign;
     let catalog = fact_catalog(campaign, campaign);
     let mut view = redact_value(campaign, seat, &catalog);
+    crate::questions::hide(&mut view, seat);
     hide_piles(&mut view, campaign, seat);
     scenario_play::redact(&mut view, campaign, seat);
     view

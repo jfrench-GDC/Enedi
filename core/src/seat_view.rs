@@ -291,6 +291,10 @@ pub fn session(campaign: &Value, session: &Value) -> Result<Value, String> {
     if !session["document"]["journeys"].is_null() {
         session["journey"] = journey(campaign, &session, &people(campaign));
     }
+    if crate::questions::used(&session["document"]) {
+        let seats = scenario_play::seats(campaign);
+        session["seating"] = crate::seats::seating(&session["seating"], &seats);
+    }
     Ok(session)
 }
 

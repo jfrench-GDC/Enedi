@@ -191,6 +191,7 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
             .as_object()
             .is_some_and(|rows| rows.contains_key(&actor));
         let acting = pending.get("actor").and_then(Value::as_str) == Some(actor.as_str());
+        let acting = crate::questions::waits_for(&pause, &actor).unwrap_or(acting);
         if (acting && !voted) || simultaneous {
             let pause = pending.get("pause").cloned().unwrap_or(json!({}));
             if pause.get("kind").and_then(Value::as_str) == Some("waiting_reaction") {
@@ -362,6 +363,7 @@ pub(crate) fn target_use(doc: &Value, row: &Value) -> TargetUse {
                     usage.another = true;
                 }
                 if (matches!(op, Some("advance" | "condition")) && node["target"] == "other")
+                    || (op == Some("choice") && node["ask"]["who"] == "target")
                     || node["ref"]
                         .as_str()
                         .is_some_and(|r| r.starts_with("aim.zone."))
@@ -513,7 +515,8 @@ fn cancel_row(pending: Option<&Value>, actor: &str) -> Option<Value> {
 
 fn blocked(view: &Value, actor: &str, row: &Value) -> Result<String, String> {
     if let Some(pending) = view.get("pending").filter(|row| row.is_object()) {
-        return Ok(waiting(pending, actor));
+        let others = crate::questions::waiting(&pending["pause"], actor, &view["seats"]);
+        return Ok(others.unwrap_or_else(|| waiting(pending, actor)));
     }
     let present = view.get("present") == Some(&json!(true));
     let alive = view.get("alive") == Some(&json!(true));
@@ -915,7 +918,7 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
             match step.get("target") {
                 None | Some(Value::Null) => {}
                 Some(target) if target == "self" || target == "party" => {}
-                Some(target) if target == "other" => {
+                Some(target) if target == "other" || target["asked"].is_string() => {
                     let (field, section) = if op == "advance" {
                         ("track", "tracks")
                     } else if step.get("track").is_none() {
@@ -1092,7 +1095,7 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
             match step.get("target") {
                 None | Some(Value::Null) => {}
                 Some(target) if target == "self" => {}
-                Some(target) if target == "other" => {
+                Some(target) if target == "other" || target["asked"].is_string() => {
                     let id = text(step.get("id").or_else(|| step.get("as")));
                     if !permits_other_condition(&view["condition_meta"], &id) {
                         return Err("This condition cannot be changed by another seat".into());

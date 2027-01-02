@@ -549,7 +549,7 @@ pub(crate) fn sheet_marks(creation: &Value) -> Vec<String> {
 
 /// Change what a question's answers give, and give each a value that fits.
 /// `pile` is where a picked card comes from.
-fn answer_with(step: &mut serde_json::Map<String, Value>, kind: &str, pile: &str) {
+pub(super) fn answer_with(step: &mut serde_json::Map<String, Value>, kind: &str, pile: &str) {
     let was = step.get("type").and_then(Value::as_str);
     let was = was.unwrap_or("boolean").to_owned();
     let was = was.as_str();
@@ -580,6 +580,10 @@ fn answer_with(step: &mut serde_json::Map<String, Value>, kind: &str, pile: &str
         // These are the acting player's own to give.
         for key in ["participant", "participants", "external"] {
             step.remove(key);
+        }
+        if let Some(ask) = step.get_mut("ask").and_then(Value::as_object_mut) {
+            // The answer that stood for nobody is no longer one of these.
+            ask.remove("none");
         }
         if kind == "text" {
             step.remove("options");
@@ -1159,8 +1163,10 @@ impl Editor<'_> {
                 )
             }
             ("condition", "id") => self.condition(site, now.as_str().unwrap_or(""), known),
-            ("condition", "target") => self.permitted(site, step, "conditions", "id", "condition"),
-            ("advance", "target") => self.permitted(site, step, "tracks", "track", "track"),
+            ("condition", "target") => {
+                self.permitted(site, step, known, "conditions", "id", "condition")
+            }
+            ("advance", "target") => self.permitted(site, step, known, "tracks", "track", "track"),
             ("condition" | "effect", "duration") => {
                 self.lasting(site, now, through(step, "op") == "condition")
             }
@@ -1199,36 +1205,7 @@ impl Editor<'_> {
                 }
                 panel
             }
-            ("choice", "participant") => {
-                let place = site.clone();
-                chooser(
-                    self.s,
-                    self.k,
-                    &at,
-                    label,
-                    &choices(&[("", "The acting player"), ("gm", "The GM")]),
-                    now.as_str().unwrap_or(""),
-                    move |s, who| {
-                        place.edit(s, |step| {
-                            let Some(row) = step.as_object_mut() else {
-                                return;
-                            };
-                            if who == "gm" {
-                                row.insert("participant".into(), json!("gm"));
-                                row.insert("type".into(), json!("number"));
-                                row.remove("participants");
-                                row.insert(
-                                    "external".into(),
-                                    json!({"domain": {"type": "integer", "min": 0, "max": 20}}),
-                                );
-                            } else {
-                                row.remove("participant");
-                                row.remove("external");
-                            }
-                        })
-                    },
-                )
-            }
+            ("choice", "participant") => self.who_is_asked(site, step, known),
             ("choice", "options") => self.answers(site, step, known),
             ("pool", "gives") => self.gives(site, now),
             ("call", "inputs") => self.passed(site, step, known),
@@ -1431,10 +1408,12 @@ impl Editor<'_> {
     }
 
     /// Self or another character, with the permission that a shared change needs.
+    #[allow(clippy::too_many_arguments)]
     fn permitted(
         &self,
         site: &Site,
         step: &Value,
+        known: &Bindings,
         group: &'static str,
         field: &str,
         noun: &str,
@@ -1444,30 +1423,24 @@ impl Editor<'_> {
         let allowed = row.is_some_and(|row| row["other_write"] == true);
         // A track the whole table shares has no other owner to choose.
         let own = group == "conditions" || row.is_some_and(|row| row["owner"] == "personal");
-        let other = step["target"] == "other";
+        let held = Self::target_key(step);
+        let other = held == "other";
         let mut targets = choices(&[("self", "The acting character")]);
         if (allowed && own) || other {
             targets.push(("other".into(), "The selected other character".into()));
         }
-        let place = site.clone();
+        if (allowed && own) || held != "self" {
+            targets.extend(self.answerers(known));
+        }
+        let (place, write) = (site.clone(), self.target_node(known));
         let mut panel = column().child(chooser(
             self.s,
             self.k,
             &site.key("target"),
             &format!("Whose {noun}"),
             &targets,
-            if other { "other" } else { "self" },
-            move |s, pick| {
-                place.put(
-                    s,
-                    "target",
-                    if pick == "other" {
-                        json!("other")
-                    } else {
-                        Value::Null
-                    },
-                )
-            },
+            &held,
+            move |s, pick| place.put(s, "target", write(pick)),
         ));
         if row.is_none() || !own {
             return panel;
@@ -1603,7 +1576,7 @@ impl Editor<'_> {
             .as_array()
             .map(Vec::as_slice)
             .unwrap_or_default();
-        if step["participants"].is_null() {
+        if !super::turns::together(step) {
             let place = site.clone();
             let pile = self.definitions("zones").next().map(pid);
             let pile = pile.unwrap_or_default();
@@ -1862,7 +1835,7 @@ impl Editor<'_> {
     /// When an answer is offered. Players who answer together all see the same ones.
     fn offered(&self, at: &Site, step: &Value, option: &Value, known: &Bindings) -> El {
         let mut panel = column();
-        if !step["participants"].is_null() {
+        if super::turns::together(step) {
             return panel;
         }
         let (now, place) = (&option["when"], at.clone());
@@ -2010,7 +1983,7 @@ fn plain(label: String, kind: &'static str) -> Binding {
 
 impl Site {
     /// Set one field, or leave it out when there is nothing to say.
-    fn put(&self, s: &mut Studio, field: &str, value: Value) {
+    pub(super) fn put(&self, s: &mut Studio, field: &str, value: Value) {
         self.edit(s, |node| {
             if let Some(row) = node.as_object_mut() {
                 if value.is_null() {
@@ -2082,7 +2055,7 @@ mod tests {
             "set" => &["as", "label", "name", "value", "type"],
             "adjust" => &["resource", "by", "amount", "set", "target"],
             "advance" => &["track", "amount"],
-            "choice" => &["type", "write", "participants", "prompt", "external"],
+            "choice" => &["type", "write", "participants", "prompt", "external", "ask"],
             "wait" => &["kind", "procedure", "optional"],
             "call" => &["procedure"],
             "branch" => &["when", "then", "else"],

@@ -930,7 +930,9 @@ fn step_targets(
     for (index, step) in steps.iter().enumerate() {
         let at = format!("{path}.{index}");
         match step["op"].as_str() {
-            Some("condition") if step["target"] == "other" => {
+            Some("condition")
+                if step["target"] == "other" || step["target"]["asked"].is_string() =>
+            {
                 let id = step["id"].as_str().or(step["as"].as_str()).unwrap_or("");
                 if !crate::offers::permits_other_condition(&document["conditions"], id) {
                     diags.push(diag(
@@ -1282,6 +1284,23 @@ fn walk_steps(
                     env.insert(name.to_string(), "entity".into());
                     assigned.insert(name.to_string());
                 }
+                if step.get("ask").is_some() {
+                    for (field, text) in crate::questions::faults(step) {
+                        diags.push(diag(&format!("{at}.{field}"), text));
+                    }
+                    if let Some(rule) = step["ask"].get("when") {
+                        value_type(rule, env, &format!("{at}.ask.when"), diags);
+                    }
+                    if let Some(name) = step["as"].as_str() {
+                        if crate::seats::several(step["ask"]["who"].as_str().unwrap_or("")) {
+                            env.insert(name.to_string(), crate::questions::ANSWERS.into());
+                        }
+                        env.insert(
+                            crate::questions::ledger(name),
+                            crate::questions::ANSWERS.into(),
+                        );
+                    }
+                }
                 if step.get("participants").is_some_and(|seats| {
                     seats.as_array().is_none_or(|rows| {
                         rows.len() < 2
@@ -1476,7 +1495,13 @@ fn walk_steps(
                 }
             }
             "adjust" | "advance" => {
-                if step.get("target").and_then(Value::as_str) == Some("other") {
+                if let Some(text) = (step["target"]["asked"].is_string())
+                    .then(|| crate::questions::unread(&step["target"], env))
+                    .flatten()
+                {
+                    diags.push(diag(&format!("{at}.target"), text));
+                }
+                if step["target"] == "other" || step["target"]["asked"].is_string() {
                     let (kind, defined) = if op == "advance" {
                         ("track", tracks)
                     } else {
@@ -1532,6 +1557,11 @@ fn walk_steps(
                     if !(op == "advance" && is_int(amount)) {
                         value_type(amount, env, &format!("{at}.amount"), diags);
                     }
+                }
+            }
+            "condition" if step["target"]["asked"].is_string() => {
+                if let Some(text) = crate::questions::unread(&step["target"], env) {
+                    diags.push(diag(&format!("{at}.target"), text));
                 }
             }
             "reroll" => {
@@ -1747,6 +1777,12 @@ fn value_type(
             return "number".into();
         }
         return kind.clone();
+    }
+    if map.contains_key("asked") {
+        if let Some(text) = crate::questions::unread(node, env) {
+            diags.push(diag(path, text));
+        }
+        return "number".into();
     }
     if map.contains_key("read") {
         let roll = map.get("read").and_then(Value::as_str).unwrap_or("");
@@ -2004,6 +2040,7 @@ pub fn step_keys(op: &str) -> Vec<&'static str> {
             "external",
             "name_as",
             "write",
+            "ask",
         ],
         "wait" => &["kind", "procedure", "optional", "prompt"],
         "call" => &["procedure", "inputs", "max_depth"],
