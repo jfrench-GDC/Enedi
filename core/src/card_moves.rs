@@ -32,24 +32,39 @@ pub fn plain(mut card: Value) -> Value {
     card
 }
 
+/// A picked card's own handle, and the card it is a copy of.
+fn named(row: &Value) -> (&str, &str) {
+    let handle = row["id"].as_str().unwrap_or("");
+    (handle, row["value"].as_str().unwrap_or(handle))
+}
+
 /// Take the picked cards out of a pile, in the order they were picked. Two copies
 /// of a card are told apart by the handle each was picked with.
 pub fn take(pile: &mut Vec<Value>, picked: &[&Value]) -> Result<Vec<Value>, String> {
-    let mut places = Vec::new();
+    // Each copy by its own handle first, so that a stand-in never takes one of them.
+    let mut places: Vec<Option<usize>> = Vec::new();
     for row in picked {
-        let handle = row["id"].as_str().unwrap_or("");
-        let value = row["value"].as_str().unwrap_or(handle);
+        let (handle, value) = named(row);
         let copy = handle
             .strip_prefix(value)
             .and_then(|rest| rest.strip_prefix('#'));
         let copy: usize = copy.and_then(|copy| copy.parse().ok()).unwrap_or(1);
-        let mut same = pile
-            .iter()
-            .enumerate()
-            .filter(|(_, card)| card_id(card) == value);
-        let place = same.nth(copy.max(1) - 1).map(|(at, _)| at);
-        places.push(place.ok_or("That card is no longer there")?);
+        let place = (0..pile.len())
+            .filter(|at| card_id(&pile[*at]) == value)
+            .nth(copy.max(1) - 1);
+        places.push(place.filter(|at| !places.contains(&Some(*at))));
     }
+    // A pile can have lost a copy since, and then another copy stands for it.
+    for (at, row) in picked.iter().enumerate() {
+        if places[at].is_none() {
+            let (_, value) = named(row);
+            let free = (0..pile.len())
+                .filter(|place| !places.contains(&Some(*place)))
+                .find(|place| card_id(&pile[*place]) == value);
+            places[at] = Some(free.ok_or("That card is no longer there")?);
+        }
+    }
+    let places: Vec<usize> = places.into_iter().flatten().collect();
     let cards = places.iter().map(|at| pile[*at].clone()).collect();
     let mut at = 0;
     pile.retain(|_| {
@@ -183,6 +198,19 @@ mod tests {
         assert_eq!(taken, [worn, json!("hat")]);
         assert_eq!(pile, [json!("coat")]);
         assert!(take(&mut pile, &[&hat]).is_err());
+    }
+
+    #[test]
+    fn another_copy_stands_in_for_one_that_has_gone() {
+        let coat = |id: &str| json!({"id": id, "value": "coat"});
+        let mut pile = vec![json!("hat"), json!("coat")];
+        assert_eq!(take(&mut pile, &[&coat("coat#2")]).unwrap(), ["coat"]);
+        assert!(take(&mut pile, &[&coat("coat#2")]).is_err());
+        let worn = json!({"id": "coat", "exhausted": true});
+        let mut pile = vec![json!("coat"), worn.clone()];
+        let taken = take(&mut pile, &[&coat("coat#3"), &coat("coat")]).unwrap();
+        assert_eq!(taken, [worn, json!("coat")]);
+        assert!(pile.is_empty());
     }
 
     #[test]
