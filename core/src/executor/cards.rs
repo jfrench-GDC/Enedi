@@ -98,7 +98,7 @@ impl Runner {
         let key = piles::stored_key(&self.doc, &self.zones, zone, actor);
         let pile = self.zones.get_mut(&key).and_then(Value::as_array_mut);
         if let Some(top) = pile.and_then(|pile| pile.last_mut()) {
-            *top = json!(card_id(top));
+            card_columns::turn_up(top);
         }
     }
 
@@ -400,10 +400,6 @@ impl Runner {
                     if self.pile_full(&to, &seat) {
                         return Err("There is no room there for those cards".into());
                     }
-                    let card = match step["down"] == true {
-                        true => json!({"id": card_id(&card), "down": true}),
-                        false => card,
-                    };
                     match unseen {
                         true => self.record_unseen(&from, &to, &card),
                         false => self.record_zone(&from, &to, &card),
@@ -412,6 +408,10 @@ impl Runner {
                     let own = piles::zone_meta(&self.doc, &to).is_some_and(piles::personal);
                     let card = match own && !card_ties::in_play(&self.doc, &to) {
                         true => card_ties::home(card, &seat),
+                        false => card,
+                    };
+                    let card = match step["down"] == true {
+                        true => card_columns::turn_down(card),
                         false => card,
                     };
                     self.put_in(&dest, card);

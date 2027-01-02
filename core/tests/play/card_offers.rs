@@ -62,6 +62,16 @@ fn market(more: Value) -> Value {
                 none.clone()
             ),
             action(
+                "tug",
+                json!([{"op": "pull", "from": "row", "to": "waste", "count": {"lit": 1}, "empty": "stop"}]),
+                none.clone()
+            ),
+            action(
+                "push",
+                json!([{"op": "slide", "of": "tokens", "way": "up", "by": {"lit": 1}}]),
+                none.clone()
+            ),
+            action(
                 "dig",
                 json!([
                     select("zone.pyramid", none.clone()),
@@ -175,6 +185,25 @@ fn a_pair_leaves_together_and_only_its_place_is_filled() {
         "acde",
         "the row closes and fills by itself"
     );
+    table.proof();
+}
+
+#[test]
+fn an_offer_fills_whichever_step_took_the_card() {
+    let mut market = market(json!({}));
+    let offers = market.to_string().replace(
+        r#""id":"tokens","pile":"tokens""#,
+        r#""id":"tokens","auto":true,"out":"used","pile":"tokens""#,
+    );
+    market = serde_json::from_str(&offers).unwrap();
+    let table = two_seats(&market);
+    table.play("open", "ada", json!({}));
+    table.play("tug", "ada", json!({}));
+    assert_eq!(shared(&table, "row"), "bcde");
+    assert_eq!(shared(&table, "waste"), "aa");
+    table.play("push", "ada", json!({}));
+    assert_eq!(shared(&table, "tokens"), "ffgh");
+    assert_eq!(shared(&table, "used"), "cdei");
     table.proof();
 }
 

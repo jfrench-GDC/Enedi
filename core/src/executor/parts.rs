@@ -39,6 +39,7 @@ impl Runner {
             self.mem_remove(&key, "now");
             if let Some(row) = picked.get(at) {
                 self.put_away(row, &from, &dest, &actor)?;
+                self.settle_offers(&[&from, &dest]);
             }
         }
         let used: Vec<(usize, String)> = self
@@ -127,6 +128,7 @@ impl Runner {
                 self.put_away(row, from, to, actor)?;
             }
         }
+        self.settle_offers(&[from, to]);
         self.mem_remove(key, "value");
         self.mem_set(key, "phase", json!("done"));
         Ok("next")
@@ -182,6 +184,8 @@ impl Runner {
             let count = json!(count);
             self.bind(name, count, "number", "procedure", "temporary", "public");
         }
+        let from = json_str(&step["from"]);
+        self.settle_offers(&[&zone, &from, &out]);
         Ok("next")
     }
 
@@ -227,6 +231,7 @@ impl Runner {
             let kept = json!({"op": "pull", "as": step["as"], "from": format!("zone.{to}")});
             self.keep_picked(&kept, rows);
         }
+        self.settle_offers(&[&from, &to]);
         Ok("next")
     }
 

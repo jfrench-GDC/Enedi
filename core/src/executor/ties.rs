@@ -35,7 +35,10 @@ impl Runner {
                 );
             };
             if sort == "under" {
-                for (host, card) in card_ties::layers(pile) {
+                // Nobody is told what lies under a card that is face down.
+                let hidden = |host: &Value| crate::card_columns::down(host);
+                let layers = card_ties::layers(pile).into_iter();
+                for (host, card) in layers.filter(|(host, _)| !hidden(host)) {
                     add(card, format!("{} under {}", name(card), name(host)), None);
                 }
                 continue;
@@ -128,6 +131,7 @@ impl Runner {
             let host = host.ok_or("The card to put them with is no longer there")?;
             *host = card_ties::attach(&live, host, card, &how, side)?;
         }
+        self.settle_offers(&[&from, &to]);
         Ok("next")
     }
 }

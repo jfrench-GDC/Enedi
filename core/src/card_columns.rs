@@ -28,6 +28,25 @@ pub fn down(card: &Value) -> bool {
     card["down"] == true
 }
 
+/// A card laid face down. What else play wrote on it stays.
+pub fn turn_down(mut card: Value) -> Value {
+    if !card.is_object() {
+        card = json!({"id": card_id(&card)});
+    }
+    card["down"] = json!(true);
+    card
+}
+
+/// Turn a card up that lay face down. A card that lay open stays as it is.
+pub fn turn_up(card: &mut Value) {
+    let Some(row) = card.as_object_mut() else {
+        return;
+    };
+    if row.remove("down").is_some() && row.len() == 1 {
+        *card = json!(card_id(card));
+    }
+}
+
 /// A pile as somebody sees it who may not look under its cards. A card that lies face
 /// down keeps its place and nothing else.
 pub fn veiled(cards: &Value) -> Value {
@@ -461,5 +480,19 @@ mod tests {
                 "{field}: {found:?}"
             );
         }
+    }
+
+    #[test]
+    fn turning_a_card_keeps_what_play_wrote_on_it() {
+        let host = json!({"id": "tree", "owner": "ada", "with": ["pair"]});
+        let mut card = turn_down(host.clone());
+        assert!(down(&card) && card["with"] == host["with"]);
+        turn_up(&mut card);
+        assert_eq!(card, host);
+        turn_up(&mut card);
+        assert_eq!(card, host, "a card that lay open stays as it is");
+        let mut plain = turn_down(json!("sun"));
+        turn_up(&mut plain);
+        assert_eq!(plain, "sun");
     }
 }

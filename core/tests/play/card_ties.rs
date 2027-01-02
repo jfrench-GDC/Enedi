@@ -121,6 +121,27 @@ fn garden(more: Value) -> Value {
                 ]),
                 none.clone()
             ),
+            action(
+                "graft",
+                attach("tuck", "stand", "zone.stand", none.clone()),
+                none.clone()
+            ),
+            action(
+                "bury",
+                json!([
+                    select("card", "zone.front"),
+                    send("card", "front", "pit", json!({"down": true}))
+                ]),
+                none.clone()
+            ),
+            action(
+                "dig",
+                json!([
+                    select("card", "under.pit"),
+                    send("card", "pit", "hand", none.clone())
+                ]),
+                none.clone()
+            ),
             action("blink", blink(true), none.clone()),
             action("aim", blink(false), none),
         ]),
@@ -135,8 +156,12 @@ fn garden(more: Value) -> Value {
                 {"id": "bear", "label": "Bear", "icons": {"bite": 5}},
                 {"id": "stone", "label": "Stone", "icons": {"host": 1}},
             ], "zones": [zone("hand", "owner", all), zone("front", "public", json!({})),
-                zone("gone", "public", json!({}))],
-            "in_play": [{"id": "play", "label": "In play", "piles": ["front"], "joins": [
+                zone("gone", "public", json!({})),
+                {"id": "pit", "owner": "shared", "visibility": "public", "initial": []},
+                {"id": "stand", "owner": "shared", "visibility": "public", "initial": ["pair"]},
+                {"id": "shed", "owner": "shared", "visibility": "gm", "initial": ["pup"]}],
+            "offers": [{"id": "stand", "pile": "stand", "from": "shed", "size": 1, "auto": true}],
+            "in_play": [{"id": "play", "label": "In play", "piles": ["front", "pit"], "joins": [
                 {"id": "tuck", "label": "Tucked", "host": "host", "card": "small", "most": 1},
                 {"id": "grow", "label": "Grown", "over": true, "same": true, "shows": ["bark"]},
             ]}]}),
@@ -226,6 +251,27 @@ fn cards_lie_under_others_and_part_when_they_leave() {
     assert_eq!(ids(&table, "hand", "ada"), ["pair"]);
     assert_eq!(ids(&table, "front", "ada"), ["tree"]);
     table.proof();
+}
+
+#[test]
+fn a_card_turned_down_in_play_keeps_what_lies_under_it() {
+    let table = two_seats(&garden(json!({})));
+    act(&table, "ada", "play", &["tree"]);
+    act(&table, "ada", "graft", &["pair", "tree"]);
+    let stand = table.state()["zones"]["stand"].clone();
+    assert_eq!(stand, json!(["pup"]), "the offer filled by itself");
+    act(&table, "ada", "bury", &["tree"]);
+    table.reload();
+    let pile = table.state()["zones"]["pit"].clone();
+    assert_eq!(pile[0]["down"], true, "{pile}");
+    assert_eq!(pile[0]["with"][0]["id"], "pair", "{pile}");
+    assert_eq!(pile[0]["owner"], "ada", "{pile}");
+    for seat in ["ada", "bo"] {
+        let pit = text(by_id(&table.view(seat)["zones"], "pit").clone());
+        assert!(!pit.contains("Tree") && !pit.contains("Pair"), "{pit}");
+    }
+    // Nor is anyone asked about the card under it.
+    table.refuse("dig", "ada", json!({}));
 }
 
 #[test]
