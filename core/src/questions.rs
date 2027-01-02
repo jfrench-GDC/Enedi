@@ -55,18 +55,24 @@ pub fn asker(session: &Value) -> Option<&str> {
     session["frames"][0]["actor"].as_str()
 }
 
+/// The one seat a request answers as. The table fixes who sends the request, so
+/// a choice inside it that names somebody else is nobody's answer.
+pub fn named_seat<'a>(command: &'a Value, choice: &'a Value) -> Option<&'a str> {
+    let mut named = [command, choice]
+        .into_iter()
+        .flat_map(|row| [&row["actor"], &row["seat"]])
+        .filter_map(Value::as_str)
+        .filter(|seat| !seat.is_empty());
+    let first = named.next()?;
+    named.all(|seat| seat == first).then_some(first)
+}
+
 /// Refuse an answer from any seat but the one a rule chose.
 pub fn require_seat(pause: &Value, command: &Value, choice: &Value) -> Result<(), String> {
     let Some(asked) = asked(pause) else {
         return Ok(());
     };
-    let mut named = [command, choice]
-        .into_iter()
-        .flat_map(|row| [&row["actor"], &row["seat"]])
-        .filter_map(Value::as_str)
-        .filter(|seat| !seat.is_empty())
-        .peekable();
-    if named.peek().is_some() && named.all(|seat| seat == asked) {
+    if named_seat(command, choice) == Some(asked) {
         Ok(())
     } else {
         Err("Wrong seat".into())

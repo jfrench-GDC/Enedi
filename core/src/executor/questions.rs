@@ -72,6 +72,14 @@ impl Runner {
         }
         let Some(seat) = seats.first() else {
             self.keep_answers(&question, json!({}));
+            // The author chose this answer for an empty table, so what whoever acts
+            // could pick does not matter.
+            let options = plain["options"].as_array_mut();
+            for option in options.into_iter().flatten() {
+                if let Some(option) = option.as_object_mut() {
+                    option.remove("when");
+                }
+            }
             return self.op_choice(&plain);
         };
         let own = self.top().map["actor"].clone();

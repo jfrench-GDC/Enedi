@@ -179,6 +179,43 @@ fn several_seats_answer_one_question_in_any_order() {
 }
 
 #[test]
+fn a_seat_cannot_answer_in_the_name_of_another() {
+    let table = json!({"document": vote("others")["procedures"], "seats": ["ada", "bo", "cy"],
+        "seating": {"order": ["ada", "bo", "cy"]}});
+    let send = |session: &Value, command: Value| {
+        let sent = enedi_core::executor::apply_command(&text(session), &text(&command));
+        sent.map(|body| serde_json::from_str::<Value>(&body).unwrap()["session"].clone())
+    };
+    let play = json!({"schema": 1, "type": "play", "procedure": "propose", "actor": "ada"});
+    let open = send(&table, play).unwrap();
+    let says = |choice: Value| {
+        send(
+            &open,
+            json!({"schema": 1, "type": "answer", "actor": "bo", "choice": choice}),
+        )
+    };
+    for field in ["actor", "seat"] {
+        let refused = says(json!({"option": "yes", (field): "cy"}));
+        assert_eq!(refused.unwrap_err(), "Wrong seat", "{field}");
+    }
+    let given = says(json!({"option": "yes", "actor": "bo"})).unwrap();
+    assert_eq!(given["pause"]["answers"], json!({"bo": "yes"}));
+}
+
+#[test]
+fn the_answer_for_nobody_stands_whatever_the_asker_has() {
+    let mut authored = vote("next");
+    let step = &mut authored["procedures"]["procedures"][0]["steps"][0];
+    let rich = calc("gte", json!([ref_to("resource.coin"), 9]), json!({}));
+    step["ask"] = json!({"who": "next", "when": rich.clone(), "none": "yes"});
+    step["options"][0]["when"] = rich;
+    let table = four_seats(&authored);
+    table.play("propose", "ada", json!({}));
+    assert!(!table.state()["pause"].truthy());
+    table.proof();
+}
+
+#[test]
 fn everyone_includes_whoever_asks_and_a_lone_player_asks_nobody() {
     let table = four_seats(&vote("everyone"));
     table.play("propose", "ada", json!({}));

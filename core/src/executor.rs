@@ -7264,17 +7264,9 @@ fn check_simultaneous_pause(
         .flatten()
         .filter_map(Value::as_str)
         .collect();
-    let mut seat = "";
-    for supplied in [command, choice] {
-        for field in ["actor", "seat"] {
-            if let Some(name) = supplied[field].as_str().filter(|name| !name.is_empty()) {
-                seat = name;
-            }
-        }
-    }
-    if seat.is_empty() || !seats.contains(&seat) {
-        return Err("Wrong seat".into());
-    }
+    let seat = crate::questions::named_seat(command, choice)
+        .filter(|seat| seats.contains(seat))
+        .ok_or("Wrong seat")?;
     if pause
         .get("answers")
         .and_then(Value::as_object)
