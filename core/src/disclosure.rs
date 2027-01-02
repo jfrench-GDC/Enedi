@@ -69,11 +69,29 @@ impl<'a> Flow<'a> {
                 return declared(self.row(section, id), aimed && !self.contest);
             }
         }
+        if let Some(id) = name.strip_prefix("derived.") {
+            let parts = crate::modifiers::rests_on(self.document, id);
+            return (parts.iter().map(|part| self.rests(part, aimed)).max()).unwrap_or_default();
+        }
         let name = ["value.", "input.", "parent."]
             .iter()
             .find_map(|prefix| name.strip_prefix(prefix))
             .unwrap_or(name);
         names.get(name).copied().unwrap_or_default()
+    }
+
+    /// How private the balances are that a worked out value reads.
+    fn rests(&self, node: &Value, aimed: bool) -> Seen {
+        let inner = match node {
+            Value::String(text) if !text.starts_with("derived.") => {
+                let start = if aimed { "aim." } else { "" };
+                return self.named(&format!("{start}{text}"), &Names::new());
+            }
+            Value::Array(rows) => rows.iter().map(|row| self.rests(row, aimed)).max(),
+            Value::Object(map) => map.values().map(|row| self.rests(row, aimed)).max(),
+            _ => None,
+        };
+        inner.unwrap_or_default()
     }
 
     /// The strictest value mentioned anywhere under this node, nested steps aside.
@@ -225,6 +243,15 @@ fn nested(node: &Value, visit: &mut impl FnMut(&[Value])) {
 }
 
 /// Whether the whole table may see the dice a procedure throws.
+pub(crate) fn derived_for_the_gm(document: &Value, id: &str) -> bool {
+    let flow = Flow {
+        document,
+        open: vec![],
+        contest: false,
+    };
+    flow.named(&format!("derived.{id}"), &Names::new()) == Seen::Gm
+}
+
 pub(crate) fn open_dice(document: &Value, procedure: &str) -> bool {
     let mut flow = Flow {
         document,

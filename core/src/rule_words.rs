@@ -27,6 +27,8 @@ const NAMED: &[&str] = &[
     "tokens",
     "values",
     "instruments",
+    "derived",
+    "pots",
 ];
 
 /// The definition an owner such as `procedures.search` or `kit.items.lamp`
@@ -184,6 +186,14 @@ fn procedure_basis(rules: &Value, id: &str) -> Value {
                 if words.contains(name) {
                     add(format!("{list}.{name}"), plain(row));
                 }
+            }
+        }
+        // A change names the value it changes, and never the other way round.
+        for (at, row) in rows(document, "modifiers").enumerate() {
+            let of = row["of"].as_array().into_iter().flatten();
+            let mut names = of.chain([&row["on"]]).filter_map(Value::as_str);
+            if names.any(|name| words.contains(name)) {
+                add(format!("modifiers.{at:04}"), plain(row));
             }
         }
         for list in ["pool", "pools"] {
@@ -352,6 +362,25 @@ pub fn procedure(title: &str, row: &Value, mechanics: &Value) -> String {
             parts.push(format!("only when {when}"));
         }
     }
+    let answers: Vec<String> = rows(&row["responds"], "to")
+        .filter_map(Value::as_str)
+        .map(|to| match to.strip_prefix("response") {
+            Some("") => "any answer".into(),
+            Some(id) => spaced(id.trim_start_matches('.')),
+            None => spaced(to),
+        })
+        .collect();
+    if !answers.is_empty() {
+        let must = match row["responds"]["must"] == true {
+            true => "always answers",
+            false => "can answer",
+        };
+        let mut line = format!("{must} {}", answers.join(" or "));
+        if let Some(priority) = row["responds"]["priority"].as_i64() {
+            line.push_str(&format!(" with priority {priority}"));
+        }
+        parts.push(line);
+    }
     let costs: Vec<String> = rows(row, "cost")
         .map(|cost| {
             let price = match &cost["amount"] {
@@ -391,6 +420,7 @@ pub fn procedure(title: &str, row: &Value, mechanics: &Value) -> String {
         "actor",
         "when",
         "available",
+        "responds",
         "cost",
         "inputs",
         "steps",
@@ -852,6 +882,169 @@ impl Words<'_> {
                     _ => format!("{who} chooses {count}{from}"),
                 }
             }
+            "contest" => {
+                said.extend([
+                    "from",
+                    "without",
+                    "where",
+                    "count",
+                    "sides",
+                    "mode",
+                    "success_at",
+                    "bonus",
+                    "lower_wins",
+                    "keep",
+                    "against",
+                    "ties",
+                ]);
+                let mut line = format!(
+                    "{} each roll {} dice of {} sides",
+                    self.collection(step),
+                    self.value(&step["count"]),
+                    self.value(&step["sides"])
+                );
+                line.push_str(&match step["mode"].as_str().unwrap_or("sum") {
+                    "highest" => ", taking the highest".to_string(),
+                    "lowest" => ", taking the lowest".to_string(),
+                    "successes" => {
+                        format!(", counting those of {} up", self.value(&step["success_at"]))
+                    }
+                    _ => String::new(),
+                });
+                if given("bonus") {
+                    line.push_str(&format!(", plus {}", self.value(&step["bonus"])));
+                }
+                let first = match step["lower_wins"] == true {
+                    true => "lowest",
+                    false => "highest",
+                };
+                let kept = match step["keep"].as_str().unwrap_or("all") {
+                    "best" => format!("; the {first} score is kept"),
+                    "worst" => format!("; the one furthest from the {first} is kept"),
+                    "reached" => {
+                        format!("; whoever reaches {} is kept", self.value(&step["against"]))
+                    }
+                    _ => format!("; {first} first"),
+                };
+                line.push_str(&kept);
+                if matches!(step["keep"].as_str(), Some("best" | "worst")) {
+                    line.push_str(match step["ties"].as_str().unwrap_or("all") {
+                        "first" => ", the nearest seat first on a tie",
+                        "none" => ", nobody on a tie",
+                        "again" => ", and a tie is rolled again",
+                        _ => ", with every tie",
+                    });
+                }
+                line
+            }
+            "grade" => {
+                said.extend(["value", "bands"]);
+                let bands = step["bands"].as_array().into_iter().flatten();
+                let bands: Vec<String> = bands
+                    .map(|band| {
+                        let mut line = listed(band.get("label").unwrap_or(&band["id"]));
+                        if !band["from"].is_null() {
+                            line.push_str(&format!(" from {}", self.value(&band["from"])));
+                        }
+                        if !band["when"].is_null() {
+                            line.push_str(&format!(" when {}", self.value(&band["when"])));
+                        }
+                        line
+                    })
+                    .collect();
+                format!(
+                    "turns {} into {}",
+                    self.value(&step["value"]),
+                    bands.join(", or ")
+                )
+            }
+            "respond" => {
+                said.extend([
+                    "event",
+                    "amount",
+                    "target",
+                    "who",
+                    "target_first",
+                    "hide",
+                    "prompt",
+                ]);
+                let who = match step["who"].as_str().unwrap_or("everyone") {
+                    "target" => "whoever this is aimed at",
+                    "next" => "the next player",
+                    "previous" => "the player before",
+                    "others" => "the other players",
+                    _ => "every player",
+                };
+                let mut line = format!("lets {who} answer {}", text("event"));
+                if given("amount") {
+                    line.push_str(&format!(" of {}", self.value(&step["amount"])));
+                }
+                line
+            }
+            "affect" => {
+                said.extend(["do", "amount", "to"]);
+                match step["do"].as_str().unwrap_or("") {
+                    "prevent" => format!("prevents {} of it", self.value(&step["amount"])),
+                    "make" => format!("makes it {}", self.value(&step["amount"])),
+                    "counter" => "stops it from happening".into(),
+                    _ => match step["to"].as_str() {
+                        Some("self") => "turns it on the player".into(),
+                        Some(_) => "turns it back on whoever did it".into(),
+                        None => format!("turns it on {}", self.gave(&step["to"])),
+                    },
+                }
+            }
+            "pay" => {
+                said.extend(["ways", "may", "none", "prompt", "ask"]);
+                let who = match given("ask") {
+                    true => self.seat_asked(&step["ask"]),
+                    false => "the player".into(),
+                };
+                let ways = step["ways"].as_array().into_iter().flatten();
+                let ways: Vec<String> = ways
+                    .map(|way| {
+                        let mut line = self.costs(&way["costs"]);
+                        if !way["when"].is_null() {
+                            line.push_str(&format!(" when {}", self.value(&way["when"])));
+                        }
+                        line
+                    })
+                    .collect();
+                let can = if step["may"] == true {
+                    "can pay"
+                } else {
+                    "pays"
+                };
+                format!("{who} {can} {}", ways.join(", or "))
+            }
+            "pot" => {
+                said.extend([
+                    "do", "pot", "resource", "amount", "target", "costs", "extra",
+                ]);
+                let pot = text("pot");
+                match step["do"].as_str().unwrap_or("") {
+                    "add" => {
+                        let amount = match given("amount") {
+                            true => self.value(&step["amount"]),
+                            false => "1".into(),
+                        };
+                        format!("puts {amount} {} into {pot}", text("resource"))
+                    }
+                    "take_back" => format!("takes the player's own share out of {pot}"),
+                    "return" => format!("gives everyone their share of {pot} back"),
+                    "lock" => format!("locks {pot}"),
+                    _ => {
+                        let mut line = format!("settles {pot}");
+                        if given("costs") {
+                            line.push_str(&format!(" for {}", self.costs(&step["costs"])));
+                        }
+                        if step["extra"] == "return" {
+                            line.push_str(" and gives back what is left over");
+                        }
+                        line
+                    }
+                }
+            }
             "recheck" => {
                 said.extend(["of", "gone"]);
                 let gone = match step["gone"].as_str().unwrap_or("drop") {
@@ -1112,6 +1305,14 @@ impl Words<'_> {
                     _ if source == "others" => "the other seats".into(),
                     _ if source == "everyone" => "every seat".into(),
                     _ if source == "foes" => "the foes here".into(),
+                    _ if source == "self" => "the acting character".into(),
+                    _ if source == "target" => "whoever this is aimed at".into(),
+                    Some(("asked", answer)) => match answer.split_once('.') {
+                        Some((id, gave)) => {
+                            format!("whoever said {} to {}", spaced(gave), spaced(id))
+                        }
+                        None => format!("whoever answered {}", spaced(answer)),
+                    },
                     Some(("zone", id)) => self.name("zone", &serde_json::json!(id)),
                     Some(("roll", id)) => format!("the dice of {}", spaced(id)),
                     Some((_, id)) => spaced(id),
@@ -1130,8 +1331,37 @@ impl Words<'_> {
         line
     }
 
+    /// A bundle of costs, in words.
+    fn costs(&self, costs: &Value) -> String {
+        let costs = costs.as_array().into_iter().flatten();
+        let parts: Vec<String> = costs
+            .map(|cost| {
+                let amount = match &cost["amount"] {
+                    Value::Null => "1".into(),
+                    node => self.value(node),
+                };
+                format!("{amount} {}", listed(&cost["resource"]))
+            })
+            .collect();
+        match parts.is_empty() {
+            true => "nothing".into(),
+            false => parts.join(" and "),
+        }
+    }
+
     /// The seats that gave an answer.
     fn gave(&self, node: &Value) -> String {
+        if let Some(name) = node["event"].as_str() {
+            let named = if name.is_empty() {
+                "what it answers".into()
+            } else {
+                spaced(name)
+            };
+            return match node["who"] == "by" {
+                true => format!("whoever brought about {named}"),
+                false => format!("whoever {named} is about"),
+            };
+        }
         if let Some(name) = node["picked"].as_str() {
             let job = node["slot"].as_str();
             let job = job.map(|slot| format!(" for {}", spaced(slot)));
@@ -1176,6 +1406,37 @@ impl Words<'_> {
                 }
                 None => format!("its {}", spaced(field)),
             };
+        }
+        if let Some(name) = map.get("event").and_then(Value::as_str) {
+            let named = if name.is_empty() {
+                "what it answers".into()
+            } else {
+                spaced(name)
+            };
+            return match value["what"].as_str().unwrap_or("amount") {
+                "was" => format!("the first amount of {named}"),
+                "prevented" => format!("how much of {named} was prevented"),
+                "countered" => format!("{named} was stopped"),
+                "at_me" => format!("{named} is about the player"),
+                "by_me" => format!("the player brought about {named}"),
+                _ => format!("the amount of {named}"),
+            };
+        }
+        if let Some(name) = map.get("pot").and_then(Value::as_str) {
+            let pot = spaced(name);
+            if map.get("locked").is_some_and(|on| *on == true) {
+                return format!("{pot} is locked");
+            }
+            let what = value["resource"]
+                .as_str()
+                .map_or(String::new(), |id| format!(" {}", spaced(id)));
+            return match value["of"] == "own" {
+                true => format!("the player's own{what} in {pot}"),
+                false => format!("the{what} in {pot}"),
+            };
+        }
+        if let Some(name) = map.get("graded").and_then(Value::as_str) {
+            return format!("{} is {}", spaced(name), listed(&map["is"]));
         }
         if map.contains_key("picked") {
             let does = map.get("do").and_then(Value::as_str).unwrap_or("count");
