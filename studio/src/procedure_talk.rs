@@ -239,10 +239,7 @@ impl Editor<'_> {
             "shown" => {
                 let rows = choices(&[
                     ("", "Everyone at the table"),
-                    (
-                        "asked",
-                        "Only those who write, object or settle it, and the GM",
-                    ),
+                    ("asked", "Only those asked, and the GM"),
                 ]);
                 pick(&rows, through(step, "shown"), some_id)
             }
