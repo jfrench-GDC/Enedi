@@ -3026,6 +3026,12 @@ const PROCEDURE_OPS: &[&str] = &[
     "gather",
     "select",
     "recheck",
+    "contest",
+    "grade",
+    "pay",
+    "pot",
+    "respond",
+    "affect",
 ];
 const PROCEDURE_MODES: &[&str] = &["sum", "highest", "lowest", "successes", "pool"];
 

@@ -80,6 +80,8 @@ pub(super) const STEPS: &[(&str, &str)] = &[
     ("compare", "Compare values"),
     ("set", "Store a value"),
     ("adjust", "Change a resource"),
+    ("pay", "Pay a price, one way or another"),
+    ("pot", "Pay into a pot, or settle one"),
     ("advance", "Advance a track"),
     ("condition", "Apply or remove a condition"),
     ("effect", "Start a lasting effect"),
@@ -92,6 +94,10 @@ pub(super) const STEPS: &[(&str, &str)] = &[
     ("gather", "Find some characters, cards or dice"),
     ("select", "Ask a player to pick, share or assign"),
     ("recheck", "Check a pick again"),
+    ("contest", "Several characters roll against each other"),
+    ("grade", "Turn a number into a result"),
+    ("respond", "Let others answer before it happens"),
+    ("affect", "Change what this answers"),
     ("turn", "Change whose turn comes next"),
     ("commit", "Commit changes"),
     ("cancel", "Cancel the action"),
@@ -345,6 +351,8 @@ pub(super) fn entries(op: &str) -> &'static [Entry] {
             entry!("cost", "Marks to pay", Whole(1, 999, 1)),
             entry!("defence", "Defence added on a success", Whole(1, 9999, 1)),
         ],
+        op @ ("pay" | "pot") => pay::entries(op),
+        op @ ("respond" | "affect") => answers::entries(op),
         op => compose::entries(op),
     }
 }
@@ -363,7 +371,9 @@ fn matters(step: &Value, key: &str) -> bool {
                 _ => !new && !picked,
             }
         }
-        ("gather" | "select", _) => compose::matters(step, key),
+        ("gather" | "select" | "contest", _) => compose::matters(step, key),
+        ("pay" | "pot", _) => pay::matters(step, key),
+        ("respond" | "affect", _) => answers::matters(step, key),
         ("place", "as") => step["new"] == true,
         ("send", "beside") => matches!(through(step, "at"), "before" | "after"),
         ("climb", "cards") => step["pass"] != true,
@@ -447,8 +457,16 @@ fn common(op: &str) -> Vec<&'static Entry> {
     ALL.iter()
         .filter(|row| match row.key {
             // A stored result names itself beside its value. A card has its own name.
-            "label" => !matches!(op, "roll" | "read" | "compare" | "set" | "place" | "amend"),
-            "visibility" => matches!(op, "roll" | "set" | "choice" | "compare" | "read"),
+            "label" => !matches!(
+                op,
+                "roll" | "read" | "compare" | "set" | "place" | "amend" | "respond"
+            ),
+            "visibility" => {
+                matches!(
+                    op,
+                    "roll" | "set" | "choice" | "compare" | "read" | "contest"
+                )
+            }
             "scope" | "lifetime" => op == "set",
             _ => true,
         })
@@ -550,6 +568,10 @@ pub(super) fn fresh(
             json!({"op":"strike", "attribute":mark, "cost":1, "sides":20, "ac":10, "damage":1})
         }
         "react" => json!({"op":"react", "blow":"", "attribute":mark, "cost":1, "defence":1}),
+        op @ ("pay" | "pot") => {
+            return pay::fresh(op, name, &first("resources"), &first("pots"));
+        }
+        op @ ("respond" | "affect") => return answers::fresh(op, name, doc),
         op => return compose::fresh(op, name),
     })
 }
@@ -595,7 +617,7 @@ fn marks(doc: &serde_json::Map<String, Value>) -> Vec<(String, String)> {
     found.into_iter().map(|id| (id.clone(), id)).collect()
 }
 
-fn string_list(rows: &Value) -> Vec<String> {
+pub(super) fn string_list(rows: &Value) -> Vec<String> {
     (rows.as_array().into_iter().flatten())
         .filter_map(|row| row.as_str().map(str::to_owned))
         .collect()
@@ -850,6 +872,7 @@ impl Editor<'_> {
         let mut operations = choices(STEPS);
         operations.retain(|(op, _)| {
             compose::can_follow(op, known)
+                && answers::can_follow(op, known)
                 && fresh(op, &name, &self.doc, capture.as_deref()).is_some()
         });
         let known = known.clone();
@@ -1203,7 +1226,11 @@ impl Editor<'_> {
         let place = site.clone();
         let put = move |s: &mut Studio, value: Value| place.put(s, key, value);
         match (through(step, "op"), key) {
-            ("gather" | "select" | "recheck", _) => self.composing(site, step, key, label, known),
+            ("gather" | "select" | "recheck" | "contest" | "grade", _) => {
+                self.composing(site, step, key, label, known)
+            }
+            ("pay" | "pot", _) => self.paying(site, step, key, label, known),
+            ("respond" | "affect", _) => self.answering(site, step, key, label, known),
             ("roll", "modifiers") => self.modifiers(site, now, known),
             ("reroll", "indices") => {
                 let shown = now
@@ -2179,6 +2206,9 @@ mod tests {
                 | "climb"
                 | "gather"
                 | "select"
+                | "contest"
+                | "grade"
+                | "pay"
         )
     }
 

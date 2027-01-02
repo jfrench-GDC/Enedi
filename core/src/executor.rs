@@ -8,8 +8,11 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 mod cards;
+mod contests;
 mod journey;
+mod payments;
 mod questions;
+mod responses;
 mod selection;
 mod watch;
 
@@ -1089,8 +1092,13 @@ fn resume_body(session: &str, command: &Value, kind: &str) -> Result<Value, Stri
     };
     check_live_pause(&session_value["pause"], command, &choice, kind)?;
     if kind == "answer" {
-        if let Some(aim) = session_value
-            .get("aim")
+        // An answer to an event looks at another character. Whom the action was aimed
+        // at is what has to be there still.
+        let frames = session_value["frames"].as_array().into_iter().flatten();
+        let mut aims = frames.map(|frame| &frame["responding"]["aim"]);
+        let aimed = aims.find(|aim| aim.is_string());
+        if let Some(aim) = aimed
+            .or_else(|| session_value.get("aim"))
             .and_then(Value::as_str)
             .filter(|id| !id.is_empty())
         {
@@ -2477,6 +2485,9 @@ impl Runner {
             "adjust" | "advance" | "condition" | "turn" if step["target"]["picked"].is_string() => {
                 self.for_each_picked(op, step)
             }
+            "adjust" | "advance" | "condition" | "turn" if step["target"]["event"].is_string() => {
+                self.for_event(op, step)
+            }
             "roll" => self.op_roll(step),
             "read" => self.op_read(step),
             "compare" => self.op_compare(step),
@@ -2523,6 +2534,12 @@ impl Runner {
             "gather" => self.op_gather(step),
             "select" => self.op_select(step),
             "recheck" => self.op_recheck(step),
+            "contest" => self.op_contest(step),
+            "grade" => self.op_grade(step),
+            "pay" => self.op_pay(step),
+            "pot" => self.op_pot(step),
+            "respond" => self.op_respond(step),
+            "affect" => self.op_affect(step),
             "reroll" => self.op_reroll(step),
             "journey" => self.op_journey(step),
             _ => Err(format!("unknown operation {op}")),
@@ -2903,6 +2920,25 @@ impl Runner {
             self.top_mut().map["locals_meta"][&name]["original"] = original;
         }
         Ok("next")
+    }
+
+    /// A number or permission of this character, worked out now.
+    fn derived(&mut self, id: &str, actor: &str) -> Result<Value, String> {
+        let book = json!({"derived": self.doc["derived"], "modifiers": self.doc["modifiers"]});
+        let mut map = Obj::new();
+        map.insert("actor".into(), json!(actor));
+        self.stack.push(Frame { map, parent: None });
+        let worked = crate::modifiers::value(&book, id, &mut |node, rule| match rule {
+            true => Ok(json!(self.truth_top(node)?)),
+            false => self.eval(node),
+        });
+        self.stack.pop();
+        Ok(worked?.value)
+    }
+
+    fn in_condition(&self, id: &str, actor: &str) -> bool {
+        let mut held = self.conditions.iter();
+        held.any(|row| row["id"] == id && row["owner"] == actor)
     }
 
     fn live_doc(&self) -> Value {
@@ -5363,6 +5399,15 @@ impl Runner {
         if let Some(field) = object.get("item").and_then(Value::as_str) {
             return self.of_item(field);
         }
+        if object.contains_key("event") {
+            return self.of_event(node);
+        }
+        if object.contains_key("pot") {
+            return Ok(self.of_pot(node));
+        }
+        if object.contains_key("graded") {
+            return Ok(json!(self.graded(node)));
+        }
         if object.contains_key("picked") {
             return self.over_picked(node);
         }
@@ -5514,6 +5559,20 @@ impl Runner {
                 .to_string();
             let name = name.to_string();
             return Ok(json!(self.amount(&name, &actor)?));
+        }
+        for (start, aimed) in [("derived.", false), ("aim.derived.", true)] {
+            if let Some(name) = refer.strip_prefix(start) {
+                let actor = frame.map["actor"].as_str().unwrap_or("table");
+                let actor = if aimed { &self.aim } else { actor }.to_string();
+                if actor.is_empty() {
+                    return Err(format!("missing reference {refer}"));
+                }
+                return self.derived(name, &actor);
+            }
+        }
+        if let Some(name) = refer.strip_prefix("condition.") {
+            let actor = frame.map["actor"].as_str().unwrap_or("table");
+            return Ok(json!(self.in_condition(name, actor)));
         }
         if let Some(name) = refer.strip_prefix("value.") {
             return self
@@ -6183,6 +6242,9 @@ impl Runner {
         if step.get("external").map(|v| v.is_object()).unwrap_or(false) {
             pause["external"] = step["external"].clone();
             pause["type"] = step.get("type").cloned().unwrap_or(Value::Null);
+        }
+        if self.answers_another() && !crate::questions::together(step) {
+            pause["asked"] = self.top().map["actor"].clone();
         }
         self.pause = self.offer(step, pause);
         self.top_mut().map.insert("waiting_key".into(), json!(key));

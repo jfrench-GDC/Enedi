@@ -377,6 +377,11 @@ pub fn view(campaign: &Value, seat: &str, kind: &str, pending: &Value) -> Result
     if view["pending"]["pause"]["pick"].is_object() && kept["pause"]["pick"].is_object() {
         view["pending"]["pause"] = kept["pause"].clone();
     }
+    for part in ["derived", "modifiers", "pots"] {
+        if !document[part].is_null() {
+            view[part] = document[part].clone();
+        }
+    }
     if crate::turns::used(&document) {
         view["turns"] = document["turns"].clone();
         view["seating"] = kept["seating"].clone();

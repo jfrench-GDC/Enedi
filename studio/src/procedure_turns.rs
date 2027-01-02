@@ -234,6 +234,7 @@ impl Editor<'_> {
     pub(super) fn answerers(&self, known: &Bindings) -> Vec<(String, String)> {
         let mut rows = self.counted(known);
         let picked = self.picked_seats(known).into_iter();
+        let picked = picked.chain(self.event_seats(known));
         rows.extend(picked.map(|(key, _, label)| (key, label)));
         rows
     }
@@ -291,6 +292,7 @@ impl Editor<'_> {
         match &step["target"] {
             node if node["asked"].is_string() => key_of(node),
             node if node["picked"].is_string() => compose::key_of(node).unwrap_or_default(),
+            node if node["event"].is_string() => answers::key_of(node).unwrap_or_default(),
             target => target.as_str().unwrap_or("self").to_owned(),
         }
     }
@@ -302,6 +304,7 @@ impl Editor<'_> {
             .into_iter()
             .map(|row| (row.key, row.node))
             .chain((self.picked_seats(known).into_iter()).map(|(key, node, _)| (key, node)))
+            .chain((self.event_seats(known).into_iter()).map(|(key, node, _)| (key, node)))
             .collect();
         move |pick| match pick {
             "other" => json!("other"),

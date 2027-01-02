@@ -8,25 +8,36 @@ use crate::model::Studio;
 use crate::platform::AuthStep;
 use crate::shell;
 
-pub fn screen(s: &Studio, k: &Kit, window: (f32, f32)) -> Option<El> {
+pub fn screen(s: &Studio, _k: &Kit, window: (f32, f32)) -> Option<El> {
     if !s.platform.gated() {
         return None;
     }
+    // The card is paper, like every page behind it. Only the room around it is dark.
+    let paper = shell::paper_kit();
     let card = col()
         .key("login")
         .w(440.0)
         .padding(32.0)
         .gap(18.0)
-        .radius(8.0)
-        .fill(shell::color("#16202c"))
-        .border(1.0, shell::cream().alpha(0.14))
+        .radius(2.0)
+        .fill(crate::paper::paper())
         .child(
-            text("Enedi")
-                .font(shell::serif(k, 30.0))
-                .color(shell::bone())
-                .selection_enabled(false),
+            row()
+                .gap(10.0)
+                .items_center()
+                .child(
+                    rune::icon(&crate::icons::ENEDI, 34.0)
+                        .color(crate::paper::ink())
+                        .a11y_hidden(),
+                )
+                .child(
+                    text("Enedi")
+                        .font(shell::serif(&paper, 30.0))
+                        .color(crate::paper::ink())
+                        .selection_enabled(false),
+                ),
         )
-        .child(form(s, k));
+        .child(form(s, &paper));
     Some(
         el().key("login-screen")
             .absolute(0.0, 0.0)
@@ -218,12 +229,7 @@ pub fn form(s: &Studio, k: &Kit) -> El {
     if matches!(p.step, AuthStep::SignIn | AuthStep::Create) {
         let google = crate::google::configured();
         column = column
-            .child(
-                el().w_full()
-                    .h(1.0)
-                    .fill(shell::cream().alpha(0.12))
-                    .a11y_hidden(),
-            )
+            .child(el().w_full().h(1.0).fill(shell::line(k)).a11y_hidden())
             .child(
                 Button::new("Continue with Google")
                     .variant(ButtonVariant::Outline)

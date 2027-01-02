@@ -282,7 +282,7 @@ fn pictures_and_sounds_are_stored_played_and_removed(kind: Kind) {
     studio.press("Add");
     holds("icons", &["My-pier--1.png"]);
 
-    page.press(&Query::role("radio", "Amb"));
+    page.press(&Query::role("radio", "Ambience"));
     page.next_files(&[("tide.wav", "audio/wav", &tone())]);
     studio.press("Add");
     holds("audio", &["tide.loop.json", "tide.wav"]);
