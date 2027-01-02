@@ -1341,6 +1341,35 @@ impl Words<'_> {
                 }
                 .into()
             }
+            "conflict" => {
+                said.extend(["part", "id", "move"]);
+                match step["part"].as_str().unwrap_or("") {
+                    "begin" => "begins the conflict",
+                    "now" => "holds on to the conflict this is about",
+                    "which" => "asks which one to come into",
+                    "enter" => "comes into the conflict",
+                    "move" => "moves the conflict nearer either end",
+                    "quit" => "gets out of the conflict",
+                    _ => "ends the conflict for everyone",
+                }
+                .into()
+            }
+            "project" => {
+                said.extend(["part", "id"]);
+                match step["part"].as_str().unwrap_or("") {
+                    "plan" => "begins the project",
+                    "work" => "moves the project on",
+                    "whose" => "asks whose project it is",
+                    "assist" => "helps with the next piece of work",
+                    "resume" => "lets the project go on",
+                    "spend" => "takes one of the things they can do in this part",
+                    "rest" => "does nothing more in this part",
+                    "over" => "ends the part once nobody has anything left to do",
+                    "away" => "begins the time away",
+                    _ => "ends the time away",
+                }
+                .into()
+            }
             "craft" => {
                 said.extend(["part", "id", "at"]);
                 match step["part"].as_str().unwrap_or("") {

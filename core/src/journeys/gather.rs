@@ -2,7 +2,7 @@
 //! Kit. This copies what play needs from there into the journeys section.
 use super::{Climate, Deed, Journeys, Place, Way};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 fn text(value: Option<&Value>) -> String {
     value
@@ -31,6 +31,26 @@ fn way(from: &str, edge: &Value, to: &str, name: &str) -> Result<Way, String> {
         deed,
         to: to.into(),
     })
+}
+
+/// Two ways between the same places are two choices. The first keeps the plain id
+/// and every further one is numbered.
+fn tell_apart(places: &mut [Place]) {
+    let ids = places.iter().flat_map(|place| &place.ways);
+    let mut taken: BTreeSet<String> = ids.map(|way| way.deed.id.clone()).collect();
+    for place in places {
+        let mut met = BTreeSet::new();
+        for way in &mut place.ways {
+            if met.insert(way.to.clone()) {
+                continue;
+            }
+            let plain = way.deed.id.clone();
+            let free = (2..).map(|nth| format!("{plain}-{nth}"));
+            let mut free = free.skip_while(|id| taken.contains(id));
+            way.deed.id = free.next().unwrap_or(plain);
+            taken.insert(way.deed.id.clone());
+        }
+    }
 }
 
 fn places(world: &Value) -> Result<Vec<Place>, String> {
@@ -90,22 +110,46 @@ fn places(world: &Value) -> Result<Vec<Place>, String> {
             }
             if edge.get("directed") != Some(&json!(true)) {
                 // The way back costs and needs the same, under the other name.
+                // Where several lead there, each says which one it is.
                 let mut home = edge.clone();
+                let links = rows[*id]["connections"].as_array();
+                let goes =
+                    |one: &&Value| one.as_str().unwrap_or(one["to"].as_str().unwrap_or("")) == to;
+                let several = links.is_some_and(|links| links.iter().filter(goes).count() > 1);
                 if let Some(map) = home.as_object_mut() {
-                    map.remove("label");
+                    if let Some(label) = map.remove("label").filter(|_| several) {
+                        let label = label.as_str().unwrap_or("").trim().to_string();
+                        if !label.is_empty() {
+                            map.insert(
+                                "label".into(),
+                                json!(format!("Go to {} ({label})", name(id))),
+                            );
+                        }
+                    }
                 }
                 back.push((to, home, (*id).clone()));
             }
         }
     }
+    // Every way back is there, unless the author wrote ways of their own from
+    // that place.
+    let own: BTreeSet<(String, String)> = (out.iter())
+        .flat_map(|place| {
+            place
+                .ways
+                .iter()
+                .map(|way| (place.id.clone(), way.to.clone()))
+        })
+        .collect();
     for (from, edge, to) in back {
-        let Some(place) = out.iter_mut().find(|place| place.id == from) else {
+        if own.contains(&(from.clone(), to.clone())) {
             continue;
-        };
-        if !place.ways.iter().any(|way| way.to == to) {
+        }
+        if let Some(place) = out.iter_mut().find(|place| place.id == from) {
             place.ways.push(way(&from, &edge, &to, &name(&to))?);
         }
     }
+    tell_apart(&mut out);
     Ok(out)
 }
 

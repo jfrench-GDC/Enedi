@@ -138,6 +138,34 @@ pub fn describe(doc: &Value, need: &Need) -> String {
                 (false, false) => format!("Only while in {what}{served}"),
             }
         }
+        Need::Conflict { conflict, not } => {
+            let what = match conflict.as_str() {
+                "" => "a conflict".to_string(),
+                id => label(doc, "conflicts", id),
+            };
+            match not {
+                false => format!("Only in the middle of this: {what}"),
+                true => format!("Not in the middle of this: {what}"),
+            }
+        }
+        Need::Project {
+            project,
+            finished,
+            at_least,
+            not,
+        } => {
+            let what = label(doc, "projects", project);
+            let far = match finished {
+                true => "finished".to_string(),
+                false => format!("at {at_least}"),
+            };
+            match not {
+                false => format!("Needs this {far}: {what}"),
+                true => format!("Not with this {far}: {what}"),
+            }
+        }
+        Need::Away { not: false } => "Only in time away".into(),
+        Need::Away { not: true } => "Not in time away".into(),
         Need::Power { power, how, not } => {
             use crate::powers::Stand;
             let what = label(doc, "powers", power);
@@ -275,6 +303,35 @@ pub(crate) fn effect(doc: &Value, effect: &Value) -> Option<String> {
             "" => format!("breaks every power{}", on(&who)),
             id => format!("breaks {}{}", label(doc, "powers", id), on(&who)),
         },
+        Effect::Conflict {
+            conflict,
+            begin,
+            wins,
+            loses,
+        } => {
+            let what = label(doc, "conflicts", &conflict);
+            match (begin, wins, loses) {
+                (true, ..) => format!("begins {what}"),
+                (_, wins, 0) => format!("{wins:+} towards winning {what}"),
+                (_, 0, loses) => format!("{loses:+} towards losing {what}"),
+                _ => format!("{wins:+} towards winning {what} and {loses:+} towards losing it"),
+            }
+        }
+        Effect::Project {
+            project,
+            by,
+            halt,
+            resume,
+        } => {
+            let what = label(doc, "projects", &project);
+            match (halt, resume) {
+                (true, _) => format!("interrupts {what}"),
+                (_, true) => format!("lets {what} go on"),
+                _ => format!("{by:+} to {what}"),
+            }
+        }
+        Effect::Away { ends: false } => "gives the party time away".into(),
+        Effect::Away { ends: true } => "ends the time away".into(),
         Effect::Dismiss { who } => format!("ends the career{}", on(&who)),
         Effect::Die { who } => format!("ends a life{}", on(&who)),
         Effect::Go { place } => format!("goes to {}", label(doc, "places", &place)),

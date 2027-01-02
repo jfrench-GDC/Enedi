@@ -123,7 +123,10 @@ mod year_zero_retain;
 
 mod bonds;
 mod careers;
+mod chases;
+mod learned_ways;
 mod lives;
+mod long_work;
 mod made_together;
 mod powers;
 mod told_scenes;

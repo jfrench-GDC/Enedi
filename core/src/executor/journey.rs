@@ -74,13 +74,17 @@ fn shared_effect(runner: &Runner, effect: &Effect) -> bool {
         | Effect::Gain { who, .. }
         | Effect::Lose { who, .. }
         | Effect::Token { who, .. } => *who == Who::Party,
-        Effect::Mark { .. } => false,
+        Effect::Mark { .. } | Effect::Conflict { .. } => false,
+        Effect::Project { project, .. } => (runner.book.as_ref())
+            .and_then(|book| crate::projects::project(book, project))
+            .is_some_and(|row| row.common),
         Effect::Learn { .. }
         | Effect::Climate { .. }
         | Effect::Aim { .. }
         | Effect::Calm { .. }
         | Effect::Bring { .. }
         | Effect::Send { .. }
+        | Effect::Away { .. }
         | Effect::End { .. } => true,
         Effect::Draw { to, .. } => {
             !crate::piles::zone_meta(&runner.doc, to).is_some_and(crate::piles::personal)
@@ -353,6 +357,8 @@ impl Runner {
             "body" => return self.op_body(&book, step),
             "bond" => return self.op_bond(&book, step),
             "power" => return self.op_power(&book, step),
+            "conflict" => return self.op_conflict(&book, step),
+            "project" => return self.op_project(&book, step),
             "craft" => return self.op_craft(&book, step),
             "career" => return self.op_career(&book, step),
             "count" => {
@@ -649,6 +655,19 @@ impl Runner {
                         })?;
                     }
                 }
+                Effect::Conflict {
+                    conflict,
+                    begin,
+                    wins,
+                    loses,
+                } => self.conflict_by_rule(book, actor, conflict, *begin, (*wins, *loses))?,
+                Effect::Project {
+                    project,
+                    by,
+                    halt,
+                    resume,
+                } => self.project_by_rule(book, actor, project, (*by, *halt, *resume))?,
+                Effect::Away { ends } => self.away_by_rule(book, *ends)?,
                 Effect::Dismiss { who } => {
                     for one in self.who(*who, actor) {
                         self.dismiss(&one);
@@ -1457,15 +1476,27 @@ impl Runner {
     /// Effects nobody chose: once for the table, or once for each character.
     fn happens(&mut self, book: &Rc<Journeys>, list: &[Effect]) -> Result<(), String> {
         let party = state::party(&self.journey);
+        self.happens_to(book, list, &party)
+    }
+
+    /// The same for some of them. What is shared still happens once.
+    pub(super) fn happens_to(
+        &mut self,
+        book: &Rc<Journeys>,
+        list: &[Effect],
+        party: &[String],
+    ) -> Result<(), String> {
         for effect in list {
             let one = std::slice::from_ref(effect);
-            if shared_effect(self, effect) {
+            if matches!(effect, Effect::Conflict { .. }) {
+                self.conflict_for_all(book, effect, party)?;
+            } else if shared_effect(self, effect) {
                 let actor = party.first().cloned().unwrap_or_else(|| "table".into());
                 self.as_actor(&actor, |runner| {
                     runner.apply_effects(book, one, &actor, None, 1)
                 })?;
             } else {
-                for actor in &party {
+                for actor in party {
                     self.as_actor(actor, |runner| {
                         runner.apply_effects(book, one, actor, None, 1)
                     })?;
@@ -1563,6 +1594,7 @@ impl Runner {
         }
         self.bonds_ebb(&book);
         self.powers_turn(&book)?;
+        self.conflicts_turn(&book)?;
         let round = state::round(&self.journey) + 1;
         self.journey.insert("round".into(), json!(round));
         for beat in &book.beats {

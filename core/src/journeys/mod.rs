@@ -116,6 +116,31 @@ pub enum Effect {
         #[serde(default)]
         who: Who,
     },
+    /// Begins a conflict, or moves one that they are in nearer either end.
+    Conflict {
+        conflict: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        begin: bool,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        wins: i64,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        loses: i64,
+    },
+    /// Moves a project on or back, stops it, or lets it go on.
+    Project {
+        project: String,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        by: i64,
+        #[serde(default, skip_serializing_if = "is_false")]
+        halt: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        resume: bool,
+    },
+    /// The party gets time away, or comes back from it.
+    Away {
+        #[serde(default, skip_serializing_if = "is_false")]
+        ends: bool,
+    },
     /// Ends what somebody holds or gathers. `upon` ends what is held on them
     /// instead. Without a name it is every power.
     Break {
@@ -324,6 +349,26 @@ pub enum Need {
         /// One they have left counts too.
         #[serde(default, skip_serializing_if = "is_false")]
         past: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        not: bool,
+    },
+    /// Being in a conflict. Without a name any will do.
+    Conflict {
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        conflict: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        not: bool,
+    },
+    Project {
+        project: String,
+        #[serde(default, skip_serializing_if = "is_false")]
+        finished: bool,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        at_least: i64,
+        #[serde(default, skip_serializing_if = "is_false")]
+        not: bool,
+    },
+    Away {
         #[serde(default, skip_serializing_if = "is_false")]
         not: bool,
     },
@@ -1045,6 +1090,14 @@ pub struct Journeys {
     pub powers: Vec<crate::powers::Power>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub crafts: Vec<crate::crafts::Craft>,
+    /// Conflicts that run over several turns.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub conflicts: Vec<crate::conflicts::Conflict>,
+    /// Work that takes more than one sitting, and the time it is done in.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub projects: Vec<crate::projects::Project>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time_away: Option<crate::projects::TimeAway>,
     /// The adventure's aims by name, filled by [`bring`] for its own rules.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub aims: Vec<String>,

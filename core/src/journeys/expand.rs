@@ -305,6 +305,7 @@ fn travel(book: &Journeys, out: &mut Vec<Value>) {
                 deed: &way.deed,
                 guard: scoped(Scope {
                     at: Some(place.id.clone()),
+                    walks: !book.conflicts.is_empty(),
                     ..Scope::default()
                 }),
                 aim: Aim::Nobody,
@@ -1000,6 +1001,136 @@ fn powers(book: &Journeys, out: &mut Vec<Value>) {
     }
 }
 
+/// Beginning a conflict, coming into one, each move in it and the ways out.
+fn conflicts(book: &Journeys, out: &mut Vec<Value>) {
+    use crate::conflicts::part;
+    for conflict in &book.conflicts {
+        let id = &conflict.id;
+        let mut made = |kind: &'static str, name: &str, deed: &Deed, steps: Vec<Value>| {
+            let mut deed = deed.clone();
+            let made = name.to_string();
+            deed.id = match name {
+                "" => id.clone(),
+                name => format!("{id}-{name}"),
+            };
+            out.push(row(Made {
+                kind,
+                deed: &deed,
+                guard: scoped(Scope {
+                    conflict: Some((kind.into(), id.clone(), made)),
+                    ..Scope::default()
+                }),
+                aim: Aim::Nobody,
+                steps,
+            }));
+        };
+        let whole = |deed: &Deed, hit| body(book, deed, false, hit, &mut Names::default());
+        // Which one this is about is settled before anything happens in it.
+        let within = |rest: Vec<Value>| {
+            let mut steps = vec![part("now", id)];
+            steps.extend(rest);
+            steps
+        };
+        if let Some(deed) = &conflict.begins {
+            made("begin", "", deed, whole(deed, vec![part("begin", id)]));
+        }
+        if let Some(deed) = &conflict.joins {
+            let mut steps = vec![part("which", id)];
+            steps.extend(whole(deed, vec![part("enter", id)]));
+            made("enter", "", deed, steps);
+        }
+        for one in &conflict.moves {
+            let mut steps = whole(&one.deed, Vec::new());
+            let mut step = part("move", id);
+            step["move"] = json!(one.deed.id);
+            steps.push(step);
+            made("move", &one.deed.id, &one.deed, within(steps));
+        }
+        if let Some(deed) = &conflict.leaves {
+            made(
+                "quit",
+                "",
+                deed,
+                within(whole(deed, vec![part("quit", id)])),
+            );
+        }
+        if let Some(deed) = &conflict.yields {
+            made(
+                "yield",
+                "",
+                deed,
+                within(whole(deed, vec![part("yield", id)])),
+            );
+        }
+    }
+}
+
+/// Beginning a project, working on one and helping with one, and time away.
+fn projects(book: &Journeys, out: &mut Vec<Value>) {
+    use crate::projects::part;
+    let mut made = |kind: &'static str, id: &str, deed: &Deed, steps: Vec<Value>| {
+        let mut deed = deed.clone();
+        deed.id = id.into();
+        out.push(row(Made {
+            kind,
+            deed: &deed,
+            guard: scoped(Scope {
+                project: Some((kind.into(), id.into())),
+                ..Scope::default()
+            }),
+            aim: Aim::Nobody,
+            steps,
+        }));
+    };
+    let whole = |deed: &Deed, hit| body(book, deed, false, hit, &mut Names::default());
+    let timed = |id: &str, mut steps: Vec<Value>| {
+        if book.time_away.is_some() {
+            steps.insert(0, part("spend", id));
+            steps.push(part("over", id));
+        }
+        steps
+    };
+    for row in &book.projects {
+        let id = &row.id;
+        if let Some(deed) = &row.begins {
+            made("plan", id, deed, whole(deed, vec![part("plan", id)]));
+        }
+        let mut steps = whole(&row.work, Vec::new());
+        steps.push(part("work", id));
+        made("labour", id, &row.work, timed(id, steps));
+        if let Some(deed) = &row.helps {
+            let mut steps = vec![part("whose", id)];
+            steps.extend(whole(deed, vec![part("assist", id)]));
+            made("assist", id, deed, timed(id, steps));
+        }
+        if let Some(deed) = &row.resumes {
+            made("resume", id, deed, whole(deed, vec![part("resume", id)]));
+        }
+    }
+    let Some(row) = &book.time_away else { return };
+    let time = "time";
+    if let Some(deed) = &row.begins {
+        made("away", time, deed, whole(deed, vec![part("away", time)]));
+    }
+    for deed in &row.pastimes {
+        made(
+            "while",
+            &deed.id,
+            deed,
+            timed(&deed.id, whole(deed, Vec::new())),
+        );
+    }
+    let rest = plain(
+        time,
+        format!("Nothing more this {}", row.label.to_lowercase()),
+    );
+    let steps = vec![part("rest", time), part("over", time)];
+    made("rest", time, &rest, steps);
+    if let Some(deed) = &row.returns {
+        made("back", time, deed, whole(deed, vec![part("back", time)]));
+    }
+}
+
 /// Putting a power together and using it, or working one out to keep.
 fn crafts(book: &Journeys, out: &mut Vec<Value>) {
     use crate::crafts::{part, picks};
@@ -1274,6 +1405,8 @@ pub fn expand(doc: &Value) -> Result<Value, String> {
     bonds(&book, &mut rows);
     careers(&book, &mut rows);
     powers(&book, &mut rows);
+    conflicts(&book, &mut rows);
+    projects(&book, &mut rows);
     crafts(&book, &mut rows);
     kit(&book, &mut rows);
     fight(&book, &mut rows);

@@ -67,6 +67,10 @@ enum From {
     Advances,
     Studies,
     Powers,
+    Conflicts,
+    Projects,
+    /// Whether there is any time away here.
+    TimeAway,
     /// What can be picked while a power is put together.
     Mixed,
     Tokens,
@@ -163,6 +167,9 @@ const EFFECTS: &[Kind] = &[
     bonds::CHANGE,
     careers::MARK,
     careers::DISMISS,
+    conflicts::MOVE_ON,
+    work::MOVE_ON,
+    work::TIME,
     powers::TEACH,
     powers::BREAK,
     Kind {
@@ -377,6 +384,9 @@ const NEEDS: &[Kind] = &[
     bonds::HELD,
     careers::SERVED,
     careers::TAKEN,
+    conflicts::WITHIN,
+    work::STANDS,
+    work::IN_TIME,
     powers::STANDS,
     Kind {
         tag: "resource",
@@ -632,8 +642,12 @@ macro_rules! deed {
 // It makes its own rows with the list above, so it comes after it.
 #[path = "procedure_careers.rs"]
 mod careers;
+#[path = "procedure_conflicts.rs"]
+mod conflicts;
 #[path = "procedure_powers.rs"]
 mod powers;
+#[path = "procedure_work.rs"]
+mod work;
 
 const WAY: &[Field] = deed!(
     CHECK,
@@ -764,6 +778,8 @@ const SETS: &[Set] = &[
     careers::CAREERS,
     careers::ADVANCES,
     careers::STUDIES,
+    conflicts::CONFLICTS,
+    work::PROJECTS,
     powers::POWERS,
     powers::CRAFTS,
     Set {
@@ -1160,6 +1176,8 @@ const TOPICS: &[(&str, &str)] = &[
     ("bonds", "Bonds"),
     ("careers", "Careers"),
     ("powers", "Powers"),
+    ("conflicts", "Conflicts"),
+    ("projects", "Projects"),
     ("cards", "Card play"),
     ("tricks", "Tricks"),
     ("groups", "Groups"),
@@ -1483,6 +1501,12 @@ fn options(s: &Studio, doc: &Value, from: From) -> Vec<(String, String)> {
         From::Advances => named(&play["advances"]),
         From::Studies => named(&play["studies"]),
         From::Powers => named(&play["powers"]),
+        From::Conflicts => named(&play["conflicts"]),
+        From::Projects => named(&play["projects"]),
+        From::TimeAway if play["time_away"].is_object() => {
+            vec![("time".into(), "Time away".into())]
+        }
+        From::TimeAway => Vec::new(),
         From::Mixed => powers::mixed(play),
         From::Factions => named(&play["factions"]),
         From::Abouts => bonds::abouts(play),
@@ -1573,6 +1597,9 @@ fn home(from: From) -> &'static str {
         From::Advances => "No advances yet. Name one under Careers.",
         From::Studies => "Nothing to get better at yet. Name it under Careers.",
         From::Powers => "No powers yet. Name one under Powers.",
+        From::Conflicts => "No conflicts yet. Name one under Conflicts.",
+        From::Projects => "No projects yet. Name one under Projects.",
+        From::TimeAway => "There is no time away yet. Switch it on under Projects.",
         From::Mixed => "No options yet. Add one to a part.",
         From::Bonds => "No bonds yet. Name one under Bonds.",
         From::Factions => "No factions yet. Name one under Bonds.",
@@ -1959,8 +1986,15 @@ fn field(
                 move |s| {
                     let mut entry = blank();
                     let named = [
-                        "/choose", "/parts", "/moves", "/tests", "/levels", "/stakes", "/adds",
+                        "/choose",
+                        "/parts",
+                        "/moves",
+                        "/tests",
+                        "/levels",
+                        "/stakes",
+                        "/adds",
                         "/answers",
+                        "/pastimes",
                     ];
                     if named.iter().any(|end| list.ends_with(end)) {
                         let taken: Vec<Value> =
@@ -2615,7 +2649,18 @@ fn travel(s: &Studio, k: &Kit, doc: &Value) -> El {
 
 /// The kinds of rule an adventure can add to its rulebook's.
 const OWN_TOPICS: &[&str] = &[
-    "talk", "scenes", "kit", "fight", "lives", "bonds", "careers", "powers", "world", "growth",
+    "talk",
+    "scenes",
+    "kit",
+    "fight",
+    "lives",
+    "bonds",
+    "careers",
+    "powers",
+    "conflicts",
+    "projects",
+    "world",
+    "growth",
 ];
 
 fn own_topic(s: &Studio) -> String {
@@ -2731,13 +2776,15 @@ pub(super) fn page(s: &Studio, k: &Kit) -> El {
                 body = body.child(field(s, k, &doc, "journeys/cards", &held, spec, site));
             }
         }
-        if open == "lives" {
-            let site = Site {
-                aims: false,
-                alone: true,
-            };
-            let held = read(s, "journeys");
-            body = body.child(field(s, k, &doc, "journeys", &held, &lives::DYING, site));
+        for (topic, part) in [("lives", &lives::DYING), ("projects", &work::TIME_AWAY)] {
+            if open == topic {
+                let site = Site {
+                    aims: false,
+                    alone: true,
+                };
+                let held = read(s, "journeys");
+                body = body.child(field(s, k, &doc, "journeys", &held, part, site));
+            }
         }
         for set in SETS.iter().filter(|set| set.topic == open) {
             body = body.child(set_section(s, k, &doc, set).pt(12.0));

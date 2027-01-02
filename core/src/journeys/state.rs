@@ -72,6 +72,16 @@ pub(crate) struct Scope {
     /// What this character would do with a power, and which.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub power: Option<(String, String)>,
+    /// What this character would do about a conflict: the part, the conflict
+    /// and the move.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub conflict: Option<(String, String, String)>,
+    /// What they would do about a project or time away, and which.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project: Option<(String, String)>,
+    /// Nobody can do this while they are in the middle of a conflict.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub walks: bool,
     /// Working out a design, while there is room to keep one.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub works: bool,
@@ -467,6 +477,16 @@ pub(crate) fn in_scope(book: &Journeys, table: &dyn Table, actor: &str, scope: &
     }) {
         return false;
     }
+    if let Some(asked) = &scope.conflict {
+        if !crate::conflicts::offers(book, state, actor, asked) {
+            return false;
+        }
+    }
+    if let Some((part, id)) = &scope.project {
+        if !crate::projects::offers(book, state, actor, (part, id)) {
+            return false;
+        }
+    }
     if let Some((part, id)) = &scope.power {
         if !crate::powers::offers(book, state, actor, (part, id)) {
             return false;
@@ -584,6 +604,19 @@ pub(crate) fn met(
             let served = crate::careers::served(state, actor, career, *past);
             (served.is_some_and(|served| served >= *terms), *not)
         }
+        Need::Conflict { conflict, not } => {
+            (crate::conflicts::within(state, actor, conflict), *not)
+        }
+        Need::Project {
+            project,
+            finished,
+            at_least,
+            not,
+        } => {
+            let asked = (project.as_str(), *finished, *at_least);
+            (crate::projects::stands(book, state, actor, asked), *not)
+        }
+        Need::Away { not } => (crate::projects::away(state).is_some(), *not),
         Need::Power { power, how, not } => {
             (crate::powers::stands(book, state, actor, power, *how), *not)
         }
@@ -671,6 +704,17 @@ pub(crate) fn refusal(
         let (part, id) = guard.scope.power.as_ref()?;
         crate::powers::unready(book, table, actor, (part, id))
     });
+    let short = short.or_else(|| {
+        let asked = guard.scope.conflict.as_ref()?;
+        crate::conflicts::unready(book, table.state(), actor, asked)
+    });
+    let short = short.or_else(|| {
+        let (part, id) = guard.scope.project.as_ref()?;
+        crate::projects::unready(book, table.state(), actor, (part, id))
+    });
+    let walks = guard.scope.walks;
+    let short =
+        short.or_else(|| crate::conflicts::stays(book, table.state(), actor).filter(|_| walks));
     let works = guard.scope.works;
     let short = short.or_else(|| crate::crafts::full(table.state(), actor).filter(|_| works));
     if short.is_some() {
