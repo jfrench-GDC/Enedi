@@ -318,8 +318,18 @@ pub fn frame(s: &Studio, cx: &mut Cx<Studio>, k: &Kit, sidebar: El, main: El, in
     };
     let mut nav = rune_kit::shell::PaneState::new(width).range(width, width);
     nav.set_open(s.sidebar.is_open());
+    // At the table and on a phone the navigation starts folded, so its toggle stays in reach.
+    let toggle = s.surface == Surface::Desk || phone;
+    let lift = Lift {
+        bar: !toggle && cx.titlebar_inset() == 0.0,
+        menu: !toggle,
+    };
     let mut split = SplitView::new(page)
-        .sidebar(&nav, |s: &mut Studio| &mut s.sidebar, system_nav(s, k))
+        .sidebar(
+            &nav,
+            |s: &mut Studio| &mut s.sidebar,
+            system_nav(s, k, lift),
+        )
         .toolbar(toolbar)
         .titlebar_inset(cx.titlebar_inset())
         .flat_main(true)
@@ -330,8 +340,7 @@ pub fn frame(s: &Studio, cx: &mut Cx<Studio>, k: &Kit, sidebar: El, main: El, in
     if !scenario && (s.surface != Surface::Rules || s.book.is_none()) {
         split = split.toolbar_in_panel();
     }
-    // At the table and on a phone the navigation starts folded, so its toggle stays in reach.
-    if s.surface != Surface::Desk && !phone {
+    if !toggle {
         split = split.hide_sidebar_toggle();
     }
     if let Some(inspector) = inspector {
@@ -358,9 +367,30 @@ pub fn in_scenario(s: &Studio) -> bool {
     s.surface == Surface::Board && s.open_scenario().is_some()
 }
 
-fn system_nav(s: &Studio, k: &Kit) -> El {
+/// Which parts of the navigation start level with the page title. A Mac window keeps its
+/// three buttons above the bar; the open project's menu stands clear of them.
+#[derive(Clone, Copy)]
+struct Lift {
+    bar: bool,
+    menu: bool,
+}
+
+/// `content` from the top of the window when `lift`, otherwise from under the title row.
+fn from_top(content: El, lift: bool) -> El {
+    let top = if lift {
+        -rune_kit::shell::TOOLBAR_HEIGHT
+    } else {
+        0.0
+    };
+    col()
+        .h_full()
+        .min_h(0.0)
+        .child(content.pin(Some(0.0), Some(top), Some(0.0), Some(0.0)))
+}
+
+fn system_nav(s: &Studio, k: &Kit, lift: Lift) -> El {
     let nav = row().key("sidebar").w_full().h_full().min_h(0.0);
-    let nav = nav.child(app_rail(s, k).w(RAIL_W).shrink());
+    let nav = nav.child(from_top(app_rail(s, k), lift.bar).w(RAIL_W).shrink());
     if !in_project(s) {
         return nav;
     }
@@ -370,7 +400,8 @@ fn system_nav(s: &Studio, k: &Kit) -> El {
         project_nav(s, k)
     };
     nav.child(
-        menu.grow(1.0)
+        from_top(menu, lift.menu)
+            .grow(1.0)
             .min_w(0.0)
             .border_sides([0.0, 0.0, 0.0, 1.0], k.c.border_muted),
     )
@@ -473,14 +504,13 @@ fn app_rail(s: &Studio, k: &Kit) -> El {
     }
     col()
         .key("app-rail")
-        .h_full()
         .min_h(0.0)
         .items_center()
         .child(
             icon(&icons::ENEDI, 32.0)
                 .color(bone())
                 .center()
-                .size(72.0, 44.0)
+                .size(72.0, rune_kit::shell::TOOLBAR_HEIGHT)
                 .label("Enedi Engine, home")
                 .role("button")
                 .on_press(|s: &mut Studio| s.show_home())
@@ -689,13 +719,12 @@ fn open_menu(
 ) -> El {
     col()
         .key("project-nav")
-        .h_full()
         .min_h(0.0)
         .child(
             row()
                 .w_full()
                 .min_w(0.0)
-                .h(44.0)
+                .h(rune_kit::shell::TOOLBAR_HEIGHT)
                 .px(16.0)
                 .gap(6.0)
                 .center_y()

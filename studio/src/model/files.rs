@@ -177,7 +177,13 @@ impl Studio {
             self.status = self.check_report();
         } else {
             if let Some(reloaded) = crate::catalog::read_scenario(&path) {
-                if let Some(scene) = self.open_scenario_mut() {
+                // Reading the saved file back is not an edit, so undo and redo stay as they are.
+                let open = self.scenario.clone();
+                if let Some(scene) = self
+                    .scenarios
+                    .iter_mut()
+                    .find(|scene| Some(&scene.id) == open.as_ref())
+                {
                     *scene = reloaded;
                 }
                 self.load_fields();

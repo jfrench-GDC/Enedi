@@ -134,6 +134,88 @@ fn a_change_on_the_board_is_undone_and_done_again() {
 }
 
 #[test]
+fn undo_covers_the_about_page_and_moved_cards() {
+    let mut author = Author::at_board("ember-hollow");
+    let id = "ember-hollow".to_string();
+    let title = author.rt.state.open_scenario().unwrap().title.clone();
+    author.rt.state.selection = Selection::Scenario(id.clone());
+    author.rt.state.load_fields();
+    author
+        .rt
+        .state
+        .drafts
+        .insert("name".into(), rune::TextEdit::new("Cold Hollow"));
+    author.rt.state.commit_selection();
+    assert_eq!(
+        author.rt.state.open_scenario().unwrap().title,
+        "Cold Hollow"
+    );
+
+    // A card moved right after is a step of its own.
+    author.press("section-0");
+    let spot = |author: &Author| author.rt.state.place_spots()[0].clone();
+    let (place, from) = spot(&author);
+    let card = format!("graph-place-{place}");
+    let (x, y) = author.rt.find(&card).unwrap();
+    author.rt.pointer_down(x, y);
+    for dx in [20.0, 60.0, 90.0] {
+        author.rt.pointer_move(x + dx, y);
+        author.rt.frame(1.0 / 60.0);
+    }
+    author.rt.pointer_up(x + 90.0, y);
+    settle(&mut author.rt);
+    let moved = spot(&author).1;
+    assert_ne!(moved, from);
+
+    author.rt.state.undo_board();
+    assert_eq!(spot(&author).1, from);
+    assert_eq!(
+        author.rt.state.open_scenario().unwrap().title,
+        "Cold Hollow"
+    );
+    author.rt.state.undo_board();
+    assert_eq!(author.rt.state.open_scenario().unwrap().title, title);
+    author.rt.state.redo_board();
+    author.rt.state.redo_board();
+    assert_eq!(spot(&author).1, moved);
+}
+
+#[test]
+fn undo_leaves_the_last_change_alone_while_a_place_is_named() {
+    let mut author = Author::at_board("ember-hollow");
+    author.press("board-stamp-place");
+    type_into(&mut author.rt, "Mill");
+    author.press("board-draft-commit");
+    let places = author.places();
+    author.press("board-stamp-place");
+    type_into(&mut author.rt, "Ford");
+    author.command_z(false);
+    assert!(
+        author.rt.state.board_draft.is_some(),
+        "the field undoes itself"
+    );
+    assert_eq!(author.places(), places);
+    // The button takes back the unnamed place first.
+    author.press("board-undo");
+    assert!(author.rt.state.board_draft.is_none());
+    assert_eq!(author.places(), places);
+}
+
+#[test]
+fn the_logo_is_level_with_the_page_title_where_no_window_buttons_are() {
+    let mut rt = studio();
+    settle(&mut rt);
+    let top = |rt: &mut Runtime<Studio>| {
+        rt.invalidate();
+        settle(rt);
+        rt.find("enedi-sidebar-brand").unwrap().1
+    };
+    assert!(top(&mut rt) < 48.0);
+    rt.set_titlebar_inset(CHROME.titlebar_inset());
+    assert!(top(&mut rt) > 48.0, "a Mac window keeps its buttons clear");
+}
+
+#[test]
 fn a_new_scenario_asks_for_its_name_and_ruleset_first() {
     let mut rt = studio();
     rt.state.show_custom();
@@ -146,8 +228,16 @@ fn a_new_scenario_asks_for_its_name_and_ruleset_first() {
     assert_eq!(rt.state.scenarios.len(), count, "nothing is written yet");
     type_into(&mut rt, "Lost Mine");
     assert_eq!(rt.state.draft_name.text, "Lost Mine");
-    click(&mut rt, "runs-on-ember-lite");
-    assert_eq!(rt.state.new_scenario.as_deref(), Some("ember-lite"));
+    // The dialog offers every ruleset that runs. Pick one it did not choose itself.
+    let other = rt
+        .state
+        .scenario_books()
+        .into_iter()
+        .map(|(id, _, _)| id)
+        .find(|id| Some(id) != rt.state.new_scenario.as_ref())
+        .expect("two rulesets run");
+    click(&mut rt, &format!("runs-on-{other}"));
+    assert_eq!(rt.state.new_scenario, Some(other));
     click(&mut rt, "new-scenario-cancel");
     settle(&mut rt);
     assert!(rt.find("new-scenario-dialog").is_none());

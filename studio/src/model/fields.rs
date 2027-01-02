@@ -94,6 +94,7 @@ impl Studio {
         self.dirty = true;
         match selection {
             Selection::Scenario(id) => {
+                self.remember_board();
                 if let Some(scene) = self.scenarios.iter_mut().find(|s| s.id == id) {
                     if name {
                         scene.title = text;
@@ -552,6 +553,7 @@ impl Studio {
         self.dirty = true;
         match selection {
             Selection::Scenario(id) => {
+                self.remember_board();
                 if let Some(scene) = self.scenarios.iter_mut().find(|scene| scene.id == id) {
                     scene.title = get("name");
                     scene.description = get("description");

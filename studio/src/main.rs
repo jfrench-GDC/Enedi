@@ -250,7 +250,8 @@ fn on_key(s: &mut Studio, ev: &KeyEvent, tx: &mut Tx) -> bool {
         s.new_scenario = None;
         return true;
     }
-    if s.surface == model::Surface::Board && ev.is_command('z') {
+    // While a place is being named, undo belongs to its name field.
+    if s.surface == model::Surface::Board && ev.is_command('z') && s.board_draft.is_none() {
         if ev.mods.shift {
             s.redo_board();
         } else {
@@ -515,13 +516,16 @@ fn start_state() -> Studio {
     s
 }
 
+/// The window draws to its edges, with the Mac's three buttons over the bar.
+const CHROME: Chrome = Chrome {
+    full_size_content: true,
+    traffic_lights: Some((16.0, 25.0)),
+    drag_regions: true,
+};
+
 fn main() {
     crate::hold::seed_content();
-    let chrome = Chrome {
-        full_size_content: true,
-        traffic_lights: Some((16.0, 25.0)),
-        drag_regions: true,
-    };
+    let chrome = CHROME;
     rune::App::new(AppSpec {
         scenes: &[
             ("home", |s: &mut Studio| s.show_home()),
@@ -8637,6 +8641,10 @@ mod tests {
             rt.add_font(font.to_vec());
         }
         rt.set_font_families("Alegreya", "ui-monospace");
+        // A Mac window keeps room for its three buttons. ENEDI_TOUR_FULL draws full screen.
+        if std::env::var("ENEDI_TOUR_FULL").is_err() {
+            rt.set_titlebar_inset(CHROME.titlebar_inset());
+        }
         rt.frame(0.0);
         let mut renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
         let target = Offscreen::new(&gpu.device, 2880, 1800);

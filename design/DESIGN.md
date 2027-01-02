@@ -62,6 +62,7 @@ Authoring chrome follows `design/references/workbench-v1.3/index.html`.
 | Element | Workbench |
 | --- | --- |
 | Desktop frame | 84px bar, 212px menu while a ruleset or a scenario is open, fluid centre, inspector `clamp(315px, 25vw, 388px)` |
+| Top of the frame | The logo and the open project's name sit level with the page title. In a Mac window its three buttons take the corner and the logo comes under them |
 | At 1100px and below | The menu is 176px |
 | At 1200px and below | 296px inspector |
 | At 1020px and below | The rail becomes the menu. The inspector column is 314px |
@@ -136,7 +137,7 @@ A common task has a short route, and `studio/src/tests/short_routes.rs` fails wh
 - The page's main action is one red button at the top right. On the board it is Play, which saves and sits down at the open scenario in one press.
 - Something new starts from what is selected. A new place joins the selected one both ways, takes its name at once, and moves nothing that is already on the map.
 - What must be chosen first is asked in a dialog: a new scenario asks for its name and ruleset, and Play asks before it replaces a saved game.
-- A change can be undone. The board keeps 40 steps, with Undo and Redo in the toolbar and on the keyboard.
+- A change can be undone. The board keeps 40 steps, with Undo and Redo in the toolbar and on the keyboard. A moved card and the About page count as steps. While a place is being named, the keyboard undoes its name.
 
 | Screen | Layout |
 | --- | --- |

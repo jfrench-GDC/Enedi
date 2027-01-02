@@ -26,6 +26,17 @@ fn words(scene: &Scenario) -> String {
     serde_json::to_string(scene).unwrap_or_default()
 }
 
+/// The author's work differs: the words, or where a card they can see was put. A card only one
+/// side has placed has not been moved.
+fn differs(a: &BoardSnap, b: &BoardSnap) -> bool {
+    words(&a.scene) != words(&b.scene)
+        || a.spots.iter().any(|(key, at)| {
+            b.spots
+                .iter()
+                .any(|(other, there)| other == key && there != at)
+        })
+}
+
 impl Studio {
     fn board_snap(&self) -> Option<BoardSnap> {
         let scene = self.open_scenario()?.clone();
@@ -76,16 +87,22 @@ impl Studio {
         history.undo.push(snap);
     }
 
+    /// The next edit is its own step, however soon it follows.
+    pub(crate) fn end_board_step(&mut self) {
+        self.board_history.last = None;
+    }
+
     pub fn can_undo_board(&self) -> bool {
-        self.board_step_back().is_some()
+        self.board_draft.is_some() || self.board_step_back().is_some()
     }
 
     /// The newest kept state that differs from what is on screen.
     fn board_step_back(&self) -> Option<usize> {
-        let now = words(self.open_scenario()?);
-        self.board_history.undo.iter().rposition(|snap| {
-            self.scenario.as_ref() == Some(&snap.scene.id) && words(&snap.scene) != now
-        })
+        let now = self.board_snap()?;
+        self.board_history
+            .undo
+            .iter()
+            .rposition(|snap| snap.scene.id == now.scene.id && differs(snap, &now))
     }
 
     pub fn can_redo_board(&self) -> bool {
@@ -96,6 +113,10 @@ impl Studio {
     }
 
     pub fn undo_board(&mut self) {
+        // A place still being named is the newest thing on the board.
+        if self.board_draft.take().is_some() {
+            return;
+        }
         let Some(at) = self.board_step_back() else {
             self.status = "Nothing to undo.".into();
             return;
@@ -124,6 +145,7 @@ impl Studio {
         let id = snap.scene.id.clone();
         if let Some(open) = self.scenarios.iter_mut().find(|scene| scene.id == id) {
             let mut scene = snap.scene;
+            self.dirty |= words(&scene) != words(open);
             // A save in between rewrote the file, and the next one must start from that.
             scene.source_yaml = open.source_yaml.clone();
             scene.source_journal = open.source_journal.clone();
@@ -139,7 +161,6 @@ impl Studio {
         self.board_connect = None;
         self.board_draft = None;
         self.board_history.last = None;
-        self.dirty = true;
         self.load_fields();
     }
 }

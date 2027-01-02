@@ -51,16 +51,27 @@ pub fn question(s: &Studio, window: (f32, f32)) -> Option<El> {
     let k = &shell::paper_kit();
     if s.ask_replay {
         let title = s.open_scenario()?.title.clone();
-        return Some(shell::dialog(
-            "replay-dialog",
-            "You have a game going",
-            window,
-            crate::paper::support(
-                k,
-                &format!(
+        // A page cannot see what its host has saved, so it says so.
+        let (heading, says) = if cfg!(target_arch = "wasm32") {
+            (
+                "Continue or start again?",
+                format!(
+                    "If you have played {title} before, Continue picks up that game with the scenario as it was then. To play your latest changes, start again. An earlier game stays saved."
+                ),
+            )
+        } else {
+            (
+                "You have a game going",
+                format!(
                     "{title} already has a saved game. It keeps the scenario as it was when that game began. To play your latest changes, start again. The saved game is backed up first."
                 ),
-            ),
+            )
+        };
+        return Some(shell::dialog(
+            "replay-dialog",
+            heading,
+            window,
+            crate::paper::support(k, &says),
             row()
                 .gap(8.0)
                 .child(crate::paper::command(

@@ -311,6 +311,13 @@ impl Studio {
                 if key != self.pos_key(node) {
                     return;
                 }
+                // The first move of a drag keeps where the card was. The whole drag is one step.
+                if !self.node_moving {
+                    self.node_moving = true;
+                    self.node_pos.entry(key.clone()).or_insert((x, y));
+                    self.end_board_step();
+                    self.remember_board();
+                }
                 let z = self.graph_zoom.max(0.05);
                 self.node_pos.insert(key, (x + d.dx / z, y + d.dy / z));
             }
@@ -319,6 +326,9 @@ impl Studio {
                     if let Some((key, x, y)) = self.node_grab.clone() {
                         self.node_pos.insert(key, (x, y));
                     }
+                }
+                if std::mem::take(&mut self.node_moving) {
+                    self.end_board_step();
                 }
                 self.node_grab = None;
             }
@@ -782,6 +792,10 @@ impl Studio {
         if places.is_empty() {
             return;
         }
+        self.pin_places();
+        self.end_board_step();
+        self.remember_board();
+        self.end_board_step();
         let cols = (places.len() as f32).sqrt().ceil().max(1.0) as usize;
         const COL_W: f32 = 248.0;
         const GAP_X: f32 = 48.0;

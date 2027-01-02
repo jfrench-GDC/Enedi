@@ -384,6 +384,8 @@ pub struct Studio {
     graph_fit_for: String,
     /// Where a card sits, keyed `scenario|kind:id`. Absent uses the laid-out spot.
     pub node_pos: HashMap<String, (f32, f32)>,
+    /// A card is being dragged and has left where it was.
+    pub node_moving: bool,
     pub(crate) board_history: board_history::BoardHistory,
     pan_grab: Option<(f32, f32)>,
     node_grab: Option<(String, f32, f32)>,
@@ -712,6 +714,7 @@ impl Studio {
             graph_bounds: [0.0, 0.0, 640.0, 480.0],
             graph_fit_for: String::new(),
             node_pos: HashMap::new(),
+            node_moving: false,
             board_history: Default::default(),
             pan_grab: None,
             node_grab: None,
