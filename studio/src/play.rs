@@ -6,8 +6,9 @@ use rune_kit::{Button, ButtonVariant, Kit, SegmentedControl, TextInput};
 use crate::model::{Book, Company, Guide, Scenario, Studio};
 use crate::shell;
 
-pub fn panes(s: &Studio, k: &Kit) -> (El, El, El) {
-    (col().w(0.0), shelf(s, k), setup(s, k))
+/// The shelf is a paper page like the other shelves. The setup beside it is the ink side panel.
+pub fn panes(s: &Studio, k: &Kit, page: &Kit) -> (El, El, El) {
+    (col().w(0.0), shelf(s, page), setup(s, k))
 }
 
 fn shelf(s: &Studio, k: &Kit) -> El {
