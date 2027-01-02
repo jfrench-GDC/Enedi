@@ -44,6 +44,7 @@ mod invite_qr;
 mod keyring;
 mod kit_controls;
 mod library;
+mod linked_panel;
 mod listings;
 mod login;
 mod model;
