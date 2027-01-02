@@ -12,8 +12,10 @@ mod boards;
 mod cards;
 mod commitments;
 mod contests;
+mod economy;
 mod history;
 mod journey;
+pub(crate) mod markets;
 mod payments;
 mod questions;
 mod responses;
@@ -2680,6 +2682,8 @@ impl Runner {
             "grade" => self.op_grade(step),
             "spin" => self.op_spin(step),
             "pay" => self.op_pay(step),
+            "provide" => self.op_provide(step),
+            "market" => self.op_market(step),
             "pot" => self.op_pot(step),
             "respond" => self.op_respond(step),
             "affect" => self.op_affect(step),
@@ -3818,6 +3822,12 @@ impl Runner {
                 .unwrap_or_default();
             let refunded = self.mutations[index].get("refunded") == Some(&json!(true));
             if refunded || !group_set.iter().any(|g| g == &group) {
+                continue;
+            }
+            if self.mutations[index].get("copy").is_some() {
+                let handed = self.mutations[index].clone();
+                self.return_item(&handed);
+                self.mutations[index]["refunded"] = json!(true);
                 continue;
             }
             let key = self.mutations[index]
@@ -5617,6 +5627,9 @@ impl Runner {
         }
         if object.contains_key("pot") {
             return Ok(self.of_pot(node));
+        }
+        if object.contains_key("market") {
+            return self.of_market(node);
         }
         if object.contains_key("graded") {
             return Ok(json!(self.graded(node)));

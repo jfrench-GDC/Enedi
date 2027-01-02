@@ -320,13 +320,18 @@ fn fell_short(roll: &Value) -> bool {
 /// The words an author wrote for what a rule just did, which the table reads,
 /// after any sealed answers that it opened.
 pub(crate) fn told(campaign: &Value, applied: &Value, said: usize) -> Vec<String> {
+    let before = said;
     let opened = crate::commitments::told(applied, said, |seat| seat_name(campaign, seat));
     let said = rows(applied, "events")
         .skip(said)
         .filter(|event| event["id"] == "say" && event["for"] == "narrative")
         .map(|event| text(&event["payload"], "text").trim().to_string())
         .filter(|words| !words.is_empty());
-    opened.into_iter().chain(said).collect()
+    let short = rows(applied, "events").skip(before);
+    let short = short.filter(|event| event["id"] == "went_short");
+    let short = short
+        .filter_map(|event| crate::economy::told(event, &|seat: &str| seat_name(campaign, seat)));
+    opened.into_iter().chain(short).chain(said).collect()
 }
 
 fn open_question(campaign: &Value) -> &Value {

@@ -504,7 +504,7 @@ pub(crate) fn target_use(doc: &Value, row: &Value) -> TargetUse {
                 ) && node["target"] == "other")
                     || (op == Some("seat") && (node["do"] == "give" || node["do"] == "take"))
                     || (op == Some("respond") && node["who"] == "target")
-                    || (matches!(op, Some("choice" | "select" | "pay"))
+                    || (matches!(op, Some("choice" | "select" | "pay" | "market"))
                         && node["ask"]["who"] == "target")
                     || crate::selection::needs_aim(node)
                     || node["ref"]
@@ -769,6 +769,22 @@ fn cannot_settle(view: &Value, actor: &str, row: &Value) -> Option<String> {
         let ways = step["ways"].as_array()?;
         return (own && ways.iter().all(closed)).then(|| "You cannot pay for this".into());
     }
+    if step["op"] == "market" {
+        let own = step["ask"].is_null() && step["none"] != "skip" && step["may"] != true;
+        let market = crate::markets::market(view, step["market"].as_str()?)?;
+        let want = match &step["amount"] {
+            Value::Null => 1,
+            node => amount(node).ok()?,
+        };
+        let least = if step["choose"] == true { 1 } else { want };
+        let selling = step["do"] == "sell";
+        let who = &mut Buyer { view, actor, row };
+        let goods = crate::markets::goods(market, step);
+        let shut = { goods.into_iter() }.all(|good| {
+            crate::markets::deal(market, good, least, selling, who).is_ok_and(|deal| deal.is_none())
+        });
+        return (own && shut).then(|| crate::executor::markets::nothing_here(step).into());
+    }
     if step["op"] != "pot" {
         return None;
     }
@@ -798,6 +814,40 @@ fn cannot_settle(view: &Value, actor: &str, row: &Value) -> Option<String> {
             (price.iter().any(under)).then(|| format!("There is not enough in {label}"))
         }
         _ => None,
+    }
+}
+
+/// A character who stands in a market, as their own page knows them.
+struct Buyer<'a> {
+    view: &'a Value,
+    actor: &'a str,
+    row: &'a Value,
+}
+
+impl crate::markets::Trader for Buyer<'_> {
+    fn held(&mut self, resource: &str) -> Result<crate::markets::Held, String> {
+        let meta = &self.view["resources"][resource];
+        Ok(crate::markets::Held {
+            now: amount(self.view, resource, self.actor),
+            least: i64_of(&meta["min"]).unwrap_or(0),
+            most: i64_of(&meta["max"]),
+        })
+    }
+
+    fn copies(&mut self, item: &str) -> i64 {
+        let state = self.view["journey"].as_object();
+        state.map_or(0, |state| {
+            let held = crate::journeys::state::copies(state, self.actor);
+            held.filter(|row| row["item"] == item).count() as i64
+        })
+    }
+
+    fn number(&mut self, node: &Value) -> Result<i64, String> {
+        Ok(i64_of(&eval(self.view, self.actor, self.row, node)?).unwrap_or(0))
+    }
+
+    fn holds(&mut self, node: &Value) -> Result<bool, String> {
+        truth(self.view, self.actor, self.row, node)
     }
 }
 
@@ -1452,6 +1502,8 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
                 | "grade"
                 | "spin"
                 | "pay"
+                | "provide"
+                | "market"
                 | "pot"
                 | "respond"
                 | "affect"
@@ -1730,6 +1782,11 @@ fn eval(view: &Value, actor: &str, row: &Value, node: &Value) -> Result<Value, S
     }
     if map.contains_key("pot") {
         return Ok(of_pot(view, actor, node));
+    }
+    if map.contains_key("market") {
+        let (market, good) = (text(map.get("market")), text(map.get("good")));
+        let who = &mut Buyer { view, actor, row };
+        return Ok(json!(crate::markets::price(view, &market, &good, who)?));
     }
     if map.contains_key("fact") {
         return Ok(json!(known_fact(view, text(map.get("fact")).as_str())));

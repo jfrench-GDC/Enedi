@@ -34,11 +34,18 @@ pub(super) fn reach_and(rt: &mut Runtime<Studio>, key: &str, with: rune::Key) {
 
 /// A book with a coin others may change, and an action open on its steps.
 pub(super) fn asking() -> Author {
+    asking_with(true)
+}
+
+/// The same book, whose coin may be one that only its own player changes.
+pub(super) fn asking_with(open: bool) -> Author {
     let mut a = Author::blank("Asking", &["Ada", "Bo", "Cy"]);
     a.tab("tracks");
     let coin = a.value("resource", "Coin", 9, 2, false);
     let book = a.0.state.book.clone().unwrap();
-    a.click(&format!("definition-{book}-resources-{coin}-other-write"));
+    if open {
+        a.click(&format!("definition-{book}-resources-{coin}-other-write"));
+    }
     a.0.set_viewport((1200.0, 760.0), 1.0);
     a.0.state.show_design(model::DesignTool::Engine);
     a.0.state.inspector.set_open(true);

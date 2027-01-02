@@ -949,7 +949,7 @@ impl Runner {
     }
 
     /// Stowed copies leave before worn ones.
-    fn drop_copy(&mut self, actor: &str, item: &str) {
+    pub(super) fn drop_copy(&mut self, actor: &str, item: &str) {
         let held = self.copies(actor, item, |_| true);
         let Some(copy) = held
             .iter()

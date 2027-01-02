@@ -81,6 +81,8 @@ pub(super) const STEPS: &[(&str, &str)] = &[
     ("set", "Store a value"),
     ("adjust", "Change a resource"),
     ("pay", "Pay a price, one way or another"),
+    ("provide", "Make things, or use them up"),
+    ("market", "Buy or sell at a market"),
     ("pot", "Pay into a pot, or settle one"),
     ("advance", "Advance a track"),
     ("condition", "Apply or remove a condition"),
@@ -390,6 +392,8 @@ pub(super) fn entries(op: &str) -> &'static [Entry] {
         ],
         "spin" => memory::entries(),
         op @ ("pay" | "pot") => pay::entries(op),
+        "provide" => economy::entries(),
+        "market" => markets::entries(),
         op @ ("respond" | "affect") => answers::entries(op),
         op => compose::entries(op),
     }
@@ -411,6 +415,8 @@ fn matters(step: &Value, key: &str) -> bool {
         }
         ("gather" | "select" | "contest", _) => compose::matters(step, key),
         ("pay" | "pot", _) => pay::matters(step, key),
+        ("provide", _) => economy::matters(step, key),
+        ("market", _) => markets::matters(step, key),
         ("respond" | "affect", _) => answers::matters(step, key),
         ("token_draw", "refill") => step["empty"] == "refill",
         ("place", "as") => step["new"] == true,
@@ -614,6 +620,8 @@ pub(super) fn fresh(
         }
         "react" => json!({"op":"react", "blow":"", "attribute":mark, "cost":1, "defence":1}),
         "spin" => memory::fresh(name),
+        "provide" => economy::fresh(name, &first("resources")),
+        "market" => markets::fresh(name, &first("markets")),
         op @ ("pay" | "pot") => {
             return pay::fresh(op, name, &first("resources"), &first("pots"));
         }
@@ -1286,6 +1294,8 @@ impl Editor<'_> {
             }
             ("spin", _) => self.parts(site, step, label, known),
             ("pay" | "pot", _) => self.paying(site, step, key, label, known),
+            ("provide", _) => self.providing(site, step, key, label, known),
+            ("market", _) => self.trading(site, step, key, label, known),
             ("respond" | "affect", _) => self.answering(site, step, key, label, known),
             ("roll", "modifiers") => self.modifiers(site, now, known),
             ("reroll", "picked") => {
@@ -2305,6 +2315,8 @@ mod tests {
                 | "grade"
                 | "spin"
                 | "pay"
+                | "provide"
+                | "market"
         )
     }
 

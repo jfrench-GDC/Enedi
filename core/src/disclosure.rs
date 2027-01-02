@@ -128,6 +128,17 @@ impl<'a> Flow<'a> {
         }
     }
 
+    /// How private the numbers are that a step hands out or uses up.
+    fn provided(&self, step: &Value) -> Seen {
+        let rows = ["takes", "gives"].map(|key| step[key].as_array());
+        let rows = rows.into_iter().flatten().flatten();
+        let seen = rows.map(|row| {
+            let id = row["resource"].as_str().unwrap_or("");
+            declared(self.row("resources", id), false)
+        });
+        seen.max().unwrap_or_default()
+    }
+
     /// The strictest value mentioned anywhere under this node, nested steps aside.
     fn mentions(&self, node: &Value, names: &Names) -> Seen {
         match node {
@@ -163,6 +174,16 @@ impl<'a> Flow<'a> {
             let read = self.mentions(step, names);
             self.contest = false;
             let mut level = guard.max(read).max(declared(Some(step), false));
+            if op == "provide" {
+                level = level.max(self.provided(step));
+                // It looks at everybody's own number, so it is not one player's.
+                if level == Seen::Actor {
+                    level = Seen::Gm;
+                }
+                if let Some(name) = step["as"].as_str() {
+                    raise(names, &crate::economy::short(name), level);
+                }
+            }
             if matches!(op, "draw" | "search" | "token_draw")
                 || (op == "reveal" && map.get("reveal") == Some(&Value::Bool(false)))
                 || (map.contains_key("participant") && !map.contains_key("visibility"))
@@ -335,6 +356,38 @@ pub(crate) fn ahead_of_secrets(document: &Value, procedure: &Value) -> bool {
     told(&flow, &procedure["steps"], 0) == Seen::Gm
 }
 
+/// Whether everything a step reads and changes is open to the whole table.
+pub(crate) fn in_the_open(document: &Value, step: &Value) -> bool {
+    fn open(flow: &Flow, node: &Value) -> bool {
+        match node {
+            Value::Array(rows) => rows.iter().all(|row| open(flow, row)),
+            Value::Object(map) => {
+                // A name that an earlier step made can hold anything.
+                let known = ["resource.", "track.", "derived.", "value."];
+                let named = |name: &str| known.iter().any(|sort| name.starts_with(sort));
+                let made = map.contains_key("read")
+                    || node["ref"].as_str().is_some_and(|name| !named(name));
+                let own = |section: &str, key: &str| {
+                    declared(
+                        node[key].as_str().and_then(|id| flow.row(section, id)),
+                        false,
+                    )
+                };
+                let own = own("resources", "resource").max(own("tracks", "track"));
+                !made && own == Seen::Table && map.values().all(|row| open(flow, row))
+            }
+            Value::String(text) => flow.named(text, &Names::new()) == Seen::Table,
+            _ => true,
+        }
+    }
+    let flow = Flow {
+        document,
+        open: vec![],
+        contest: false,
+    };
+    flow.pot(step) == Seen::Table && open(&flow, step)
+}
+
 /// Whether the whole table may see the dice a procedure throws.
 pub(crate) fn open_dice(document: &Value, procedure: &str) -> bool {
     let mut flow = Flow {
@@ -431,6 +484,26 @@ mod tests {
         );
         assert_eq!(split["table"], json!({}));
         assert_eq!(split["actor"], json!({}));
+    }
+
+    #[test]
+    fn who_went_short_is_as_hidden_as_what_ran_out_or_was_asked_for() {
+        for (uses, asks, table) in [
+            ("open", "open", true),
+            ("secret", "open", false),
+            ("mine", "open", false),
+            ("open", "mine", false),
+        ] {
+            let times = json!({"item": format!("resource.{asks}")});
+            let split = seen(
+                json!([{"op": "provide", "as": "fed", "from": "everyone", "times": times,
+                    "takes": [{"resource": uses, "amount": {"lit": 1}}]}]),
+                &["fed", "fed.short"],
+            );
+            let shown = split["table"].as_object().unwrap().len();
+            assert_eq!(shown, if table { 2 } else { 0 }, "{uses} {asks}");
+            assert_eq!(split["actor"], json!({}), "{uses} {asks}");
+        }
     }
 
     #[test]

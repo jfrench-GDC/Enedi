@@ -18,8 +18,12 @@ mod board_steps;
 mod card_steps;
 #[path = "procedure_compose.rs"]
 mod compose;
+#[path = "procedure_economy.rs"]
+mod economy;
 #[path = "procedure_joint.rs"]
 pub(crate) mod joint;
+#[path = "procedure_markets.rs"]
+mod markets;
 #[path = "procedure_memory.rs"]
 mod memory;
 #[path = "procedure_pay.rs"]
@@ -206,6 +210,12 @@ fn bind(step: &Value, known: &mut Bindings) {
     if step["op"] == "pay" {
         return pay::bind(step, known);
     }
+    if step["op"] == "provide" {
+        return economy::bind(step, known);
+    }
+    if step["op"] == "market" {
+        return markets::bind(step, known);
+    }
     if step["op"] == "respond" {
         return answers::bind(step, known);
     }
@@ -361,8 +371,8 @@ fn expr_form(node: &Value) -> &str {
         op
     } else {
         [
-            "all", "any", "not", "fact", "after", "asked", "item", "event", "pot", "picked",
-            "graded", "pieces", "done",
+            "all", "any", "not", "fact", "after", "asked", "item", "event", "pot", "market",
+            "picked", "graded", "pieces", "done",
         ]
         .into_iter()
         .find(|key| node.get(*key).is_some())
@@ -624,6 +634,7 @@ impl<'a> Editor<'a> {
         let first_sum = self.first_sum(known);
         let first_grade = self.first_grade(known);
         let first_pot = self.first_pot(kind);
+        let first_price = self.first_price();
         let first_event = self.first_event(known, kind);
         let first_done = memory::first_done(&self.doc);
         let mut forms = choices(&[(
@@ -680,6 +691,9 @@ impl<'a> Editor<'a> {
         if first_pot.is_some() || form == "pot" {
             forms.extend(choices(&[("pot", "What a pot holds")]));
         }
+        if kind == "number" && (first_price.is_some() || form == "market") {
+            forms.extend(choices(&[("market", "A price at a market")]));
+        }
         if first_event.is_some() || form == "event" {
             forms.extend(choices(&[("event", "About what can be answered")]));
         }
@@ -726,6 +740,7 @@ impl<'a> Editor<'a> {
                     "picked" => first_sum.clone().unwrap_or_else(|| literal(kind, default)),
                     "graded" => first_grade.clone().unwrap_or_else(|| literal(kind, default)),
                     "pot" => first_pot.clone().unwrap_or_else(|| literal(kind, default)),
+                    "market" => first_price.clone().unwrap_or_else(|| literal(kind, default)),
                     "done" => first_done.clone().unwrap_or_else(|| literal(kind, default)),
                     "event" => first_event.clone().unwrap_or_else(|| literal(kind, default)),
                     "fact" => json!({"fact": first_fact.as_deref().unwrap_or("")}),
@@ -855,6 +870,7 @@ impl<'a> Editor<'a> {
             "item" => panel = panel.child(self.of_each(site, node, known, kind, store)),
             "graded" => panel = panel.child(self.which_result(site, node, known, store)),
             "pot" => panel = panel.child(self.of_pot(site, node, kind, store)),
+            "market" => panel = panel.child(self.of_price(site, node, store)),
             "done" => panel = panel.child(self.counting(site, node, store)),
             "event" => panel = panel.child(self.of_event(site, node, known, kind, store)),
             "picked" => panel = panel.child(self.sum_of(site, node, known, store)),
@@ -1645,6 +1661,8 @@ pub(super) fn rule_at(
 }
 
 pub(super) use answers::played_in_answer;
+pub(super) use economy::sentence as provides;
+pub(super) use markets::sentence as trades;
 pub(super) use memory::to_finish;
 
 pub(super) fn availability(s: &Studio, k: &Kit, proc: &Value) -> El {

@@ -110,6 +110,8 @@ const OPS: &[&str] = &[
     "grade",
     "spin",
     "pay",
+    "provide",
+    "market",
     "pot",
     "respond",
     "affect",
@@ -3507,6 +3509,8 @@ pub(crate) fn step_sentence(step: &Value) -> String {
             _ => "Stop some of what this answers".into(),
         },
         "pay" => "Pay a price, one way or another".into(),
+        "provide" => wave3::provides(step),
+        "market" => wave3::trades(step),
         "pot" => match step["do"].as_str().unwrap_or("") {
             "take_back" => "Take a share back out of a pot".into(),
             "return" => "Give a pot back to everyone".into(),
