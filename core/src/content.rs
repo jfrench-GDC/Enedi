@@ -715,6 +715,7 @@ const SCENARIO_FIELDS: &[&str] = &[
     "quorum",
     "verb_phase",
     "play",
+    "variant",
 ];
 const JOURNAL_FIELDS: &[&str] = &["id", "title", "text", "unlock", "expands"];
 const UNLOCK_FIELDS: &[&str] = &[
@@ -941,6 +942,7 @@ const CHECK_FIELDS: &[&str] = &["ability", "dc", "partial", "tag"];
 /// The kinds of story the GM desk has names, weather and shops for.
 pub const GENRES: &[&str] = &["fantasy", "gothic", "1920s", "modern", "wasteland", "scifi"];
 const SCENARIO_PROSE: &[&str] = &[
+    "variant",
     "description",
     "genre",
     "setup",

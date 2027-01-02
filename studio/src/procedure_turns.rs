@@ -12,13 +12,31 @@ const WHO: &[(&str, &str)] = &[
     ("previous", "The player before"),
     ("others", "Every other player, together"),
     ("everyone", "Everyone, together"),
+    ("team", "The rest of the team, together"),
+    ("rivals", "Every player outside the team, together"),
     ("gm", "The GM"),
+];
+
+/// What a seat step does.
+const SEATS: &[(&str, &str)] = &[
+    ("out", "Leave the game"),
+    ("back", "Come back into the game"),
+    ("team", "Join a team"),
+    ("role", "Get a role"),
+    ("show", "Show the role to the table"),
+    ("give", "Hand the acting character to the selected player"),
+    ("take", "Play the selected character as well"),
+    ("return", "Give the character back to its own player"),
 ];
 
 /// What a turn step does.
 const TURNS: &[(&str, &str)] = &[
     ("again", "Give another turn"),
     ("skip", "Miss the next turn"),
+    ("more", "Get more actions of a kind"),
+    ("choose_phase", "Choose a phase to play this round"),
+    ("first", "Go first the next time round"),
+    ("done", "End this turn with the action"),
     ("end_phase", "End the phase after this turn"),
     ("end_round", "End the round after this turn"),
 ];
@@ -250,29 +268,160 @@ impl Editor<'_> {
     }
 
     pub(super) fn turn_does(&self, site: &Site, step: &Value, label: &str) -> El {
+        let mut kinds = Vec::new();
+        let turns = self.doc.get("turns").unwrap_or(&Value::Null);
+        for row in turns["kinds"].as_array().into_iter().flatten() {
+            let id = pid(row).to_owned();
+            kinds.push((id.clone(), row["label"].as_str().unwrap_or(&id).to_owned()));
+        }
+        let mut offered = choices(TURNS);
+        let does = through(step, "do");
+        if kinds.is_empty() && does != "more" {
+            // The Turns page has no kinds of action yet, so there is none to give.
+            offered.retain(|(id, _)| id != "more");
+        }
+        let waits = turns["phases"].as_array().into_iter().flatten();
+        let waits = waits.filter(|row| row["when"] == "chosen");
+        let waits: Vec<(String, String)> = waits
+            .map(|row| (pid(row).to_owned(), label_of(row)))
+            .collect();
+        if waits.is_empty() && does != "choose_phase" {
+            offered.retain(|(id, _)| id != "choose_phase");
+        }
+        let first = kinds.first().map(|(id, _)| id.clone()).unwrap_or_default();
+        let phase = waits.first().map(|(id, _)| id.clone()).unwrap_or_default();
         let place = site.clone();
-        chooser(
+        let panel = column().child(chooser(
             self.s,
             self.k,
             &site.key("do"),
             label,
-            &choices(TURNS),
-            through(step, "do"),
+            &offered,
+            does,
             move |s, does| {
                 place.edit(s, |step| {
                     step["do"] = json!(does);
-                    if does.starts_with("end") {
+                    for key in ["kind", "amount", "phase"] {
+                        step.as_object_mut().map(|row| row.remove(key));
+                    }
+                    if does == "more" {
+                        step["kind"] = json!(first);
+                    }
+                    if does == "choose_phase" {
+                        step["phase"] = json!(phase);
+                    }
+                    if does.starts_with("end") || does == "done" {
                         // A phase or a round ends for everybody.
                         step.as_object_mut().map(|row| row.remove("target"));
                     }
                 })
             },
-        )
+        ));
+        if does == "choose_phase" {
+            let place = site.clone();
+            return panel.child(chooser(
+                self.s,
+                self.k,
+                &site.key("phase"),
+                "Which phase",
+                &waits,
+                through(step, "phase"),
+                move |s, id| place.put(s, "phase", json!(id)),
+            ));
+        }
+        if does != "more" {
+            return panel;
+        }
+        let (place, count) = (site.clone(), site.clone());
+        let amount = step["amount"]["lit"].as_i64().unwrap_or(1);
+        panel
+            .child(chooser(
+                self.s,
+                self.k,
+                &site.key("kind"),
+                "Which kind",
+                &kinds,
+                through(step, "kind"),
+                move |s, kind| place.put(s, "kind", json!(kind)),
+            ))
+            .child(pickers::number(
+                self.k,
+                self.s,
+                &site.key("amount"),
+                "How many more",
+                amount,
+                1..=9,
+                move |s, n| count.put(s, "amount", json!({"lit": n})),
+            ))
+    }
+
+    /// What happens to a character's place at the table.
+    pub(super) fn seat_does(&self, site: &Site, step: &Value, label: &str) -> El {
+        let does = through(step, "do").to_owned();
+        let named = |list: &str| -> Vec<(String, String)> {
+            let table = self.doc.get("table").unwrap_or(&Value::Null);
+            let rows = table[list].as_array().into_iter().flatten();
+            rows.map(|row| (pid(row).to_owned(), label_of(row)))
+                .collect()
+        };
+        let (teams, roles) = (named("teams"), named("roles"));
+        let mut offered = choices(SEATS);
+        // The Teams and roles page has none yet, so there is none to give.
+        offered.retain(|(id, _)| {
+            *id == does
+                || match id.as_str() {
+                    "team" => !teams.is_empty(),
+                    "role" | "show" => !roles.is_empty(),
+                    _ => true,
+                }
+        });
+        let firsts = [&teams, &roles].map(|rows| rows.first().map(|(id, _)| id.clone()));
+        let place = site.clone();
+        let panel = column().child(chooser(
+            self.s,
+            self.k,
+            &site.key("do"),
+            label,
+            &offered,
+            &does,
+            move |s, does| {
+                place.edit(s, |step| {
+                    step["do"] = json!(does);
+                    for key in ["team", "role"] {
+                        step.as_object_mut().map(|row| row.remove(key));
+                    }
+                    match (does, &firsts) {
+                        ("team", [Some(team), _]) => step["team"] = json!(team),
+                        ("role", [_, Some(role)]) => step["role"] = json!(role),
+                        ("give" | "take", _) => {
+                            step.as_object_mut().map(|row| row.remove("target"));
+                        }
+                        _ => {}
+                    }
+                })
+            },
+        ));
+        let (part, rows, title) = match does.as_str() {
+            "team" => ("team", teams, "Which team"),
+            "role" => ("role", roles, "Which role"),
+            _ => return panel,
+        };
+        let place = site.clone();
+        panel.child(chooser(
+            self.s,
+            self.k,
+            &site.key(part),
+            title,
+            &rows,
+            through(step, part),
+            move |s, id| place.put(s, part, json!(id)),
+        ))
     }
 
     /// Whose turn a step changes, where it is about one seat's.
     pub(super) fn turn_of(&self, site: &Site, step: &Value, label: &str, known: &Bindings) -> El {
-        if through(step, "do").starts_with("end") {
+        let does = through(step, "do");
+        if does.starts_with("end") || matches!(does, "done" | "give" | "take") {
             return column();
         }
         let mut seats = choices(&[

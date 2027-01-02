@@ -3,6 +3,10 @@ use super::*;
 use serde_json::{Value, json};
 
 fn press_key(rt: &mut Runtime<Studio>, key: &str) {
+    // The kinds of part sit behind one button.
+    if key.starts_with("making-add-") && rt.find(key).is_none() {
+        press_key(rt, "making-add");
+    }
     assert!(
         rt.find(key).is_some(),
         "nothing on the page is called {key}"

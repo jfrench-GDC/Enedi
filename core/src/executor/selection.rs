@@ -97,7 +97,8 @@ impl Runner {
         }
         if selection::PEOPLE.contains(&source) {
             let order = crate::seats::order(&self.seating, &self.seats);
-            let found = crate::seats::meant(source, &order, &actor, &self.aim);
+            let found =
+                crate::seats::meant(source, &order, &actor, &self.aim, &self.seating["team"]);
             found.iter().for_each(|seat| self.ensure_actor(seat));
             return Ok(found.iter().map(seat).collect());
         }

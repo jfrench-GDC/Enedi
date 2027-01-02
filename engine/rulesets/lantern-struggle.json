@@ -709,6 +709,15 @@
         ]
       }
     ],
+    "turns": {
+      "phases": [
+        {
+          "id": "act",
+          "label": "Act",
+          "who": "everyone"
+        }
+      ]
+    },
     "journeys": {
       "version": 1,
       "beats": [

@@ -1491,6 +1491,41 @@ fn claim_seat(
             );
         }
     }
+    if let Some((own, held)) = own_seat(state, connection_id) {
+        // The player keeps their own seat and turns to another character of theirs.
+        if own != seat && may_play(state, connection_id, own, seat) {
+            let mut next = state.clone();
+            let mut held = held.clone();
+            held["plays"] = json!(seat);
+            // Whoever stood in before and has left does not come back as this one.
+            for row in next.seats.values_mut().filter(|row| row["plays"] == seat) {
+                row["plays"] = Value::Null;
+            }
+            next.seats.insert(own.to_string(), held);
+            return ok(
+                "CLAIMED",
+                "plays another character".into(),
+                &next,
+                None,
+                state.connections.get(connection_id).map(String::as_str),
+                Some(connection_id),
+                false,
+            );
+        }
+        let mut others = state
+            .seats
+            .values()
+            .filter_map(|held| held["connection_id"].as_str());
+        let played = |by: &str| by != connection_id && claimed_seat(state, by) == Some(seat);
+        if own != seat && others.any(played) {
+            let reason = "another player plays that character now".into();
+            return refusal(state, "SEAT_TAKEN", reason, None);
+        }
+    }
+    let in_hand = campaign_at(state, connection_id).and_then(crate::teams::in_hand(seat));
+    if let Some(reason) = in_hand.filter(|_| !state.seats.contains_key(seat)) {
+        return refusal(state, "SEAT_TAKEN", reason, None);
+    }
     if let Some(held) = state.seats.get(seat) {
         let held_claim = held.get("claim_id").and_then(Value::as_str).unwrap_or("");
         let held_connection = held
@@ -2265,13 +2300,36 @@ fn role_for(state: &HostState, connection_id: &str, role: &Value) -> String {
     "player".into()
 }
 
+/// The character this connection acts as: its own, or another one it plays.
 fn claimed_seat<'a>(state: &'a HostState, connection_id: &str) -> Option<&'a str> {
-    for (seat, held) in &state.seats {
-        if held.get("connection_id").and_then(Value::as_str) == Some(connection_id) {
-            return Some(seat.as_str());
-        }
-    }
-    None
+    let (own, held) = own_seat(state, connection_id)?;
+    let plays = held["plays"].as_str();
+    Some(
+        plays
+            .filter(|name| may_play(state, connection_id, own, name))
+            .unwrap_or(own),
+    )
+}
+
+/// The seat this connection claimed, and what is kept of the claim.
+fn own_seat<'a>(state: &'a HostState, connection_id: &str) -> Option<(&'a str, &'a Value)> {
+    let held = |(_, held): &(&String, &Value)| held["connection_id"] == connection_id;
+    let (seat, held) = state.seats.iter().find(held)?;
+    Some((seat, held))
+}
+
+fn campaign_at<'a>(state: &'a HostState, connection_id: &str) -> Option<&'a Value> {
+    state.campaigns.get(state.connections.get(connection_id)?)
+}
+
+/// Whether the player of one character may act as another: it is in their hands,
+/// or the book lets them stand in while its own player is away.
+fn may_play(state: &HostState, connection_id: &str, own: &str, name: &str) -> bool {
+    let Some(campaign) = campaign_at(state, connection_id) else {
+        return false;
+    };
+    let here = |held: &str| state.connections.contains_key(held);
+    crate::teams::may_play(campaign, &state.seats, here, own, name)
 }
 
 fn seat_label(value: &Value) -> Option<String> {
@@ -2523,6 +2581,11 @@ fn bind_command(
     } else {
         acting_seat(state, connection_id, campaign)?
     };
+    if role != "gm" && own_seat(state, connection_id).is_some_and(|(own, _)| own == seat) {
+        if let Some(reason) = crate::teams::in_hand(seat)(campaign) {
+            return Err(refusal(state, "ACTOR_MISMATCH", reason, Some("actor")));
+        }
+    }
     let mut bound = command.clone();
     restrict_view_seats(&mut bound, campaign);
     let kind = bound
@@ -2810,6 +2873,7 @@ fn visible_result(applied: &Value, campaign: &Value, seat: &str, role: &str) -> 
     let mut result = redact_value(applied, seat, &catalog);
     hide_gm_pause(&mut result);
     crate::questions::hide(&mut result, seat);
+    crate::teams::hide(&mut result, campaign, seat);
     crate::commitments::hide(&mut result, seat);
     crate::selection::hide(&mut result, seat);
     hide_piles(&mut result, campaign, seat);
@@ -2938,6 +3002,7 @@ pub(crate) fn project_campaign(campaign: &Value, seat: &str, role: &str) -> Valu
     let catalog = fact_catalog(campaign, campaign);
     let mut view = redact_value(campaign, seat, &catalog);
     crate::questions::hide(&mut view, seat);
+    crate::teams::hide(&mut view, campaign, seat);
     crate::commitments::hide(&mut view, seat);
     crate::selection::hide(&mut view, seat);
     hide_piles(&mut view, campaign, seat);
@@ -2963,9 +3028,20 @@ fn find_pile_document(value: &Value) -> Option<Value> {
 }
 
 fn pile_document(campaign: &Value, extra: &Value) -> Value {
-    find_pile_document(extra)
+    let mut doc = find_pile_document(extra)
         .or_else(|| find_pile_document(campaign))
-        .unwrap_or_else(|| json!({}))
+        .unwrap_or_else(|| json!({}));
+    let seating = [extra, campaign]
+        .iter()
+        .flat_map(|row| {
+            [
+                &row["session"]["seating"],
+                &row["procedure_state"]["seating"],
+            ]
+        })
+        .find(|seating| seating.is_object());
+    crate::teams::mark_piles(&mut doc, seating.unwrap_or(&Value::Null));
+    doc
 }
 
 /// Player apply results and campaign views keep only the piles that seat may
@@ -3094,7 +3170,7 @@ fn collect_hidden_card_ids(value: &Value, doc: &Value, seat: &str, ids: &mut Vec
 
 fn stored_pile_visible(doc: &Value, key: &str, seat: &str) -> bool {
     if let Some((owner, zone)) = key.split_once('/') {
-        if owner != seat {
+        if owner != seat && crate::piles::team_of(doc, seat).as_deref() != Some(owner) {
             return false;
         }
         return crate::piles::zone_meta(doc, zone)

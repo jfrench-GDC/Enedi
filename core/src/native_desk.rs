@@ -1422,6 +1422,22 @@ fn desk_at(
     if let Some(rolled) = rolls_seen(campaign, &session.seat, &session.role) {
         authored["rolled"] = rolled;
     }
+    if session.role != "gm" && authored["table"].is_array() {
+        let own = own_seat(snapshot, &session.connection_id).map(|(own, _)| own);
+        let own = own.unwrap_or_default();
+        for row in authored["table"].as_array_mut().into_iter().flatten() {
+            let name = row["id"].as_str().unwrap_or("").to_string();
+            let mine = may_play(snapshot, campaign, &own, &name);
+            row["mine"] = json!(mine);
+        }
+        if own == session.seat {
+            if let Some(reason) = crate::teams::in_hand(&own)(campaign) {
+                for action in authored["actions"].as_array_mut().into_iter().flatten() {
+                    action["blocked"] = json!(reason);
+                }
+            }
+        }
+    }
     let transcript = desk_transcript(snapshot);
     let mut state = json!({
         "ok": true,
@@ -1875,15 +1891,26 @@ fn session_seat(host: &NativeHost, role: &str, connection_id: &str, held_seat: &
     })
 }
 
+/// Whether the player of one seat may act as another character now.
+fn may_play(snapshot: &Value, campaign: &Value, own: &str, name: &str) -> bool {
+    let here = |held: &str| !snapshot["connections"][held].is_null();
+    let seats = snapshot["seats"].as_object();
+    seats.is_some_and(|seats| crate::teams::may_play(campaign, seats, here, own, name))
+}
+
 fn claimed_seat(host: &NativeHost, connection_id: &str) -> Option<String> {
     let snapshot = host.table();
-    snapshot
-        .get("seats")
-        .and_then(Value::as_object)
-        .into_iter()
-        .flatten()
-        .find(|(_, held)| held.get("connection_id").and_then(Value::as_str) == Some(connection_id))
-        .map(|(seat, _)| seat.clone())
+    let (own, plays) = own_seat(&snapshot, connection_id)?;
+    let campaign = campaign_of(&snapshot, &host.campaign_id);
+    let plays = plays.filter(|name| may_play(&snapshot, campaign, &own, name));
+    Some(plays.unwrap_or(own))
+}
+
+/// The seat a connection claimed, and the other character it turned to.
+fn own_seat(snapshot: &Value, connection_id: &str) -> Option<(String, Option<String>)> {
+    let mut seats = snapshot["seats"].as_object()?.iter();
+    let (own, held) = seats.find(|(_, held)| held["connection_id"] == connection_id)?;
+    Some((own.clone(), held["plays"].as_str().map(str::to_string)))
 }
 
 fn held_token_matches(host: &NativeHost, connection_id: &str, token: &str) -> bool {
