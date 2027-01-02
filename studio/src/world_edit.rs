@@ -183,38 +183,9 @@ impl Studio {
         state
     }
 
-    /// Fill any section the open ruleset has not written yet, so the screen shows what the
-    /// engine will actually use. Saved with the ruleset.
-    pub fn world_seed_defaults(&mut self) {
-        let id = self.book.clone();
-        let Some(book) = self
-            .books
-            .iter_mut()
-            .find(|book| Some(&book.id) == id.as_ref())
-        else {
-            return;
-        };
-        if book.built_in {
-            return;
-        }
-        let defaults = default_world();
-        let Some(defaults) = defaults.as_object() else {
-            return;
-        };
-        if !book.world.is_object() {
-            book.world = Value::Object(Map::new());
-        }
-        if let Some(world) = book.world.as_object_mut() {
-            for (key, value) in defaults {
-                let empty = world.get(key).map(is_empty).unwrap_or(true);
-                if empty {
-                    world.insert(key.clone(), value.clone());
-                }
-            }
-        }
-    }
-
-    fn world_map(&mut self) -> Option<&mut Map<String, Value>> {
+    /// The open ruleset's world, to change `section` of it. A section it has not written yet
+    /// starts from the shared defaults the page shows. Looking at the page writes nothing.
+    fn world_map(&mut self, section: &str) -> Option<&mut Map<String, Value>> {
         let id = self.book.clone();
         if !self.book_editable() {
             return None;
@@ -226,7 +197,13 @@ impl Studio {
         if !book.world.is_object() {
             book.world = Value::Object(Map::new());
         }
-        book.world.as_object_mut()
+        let world = book.world.as_object_mut()?;
+        if world.get(section).is_none_or(is_empty)
+            && let Some(shared) = default_world().get_mut(section)
+        {
+            world.insert(section.into(), shared.take());
+        }
+        Some(world)
     }
 
     pub fn world_read_only(&self) -> bool {
@@ -320,7 +297,7 @@ impl Studio {
             24
         };
         let value: String = value.chars().take(cap).collect();
-        let Some(world) = self.world_map() else {
+        let Some(world) = self.world_map(section) else {
             return;
         };
         let list = world.entry(section).or_insert_with(|| json!([]));
@@ -338,7 +315,7 @@ impl Studio {
     }
 
     pub fn world_list_remove(&mut self, section: &str, index: usize) {
-        let Some(world) = self.world_map() else {
+        let Some(world) = self.world_map(section) else {
             return;
         };
         let Some(items) = world.get_mut(section).and_then(Value::as_array_mut) else {
@@ -358,7 +335,7 @@ impl Studio {
         } else {
             status
         };
-        let Some(world) = self.world_map() else {
+        let Some(world) = self.world_map("places") else {
             return;
         };
         let places = world.entry("places").or_insert_with(|| json!({}));
@@ -394,7 +371,7 @@ impl Studio {
         if stem.is_empty() {
             return None;
         }
-        let world = self.world_map()?;
+        let world = self.world_map("places")?;
         let places = world.entry("places").or_insert_with(|| json!({}));
         let places = places.as_object_mut()?;
         let mut id = stem.clone();
@@ -412,7 +389,7 @@ impl Studio {
     /// Remove a place and every way that led to it.
     pub fn world_place_remove(&mut self, id: &str) {
         let Some(places) = self
-            .world_map()
+            .world_map("places")
             .and_then(|world| world.get_mut("places"))
             .and_then(Value::as_object_mut)
         else {
@@ -507,7 +484,7 @@ impl Studio {
             }
             _ => json!({"label": label, "params": []}),
         };
-        let Some(world) = self.world_map() else {
+        let Some(world) = self.world_map(section) else {
             return;
         };
         let map = world.entry(section).or_insert_with(|| json!({}));
@@ -523,7 +500,7 @@ impl Studio {
     }
 
     pub fn world_row_remove(&mut self, section: &str, id: &str) {
-        let Some(world) = self.world_map() else {
+        let Some(world) = self.world_map(section) else {
             return;
         };
         let Some(map) = world.get_mut(section).and_then(Value::as_object_mut) else {
@@ -538,7 +515,7 @@ impl Studio {
     }
 
     pub fn world_row_set(&mut self, section: &str, id: &str, field: &str, value: Value) {
-        let Some(world) = self.world_map() else {
+        let Some(world) = self.world_map(section) else {
             return;
         };
         let Some(row) = world
@@ -561,7 +538,7 @@ impl Studio {
 
     /// Turn one item in a row's list (`params`, `attach`) on or off.
     pub fn world_row_toggle(&mut self, section: &str, id: &str, field: &str, item: &str) {
-        let Some(world) = self.world_map() else {
+        let Some(world) = self.world_map(section) else {
             return;
         };
         let Some(row) = world
@@ -586,7 +563,7 @@ impl Studio {
 
     /// What a clock type starts on, as a trigger kind id.
     pub fn world_default_when(&mut self, id: &str, kind: &str) {
-        let Some(world) = self.world_map() else {
+        let Some(world) = self.world_map("clock_types") else {
             return;
         };
         let Some(row) = world
@@ -648,7 +625,6 @@ impl Studio {
     pub fn world_enter(&mut self) {
         self.rules_numbers
             .retain(|key, _| !key.starts_with("world."));
-        self.world_seed_defaults();
         self.world_seed_label_drafts();
         self.world_test_refresh();
     }

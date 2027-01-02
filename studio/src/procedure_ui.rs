@@ -2,7 +2,7 @@
 //!
 //! A ruleset opens as a list of procedures. One procedure is read four ways:
 //! the steps, the procedures it calls, the runner operations it uses, and the
-//! values it reads. Try It resolves the open procedure. Profile values live on
+//! values it reads. Try it resolves the open procedure. Profile values live on
 //! their own list and name the procedures that mention them.
 
 use std::sync::Mutex;
@@ -125,10 +125,10 @@ pub fn pane_switch(s: &Studio, k: &Kit) -> El {
         .gap(6.0)
         .flex_wrap()
         .role("tablist")
-        .label("Engine");
+        .label("Actions");
     let mut tabs = vec![(
         "procedures",
-        "Procedures",
+        "Actions",
         "When the ruleset runs, what it costs, and what it passes on",
     )];
     if !s.compiles_from_rules() {
@@ -173,7 +173,7 @@ pub(crate) fn group_name(row: &Value) -> String {
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|text| !text.is_empty())
-        .unwrap_or("Procedures")
+        .unwrap_or("Actions")
         .to_string()
 }
 
@@ -189,9 +189,9 @@ pub fn hero_title(s: &Studio) -> (String, String) {
     let rows = procedures(s);
     let open = open_id(s);
     if let Some(proc) = rows.iter().find(|row| pid(row) == open) {
-        return (format!("Engine / {}", group_name(proc)), label_of(proc));
+        return (format!("Actions / {}", group_name(proc)), label_of(proc));
     }
-    ("Engine / Catalogue".into(), "Procedures".into())
+    ("Ruleset".into(), "Actions".into())
 }
 
 /// A procedure can run when it has a step that is not only a note.
@@ -290,111 +290,6 @@ fn open_book_entry(s: &mut Studio, chapter: &str, id: &str) {
     s.select_entry(id);
 }
 
-/// The book entry the catalogue was opened from, and the other bindings.
-fn from_the_book(s: &Studio, k: &Kit) -> El {
-    let mut head = row().w_full().gap(8.0).center_y();
-    head = head.child(crate::paper::section_title(k, "From the Book").grow(1.0));
-    if s.book_editable() {
-        head = head.child(press(k, "+ Entry", "engine-book-new", false, |studio| {
-            studio.show_book_nav();
-        }));
-    }
-    let mut body = col().w_full().gap(8.0).child(head);
-    if let Some((chapter, id, title)) = current_entry(s) {
-        let kind = s
-            .open_book_doc()
-            .and_then(|book| book.chapters.iter().find(|row| row.id == chapter))
-            .and_then(|row| row.entries.iter().find(|entry| entry.id == id))
-            .map(|entry| entry.kind.clone())
-            .unwrap_or_default();
-        body = body.child(crate::paper::entry(
-            k,
-            "engine-book-current".into(),
-            "B",
-            &title,
-            &format!("Current draft · {kind}"),
-            "Open",
-            false,
-            move |studio| open_book_entry(studio, &chapter, &id),
-        ));
-    }
-    let bindings: Vec<(String, String, String, String)> = s
-        .open_book_doc()
-        .map(|book| {
-            book.chapters
-                .iter()
-                .flat_map(|chapter| {
-                    chapter.entries.iter().filter_map(|entry| {
-                        let title = entry.display_title().trim().to_string();
-                        if title.is_empty() {
-                            return None;
-                        }
-                        Some((
-                            chapter.id.clone(),
-                            entry.id.clone(),
-                            title,
-                            chapter.title.clone(),
-                        ))
-                    })
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    if !bindings.is_empty() {
-        let open = s
-            .drafts
-            .get("@engine.book-bindings")
-            .is_some_and(|edit| edit.text == "open");
-        body = body.child(
-            row()
-                .w_full()
-                .py(8.0)
-                .gap(8.0)
-                .center_y()
-                .child(
-                    text(if open { "▾" } else { "▸" }.to_owned())
-                        .font(shell::serif(k, 16.0))
-                        .color(shell::brass()),
-                )
-                .child(
-                    text("All Book bindings".to_owned())
-                        .font(shell::sans(k, 16.0))
-                        .color(crate::paper::ink()),
-                )
-                .role("button")
-                .label("All Book bindings")
-                .key("engine-book-bindings")
-                .on_press(|studio: &mut Studio| {
-                    let next = if studio
-                        .drafts
-                        .get("@engine.book-bindings")
-                        .is_some_and(|edit| edit.text == "open")
-                    {
-                        ""
-                    } else {
-                        "open"
-                    };
-                    studio.draft_mut("@engine.book-bindings").text = next.into();
-                }),
-        );
-        if open {
-            for (chapter, id, title, chapter_title) in bindings {
-                body = body.child(crate::paper::entry(
-                    k,
-                    format!("engine-book-{id}"),
-                    "B",
-                    &title,
-                    &chapter_title,
-                    "",
-                    false,
-                    move |studio| open_book_entry(studio, &chapter, &id),
-                ));
-            }
-        }
-    }
-    body
-}
-
 /// Which procedures the list shows: every one, the ones that run, or one group.
 fn group_tabs(s: &Studio, k: &Kit, rows: &[Value]) -> El {
     let groups = grouped(rows);
@@ -433,31 +328,32 @@ pub fn catalog(s: &Studio, k: &Kit) -> El {
     }
     let mut page = col().w_full().gap(12.0).key("engine-procedures");
     page = page.child(crate::compiler_status::faults(s, k, "engine"));
-    page = page.child(from_the_book(s, k));
-    let mut procedures_bar = row().w_full().gap(8.0).center_y();
-    procedures_bar =
-        procedures_bar.child(crate::paper::section_title(k, "All procedures").grow(1.0));
+    if rows.is_empty() {
+        return page.child(first_action(s, k));
+    }
+    let mut procedures_bar = row()
+        .w_full()
+        .gap(8.0)
+        .center_y()
+        .child(crate::paper::section_title(k, "All actions").grow(1.0));
     if s.book_editable() {
-        procedures_bar = procedures_bar.child(crate::paper::command(
-            k,
-            "+ Procedure",
-            "procedure-new",
-            true,
-            false,
-            |studio| {
-                add_procedure(studio);
-            },
-        ));
-        procedures_bar = procedures_bar.child(crate::paper::command(
-            k,
-            "+ Check",
-            "procedure-new-check",
-            false,
-            false,
-            |studio| {
-                add_check(studio);
-            },
-        ));
+        procedures_bar = procedures_bar
+            .child(crate::paper::command(
+                k,
+                "+ Roll",
+                "procedure-new-check",
+                false,
+                false,
+                add_check,
+            ))
+            .child(crate::paper::command(
+                k,
+                "+ Action",
+                "procedure-new",
+                true,
+                false,
+                add_procedure,
+            ));
     }
     page = page.child(procedures_bar).child(group_tabs(s, k, &rows));
     page = page.child(crate::pickers::text_line(
@@ -469,14 +365,7 @@ pub fn catalog(s: &Studio, k: &Kit) -> El {
     ));
     let visible = listed(s, &rows);
     if visible.is_empty() {
-        let message = if rows.is_empty() && s.compiles_from_rules() {
-            "No procedures yet. A check starts from a roll. The odds sit beside it."
-        } else if rows.is_empty() {
-            "No procedures on this ruleset yet. Start with a blank action or a check. Resolve Fear is a published procedure a copy can begin from."
-        } else {
-            "No procedures in this group yet."
-        };
-        page = page.child(shell::prose(k, message));
+        page = page.child(shell::prose(k, "No actions in this group yet."));
     } else {
         for row in visible {
             let id = pid(row);
@@ -487,7 +376,7 @@ pub fn catalog(s: &Studio, k: &Kit) -> El {
                     .and_then(Value::as_array)
                     .map(|steps| steps.len())
                     .unwrap_or(0);
-                format!("{count} steps")
+                format!("{count} {}", if count == 1 { "step" } else { "steps" })
             } else {
                 "Reference".into()
             };
@@ -503,41 +392,82 @@ pub fn catalog(s: &Studio, k: &Kit) -> El {
             ));
         }
     }
-    page = page.child(document_intent(s, k));
     if s.book_editable() {
-        let mut actions = row().w_full().gap(8.0).flex_wrap();
-        actions = actions.child(press(
+        page = page.child(other_starts(s, k));
+    }
+    page
+}
+
+/// The Actions page of a ruleset with none: what an action is, and ways to make the first.
+fn first_action(s: &Studio, k: &Kit) -> El {
+    let page = col()
+        .w_full()
+        .gap(0.0)
+        .child(crate::paper::lead(
             k,
-            "+ Blank action",
+            "An action is something a player can do: search a room, strike, bargain. Each one is a list of steps, and a roll is the usual first step.",
+        ));
+    if !s.book_editable() {
+        return page;
+    }
+    page.child(crate::paper::entry(
+        k,
+        "procedure-new-check".into(),
+        "1",
+        "Start with a roll",
+        "A twenty-sided die against a number, with the odds beside it. Change anything.",
+        "Easiest",
+        true,
+        add_check,
+    ))
+    .child(crate::paper::entry(
+        k,
+        "procedure-new".into(),
+        "2",
+        "Start from nothing",
+        "An action with no steps yet.",
+        "",
+        false,
+        add_procedure,
+    ))
+    .child(other_starts(s, k).pt(12.0))
+}
+
+/// Less common ways to add an action, under the list.
+fn other_starts(s: &Studio, k: &Kit) -> El {
+    let mut starts = row()
+        .w_full()
+        .gap(8.0)
+        .flex_wrap()
+        .center_y()
+        .child(crate::paper::support(k, "Or add").shrink())
+        .child(press(
+            k,
+            "Steps other actions share",
             "procedure-create",
             false,
             author::new_plain,
         ));
-        if s.compiles_from_rules() {
-            actions = actions.child(press(
-                k,
-                "Search a room",
-                "procedure-search",
-                false,
-                |studio| {
-                    author_room_search(studio);
-                },
-            ));
-        }
-        if rows.is_empty() && !s.compiles_from_rules() {
-            actions = actions.child(press(
-                k,
-                "Resolve Fear",
-                "procedure-fear",
-                false,
-                |studio| {
-                    insert_template(studio, "fear");
-                },
-            ));
-        }
-        page = page.child(actions);
+    if s.compiles_from_rules() {
+        starts = starts.child(press(
+            k,
+            "An example: search a room",
+            "procedure-search",
+            false,
+            author_room_search,
+        ));
+    } else if procedures(s).is_empty() {
+        starts = starts.child(press(
+            k,
+            "An example: resolve fear",
+            "procedure-fear",
+            false,
+            |studio| {
+                insert_template(studio, "fear");
+            },
+        ));
     }
-    page
+    starts
 }
 
 /// A link row for the dark inspector.
@@ -575,7 +505,7 @@ pub fn inspector(s: &Studio, k: &Kit) -> El {
                 "Internal call"
             };
             panel = panel
-                .child(shell::kicker(k, "Procedure"))
+                .child(shell::kicker(k, "Action"))
                 .child(crate::paper::side_title(k, "Identity"))
                 .child(inspector_pair(k, "Stable ID", &id))
                 .child(inspector_pair(k, "Execution", execution))
@@ -590,7 +520,7 @@ pub fn inspector(s: &Studio, k: &Kit) -> El {
                 ))
                 .child(crate::paper::command(
                     k,
-                    "Try procedure",
+                    "Try action",
                     "procedure-try",
                     true,
                     true,
@@ -644,7 +574,7 @@ pub fn inspector(s: &Studio, k: &Kit) -> El {
                 ))
                 .child(crate::paper::command(
                     k,
-                    "Try procedure",
+                    "Try action",
                     "procedure-try",
                     true,
                     true,
@@ -655,7 +585,7 @@ pub fn inspector(s: &Studio, k: &Kit) -> El {
             let execution = if proc["player_action"] == true {
                 "Player"
             } else {
-                "Engine"
+                "Actions"
             };
             panel = panel
                 .child(shell::kicker(k, "Authority"))
@@ -664,7 +594,7 @@ pub fn inspector(s: &Studio, k: &Kit) -> El {
                 .child(inspector_pair(k, "Stable ID", &id))
                 .child(crate::paper::command(
                     k,
-                    "Try procedure",
+                    "Try action",
                     "procedure-try",
                     true,
                     true,
@@ -673,7 +603,7 @@ pub fn inspector(s: &Studio, k: &Kit) -> El {
         }
         "preview" => {
             panel = panel
-                .child(shell::kicker(k, "Try It"))
+                .child(shell::kicker(k, "Try it"))
                 .child(crate::paper::side_title(k, "Test inputs"))
                 .child(crate::paper::command(
                     k,
@@ -771,7 +701,7 @@ pub fn inspector(s: &Studio, k: &Kit) -> El {
                     ))
                     .child(crate::paper::command(
                         k,
-                        "Try procedure",
+                        "Try action",
                         "procedure-try",
                         true,
                         true,
@@ -791,14 +721,14 @@ pub fn inspector(s: &Studio, k: &Kit) -> El {
                 let authority = if proc["player_action"] == true {
                     "Player"
                 } else {
-                    "Engine"
+                    "Actions"
                 };
                 panel = panel
-                    .child(shell::kicker(k, "Procedure"))
+                    .child(shell::kicker(k, "Action"))
                     .child(crate::paper::side_title(k, &label_of(proc)))
                     .child(crate::paper::command(
                         k,
-                        "Try procedure",
+                        "Try action",
                         "procedure-try",
                         true,
                         true,
@@ -870,7 +800,7 @@ fn inspector_pair(k: &Kit, name: &str, value: &str) -> El {
         )
 }
 
-/// Try It inspector: the procedure, the actor, the climate, and Run.
+/// Try it inspector: the procedure, the actor, the climate, and Run.
 pub fn try_inspector(s: &Studio, k: &Kit) -> El {
     let rows = procedures(s);
     let runnable: Vec<&Value> = rows
@@ -888,18 +818,18 @@ pub fn try_inspector(s: &Studio, k: &Kit) -> El {
         .min_w(0.0)
         .padding(16.0)
         .gap(10.0)
-        .child(shell::kicker(k, "Try It"))
+        .child(shell::kicker(k, "Try it"))
         .child(crate::paper::side_title(k, "Examples"));
     if runnable.is_empty() {
         panel = panel
             .child(shell::kicker(k, "Examples"))
             .child(shell::prose(
                 k,
-                "Add a procedure with steps, then run it here.",
+                "Add an action with steps, then run it here.",
             ))
             .child(crate::paper::side_button(
                 k,
-                "Open Engine",
+                "Open Actions",
                 "try-open-engine",
                 false,
                 |studio| {
@@ -908,7 +838,7 @@ pub fn try_inspector(s: &Studio, k: &Kit) -> El {
             ));
         return shell::scrolling(panel);
     }
-    panel = panel.child(shell::kicker(k, "Procedure"));
+    panel = panel.child(shell::kicker(k, "Action"));
     for row in &runnable {
         let id = pid(row);
         let on = id == open;
@@ -1285,10 +1215,7 @@ fn reading(s: &Studio, k: &Kit, rows: &[Value], proc: &Value) -> El {
             }
         }
         "timing" => page.child(timing_page(k, proc)),
-        "preview" => page
-            .child(document_intent(s, k))
-            .child(runner(s, k, proc))
-            .child(preview_path(k, proc)),
+        "preview" => page.child(runner(s, k, proc)).child(preview_path(k, proc)),
         _ => page.child(steps(s, k, proc)),
     };
     page
@@ -1409,7 +1336,7 @@ fn preview_path(k: &Kit, proc: &Value) -> El {
     if steps.is_none_or(|rows| rows.is_empty()) {
         return page.child(shell::prose(
             k,
-            "Add steps and the table shows this procedure as an action.",
+            "Add steps and the table offers this action.",
         ));
     }
     for (index, step) in steps.into_iter().flatten().enumerate() {
@@ -1442,7 +1369,7 @@ fn timing_page(k: &Kit, proc: &Value) -> El {
     if stops.is_empty() {
         page = page.child(shell::prose(
             k,
-            "No fixed window in this procedure. Optional decisions add no fixed delay.",
+            "No fixed window in this action. Optional decisions add no fixed delay.",
         ));
     } else {
         for (index, line) in stops.iter().enumerate() {
@@ -1473,7 +1400,7 @@ fn steps(s: &Studio, k: &Kit, proc: &Value) -> El {
     ));
     page = page.child(resolution).child(shell::prose(
         k,
-        "Select a step to edit its inputs. Try It reads this draft.",
+        "Select a step to edit its inputs. Try it reads this draft.",
     ));
     let list = proc.get("steps").and_then(Value::as_array);
     if let Some(list) = list {
@@ -1491,7 +1418,7 @@ fn steps(s: &Studio, k: &Kit, proc: &Value) -> El {
             }
         }
     } else {
-        page = page.child(shell::prose(k, "This procedure has no steps yet."));
+        page = page.child(shell::prose(k, "This action has no steps yet."));
     }
     page = page
         .child(shell::kicker(k, "Add an operation"))
@@ -1615,7 +1542,7 @@ pub(crate) fn roll_odds(step: &Value) -> String {
         return "Each highest face adds another roll. Compare the sum with the difficulty.".into();
     }
     if step.get("instrument").is_some() {
-        return "The selected die uses its authored faces and weights. Test it in Try It.".into();
+        return "The selected die uses its authored faces and weights. Test it in Try it.".into();
     }
     let count = step
         .get("count")
@@ -1689,7 +1616,7 @@ fn automation_editor(k: &Kit, proc: &Value) -> El {
         .gap(6.0)
         .key("engine-automation")
         .child(shell::kicker(k, "Automation"))
-        .child(shell::prose(k, "Automated runs at the table. Assisted and Manual wait for the acting player. Adjudicated waits for the GM. The procedure runs after they continue."))
+        .child(shell::prose(k, "Automated runs at the table. Assisted and Manual wait for the acting player. Adjudicated waits for the GM. The action runs after they continue."))
         .child(choices)
 }
 
@@ -2330,7 +2257,7 @@ fn connections(k: &Kit, rows: &[Value], proc: &Value) -> El {
         .child(shell::kicker(k, "Calls"));
     let calls = calls_of(proc);
     if calls.is_empty() {
-        page = page.child(shell::prose(k, "This procedure calls no other procedure."));
+        page = page.child(shell::prose(k, "This action calls no other action."));
     }
     for callee in &calls {
         if let Some(other) = rows.iter().find(|row| pid(row) == *callee) {
@@ -2356,10 +2283,7 @@ fn connections(k: &Kit, rows: &[Value], proc: &Value) -> El {
         .filter(|row| pid(row) != id && calls_of(row).iter().any(|callee| callee == &id))
         .collect();
     if callers.is_empty() {
-        page = page.child(shell::prose(
-            k,
-            "No other procedure in this ruleset calls it.",
-        ));
+        page = page.child(shell::prose(k, "No other action in this ruleset calls it."));
     }
     for other in callers {
         let jump = pid(other);
@@ -2383,7 +2307,7 @@ fn connections(k: &Kit, rows: &[Value], proc: &Value) -> El {
     if outgoing.is_empty() {
         page = page.child(shell::prose(
             k,
-            "This procedure does not settle through another rule.",
+            "This action does not settle through another rule.",
         ));
     }
     for (_, step, to) in outgoing {
@@ -2624,7 +2548,7 @@ fn runner(s: &Studio, k: &Kit, proc: &Value) -> El {
         });
     }
     let ops_line = if used.is_empty() {
-        "This procedure has no steps yet.".to_string()
+        "This action has no steps yet.".to_string()
     } else {
         used.iter()
             .map(|op| pretty(op))
@@ -2641,7 +2565,7 @@ fn runner(s: &Studio, k: &Kit, proc: &Value) -> El {
     if unknown.is_empty() {
         page = page.child(shell::prose(
             k,
-            "Each of these is a runner operation. Try It resolves the open procedure and keeps the result beside it.",
+            "Each of these is a runner operation. Try it resolves the open action and keeps the result beside it.",
         ));
     } else {
         page = page.child(shell::prose(
@@ -2849,7 +2773,7 @@ fn sources(s: &Studio, k: &Kit, proc: &Value) -> El {
         .child(shell::prose(k, &stores_line(proc)))
         .child(shell::prose(
             k,
-            "A value named here is listed under Values, with this procedure beside it.",
+            "A value named here is listed under Values, with this action beside it.",
         ))
         .child(shell::kicker(k, "Source"))
         .child(press(
@@ -2910,7 +2834,7 @@ fn read_source(s: &mut Studio) {
         payload.get("step").and_then(Value::as_str),
     );
     if body.get("error").is_some() {
-        note("This procedure has no source.");
+        note("This action has no source.");
         return;
     }
     let path = body.get("path").and_then(Value::as_str).unwrap_or("");
@@ -3246,7 +3170,7 @@ fn available_line(node: &Value) -> String {
     if node.get("not").is_some() {
         return "When its condition is clear.".into();
     }
-    "When the procedure says it is available.".into()
+    "When the action says it is available.".into()
 }
 
 pub(crate) fn step_sentence(step: &Value) -> String {
@@ -3302,7 +3226,7 @@ pub(crate) fn step_sentence(step: &Value) -> String {
             "Call {}",
             step.get("procedure")
                 .and_then(Value::as_str)
-                .unwrap_or("a procedure")
+                .unwrap_or("an action")
         ),
         "wait" => match step.get("kind").and_then(Value::as_str) {
             Some("before") => "Play before this step or pass".into(),
@@ -3373,7 +3297,7 @@ pub(crate) fn step_sentence(step: &Value) -> String {
                 .and_then(Value::as_str)
                 .unwrap_or("a result")
         ),
-        "commit" => "Commit what this procedure has staged".into(),
+        "commit" => "Commit what this action has staged".into(),
         "cancel" => "Cancel and refund the named group".into(),
         "repeat" => "Repeat a bound number of times".into(),
         "target" => format!(
@@ -3387,7 +3311,7 @@ pub(crate) fn step_sentence(step: &Value) -> String {
             .and_then(Value::as_str)
             .unwrap_or("Reference")
             .to_string(),
-        "end" => "End the procedure".into(),
+        "end" => "End the action".into(),
         "advance" => format!(
             "Advance {}",
             step.get("track")
@@ -3416,7 +3340,7 @@ pub(crate) fn step_sentence(step: &Value) -> String {
         "token_transfer" => "Transfer a token".into(),
         "token_face" => "Turn a token".into(),
         "token_return" => "Return a token".into(),
-        "effect" => "Keep an effect for later procedures".into(),
+        "effect" => "Keep an effect for later actions".into(),
         "unlock" => "Unlock an ability".into(),
         other => pretty(other),
     }
@@ -3636,93 +3560,9 @@ fn save_document(s: &mut Studio, mut doc: serde_json::Map<String, Value>) {
     }
     author::apply_sheet(s, &mut doc);
     s.set_mechanic("procedures", Value::Object(doc));
-    // Editing the document is the explicit submission. Keep and Clear stay
-    // until the author chooses them.
-    if s.open_book_doc()
-        .is_some_and(|book| book.procedures_intent != "clear")
-    {
-        s.set_procedures_intent("replace");
-    }
-}
-
-fn origin_label(origin: &str) -> &'static str {
-    match origin {
-        "authored" => "Authored",
-        "book" => "Compiled from the book",
-        "generated" => "Generated preview",
-        _ => "No stored document",
-    }
-}
-
-fn intent_sentence(intent: &str) -> &'static str {
-    match intent {
-        "replace" => "Save will store this procedure document.",
-        "clear" => "Save will remove the stored procedure document. A copy is kept.",
-        _ => "Save will keep the stored procedure document.",
-    }
-}
-
-fn document_intent(s: &Studio, k: &Kit) -> El {
-    let origin = s
-        .open_book_doc()
-        .map(|book| book.procedures_origin.as_str())
-        .unwrap_or("none");
-    let revision = s
-        .open_book_doc()
-        .map(|book| book.procedures_revision.clone())
-        .unwrap_or_default();
-    let intent = s
-        .open_book_doc()
-        .map(|book| book.procedures_intent.as_str())
-        .unwrap_or("");
-    let mut block = col()
-        .w_full()
-        .gap(6.0)
-        .key("procedures-document")
-        .child(shell::kicker(k, "Document"))
-        .child(shell::prose(k, origin_label(origin)).key("procedures-origin"));
-    if !revision.is_empty() {
-        block = block
-            .child(shell::kicker(k, "Revision"))
-            .child(shell::prose(k, &revision).key("procedures-revision"));
-    }
-    block = block.child(shell::prose(k, intent_sentence(intent)));
-    if s.book_editable() {
-        block = block.child(
-            row()
-                .w_full()
-                .gap(8.0)
-                .flex_wrap()
-                .child(press(
-                    k,
-                    "Keep",
-                    "procedures-intent-keep",
-                    false,
-                    |studio| {
-                        studio.set_procedures_intent("keep");
-                    },
-                ))
-                .child(press(
-                    k,
-                    "Replace",
-                    "procedures-intent-replace",
-                    false,
-                    |studio| {
-                        studio.set_procedures_intent("replace");
-                    },
-                ))
-                .child(press(
-                    k,
-                    "Clear",
-                    "procedures-intent-clear",
-                    false,
-                    |studio| {
-                        studio.set_procedures_intent("clear");
-                    },
-                )),
-        );
-    }
-    block
+    // Editing the document is the explicit submission. The page no longer
+    // offers Keep or Clear, so an edit also takes back an earlier Clear.
+    s.set_procedures_intent("replace");
 }
 
 pub(crate) fn add_procedure(s: &mut Studio) {
@@ -3734,7 +3574,7 @@ pub(crate) fn add_procedure(s: &mut Studio) {
     let id = author::next_id(list, "procedure");
     list.push(json!({
         "id": id,
-        "label": "Procedure",
+        "label": "Action",
         "player_action": true,
         "inputs": [{"name": "actor", "type": "entity"}],
         "outputs": [],
@@ -4406,7 +4246,7 @@ fn step_controls(s: &Studio, k: &Kit, at: usize, step: &Value) -> El {
             let zones = zone_choices(s);
             if cards.is_empty() {
                 panel = panel.child(
-                    shell::prose(k, "Add a card in Engine values before a move can name one.")
+                    shell::prose(k, "Add a card in Numbers before a move can name one.")
                         .key("engine-move-needs-card"),
                 );
             }
@@ -4519,12 +4359,9 @@ pub(crate) fn window_controls(s: &Studio, k: &Kit, step: &Value) -> El {
         ));
     }
     if others.is_empty() {
-        return body.child(shell::prose(
-            k,
-            "Add another procedure this window can play.",
-        ));
+        return body.child(shell::prose(k, "Add another action this window can play."));
     }
-    body = body.child(shell::kicker(k, "Procedure"));
+    body = body.child(shell::kicker(k, "Action"));
     let mut choices = row().w_full().gap(8.0).flex_wrap();
     for other in &others {
         let id = pid(other);
@@ -4547,12 +4384,12 @@ pub(crate) fn window_controls(s: &Studio, k: &Kit, step: &Value) -> El {
     }
     body = body.child(choices);
     if chosen.is_empty() {
-        return body.child(shell::prose(k, "Choose the procedure this window plays."));
+        return body.child(shell::prose(k, "Choose the action this window plays."));
     }
     let Some(helper) = others.iter().find(|row| pid(row) == chosen) else {
         return body.child(shell::prose(
             k,
-            "Choose a procedure that is still on this ruleset.",
+            "Choose an action that is still on this ruleset.",
         ));
     };
     if helper
@@ -4560,7 +4397,7 @@ pub(crate) fn window_controls(s: &Studio, k: &Kit, step: &Value) -> El {
         .and_then(Value::as_array)
         .is_none_or(|steps| steps.is_empty())
     {
-        body = body.child(shell::prose(k, "Choose a procedure that still has a step."));
+        body = body.child(shell::prose(k, "Choose an action that still has a step."));
     }
     body
 }
@@ -4596,10 +4433,10 @@ fn call_controls(s: &Studio, k: &Kit, step: &Value) -> El {
     let mut panel = col()
         .w_full()
         .gap(6.0)
-        .child(shell::kicker(k, "Procedure"))
+        .child(shell::kicker(k, "Action"))
         .child(choices);
     let Some(callee) = procedures(s).into_iter().find(|row| pid(row) == chosen) else {
-        return panel.child(shell::prose(k, "Choose the procedure this step runs."));
+        return panel.child(shell::prose(k, "Choose the action this step runs."));
     };
     let Some(inputs) = callee.get("inputs").and_then(Value::as_array) else {
         return panel;
@@ -5094,7 +4931,7 @@ pub(crate) fn add_draw(s: &mut Studio) {
         }),
     );
     if waiting {
-        s.status = "Add a card in Engine values. They fill the draw pile.".into();
+        s.status = "Add a card in Numbers. They fill the draw pile.".into();
     }
 }
 
@@ -5124,7 +4961,7 @@ pub(crate) fn add_move(s: &mut Studio) {
     let cards = engine_card_choices(s);
     let zones = zone_choices(s);
     if cards.is_empty() {
-        s.status = "Add a card in Engine values before moving one.".into();
+        s.status = "Add a card in Numbers before moving one.".into();
         return;
     }
     if zones.len() < 2 {
@@ -5283,7 +5120,7 @@ pub(crate) fn add_token(s: &mut Studio) {
         json!({"op": "token_draw", "as": "token", "from": "bag", "reveal": true}),
     );
     if waiting {
-        s.status = "Add tokens in Kit. They fill the bag.".into();
+        s.status = "Add tokens in Items and cards. They fill the bag.".into();
     }
 }
 
@@ -5557,7 +5394,7 @@ fn ask(payload: &Value) -> Result<Value, String> {
     #[cfg(target_arch = "wasm32")]
     {
         let _ = payload;
-        return Err("Try It runs in the desktop app.".into());
+        return Err("Try it runs in the desktop app.".into());
     }
     #[cfg(not(target_arch = "wasm32"))]
     {

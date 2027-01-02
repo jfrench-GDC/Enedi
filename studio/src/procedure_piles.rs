@@ -154,7 +154,7 @@ pub(super) fn page(s: &Studio, k: &Kit) -> El {
                 if kind == "zones" {
                     "No piles yet. Create one, then choose its starting cards."
                 } else {
-                    "No procedure cards yet. Name one here or use a card from Kit."
+                    "No cards yet. Name one here or use a card from Items and cards."
                 },
             ));
         }
@@ -208,7 +208,7 @@ pub(super) fn page(s: &Studio, k: &Kit) -> El {
                 format!("pile-bind-kit-{id}"),
                 "K",
                 &name,
-                "Kit card · keeps its artwork",
+                "From Items and cards · keeps its artwork",
                 "Use in piles",
                 false,
                 {
@@ -221,7 +221,7 @@ pub(super) fn page(s: &Studio, k: &Kit) -> El {
     paper::page(
         k,
         "engine-piles-scroll",
-        "Engine values / Cards",
+        "Numbers / Cards",
         "Card piles",
         body,
     )
@@ -359,7 +359,7 @@ pub(super) fn inspector(s: &Studio, k: &Kit) -> El {
             if kind == "zones" {
                 "Card pile"
             } else {
-                "Procedure card"
+                "Made here"
             },
         ))
         .child(paper::side_title(k, title));
@@ -419,7 +419,7 @@ pub(super) fn card_inspector(s: &Studio, k: &Kit, id: &str) -> El {
         .min_w(0.0)
         .padding(16.0)
         .gap(10.0)
-        .child(shell::kicker(k, "Procedure card"));
+        .child(shell::kicker(k, "Made here"));
     if !rows(&doc, "cards").any(|row| card_id(row) == id) {
         return shell::scrolling(side.child(shell::prose(k, "Add a card to view its rules.")));
     }
@@ -467,7 +467,7 @@ fn remove(s: &mut Studio, kind: &str, id: &str) {
             && (rows(&doc, "zones").any(|p| string_list(&p["initial"]).iter().any(|c| c == id))
                 || rows(&doc, "cards").any(|p| card_id(p) != id && uses_binding(p, kind, id))));
     if used {
-        s.status = "This definition is still used. Remove its starting placement or change the procedure or citation first.".into();
+        s.status = "This definition is still used. Remove its starting placement or change the action or citation first.".into();
         return;
     }
     change(s, |doc| {
@@ -638,9 +638,9 @@ fn card_editor(s: &Studio, k: &Kit, doc: &Value, id: &str, item: &Value, mut sid
     {
         let art = kit["art"].as_str().filter(|v| !v.is_empty());
         let label = if art.is_some() {
-            "Change artwork in Kit"
+            "Change artwork in Items and cards"
         } else {
-            "Choose artwork in Kit"
+            "Choose artwork in Items and cards"
         };
         let linked = id.to_owned();
         side = side.child(follow(k, "pile-card-art".into(), label, move |s| {
@@ -651,7 +651,7 @@ fn card_editor(s: &Studio, k: &Kit, doc: &Value, id: &str, item: &Value, mut sid
     } else {
         side = side.child(shell::prose(
             k,
-            "Artwork belongs to Kit cards. Use a Kit card in a pile to keep its artwork.",
+            "Only cards from Items and cards have artwork. Use one of those in a pile to keep it.",
         ));
     }
     side
@@ -1140,7 +1140,7 @@ pub(super) fn read_controls(
     if options.is_empty() {
         return panel.child(shell::prose(
             k,
-            "Define a readable pile or a card with a symbol in Engine values.",
+            "Define a readable pile or a card with a symbol in Numbers.",
         ));
     }
     let set = write.clone();

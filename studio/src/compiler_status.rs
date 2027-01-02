@@ -183,13 +183,31 @@ pub fn notice(s: &Studio, k: &Kit, page: &str) -> El {
         } => shell::prose(
             k,
             &format!(
-                "The compiler reads {}, {}, and {}.",
-                counted(procedures, "procedure"),
-                counted(values, "definition"),
-                counted(actions.len(), "offered action"),
+                "Enedi reads {}, {}, and {} players can take.",
+                counted(procedures, "action"),
+                counted(values, "number"),
+                counted(actions.len(), "action"),
             ),
         )
         .key(format!("{page}-compiler-ready")),
+    }
+}
+
+/// What keeps the ruleset from being read, for the top of a page. A ruleset with no action
+/// yet has nothing wrong with it.
+pub fn stops(s: &Studio, k: &Kit, page: &str, has_actions: bool) -> El {
+    match view(s) {
+        CompilerView::Unavailable => notice(s, k, page),
+        CompilerView::Faults(faults) if has_actions => fault_column(k, page, &faults),
+        _ => col(),
+    }
+}
+
+/// How much the rules reader found, for the foot of a page.
+pub fn ready(s: &Studio, k: &Kit, page: &str) -> El {
+    match view(s) {
+        CompilerView::Ready { .. } => notice(s, k, page),
+        _ => col(),
     }
 }
 

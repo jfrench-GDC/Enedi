@@ -292,9 +292,7 @@ impl Studio {
             return Some(DesignTool::Overview);
         }
         match self.rules_focus() {
-            "scenario" => Some(DesignTool::Scenario),
             "review" => Some(DesignTool::Review),
-            "gm" => Some(DesignTool::GmDesk),
             "book" => Some(DesignTool::Book),
             _ => None,
         }
@@ -461,10 +459,8 @@ impl Studio {
             DesignTool::Values => self.show_engine_values(),
             DesignTool::Characters => self.show_characters(),
             DesignTool::Book => self.show_book_nav(),
-            DesignTool::Scenario => self.show_ruleset_scenario(),
             DesignTool::TryIt => self.show_try_it(),
             DesignTool::Review => self.show_rules_review(),
-            DesignTool::GmDesk => self.show_gm_desk(),
         }
     }
 
@@ -530,35 +526,6 @@ impl Studio {
         if self.compiles_from_rules() {
             self.seed_book_notes();
         }
-    }
-
-    /// GM Desk. A running table opens the live face. Otherwise the ruleset's scenes
-    /// stay on the authoring page until a table is started.
-    pub fn show_gm_desk(&mut self) {
-        if self.desk.is_some() {
-            self.show_desk(DeskFace::Gm);
-            return;
-        }
-        self.enter_surface(Surface::Rules);
-        self.screens = false;
-        self.engine = false;
-        self.world = false;
-        self.kit = false;
-        self.overview = false;
-        self.rest_rules_nav();
-        self.draft_mut("@rules.focus").text = "gm".into();
-        self.selection = Selection::None;
-    }
-
-    pub fn show_ruleset_scenario(&mut self) {
-        self.enter_surface(Surface::Rules);
-        self.screens = false;
-        self.engine = false;
-        self.world = false;
-        self.kit = false;
-        self.overview = false;
-        self.selection = Selection::None;
-        self.draft_mut("@rules.focus").text = "scenario".into();
     }
 
     pub fn show_try_it(&mut self) {

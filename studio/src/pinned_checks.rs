@@ -230,7 +230,7 @@ fn reference_label(key: &str) -> String {
                 );
             }
             if let Some(name) = key.strip_prefix("$rule.") {
-                return format!("Engine value · {}", friendly(name));
+                return format!("Number · {}", friendly(name));
             }
             format!("Calculation · {}", friendly(key.trim_start_matches('$')))
         }
@@ -1377,7 +1377,7 @@ pub(crate) fn page(s: &Studio, k: &Kit) -> El {
         return paper::page(
             k,
             "engine-check-scroll",
-            "Engine values / Check",
+            "Numbers / Check",
             "Pinned check",
             body,
         );
@@ -1400,7 +1400,7 @@ pub(crate) fn page(s: &Studio, k: &Kit) -> El {
         return paper::page(
             k,
             "engine-check-scroll",
-            "Engine values / Check",
+            "Numbers / Check",
             "Pinned check",
             body,
         );
@@ -1413,7 +1413,7 @@ pub(crate) fn page(s: &Studio, k: &Kit) -> El {
         return paper::page(
             k,
             "engine-check-scroll",
-            "Engine values / Check",
+            "Numbers / Check",
             "Pinned check",
             body,
         );
@@ -1449,7 +1449,7 @@ pub(crate) fn page(s: &Studio, k: &Kit) -> El {
     paper::page(
         k,
         "engine-check-scroll",
-        "Engine values / Check",
+        "Numbers / Check",
         "Pinned check",
         body,
     )

@@ -305,7 +305,7 @@ fn a_chapter_added_to_a_shipped_ruleset_is_kept(kind: Kind) {
     let (page, file) = (&studio.page, "rulesets/ember-lite.json");
     studio.open("/rules");
     page.press(&button_like("^Ember-Lite\\."));
-    page.press(&row("Book"));
+    page.press(&row("Rulebook"));
     let title = Query::field("Chapter title");
     // The new chapter is a button of the same name.
     page.press_for(&button("New chapter"), &Query::button("New chapter").nth(1));
@@ -324,7 +324,7 @@ fn a_chapter_added_to_a_shipped_ruleset_is_kept(kind: Kind) {
 
     studio.open("/rules");
     page.press(&button_like("^Ember-Lite\\."));
-    page.press(&row("Book"));
+    page.press(&row("Rulebook"));
     // One is the chapter. The other adds another.
     until(10, "the chapter is not in the list", || {
         (page.count(&Query::button("New chapter")) == 2).then_some(())
@@ -350,7 +350,7 @@ fn a_rule_written_in_the_book_moves_to_the_engine_with_the_keyboard(kind: Kind) 
     };
     studio.open("/rules");
     reach(&button_like("^Wall Rules\\."));
-    page.press(&row("Book"));
+    page.press(&row("Rulebook"));
     if !page.has(&button("+ Resolution")) {
         reach(&button("New chapter"));
     }
@@ -359,16 +359,16 @@ fn a_rule_written_in_the_book_moves_to_the_engine_with_the_keyboard(kind: Kind) 
     write("Title", "Climb the wall");
     write("Die", "20");
     write("Count", "1");
-    let across = button("Move this rule to Engine");
+    let across = button("Move this rule to Actions");
     reach(&across);
     page.wait(10, &Query::words("Give this check a target\\."));
     write("Target", "12");
     reach(&across);
     page.wait(
         10,
-        &Query::words("The rule is in Engine\\. The wording stays here\\."),
+        &Query::words("The rule is in Actions\\. The wording stays here\\."),
     );
-    page.wait(10, &button("Open in Engine · Climb the wall"));
+    page.wait(10, &button("Open in Actions · Climb the wall"));
     studio.press("Save");
     studio.saved("rulesets/wall.json", "\"player_action\"");
 }
@@ -466,9 +466,9 @@ fn every_page_of_studio_opens(kind: Kind) {
     studio.open("/rules");
     page.press(&button_like("^Ember-Lite\\."));
     // The open ruleset has a list of pages of its own.
-    page.wait(10, &row("Review"));
+    page.wait(10, &row("Check"));
     let names = page.names("listitem");
-    assert!(names.iter().any(|n| n == "Try It"), "{names:?}");
+    assert!(names.iter().any(|n| n == "Try it"), "{names:?}");
     let folded = button("Show sidebar");
     for name in names
         .iter()

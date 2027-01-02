@@ -488,6 +488,13 @@ see `docs/open-questions.md` O-007 for the staffing question.
 - **Why:** a page can look right and still take too many steps, and only a count notices when one is added.
 - **Links:** `design/DESIGN.md` (Studio layouts); `studio/src/tests/short_routes.rs`; `studio/src/model/board_history.rs`.
 
+### D-042 — A ruleset is built along a path
+- **Status:** accepted (2027-01-02)
+- **Finding:** a new ruleset opened on an empty Engine page with storage settings on it. The guide to building one sat on the Review page in cream on paper, where nobody could read it. The menu listed twelve pages in no order, named after how Enedi is built (Engine, Kit, Book), and two of them only listed scenarios. Opening World wrote default climates into the ruleset.
+- **Decision:** the menu follows the order a designer works in, under plain names: Actions, Numbers, Characters, Items and cards, World, Table, Rulebook, then Try it and Check. A new ruleset opens on an Overview that lists those parts with one sentence each and marks the next one. Scenarios on the ruleset are listed there with New scenario. Scenario and GM desk leave the menu. An empty Actions page explains an action and offers a roll to start from. World writes a section only when the author changes it.
+- **Why:** a designer should always know what to do next and never meet a word that describes the software instead of their game.
+- **Links:** `design/DESIGN.md` (Studio layouts); `studio/src/checks.rs` (`build_steps`); `studio/src/rules.rs` (`overview`); the approved path, https://claude.ai/artifact/T7sXuoZSKCg2nozyWRPdNA.
+
 ---
 
 ## Open / unresolved (tracked in `open-questions.md`)

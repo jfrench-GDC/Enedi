@@ -488,7 +488,7 @@ pub(crate) fn dangling(s: &Studio) -> Vec<(String, String)> {
                 if !resources.iter().any(|row| pid(row) == id) {
                     out.push((
                         format!("cost-{}-{id}", pid(&proc)),
-                        format!("{name} spends a resource that is no longer defined. Add it in Engine values or remove the cost."),
+                        format!("{name} spends a resource that is no longer defined. Add it in Numbers or remove the cost."),
                     ));
                 }
             }
@@ -515,7 +515,7 @@ pub(crate) fn dangling(s: &Studio) -> Vec<(String, String)> {
             if !procedures(s).iter().any(|row| pid(row) == *procedure) {
                 out.push((
                     format!("book-{procedure}"),
-                    "A Book passage points at a procedure that is gone. Link the passage again or restore the procedure.".into(),
+                    "A Rulebook passage points at an action that is gone. Link the passage again or restore the action.".into(),
                 ));
             }
         }
@@ -539,7 +539,7 @@ fn collect_missing_refs(
                 {
                     out.push((
                         format!("resource-{id}"),
-                        format!("{name} reads a resource that is no longer defined. Restore it in Engine values."),
+                        format!("{name} reads a resource that is no longer defined. Restore it in Numbers."),
                     ));
                 }
             }
@@ -547,7 +547,9 @@ fn collect_missing_refs(
                 if !tracks.iter().any(|row| pid(row) == id) {
                     out.push((
                         format!("track-{id}"),
-                        format!("{name} reads a track that is no longer defined. Restore it in Engine values."),
+                        format!(
+                            "{name} reads a track that is no longer defined. Restore it in Numbers."
+                        ),
                     ));
                 }
             }
@@ -556,7 +558,7 @@ fn collect_missing_refs(
                     if !values.iter().any(|(have, _)| have == id) {
                         out.push((
                             format!("value-{id}"),
-                            format!("{name} reads a number that is no longer defined. Add it in Engine values."),
+                            format!("{name} reads a number that is no longer defined. Add it in Numbers."),
                         ));
                     }
                 }
@@ -604,6 +606,23 @@ pub(crate) fn has_broken_links(s: &Studio) -> bool {
     !dangling(s).is_empty()
 }
 
+/// Some action reads a number, so the list of who reads what has something to say.
+pub(crate) fn has_readers(s: &Studio) -> bool {
+    let counted = ["resources", "tracks"].iter().any(|kind| {
+        definitions(s, kind)
+            .iter()
+            .any(|item| !readers_of(s, kind, &pid(item)).is_empty())
+    });
+    counted
+        || s.open_book_doc().is_some_and(|book| {
+            let actions = procedures(s);
+            book.mechanics
+                .keys()
+                .filter(|key| *key != "procedures" && *key != "pinned_check")
+                .any(|key| actions.iter().any(|proc| reads_setting(proc, key)))
+        })
+}
+
 pub(crate) fn binding_report(s: &Studio, k: &Kit, page: &str) -> El {
     let mut body = col().w_full().gap(8.0).key(format!("{page}-bindings"));
     let broken = dangling(s);
@@ -641,7 +660,7 @@ pub(crate) fn binding_report(s: &Studio, k: &Kit, page: &str) -> El {
                 "C",
                 &label_of(&item),
                 &names,
-                "Engine values",
+                "Numbers",
                 false,
                 move |studio| open_definitions(studio, &open_kind, &open_id),
             ));
@@ -668,7 +687,7 @@ pub(crate) fn binding_report(s: &Studio, k: &Kit, page: &str) -> El {
                 "C",
                 &pretty(key),
                 &readers.join(" · "),
-                "Engine values",
+                "Numbers",
                 false,
                 move |studio| open_definitions(studio, "index", &open),
             ));
@@ -677,7 +696,7 @@ pub(crate) fn binding_report(s: &Studio, k: &Kit, page: &str) -> El {
     if !any {
         body = body.child(shell::prose(
             k,
-            "No procedure reads a resource, track, or number yet.",
+            "No action reads a resource, track, or number yet.",
         ));
     }
     let people = s
@@ -797,7 +816,7 @@ fn fact_form(s: &Studio, k: &Kit, id: &str) -> El {
             .collect();
         form = form.child(paper::label(k, "Readers"));
         if readers.is_empty() {
-            form = form.child(shell::prose(k, "No procedure requires this fact yet."));
+            form = form.child(shell::prose(k, "No action requires this fact yet."));
         } else {
             for (proc_id, label) in readers {
                 form = form.child(press(
@@ -886,7 +905,7 @@ pub(crate) fn overview(s: &Studio, k: &Kit) -> El {
     if s.book_editable() {
         links = links.child(press(
             k,
-            "+ Procedure",
+            "+ Action",
             "overview-new-action",
             true,
             add_procedure_from_overview,
@@ -896,7 +915,10 @@ pub(crate) fn overview(s: &Studio, k: &Kit) -> El {
     let exposed = rows.iter().filter(|p| p["player_action"] == true).count();
     let mut actions = col().w_full().gap(6.0);
     if exposed == 0 {
-        actions = actions.child(paper::lead(k, "Create a check, add a cost or rating in Engine values, then route its result to an effect."));
+        actions = actions.child(paper::lead(
+            k,
+            "Create a check, add a cost or rating in Numbers, then route its result to an effect.",
+        ));
     } else {
         actions = actions.child(paper::label(k, "Player actions"));
         for (i, p) in rows
@@ -949,16 +971,10 @@ pub(crate) fn overview(s: &Studio, k: &Kit) -> El {
                     s.show_engine_procedures();
                     remember(s, OPEN, "");
                 }))
-                .child(press(
-                    k,
-                    "Engine values",
-                    "overview-definitions",
-                    false,
-                    |s| {
-                        s.show_engine_values();
-                        remember(s, SECTION, "resources");
-                    },
-                ))
+                .child(press(k, "Numbers", "overview-definitions", false, |s| {
+                    s.show_engine_values();
+                    remember(s, SECTION, "resources");
+                }))
                 .child(press(k, "Table Designer", "overview-table", false, |s| {
                     s.show_table_designer()
                 })),
@@ -1081,7 +1097,7 @@ pub(crate) fn values(s: &Studio, k: &Kit) -> Option<El> {
         let section = focus(s, "@binding.tab");
         body = body.child(press(
             k,
-            "Return to procedure",
+            "Return to action",
             "binding-return",
             false,
             move |s| {
@@ -1168,7 +1184,7 @@ pub(crate) fn values(s: &Studio, k: &Kit) -> Option<El> {
         k,
         "engine-definitions",
         "Ruleset / Shared inputs",
-        "Engine values",
+        "Numbers",
         body,
     ))
 }
@@ -1507,7 +1523,7 @@ fn definition_form(s: &Studio, k: &Kit, kind: &str, id: &str) -> El {
         let readers = readers_of(s, kind, id);
         form = form.child(paper::label(k, "Readers"));
         if readers.is_empty() {
-            form = form.child(shell::prose(k, "No procedure uses this value yet."));
+            form = form.child(shell::prose(k, "No action uses this value yet."));
         } else {
             for (proc_id, label) in &readers {
                 let jump = proc_id.clone();
@@ -1599,7 +1615,7 @@ fn book_values(s: &Studio, k: &Kit) -> El {
         k,
         "engine-definitions",
         "Ruleset / Shared inputs",
-        "Engine values",
+        "Numbers",
         body,
     )
 }
@@ -1662,13 +1678,13 @@ pub(crate) fn value_inspector(s: &Studio, k: &Kit) -> Option<El> {
                     .and_then(|row| row.entries.iter().find(|entry| entry.id == id))
                     .map(|entry| entry.display_title().to_string())
             })
-            .unwrap_or_else(|| "Engine value".into());
+            .unwrap_or_else(|| "Number".into());
         let mut panel = col()
             .w_full()
             .min_w(0.0)
             .padding(16.0)
             .gap(10.0)
-            .child(shell::kicker(k, "Engine value"))
+            .child(shell::kicker(k, "Number"))
             .child(shell::stack_title(k, &title));
         if !id.is_empty() {
             let open_chapter = chapter.clone();
@@ -1686,7 +1702,7 @@ pub(crate) fn value_inspector(s: &Studio, k: &Kit) -> Option<El> {
         }
         return Some(shell::scrolling(panel.child(shell::prose(
             k,
-            "Open the Book entry to edit the wording. The steps that read it stay on Engine.",
+            "Open the Rulebook entry to edit the wording. The steps that read it stay in Actions.",
         ))));
     }
     if section == "index" {
@@ -1798,12 +1814,12 @@ pub(crate) fn value_inspector(s: &Studio, k: &Kit) -> Option<El> {
         }
     }
     if !linked {
-        panel = panel.child(shell::prose(k, "No procedure uses this value yet."));
+        panel = panel.child(shell::prose(k, "No action uses this value yet."));
     }
     Some(shell::scrolling(panel.child(follow(
         k,
         "definition-engine".into(),
-        "Open Engine",
+        "Open Actions",
         |s| s.show_engine_procedures(),
     ))))
 }
@@ -1874,7 +1890,7 @@ fn source_choices(s: &Studio, k: &Kit, p: &Value) -> El {
             body = body.child(paper::support(
                 k,
                 &format!(
-                    "{} comes from the procedure that calls this one.",
+                    "{} comes from the action that calls this one.",
                     pretty(&name)
                 ),
             ));
@@ -1953,14 +1969,14 @@ pub(crate) fn details(s: &Studio, k: &Kit, p: &Value) -> El {
     let mut body = col()
         .w_full()
         .gap(10.0)
-        .child(paper::label(k, "Who can start this procedure?"));
+        .child(paper::label(k, "Who can start this action?"));
     if !s.book_editable() {
         return body
             .child(paper::lead(k, &when_line(p)))
             .child(paper::support(k, &cost_line(p)))
             .child(paper::support(
                 k,
-                "Make a working copy to change this procedure.",
+                "Make a working copy to change this action.",
             ));
     }
     let chosen = document_map(s).get("binding_version") == Some(&json!(2));
@@ -2004,7 +2020,7 @@ pub(crate) fn details(s: &Studio, k: &Kit, p: &Value) -> El {
         {
             body = body.child(press(
                 k,
-                &format!("Bind {} to Engine values", pretty(key)),
+                &format!("Bind {} to Numbers", pretty(key)),
                 format!("bind-input-{key}"),
                 false,
                 move |s| {
@@ -2047,7 +2063,7 @@ pub(crate) fn details(s: &Studio, k: &Kit, p: &Value) -> El {
         ));
     }
     body = body.child(roles).child(paper::support(k,
-        "Player actions appear on procedure-backed tables. Internal procedures run through a call. Existing native rulesets keep their own dispatcher."));
+        "Players are offered the actions marked as theirs. The others run when an action calls them. Older rulesets keep their own rules."));
     if chosen {
         body = body.child(source_choices(s, k, p));
     }
@@ -2983,7 +2999,7 @@ fn adjustment_target(
             .child(shell::prose(
                 k,
                 &format!(
-                    "This permission applies to {} in every procedure.",
+                    "This permission applies to {} in every action.",
                     label_of(resource)
                 ),
             ))
@@ -3152,10 +3168,7 @@ pub(crate) fn step_controls(s: &Studio, k: &Kit, at: usize, step: &Value) -> El 
             body = body.child(shell::kicker(k, "Compare against"));
             let values = number_values(s);
             if values.is_empty() {
-                body = body.child(shell::prose(
-                    k,
-                    "Add a number in Engine values, then choose it here.",
-                ));
+                body = body.child(shell::prose(k, "Add one in Numbers, then choose it here."));
             }
             for (id, label) in values {
                 let reference = format!("value.{id}");
@@ -3353,10 +3366,17 @@ pub(crate) fn add_effect(s: &mut Studio) {
 }
 
 pub(crate) fn effects(s: &Studio, k: &Kit) -> El {
-    col().w_full().gap(8.0)
-        .child(paper::lead(k,"Choose a value, procedure or scenario fact. Add a resource or track in Engine values first."))
-        .child(options(s,k,0,""))
-        .child(press(k,"Back to steps","effects-back",false,|s| remember(s,TAB,"steps")))
+    col()
+        .w_full()
+        .gap(8.0)
+        .child(paper::lead(
+            k,
+            "Choose a value, action or scenario fact. Add a resource or track in Numbers first.",
+        ))
+        .child(options(s, k, 0, ""))
+        .child(press(k, "Back to steps", "effects-back", false, |s| {
+            remember(s, TAB, "steps")
+        }))
 }
 
 pub(crate) fn next_id(rows: &[Value], prefix: &str) -> String {
@@ -3414,7 +3434,7 @@ pub(crate) fn book_link(s: &Studio, k: &Kit, entry: &crate::model::Entry) -> El 
             let action = if proc["player_action"] == true {
                 "Player action"
             } else {
-                "Procedure"
+                "Action"
             };
             body = body
                 .child(shell::kicker(k, action))
@@ -3431,14 +3451,14 @@ pub(crate) fn book_link(s: &Studio, k: &Kit, entry: &crate::model::Entry) -> El 
                 body = body.child(follow(
                     k,
                     "open-in-engine".into(),
-                    "Open in Engine",
+                    "Open in Actions",
                     move |s| s.open_entry_in_engine(&name),
                 ));
             } else {
                 body = body.child(follow(
                     k,
                     format!("entry-proc-{name}"),
-                    &format!("Open in Engine · {}", label_of(&proc)),
+                    &format!("Open in Actions · {}", label_of(&proc)),
                     move |s| s.open_named_procedure(&name),
                 ));
             }
@@ -3466,7 +3486,7 @@ pub(crate) fn book_link(s: &Studio, k: &Kit, entry: &crate::model::Entry) -> El 
                 body = body.child(
                     shell::prose(
                         k,
-                        "This passage points at a procedure that is gone. Create the linked check again.",
+                        "This passage points at an action that is gone. Create the linked check again.",
                     )
                     .key(format!("book-dangling-{procedure}")),
                 );
@@ -3500,7 +3520,7 @@ pub(crate) fn book_link(s: &Studio, k: &Kit, entry: &crate::model::Entry) -> El 
             .child(follow(
                 k,
                 "entry-move-to-engine".into(),
-                "Move this rule to Engine",
+                "Move this rule to Actions",
                 move_to_engine,
             ));
         if !s.page_status().is_empty() {
@@ -3545,7 +3565,7 @@ pub(crate) fn book_link(s: &Studio, k: &Kit, entry: &crate::model::Entry) -> El 
             ))
             .child(shell::prose(
                 k,
-                "The wording stays here. Choose the cost, dice and outcomes in Engine.",
+                "The wording stays here. Choose the cost, dice and outcomes in Actions.",
             ));
     }
     body
@@ -3590,7 +3610,7 @@ pub(crate) fn move_to_engine(s: &mut Studio) {
             }
             s.settle_move();
             s.confirm_passage(&chapter, &id);
-            s.status = "The rule is in Engine. The wording stays here.".into();
+            s.status = "The rule is in Actions. The wording stays here.".into();
         }
         Err(reason) => s.status = reason,
     }
@@ -3877,7 +3897,7 @@ fn settings_index(s: &Studio, k: &Kit) -> Option<El> {
         k,
         "engine-settings-index",
         "Ruleset / Shared inputs",
-        "Engine values",
+        "Numbers",
         body,
     ))
 }
@@ -3906,7 +3926,7 @@ fn setting_editor(s: &Studio, k: &Kit) -> Option<El> {
         if let Some(links) = read_by(s, k, &id) {
             panel = panel.child(links);
         } else {
-            panel = panel.child(shell::prose(k, "No procedure names this setting directly."));
+            panel = panel.child(shell::prose(k, "No action names this setting directly."));
         }
     } else {
         panel = panel.child(shell::prose(k, "Choose a setting from the index."));
@@ -3996,7 +4016,7 @@ fn card_values(s: &Studio, k: &Kit) -> El {
         k,
         "engine-cards",
         "Ruleset / Shared inputs",
-        "Engine values",
+        "Numbers",
         body,
     )
 }

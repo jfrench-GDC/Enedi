@@ -176,11 +176,7 @@ pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
         .fill(crate::paper::paper())
         .padding(16.0)
         .gap(10.0)
-        .child(crate::paper::hero(
-            &shell::paper_kit(),
-            "Presentation / Dicebound",
-            "Table Designer",
-        ))
+        .child(crate::paper::hero(&shell::paper_kit(), "Ruleset", "Table"))
         .child(shell::prose(
             k,
             "Preview with sample data. Save to publish the layout to the table.",
@@ -519,7 +515,7 @@ fn help_view(k: &Kit) -> El {
         .child(
             col()
                 .gap(6.0)
-                .child(shell::kicker(k, "Book"))
+                .child(shell::kicker(k, "Rulebook"))
                 .child(shell::prose(k, "The written rules. They are not the desk, and a layout cannot make a hidden action reappear.").key("designer-help-book")),
         )
 }

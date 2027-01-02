@@ -48,8 +48,8 @@ pub fn workspace(s: &Studio, _k: &Kit) -> El {
         return crate::paper::page(
             k,
             "kit-scroll",
-            "Design / Items",
-            "Kit",
+            "Ruleset",
+            "Items and cards",
             page.child(shell::prose(k, "Select a template.")),
         );
     };
@@ -84,8 +84,7 @@ pub fn workspace(s: &Studio, _k: &Kit) -> El {
     if kind == "items" {
         page = page.child(item_reading(s, k, &book_id, &forked, &id, &row_value));
     }
-    let heading = kind.replace('_', " ");
-    crate::paper::page(k, "kit-scroll", "Design / Items", "Kit", page)
+    crate::paper::page(k, "kit-scroll", "Ruleset", "Items and cards", page)
 }
 
 fn item_reading(
@@ -150,7 +149,7 @@ fn item_reading(
                         ),
                 ),
         )
-        .child(shell::kicker(k, "Linked procedure"))
+        .child(shell::kicker(k, "Linked action"))
         .child(
             shell::prose(
                 k,

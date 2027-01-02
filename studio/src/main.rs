@@ -1966,7 +1966,6 @@ mod tests {
             DesignTool::World,
             DesignTool::Table,
             DesignTool::Book,
-            DesignTool::Scenario,
             DesignTool::TryIt,
             DesignTool::Review,
         ] {
@@ -1999,10 +1998,9 @@ mod tests {
         click(&mut rt, "nav-design-review");
         assert_eq!(rt.state.design_tool(), Some(DesignTool::Review));
         assert!(rt.find("rules-review").is_some());
-        scroll_sidebar(&mut rt, "nav-design-scenario");
-        click(&mut rt, "nav-design-scenario");
-        assert_eq!(rt.state.design_tool(), Some(DesignTool::Scenario));
-        assert!(rt.find("rules-scenarios").is_some());
+        // Scenarios on this ruleset are on its Overview, and the GM desk opens with a table.
+        assert!(rt.find("nav-design-scenario").is_none());
+        assert!(rt.find("nav-design-gm").is_none());
         scroll_sidebar(&mut rt, "nav-design-try");
         click(&mut rt, "nav-design-try");
         assert!(rt.state.engine);
@@ -2367,7 +2365,7 @@ mod tests {
         }
         type_into(&mut rt, "pool");
         let all = find::results(&rt.state);
-        assert!(all.iter().any(|doc| doc.kind == "Procedure"));
+        assert!(all.iter().any(|doc| doc.kind == "Action"));
         click(&mut rt, "find-area-world");
         assert!(
             find::results(&rt.state)
@@ -2378,7 +2376,7 @@ mod tests {
         // Down moves the highlight; Enter opens it.
         // Exact matches in the engine and book precede a partial title match.
         let docs = find::results(&rt.state);
-        assert_eq!((docs[0].kind, docs[0].id.as_str()), ("Procedure", "pool"));
+        assert_eq!((docs[0].kind, docs[0].id.as_str()), ("Action", "pool"));
         assert_eq!((docs[1].kind, docs[1].id.as_str()), ("Entry", "pool"));
         assert_eq!(docs[2].title, "Open the pool");
         press(&mut rt, rune::Key::Down);
@@ -2840,11 +2838,11 @@ mod tests {
         rt.state.show_design(DesignTool::Overview);
         rt.invalidate();
         settle(&mut rt);
-        // The overview is built from the document: counts, a first turn, and the groups.
-        assert!(rt.find("summary-procedures").is_some());
-        assert!(rt.find("summary-characters").is_some());
-        assert!(rt.find("overview-start-steps").is_some());
-        assert!(rt.find("overview-review").is_some());
+        // The overview lists the parts in the order to build them, with what is there.
+        for index in 0..7 {
+            assert!(rt.find(&format!("build-step-{index}")).is_some());
+        }
+        assert!(rt.find("overview-play").is_some());
         let rows = procedure_ui::rows(&rt.state);
         assert_eq!(rows.len(), 65);
         assert_eq!(rt.state.design_count(DesignTool::Engine), Some(rows.len()));
@@ -2886,21 +2884,13 @@ mod tests {
         click(&mut rt, "engine-proc-back");
         settle(&mut rt);
         assert!(rt.find("procedure-attack").is_some() && rt.find("procedure-check").is_none());
-        // The Overview start row opens the first rule's steps.
+        // The Overview's first part opens Actions.
         rt.state.show_design(DesignTool::Overview);
         rt.invalidate();
         settle(&mut rt);
-        click(&mut rt, "overview-start-steps");
+        click(&mut rt, "build-step-0");
         settle(&mut rt);
-        assert!(rt.find("engine-steps").is_some());
-        assert_eq!(
-            rt.state
-                .drafts
-                .get("@engine.group")
-                .map(|e| e.text.as_str()),
-            Some("Characters")
-        );
-        assert_eq!(rt.state.drafts["@engine.proc"].text, "bind");
+        assert_eq!(rt.state.design_tool(), Some(DesignTool::Engine));
         // Back returns to the Overview the journey left.
         crate::find::back(&mut rt.state);
         rt.invalidate();
@@ -2910,78 +2900,65 @@ mod tests {
     }
 
     #[test]
-    fn a_new_ruleset_starts_from_the_index_without_an_empty_dicebound_summary() {
+    fn a_new_ruleset_opens_on_a_guide_that_names_the_next_part() {
+        use checks::Progress;
         use model::DesignTool;
         use rune::TextEdit;
         let mut rt = studio();
         rt.state.show_my_rules();
         rt.state.draft_name = TextEdit::new("Overview Book");
         rt.state.write_ruleset();
-        rt.state.show_design(DesignTool::Overview);
         rt.invalidate();
         settle(&mut rt);
-        assert!(rt.find("overview-start-action").is_some(), "create action");
-        assert!(
-            rt.find("overview-start-object").is_some(),
-            "define an object"
+        assert_eq!(rt.state.design_tool(), Some(DesignTool::Overview));
+        let progress = |rt: &Runtime<Studio>, tool| {
+            let steps = rt.state.build_steps();
+            steps
+                .iter()
+                .find(|step| step.tool == tool)
+                .unwrap()
+                .progress
+        };
+        // Nothing is made yet. The page says so without errors or empty counts.
+        assert_eq!(progress(&rt, DesignTool::Engine), Progress::Todo);
+        assert_eq!(progress(&rt, DesignTool::Kit), Progress::Optional);
+        assert_eq!(progress(&rt, DesignTool::World), Progress::Optional);
+        assert_eq!(progress(&rt, DesignTool::Table), Progress::Ready);
+        assert_eq!(
+            progress(&rt, DesignTool::Book),
+            Progress::Todo,
+            "the pages a new rulebook starts with are not the author's writing"
         );
-        assert!(rt.find("overview-start-test").is_some(), "add a test");
-        assert!(
-            rt.find("summary-procedures").is_none(),
-            "no empty procedure count"
-        );
-        assert!(
-            rt.find("summary-values").is_none(),
-            "no empty settings count"
-        );
-        assert!(rt.find("overview-group-0").is_none());
-        assert!(
-            rt.find("overview-review").is_none(),
-            "no dicebound migration summary"
-        );
+        assert!(rt.find("overview-compiler").is_none());
+        assert!(rt.find("overview-bindings").is_none());
         assert_eq!(rt.state.design_count(DesignTool::Engine), None);
         assert_eq!(rt.state.design_count(DesignTool::Values), None);
-        click(&mut rt, "overview-start-action");
+
+        // Looking at World writes nothing into the ruleset.
+        rt.state.show_design(DesignTool::World);
+        rt.invalidate();
+        settle(&mut rt);
+        assert_eq!(
+            rt.state.open_book_doc().unwrap().world,
+            serde_json::json!({})
+        );
+        assert_eq!(progress(&rt, DesignTool::World), Progress::Optional);
+
+        // The guide's first part leads to the first action, and then moves on.
+        rt.state.show_design(DesignTool::Overview);
+        rt.invalidate();
+        settle(&mut rt);
+        click(&mut rt, "build-step-0");
         settle(&mut rt);
         assert_eq!(rt.state.design_tool(), Some(DesignTool::Engine));
-        rt.state.show_design(DesignTool::Overview);
-        rt.invalidate();
-        settle(&mut rt);
-        click(&mut rt, "overview-start-object");
-        settle(&mut rt);
-        assert_eq!(rt.state.design_tool(), Some(DesignTool::Kit));
-        rt.state.show_design(DesignTool::Overview);
-        rt.invalidate();
-        settle(&mut rt);
-        click(&mut rt, "overview-start-test");
-        settle(&mut rt);
-        assert_eq!(rt.state.design_tool(), Some(DesignTool::TryIt));
-
-        rt.state.set_mechanic("target", serde_json::json!(4));
-        rt.state
-            .set_mechanic("note", serde_json::json!({"label": "Fog"}));
-        rt.state.set_mechanic(
-            "procedures",
-            serde_json::json!({
-                "version": 1,
-                "procedures": [{"id": "search", "label": "Search", "steps": []}]
-            }),
-        );
-        rt.state.show_design(DesignTool::Overview);
-        rt.invalidate();
+        click(&mut rt, "procedure-new-check");
         settle(&mut rt);
         assert_eq!(rt.state.design_count(DesignTool::Engine), Some(1));
-        assert_eq!(rt.state.design_count(DesignTool::Values), Some(1));
-        assert!(
-            rt.find("summary-procedures").is_some(),
-            "the procedure count comes from the index"
-        );
-        assert!(
-            rt.find("summary-values").is_none(),
-            "engine values stay off this summary"
-        );
-        assert!(rt.find("overview-start-action").is_none());
-        assert!(rt.find("overview-start-steps").is_some());
+        assert_eq!(progress(&rt, DesignTool::Engine), Progress::Done);
+        assert_eq!(progress(&rt, DesignTool::Review), Progress::Done);
+        let next = rt.state.build_steps();
+        let next = next.iter().find(|step| step.progress == Progress::Todo);
+        assert_eq!(next.map(|step| step.tool), Some(DesignTool::Characters));
     }
 
     #[test]
@@ -4044,7 +4021,7 @@ mod tests {
         assert_eq!(doc["zones"][0]["starts"]["guest"][0], "card-2");
         assert_eq!(doc["zones"][1]["id"], "pile-2");
         assert_eq!(doc["procedures"][0]["id"], "procedure-1");
-        assert_eq!(doc["procedures"][0]["label"], "Procedure");
+        assert_eq!(doc["procedures"][0]["label"], "Action");
         let steps = doc["procedures"][0]["steps"].as_array().unwrap();
         assert!(
             steps.iter().all(|step| step["op"] != "roll"),
@@ -8206,54 +8183,43 @@ mod tests {
 
     #[test]
     fn building_a_ruleset_has_an_order_and_says_where_you_are() {
+        use model::DesignTool;
         let mut rt = studio();
         rt.state.duplicate_ruleset("dicebound");
-        // The build guide is on Review: the sidebar is the only list of tools.
-        scroll_sidebar(&mut rt, "nav-design-review");
-        click(&mut rt, "nav-design-review");
+        rt.state.show_overview();
+        rt.invalidate();
         settle(&mut rt);
-        let steps: Vec<_> = rt
+        let tools: Vec<_> = rt
             .state
             .build_steps()
             .iter()
-            .map(|step| step.title)
+            .map(|step| step.tool)
             .collect();
         assert_eq!(
-            steps,
+            tools,
             [
-                "How it rolls",
-                "The table",
-                "Characters",
-                "The world",
-                "The kit",
-                "The book"
+                DesignTool::Engine,
+                DesignTool::Characters,
+                DesignTool::Kit,
+                DesignTool::World,
+                DesignTool::Table,
+                DesignTool::Book,
+                DesignTool::Review,
             ]
         );
-        for index in 0..6 {
-            assert!(
-                rt.find(&format!("build-step-{index}")).is_some(),
-                "step {index} is not in the rail"
-            );
+        // Each step opens its own page.
+        for (index, tool) in tools.into_iter().enumerate() {
+            rt.state.show_overview();
+            rt.invalidate();
+            settle(&mut rt);
+            click(&mut rt, &format!("build-step-{index}"));
+            settle(&mut rt);
+            assert_eq!(rt.state.design_tool(), Some(tool));
         }
-        click(&mut rt, "build-step-3");
-        settle(&mut rt);
-        assert_eq!(rt.state.design_tool(), Some(model::DesignTool::World));
-        rt.state.show_rules_review();
-        rt.invalidate();
-        settle(&mut rt);
-        click(&mut rt, "build-step-2");
-        settle(&mut rt);
-        assert_eq!(rt.state.design_tool(), Some(model::DesignTool::Characters));
-        rt.state.show_rules_review();
-        rt.invalidate();
-        settle(&mut rt);
-        click(&mut rt, "build-step-5");
-        settle(&mut rt);
-        assert_eq!(rt.state.design_tool(), Some(model::DesignTool::Book));
     }
 
     #[test]
-    fn the_authoring_rail_lists_twelve_destinations_and_book_undoes_a_decision() {
+    fn the_ruleset_menu_lists_its_pages_and_book_undoes_a_decision() {
         use model::DesignTool;
         let mut rt = studio();
         click(&mut rt, "nav-my-rules");
@@ -8265,9 +8231,6 @@ mod tests {
                 tool.label()
             );
         }
-        click(&mut rt, "nav-design-gm");
-        assert_eq!(rt.state.design_tool(), Some(DesignTool::GmDesk));
-        assert!(rt.find("gm-desk-page").is_some());
         rt.state.duplicate_ruleset("dicebound");
         rt.invalidate();
         settle(&mut rt);
@@ -8779,7 +8742,6 @@ mod tests {
         for (tool, name) in [
             (model::DesignTool::Engine, "engine"),
             (model::DesignTool::Values, "values"),
-            (model::DesignTool::Scenario, "scenario"),
             (model::DesignTool::Review, "review"),
             (model::DesignTool::Characters, "characters"),
             (model::DesignTool::Kit, "kit"),

@@ -218,26 +218,22 @@ pub enum DesignTool {
     World,
     Table,
     Book,
-    Scenario,
     TryIt,
     Review,
-    GmDesk,
 }
 
 impl DesignTool {
-    /// The twelve pages a ruleset has, in the order its menu shows them.
+    /// The pages a ruleset has, in the order its menu shows them: the order to build them in.
     #[cfg(test)]
-    pub const ORDER: [DesignTool; 12] = [
+    pub const ORDER: [DesignTool; 10] = [
         DesignTool::Overview,
-        DesignTool::Book,
         DesignTool::Engine,
         DesignTool::Values,
         DesignTool::Characters,
         DesignTool::Kit,
         DesignTool::World,
         DesignTool::Table,
-        DesignTool::Scenario,
-        DesignTool::GmDesk,
+        DesignTool::Book,
         DesignTool::TryIt,
         DesignTool::Review,
     ];
@@ -245,17 +241,15 @@ impl DesignTool {
     pub fn label(self) -> &'static str {
         match self {
             DesignTool::Overview => "Overview",
-            DesignTool::Engine => "Engine",
-            DesignTool::Values => "Engine values",
+            DesignTool::Engine => "Actions",
+            DesignTool::Values => "Numbers",
             DesignTool::Characters => "Characters",
-            DesignTool::Kit => "Kit",
+            DesignTool::Kit => "Items and cards",
             DesignTool::World => "World",
-            DesignTool::Table => "Table Designer",
-            DesignTool::Book => "Book",
-            DesignTool::Scenario => "Scenario",
-            DesignTool::TryIt => "Try It",
-            DesignTool::Review => "Review",
-            DesignTool::GmDesk => "GM desk",
+            DesignTool::Table => "Table",
+            DesignTool::Book => "Rulebook",
+            DesignTool::TryIt => "Try it",
+            DesignTool::Review => "Check",
         }
     }
 
@@ -269,10 +263,8 @@ impl DesignTool {
             DesignTool::World => "nav-design-world",
             DesignTool::Table => "nav-design-table",
             DesignTool::Book => "nav-design-book",
-            DesignTool::Scenario => "nav-design-scenario",
             DesignTool::TryIt => "nav-design-try",
             DesignTool::Review => "nav-design-review",
-            DesignTool::GmDesk => "nav-design-gm",
         }
     }
 
@@ -282,9 +274,9 @@ impl DesignTool {
             DesignTool::Overview => {
                 "Pick a ruleset to see its map: what it runs, and where each part lives."
             }
-            DesignTool::Engine => "Pick a ruleset to read the procedures it runs.",
+            DesignTool::Engine => "Pick a ruleset to read the actions it runs.",
             DesignTool::Values => {
-                "Pick a ruleset to read the numbers and switches its procedures use."
+                "Pick a ruleset to read the numbers and switches its actions use."
             }
             DesignTool::Characters => "Pick a ruleset to bind the characters it ships.",
             DesignTool::Kit => {
@@ -295,10 +287,8 @@ impl DesignTool {
                 "Pick a ruleset to lay out its player and GM screens, dice and waiting room."
             }
             DesignTool::Book => "Pick a ruleset to read the book a player uses at the table.",
-            DesignTool::Scenario => "Pick a ruleset to see the scenarios that run on it.",
-            DesignTool::TryIt => "Pick a ruleset to run one of its procedures.",
+            DesignTool::TryIt => "Pick a ruleset to run one of its actions.",
             DesignTool::Review => "Pick a ruleset to see what is ready and what is still missing.",
-            DesignTool::GmDesk => "Pick a ruleset to open its scenes and start a live desk.",
         }
     }
 }

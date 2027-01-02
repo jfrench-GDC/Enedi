@@ -553,7 +553,7 @@ This is the dedicated Rules editor pass.
 - [ ] Recent tests.
 - [ ] Cross-system dependencies.
 - [ ] Clickable summaries.
-- [ ] Guided empty states.
+- [ ] Guided empty states. Done for the Overview and the Actions page (D-042): a new ruleset opens on the parts in build order with the next one marked. The other pages follow.
 
 ## 33 — Engine catalogue
 

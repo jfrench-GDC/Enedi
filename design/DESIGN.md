@@ -139,21 +139,28 @@ A common task has a short route, and `studio/src/tests/short_routes.rs` fails wh
 - What must be chosen first is asked in a dialog: a new scenario asks for its name and ruleset, and Play asks before it replaces a saved game.
 - A change can be undone. The board keeps 40 steps, with Undo and Redo in the toolbar and on the keyboard. A moved card and the About page count as steps. While a place is being named, the keyboard undoes its name.
 
+A ruleset's menu lists its pages in the order to build them (D-042): Overview, then Actions, Numbers, Characters, Items and cards, World, Table and Rulebook, then Try it and Check. Its scenarios are listed on the Overview, and the GM desk opens with a table, so neither is a page in this menu.
+
+- A new ruleset opens on its Overview. The Overview lists the parts in build order, each with one sentence, what is already there, and a tag: Next on the first part still to do, Optional on a part a game can do without, Ready on a part that works as it stands.
+- A page with nothing on it says what the thing is and offers the one or two ways to make the first.
+- Looking at a page writes nothing. World shows the shared defaults until the author changes one.
+- Storage settings, internal ids and the compiler's words stay off these pages.
+
 | Screen | Layout |
 | --- | --- |
-| Overview | Name, figures, next action, then what each value feeds. A broken link comes first |
-| Engine | Procedure catalogue with its filters above the list, procedure workspace, inspector once a procedure is open |
-| Engine values | Value library, definition, consumers, preview |
+| Overview | Name, the parts in build order with the next one marked, the scenarios that play it with New scenario. A broken link comes first. What each number feeds shows once an action reads one |
+| Actions | What an action is and two ways to start while there are none. Then the list with its filters, action workspace, inspector once an action is open |
+| Numbers | Value library, definition, consumers, preview |
 | Characters | Library, sheet preview, field inspector |
-| Kit | Object library, definition, abilities and effects |
+| Items and cards | Object library, definition, abilities and effects |
 | World | Hierarchy, selected editor, relationships |
-| Book | Chapter navigation, readable page, linked mechanics |
-| Table Designer | Component library, canvas, properties |
+| Table | Component library, canvas, properties |
+| Rulebook | Chapter navigation, readable page, linked mechanics |
+| Try it | Starting state, execution, results, trace |
+| Check | What is missing or broken, worst first, each with the page that settles it |
 | Scenario | Board on paper with its lists in the menu, inspector for what is selected. About, Rules and Playtests fill the page |
-| Try It | Starting state, execution, results, trace |
-| Review | Issue list, selected issue, repair |
 
-The Book column is a paper page: illustrated header, bone ground, reading ink. Tools stay on the dark bar, menu, toolbar, and inspector. `paper.rs` is that shared page, not a one-off per screen.
+The Rulebook column is a paper page: illustrated header, bone ground, reading ink. Tools stay on the dark bar, menu, toolbar, and inspector. `paper.rs` is that shared page, not a one-off per screen.
 
 ## What to refuse in new UI
 

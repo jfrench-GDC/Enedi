@@ -61,14 +61,14 @@ pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
     };
     let pane = crate::procedure_ui::pane(s);
     let heading = match pane.as_str() {
-        "procedures" => "Procedures",
+        "procedures" => "Actions",
         "values" => "Values",
-        _ => "Engine",
+        _ => "Actions",
     };
     let paper_k = shell::paper_kit();
     if pane == "procedures" {
         let (kicker, title) = if s.design_tool() == Some(crate::model::DesignTool::TryIt) {
-            ("Verification  /  Sandbox".into(), "Try It".into())
+            ("Ruleset".into(), "Try it".into())
         } else {
             crate::procedure_ui::hero_title(s)
         };
@@ -96,7 +96,7 @@ pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
             &paper_k,
             "engine-values-scroll",
             "Ruleset / Shared inputs",
-            "Engine values",
+            "Numbers",
             col()
                 .w_full()
                 .min_w(0.0)
@@ -132,7 +132,7 @@ pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
         let from_rules = s.compiles_from_rules();
         let kernel_draft = book.kernels.is_some() || book.runtime_status == "declarative";
         let explanation = if book.built_in {
-            "Built-in runtime. Procedures and values are the Ruleset rows. Table Designer sets the layout."
+            "Built-in runtime. Actions and values are the Ruleset rows. Table Designer sets the layout."
         } else if book.runtime_status == "invalid" {
             "Saved engine is invalid."
         } else if book.runtime_status == "authored" || book.runtime_status == "builtin" {
@@ -525,7 +525,7 @@ fn rules_value_side(s: &Studio, k: &Kit) -> El {
         .min_w(0.0)
         .padding(16.0)
         .gap(10.0)
-        .child(shell::kicker(k, "Engine value"))
+        .child(shell::kicker(k, "Number"))
         .child(crate::paper::side_title(k, &title));
     if let Some((id, amount)) = current {
         let amount_id = id.clone();
@@ -567,12 +567,12 @@ fn rules_value_side(s: &Studio, k: &Kit) -> El {
             ));
         }
         if !linked {
-            panel = panel.child(shell::prose(k, "No procedure reads this value yet."));
+            panel = panel.child(shell::prose(k, "No action reads this value yet."));
         }
     } else {
         panel = panel.child(shell::prose(
             k,
-            "Add a number on this page. Procedures read it by name.",
+            "Add a number on this page. Actions read it by name.",
         ));
     }
     for (id, _) in &numbers {
@@ -2064,7 +2064,7 @@ mod tests {
     fn procedure_catalog_reads_steps_connections_and_values() {
         let mut studio = Studio::sample();
         studio.show_my_rules();
-        studio.draft_name = TextEdit::new("Studio Procedure Catalog");
+        studio.draft_name = TextEdit::new("Studio Action​ Catalog");
         studio.write_ruleset();
         studio.show_engine();
         studio.set_mechanic(
@@ -2180,10 +2180,10 @@ mod tests {
     }
 
     #[test]
-    fn the_save_intent_is_keep_replace_or_clear() {
+    fn the_first_action_page_offers_a_start_and_no_storage_settings() {
         let mut studio = Studio::sample();
         studio.show_my_rules();
-        studio.draft_name = TextEdit::new("Save Intent");
+        studio.draft_name = TextEdit::new("First Action");
         studio.write_ruleset();
         studio.show_engine_procedures();
         let env = Env {
@@ -2192,28 +2192,28 @@ mod tests {
         };
         let mut rt = Runtime::new(studio, view, (800.0, 900.0), env);
         rt.frame(0.0);
-        let click = |rt: &mut Runtime<Studio>, key: &str| {
-            let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
-            rt.pointer_down(x, y);
-            rt.pointer_up(x, y);
-            rt.frame(1.0 / 60.0);
-        };
-        assert!(rt.find("procedures-origin").is_some());
-        assert!(rt.find("procedures-intent-keep").is_some());
-        click(&mut rt, "procedures-intent-replace");
+        for gone in [
+            "procedures-origin",
+            "procedures-intent-keep",
+            "engine-filter",
+        ] {
+            assert!(rt.find(gone).is_none(), "{gone}");
+        }
+        let (x, y) = rt.find("procedure-new").expect("start from nothing");
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1.0 / 60.0);
+        // Adding an action is what says the list should be saved.
         assert_eq!(
             rt.state.open_book_doc().unwrap().procedures_intent,
             "replace"
         );
-        click(&mut rt, "procedures-intent-keep");
-        assert_eq!(rt.state.open_book_doc().unwrap().procedures_intent, "keep");
-        click(&mut rt, "procedures-intent-clear");
-        assert_eq!(rt.state.open_book_doc().unwrap().procedures_intent, "clear");
-        click(&mut rt, "procedure-new");
+        rt.state.set_procedures_intent("clear");
+        crate::procedure_ui::add_procedure(&mut rt.state);
         assert_eq!(
             rt.state.open_book_doc().unwrap().procedures_intent,
-            "clear",
-            "Clear stays until the author chooses another intent"
+            "replace",
+            "the page has no Clear any more, so an edit takes an old one back"
         );
     }
 
@@ -2232,7 +2232,7 @@ mod tests {
         rt.frame(0.0);
         assert!(
             rt.find("procedure-fear").is_none(),
-            "Resolve Fear is a published procedure"
+            "Resolve Fear is a published action"
         );
         assert!(
             rt.find("procedure-new").is_some(),
@@ -2274,7 +2274,7 @@ mod tests {
         click(&mut rt, "engine-who-table");
         rt.state.draft_mut("@engine.cost.name").text = "Nerve".into();
         click(&mut rt, "engine-cost-charge");
-        let doc = rt.state.mechanic("procedures").expect("procedure document");
+        let doc = rt.state.mechanic("procedures").expect("action document");
         let proc = &doc["procedures"][0];
         assert_eq!(proc["actor"], "table");
         assert_eq!(proc["cost"][0]["resource"], "nerve");
@@ -2422,7 +2422,7 @@ mod tests {
         assert_eq!(call["op"], "call");
         assert_eq!(
             call["procedure"], "",
-            "a new call does not take the first procedure"
+            "a new call does not take the first action"
         );
         click(&mut rt, "engine-step-1");
         assert!(rt.find("engine-bound-call").is_some());

@@ -30,6 +30,8 @@ fn every_shipped_game_can_be_copied_renamed_tried_and_saved() {
             other => panic!("{} does not compile as a copy: {other:?}", game.id),
         }
 
+        // The copy opens on its Overview, and Actions is the first part listed.
+        press_key(&mut rt, "build-step-0");
         // Its first action opens in the editor, takes a new name and can be tried.
         let first = &game.mechanics["procedures"]["procedures"][0];
         press_key(
