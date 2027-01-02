@@ -13,6 +13,8 @@ use enedi_core::journeys::{
 };
 use rune::TextEdit;
 
+#[path = "procedure_boards.rs"]
+mod boards;
 #[path = "procedure_cards.rs"]
 mod cards;
 #[path = "procedure_changes.rs"]
@@ -1143,6 +1145,7 @@ fn blank_defeat() -> Value {
 
 const TOPICS: &[(&str, &str)] = &[
     ("turns", "Setup and turns"),
+    ("boards", "Boards"),
     ("teams", "Teams and roles"),
     ("scoring", "Scoring"),
     ("changes", "Changing values"),
@@ -1365,7 +1368,10 @@ fn write(s: &mut Studio, path: &str, value: Option<Value>) {
     }
     let mut doc = Value::Object(document_map(s));
     put(&mut doc, &steps, value);
-    if !matches!(steps[0], "turns" | "scoring" | "tricks" | "setup" | "table") {
+    if !matches!(
+        steps[0],
+        "turns" | "boards" | "scoring" | "tricks" | "setup" | "table"
+    ) {
         doc["journeys"]["version"] = json!(journeys::VERSION);
     }
     if let Some(map) = doc.as_object_mut() {
@@ -2687,6 +2693,8 @@ pub(super) fn page(s: &Studio, k: &Kit) -> El {
         body = body.child(try_it(s, k, &doc));
     } else if open == "turns" {
         body = body.child(rounds::page(s, k, &doc));
+    } else if open == "boards" {
+        body = body.child(boards::page(s, k, &doc));
     } else if open == "scoring" {
         body = body.child(endings::page(s, k, &doc));
     } else if open == "teams" {
@@ -3080,6 +3088,13 @@ fn try_it(s: &Studio, k: &Kit, doc: &Value) -> El {
         body = body.child(card);
     }
     body = body.child(screen(k, &panel));
+    for board in rows_of(&panel["boards"]) {
+        let seat = seat.id.clone();
+        let pick = move |s: &mut Studio, action: &str, label: &str| {
+            press_offer(s, &seat, label, action, None)
+        };
+        body = body.child(crate::table_board::table(s, k, board, &panel, false, pick));
+    }
     body = body.child(paper::section_title(k, &format!("{} can", seat.name)));
     for offer in rows_of(&panel["actions"]) {
         body = body.child(offer_row(s, k, &seat.id, offer));

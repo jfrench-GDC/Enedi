@@ -24,6 +24,16 @@ pub enum Sight {
     Apart,
 }
 
+/// What a line of sight meets on its way.
+pub(super) enum Met<'a> {
+    /// The side between two cells, left from this one.
+    Wall(usize, &'a super::map::Crossing),
+    /// A cell between the two ends.
+    Place(usize),
+    /// The line could not be followed, which never happens on a sound board.
+    Lost,
+}
+
 impl Map {
     pub fn sight(&self, from: &Position, to: &Position) -> Result<Sight, Refusal> {
         let (from, to) = (self.find(from)?, self.find(to)?);
@@ -72,8 +82,49 @@ impl Map {
     /// What blocks the line when it is moved a hair to one side.
     fn side_line(&self, from: usize, to: usize, left: bool) -> Option<String> {
         let (one, two) = (&self.places[from], &self.places[to]);
+        let highest = one.spot.height.max(two.spot.height);
+        let mut blocked = None;
+        self.side_walk(from, to, left, &mut |met| {
+            blocked = match met {
+                Met::Wall(here, wall) => {
+                    let hidden = match wall.sees {
+                        Sees::Always => false,
+                        Sees::WhenOpen => !wall.open,
+                        Sees::Never => true,
+                    };
+                    hidden.then(|| self.crossing_id(here, wall))
+                }
+                Met::Place(at) => {
+                    let place = &self.places[at];
+                    let mut pieces = self.on[at].iter().map(|&n| &self.pieces[n].piece);
+                    match place.spot.opaque || place.spot.height > highest {
+                        true => Some(place.id.clone()),
+                        false => pieces
+                            .find(|piece| piece.blocks_sight)
+                            .map(|piece| piece.id.clone()),
+                    }
+                }
+                // Blocking is the safe answer.
+                Met::Lost => Some(two.id.clone()),
+            };
+            blocked.is_some()
+        });
+        blocked
+    }
+
+    /// Follow the line, moved a hair to one side, until `met` has seen enough.
+    pub(super) fn side_walk(
+        &self,
+        from: usize,
+        to: usize,
+        left: bool,
+        met: &mut dyn FnMut(Met) -> bool,
+    ) {
+        let (one, two) = (&self.places[from], &self.places[to]);
         let surface = one.surface;
-        let ((a, b), (c, d)) = (one.cell?, two.cell?);
+        let Some(((a, b), (c, d))) = one.cell.zip(two.cell) else {
+            return;
+        };
         let (x, y) = (c - a, d - b);
         let (grid, scale, corners): (_, _, &[(i64, i64)]) = match self.surfaces[surface].shape {
             // Corners of a hex lie at thirds of the two sides it is counted by.
@@ -104,7 +155,6 @@ impl Map {
             Grid::Squares => u * x + v * y,
             Grid::Hexes => 2 * u * x + 2 * v * y + u * y + v * x,
         };
-        let highest = one.spot.height.max(two.spot.height);
         let (mut u, mut v) = (0, 0);
         while (u, v) != (x, y) {
             let next = sides(grid)
@@ -113,39 +163,27 @@ impl Map {
                 .filter(|&(p, q)| ahead(p - u, q - v) > 0 && meets(p, q))
                 // On hexes it may meet two of them, one after the other.
                 .min_by_key(|&(p, q)| ahead(p, q));
-            // The line always goes on. Blocking is the safe answer if not.
+            // The line always goes on.
             let Some((p, q)) = next else {
-                return Some(two.id.clone());
+                met(Met::Lost);
+                return;
             };
             let cell = |u, v| self.cells.get(&(surface, a + u, b + v)).copied();
             if let (Some(here), Some(there)) = (cell(u, v), cell(p, q)) {
                 let rows = self.out[here].iter();
                 let mut wall = rows.filter(|row| row.to == there);
                 let wall = wall.find(|row| row.made == super::map::Made::Side);
-                if let Some(wall) = wall {
-                    let hidden = match wall.sees {
-                        Sees::Always => false,
-                        Sees::WhenOpen => !wall.open,
-                        Sees::Never => true,
-                    };
-                    if hidden {
-                        return Some(self.crossing_id(here, wall));
-                    }
+                if wall.is_some_and(|wall| met(Met::Wall(here, wall))) {
+                    return;
                 }
             }
             (u, v) = (p, q);
             let Some(at) = cell(u, v).filter(|_| (u, v) != (x, y)) else {
                 continue;
             };
-            let place = &self.places[at];
-            if place.spot.opaque || place.spot.height > highest {
-                return Some(place.id.clone());
-            }
-            let pieces = self.on[at].iter().map(|&n| &self.pieces[n].piece);
-            if let Some(piece) = pieces.into_iter().find(|piece| piece.blocks_sight) {
-                return Some(piece.id.clone());
+            if met(Met::Place(at)) {
+                return;
             }
         }
-        None
     }
 }

@@ -30,6 +30,9 @@ pub fn offers(view: &str) -> Result<String, String> {
     if let Some(turn) = turn(view) {
         body["turn"] = turn.shown(&view["seats"]);
     }
+    if let Some(boards) = crate::boards::play::shown(view) {
+        body["boards"] = boards;
+    }
     if view["score"].is_object() {
         body["score"] = view["score"].clone();
     }
@@ -335,12 +338,21 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
                         .and_then(Value::as_str)
                         .filter(|s| !s.is_empty())
                         .unwrap_or(id);
-                    actions.push(chip(
-                        &format!("answer-{decision}-{index}"),
-                        label,
-                        json!({}),
-                        "",
-                    ));
+                    let label = match item["whose"].as_str().filter(|seat| !seat.is_empty()) {
+                        Some(seat) => {
+                            let name = crate::boards::play::seat_name(view, seat);
+                            format!("{name}'s {label}")
+                        }
+                        None => label.to_string(),
+                    };
+                    let id = format!("answer-{decision}-{index}");
+                    let mut row = chip(&id, &label, json!({}), "");
+                    // Where on a board this answer is, so that pressing it there gives it.
+                    if item["to"].is_string() {
+                        row["to"] = item["to"].clone();
+                        row["board"] = pause["board"].clone();
+                    }
+                    actions.push(row);
                 }
             }
         }
@@ -695,6 +707,10 @@ fn blocked(view: &Value, actor: &str, row: &Value) -> Result<String, String> {
     }
     if nothing_to_pick(view, actor, row) {
         return Ok("You have nothing to choose here".into());
+    }
+    let number = |node: &Value| eval(view, actor, row, node).ok();
+    if let Some(reason) = crate::boards::play::stuck(view, actor, row, &number) {
+        return Ok(reason);
     }
     if let Some(reason) = cannot_settle(view, actor, row) {
         return Ok(reason);
@@ -1415,6 +1431,7 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
                 | "cancel"
                 | "journey"
                 | "turn"
+                | "board"
                 | "seat"
                 | "unseal"
                 | "trick"
@@ -1706,6 +1723,12 @@ fn eval(view: &Value, actor: &str, row: &Value, node: &Value) -> Result<Value, S
     }
     if map.contains_key("fact") {
         return Ok(json!(known_fact(view, text(map.get("fact")).as_str())));
+    }
+    if let Some(what) = map.get("pieces") {
+        let mut eval = |node: &Value| eval(view, actor, row, node);
+        let boards = &view["on_boards"];
+        let count = crate::boards::pick::count(view, boards, what, actor, None, None, &mut eval)?;
+        return Ok(json!(count));
     }
     Err("unsupported offer expression".into())
 }

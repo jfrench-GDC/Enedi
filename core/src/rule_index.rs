@@ -837,6 +837,11 @@ impl Reader {
             let path = under(&under(&under(doc, "turns"), "phases"), at);
             self.entry("phases", id, title, path, row);
         }
+        for (at, row) in rows(document, "boards") {
+            let id = named(row, "id").unwrap_or("");
+            let title = named(row, "name").unwrap_or(id);
+            self.entry("boards", id, title, under(&under(doc, "boards"), at), row);
+        }
         for list in ["pool", "pools"] {
             for (id, row) in members(document, list) {
                 self.entry(list, id, id, under(&under(doc, list), id), row);
@@ -1050,6 +1055,7 @@ impl Reader {
             "condition" => self.to(from, how, &["conditions"], id, path),
             "zone" => self.to(from, how, &["zones"], id, path),
             "card" => self.to(from, how, &["cards"], id, path),
+            "regions" => self.to(from, how, &["boards"], id, path),
             _ => {}
         }
     }
@@ -1085,6 +1091,8 @@ impl Reader {
                     return;
                 }
                 self.field(from, how, &["facts"], node, "fact", path);
+                let at = under(path, "pieces");
+                self.field(from, how, &["boards"], &node["pieces"], "board", &at);
                 let below = &node["below"];
                 self.field(
                     from,
@@ -1197,6 +1205,7 @@ impl Reader {
             }
             // Whose turn it is, and when the phase is over.
             "turn" => self.each(from, Changes, &["phases"], path),
+            "board" => link(self, "board", Changes, &["boards"]),
             "react" => link(self, "blow", Reads, &["blows"]),
             "strike" => link(self, "penalty", Reads, RES),
             "effect" => {
@@ -1716,6 +1725,15 @@ impl Reader {
             }
         }
         self.phases(document, &under(&under(doc, "turns"), "phases"));
+        for (at, row) in rows(document, "boards") {
+            let board = format!("boards.{}", named(row, "id").unwrap_or(""));
+            let path = under(&under(doc, "boards"), at);
+            self.prices(&board, row, &path);
+            for (at, rule) in rows(row, "happens") {
+                let at = under(&under(&path, "happens"), at);
+                self.field(&board, How::Calls, &["procedures"], rule, "procedure", &at);
+            }
+        }
         for list in ["ends", "events"] {
             for (at, row) in rows(document, list) {
                 let place = at.to_string();
@@ -1858,6 +1876,33 @@ impl Reader {
                     paths: Vec::new(),
                 },
             );
+        }
+    }
+
+    /// Every price on a board, wherever it stands. A kind that is not one of the
+    /// book's numbers is movement, which no rule keeps.
+    fn prices(&mut self, from: &str, node: &Value, path: &str) {
+        match node {
+            Value::Array(list) => {
+                for (at, row) in list.iter().enumerate() {
+                    self.prices(from, row, &under(path, at));
+                }
+            }
+            Value::Object(map) => {
+                for (key, value) in map {
+                    let at = under(path, key);
+                    if !["step", "diagonal_step", "price"].contains(&key.as_str()) {
+                        self.prices(from, value, &at);
+                        continue;
+                    }
+                    for kind in value.as_object().into_iter().flat_map(Map::keys) {
+                        if kind != crate::boards::play::MOVE {
+                            self.to(from, How::Reads, &["resources"], kind, &under(&at, kind));
+                        }
+                    }
+                }
+            }
+            _ => {}
         }
     }
 

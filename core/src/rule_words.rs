@@ -27,6 +27,7 @@ const NAMED: &[&str] = &[
     "tokens",
     "values",
     "instruments",
+    "boards",
     "derived",
     "pots",
     "tricks",
@@ -895,6 +896,11 @@ impl Words<'_> {
                     _ => "ends the round after this turn".into(),
                 }
             }
+            "board" => {
+                said.extend(crate::boards::play::STEP_KEYS);
+                let doc = &self.mechanics["procedures"];
+                crate::boards::words::step(doc, step, &|node| self.value(node))
+            }
             "seat" => {
                 said.push("do");
                 match text("do").as_str() {
@@ -1568,6 +1574,11 @@ impl Words<'_> {
                     },
                     Some(("zone", id)) => self.name("zone", &serde_json::json!(id)),
                     Some(("roll", id)) => format!("the dice of {}", spaced(id)),
+                    Some(("regions", id)) => {
+                        let doc = &self.mechanics["procedures"];
+                        let board = serde_json::json!({ "board": id });
+                        format!("the regions of {}", crate::boards::play::name(doc, &board))
+                    }
                     Some((_, id)) => spaced(id),
                     None => spaced(source),
                 })
@@ -1745,6 +1756,10 @@ impl Words<'_> {
         }
         if map.contains_key("asked") {
             return format!("the number of {}", self.gave(value));
+        }
+        if let Some(what) = map.get("pieces") {
+            let doc = &self.mechanics["procedures"];
+            return crate::boards::words::count(doc, what, &|node| self.value(node));
         }
         for (key, join) in [("all", " and "), ("any", " or ")] {
             if let Some(parts) = map.get(key).and_then(Value::as_array) {

@@ -34,6 +34,10 @@ fn yes() -> bool {
     true
 }
 
+fn one() -> u32 {
+    1
+}
+
 fn is_zero(turn: &u8) -> bool {
     *turn == 0
 }
@@ -60,6 +64,155 @@ pub struct Board {
     /// The kinds of tile that can be laid.
     #[serde(default)]
     pub tiles: Vec<Tile>,
+    /// The tiles that lie there when a game starts.
+    #[serde(default)]
+    pub laid: Vec<Laid>,
+    /// The pieces a game starts with.
+    #[serde(default)]
+    pub pieces: Vec<Stock>,
+    /// The rules that a moving piece sets off.
+    #[serde(default)]
+    pub happens: Vec<Happening>,
+    /// Every player has one of these to themselves, such as a score sheet.
+    #[serde(default)]
+    pub each: bool,
+    /// Nobody sees the one that another player has.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub secret: bool,
+    /// Players see only what their own pieces see. Without this all is open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sight: Option<super::unseen::Sighted>,
+}
+
+impl Board {
+    /// The board as a game starts, before any pieces stand on it.
+    pub fn start(&self) -> Live {
+        Live {
+            tiles: self.laid.clone(),
+            ..Live::default()
+        }
+    }
+
+    /// Every edge and link, with those that the copies repeat. A copy names its
+    /// own by the copy's id, a dot and the id of the one it repeats.
+    pub fn crossings(&self) -> Vec<Link> {
+        let own = || self.edges.iter().chain(&self.links);
+        let mut all: Vec<Link> = own().cloned().collect();
+        for copy in &self.copies {
+            let there = |place: &str| {
+                let (layout, spot) = place.split_once('/')?;
+                (layout == copy.of).then(|| format!("{}/{spot}", copy.id))
+            };
+            all.extend(own().filter_map(|link| {
+                Some(Link {
+                    id: format!("{}.{}", copy.id, link.id),
+                    from: there(&link.from)?,
+                    to: there(&link.to)?,
+                    ..link.clone()
+                })
+            }));
+        }
+        all
+    }
+
+    /// Every region, with those that the copies repeat under `copy.region`.
+    pub fn all_regions(&self) -> Vec<Region> {
+        let mut all = self.regions.clone();
+        for copy in &self.copies {
+            let there = |place: &String| {
+                let (layout, spot) = place.split_once('/')?;
+                (layout == copy.of).then(|| format!("{}/{spot}", copy.id))
+            };
+            all.extend(self.regions.iter().filter_map(|region| {
+                Some(Region {
+                    id: format!("{}.{}", copy.id, region.id),
+                    places: region.places.iter().map(there).collect::<Option<_>>()?,
+                    ..region.clone()
+                })
+            }));
+        }
+        all
+    }
+}
+
+/// A rule that runs when a piece moves somewhere. It looks at one place or one
+/// crossing, at every place with a tag, or, with neither, at all of them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Happening {
+    pub id: String,
+    pub when: When,
+    /// A place, or for `crosses` the id of an edge or a link.
+    #[serde(default)]
+    pub at: Option<String>,
+    /// A tag of the place, or for `crosses` a mark of the crossing.
+    #[serde(default)]
+    pub tag: Option<String>,
+    /// Only for this kind of piece.
+    #[serde(default)]
+    pub piece: Option<String>,
+    /// The procedure that runs, for the character whose piece it is.
+    pub procedure: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum When {
+    Leaves,
+    Crosses,
+    Enters,
+    /// It ends its move there.
+    Stops,
+}
+
+/// A kind of piece, and the ones each game starts with.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Stock {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub owner: Owner,
+    /// How many each player has, or the table.
+    #[serde(default = "one")]
+    pub each: u32,
+    /// Where they begin. The first piece takes the first place, and the list
+    /// starts again when it runs out. With none they begin off the board.
+    #[serde(default)]
+    pub start: Vec<String>,
+    #[serde(default)]
+    pub blocks: Blocks,
+    #[serde(default)]
+    pub blocks_sight: bool,
+    /// It stands on whatever is already there, which cannot go anywhere until it
+    /// is gone.
+    #[serde(default)]
+    pub stacks: bool,
+    /// Nobody but its player sees it, until a rule shows it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
+    /// It faces one side of its cell, so it has a front and a back.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub faces: bool,
+    /// The side it faces at the start, counted clockwise from the top.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub facing: u8,
+    /// How well it shelters a piece behind it.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub cover: u8,
+    #[serde(default)]
+    pub tags: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Owner {
+    /// Every player has their own.
+    #[default]
+    Player,
+    /// The whole table shares them.
+    Table,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -223,6 +376,9 @@ pub struct Spot {
     /// Blocks a line of sight that crosses it.
     #[serde(default)]
     pub opaque: bool,
+    /// How well it shelters a piece that stands on it or behind it.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub cover: u8,
     /// Ground higher than both ends of a line of sight blocks it.
     #[serde(default)]
     pub height: i64,
@@ -235,6 +391,10 @@ pub struct Spot {
     /// Where a named point of a measured layout is.
     #[serde(default)]
     pub at: Option<Point>,
+    /// Where a place that is joined by ways is drawn, across and down from 1. It is
+    /// only a picture, and no rule reads it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawn: Option<[u8; 2]>,
 }
 
 impl Spot {
@@ -250,10 +410,12 @@ impl Spot {
             stop: true,
             room: None,
             opaque: false,
+            cover: 0,
             height: 0,
             tags: Vec::new(),
             marks: Vec::new(),
             at: None,
+            drawn: None,
         }
     }
 }
@@ -292,6 +454,9 @@ pub enum Sees {
 #[serde(deny_unknown_fields)]
 pub struct Link {
     pub id: String,
+    /// What players call it, such as `the bridge`.
+    #[serde(default)]
+    pub name: String,
     pub from: String,
     pub to: String,
     #[serde(default)]
@@ -303,6 +468,9 @@ pub struct Link {
     pub price: Option<Price>,
     #[serde(default)]
     pub sees: Sees,
+    /// How well it shelters a piece from a shot across it, such as a low wall.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub cover: u8,
     /// Counted each time a route crosses, such as `lap`.
     #[serde(default)]
     pub marks: Vec<String>,
@@ -315,6 +483,9 @@ pub struct Region {
     #[serde(default)]
     pub name: String,
     pub places: Vec<String>,
+    /// What it counts for when a rule adds up regions.
+    #[serde(default)]
+    pub worth: i64,
 }
 
 /// A kind of tile. Its cells, ports and links turn with it.
@@ -426,6 +597,8 @@ pub struct Piece {
     /// Its round base on a measured layout, in parts.
     #[serde(default)]
     pub radius: i64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub cover: u8,
     #[serde(default)]
     pub tags: Vec<String>,
 }
