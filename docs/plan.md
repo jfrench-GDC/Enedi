@@ -318,19 +318,37 @@ The [procedure audit](procedure-audit.md) says what exists for each of the 60 ca
 | M10 | Studio design and usability | P2: 45–47. P3: 37–40, 42, 48, 49 and the eight workspaces | Nothing. Already being built from the UI review | 1 |
 | M11 | Turns, phases and who answers | 0a, 0e | Nothing | 1 |
 | M12 | Rule composition and timing | 0b, 0c, 0d, 0f, 0h | M11 part A | 2 |
-| M13 | Cards and piles | 1a, 1e–1n, 8k | M11 part A. Drafts also need M14 part A | 2 |
-| M14 | Joint decisions and hidden information | 1b, 1c, 1d, 0g | M11 part A | 2 |
+| M13 | Cards and piles | 1a, 1e–1n, 8k | M11 part A, then the rows below | 2 |
+| M14 | Joint decisions and hidden information | 1b, 1c, 1d, 0g | M11 part A, then the rows below | 2 |
 | M15 | Boards, pieces and movement | Rows 2, 3, 4, 4a–4d | Part A nothing. Part B M11 part A | 1 |
-| M16 | Characters, scenes and investigation | Rows 1 and 5, 5a–5g, 8j | M11 part A | 2 |
-| M17 | Opponents and the living world | M2.1, rows 6 and 8, 6a–6d, 8h | M12. Movement cases need M15 part B | 3 |
+| M16 | Characters, scenes and investigation | Rows 1 and 5, 5a–5g, 8j | M11 part A, then the rows below | 2 |
+| M17 | Opponents and the living world | M2.1, rows 6 and 8, 6a–6d, 8h | M12. Movement cases need M15 part B. Then the rows below | 3 |
 | M18 | Production, trade and supply | Row 7, 7a–7c | M12. Routes need M15 part B | 3 |
-| M19 | Scoring, endings and campaigns | 8b, 8f, 8g, 8i | M11 part A. 8f also needs M17 | 2 |
+| M19 | Scoring, endings and campaigns | 8b, 8f, 8g, 8i | M11 part A, then the rows below | 2 |
 | M20 | Real time, communication and seat controls | 8a, 8c, 8d, 8e | M14 part A | 3 |
-| M21 | Wargames and miniatures | 1o, 4e–4h, 6e–6h, 7d, 8l | M12, M15, M17 and M18 | 4 |
+| M21 | Wargames and miniatures | 1o, 4e–4h, 6e–6h, 7d, 8l | M12, M14, M15, M17, M18 and M19 | 4 |
 | M22 | Complete games from empty books | Row 9 and every full playthrough | The milestones each game uses | 4 |
 | M23 | Release | P4: 50–52, 54 and [release readiness](release-readiness.md) | Part A nothing. Part B everything else | 1 and last |
 
 **Wave 1 starts now:** M9 part A, M10, M11, M15 part A and M23 part A. They do not share files, apart from the small hooks described below. **Wave 2 starts when M11 part A merges,** because that is where a question gets a seat to answer it. Waves 3 and 4 follow the table.
+
+**Rows that wait longer.** A milestone can start before these rows can. Leave them until what they need is merged.
+
+| Row | In | Also needs |
+|---|---|---|
+| 0g Exchanges and negotiated outcomes | M14 | M12, for opposed checks and interruptions |
+| Drafts in 1a, and 1j Card pools | M13 | M14 part A, for private picks |
+| 1e Card parts | M13 | M14 part A, for commitments |
+| 1f Mixed draws | M13 | M12, for dice and ordered effects |
+| 1n Public claims | M13 | M14, for claims and settlement |
+| 8k Deck changes between games | M13 | M19, for campaign carryover |
+| 5g Investigations and oracles | M16 | M12 for checks, M14 for agreed contributions |
+| 8j Identity across sessions | M16 | M19, for campaign carryover |
+| 6d Command sequences | M17 | M13 for drafts, M14 part A for locked orders, M15 part B for collisions |
+| 8h Hidden hazards and private endings | M17 | M14 for private knowledge, M19 for endings |
+| 8f Expeditions | M19 | M17 for boss encounters, M18 for the base |
+| 8g Campaign operations | M19 | M18, for supplies and the base |
+| 8i Modules | M19 | M11 part B, for setup |
 
 ## Rules for working side by side
 
