@@ -1,6 +1,7 @@
 //! M15 part B. A player moves a piece across a board the author drew, and what the
 //! author's steps change on the board changes where the piece may go.
 
+use enedi_core::native_host::NativeHost;
 use serde_json::{json, Value};
 
 use crate::projects::{
@@ -1358,6 +1359,53 @@ fn a_hidden_piece_leaves_no_sign_wherever_it_goes() {
     assert_eq!(seen[0]["place"], "B1", "{seen}");
     one.proof();
     other.proof();
+}
+
+/// What the table's own address answers a player who sends it one action, and
+/// the same one again.
+fn answered(table: &Project, seat: &str, action: &str) -> [Value; 2] {
+    let folder = Folder::new();
+    let path = folder.path().join("table.sqlite");
+    let campaign = table.engine.campaign();
+    let host = NativeHost::open(path.to_str().unwrap(), "answered", campaign).unwrap();
+    host.request(json!({"op": "tokens", "host_token": "host", "guest_token": "guest"}))
+        .unwrap();
+    let joined = host
+        .client_request(
+            json!({"op": "join", "connection_id": "phone", "token": "guest",
+            "seat": seat, "claim_id": "claim"}),
+        )
+        .unwrap();
+    let send = json!({"op": "submit", "connection_id": "phone",
+        "connection_token": joined["connection_token"],
+        "command": {"type": "play", "schema": 1, "id": "sent", "procedure": action,
+            "actor": seat, "inputs": {}}});
+    let said = [(); 2].map(|()| {
+        let mut said = host.client_request(send.clone()).unwrap();
+        assert_eq!(said["ok"], true, "{said}");
+        said.as_object_mut().unwrap().remove("connection_token");
+        said
+    });
+    drop(host);
+    said
+}
+
+/// The table answers a player who talks to it without a screen, too.
+#[test]
+fn the_answer_to_an_action_tells_nothing_of_a_hidden_piece() {
+    let (one, other) = (two_seats(&hunt()), two_seats(&hunt()));
+    for (table, to) in [(&one, "B1 · 1 movement"), (&other, "A2 · 1 movement")] {
+        table.play("sneak", "ada", json!({}));
+        table.answer(to, "ada");
+    }
+    for action in ["surface", "look"] {
+        let told = [&one, &other].map(|table| answered(table, "bo", action));
+        for said in told.iter().flatten() {
+            assert!(said["result"].is_object(), "{said}");
+            assert!(!said.to_string().contains("spy:ada"), "{said}");
+        }
+        assert_eq!(told[0], told[1], "{action}");
+    }
 }
 
 #[test]

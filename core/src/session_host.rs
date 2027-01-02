@@ -2876,6 +2876,7 @@ fn visible_result(applied: &Value, campaign: &Value, seat: &str, role: &str) -> 
     crate::teams::hide(&mut result, campaign, seat);
     crate::commitments::hide(&mut result, seat);
     crate::selection::hide(&mut result, seat);
+    crate::boards::unseen::hide(&mut result, seat);
     hide_piles(&mut result, campaign, seat);
     if let Some(all) = result.as_object_mut() {
         all.remove("rolled");
