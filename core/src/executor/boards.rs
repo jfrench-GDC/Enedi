@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::boards::pick;
 use crate::boards::play::{self, Limits, Table, Token, Way};
+use crate::boards::unseen;
 use crate::boards::{Mover, Position, Step, When};
 
 impl Runner {
@@ -29,7 +30,35 @@ impl Runner {
     }
 
     fn keep_board(&mut self, table: &Table) {
-        self.boards[&table.key] = json!(table.kept);
+        let mut kept = table.kept.clone();
+        unseen::remember(&table.board, &mut kept);
+        self.boards[&table.key] = json!(kept);
+    }
+
+    /// The board as the acting player may know it, where that is less than all.
+    /// What a question offers comes from this, and what happens does not.
+    fn eyes(&self, step: &Value, table: &Table) -> Result<Option<Table>, String> {
+        if !table.hides() {
+            return Ok(None);
+        }
+        let actor = json_str(&self.top().map["actor"]);
+        let seen = unseen::seen(&self.doc, &self.boards, &actor);
+        let id = step["board"].as_str().unwrap_or("");
+        Table::new(&self.doc, &seen, id, &actor).map(Some)
+    }
+
+    /// Who may read what this step leaves behind.
+    fn read_by(&mut self, step: &Value) -> &'static str {
+        match self.table(step) {
+            Ok(table) if !table.hides() => "public",
+            _ => unseen::OWNER,
+        }
+    }
+
+    /// Note what happened, without the place where others may not know it.
+    fn board_line(&mut self, table: &Table, all: &str, little: &str) {
+        let text = if table.hides() { little } else { all };
+        self.line_top("board", text);
     }
 
     pub(super) fn op_board(&mut self, step: &Value) -> Result<&'static str, String> {
@@ -37,6 +66,8 @@ impl Runner {
             Some("move") => self.op_go(step),
             Some("put" | "take" | "become" | "push" | "jump") => self.op_pick(step),
             Some("face" | "aim" | "sweep" | "drive") => self.op_aim(step),
+            Some("show" | "conceal" | "expose") => self.op_pick(step),
+            Some("seek") => self.op_seek(step),
             Some("lay" | "turn" | "shift" | "lift" | "reveal") => self.op_tile(step),
             Some("crossing") => {
                 let mut table = self.table(step)?;
@@ -118,7 +149,9 @@ impl Runner {
             _ => {}
         }
         let table = self.table(step)?;
-        let moves = self.moves(&table, step)?;
+        let eyes = self.eyes(step, &table)?;
+        let view = eyes.as_ref().unwrap_or(&table);
+        let moves = self.moves(view, step)?;
         if moves.is_empty() {
             return self.walked(step, &key, &Walk::default(), "");
         }
@@ -168,9 +201,13 @@ impl Runner {
         }
         let way = ways.iter().find(|way| given == way.id);
         let way = way.ok_or("Unknown option")?;
-        table.check(piece, mover, &way.arrival.path)?;
+        view.check(piece, mover, &way.arrival.path)?;
         let to = play::place_name(&table.board, &way.arrival.place);
-        self.line_top("board", &format!("{piece} to {to}"));
+        self.board_line(
+            &table,
+            &format!("{piece} to {to}"),
+            &format!("{piece} moves"),
+        );
         let token = table
             .token(piece)
             .ok_or("That piece is not on this board")?;
@@ -341,6 +378,7 @@ impl Runner {
         at: &str,
     ) -> Result<&'static str, String> {
         if let Some(name) = step["as"].as_str().filter(|name| !name.is_empty()) {
+            let read = self.read_by(step);
             for (part, kind) in play::gives(step) {
                 let value = match *part {
                     ".place" => json!(at),
@@ -351,7 +389,7 @@ impl Runner {
                     _ => json!(walk.made && (walk.taken > 0 || walk.path.is_empty())),
                 };
                 let name = format!("{name}{part}");
-                self.bind(&name, value, kind, "procedure", "temporary", "public");
+                self.bind(&name, value, kind, "procedure", "temporary", read);
             }
             let whose = walk.over.as_ref().unwrap_or(&walk.whose);
             let whose = [whose.clone()].into_iter();
@@ -432,15 +470,19 @@ impl Runner {
         let moved = self.moved_piece();
         let moved = moved.as_deref();
         let step = &self.with_tile(step);
+        let all = step["all"] == true;
+        let eyes = self.eyes(step, &table)?;
+        // All of them are meant without asking, also those that nobody sees.
+        let view = eyes.as_ref().filter(|_| !all).unwrap_or(&table);
         let mut eval = |node: &Value| self.eval(node);
-        let found = table.chosen(step, &actor, moved, &mut eval)?;
+        let found = view.chosen(step, &actor, moved, &mut eval)?;
         let found: Vec<Token> = found.into_iter().cloned().collect();
-        let puts = !matches!(step["do"].as_str(), Some("take" | "become"));
+        let puts = matches!(step["do"].as_str(), Some("put" | "push" | "jump"));
         let mut ends = BTreeMap::new();
         let mut going = Vec::new();
         for token in found {
             if puts {
-                let to = table.ends(step, &token, &actor, moved, &mut eval)?;
+                let to = view.ends(step, &token, &actor, moved, &mut eval)?;
                 // A piece that is pushed against something is still pushed.
                 if to.is_empty() && step["do"] != "push" {
                     continue;
@@ -530,6 +572,10 @@ impl Runner {
             return self.walk_on(step, &key);
         }
         let place = end.place;
+        if !place.is_empty() && !table.may_stand(&token.id, &place) {
+            // Something that this player did not see is in the way.
+            return self.picked(step, &key, &[]);
+        }
         let over = end.over.and_then(|id| table.token(&id).cloned());
         table.put(&token.id, Some(&place));
         if let Some(over) = over.as_ref().filter(|_| step["capture"] == true) {
@@ -537,7 +583,11 @@ impl Runner {
         }
         self.keep_board(&table);
         let name = play::place_name(&table.board, &place);
-        self.line_top("board", &format!("{} on {name}", token.id));
+        self.board_line(
+            &table,
+            &format!("{} on {name}", token.id),
+            &format!("{} moves", token.id),
+        );
         let mut walk = Walk {
             piece: token.id.clone(),
             whose: token.owner.clone(),
@@ -561,13 +611,29 @@ impl Runner {
         table: &mut Table,
         tokens: &[Token],
     ) -> Result<&'static str, String> {
+        let before = match &step["spaces"] {
+            Value::Null => 0,
+            node => int_or_zero(&self.eval(node)?).max(0) as usize,
+        };
         for token in tokens {
-            let does = match step["do"] == "become" {
-                true => {
+            let does = match step["do"].as_str() {
+                Some("become") => {
                     table.change(&token.id, step["into"].as_str().unwrap_or(""));
                     "changes"
                 }
-                false => {
+                Some("show") => {
+                    table.show(&token.id, before, None);
+                    "is shown"
+                }
+                Some("conceal") => {
+                    table.conceal(&token.id, true);
+                    "hides"
+                }
+                Some("expose") => {
+                    table.conceal(&token.id, false);
+                    "stops hiding"
+                }
+                _ => {
                     table.put(&token.id, None);
                     "goes"
                 }
@@ -578,6 +644,84 @@ impl Runner {
         self.picked(step, key, tokens)
     }
 
+    /// Look at one place for pieces that hide. The question and the answer are
+    /// the same whether anything is there or ever was.
+    fn op_seek(&mut self, step: &Value) -> Result<&'static str, String> {
+        let key = self.key_of(self.stack.len() - 1);
+        if self.mem_phase(&key) == "done" {
+            return Ok("next");
+        }
+        let step = &self.with_tile(step);
+        let mut table = self.table(step)?;
+        let actor = json_str(&self.top().map["actor"]);
+        let moved = self.moved_piece();
+        let eyes = self.eyes(step, &table)?;
+        let view = eyes.as_ref().unwrap_or(&table);
+        let to = pick::settle(&step["to"], &mut |node| self.eval(node))?;
+        let places = view.looks(&to, &actor, moved.as_deref());
+        let stay = step["optional"] == true;
+        let given = match places.is_empty() {
+            true => Value::Null,
+            false => self.given(&key),
+        };
+        let place = match places.as_slice() {
+            [] => None,
+            _ if stay && given == STAY => None,
+            [one] if !stay => Some(one.clone()),
+            _ if given.is_null() => {
+                let rows = places.iter().map(|place| {
+                    let label = play::place_name(&table.board, place);
+                    json!({"id": place, "label": label, "to": place})
+                });
+                return Ok(self.ask_way(step, &key, rows.collect(), "Where to look?", stay));
+            }
+            _ => {
+                let place = places.iter().find(|place| given == place.as_str());
+                Some(place.ok_or("Unknown option")?.clone())
+            }
+        };
+        let at = place.clone().unwrap_or_default();
+        let found: Vec<Token> = match &place {
+            Some(place) => table
+                .found(step, place, &actor)
+                .into_iter()
+                .cloned()
+                .collect(),
+            None => vec![],
+        };
+        for token in &found {
+            // A track says that it was there, and not where it is.
+            if step["trail"] != true {
+                table.show(&token.id, 0, Some(&actor));
+            }
+        }
+        self.keep_board(&table);
+        self.line_top("board", "someone looks");
+        if let Some(name) = step["as"].as_str().filter(|name| !name.is_empty()) {
+            let read = self.read_by(step);
+            self.bind(
+                name,
+                json!(!found.is_empty()),
+                "boolean",
+                "procedure",
+                "temporary",
+                read,
+            );
+            let name_at = format!("{name}.place");
+            self.bind(
+                &name_at,
+                json!(at),
+                "entity",
+                "procedure",
+                "temporary",
+                read,
+            );
+            self.keep_owners(name, found.iter().map(|token| token.owner.clone()));
+        }
+        self.mem_set(&key, "phase", json!("done"));
+        Ok("next")
+    }
+
     fn picked(
         &mut self,
         step: &Value,
@@ -585,6 +729,7 @@ impl Runner {
         tokens: &[Token],
     ) -> Result<&'static str, String> {
         if let Some(name) = step["as"].as_str().filter(|name| !name.is_empty()) {
+            let read = self.read_by(step);
             for (part, kind) in play::gives(step) {
                 let value = match *part {
                     ".count" => json!(tokens.len()),
@@ -592,7 +737,7 @@ impl Runner {
                     _ => json!(!tokens.is_empty()),
                 };
                 let name = format!("{name}{part}");
-                self.bind(&name, value, kind, "procedure", "temporary", "public");
+                self.bind(&name, value, kind, "procedure", "temporary", read);
             }
             self.keep_owners(name, tokens.iter().map(|token| token.owner.clone()));
         }
@@ -772,13 +917,14 @@ impl Runner {
         }
         if let Some(name) = step["as"].as_str().filter(|name| !name.is_empty()) {
             let beside = done.as_ref().map_or(0, |(id, _)| table.touching(id));
+            let read = self.read_by(step);
             for (part, kind) in play::gives(step) {
                 let value = match *part {
                     ".touching" => json!(beside),
                     _ => json!(done.is_some()),
                 };
                 let name = format!("{name}{part}");
-                self.bind(&name, value, kind, "procedure", "temporary", "public");
+                self.bind(&name, value, kind, "procedure", "temporary", read);
             }
             let owners = done.map_or(vec![], |(_, owners)| owners);
             self.keep_owners(name, owners.into_iter());

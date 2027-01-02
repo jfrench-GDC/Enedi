@@ -198,6 +198,33 @@ pub fn step(doc: &Value, step: &Value, says: Says) -> String {
             };
             format!("{} {what} in {area}{to} on {board}", does("hit", "hits"))
         }
+        "show" => {
+            let before = match &step["spaces"] {
+                Value::Null => String::new(),
+                n => format!(" and the last {} places it was", says(n)),
+            };
+            let does = does("show", "shows");
+            format!(
+                "{does} everyone where {what}{} is{before} on {board}",
+                from()
+            )
+        }
+        "conceal" => format!("{} {what}{} on {board}", does("hide", "hides"), from()),
+        "expose" => {
+            let does = does("bring", "brings");
+            format!("{does} {what}{} out of hiding on {board}", from())
+        }
+        "seek" => {
+            let to = place(doc, step, "to", says);
+            let what = match step["trail"] == true {
+                true => format!("whether {what} ever was"),
+                false => format!("for {what}"),
+            };
+            format!(
+                "{} at one place{to} {what} on {board}",
+                does("look", "looks")
+            )
+        }
         "take" => format!("{} {what}{} off {board}", does("take", "takes"), from()),
         "become" => {
             let into = part_name(doc, step, "into");
@@ -369,6 +396,14 @@ mod tests {
                 json!({"do": "sweep", "whose": "anyone", "area": "burst", "spaces": {"lit": 1},
                     "to": {"tag": "road"}}),
                 "the player hits anybody's Pawn pieces in every place within 1 of one place (on a place marked road) on The yard",
+            ),
+            (
+                json!({"do": "seek", "whose": "others", "to": {"tag": "road"}}),
+                "the player looks at one place (on a place marked road) for another player's Pawn on The yard",
+            ),
+            (
+                json!({"do": "show", "spaces": {"lit": 2}}),
+                "the player shows everyone where their own Pawn is and the last 2 places it was on The yard",
             ),
             (
                 json!({"do": "drive", "way": ["ahead", "left"]}),

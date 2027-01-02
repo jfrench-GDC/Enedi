@@ -388,7 +388,10 @@ pub fn view(campaign: &Value, seat: &str, kind: &str, pending: &Value) -> Result
     }
     if crate::boards::play::used(&document) {
         view["boards"] = document["boards"].clone();
-        view["on_boards"] = kept["boards"].clone();
+        view["on_boards"] = match kind {
+            "gm" => kept["boards"].clone(),
+            _ => crate::boards::unseen::seen(&document, &kept["boards"], seat),
+        };
     }
     if crate::card_play::used(&document) {
         view["tricks"] = document["tricks"].clone();

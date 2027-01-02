@@ -76,6 +76,12 @@ pub struct Board {
     /// Every player has one of these to themselves, such as a score sheet.
     #[serde(default)]
     pub each: bool,
+    /// Nobody sees the one that another player has.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub secret: bool,
+    /// Players see only what their own pieces see. Without this all is open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sight: Option<super::unseen::Sighted>,
 }
 
 impl Board {
@@ -183,6 +189,9 @@ pub struct Stock {
     /// is gone.
     #[serde(default)]
     pub stacks: bool,
+    /// Nobody but its player sees it, until a rule shows it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
     /// It faces one side of its cell, so it has a front and a back.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub faces: bool,

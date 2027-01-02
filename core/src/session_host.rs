@@ -2929,6 +2929,7 @@ pub(crate) fn project_campaign(campaign: &Value, seat: &str, role: &str) -> Valu
     let mut view = redact_value(campaign, seat, &catalog);
     crate::questions::hide(&mut view, seat);
     crate::selection::hide(&mut view, seat);
+    crate::boards::unseen::hide(&mut view, seat);
     hide_piles(&mut view, campaign, seat);
     scenario_play::redact(&mut view, campaign, seat);
     view

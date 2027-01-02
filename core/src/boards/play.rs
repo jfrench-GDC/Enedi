@@ -23,10 +23,10 @@ pub const DOES: [&str; 12] = [
 /// What a `crossing` step can do to a crossing.
 pub const OPENS: [&str; 3] = ["open", "close", "switch"];
 /// The fields of a `board` step, after the ones every step has.
-pub const STEP_KEYS: [&str; 24] = [
+pub const STEP_KEYS: [&str; 25] = [
     "do", "board", "piece", "points", "spaces", "exact", "optional", "crossing", "open", "prompt",
     "whose", "from", "to", "into", "all", "toward", "over", "capture", "tile", "beside", "hidden",
-    "area", "sees", "way",
+    "area", "sees", "way", "trail",
 ];
 
 /// What a move keeps under its name for later steps, and the kind of each.
@@ -52,7 +52,8 @@ pub fn gives(step: &Value) -> &'static [(&'static str, &'static str)] {
             (".spaces", "number"),
             (".hit", "boolean"),
         ],
-        Some("face") => &GIVES[..1],
+        Some("face" | "show" | "conceal" | "expose") => &GIVES[..1],
+        Some("seek") => &GIVES[..2],
         Some("aim") => &[
             ("", "boolean"),
             (".place", "entity"),
@@ -84,6 +85,12 @@ pub struct Token {
     /// The side it was turned to. Without one it faces as it did at the start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub facing: Option<u8>,
+    /// Whether others can't see it. Without one it is as its kind is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hidden: Option<bool>,
+    /// The places it has been while it was hidden, up to where it stands.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub trail: Vec<String>,
 }
 
 /// What a table keeps of one board.
@@ -97,6 +104,12 @@ pub struct Kept {
     pub crossings: BTreeMap<String, Change>,
     /// The characters who have been given their pieces.
     pub seats: Vec<String>,
+    /// What each of them knows, on a board that hides something.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub known: BTreeMap<String, super::unseen::Known>,
+    /// Whose copy this is, when it holds only what one seat may know.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub viewer: Option<String>,
 }
 
 /// One place a move may end, with the way there.
@@ -170,6 +183,7 @@ fn dealt(board: &Board, kept: &Value, seats: &[String]) -> Kept {
     if fresh {
         table.tiles = board.laid.clone();
     }
+    let before = table.pieces.len();
     for stock in &board.pieces {
         let owners: Vec<(usize, &str)> = match stock.owner {
             Owner::Table if fresh => vec![(0, "")],
@@ -189,6 +203,12 @@ fn dealt(board: &Board, kept: &Value, seats: &[String]) -> Kept {
                     owner: owner.into(),
                     at: start.cloned().map(Position::Place),
                     facing: None,
+                    hidden: None,
+                    trail: start
+                        .filter(|_| stock.hidden)
+                        .cloned()
+                        .into_iter()
+                        .collect(),
                 });
             }
         }
@@ -197,6 +217,10 @@ fn dealt(board: &Board, kept: &Value, seats: &[String]) -> Kept {
         if !table.seats.contains(seat) {
             table.seats.push(seat.clone());
         }
+    }
+    let begun: Vec<String> = table.pieces.iter().map(|row| row.id.clone()).collect();
+    if begun.len() != before {
+        super::unseen::remember(board, &mut table);
     }
     table
 }
@@ -275,6 +299,28 @@ pub fn price_words(price: &Price, names: &dyn Fn(&str) -> String) -> String {
     }
 }
 
+/// The board with everything that a game has on it.
+pub(super) fn fresh_map(board: &Board, kept: &Kept) -> Result<Map, String> {
+    let pieces = kept.pieces.iter().filter_map(|token| {
+        let kind = board.pieces.iter().find(|row| row.id == token.stock)?;
+        Some(Piece {
+            id: token.id.clone(),
+            at: token.at.clone()?,
+            blocks: kind.blocks,
+            blocks_sight: kind.blocks_sight,
+            radius: 0,
+            cover: kind.cover,
+            tags: kind.tags.clone(),
+        })
+    });
+    let live = Live {
+        pieces: pieces.collect(),
+        tiles: kept.tiles.clone(),
+        crossings: kept.crossings.clone(),
+    };
+    Map::new(board, &live).map_err(|why| why[0].message.clone())
+}
+
 impl Table {
     /// Read one board of a book as a table has it, or `actor`'s own one when every
     /// player has one. `kept` holds every board.
@@ -285,24 +331,7 @@ impl Table {
         let stock = |id: &str| board.pieces.iter().find(|row| row.id == id);
         // A kind that the book dropped is off the table.
         kept.pieces.retain(|token| stock(&token.stock).is_some());
-        let pieces = kept.pieces.iter().filter_map(|token| {
-            let kind = stock(&token.stock)?;
-            Some(Piece {
-                id: token.id.clone(),
-                at: token.at.clone()?,
-                blocks: kind.blocks,
-                blocks_sight: kind.blocks_sight,
-                radius: 0,
-                cover: kind.cover,
-                tags: kind.tags.clone(),
-            })
-        });
-        let live = Live {
-            pieces: pieces.collect(),
-            tiles: kept.tiles.clone(),
-            crossings: kept.crossings.clone(),
-        };
-        let map = Map::new(&board, &live).map_err(|why| why[0].message.clone())?;
+        let map = fresh_map(&board, &kept)?;
         Ok(Table {
             key,
             board,
@@ -370,12 +399,14 @@ impl Table {
             return Ok(vec![]);
         };
         let found = self.map.reach(mover, at).map_err(|why| why.message)?;
+        // Nobody goes straight through ground that they have never seen.
+        let known = |arrival: &&Arrival| !arrival.path.iter().any(|step| self.unknown(&step.to));
         let mut times: BTreeMap<&str, usize> = BTreeMap::new();
-        for arrival in &found {
+        for arrival in found.iter().filter(known) {
             *times.entry(&arrival.place).or_default() += 1;
         }
         let mut shown: BTreeMap<&str, usize> = BTreeMap::new();
-        let ways = found.iter().map(|arrival| {
+        let ways = found.iter().filter(known).map(|arrival| {
             let place = arrival.place.as_str();
             let n = shown.entry(place).or_default();
             *n += 1;
@@ -491,6 +522,7 @@ impl Table {
             row.at = place.map(|place| Position::Place(place.to_string()));
             self.kept.pieces.push(row);
         }
+        self.track(token);
     }
 
     /// Turn a piece into another kind.
@@ -530,7 +562,8 @@ impl Table {
             let name = stock.map_or("", |row| or_id(&row.name, &row.id));
             let owner = names(&token.owner);
             json!({"id": token.id, "name": name, "owner": token.owner, "whose": owner,
-                "at": token.at, "place": self.place_of(token), "facing": self.facing(token)})
+                "at": token.at, "place": self.place_of(token), "facing": self.facing(token),
+                "hidden": super::unseen::hidden(&self.board, token)})
         });
         let crossings = self.board.crossings();
         let crossings = crossings.iter().map(|link| {
@@ -549,11 +582,18 @@ impl Table {
             })
         });
         let layouts = self.board.layouts.iter().cloned().chain(copies);
-        json!({
+        let mut shown = json!({
             "id": self.board.id, "name": or_id(&self.board.name, &self.board.id),
             "layouts": layouts.collect::<Vec<_>>(), "pieces": pieces.collect::<Vec<_>>(),
             "crossings": crossings.collect::<Vec<_>>(), "tiles": self.shown_tiles(),
-        })
+        });
+        self.veil(&mut shown, names);
+        shown
+    }
+
+    /// Whether a piece may stand there, with everything that is really there.
+    pub fn may_stand(&self, token: &str, place: &str) -> bool {
+        self.map.may_stand(token, place)
     }
 }
 
@@ -680,9 +720,10 @@ pub fn stuck(
     }
     match step["do"].as_str() {
         Some("move") => {}
-        Some("put" | "take" | "become" | "push" | "jump" | "face" | "aim" | "drive") => {
-            return idle(view, actor, step, eval)
-        }
+        Some(
+            "put" | "take" | "become" | "push" | "jump" | "face" | "aim" | "drive" | "show"
+            | "conceal" | "expose",
+        ) => return idle(view, actor, step, eval),
         Some(does) if super::tiles::DOES.contains(&does) => {
             return no_tile(view, actor, step, eval)
         }
@@ -934,9 +975,10 @@ fn step_fault(document: &Value, step: &Value) -> Vec<(&'static str, &'static str
     match step["do"].as_str() {
         Some(
             does @ ("put" | "take" | "become" | "push" | "jump" | "face" | "aim" | "sweep"
-            | "drive"),
+            | "drive" | "show" | "conceal" | "expose" | "seek"),
         ) => {
             out.extend(super::aim::faults(board, step));
+            out.extend(super::unseen::faults(step));
             if !known("piece") || (does == "put" && step["piece"].is_null()) {
                 out.push(("piece", "choose a piece of this board"));
             }
@@ -945,7 +987,7 @@ fn step_fault(document: &Value, step: &Value) -> Vec<(&'static str, &'static str
                 out.push(("whose", "choose whose pieces these are"));
             }
             places("from", &mut out);
-            if matches!(does, "put" | "sweep") {
+            if matches!(does, "put" | "sweep" | "seek") {
                 places("to", &mut out);
                 if step["to"]["off"] == true {
                     out.push(("to", "take a piece away to have it off the board"));

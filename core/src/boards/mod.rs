@@ -28,6 +28,7 @@ mod space;
 #[cfg(test)]
 mod tests;
 pub mod tiles;
+pub mod unseen;
 pub(crate) mod words;
 
 pub use map::{Map, Neighbour};

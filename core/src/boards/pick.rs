@@ -262,6 +262,7 @@ impl Where {
             spot.split_once('.').is_some_and(|(tile, _)| tile == id)
         };
         !self.off
+            && !table.unknown(place)
             && self.at.as_ref().is_none_or(|at| at == place)
             && self.tag.as_ref().is_none_or(|tag| spot.tags.contains(tag))
             && self.region.as_ref().is_none_or(in_region)
@@ -433,6 +434,17 @@ impl Table {
         };
         let places = self.map.places().filter(open);
         places.map(str::to_string).collect()
+    }
+
+    /// Every place that a rule means, whatever stands there.
+    pub fn looks(&self, filter: &Where, actor: &str, moved: Option<&str>) -> Vec<String> {
+        let from = self.anchors(filter, actor, moved);
+        let meant = |place: &&str| filter.place(self, place, &from, actor);
+        self.map
+            .places()
+            .filter(meant)
+            .map(str::to_string)
+            .collect()
     }
 
     /// Where a `put`, `push` or `jump` step may send a piece, and how.

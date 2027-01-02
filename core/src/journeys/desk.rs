@@ -227,7 +227,7 @@ impl Desk {
         });
         if crate::boards::play::used(&self.document) {
             view["boards"] = self.document["boards"].clone();
-            view["on_boards"] = self.boards();
+            view["on_boards"] = crate::boards::unseen::seen(&self.document, &self.boards(), actor);
         }
         if let Some(open) = &self.open {
             let mut open = open.clone();

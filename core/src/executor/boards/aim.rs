@@ -30,14 +30,16 @@ impl Runner {
         let moved = self.moved_piece();
         let moved = moved.as_deref();
         let step = &self.with_tile(step);
+        let eyes = self.eyes(step, &table)?;
+        let view = eyes.as_ref().unwrap_or(&table);
         if step["do"] == "sweep" {
-            return self.op_sweep(step, &key, &table, &actor, moved);
+            return self.op_sweep(step, &key, (&table, view), &actor, moved);
         }
         let stay = step["optional"] == true;
         let mut eval = |node: &Value| self.eval(node);
         let from = settle(&step["from"], &mut eval)?;
-        let from: Vec<Anchor> = table.anchors(&from, &actor, moved);
-        let found = table.chosen(step, &actor, moved, &mut eval)?;
+        let from: Vec<Anchor> = view.anchors(&from, &actor, moved);
+        let found = view.chosen(step, &actor, moved, &mut eval)?;
         let mut found: Vec<Token> = found.into_iter().cloned().collect();
         let mut turns = BTreeMap::new();
         if step["do"] == "face" {
@@ -56,7 +58,7 @@ impl Runner {
         if stay && given == STAY {
             return self.aimed(step, &key, None, (0, 0));
         }
-        let groups = table.groups(&found);
+        let groups = view.groups(&found);
         // One question is enough when it can also say no.
         let asks_more = step["do"] == "face" && step["spaces"].is_null();
         let chosen = match self.mem_get(&key, "piece").cloned() {
@@ -66,7 +68,7 @@ impl Runner {
                     let token = table.token(&row.id);
                     let label = match token.filter(|_| step["do"] == "aim") {
                         // What it costs to aim there is seen before choosing.
-                        Some(token) => match table.aimed(token, &from) {
+                        Some(token) => match view.aimed(token, &from) {
                             (_, 0) => row.label.clone(),
                             (_, cover) => format!("{} · cover {cover}", row.label),
                         },
@@ -90,7 +92,7 @@ impl Runner {
         let token = token.ok_or("Unknown option")?.clone();
         match step["do"].as_str() {
             Some("aim") => {
-                let found = table.aimed(&token, &from);
+                let found = view.aimed(&token, &from);
                 self.line_top("board", &format!("{} is aimed at", token.id));
                 self.aimed(step, &key, Some(&token), found)
             }
@@ -151,11 +153,11 @@ impl Runner {
         &mut self,
         step: &Value,
         key: &str,
-        table: &Table,
+        (table, view): (&Table, &Table),
         actor: &str,
         moved: Option<&str>,
     ) -> Result<&'static str, String> {
-        let areas = table.areas(step, actor, moved, &mut |node| self.eval(node))?;
+        let areas = view.areas(step, actor, moved, &mut |node| self.eval(node))?;
         let stay = step["optional"] == true;
         let given = match areas.is_empty() {
             true => Value::Null,
@@ -172,7 +174,7 @@ impl Runner {
             _ if given.is_null() => {
                 let rows = areas.iter().map(|area| {
                     let name = play::place_name(&table.board, &area.place);
-                    let label = aim::label(&name, table.hit(step, area, actor).len());
+                    let label = aim::label(&name, view.hit(step, area, actor).len());
                     json!({"id": area.place, "label": label, "to": area.place})
                 });
                 return Ok(self.ask_way(step, key, rows.collect(), "Where to?", stay));
@@ -185,10 +187,12 @@ impl Runner {
         let hit = table.hit(step, area, actor);
         if !area.place.is_empty() {
             let name = play::place_name(&table.board, &area.place);
-            self.line_top("board", &format!("{} hit at {name}", hit.len()));
+            let all = format!("{} hit at {name}", hit.len());
+            self.board_line(table, &all, "an area is hit");
         }
         self.top_mut().map.insert(AREA.into(), json!(area.places));
         if let Some(name) = step["as"].as_str().filter(|name| !name.is_empty()) {
+            let read = self.read_by(step);
             for (part, kind) in play::gives(step) {
                 let value = match *part {
                     ".count" => json!(hit.len()),
@@ -196,7 +200,7 @@ impl Runner {
                     _ => json!(!hit.is_empty()),
                 };
                 let name = format!("{name}{part}");
-                self.bind(&name, value, kind, "procedure", "temporary", "public");
+                self.bind(&name, value, kind, "procedure", "temporary", read);
             }
             let owners: Vec<String> = hit.iter().map(|token| token.owner.clone()).collect();
             self.keep_owners(name, owners.into_iter());
@@ -218,6 +222,7 @@ impl Runner {
                 Some(Position::Place(place)) => Some(place.clone()),
                 _ => None,
             });
+            let read = self.read_by(step);
             for (part, kind) in play::gives(step) {
                 let value = match *part {
                     ".place" => json!(at.clone().unwrap_or_default()),
@@ -227,7 +232,7 @@ impl Runner {
                     _ => json!(token.is_some()),
                 };
                 let name = format!("{name}{part}");
-                self.bind(&name, value, kind, "procedure", "temporary", "public");
+                self.bind(&name, value, kind, "procedure", "temporary", read);
             }
             self.keep_owners(name, token.iter().map(|token| token.owner.clone()));
         }

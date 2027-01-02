@@ -1235,3 +1235,204 @@ fn a_piece_drives_a_set_way_until_something_stops_it() {
     assert_eq!(facing(&table, "ada"), 3);
     table.proof();
 }
+
+/// Everything that a seat's desk is sent, as one text.
+fn sent(table: &Project, seat: &str) -> String {
+    text(table.engine.ask(seat, "/api/state"))
+}
+
+/// Four squares in a row. Ada's spy hides, and Bo's guard walks.
+fn alley() -> Value {
+    json!({
+        "id": "alley", "layouts": [{"id": "a", "step": {"move": 1},
+            "shape": {"kind": "squares", "columns": 4, "rows": 2}}],
+        "pieces": [
+            {"id": "spy", "name": "Spy", "hidden": true, "blocks": "everything", "start": ["a/1,1", ""]},
+            {"id": "guard", "name": "Guard", "blocks": "nothing", "start": ["a/1,2", "a/4,1"]}],
+    })
+}
+
+fn in_alley(what: &str, more: Value) -> Value {
+    let step = json!({"op": "board", "do": what, "board": "alley", "as": "did"});
+    merged(step, more)
+}
+
+fn hunt() -> Value {
+    let mut board = alley();
+    // Bo's own spy begins off the board.
+    board["pieces"][0]["start"] = json!(["a/1,1", "a/4,2"]);
+    let sneak = in_alley("move", json!({"piece": "spy", "spaces": lit(1)}));
+    let walk = in_alley("move", json!({"piece": "guard", "spaces": lit(2)}));
+    let look = |more: Value| {
+        in_alley(
+            "seek",
+            merged(json!({"piece": "spy", "whose": "others"}), more),
+        )
+    };
+    let found = |by: i64| {
+        branch(
+            ref_to("did"),
+            json!([adjust("tally", by, json!({}))]),
+            json!([]),
+        )
+    };
+    crossing(
+        json!([
+            action("sneak", json!([sneak]), json!({})),
+            action("walk", json!([walk]), json!({})),
+            action(
+                "surface",
+                json!([in_alley("show", json!({"piece": "spy", "spaces": lit(1)}))]),
+                json!({})
+            ),
+            action("look", json!([look(json!({})), found(1)]), json!({})),
+            action(
+                "track",
+                json!([look(json!({"trail": true})), found(10)]),
+                json!({})
+            ),
+            action(
+                "count",
+                json!([adjust(
+                    "tally",
+                    json!({"pieces": {"board": "alley", "whose": "others", "piece": "spy"}}),
+                    json!({})
+                )]),
+                json!({"available": {"calc": "gt", "of": [
+                    {"pieces": {"board": "alley", "whose": "others", "piece": "spy"}}, lit(0)]}})
+            ),
+        ]),
+        board,
+    )
+}
+
+#[test]
+fn a_hidden_piece_leaves_no_sign_wherever_it_goes() {
+    let (one, other) = (two_seats(&hunt()), two_seats(&hunt()));
+    for (table, to) in [(&one, "B1 · 1 movement"), (&other, "A2 · 1 movement")] {
+        table.play("sneak", "ada", json!({}));
+        // While Ada decides, Bo learns no more than that she does.
+        assert!(
+            !sent(table, "bo").contains("a/2,1\""),
+            "{}",
+            sent(table, "bo")
+        );
+        table.answer(to, "ada");
+    }
+    assert_ne!(one.view("ada")["boards"], other.view("ada")["boards"]);
+    assert_eq!(one.view("bo"), other.view("bo"));
+    assert_eq!(sent(&one, "bo"), sent(&other, "bo"));
+    assert!(!text(one.view("bo")["boards"].clone()).contains("spy:ada"));
+    // Counting what he can't see is not open to him, and looking always is.
+    assert_ne!(one.blocked("count", "bo"), "");
+    for table in [&one, &other] {
+        table.play("look", "bo", json!({}));
+        assert_eq!(table.answers("bo").as_object().unwrap().len(), 8);
+    }
+    one.answer("B1", "bo");
+    other.answer("B1", "bo");
+    assert_eq!(one.balance("tally", "bo"), 1);
+    assert_eq!(other.balance("tally", "bo"), 0);
+    let seen = one.view("bo")["boards"][0]["last_seen"].clone();
+    assert_eq!(seen[0]["place"], "B1", "{seen}");
+    one.proof();
+    other.proof();
+}
+
+#[test]
+fn a_hidden_piece_is_shown_where_it_was_and_goes_on_unseen() {
+    let table = two_seats(&hunt());
+    for to in ["B1 · 1 movement", "C1 · 1 movement"] {
+        table.play("sneak", "ada", json!({}));
+        table.answer(to, "ada");
+    }
+    table.play("surface", "ada", json!({}));
+    let seen = || table.view("bo")["boards"][0]["last_seen"][0].clone();
+    assert_eq!(seen()["place"], "C1");
+    assert_eq!(seen()["way"], json!(["B1"]));
+    table.play("sneak", "ada", json!({}));
+    table.answer("C2 · 1 movement", "ada");
+    table.reload();
+    assert_eq!(seen()["place"], "C1", "only where it was shown");
+    // The guard may try to go through C2, and stops where something stands.
+    table.play("walk", "bo", json!({}));
+    let ways = keys(&table.answers("bo")).to_string();
+    assert!(ways.contains("C2"), "{ways}");
+    let way = table.answers("bo");
+    let way = way
+        .as_object()
+        .unwrap()
+        .keys()
+        .find(|way| way.starts_with("C2"));
+    table.answer(way.unwrap(), "bo");
+    let own = |place: &str| on_board(&table, "bo").contains(&format!("bo Guard {place}"));
+    assert!(own("C1") || own("D2"), "{:?}", on_board(&table, "bo"));
+    // A track tells that it was there, and not where it is now.
+    table.play("track", "bo", json!({}));
+    table.answer("A1", "bo");
+    assert_eq!(table.balance("tally", "bo"), 10);
+    assert_eq!(seen()["place"], "C1");
+    table.proof();
+}
+
+#[test]
+fn every_seat_sees_what_its_own_pieces_see_and_remembers_the_rest() {
+    let mut board = alley();
+    board["sight"] = json!({"range": 1, "ground": true});
+    board["layouts"][0]["shape"]["rows"] = json!(1);
+    board["layouts"][0]["spots"] = json!([{"id": "3,1", "name": "the vault"}]);
+    board["pieces"] = json!([{"id": "guard", "name": "Guard", "blocks": "nothing",
+        "start": ["a/1,1", "a/4,1"]}]);
+    let walk = in_alley("move", json!({"piece": "guard", "spaces": lit(3)}));
+    let authored = crossing(json!([action("walk", json!([walk]), json!({}))]), board);
+    let table = two_seats(&authored);
+    let board = |seat: &str| table.view(seat)["boards"][0].clone();
+    assert_eq!(board("ada")["unknown"], json!(["a/3,1", "a/4,1"]));
+    assert!(!sent(&table, "ada").contains("the vault"));
+    assert_eq!(on_board(&table, "ada"), ["ada Guard A1"]);
+    table.play("walk", "ada", json!({}));
+    // Three places are in reach, and she knows of one.
+    assert_eq!(keys(&table.answers("ada")), json!(["B1 · 1 movement"]));
+    assert!(
+        !sent(&table, "bo").contains("B1 ·"),
+        "{}",
+        sent(&table, "bo")
+    );
+    table.answer("B1 · 1 movement", "ada");
+    assert!(sent(&table, "ada").contains("the vault"));
+    table.play("walk", "ada", json!({}));
+    table.answer("the vault · 1 movement", "ada");
+    // Now they see each other.
+    assert_eq!(on_board(&table, "bo").len(), 2);
+    table.play("walk", "ada", json!({}));
+    table.answer("A1 · 2 movement", "ada");
+    assert_eq!(on_board(&table, "bo"), ["bo Guard D1"]);
+    assert_eq!(board("bo")["last_seen"][0]["place"], "the vault");
+    assert_eq!(board("ada")["last_seen"][0]["place"], "D1");
+    assert_eq!(board("ada")["unseen"], json!(["a/3,1", "a/4,1"]));
+    // Bo looks there, and it is gone.
+    table.play("walk", "bo", json!({}));
+    table.answer("the vault · 1 movement", "bo");
+    assert_eq!(board("bo")["last_seen"], json!([]));
+    table.proof();
+}
+
+#[test]
+fn a_secret_sheet_stays_with_its_player() {
+    let board = json!({
+        "id": "alley", "each": true, "secret": true,
+        "layouts": [{"id": "a", "shape": {"kind": "squares", "columns": 3, "rows": 1}}],
+        "pieces": [{"id": "mark", "name": "Mark", "each": 3}],
+    });
+    let mark = in_alley("put", json!({"piece": "mark"}));
+    let authored = crossing(json!([action("mark", json!([mark]), json!({}))]), board);
+    let (one, other) = (two_seats(&authored), two_seats(&authored));
+    for (table, to) in [(&one, "A1"), (&other, "C1")] {
+        table.play("mark", "ada", json!({}));
+        table.answer(to, "ada");
+    }
+    assert_eq!(one.view("bo")["boards"].rows().len(), 1);
+    assert_eq!(sent(&one, "bo"), sent(&other, "bo"));
+    assert_ne!(one.view("ada")["boards"], other.view("ada")["boards"]);
+    one.proof();
+}
