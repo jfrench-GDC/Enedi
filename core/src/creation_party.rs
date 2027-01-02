@@ -44,8 +44,12 @@ pub(crate) fn plan_for(campaign: &Value, seat: &str) -> Value {
     let factions: Vec<Value> = factions
         .map(|row| json!({"id": row["id"], "label": row["label"]}))
         .collect();
-    let sections = plan["sections"].as_array_mut().into_iter().flatten();
-    let fields = sections.filter_map(|row| row["fields"].as_array_mut());
+    // Reading a part that is missing must not make one.
+    let sections = plan.get_mut("sections").and_then(Value::as_array_mut);
+    let fields = sections
+        .into_iter()
+        .flatten()
+        .filter_map(|row| row["fields"].as_array_mut());
     for field in fields.flatten().filter(|row| row["type"] == "choice") {
         field["options"] = match word(field, "from") {
             "party" => json!(party),

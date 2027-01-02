@@ -103,8 +103,9 @@ impl Runner {
             let Some(row) = powers::power(book, &was.power) else {
                 continue;
             };
+            let gone = |state: &state::State| state::is_out(state, &was.on);
             let unable = body::life(&self.journey, &was.by) != Life::Well
-                || state::is_out(&self.journey, &was.on)
+                || gone(&self.journey)
                 || !powers::knows(book, &self.journey, &was.by, &was.power);
             if unable {
                 self.end_power(book, was.id, true)?;
@@ -136,6 +137,10 @@ impl Runner {
                 runner.pay_costs(book, &hold.upkeep, &was.by)
             })?;
             self.power_does(book, &was, &hold.each_turn)?;
+            if gone(&self.journey) {
+                self.end_power(book, was.id, true)?;
+                continue;
+            }
             if was.left > 0 {
                 let mut rows = powers::held(&self.journey);
                 if let Some(now) = rows.iter_mut().find(|row| row.id == was.id) {
