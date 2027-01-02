@@ -269,25 +269,31 @@ fn an_answer_asks_its_own_player_where_the_blow_goes() {
         affect("redirect", json!({"to": {"picked": "one"}})),
     ]);
     let duck = answer("duck", "Duck", "blow", event("at_me"), steps, json!({}));
-    let table = seated(json!([strike(json!({})), duck]));
-    table.play("strike", "ada", json!({"target": "bo"}));
-    table.answer("Duck", "bo");
-    table.reload();
-    assert!(!table.view("ada")["actions"]
-        .rows()
-        .iter()
-        .any(|row| row["pick"].is_object()));
-    let row = table.view("bo")["actions"]
-        .rows()
-        .iter()
-        .find(|row| row["pick"].is_object())
-        .cloned()
-        .unwrap();
-    table.refuse(row["id"].s(), "ada", json!({"picked": ["cy"]}));
-    table.play(row["id"].s(), "bo", json!({"picked": ["cy"]}));
-    table.answer("Pass", "cy");
-    assert_eq!(health(&table), [9, 9, 3].map(Value::from));
-    table.proof();
+    // The blow may also be struck by a rule that the action calls.
+    let called = json!([{"op": "call", "procedure": "strike"}]);
+    let flurry = action("flurry", called, json!({}));
+    for act in ["strike", "flurry"] {
+        let _case = in_case(json!({ "act": act }));
+        let table = seated(json!([strike(json!({})), flurry.clone(), duck.clone()]));
+        table.play(act, "ada", json!({"target": "bo"}));
+        table.answer("Duck", "bo");
+        table.reload();
+        assert!(!table.view("ada")["actions"]
+            .rows()
+            .iter()
+            .any(|row| row["pick"].is_object()));
+        let row = table.view("bo")["actions"]
+            .rows()
+            .iter()
+            .find(|row| row["pick"].is_object())
+            .cloned()
+            .unwrap();
+        table.refuse(row["id"].s(), "ada", json!({"picked": ["cy"]}));
+        table.play(row["id"].s(), "bo", json!({"picked": ["cy"]}));
+        table.answer("Pass", "cy");
+        assert_eq!(health(&table), [9, 9, 3].map(Value::from));
+        table.proof();
+    }
 }
 
 #[test]

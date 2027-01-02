@@ -640,7 +640,10 @@ impl Editor<'_> {
                 move |s| place.put(s, key, start.clone()),
             );
         }
-        let kind = if key == "where" { "boolean" } else { "number" };
+        let kind = match key {
+            "where" | "when" => "boolean",
+            _ => "number",
+        };
         column()
             .child(self.expression(site, key, label, &step[key], known, kind, 0))
             .child(press(

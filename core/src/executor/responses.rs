@@ -122,10 +122,7 @@ impl Runner {
                 continue;
             }
             let turns = self.turns_to_answer(step, &top)?;
-            let must = turns.iter().find_map(|(seat, rows)| {
-                let forced = rows.iter().find(|row| row["responds"]["must"] == true)?;
-                Some((seat.clone(), forced.clone()))
-            });
+            let must = responses::forced(&turns);
             if let Some((seat, row)) = must {
                 self.answer_with(&seat, &row)?;
                 continue;

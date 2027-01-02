@@ -11,6 +11,9 @@ fn a_blank_book_offers_two_ways_to_pay() {
     by_keyboard(&mut a.0, &format!("{pay}/ways"));
     number(&mut a, &format!("{pay}/ways/1/costs/0/amount/number"), "2");
     press_on(&mut a.0, &format!("{pay}/may"));
+    // When a way is offered is a rule, so it can compare.
+    press_on(&mut a.0, &format!("{pay}/ways/1/when"));
+    choose(&mut a.0, &format!("{pay}/ways/1/when/form"), "gte");
     a.shot(1280, 1500, "/tmp/pay-step.png");
     let (second, branch) = add(&mut a, "branch");
     let rt = &mut a.0;
@@ -25,6 +28,7 @@ fn a_blank_book_offers_two_ways_to_pay() {
     let ways = &saved[first]["ways"];
     assert_eq!(ways[1]["costs"][0]["amount"], json!({"lit": 2}), "{saved}");
     assert_eq!(saved[first]["may"], true);
+    assert_eq!(ways[1]["when"]["calc"], "gte");
     assert_eq!(
         saved[second]["when"],
         json!({"graded": name, "is": "unpaid"})

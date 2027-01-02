@@ -44,14 +44,27 @@ pub fn answers(procedure: &Value, event: &Value) -> bool {
     })
 }
 
+fn comes_first(row: &Value) -> i64 {
+    -row["responds"]["priority"].as_i64().unwrap_or(0)
+}
+
+/// The answer that happens by itself and comes first, whoever has it.
+pub fn forced(seats: &[(String, Vec<Value>)]) -> Option<(String, Value)> {
+    let rows = seats
+        .iter()
+        .flat_map(|(seat, rows)| rows.iter().map(move |row| (seat, row)));
+    let forced = rows.filter(|(_, row)| row["responds"]["must"] == true);
+    let (seat, row) = forced.min_by_key(|(_, row)| comes_first(row))?;
+    Some((seat.clone(), row.clone()))
+}
+
 /// Who goes first among the seats that could answer: whoever holds the answer that
 /// comes first, then as they were given. A seat's own answers go the same way.
 pub fn in_turn(mut seats: Vec<(String, Vec<Value>)>) -> Vec<(String, Vec<Value>)> {
-    let first = |row: &Value| -row["responds"]["priority"].as_i64().unwrap_or(0);
     for (_, rows) in &mut seats {
-        rows.sort_by_key(first);
+        rows.sort_by_key(comes_first);
     }
-    seats.sort_by_key(|(_, rows)| rows.first().map_or(i64::MAX, first));
+    seats.sort_by_key(|(_, rows)| rows.first().map_or(i64::MAX, comes_first));
     seats
 }
 
@@ -193,6 +206,22 @@ mod tests {
         let names: Vec<&str> = turns.iter().map(|(seat, _)| seat.as_str()).collect();
         assert_eq!(names, ["cy", "ada", "bo"]);
         assert_eq!(turns[1].1[0]["id"], "b");
+    }
+
+    #[test]
+    fn what_has_to_happen_goes_by_priority_before_seat() {
+        let row = |id: &str, priority: i64, must: bool| json!({"id": id, "responds": {"priority": priority, "must": must}});
+        // Ada is first because of a choice of their own, yet Bo's forced answer comes before Ada's.
+        let seats = vec![
+            (
+                "ada".to_string(),
+                vec![row("may", 9, false), row("low", 1, true)],
+            ),
+            ("bo".to_string(), vec![row("high", 4, true)]),
+        ];
+        let (seat, answer) = forced(&seats).unwrap();
+        assert_eq!((seat.as_str(), &answer["id"]), ("bo", &json!("high")));
+        assert!(forced(&seats[..0]).is_none());
     }
 
     #[test]

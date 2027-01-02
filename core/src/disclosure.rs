@@ -88,10 +88,44 @@ impl<'a> Flow<'a> {
                 return self.named(&format!("{start}{text}"), &Names::new());
             }
             Value::Array(rows) => rows.iter().map(|row| self.rests(row, aimed)).max(),
-            Value::Object(map) => map.values().map(|row| self.rests(row, aimed)).max(),
+            Value::Object(map) => {
+                let parts = map.values().map(|row| self.rests(row, aimed)).max();
+                Some(parts.unwrap_or_default().max(self.pot(node)))
+            }
             _ => None,
         };
         inner.unwrap_or_default()
+    }
+
+    /// What a pot holds is open to the table, except what only the GM sees of it.
+    fn pot(&self, node: &Value) -> Seen {
+        fn put_in(node: &Value, pot: &str, found: &mut Vec<String>) {
+            if node["op"] == "pot" && node["pot"] == pot {
+                found.extend(node["resource"].as_str().map(str::to_string));
+            }
+            match node {
+                Value::Array(rows) => rows.iter().for_each(|row| put_in(row, pot, found)),
+                Value::Object(map) => map.values().for_each(|row| put_in(row, pot, found)),
+                _ => {}
+            }
+        }
+        let Some(pot) = node["pot"]
+            .as_str()
+            .filter(|_| node["op"].is_null() && node["locked"] != true)
+        else {
+            return Seen::Table;
+        };
+        let mut held = Vec::new();
+        match node["resource"].as_str() {
+            Some(resource) => held.push(resource.to_string()),
+            None => put_in(&self.document["procedures"], pot, &mut held),
+        }
+        let gm = |id: &String| declared(self.row("resources", id), false) == Seen::Gm;
+        if held.iter().any(gm) {
+            Seen::Gm
+        } else {
+            Seen::Table
+        }
     }
 
     /// The strictest value mentioned anywhere under this node, nested steps aside.
@@ -100,7 +134,7 @@ impl<'a> Flow<'a> {
             Value::String(text) => self.named(text, names),
             Value::Array(rows) if is_steps(rows) => Seen::Table,
             Value::Array(rows) => self.strictest(rows.iter(), names),
-            Value::Object(map) => self.strictest(map.values(), names),
+            Value::Object(map) => self.strictest(map.values(), names).max(self.pot(node)),
             _ => Seen::Table,
         }
     }
@@ -148,7 +182,7 @@ impl<'a> Flow<'a> {
                     raise(names, &name, seen);
                 }
             }
-            if matches!(op, "roll" | "reroll") {
+            if matches!(op, "roll" | "reroll" | "contest") {
                 *dice = (*dice).max(level);
             }
             for key in ["as", "name", "roll"] {
@@ -378,5 +412,35 @@ mod tests {
         );
         assert_eq!(split["dice"], json!(false));
         assert_eq!(split["table"], json!({}));
+    }
+
+    #[test]
+    fn a_contest_thrown_with_a_hidden_number_does_not_show_its_dice() {
+        for (bonus, open) in [("resource.open", true), ("resource.secret", false)] {
+            let split = seen(
+                json!([{"op": "contest", "as": "best", "bonus": {"ref": bonus}}]),
+                &["best"],
+            );
+            assert_eq!(split["dice"], json!(open), "{bonus}");
+        }
+    }
+
+    #[test]
+    fn a_pot_is_as_hidden_as_what_was_put_in_it() {
+        let put = |resource: &str| json!({"op": "pot", "pot": "bank", "resource": resource});
+        let book = |resource: &str, read: Value| {
+            json!({
+                "resources": [{"id": "open"}, {"id": "secret", "visibility": "gm"}],
+                "procedures": [{"id": "play", "steps": [put("open"), put(resource)]}],
+                "derived": [{"id": "sum", "base": read}]
+            })
+        };
+        let (whole, part) = (
+            json!({"pot": "bank"}),
+            json!({"pot": "bank", "resource": "open"}),
+        );
+        assert!(!derived_for_the_gm(&book("open", whole.clone()), "sum"));
+        assert!(derived_for_the_gm(&book("secret", whole), "sum"));
+        assert!(!derived_for_the_gm(&book("secret", part), "sum"));
     }
 }

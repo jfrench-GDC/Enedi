@@ -1093,7 +1093,9 @@ fn resume_body(session: &str, command: &Value, kind: &str) -> Result<Value, Stri
     if kind == "answer" {
         // An answer to an event looks at another character. Whom the action was aimed
         // at is what has to be there still.
-        let aimed = session_value.pointer("/frames/0/responding/aim");
+        let frames = session_value["frames"].as_array().into_iter().flatten();
+        let mut aims = frames.map(|frame| &frame["responding"]["aim"]);
+        let aimed = aims.find(|aim| aim.is_string());
         if let Some(aim) = aimed
             .or_else(|| session_value.get("aim"))
             .and_then(Value::as_str)
