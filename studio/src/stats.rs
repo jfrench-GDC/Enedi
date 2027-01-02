@@ -540,6 +540,8 @@ fn scorecard_header(s: &Studio, k: &Kit, empty: bool) -> El {
         ("UPDATING…".to_string(), shell::line(k))
     } else if s.stats_jobs.error.is_some() {
         ("REFRESH FAILED".to_string(), shell::color("#6B3A2A"))
+    } else if empty && (s.stats_filter != "all" || s.stats_dice_filter != "all") {
+        ("NOTHING MATCHES".to_string(), shell::line(k))
     } else if empty {
         ("NOT PLAYED YET".to_string(), shell::line(k))
     } else if focused {

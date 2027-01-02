@@ -654,12 +654,16 @@ fn stats(s: &Studio, k: &Kit) -> El {
     // Two counts, two tiles. Both open the Store review page.
     line = line
         .child(
-            stat(k, "To review", reviews, "users-stat-review")
-                .on_press(|s: &mut Studio| s.show_review()),
+            stat(k, "To review", reviews, "users-stat-review").on_press(|s: &mut Studio| {
+                s.show_review();
+                s.set_review_tab(crate::store::ReviewTab::Pending);
+            }),
         )
         .child(
-            stat(k, "Open reports", reports, "users-stat-reports")
-                .on_press(|s: &mut Studio| s.show_review()),
+            stat(k, "Open reports", reports, "users-stat-reports").on_press(|s: &mut Studio| {
+                s.show_review();
+                s.set_review_tab(crate::store::ReviewTab::Reports);
+            }),
         );
     line
 }

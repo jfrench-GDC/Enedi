@@ -115,6 +115,19 @@ pub fn page(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> (El, El, El) {
 
     if !books.is_empty() {
         const MENU: &str = "pick-pack-ruleset";
+        // The list answers with the name chosen, so two books of one name each show their id.
+        let books: Vec<(String, String)> = books
+            .iter()
+            .map(|(id, label)| {
+                let twice = books.iter().filter(|(_, other)| other == label).count() > 1;
+                let label = if twice {
+                    format!("{label} ({id})")
+                } else {
+                    label.clone()
+                };
+                (id.clone(), label)
+            })
+            .collect();
         let labels: Vec<String> = books.iter().map(|(_, label)| label.clone()).collect();
         let shown = books
             .iter()
