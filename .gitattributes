@@ -1,0 +1,3 @@
+# Games that earlier releases saved. A save holds the digest of its scenario, so the
+# files stay as they were written, on Windows too.
+core/tests/kept/** -text

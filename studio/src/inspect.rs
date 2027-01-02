@@ -6,7 +6,7 @@ use rune_kit::{
 };
 
 use crate::icons;
-use crate::model::{Selection, Studio};
+use crate::model::{Section, Selection, Studio};
 use crate::shell;
 
 #[path = "character.rs"]
@@ -19,53 +19,48 @@ mod fields;
 const TAB: &str = "@inspector.tab";
 
 fn tab_rail(k: &Kit, tabs: &[&'static str], current: &str) -> El {
-    let _ = k;
-    // Match the desk RHSP: icon-only rail, name on hover / a11y label.
+    // Each page of the panel shows its name under its mark.
     let mut rail = col()
-        .w(48.0)
+        .w(TAB_RAIL_W)
+        .min_w(TAB_RAIL_W)
         .grow(0.0)
         .h_full()
-        .items_center()
-        .justify_center()
+        .items_stretch()
         .gap(4.0)
         .py(12.0)
-        .px(6.0)
-        .border_sides([0.0, 1.0, 0.0, 0.0], shell::cream().alpha(0.10))
+        .border_sides([0.0, 1.0, 0.0, 0.0], crate::parts::line(k))
         .role("tablist")
+        .focus_group()
         .label("Inspector");
     for &tab in tabs {
         let on = tab == current;
-        let ink = if on {
-            shell::color("#C6A15A")
-        } else {
-            shell::color("#C4B7A4")
-        };
+        let ink = if on { shell::bone() } else { shell::muted() };
         rail = rail.child(
             col()
                 .w_full()
-                .size(36.0, 36.0)
+                .min_h(56.0)
+                .py(6.0)
+                .gap(4.0)
                 .items_center()
                 .justify_center()
-                .radius(8.0)
-                .fill(if on {
-                    shell::cream().alpha(0.06)
-                } else {
-                    shell::color("#121A24").alpha(0.0)
-                })
-                .border(
-                    1.0,
+                // The open page is marked on the side that faces it.
+                .border_sides(
+                    [0.0, 3.0, 0.0, 0.0],
                     if on {
-                        shell::color("#C6A15A")
+                        shell::brass()
                     } else {
-                        shell::cream().alpha(0.0)
+                        shell::bone().alpha(0.0)
                     },
                 )
-                .child(icon(tab_mark(tab), 22.0).color(ink).a11y_hidden())
+                .child(icon(tab_mark(tab), 20.0).color(ink).a11y_hidden())
+                .child(text(tab).font(crate::parts::Type::Fine.style(k)).color(ink))
                 .key(format!("inspector-tab-{tab}"))
                 .role("tab")
                 .label(tab)
                 .checked(on)
-                .help(tab)
+                .focusable(true)
+                .focus_selected(on)
+                .press_on_return()
                 .on_press(move |s: &mut Studio| {
                     s.audio_menu.clear();
                     s.draft_mut(TAB).text = tab.into();
@@ -74,6 +69,9 @@ fn tab_rail(k: &Kit, tabs: &[&'static str], current: &str) -> El {
     }
     rail
 }
+
+/// Wide enough for the longest page name under its mark.
+const TAB_RAIL_W: f32 = 76.0;
 
 fn tab_mark(tab: &str) -> &'static rune::Icon {
     match tab {
@@ -180,7 +178,8 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
     let mut page = col().w_full().gap(12.0).pt(6.0).px(16.0).pb(16.0).child(
         match s.open_character().filter(|_| tab == "Brief") {
             Some(person) => shell::stack_title(k, &format!("What {} has to go on", person.name)),
-            None => shell::stack_title(k, title),
+            // The menu calls them places, so the panel does too.
+            None => shell::stack_title(k, if title == "Location" { "Place" } else { title }),
         },
     );
     if !id.is_empty() && tab != "Brief" {
@@ -214,7 +213,8 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
                 "climate",
                 s.world_climate_choices(),
             ))
-            .children((!steps).then(|| fields::environment(s, k, layer))),
+            .children((!steps).then(|| fields::environment(s, k, layer)))
+            .child(here(s, k)),
         (Selection::Place(_), "Audio") => body
             .child(audio_field(
                 k,
@@ -298,8 +298,13 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         )),
         (Selection::Person(_), "Basics") => body
             .child(line(k, s, "Name", "name"))
-            .child(place_choice(k, s, layer, "Location", "place"))
-            .child(portrait_choice(k, s, layer))
+            .child(place_choice(k, s, layer, "Place", "place"))
+            .child(
+                Field::new()
+                    .label("Portrait")
+                    .control(portrait_choice(k, s, layer))
+                    .build(k),
+            )
             .child({
                 let id = id.clone();
                 Button::new("Open the character sheet")
@@ -328,7 +333,7 @@ pub fn column(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
             let basics = body
                 .child(line(k, s, "Name", "name"))
                 .child(draft_select(k, s, layer, "Kind", "kind", item_kinds(s, id)))
-                .child(place_choice(k, s, layer, "Location", "at"))
+                .child(place_choice(k, s, layer, "Place", "at"))
                 .child(feature_choice(k, s, layer))
                 .child(flag(k, s, "Tucked away until they look", "tucked"))
                 .children((!steps).then(|| line(k, s, "Light (0–2, blank uses the Kit)", "light")))
@@ -466,6 +471,7 @@ pub fn about(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
         .w_full()
         .min_w(0.0)
         .gap(28.0)
+        .child(guide(part(), s, k))
         .child(basics(part(), s, k, layer))
         .child(opening(
             part().child(crate::paper::section_title(k, "How it opens")),
@@ -476,8 +482,277 @@ pub fn about(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
     crate::paper::page(k, "scenario-about", "Scenario / About", &scene.title, body)
 }
 
+/// Who and what is at the open place. A row opens that person, threat or item.
+fn here(s: &Studio, k: &Kit) -> El {
+    let (Some(scene), Selection::Place(place)) = (s.open_scenario(), &s.selection) else {
+        return col();
+    };
+    let mut list = col().w_full().min_w(0.0).role("list").key("place-here");
+    let mut any = false;
+    for person in scene.people.iter().filter(|row| &row.place == place) {
+        let id = person.id.clone();
+        any = true;
+        list = list.child(crate::parts::list_row(
+            k,
+            format!("place-here-person-{id}"),
+            &person.name,
+            "",
+            "Person",
+            false,
+            move |s: &mut Studio| {
+                s.set_section(Section::People.index());
+                s.select_person(&id);
+            },
+        ));
+    }
+    for threat in scene.threats.iter().filter(|row| &row.place == place) {
+        let id = threat.id.clone();
+        any = true;
+        list = list.child(crate::parts::list_row(
+            k,
+            format!("place-here-threat-{id}"),
+            &threat.name,
+            "",
+            "Threat",
+            false,
+            move |s: &mut Studio| {
+                s.set_section(Section::People.index());
+                s.select_threat(&id);
+            },
+        ));
+    }
+    for item in scene.items.iter().filter(|row| &row.at == place) {
+        let id = item.id.clone();
+        let page = if item.is_gear() {
+            Section::Weapons
+        } else {
+            Section::Items
+        };
+        any = true;
+        list = list.child(crate::parts::list_row(
+            k,
+            format!("place-here-item-{id}"),
+            &item.name,
+            "",
+            if item.is_gear() { "Gear" } else { "Item" },
+            false,
+            move |s: &mut Studio| {
+                s.set_section(page.index());
+                s.select_item(&id);
+            },
+        ));
+    }
+    let body = if any {
+        list
+    } else {
+        col().child(crate::parts::quiet_words(
+            k,
+            crate::parts::Type::Body,
+            "Nobody and nothing yet. Give a person, threat or item this place on its own page.",
+        ))
+    };
+    col()
+        .w_full()
+        .min_w(0.0)
+        .gap(6.0)
+        .pt(8.0)
+        .child(shell::kicker(k, "Here"))
+        .child(body)
+}
+
+/// One thing to build in a scenario: its name, whether it is done, what
+/// there is of it so far, and the page that builds it.
+pub(crate) struct Step {
+    pub name: &'static str,
+    pub done: bool,
+    pub so_far: String,
+    pub page: Option<Section>,
+}
+
+fn counted(count: usize, one: &str, many: &str) -> String {
+    match count {
+        0 => format!("No {many} yet"),
+        1 => format!("1 {one}"),
+        _ => format!("{count} {many}"),
+    }
+}
+
+/// The steps of a scenario in the order a designer builds them.
+pub(crate) fn steps(scene: &crate::model::Scenario) -> Vec<Step> {
+    let start = scene
+        .places
+        .iter()
+        .find(|place| place.id == scene.starting)
+        .map(|place| place.name.clone());
+    let named = !scene.title.trim().is_empty() && !scene.setup.trim().is_empty();
+    let cast = scene.people.len() + scene.threats.len();
+    let gear = scene.items.iter().filter(|item| item.is_gear()).count();
+    let items = scene.items.len() - gear;
+    vec![
+        Step {
+            name: "Name it and write how it opens",
+            done: named,
+            so_far: if named {
+                "Named, with an opening to read aloud".to_owned()
+            } else if scene.setup.trim().is_empty() {
+                "The opening is not written yet. It is on this page, below".to_owned()
+            } else {
+                "It has no title yet. It is on this page, below".to_owned()
+            },
+            page: None,
+        },
+        Step {
+            name: "Places",
+            done: start.is_some(),
+            so_far: match &start {
+                Some(name) => format!(
+                    "{}, starting at {name}",
+                    counted(scene.places.len(), "place", "places")
+                ),
+                None if scene.places.is_empty() => "No places yet".to_owned(),
+                None => format!(
+                    "{}, and no starting place yet",
+                    counted(scene.places.len(), "place", "places")
+                ),
+            },
+            page: Some(Section::Locations),
+        },
+        Step {
+            name: "People and threats",
+            done: cast > 0,
+            so_far: counted(cast, "person or threat", "people and threats"),
+            page: Some(Section::People),
+        },
+        Step {
+            name: "Items and gear",
+            done: !scene.items.is_empty(),
+            so_far: match (items, gear) {
+                (0, 0) => "No items or gear yet".to_owned(),
+                (_, 0) => counted(items, "item", "items"),
+                (0, _) => counted(gear, "piece of gear", "pieces of gear"),
+                _ => format!(
+                    "{} and {}",
+                    counted(items, "item", "items"),
+                    counted(gear, "piece of gear", "pieces of gear")
+                ),
+            },
+            // Gear has its own page, so a scenario with gear alone opens there.
+            page: Some(if items == 0 && gear > 0 {
+                Section::Weapons
+            } else {
+                Section::Items
+            }),
+        },
+        Step {
+            name: "Facts and aims",
+            done: !scene.aims.is_empty(),
+            so_far: if scene.aims.is_empty() {
+                "No aim yet, so the game has no way to end".to_owned()
+            } else {
+                format!(
+                    "{} and {}",
+                    counted(scene.facts.len(), "fact", "facts").to_lowercase(),
+                    counted(scene.aims.len(), "aim", "aims").to_lowercase()
+                )
+            },
+            page: Some(Section::Flow),
+        },
+        Step {
+            name: "Play it through",
+            done: false,
+            so_far: "Playtests show where players get stuck".to_owned(),
+            page: Some(Section::Stats),
+        },
+    ]
+}
+
+/// What to build, in order, with what is there so far and a way to each page.
+fn guide(body: El, s: &Studio, k: &Kit) -> El {
+    let Some(scene) = s.open_scenario() else {
+        return body;
+    };
+    let steps = steps(scene);
+    let next = steps.iter().position(|step| !step.done);
+    let mut list = col().w_full().min_w(0.0).key("scenario-guide");
+    for (index, step) in steps.iter().enumerate() {
+        let last = index + 1 == steps.len();
+        let mark = if step.done {
+            icon(k.glyph.check, 14.0).color(shell::bone())
+        } else {
+            text((index + 1).to_string())
+                .font(crate::parts::Type::Fine.style(k))
+                .color(crate::parts::ink(k))
+        };
+        let disc = row()
+            .w(26.0)
+            .h(26.0)
+            .min_w(26.0)
+            .center_y()
+            .justify_center()
+            .radius(13.0)
+            .border(1.0, crate::parts::ink(k))
+            .fill(if step.done {
+                crate::parts::ink(k)
+            } else {
+                rune::Color::TRANSPARENT
+            })
+            .child(mark);
+        let words = col()
+            .grow(1.0)
+            .min_w(0.0)
+            .gap(2.0)
+            .child(crate::parts::words(
+                k,
+                crate::parts::Type::Heading,
+                step.name,
+            ))
+            .child(crate::parts::quiet_words(
+                k,
+                crate::parts::Type::Body,
+                &step.so_far,
+            ));
+        let mut line = row()
+            .w_full()
+            .min_w(0.0)
+            .gap(14.0)
+            .py(12.0)
+            .center_y()
+            .key(format!("scenario-step-{index}"))
+            .label(format!(
+                "Step {}, {}. {}. {}",
+                index + 1,
+                step.name,
+                if step.done { "Done" } else { "To do" },
+                step.so_far
+            ))
+            .child(disc)
+            .child(words);
+        if !last {
+            line = line.border_sides([0.0, 0.0, 1.0, 0.0], crate::parts::line(k));
+        }
+        if let Some(page) = step.page {
+            let rank = if next == Some(index) && !last {
+                crate::parts::Rank::Main
+            } else {
+                crate::parts::Rank::Normal
+            };
+            let to = page.index();
+            line = line.child(crate::parts::button(
+                k,
+                rank,
+                if last { "Playtests" } else { "Open" },
+                format!("scenario-step-open-{index}"),
+                move |s: &mut Studio| s.set_section(to),
+            ));
+        }
+        list = list.child(line);
+    }
+    body.child(crate::paper::section_title(k, "What to build"))
+        .child(list)
+}
+
 fn opening(body: El, s: &Studio, k: &Kit, layer: &mut Vec<El>) -> El {
-    body.child(place_choice(k, s, layer, "Starting location", "starting"))
+    body.child(place_choice(k, s, layer, "Starting place", "starting"))
         .child(area(k, s, "Opening, read aloud", "setup"))
         .child(area(k, s, "Narration voice", "voice"))
 }
@@ -1654,7 +1929,7 @@ fn doors(mut column: El, s: &Studio, k: &Kit, layer: &mut Vec<El>, from: &str) -
         return column;
     }
     let from = from.to_string();
-    column.child(select(
+    let control = select(
         k,
         s,
         layer,
@@ -1668,7 +1943,8 @@ fn doors(mut column: El, s: &Studio, k: &Kit, layer: &mut Vec<El>, from: &str) -
                 s.dirty = true;
             })
         },
-    ))
+    );
+    column.child(Field::new().label("Connect to").control(control).build(k))
 }
 
 fn door_draft_keys(exit: &str) -> impl Iterator<Item = String> + '_ {
@@ -1872,7 +2148,7 @@ fn draft_select(
         .map(|edit| edit.text.as_str())
         .unwrap_or_default();
     let write = key.to_string();
-    select(
+    let control = select(
         k,
         s,
         layer,
@@ -1881,7 +2157,10 @@ fn draft_select(
         current,
         options,
         move |s, value| s.set_draft(&write, value),
-    )
+    );
+    // A choice in the panel shows its name above it, as a line or an area does.
+    // Pages that title their own choices call `select` and get it bare.
+    Field::new().label(label).control(control).build(k)
 }
 
 fn select(

@@ -1,0 +1,19 @@
+{
+  "scenario": "night-dock.yaml",
+  "ruleset": "tide-rules",
+  "seats": ["ada", "bram"],
+  "play": [
+    {"who": "ada", "path": "/api/examine", "body": {"feature": "crate"}},
+    {"who": "ada", "path": "/api/take", "body": {"item": "ledger"}},
+    {"who": "ada", "path": "/api/read", "body": {"item": "ledger"}},
+    {"who": "ada", "path": "/api/act", "body": {"type": "play", "procedure": "haul", "command_id": "haul-1"}},
+    {"who": "gm", "path": "/api/gm/act", "body": {"op": "note_save", "title": "Hooks", "body": "Mara is late."}},
+    {"who": "ada", "path": "/api/move", "body": {"location": "vault"}},
+    {"who": "bram", "path": "/api/act", "body": {"type": "play", "procedure": "signal", "command_id": "signal-1"}}
+  ],
+  "next": [
+    {"who": "gm", "path": "/api/gm/act", "body": {"op": "procedure_answer", "value": 4}},
+    {"who": "ada", "path": "/api/act", "body": {"type": "play", "procedure": "haul", "command_id": "haul-2"}}
+  ],
+  "then": {"/authored/tracks/0/current": 4, "/authored/tracks/1/current": 4}
+}

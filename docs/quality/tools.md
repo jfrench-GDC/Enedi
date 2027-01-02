@@ -37,11 +37,13 @@ Semgrep and markdownlint are optional later. They are not a reason to block a fe
 | Command | What a passing run means |
 | --- | --- |
 | `verify` | Acceptance, contrast, architecture, the tests of `tools/enedi-check`, `cargo test` for `core/`, and the website's browser tests passed. `just verify` is this bundle. `just check` is the fast `enedi-check` pass and is not this bundle. |
-| `verify-release` | Every stage that one computer can run passed: the three builds the browsers need, acceptance, contrast, architecture, the whole milestone gate (requirement 50's nine cases are in it), all browser tests, accessibility, and Studio's pictures. It takes about an hour. The Studio workflow builds and plays the packages on macOS and Windows, and the Quality workflow does not run this. |
+| `verify-release` | Every stage that one computer can run passed: the three builds the browsers need, the books of every release, acceptance, contrast, architecture, the whole milestone gate (requirement 50's nine cases are in it), all browser tests, accessibility, and Studio's pictures. It takes about an hour. The Studio workflow builds and plays the packages on macOS and Windows, and the Quality workflow does not run this. |
 | `verify-acceptance` | The quality unit tests, the acceptance register, and the contrast pairs |
 | `verify-engine` | `cargo test --locked` for `core/` |
 | `verify-browser` | `site.rs`, `axe.rs`, `banner.rs` and `drift.rs` in `e2e/`. The `live-tables` job runs `studio_pages.rs`, `desks_axe.rs` and `tables/` |
 | `verify-studio` | Studio's tests (`cargo enedi gate --studio`) |
+| `verify-older` | Every game and rulebook that a release shipped is ready to play on today's table host. It reads the release tags, so it needs a full clone. The `standards` job runs it. Saved games are `core/tests/kept_games.rs`; see [save-versions.md](../save-versions.md) |
+| `verify-regression` | Requirement 50's nine cases, CP-01 to CP-09, each ran at least one test and none failed. Run it on a milestone and copy the result into [release readiness](../release-readiness.md). The Tests workflow plays the same tests for every pull request |
 | `verify-architecture` | Studio and the website change no game and open no save, the core depends on no screen or sound crate, only the store's files write a campaign, and no crate that the port removed is back |
 | `verify-accessibility` | axe-core found no new fault on the player's desk, the same desk on a phone, the GM's desk and Studio. It reads what Studio mirrors for screen readers. Colours are on the canvas, where `contrast` checks the design's pairs |
 | `capture-studio` | Studio drew its 26 pages into `build/quality/studio` |
