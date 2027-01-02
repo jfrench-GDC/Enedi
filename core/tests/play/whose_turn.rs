@@ -302,3 +302,84 @@ fn a_turn_step_needs_turns_to_change() {
     let said = text(refused_publication(&broken));
     assert!(said.contains("choose what happens to the turn"), "{said}");
 }
+
+/// One main action a turn that has to be taken, a small one, and a loud one a round.
+fn duel() -> Value {
+    let mark = |id: &str| json!([{"op": "condition", "id": id, "duration": {"rounds": 1}}]);
+    let yes_or_no = json!([{"id": "yes", "label": "Yes", "value": true},
+        {"id": "no", "label": "No", "value": false}]);
+    let sure = json!([
+        {"op": "choice", "as": "sure", "prompt": "Sure?", "type": "boolean",
+            "options": yes_or_no},
+        branch(
+            ref_to("sure"),
+            mark("tired"),
+            json!([{"op": "cancel", "refund": ["cost"], "stop": true}])
+        ),
+    ]);
+    let rally = json!([{"op": "turn", "do": "more", "kind": "main"}]);
+    let mut made = book(
+        "duel",
+        json!([
+            action("lunge", sure, json!({})),
+            action("taunt", mark("tired"), json!({})),
+            action("roar", mark("tired"), json!({})),
+            action("rally", rally, json!({})),
+        ]),
+        json!({
+            "conditions": [{"id": "tired", "label": "Tired"}],
+            "turns": {
+                "phases": [{"id": "fight", "label": "Fight", "who": "each"},
+                    {"id": "rest", "label": "Rest", "who": "each", "actions": ["taunt"]}],
+                "kinds": [
+                    {"id": "main", "label": "Main", "actions": ["lunge"], "limit": 1, "must": true},
+                    {"id": "small", "label": "Small", "actions": ["taunt"], "limit": 2},
+                    {"id": "loud", "label": "Loud", "actions": ["roar"], "limit": 1, "per": "round"},
+                ],
+            },
+        }),
+    );
+    made["name"] = json!("Duel");
+    made
+}
+
+#[test]
+fn each_kind_of_action_runs_out_and_a_must_is_not_paid_by_another() {
+    let table = three_seats(&duel());
+    assert_eq!(table.blocked("end-turn", "ada"), "Take a Main first");
+    table.play("taunt", "ada", json!({}));
+    table.refuse("end-turn", "ada", json!({}));
+
+    // Calling the action off gives it back, and a restart does not.
+    table.play("lunge", "ada", json!({}));
+    table.reload();
+    table.answer("No", "ada");
+    assert_eq!(table.blocked("end-turn", "ada"), "Take a Main first");
+    table.play("lunge", "ada", json!({}));
+    table.answer("Yes", "ada");
+    table.reload();
+    assert_eq!(table.blocked("lunge", "ada"), "No Main left this turn");
+    table.refuse("lunge", "ada", json!({}));
+
+    // A rule gives one more, and what is free stays free.
+    table.play("rally", "ada", json!({}));
+    table.play("lunge", "ada", json!({}));
+    table.answer("Yes", "ada");
+    table.refuse("lunge", "ada", json!({}));
+    table.play("roar", "ada", json!({}));
+    table.play("end-turn", "ada", json!({}));
+    for seat in ["bo", "cy"] {
+        table.play("lunge", seat, json!({}));
+        table.answer("Yes", seat);
+        table.play("end-turn", seat, json!({}));
+    }
+
+    // In a phase without it the must is not asked for. The loud one waits for
+    // the next round, and the small one for no more than the next turn.
+    assert_eq!(table.blocked("taunt", "ada"), "");
+    for seat in ["ada", "bo", "cy"] {
+        table.play("end-turn", seat, json!({}));
+    }
+    assert_eq!(table.blocked("roar", "ada"), "");
+    table.proof();
+}

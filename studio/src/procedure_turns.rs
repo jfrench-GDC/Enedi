@@ -19,6 +19,7 @@ const WHO: &[(&str, &str)] = &[
 const TURNS: &[(&str, &str)] = &[
     ("again", "Give another turn"),
     ("skip", "Miss the next turn"),
+    ("more", "Get more actions of a kind"),
     ("end_phase", "End the phase after this turn"),
     ("end_round", "End the round after this turn"),
 ];
@@ -221,24 +222,67 @@ impl Editor<'_> {
     }
 
     pub(super) fn turn_does(&self, site: &Site, step: &Value, label: &str) -> El {
+        let mut kinds = Vec::new();
+        let turns = self.doc.get("turns").unwrap_or(&Value::Null);
+        for row in turns["kinds"].as_array().into_iter().flatten() {
+            let id = pid(row).to_owned();
+            kinds.push((id.clone(), row["label"].as_str().unwrap_or(&id).to_owned()));
+        }
+        let mut offered = choices(TURNS);
+        let does = through(step, "do");
+        if kinds.is_empty() && does != "more" {
+            // The Turns page has no kinds of action yet, so there is none to give.
+            offered.retain(|(id, _)| id != "more");
+        }
+        let first = kinds.first().map(|(id, _)| id.clone()).unwrap_or_default();
         let place = site.clone();
-        chooser(
+        let panel = column().child(chooser(
             self.s,
             self.k,
             &site.key("do"),
             label,
-            &choices(TURNS),
-            through(step, "do"),
+            &offered,
+            does,
             move |s, does| {
                 place.edit(s, |step| {
                     step["do"] = json!(does);
+                    for key in ["kind", "amount"] {
+                        step.as_object_mut().map(|row| row.remove(key));
+                    }
+                    if does == "more" {
+                        step["kind"] = json!(first);
+                    }
                     if does.starts_with("end") {
                         // A phase or a round ends for everybody.
                         step.as_object_mut().map(|row| row.remove("target"));
                     }
                 })
             },
-        )
+        ));
+        if does != "more" {
+            return panel;
+        }
+        let (place, count) = (site.clone(), site.clone());
+        let amount = step["amount"]["lit"].as_i64().unwrap_or(1);
+        panel
+            .child(chooser(
+                self.s,
+                self.k,
+                &site.key("kind"),
+                "Which kind",
+                &kinds,
+                through(step, "kind"),
+                move |s, kind| place.put(s, "kind", json!(kind)),
+            ))
+            .child(pickers::number(
+                self.k,
+                self.s,
+                &site.key("amount"),
+                "How many more",
+                amount,
+                1..=9,
+                move |s, n| count.put(s, "amount", json!({"lit": n})),
+            ))
     }
 
     /// Whose turn a step changes, where it is about one seat's.

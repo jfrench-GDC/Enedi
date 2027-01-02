@@ -3421,6 +3421,7 @@ pub(crate) fn step_sentence(step: &Value) -> String {
         "unlock" => "Unlock an ability".into(),
         "turn" => match step["do"].as_str().unwrap_or("") {
             "skip" => "Miss the next turn".into(),
+            "more" => "Get more actions of a kind".into(),
             "end_phase" => "End the phase after this turn".into(),
             "end_round" => "End the round after this turn".into(),
             _ => "Give another turn".into(),

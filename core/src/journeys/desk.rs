@@ -390,7 +390,7 @@ impl Desk {
         }
         if matches!(action, "end-turn" | "pass-turn") {
             let mut command = json!({"schema": 1, "type": "end_turn", "actor": actor, "facts": facts,
-                "view": {"seats": self.view(actor)["seats"]}});
+                "view": self.view(actor)});
             if action == "pass-turn" {
                 command["pass"] = json!(true);
             }

@@ -17,6 +17,142 @@ const ORDER: &[(&str, &str)] = &[
     ("low", "Lowest number first"),
 ];
 
+/// When a phase of turns is over.
+const UNTIL: &[(&str, &str)] = &[
+    ("", "Each player has had a turn"),
+    ("passed", "Every player has passed"),
+    ("in_a_row", "All pass one after another"),
+];
+
+/// When the count of a kind of action starts again.
+const SPANS: &[(&str, &str)] = &[
+    ("turn", "Each turn"),
+    ("phase", "Each phase"),
+    ("round", "Each round"),
+];
+
+/// Buttons for one choice out of a few. The first one is kept as no value.
+fn one_of(
+    k: &Kit,
+    label: &str,
+    path: &str,
+    rows: &'static [(&'static str, &'static str)],
+    now: &str,
+) -> El {
+    let mut line = row().w_full().gap(6.0).flex_wrap();
+    for (at, (id, name)) in rows.iter().enumerate() {
+        let to = path.to_string();
+        let on = *id == now || (at == 0 && now.is_empty());
+        let part = if id.is_empty() { "once" } else { id };
+        line = line.child(press(
+            k,
+            name,
+            format!("{}-{part}", key_of(path)),
+            on,
+            move |s| write(s, &to, (at > 0).then(|| json!(id))),
+        ));
+    }
+    col()
+        .w_full()
+        .gap(6.0)
+        .child(paper::label(k, label))
+        .child(line)
+}
+
+/// Add an action to a list, or take it out. An empty list is not kept.
+fn toggle(held: &[String], id: &str) -> Option<Value> {
+    let mut next = held.to_vec();
+    match next.iter().position(|row| row == id) {
+        Some(at) => drop(next.remove(at)),
+        None => next.push(id.to_string()),
+    }
+    (!next.is_empty()).then(|| json!(next))
+}
+
+fn ids(rows: &Value) -> Vec<String> {
+    let rows = rows_of(rows).filter_map(Value::as_str);
+    rows.map(str::to_string).collect()
+}
+
+fn kinds(s: &Studio) -> Vec<Value> {
+    let rows = read(s, "turns/kinds");
+    rows.as_array().cloned().unwrap_or_default()
+}
+
+/// One kind of action: which ones are of it, how many, and whether one is a must.
+fn kind(s: &Studio, k: &Kit, rows: &[Value], at: usize, open: &[(String, String)]) -> El {
+    let (kind, path) = (&rows[at], format!("turns/kinds/{at}"));
+    let name = kind["label"].as_str().unwrap_or("");
+    let chosen = ids(&kind["actions"]);
+    // An action has one kind, so those of another are not offered here.
+    let others: Vec<String> = (rows.iter().enumerate())
+        .filter(|(other, _)| *other != at)
+        .flat_map(|(_, row)| ids(&row["actions"]))
+        .collect();
+    let free = open.iter().filter(|(id, _)| !others.contains(id));
+    let free: Vec<(String, String)> = free.cloned().collect();
+    let (to, held) = (format!("{path}/actions"), chosen.clone());
+    let (limit, must) = (format!("{path}/limit"), format!("{path}/must"));
+    let on = kind["must"] == true;
+    pickers::card(k, name, &key_of(&path))
+        .child(typed(s, k, &format!("{path}/label"), "Name", name))
+        .child(chips(
+            k,
+            &to.clone(),
+            "Actions of this kind",
+            &free,
+            &chosen,
+            "Every player action has a kind already.",
+            move |s, id| write(s, &to, toggle(&held, id)),
+        ))
+        .child(pickers::number_opt(
+            k,
+            s,
+            &key_of(&limit.clone()),
+            "How many a player can take (empty for no limit)",
+            kind["limit"].as_i64(),
+            0..=99,
+            true,
+            move |s, n| write(s, &limit, n.map(|n| json!(n))),
+        ))
+        .child(one_of(
+            k,
+            "The count starts again",
+            &format!("{path}/per"),
+            SPANS,
+            kind["per"].as_str().unwrap_or(""),
+        ))
+        .child(pickers::switch(
+            k,
+            "A player has to take one before ending a turn",
+            &key_of(&must),
+            on,
+            move |s| write(s, &must, (!on).then(|| json!(true))),
+        ))
+        .child(press(
+            k,
+            &format!("Remove {name}"),
+            format!("{}-remove", key_of(&path)),
+            false,
+            move |s| {
+                let mut rows = kinds(s);
+                if at < rows.len() {
+                    rows.remove(at);
+                    let rows = (!rows.is_empty()).then(|| json!(rows));
+                    rewrite(s, "turns/kinds", rows);
+                }
+            },
+        ))
+}
+
+fn add_kind(s: &mut Studio) {
+    let mut rows = kinds(s);
+    let id = fresh(&rows, "kind");
+    let label = format!("Kind {}", rows.len() + 1);
+    rows.push(json!({"id": id, "label": label, "limit": 1}));
+    rewrite(s, "turns/kinds", Some(json!(rows)));
+}
+
 fn phases(s: &Studio) -> Vec<Value> {
     let rows = read(s, "turns/phases");
     rows.as_array().cloned().unwrap_or_default()
@@ -149,18 +285,15 @@ fn card(
         .child(acts);
     if who != "everyone" {
         body = body.child(order(s, k, doc, phase, &path));
-        let (to, on) = (format!("{path}/until"), phase["until"] == "passed");
-        body = body.child(pickers::switch(
+        body = body.child(one_of(
             k,
-            "Go round until every player has passed",
-            &key_of(&to),
-            on,
-            move |s| write(s, &to, (!on).then(|| json!("passed"))),
+            "It is over when",
+            &format!("{path}/until"),
+            UNTIL,
+            phase["until"].as_str().unwrap_or(""),
         ));
     }
-    let chosen: Vec<String> = rows_of(&phase["actions"])
-        .filter_map(|row| row.as_str().map(str::to_string))
-        .collect();
+    let chosen = ids(&phase["actions"]);
     let (to, held) = (format!("{path}/actions"), chosen.clone());
     body = body
         .child(chips(
@@ -170,14 +303,7 @@ fn card(
             open,
             &chosen,
             "No player actions yet. Add one on the Engine page.",
-            move |s, id| {
-                let mut next = held.clone();
-                match next.iter().position(|row| row == id) {
-                    Some(at) => drop(next.remove(at)),
-                    None => next.push(id.to_string()),
-                }
-                write(s, &to, (!next.is_empty()).then(|| json!(next)));
-            },
+            move |s, id| write(s, &to, toggle(&held, id)),
         ))
         .child(paper::support(
             k,
@@ -234,5 +360,26 @@ pub(super) fn page(s: &Studio, k: &Kit, doc: &Value) -> El {
     for at in 0..rows.len() {
         body = body.child(card(s, k, doc, &rows, at, &open));
     }
-    body.child(press(k, "Add a phase", "play-turns-add", true, add))
+    body = body.child(press(k, "Add a phase", "play-turns-add", true, add));
+    if rows.is_empty() {
+        return body;
+    }
+    let rows = kinds(s);
+    body = body.child(paper::label(k, "Kinds of action"));
+    if rows.is_empty() {
+        body = body.child(paper::support(
+            k,
+            "A player can take as many actions as they like in a turn. Add a kind to set a limit, such as one main action and one small one.",
+        ));
+    }
+    for at in 0..rows.len() {
+        body = body.child(kind(s, k, &rows, at, &open));
+    }
+    body.child(press(
+        k,
+        "Add a kind of action",
+        "play-turns-kinds-add",
+        rows.is_empty(),
+        add_kind,
+    ))
 }

@@ -80,7 +80,8 @@ fn a_phase_goes_by_a_number_until_all_have_passed() {
     a.click("play-turns-phases-0-order-rotate");
     assert_eq!(a.doc()["turns"]["phases"][0]["order"], "rotate");
     by_keyboard(&mut a, "play-turns-phases-0-order-low");
-    a.click("play-turns-phases-0-until");
+    a.click("play-turns-phases-0-until-in_a_row");
+    a.click("play-turns-phases-0-until-passed");
     a.shot(1280, 1000, "/tmp/whose-turn-order.png");
     let phase = a.doc()["turns"]["phases"][0].clone();
     assert_eq!(
@@ -154,4 +155,45 @@ fn a_blank_book_gives_a_turn_and_takes_one_away() {
     a.click("play-offer-end-turn");
     assert!(blocked(&mut a, "bo"), "{}", told(&a));
     assert!(told(&a).contains("It is Ada's turn"), "{}", told(&a));
+}
+
+#[test]
+fn a_blank_book_limits_a_kind_of_action_and_makes_one_a_must() {
+    let mut a = super::who_answers::asking();
+    for key in ["add-step", "add-step/adjust"] {
+        super::super::click(&mut a.0, &format!("w3-asking-action-1/{key}"));
+        settle(&mut a.0);
+    }
+    a.0.set_viewport(VIEW, 1.0);
+    a.0.state.show_engine_values();
+    a.0.state.inspector.set_open(false);
+    a.0.invalidate();
+    settle(&mut a.0);
+    a.tab("play");
+    a.topic("turns");
+    a.click("play-turns-add");
+    by_keyboard(&mut a, "play-turns-kinds-add");
+    a.words("play-turns-kinds-0-label", "Main");
+    by_keyboard(&mut a, "play-turns-kinds-0-actions-action-1");
+    a.click("play-turns-kinds-0-per-round");
+    a.click("play-turns-kinds-0-per-turn");
+    a.click("play-turns-kinds-0-must");
+    a.shot(1280, 1400, "/tmp/whose-turn-kinds.png");
+    assert_eq!(
+        a.doc()["turns"]["kinds"],
+        json!([{"id": "kind", "label": "Main", "limit": 1, "actions": ["action-1"], "must": true}])
+    );
+    let saved = save_book(a.0.state.open_book_doc().unwrap());
+    assert_eq!(saved["compiled"]["ok"], true, "{}", saved["compiled"]);
+    a.topic("try");
+    a.click("play-try-start");
+    assert!(blocked(&mut a, "ada"), "{}", told(&a));
+    assert!(told(&a).contains("Take a Main first"), "{}", told(&a));
+    a.click("play-offer-action-1");
+    a.click("play-offer-action-1");
+    assert!(told(&a).contains("No Main left this turn"), "{}", told(&a));
+    assert!(!blocked(&mut a, "ada"), "{}", told(&a));
+    a.topic("turns");
+    a.click("play-turns-kinds-0-remove");
+    assert!(a.doc()["turns"]["kinds"].is_null());
 }

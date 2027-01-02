@@ -1598,6 +1598,9 @@ fn walk_steps(
                     diags.push(diag(&format!("{at}.target"), text));
                 }
             }
+            "turn" if step["amount"].is_object() => {
+                value_type(&step["amount"], env, &format!("{at}.amount"), diags);
+            }
             "reroll" => {
                 value_type(
                     &serde_json::json!({"read": step.get("roll"), "reading": "sum"}),
@@ -2153,7 +2156,7 @@ pub fn step_keys(op: &str) -> Vec<&'static str> {
         "advance" => &["track", "amount", "target"],
         "unlock" => &["ability", "target"],
         "target" => &["who", "of"],
-        "turn" => &["do", "target"],
+        "turn" => &["do", "target", "kind", "amount"],
         "reroll" => &["roll", "count", "indices", "success_at", "sides"],
         _ => &[],
     };

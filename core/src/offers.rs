@@ -302,11 +302,17 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
             .as_ref()
             .and_then(|now| now.waits(&actor, &view["seats"]));
         let closes = |pass| turn.clone().is_none_or(|now| now.end(&actor, pass).1 > 0);
-        let blocked = |pass| {
+        let blocked = |pass: bool| {
             if pending.is_some() {
                 TURN_BLOCKED.to_string()
             } else if let Some(waits) = &waits {
                 waits.clone()
+            } else if let Some(owed) = turn
+                .as_ref()
+                .filter(|_| !pass)
+                .and_then(|now| owed(view, &actor, now))
+            {
+                owed
             } else if closes(pass) && crate::journeys::offer::foe_waits(view) {
                 crate::executor::FOE_WAITS.to_string()
             } else {
@@ -319,6 +325,18 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
         }
     }
     Ok(actions)
+}
+
+/// What this seat must do before its turn is over, if the rules let it.
+pub(crate) fn owed(view: &Value, actor: &str, now: &crate::turns::Now<'_>) -> Option<String> {
+    now.owes(actor, |id| {
+        let mut rows = view["procedures"].as_array().into_iter().flatten();
+        rows.find(|row| row["id"] == id).is_some_and(|row| {
+            let target = target_use(view, row);
+            let aims = !target.another || !aimable(view, row, target.audience).is_empty();
+            aims && matches!(blocked(view, actor, row), Ok(reason) if reason.is_empty())
+        })
+    })
 }
 
 /// Who an action may aim at.

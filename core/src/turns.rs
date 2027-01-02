@@ -9,6 +9,9 @@
 //! the last phase is over a new round begins, and what lasts for rounds counts down.
 //! A `turn` step gives a seat another turn, takes its next one away, or ends the
 //! phase or the round once the turn being played is over.
+//! `turns.kinds` sorts actions into kinds, such as a main and a bonus one. A kind
+//! can have a limit for each turn, phase or round, and one that must be taken
+//! before the turn is over. An action of no kind is free.
 //! A book with no `turns` plays as it always has.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -18,15 +21,20 @@ use serde_json::{json, Value};
 use crate::seats;
 
 /// The fields of `turns`, and of one phase.
-pub const TURN_KEYS: [&str; 1] = ["phases"];
+pub const TURN_KEYS: [&str; 2] = ["phases", "kinds"];
 pub const PHASE_KEYS: [&str; 6] = ["id", "label", "who", "actions", "order", "until"];
+pub const KIND_KEYS: [&str; 6] = ["id", "label", "actions", "limit", "per", "must"];
+/// When what a player has used of a kind starts again.
+pub const SPANS: [&str; 3] = ["turn", "phase", "round"];
+/// A phase that goes round ends when everyone is out, or when all pass in a row.
+pub const UNTILS: [&str; 2] = ["passed", "in_a_row"];
 /// Who acts in a phase: one seat after another, or all of them.
 pub const ACTS: [&str; 2] = ["each", "everyone"];
 /// Orders that only need to know how the seats sit. Another is `{"by": number}`.
 pub const ORDERS: [&str; 2] = ["reverse", "rotate"];
 
 /// What a `turn` step can do. The first two are about one seat.
-pub const DOES: [&str; 4] = ["again", "skip", "end_phase", "end_round"];
+pub const DOES: [&str; 5] = ["again", "skip", "more", "end_phase", "end_round"];
 
 /// Where a table stands in its round.
 #[derive(Clone, Debug, PartialEq)]
@@ -51,8 +59,32 @@ pub struct Now<'a> {
     skip: Vec<String>,
     /// What is over once a seat ends its turn: the `phase` or the whole `round`.
     stop: BTreeMap<String, String>,
+    kinds: &'a [Value],
+    /// How often each seat used a kind, and how much more of it a rule gave.
+    used: Counts,
+    more: Counts,
     /// Rounds that were over because seats left, and are not counted yet.
     owed: u64,
+}
+
+/// A number for each kind and seat.
+type Counts = BTreeMap<String, BTreeMap<String, i64>>;
+
+fn counts(kept: &Value) -> Counts {
+    serde_json::from_value(kept.clone()).unwrap_or_default()
+}
+
+fn count(rows: &Counts, kind: &str, seat: &str) -> i64 {
+    rows.get(kind)
+        .and_then(|row| row.get(seat))
+        .copied()
+        .unwrap_or(0)
+}
+
+fn label(row: &Value) -> &str {
+    let id = row["id"].as_str().unwrap_or("");
+    let label = row["label"].as_str();
+    label.filter(|text| !text.trim().is_empty()).unwrap_or(id)
 }
 
 fn names(rows: &Value) -> Vec<String> {
@@ -62,6 +94,11 @@ fn names(rows: &Value) -> Vec<String> {
 
 fn phases(document: &Value) -> &[Value] {
     let rows = document["turns"]["phases"].as_array();
+    rows.map_or(&[], Vec::as_slice)
+}
+
+fn kinds(document: &Value) -> &[Value] {
+    let rows = document["turns"]["kinds"].as_array();
     rows.map_or(&[], Vec::as_slice)
 }
 
@@ -100,6 +137,9 @@ pub fn now<'a>(book: &'a Value, seating: &Value, seats: &[String]) -> Option<Now
         extra: names(&kept["extra"]),
         skip: names(&kept["skip"]),
         stop: serde_json::from_value(kept["stop"].clone()).unwrap_or_default(),
+        kinds: kinds(book),
+        used: counts(&kept["used"]),
+        more: counts(&kept["more"]),
         owed: seating["turn"]["owed"].as_u64().unwrap_or(0),
     };
     now.up = now.up.filter(|seat| now.order.contains(seat));
@@ -153,8 +193,9 @@ impl Now<'_> {
     }
 
     /// Do what a `turn` step says, and give back what the table keeps.
-    pub fn give(mut self, does: &str, seat: &str) -> Result<Value, String> {
-        let about = matches!(does, "again" | "skip");
+    pub fn give(mut self, step: &Value, seat: &str, amount: i64) -> Result<Value, String> {
+        let does = step["do"].as_str().unwrap_or("");
+        let about = matches!(does, "again" | "skip" | "more");
         if about && !self.order.iter().any(|name| name == seat) {
             return Err("Only a player can gain or miss a turn".into());
         }
@@ -166,6 +207,11 @@ impl Now<'_> {
                 stop.or_insert_with(|| "phase".into());
             }
             "end_round" => drop(self.stop.insert(seat.to_string(), "round".into())),
+            "more" => {
+                let kind = step["kind"].as_str().unwrap_or("").to_string();
+                let held = self.more.entry(kind).or_default();
+                *held.entry(seat.to_string()).or_default() += amount;
+            }
             _ => return Err("Choose what happens to the turn".into()),
         }
         Ok(self.kept())
@@ -194,7 +240,58 @@ impl Now<'_> {
 
     /// Whether this phase goes round until every player has passed.
     pub fn passes(&self) -> bool {
-        self.phase["until"] == "passed" && self.phase["who"] != "everyone"
+        !self.phase["until"].is_null() && self.phase["who"] != "everyone"
+    }
+
+    fn kind_of(&self, action: &str) -> Option<&Value> {
+        let has = |row: &&Value| names(&row["actions"]).iter().any(|id| id == action);
+        self.kinds.iter().find(has)
+    }
+
+    /// How much of a kind a seat has left, where there is a limit.
+    fn left_of(&self, kind: &Value, seat: &str) -> Option<i64> {
+        let id = kind["id"].as_str().unwrap_or("");
+        let limit = kind["limit"].as_i64()?;
+        Some(limit + count(&self.more, id, seat) - count(&self.used, id, seat))
+    }
+
+    /// This seat takes an action, or takes it back.
+    pub fn take(mut self, seat: &str, action: &str, by: i64) -> Option<Value> {
+        let id = self.kind_of(action)?["id"].as_str()?.to_string();
+        let held = self.used.entry(id).or_default();
+        let held = held.entry(seat.to_string()).or_default();
+        *held = (*held + by).max(0);
+        Some(self.kept())
+    }
+
+    /// What this seat has to do before its turn is over, if it can do it.
+    pub fn owes(&self, seat: &str, can: impl Fn(&str) -> bool) -> Option<String> {
+        if !self.acting().contains(&seat) {
+            return None;
+        }
+        let here = names(&self.phase["actions"]);
+        let owed = self.kinds.iter().find(|kind| {
+            kind["must"] == true
+                && count(&self.used, kind["id"].as_str().unwrap_or(""), seat) == 0
+                && (names(&kind["actions"]).iter())
+                    .any(|id| (here.is_empty() || here.contains(id)) && can(id))
+        })?;
+        Some(format!("Take a {} first", label(owed)))
+    }
+
+    /// Start a kind's count again where its turn, phase or round is over.
+    fn start_again(&mut self, spans: &[&str], seat: Option<&str>) {
+        for kind in self.kinds {
+            let per = kind["per"].as_str().unwrap_or("turn");
+            let Some(id) = kind["id"].as_str().filter(|_| spans.contains(&per)) else {
+                continue;
+            };
+            for rows in [&mut self.used, &mut self.more] {
+                if let Some(row) = rows.get_mut(id) {
+                    row.retain(|name, _| seat.is_some_and(|seat| seat != name));
+                }
+            }
+        }
     }
 
     fn left(&self) -> impl Iterator<Item = &String> {
@@ -216,11 +313,7 @@ impl Now<'_> {
     }
 
     pub fn phase(&self) -> &str {
-        let id = self.phase["id"].as_str().unwrap_or("");
-        self.phase["label"]
-            .as_str()
-            .filter(|label| !label.trim().is_empty())
-            .unwrap_or(id)
+        label(self.phase)
     }
 
     /// Why this seat may not end its turn or act at all, if it may not.
@@ -244,9 +337,14 @@ impl Now<'_> {
         if let Some(reason) = self.waits(seat, names) {
             return Some(reason);
         }
-        let allowed = self.phase["actions"].as_array()?;
-        (!allowed.iter().any(|id| id == action))
-            .then(|| format!("Not in the {} phase", self.phase()))
+        let allowed = self.phase["actions"].as_array();
+        if allowed.is_some_and(|rows| !rows.iter().any(|id| id == action)) {
+            return Some(format!("Not in the {} phase", self.phase()));
+        }
+        let kind = self.kind_of(action)?;
+        let per = kind["per"].as_str().unwrap_or("turn");
+        (self.order.iter().any(|name| name == seat) && self.left_of(kind, seat)? <= 0)
+            .then(|| format!("No {} left this {per}", label(kind)))
     }
 
     /// This seat has finished, or passes. What the table keeps, and how many
@@ -259,11 +357,18 @@ impl Now<'_> {
         };
         let stop = self.stops(&seat);
         let given = self.up.take().is_some();
-        match pass && self.passes() {
-            true => self.passed.push(seat),
-            // A turn on top of their own leaves their own as it was.
-            false if given => {}
-            false => self.done.push(seat),
+        self.start_again(&["turn"], Some(&seat));
+        let in_a_row = self.phase["until"] == "in_a_row";
+        let passes = pass && self.passes();
+        if in_a_row && !passes {
+            self.passed.clear();
+        }
+        // A turn on top of their own leaves their own as it was.
+        if !given && (in_a_row || !passes) {
+            self.done.push(seat.clone());
+        }
+        if passes {
+            self.passed.push(seat);
         }
         let began = self.round;
         match stop.as_deref() {
@@ -358,7 +463,9 @@ impl Now<'_> {
         if round || self.at >= self.rows.len() {
             self.at = 0;
             self.round += 1;
+            self.start_again(&["round"], None);
         }
+        self.start_again(&["turn", "phase"], None);
         self.phase = &self.rows[self.at];
         self.order = order(self.phase, &self.seats, self.round, &Value::Null);
     }
@@ -383,6 +490,13 @@ impl Now<'_> {
         if self.owed > 0 {
             kept["owed"] = json!(self.owed);
         }
+        for (key, rows) in [("used", &self.used), ("more", &self.more)] {
+            let rows = rows.iter().filter(|(_, row)| !row.is_empty());
+            let rows: Value = rows.map(|(id, row)| (id.clone(), json!(row))).collect();
+            if rows.as_object().is_some_and(|rows| !rows.is_empty()) {
+                kept[key] = rows;
+            }
+        }
         if !self.ranked.is_null() {
             kept["order"] = self.ranked.clone();
         }
@@ -403,8 +517,15 @@ impl Now<'_> {
                 format!("{} to finish", names.join(", "))
             }
         };
-        json!({"round": self.round, "phase": self.phase(), "acting": who,
-            "says": format!("Round {} · {} · {whose}", self.round, self.phase())})
+        let mut says = format!("Round {} · {} · {whose}", self.round, self.phase());
+        if let (false, [seat]) = (self.phase["who"] == "everyone", acting.as_slice()) {
+            for kind in self.kinds {
+                if let Some(left) = self.left_of(kind, seat) {
+                    says += &format!(" · {}: {} left", label(kind), left.max(0));
+                }
+            }
+        }
+        json!({"round": self.round, "phase": self.phase(), "acting": who, "says": says})
     }
 }
 
@@ -417,19 +538,25 @@ fn name_of<'a>(seat: &'a str, names: &'a Value) -> &'a str {
 
 /// What is wrong with the steps that change a turn, and where.
 pub fn step_faults(document: &Value) -> Vec<(String, &'static str)> {
-    fn walk(used: bool, steps: &Value, path: &str, out: &mut Vec<(String, &'static str)>) {
+    fn walk(document: &Value, steps: &Value, path: &str, out: &mut Vec<(String, &'static str)>) {
         for (index, step) in steps.as_array().into_iter().flatten().enumerate() {
             let at = format!("{path}.{index}");
             if step["op"] == "turn" {
                 if !step["do"].as_str().is_some_and(|does| DOES.contains(&does)) {
                     out.push((format!("{at}.do"), "choose what happens to the turn"));
                 }
-                if !used {
+                let listed = kinds(document)
+                    .iter()
+                    .any(|kind| kind["id"] == step["kind"]);
+                if step["do"] == "more" && !listed {
+                    out.push((format!("{at}.kind"), "choose a kind of action"));
+                }
+                if !used(document) {
                     out.push((at.clone(), "add a phase on the Turns page first"));
                 }
             }
             for key in ["steps", "then", "else"] {
-                walk(used, &step[key], &format!("{at}.{key}"), out);
+                walk(document, &step[key], &format!("{at}.{key}"), out);
             }
         }
     }
@@ -437,7 +564,7 @@ pub fn step_faults(document: &Value) -> Vec<(String, &'static str)> {
     for row in document["procedures"].as_array().into_iter().flatten() {
         let id = row["id"].as_str().unwrap_or("?");
         let path = format!("procedures.{id}.steps");
-        walk(used(document), &row["steps"], &path, &mut out);
+        walk(document, &row["steps"], &path, &mut out);
     }
     out
 }
@@ -482,7 +609,8 @@ pub fn faults(document: &Value, actions: &BTreeSet<String>) -> Vec<(String, &'st
             fault(format!("{at}.order"), "choose the order players act in");
         }
         let until = &phase["until"];
-        if !until.is_null() && (until != "passed" || phase["who"] == "everyone") {
+        let listed = until.as_str().is_some_and(|until| UNTILS.contains(&until));
+        if !until.is_null() && (!listed || phase["who"] == "everyone") {
             fault(
                 format!("{at}.until"),
                 "only a phase with one player after another can go round until all have passed",
@@ -504,6 +632,48 @@ pub fn faults(document: &Value, actions: &BTreeSet<String>) -> Vec<(String, &'st
                     format!("{at}.actions.{n}"),
                     "choose an action players can take",
                 );
+            }
+        }
+    }
+    let (mut seen, mut sorted) = (BTreeSet::new(), BTreeSet::new());
+    for (index, kind) in kinds(document).iter().enumerate() {
+        let at = format!("turns.kinds.{index}");
+        for key in kind.as_object().into_iter().flatten().map(|(key, _)| key) {
+            if !KIND_KEYS.contains(&key.as_str()) {
+                fault(format!("{at}.{key}"), "a kind of action has no such field");
+            }
+        }
+        let id = kind["id"].as_str().unwrap_or("").trim();
+        if id.is_empty() || !seen.insert(id) {
+            fault(format!("{at}.id"), "each kind needs an id of its own");
+        }
+        let limit = &kind["limit"];
+        if !limit.is_null() && !limit.as_i64().is_some_and(|n| (0..=99).contains(&n)) {
+            fault(format!("{at}.limit"), "a limit is a whole number, 0 to 99");
+        }
+        let per = &kind["per"];
+        if !per.is_null() && !per.as_str().is_some_and(|per| SPANS.contains(&per)) {
+            fault(format!("{at}.per"), "start again each turn, phase or round");
+        }
+        if !kind["must"].is_null() && !kind["must"].is_boolean() {
+            fault(format!("{at}.must"), "choose yes or no");
+        }
+        if kind["must"] == true && limit == 0 {
+            fault(
+                format!("{at}.must"),
+                "a kind nobody can take cannot be a must",
+            );
+        }
+        let rows = kind["actions"].as_array();
+        if rows.is_none_or(Vec::is_empty) {
+            fault(format!("{at}.actions"), "choose an action of this kind");
+        }
+        for (n, id) in rows.into_iter().flatten().enumerate() {
+            if !id.as_str().is_some_and(|id| actions.contains(id)) {
+                let at = format!("{at}.actions.{n}");
+                fault(at, "choose an action players can take");
+            } else if !sorted.insert(id.to_string()) {
+                fault(format!("{at}.actions.{n}"), "an action has one kind");
             }
         }
     }
@@ -631,7 +801,7 @@ mod tests {
         let seats = seats();
         let give = |kept: &Value, does: &str, seat: &str| {
             let now = now(&book, kept, &seats).unwrap();
-            json!({"turn": now.give(does, seat).unwrap()})
+            json!({"turn": now.give(&json!({"do": does}), seat, 1).unwrap()})
         };
         let end = |kept: &Value, seat: &str| {
             let now = now(&book, kept, &seats).unwrap();
@@ -670,7 +840,7 @@ mod tests {
         let mut kept = json!({});
         for _ in 0..2 {
             let now = now(&book, &kept, &alone).unwrap();
-            kept = json!({"turn": now.give("skip", "ada").unwrap()});
+            kept = json!({"turn": now.give(&json!({"do": "skip"}), "ada", 1).unwrap()});
         }
         let now = now(&book, &kept, &alone).unwrap();
         let (turn, over) = now.end("ada", false);
@@ -680,7 +850,82 @@ mod tests {
 
     fn now_refuses(book: &Value, seats: &[String]) -> bool {
         let open = || now(book, &Value::Null, seats).unwrap();
-        open().give("skip", "goblin").is_err() && open().give("dance", "ada").is_err()
+        let give = |does: &str, seat| open().give(&json!({"do": does}), seat, 1);
+        give("skip", "goblin").is_err() && give("dance", "ada").is_err()
+    }
+
+    #[test]
+    fn a_kind_of_action_runs_out_and_starts_again_when_its_time_is_over() {
+        let mut book = json!({"turns": {
+            "phases": [{"id": "one", "who": "each"}, {"id": "two", "who": "each"}],
+            "kinds": [
+                {"id": "main", "label": "Main action", "actions": ["hit"], "limit": 1, "must": true},
+                {"id": "big", "actions": ["roar"], "limit": 1, "per": "round"}]}});
+        let seats = vec!["ada".to_string()];
+        let can = BTreeSet::from(["hit".to_string(), "roar".to_string()]);
+        assert!(faults(&book, &can).is_empty());
+        let mut kept = json!({});
+        let none = &Value::Null;
+        for (does, refused) in [
+            ("hit", "No Main action left this turn"),
+            ("roar", "No big left this round"),
+        ] {
+            let open = now(&book, &kept, &seats).unwrap();
+            assert_eq!(open.owes("ada", |_| true).is_some(), does == "hit");
+            assert_eq!(
+                open.owes("ada", |id| id != "hit"),
+                None,
+                "it cannot be taken"
+            );
+            kept = json!({"turn": open.take("ada", does, 1).unwrap()});
+            let open = now(&book, &kept, &seats).unwrap();
+            assert_eq!(open.refuses("ada", does, none).unwrap(), refused);
+        }
+        let open = now(&book, &kept, &seats).unwrap();
+        let more = open
+            .give(&json!({"do": "more", "kind": "main"}), "ada", 1)
+            .unwrap();
+        let open = now(&book, &json!({"turn": more}), &seats)
+            .unwrap()
+            .shown(none);
+        assert!(open["says"]
+            .as_str()
+            .unwrap()
+            .ends_with("Main action: 1 left · big: 0 left"));
+        for (phase, big) in [("two", false), ("one", true)] {
+            kept = json!({"turn": now(&book, &kept, &seats).unwrap().end("ada", false).0});
+            let open = now(&book, &kept, &seats).unwrap();
+            assert_eq!(kept["turn"]["phase"], phase);
+            assert_eq!(open.refuses("ada", "hit", none), None);
+            assert_eq!(open.refuses("ada", "roar", none).is_none(), big);
+        }
+        book["turns"]["kinds"][1]["actions"] = json!(["hit"]);
+        assert_eq!(
+            faults(&book, &can),
+            [("turns.kinds.1.actions.0".into(), "an action has one kind")]
+        );
+    }
+
+    #[test]
+    fn only_passes_in_a_row_end_a_phase_where_playing_starts_them_again() {
+        let phase = json!({"id": "bid", "who": "each", "until": "in_a_row"});
+        let book = json!({"turns": {"phases": [phase]}});
+        let mut kept = json!({});
+        let mut ended = Vec::new();
+        for (seat, pass) in [
+            ("ada", true),
+            ("bo", false),
+            ("cy", true),
+            ("ada", true),
+            ("bo", true),
+        ] {
+            let now = now(&book, &kept, &seats()).unwrap();
+            assert_eq!(now.acting(), [seat]);
+            let (turn, over) = now.end(seat, pass);
+            kept["turn"] = turn;
+            ended.push(over);
+        }
+        assert_eq!(ended, [0, 0, 0, 0, 1]);
     }
 
     #[test]

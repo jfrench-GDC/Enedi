@@ -709,6 +709,10 @@ fn end_turn_body(session: &str, command: &Value) -> Result<Value, String> {
             if pass && !now.passes() {
                 return Err("Nobody passes in this phase".into());
             }
+            if let Some(owed) = crate::offers::owed(&command["view"], actor, &now).filter(|_| !pass)
+            {
+                return Err(owed);
+            }
             let (turn, over) = now.end(actor, pass);
             session["seating"]["turn"] = turn;
             over
@@ -1002,7 +1006,25 @@ fn play_body(session: &str, command: &Value) -> Result<Value, String> {
         &listeners.to_string(),
         break_after_pay,
     )?;
-    serde_json::from_str(&started).map_err(|e| e.to_string())
+    let started = serde_json::from_str(&started).map_err(|e| e.to_string())?;
+    Ok(count_action(started, &session_owned, procedure, actor, 1))
+}
+
+/// Count an action against its kind, or take it back from there. One that was
+/// refused or called off was never taken.
+fn count_action(mut body: Value, before: &Value, action: &str, actor: &str, by: i64) -> Value {
+    let off = matches!(body["status"].as_str(), Some("refused" | "cancelled"));
+    if off != (by < 0) {
+        return body;
+    }
+    let mut table = body["session"].clone();
+    table["document"] = before["document"].clone();
+    table["seats"] = before["seats"].clone();
+    let turn = turns_of(&table).and_then(|now| now.take(actor, action, by));
+    if let Some(turn) = turn {
+        body["session"]["seating"]["turn"] = turn;
+    }
+    body
 }
 
 /// Run effects a GM chose on somebody, as one step of this table's rules.
@@ -1118,7 +1140,11 @@ fn resume_body(session: &str, command: &Value, kind: &str) -> Result<Value, Stri
         .and_then(Value::as_bool)
         .unwrap_or(false);
     let resumed = resume(session, &choice.to_string(), break_after_pay)?;
-    serde_json::from_str(&resumed).map_err(|e| e.to_string())
+    let resumed = serde_json::from_str(&resumed).map_err(|e| e.to_string())?;
+    let first = &session_value["frames"][0];
+    let (action, actor) = (first["id"].as_str(), first["actor"].as_str());
+    let (action, actor) = (action.unwrap_or(""), actor.unwrap_or(""));
+    Ok(count_action(resumed, &session_value, action, actor, -1))
 }
 
 fn check_live_pause(
@@ -4361,9 +4387,13 @@ impl Runner {
             true => self.aim.clone(),
             false => self.target_actor(step.get("target"))?,
         };
+        let amount = match step.get("amount") {
+            None | Some(Value::Null) => 1,
+            Some(amount) => as_i64(Some(&self.eval(amount)?)).unwrap_or(0),
+        };
         let now = crate::turns::now(&self.doc, &self.seating, &self.seats)
             .ok_or("This book does not say whose turn it is")?;
-        let turn = now.give(&does, &seat)?;
+        let turn = now.give(step, &seat, amount)?;
         if !self.seating.is_object() {
             self.seating = json!({});
         }

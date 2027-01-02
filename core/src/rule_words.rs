@@ -779,6 +779,10 @@ impl Words<'_> {
                 match text("do").as_str() {
                     "again" => "gives another turn".into(),
                     "skip" => "takes the next turn away".into(),
+                    "more" => {
+                        said.push("kind");
+                        format!("gives another {} action", text("kind"))
+                    }
                     "end_phase" => "ends the phase after this turn".into(),
                     _ => "ends the round after this turn".into(),
                 }
