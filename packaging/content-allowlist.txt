@@ -32,6 +32,7 @@ rulesets/ember-lite.json
 rulesets/fate.json
 rulesets/fifth.json
 rulesets/fitd.json
+rulesets/fogbound.json
 rulesets/fourth.json
 rulesets/gumshoe.json
 rulesets/gurps.json

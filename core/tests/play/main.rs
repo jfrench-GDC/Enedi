@@ -25,6 +25,7 @@ mod fitd_fortune;
 mod fitd_resist;
 mod fitd_stress;
 mod fitd_zero;
+mod fogbound;
 mod fourth_skill;
 mod gm_hand;
 mod gm_screen;

@@ -356,7 +356,7 @@ const SHIPPED: [(&str, [&str; 2]); 22] = [
     ),
 ];
 /// One tries against the rulebook's own number, and two spend cards or points instead.
-const NO_CHOICE: [&str; 3] = ["ember-lite", "ash-ledger", "lantern-struggle"];
+const NO_CHOICE: [&str; 4] = ["ember-lite", "ash-ledger", "fogbound", "lantern-struggle"];
 
 /// The questions, where a book does not ask how hard it is.
 fn question(game: &str) -> &'static str {
