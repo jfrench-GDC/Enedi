@@ -214,7 +214,7 @@ fn actions(doc: &Value) -> Vec<(String, String)> {
 }
 
 /// Who goes first, and which number decides it.
-fn order(s: &Studio, k: &Kit, doc: &Value, phase: &Value, path: &str) -> El {
+fn order(k: &Kit, doc: &Value, phase: &Value, path: &str) -> El {
     let held = &phase["order"];
     let ranked = held["by"].is_object();
     let now = match (ranked, held["low"] == true) {
@@ -338,7 +338,7 @@ fn card(
     }
     body = body.child(paper::label(k, "Who acts")).child(acts);
     if who != "everyone" {
-        body = body.child(order(s, k, doc, phase, &path));
+        body = body.child(order(k, doc, phase, &path));
         body = body.child(one_of(
             k,
             "It is over when",

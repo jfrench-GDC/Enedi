@@ -2080,6 +2080,8 @@ mod tests {
             "place" => &["card", "new", "zone", "text", "cites", "keep_cites", "gap"],
             "amend" => &["card", "text", "cites", "keep_cites", "gap"],
             "reveal" | "search" => &["card", "zone"],
+            "turn" => &["kind", "amount", "phase"],
+            "seat" => &["team", "role"],
             _ => &[],
         }
     }
