@@ -70,12 +70,6 @@ pub fn used(document: &Value) -> bool {
     !phases(document).is_empty()
 }
 
-/// Whether the seats act one after another, and always in the order they sit.
-pub fn steady(document: &Value) -> bool {
-    let plain = |row: &Value| row["order"].is_null() && row["who"] != "everyone";
-    phases(document).iter().all(plain)
-}
-
 /// Where the table stands. `None` for a book that sets no turns, and for a
 /// table with nobody at it. `book` is a document or a seat's view of one.
 pub fn now<'a>(book: &'a Value, seating: &Value, seats: &[String]) -> Option<Now<'a>> {

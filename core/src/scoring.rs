@@ -205,8 +205,8 @@ pub struct Since {
     pub turn: Option<u64>,
     /// Who acts next, where the book says whose turn it is.
     pub next: Vec<String>,
-    /// The seats take their turns in the same order all the time.
-    pub steady: bool,
+    /// The seats that will miss a turn, once for each turn they miss.
+    pub skips: Vec<String>,
     /// The result of a rule that ended the game itself.
     pub ended: Option<String>,
 }
@@ -280,12 +280,28 @@ pub fn look(
         };
         kept["last"] = begin(&rows[*at], met, seats, rounds, since);
     } else if since.turn.is_some() {
+        // A turn that was taken from somebody was their last one.
+        let owed = kept["last"]["skips"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let count = |seat: &Value| owed.iter().filter(|one| *one == seat).count();
+        let left = |seat: &Value| {
+            since
+                .skips
+                .iter()
+                .filter(|one| *seat == one.as_str())
+                .count()
+        };
         let waits = kept["last"]["waits"].as_array_mut();
         if let Some(waits) = waits {
-            waits.retain(|seat| *seat != since.seat.as_str());
+            waits.retain(|seat| *seat != since.seat.as_str() && left(seat) >= count(seat));
         }
     }
-    if !played(&kept["last"], seats, rounds, since) {
+    if kept["last"]["waits"].is_array() {
+        kept["last"]["skips"] = json!(since.skips);
+    }
+    if !played(&kept["last"], seats, rounds) {
         return (kept, None);
     }
     let last = kept["last"].take();
@@ -327,21 +343,16 @@ fn begin(ending: &Value, met: &[String], seats: &[String], rounds: u64, since: &
 }
 
 /// Whether everything that was still to be played has been.
-fn played(last: &Value, seats: &[String], rounds: u64, since: &Since) -> bool {
+fn played(last: &Value, seats: &[String], rounds: u64) -> bool {
     if last["until"].as_u64().is_none_or(|until| rounds >= until) {
         return true;
     }
     let Some(waits) = last["waits"].as_array() else {
         return false;
     };
-    // Somebody who left the table is not waited for, nor somebody who missed their
-    // turn. That shows when it comes back to the first, unless the order changes.
+    // Somebody who left the table is not waited for.
     let sits = |seat: &Value| seats.iter().any(|name| *seat == name.as_str());
-    let back = since.steady
-        && since.turn.is_some()
-        && last["by"] != since.seat.as_str()
-        && matches!(since.next.as_slice(), [next] if last["by"] == next.as_str());
-    back || !waits.iter().any(sits)
+    !waits.iter().any(sits)
 }
 
 /// A result in an author's own words, as the table understands it.
@@ -556,7 +567,7 @@ pub fn hide(value: &mut Value) {
     }
 }
 
-type Faults = Vec<(String, &'static str)>;
+pub(crate) type Faults = Vec<(String, &'static str)>;
 
 fn extra_keys(row: &Value, allowed: &[&str], at: &str, out: &mut Faults) {
     for key in row.as_object().into_iter().flatten().map(|(key, _)| key) {
@@ -742,7 +753,7 @@ mod tests {
             seat: seat.into(),
             turn,
             next: vec![next.into()],
-            steady: true,
+            skips: Vec::new(),
             ended: None,
         };
         let (kept, over) = look(&book, &Value::Null, &all, &met, &acted("bo", None, "bo"));
@@ -754,6 +765,13 @@ mod tests {
         assert!(over.is_none(), "Ada still has a turn");
         let (_, over) = look(&book, &kept, &all[..2], &met, &acted("ada", Some(1), "bo"));
         assert_eq!(over.unwrap().1, ["bo"]);
+        // Cy is to miss a turn, and has missed it once Ada has finished hers.
+        let mut owes = acted("bo", Some(0), "ada");
+        owes.skips = vec!["cy".into()];
+        let (kept, over) = look(&book, &kept, &all, &met, &owes);
+        assert!(over.is_none());
+        let (_, over) = look(&book, &kept, &all, &met, &acted("ada", Some(1), "bo"));
+        assert!(over.is_some());
     }
 
     #[test]

@@ -85,7 +85,10 @@ impl Runner {
             seat: seat.to_string(),
             turn,
             next,
-            steady: crate::turns::steady(&doc),
+            skips: arr(&self.seating["turn"], "skip")
+                .iter()
+                .map(|seat| json_str(seat))
+                .collect(),
             ended,
         };
         let (mut kept, over) = scoring::look(&doc, &self.scorebook, &seats, &met, &since);
