@@ -272,6 +272,10 @@ fn journey(campaign: &Value, session: &Value, people: &[Value]) -> Value {
     if let Some(variant) = campaign["scenario"]["variant"].as_str() {
         journey["variant"] = json!(variant);
     }
+    let modules = crate::modules::chosen(&campaign["scenario"]);
+    if !modules.is_empty() {
+        journey["modules"] = json!(modules);
+    }
     // Nobody waits on a foe that only the fallen face.
     let state = json!({"resources": by_id(&session["document"], "resources"),
         "values": session["values"], "unread": session["unread"]});
@@ -301,6 +305,9 @@ pub fn session(campaign: &Value, session: &Value) -> Result<Value, String> {
     read_sheets(&mut session, campaign)?;
     if !session["document"]["journeys"].is_null() {
         session["journey"] = journey(campaign, &session, &people(campaign));
+    } else if !session["document"]["setup"]["modules"].is_null() {
+        // A rule reads them from here, in a book with no journeys too.
+        session["journey"] = json!({"modules": crate::modules::chosen(&campaign["scenario"])});
     }
     let document = &session["document"];
     let teams = crate::teams::used(document);
@@ -417,6 +424,10 @@ pub fn view(campaign: &Value, seat: &str, kind: &str, pending: &Value) -> Result
         if !document[part].is_null() {
             view[part] = document[part].clone();
         }
+    }
+    if !document["setup"]["modules"].is_null() {
+        view["modules"] = json!({"rows": document["setup"]["modules"],
+            "modules": crate::modules::chosen(&campaign["scenario"])});
     }
     if crate::turns::used(&document) {
         view["turns"] = document["turns"].clone();

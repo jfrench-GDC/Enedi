@@ -7,9 +7,10 @@ designer: Enedi
 author: Enedi
 developer: Enedi
 starting_location: quay
+modules: [gale]
 description: |
   The harbour master pays for three nights of light along the quay. The oil that is
-  left from Wick Street is all the crew has.
+  left from Wick Street is all the crew has, and the gale takes more lamps.
 setup: |
   Masts creak in the dark. A bell rings somewhere out on the water, and it is waiting
   for a light to steer by.

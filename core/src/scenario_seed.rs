@@ -60,8 +60,9 @@ pub fn campaign_from_parts(
     if let Some(scenario) = scenario {
         // Nothing is kept or dealt yet, so a table the rules cannot serve leaves no trace.
         let variant = scenario["variant"].as_str().unwrap_or("");
+        let modules = crate::modules::chosen(&scenario);
         let count = party_seats(&scenario).len();
-        if let Some(why) = crate::setup::refuses(&campaign["document"], count, variant) {
+        if let Some(why) = crate::setup::refuses(&campaign["document"], count, variant, &modules) {
             return Err(why);
         }
         begin(&mut campaign, scenario)?;

@@ -816,15 +816,19 @@ pub struct Deal {
     /// Only in this variant of the game.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub variant: String,
+    /// Only where the table plays with this module.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub module: String,
 }
 
 impl Deal {
     /// Whether a table with this many players, in this variant, makes the deal.
-    pub(crate) fn applies(&self, players: usize, variant: &str) -> bool {
+    pub(crate) fn applies(&self, players: usize, variant: &str, modules: &[String]) -> bool {
         let players = players as i64;
         self.least.is_none_or(|least| players >= least)
             && self.most.is_none_or(|most| players <= most)
             && (self.variant.is_empty() || self.variant == variant)
+            && (self.module.is_empty() || modules.contains(&self.module))
     }
 }
 

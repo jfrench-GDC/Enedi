@@ -831,6 +831,14 @@ impl Reader {
                 self.entry(kind, id, title, path, row);
             }
         }
+        for (list, kind) in [("modules", "modules"), ("groups", "module_groups")] {
+            for (at, row) in rows(&document["setup"], list) {
+                let id = named(row, "id").unwrap_or("");
+                let title = named(row, "label").unwrap_or(id);
+                let path = under(&under(&under(doc, "setup"), list), at);
+                self.entry(kind, id, title, path, row);
+            }
+        }
         if document["lasting"].is_object() {
             let title = "What lasts between scenarios";
             self.entry(
@@ -1053,6 +1061,7 @@ impl Reader {
             return;
         };
         match kind {
+            "module" => self.to(from, how, &["modules"], id, path),
             "resource" => self.to(from, how, &["resources"], id, path),
             "track" => self.to(from, how, &["tracks"], id, path),
             "value" => self.to(from, how, &["values", "rules"], id, path),
@@ -1616,6 +1625,20 @@ impl Reader {
             &document["lasting"],
             &under(doc, "lasting"),
         );
+        for (at, row) in rows(&document["setup"], "modules") {
+            let from = format!("modules.{}", named(row, "id").unwrap_or(""));
+            let at = under(&under(&under(doc, "setup"), "modules"), at);
+            for key in ["pile", "into"] {
+                self.field(&from, Changes, &["zones"], row, key, &at);
+            }
+            self.field(&from, Needs, &["module_groups"], row, "group", &at);
+            for key in ["needs", "against"] {
+                for (slot, id) in rows(row, key) {
+                    let slot = under(&under(&at, key), slot);
+                    self.to(&from, Needs, &["modules"], id.as_str().unwrap_or(""), &slot);
+                }
+            }
+        }
         self.phases(document, &under(&under(doc, "turns"), "phases"));
         for (at, row) in rows(document, "boards") {
             let board = format!("boards.{}", named(row, "id").unwrap_or(""));
@@ -1728,6 +1751,7 @@ impl Reader {
             let slot = under(&under(&path, "deals"), slot);
             self.field(from, Changes, &["zones"], deal, "from", &slot);
             self.field(from, Changes, &["zones"], deal, "to", &slot);
+            self.field(from, Needs, &["modules"], deal, "module", &slot);
         }
         self.keys(from, Changes, "zones", cards, "capacity", &path);
         self.keys(from, Changes, "zones", cards, "reshuffle", &path);

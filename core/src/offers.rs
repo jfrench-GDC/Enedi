@@ -1768,6 +1768,7 @@ fn resolve(view: &Value, actor: &str, row: &Value, reference: &str) -> Result<Va
     crate::teams::read(&view["seating"], reference, actor, "")
         .or_else(|| turn(view)?.read(reference, actor))
         .or_else(|| crate::matches::read(&view["score"]["series"]["hand"], reference, actor))
+        .or_else(|| crate::modules::read(&view["modules"]["rows"], &view["modules"], reference))
         .map(|number| json!(number))
         .ok_or_else(|| format!("missing reference {reference}"))
 }

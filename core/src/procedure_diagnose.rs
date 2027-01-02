@@ -817,7 +817,9 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
         }
         let table = crate::teams::names(document).into_iter();
         let hands = crate::matches::refs(document);
-        for (name, _) in table.chain(crate::turns::refs(document)).chain(hands) {
+        let modules = crate::modules::refs(document);
+        let table = table.chain(crate::turns::refs(document));
+        for (name, _) in table.chain(hands).chain(modules) {
             env.insert(name, "number".into());
         }
         for tid in tracks.keys() {

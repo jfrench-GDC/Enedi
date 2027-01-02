@@ -5810,6 +5810,13 @@ impl Runner {
                 return Ok(json!(number));
             }
         }
+        if refer.starts_with("module.") {
+            let held = json!({"modules": self.journey.get("modules")});
+            if let Some(number) = crate::modules::read(&self.doc["setup"]["modules"], &held, refer)
+            {
+                return Ok(json!(number));
+            }
+        }
         if refer.starts_with("hand.") {
             let actor = frame.map["actor"].as_str().unwrap_or("table");
             if let Some(number) = self.hand_number(refer, actor) {
@@ -6965,7 +6972,7 @@ impl Runner {
         if json!(self.cards) != crate::piles::seed_cards(&self.doc) {
             session["cards"] = json!(self.cards);
         }
-        if self.book.is_some() {
+        if self.book.is_some() || !self.journey.is_empty() {
             session["journey"] = self.journey_value();
         }
         session

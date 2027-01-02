@@ -32,6 +32,7 @@ mod fitd_stress;
 mod fitd_zero;
 mod fogbound;
 mod fourth_skill;
+mod game_modules;
 mod gm_hand;
 mod gm_screen;
 mod going_back;

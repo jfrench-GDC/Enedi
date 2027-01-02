@@ -726,6 +726,13 @@ pub(crate) fn open(book: &Journeys, doc: &Value, at: &mut Opening) {
         }
     };
     let variant = str_at_state(at.state, "variant");
+    let modules: Vec<String> = (at.state.get("modules").and_then(Value::as_array))
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|id| id.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
     let players = (at.state.get("cast").and_then(Value::as_object)).map_or(0, |cast| {
         cast.values().filter(|row| row["kind"] == "pc").count()
     });
@@ -734,7 +741,7 @@ pub(crate) fn open(book: &Journeys, doc: &Value, at: &mut Opening) {
         for row in cards
             .deals
             .iter()
-            .filter(|row| row.applies(players, &variant))
+            .filter(|row| row.applies(players, &variant, &modules))
         {
             if teams != (team(&row.to) || team(&row.from)) {
                 continue;
@@ -764,6 +771,13 @@ pub(crate) fn open(book: &Journeys, doc: &Value, at: &mut Opening) {
         }
     };
     if !listed(at.state, "opened", "") {
+        for (from, into) in crate::modules::brings(doc, &modules) {
+            let cards = at.zones.insert(from.into(), json!([]));
+            let pile = at.zones.entry(into).or_insert_with(|| json!([]));
+            if let (Some(Value::Array(cards)), Some(pile)) = (cards, pile.as_array_mut()) {
+                pile.extend(cards);
+            }
+        }
         for zone in cards.shuffled.iter().filter(|zone| !personal(zone)) {
             shuffle(at.zones, zone);
         }

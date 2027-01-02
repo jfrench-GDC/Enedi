@@ -62,6 +62,7 @@ pub mod media;
 pub mod migration;
 pub mod model;
 pub mod modifiers;
+pub mod modules;
 pub mod moments;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod native_desk;

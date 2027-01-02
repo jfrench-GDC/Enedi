@@ -33,6 +33,8 @@ pub struct Desk {
     people: Vec<Person>,
     seed: String,
     variant: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    modules: Vec<String>,
     state: Map<String, Value>,
     facts: BTreeMap<String, BTreeSet<String>>,
     /// The question a player still has to answer.
@@ -73,11 +75,12 @@ impl Desk {
 
     /// Play this variant, or the plain game. A table these rules cannot serve is
     /// refused here, before anything is dealt.
-    pub fn set_up(mut self, variant: &str) -> Result<Self, String> {
-        match crate::setup::refuses(&self.document, self.seats().len(), variant) {
+    pub fn set_up(mut self, variant: &str, modules: &[String]) -> Result<Self, String> {
+        match crate::setup::refuses(&self.document, self.seats().len(), variant, modules) {
             Some(why) => Err(why),
             None => {
                 self.variant = variant.into();
+                self.modules = modules.to_vec();
                 Ok(self)
             }
         }
@@ -151,6 +154,9 @@ impl Desk {
         journey["seed"] = json!(self.seed);
         if !self.variant.is_empty() {
             journey["variant"] = json!(self.variant);
+        }
+        if !self.modules.is_empty() {
+            journey["modules"] = json!(self.modules);
         }
         journey["cast"] = Value::Object(
             self.people
