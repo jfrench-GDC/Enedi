@@ -263,9 +263,10 @@ impl Desk {
             "known_facts": self.known(actor), "scenario_facts": self.story_facts(),
             "done_procs": kept("done_procs", json!([])), "dice": self.dice(),
             "journeys": self.document["journeys"], "journey": self.journey(),
-            "turns": self.document["turns"], "tricks": self.document["tricks"],
+            "turns": self.document["turns"],
             "table": self.document["table"], "seating": seating,
         });
+        crate::card_play::carry(&self.document, &mut view);
         if crate::boards::play::used(&self.document) {
             view["boards"] = self.document["boards"].clone();
             view["on_boards"] = crate::boards::unseen::seen(&self.document, &self.boards(), actor);

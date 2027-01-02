@@ -13,6 +13,8 @@ mod authoring_roundtrip;
 mod automation_modes;
 mod bonus_die;
 mod books;
+mod card_groups;
+mod card_order;
 mod change_face;
 mod changed_numbers;
 mod claims;

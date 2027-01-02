@@ -31,6 +31,9 @@ const NAMED: &[&str] = &[
     "derived",
     "pots",
     "tricks",
+    "groups",
+    "climbs",
+    "layouts",
 ];
 
 /// The definition an owner such as `procedures.search` or `kit.items.lamp`
@@ -1085,6 +1088,59 @@ impl Words<'_> {
                     "end_phase" => "ends the phase after this turn".into(),
                     _ => "ends the round after this turn".into(),
                 }
+            }
+            "climb" if step["pass"] == true => {
+                said.extend(["of", "pass"]);
+                format!("passes in {}", self.name("climb", &step["of"]))
+            }
+            "climb" => {
+                said.extend(["of", "cards"]);
+                let climb = self.name("climb", &step["of"]);
+                format!("plays {} to beat the last play in {climb}", text("cards"))
+            }
+            "lay" => {
+                said.extend(["of", "cards", "onto"]);
+                let layout = self.name("layout", &step["of"]);
+                let onto = match &step["onto"] {
+                    Value::Null => String::new(),
+                    card => format!(", added to the group with {}", self.card(card)),
+                };
+                format!("lays {} down in {layout}{onto}", text("cards"))
+            }
+            "send" => {
+                said.extend(crate::card_moves::KEYS);
+                let (from, to) = (
+                    self.name("zone", &step["from"]),
+                    self.name("zone", &step["to"]),
+                );
+                let cards = match &step["cards"] {
+                    cards if cards["all"] == true => format!("every card in {from}"),
+                    cards if !cards["first"].is_null() => {
+                        format!("the next {} of {from}", self.value(&cards["first"]))
+                    }
+                    _ => format!("{} from {from}", text("cards")),
+                };
+                let whose = match step["seat"].as_str() {
+                    Some("target") => " of the target".into(),
+                    Some("next") => " of the next player".into(),
+                    Some("previous") => " of the player before".into(),
+                    Some("others") => " of each other player".into(),
+                    Some("everyone") => " of every player".into(),
+                    _ if given("seat") => format!(" of {}", text("seat")),
+                    _ => String::new(),
+                };
+                let place = match step["at"].as_str() {
+                    Some("next") => ", to be drawn next".into(),
+                    Some(side @ ("before" | "after")) => {
+                        format!(", {side} {}", self.card(&step["beside"]))
+                    }
+                    _ => String::new(),
+                };
+                let turned = match step["turned"] == true {
+                    true => ", in the opposite order",
+                    false => "",
+                };
+                format!("puts {cards} in {to}{whose}{place}{turned}")
             }
             "board" => {
                 said.extend(crate::boards::play::STEP_KEYS);

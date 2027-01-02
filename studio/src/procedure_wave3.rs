@@ -231,7 +231,7 @@ fn bind(step: &Value, known: &mut Bindings) {
         Some("challenge" | "prove") => return claims::bind_result(step, known),
         Some("stake" | "share_out" | "obey") => return stakes::bind_result(step, known),
         Some("auction") => return bids::bind_result(step, "number", known),
-        Some("trick") => ("answers", None),
+        Some("trick" | "climb") => ("answers", None),
         Some("set" | "choice") => match step["type"].as_str() {
             Some("boolean") => ("boolean", None),
             Some("text") => ("text", None),

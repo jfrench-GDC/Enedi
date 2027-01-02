@@ -252,7 +252,10 @@ fn up(view: &Value, seat: &str) -> Option<bool> {
 /// What this table's chance goes by.
 fn seed(campaign: &Value) -> Value {
     match &campaign["seed"] {
-        Value::Null => campaign["id"].clone(),
+        Value::Null => match &campaign[crate::session_host::LOT] {
+            Value::Null => campaign["id"].clone(),
+            lot => lot.clone(),
+        },
         seed => json!(seed.to_string()),
     }
 }
@@ -425,6 +428,7 @@ pub fn view(campaign: &Value, seat: &str, kind: &str, pending: &Value) -> Result
             _ => crate::teams::seen(&document, &kept["seating"], seat),
         };
     }
+    crate::card_play::carry(&document, &mut view);
     if crate::scoring::used(&document) {
         let reads = (kind != "gm").then_some(seat);
         view["score"] = score(kept.clone(), &document, &view["seats"], reads)?;
@@ -438,9 +442,6 @@ pub fn view(campaign: &Value, seat: &str, kind: &str, pending: &Value) -> Result
             "gm" => kept["boards"].clone(),
             _ => crate::boards::unseen::seen(&document, &kept["boards"], seat),
         };
-    }
-    if crate::card_play::used(&document) {
-        view["tricks"] = document["tricks"].clone();
     }
     for part in ["seats", "scene_actors"] {
         for at in 0..view[part].as_array().map_or(0, Vec::len) {
