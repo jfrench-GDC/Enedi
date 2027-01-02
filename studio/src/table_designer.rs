@@ -182,14 +182,19 @@ pub(super) fn workspace(s: &Studio, k: &Kit) -> El {
             "Table Designer",
         ))
         .child(shell::prose(
-            k,
+            &shell::paper_kit(),
             "Preview with sample data. Save to publish the layout to the table.",
         ))
         .child(controls)
         .child(view_row(k, &view))
         .child(hide_row(s, k, book, face))
         .child(body)
-        .child(text(status).color(k.c.text_muted).font(k.ty.small).wrap())
+        .child(
+            text(status)
+                .color(shell::paper_kit().c.text_muted)
+                .font(k.ty.small)
+                .wrap(),
+        )
         .on_key(|s: &mut Studio, event, _| {
             if event.is_command('z')
                 && !event.mods.shift
