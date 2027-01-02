@@ -1,8 +1,11 @@
 //! In-process authoring compiler. Rehearsal walks an authoring case and the
 //! executor walks a campaign procedure. A check's margin is [`resolution`].
+pub mod agreements;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod asset_file;
 pub mod assist;
+pub mod auctions;
+pub mod ballots;
 pub mod boards;
 #[cfg(not(target_arch = "wasm32"))]
 mod book_history;
@@ -17,6 +20,7 @@ pub mod catalogue_play;
 mod catalogues;
 pub mod character_brief;
 pub mod checks;
+pub mod claims;
 pub mod clocks;
 pub mod commitments;
 mod compiler;
@@ -30,6 +34,7 @@ pub mod desk_voice;
 pub mod diagnostic;
 pub mod disclosure;
 pub mod document;
+pub mod duties;
 pub mod evidence_walk;
 pub mod executor;
 pub mod frame;
@@ -75,6 +80,7 @@ pub mod payments;
 pub mod piles;
 mod place_sounds;
 pub mod platform;
+pub mod pots;
 pub mod procedure_diagnose;
 pub mod protocol;
 pub mod provider;

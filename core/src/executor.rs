@@ -7,11 +7,16 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
+mod agreements;
+mod auctions;
 mod cards;
+mod claims;
 mod commitments;
 mod contests;
+mod duties;
 mod journey;
 mod payments;
+mod pots;
 mod questions;
 mod responses;
 mod selection;
@@ -237,6 +242,7 @@ struct Runner {
     seating: Value,
     /// Answers that seats have locked in and no rule has opened yet.
     sealed: Obj,
+    promises: Vec<Value>,
     profile: Obj,
     tracks: Obj,
     procedures: Obj,
@@ -1560,7 +1566,7 @@ pub fn resume_value(
         return runner.cancel_window(choice);
     }
     if !runner.stack.is_empty() && !choice.is_null() {
-        if runner.pause["sealed"].is_object() {
+        if crate::commitments::joint(&runner.pause) {
             return runner.resume_sealed(choice);
         }
         if crate::questions::together(&runner.pause) {
@@ -1707,6 +1713,7 @@ impl Runner {
             .unwrap_or_default();
         runner.seating = data["seating"].clone();
         runner.sealed = data["sealed"].as_object().cloned().unwrap_or_default();
+        runner.promises = data["promises"].as_array().cloned().unwrap_or_default();
         runner.effects = data
             .get("effects")
             .and_then(Value::as_array)
@@ -1896,6 +1903,7 @@ impl Runner {
             seats: vec![],
             seating: Value::Null,
             sealed: Obj::new(),
+            promises: vec![],
             profile,
             tracks,
             procedures,
@@ -2506,6 +2514,15 @@ impl Runner {
             "choice" if step["sealed"].is_object() => self.op_sealed(step),
             "choice" if step["ask"].is_object() => self.op_ask(step),
             "unseal" => self.op_unseal(step),
+            "auction" => self.op_auction(step),
+            "tally" => self.op_tally(step),
+            "trade" => self.op_trade(step),
+            "collect" => self.op_collect(step),
+            "challenge" => self.op_challenge(step),
+            "prove" => self.op_prove(step),
+            "stake" => self.op_stake(step),
+            "share_out" => self.op_share_out(step),
+            "obey" => self.op_obey(step),
             "each_answer" => self.op_each_answer(step),
             "choice" => self.op_choice(step),
             "wait" => self.op_wait(step),
@@ -6729,6 +6746,9 @@ impl Runner {
         if !self.sealed.is_empty() {
             session["sealed"] = json!(self.sealed);
         }
+        if !self.promises.is_empty() {
+            session["promises"] = json!(self.promises);
+        }
         if json!(self.cards) != crate::piles::seed_cards(&self.doc) {
             session["cards"] = json!(self.cards);
         }
@@ -7486,7 +7506,7 @@ fn check_simultaneous_pause(
     let seat = crate::questions::named_seat(command, choice)
         .filter(|seat| seats.contains(seat))
         .ok_or("Wrong seat")?;
-    if pause["sealed"].is_object() {
+    if crate::commitments::joint(pause) {
         return crate::commitments::take(pause, seat, choice).map(|_| ());
     }
     if pause

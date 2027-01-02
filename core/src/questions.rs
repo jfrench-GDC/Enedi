@@ -121,14 +121,15 @@ pub fn waiting(pause: &Value, seat: &str, seats: &Value) -> Option<String> {
     let Some(asked) = asked(pause) else {
         return Some("Waiting for the other seats".into());
     };
-    let name = seats
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|row| row["id"] == asked)
-        .and_then(|row| row["name"].as_str())
-        .unwrap_or(asked);
-    Some(format!("Waiting for {name} to answer"))
+    Some(format!("Waiting for {} to answer", named(seats, asked)))
+}
+
+/// The name of a seat among those at the table.
+pub fn named(seats: &Value, seat: &str) -> String {
+    let mut rows = seats.as_array().into_iter().flatten();
+    let found = rows.find(|row| row["id"] == seat);
+    let name = found.and_then(|row| row["name"].as_str());
+    name.unwrap_or(seat).to_string()
 }
 
 /// Take out what a question shows only to the seats it was put to: the answers
