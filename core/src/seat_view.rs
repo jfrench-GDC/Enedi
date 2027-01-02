@@ -387,6 +387,9 @@ pub fn view(campaign: &Value, seat: &str, kind: &str, pending: &Value) -> Result
         view["seating"] = kept["seating"].clone();
     }
     crate::card_play::carry(&document, &mut view);
+    if kept["sealed"].is_object() {
+        view["sealed"] = crate::commitments::left(&kept["sealed"]);
+    }
     for part in ["seats", "scene_actors"] {
         for at in 0..view[part].as_array().map_or(0, Vec::len) {
             let row = &view[part][at];

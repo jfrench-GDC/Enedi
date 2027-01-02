@@ -99,6 +99,8 @@ pub(super) const STEPS: &[(&str, &str)] = &[
     ("respond", "Let others answer before it happens"),
     ("affect", "Change what this answers"),
     ("turn", "Change whose turn comes next"),
+    ("unseal", "Open sealed answers"),
+    ("each_answer", "Go through the answers"),
     ("commit", "Commit changes"),
     ("cancel", "Cancel the action"),
     ("emit", "Teach a fact or announce an event"),
@@ -306,6 +308,17 @@ pub(super) fn entries(op: &str) -> &'static [Entry] {
             entry!("do", "What happens", Special),
             entry!("target", "Whose turn", Special),
         ],
+        "unseal" => &[
+            entry!("asked", "Answers to", Special),
+            entry!("whose", "Whose answers", Special),
+            entry!("as", "Name of the answer", Name),
+        ],
+        "each_answer" => &[
+            entry!("asked", "Answers to", Special),
+            entry!("as", "Name of the answer", Name),
+            entry!("order", "Whose comes first", Special),
+            entry!("steps", "What happens for each", Special),
+        ],
         "target" => &[
             entry!("who", "Choose", One(TARGETS)),
             entry!("of", "From", Refer(Of::Lists)),
@@ -378,6 +391,8 @@ fn matters(step: &Value, key: &str) -> bool {
         ("send", "beside") => matches!(through(step, "at"), "before" | "after"),
         ("climb", "cards") => step["pass"] != true,
         ("amend", "as") => false,
+        ("choice", "name_as") => step["sealed"].is_null(),
+        ("unseal", "as") => step["whose"] == "self" && step["next"] == true,
         // The words come from an earlier answer.
         ("place" | "amend", "label") => !step["label"]["ref"].is_string(),
         _ => true,
@@ -537,6 +552,8 @@ pub(super) fn fresh(
             json!({"op":"climb", "of":first("climbs"), "cards":{"picked":""}, "as":name})
         }
         "lay" => json!({"op":"lay", "of":first("layouts"), "cards":{"picked":""}}),
+        "unseal" => json!({"op":"unseal", "asked":""}),
+        "each_answer" => json!({"op":"each_answer", "asked":"", "as":name, "steps":[]}),
         "trick" => {
             json!({"op":"trick", "trick":first("tricks"), "card":{"ref":""}, "as":name})
         }
@@ -877,8 +894,14 @@ impl Editor<'_> {
         });
         let known = known.clone();
         let doc = self.doc.clone();
+        let joint: Vec<Value> = ["unseal", "each_answer"]
+            .into_iter()
+            .filter_map(|op| fresh(op, &name, &self.doc, None))
+            .map(|new| self.aimed(new, &known))
+            .collect();
         chooser(self.s, self.k, key, title, &operations, "", move |s, op| {
-            if let Some(mut new) = fresh(op, &name, &doc, capture.as_deref()) {
+            let aimed = joint.iter().find(|new| new["op"] == op).cloned();
+            if let Some(mut new) = aimed.or_else(|| fresh(op, &name, &doc, capture.as_deref())) {
                 compose::follow(&mut new, &known);
                 add(s, new);
             }
@@ -887,6 +910,9 @@ impl Editor<'_> {
 
     /// What a step leaves for the ones after it, with a called procedure's results.
     pub(super) fn learn(&self, step: &Value, known: &mut Bindings) {
+        if step["op"] == "unseal" {
+            return self.learn_opened(step, known);
+        }
         bind(step, known);
         let id = through(step, "as");
         let kind = match through(step, "op") {
@@ -1394,6 +1420,10 @@ impl Editor<'_> {
             ("send", "cards") => self.sent_cards(site, step, label, known),
             ("send", "seat") => self.sent_to(site, step, label, known),
             ("send", "beside") => self.beside(site, step, label, known),
+            ("unseal" | "each_answer", "asked") => self.whose_answers(site, step, label, known),
+            ("unseal", "whose") => self.opens(site, step, label),
+            ("each_answer", "order") => self.answer_order(site, step, label, known),
+            ("each_answer", "steps") => self.for_each_answer(site, step, label, known),
             ("trick", "trick") => self.trick_played(site, step, label),
             ("trick", "card") => self.trick_card(site, step, label, known),
             ("token_transfer", "to") | ("unlock", "target") => {
@@ -1674,6 +1704,10 @@ impl Editor<'_> {
     fn answers(&self, site: &Site, step: &Value, known: &Bindings) -> El {
         let list = site.child("options");
         let kind = step["type"].as_str().unwrap_or("boolean").to_owned();
+        if step["sealed"]["amount"].is_object() {
+            // The limits above say what a player can give.
+            return column().key(site.key("options"));
+        }
         let mut panel = column().child(shell::kicker(self.k, "Answers"));
         if step["participant"] == "gm" {
             return panel.key(site.key("options")).child(shell::prose(
@@ -1685,7 +1719,7 @@ impl Editor<'_> {
             .as_array()
             .map(Vec::as_slice)
             .unwrap_or_default();
-        if !super::turns::together(step) {
+        if !super::joint::shares(step) {
             let place = site.clone();
             let pile = self.definitions("zones").next().map(pid);
             let pile = pile.unwrap_or_default();
@@ -1939,7 +1973,7 @@ impl Editor<'_> {
     /// When an answer is offered. Players who answer together all see the same ones.
     fn offered(&self, at: &Site, step: &Value, option: &Value, known: &Bindings) -> El {
         let mut panel = column();
-        if super::turns::together(step) {
+        if super::joint::shares(step) {
             return panel;
         }
         let (now, place) = (&option["when"], at.clone());
@@ -2159,7 +2193,17 @@ mod tests {
             "set" => &["as", "label", "name", "value", "type"],
             "adjust" => &["resource", "by", "amount", "set", "target"],
             "advance" => &["track", "amount"],
-            "choice" => &["type", "write", "participants", "prompt", "external", "ask"],
+            "choice" => &[
+                "type",
+                "write",
+                "participants",
+                "prompt",
+                "external",
+                "ask",
+                "sealed",
+            ],
+            "unseal" => &["next"],
+            "each_answer" => &["low_first", "rounds"],
             "wait" => &["kind", "procedure", "optional"],
             "call" => &["procedure"],
             "branch" => &["when", "then", "else"],
@@ -2199,6 +2243,8 @@ mod tests {
                 | "set"
                 | "choice"
                 | "repeat"
+                | "unseal"
+                | "each_answer"
                 | "reroll"
                 | "target"
                 | "token_draw"

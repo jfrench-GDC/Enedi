@@ -84,6 +84,7 @@ mod requirement_15_timing;
 mod requirement_18_dice;
 mod requirement_50_regression;
 mod requirements_16_17_19_20;
+mod sealed_answers;
 mod sheet_and_offers;
 mod shipped_adventures;
 mod shipped_matrix;

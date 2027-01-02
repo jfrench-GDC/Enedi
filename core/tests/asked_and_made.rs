@@ -277,6 +277,39 @@ fn an_adventure_deals_its_own_cards_into_the_books_piles() {
 }
 
 #[test]
+fn what_a_rule_opens_is_told_at_once_and_only_once() {
+    let doc = book(
+        json!([
+            {"op": "choice", "as": "plan", "type": "text", "prompt": "Plan", "ask": {"who": "everyone"},
+             "options": [{"id": "up", "label": "Up"}, {"id": "down", "label": "Down"}],
+             "sealed": {}},
+            {"op": "choice", "as": "next", "type": "text", "prompt": "What now",
+             "options": [{"id": "stay", "label": "Stay"}, {"id": "leave", "label": "Leave"}]}]),
+        json!({}),
+    );
+    assert_eq!(faults(&doc), Vec::<String>::new());
+    let people = ["Ada", "Bo"].map(|name| Person {
+        id: name.to_lowercase(),
+        name: name.into(),
+        kind: "pc".into(),
+        ..Person::default()
+    });
+    let mut desk = Desk::new(&doc, people.into(), "seed").unwrap();
+    let mut press = |who: &str, label: &str| {
+        let panel = desk.panel(who).unwrap();
+        let rows = panel["actions"].as_array().unwrap().clone();
+        let row = rows.iter().find(|row| row["label"] == label);
+        let id = row.unwrap_or_else(|| panic!("no offer {label}: {rows:?}"))["id"].clone();
+        desk.press(who, id.as_str().unwrap(), None).unwrap().says
+    };
+    let quiet = Vec::<String>::new();
+    assert_eq!(press("ada", "Go"), quiet);
+    assert_eq!(press("bo", "Up"), quiet);
+    assert_eq!(press("ada", "Down"), ["Ada: Down. Bo: Up."]);
+    assert_eq!(press("ada", "Stay"), quiet);
+}
+
+#[test]
 fn a_hand_that_starts_empty_can_be_dealt_to_at_once() {
     let steps = json!([{"op": "draw", "from": "desk", "to": "hand", "count": 1}]);
     let mut doc = book(
