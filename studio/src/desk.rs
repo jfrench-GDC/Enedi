@@ -7,6 +7,7 @@
 use rune::{Align, El, Family, ScrollSpec, Shape, SurfaceFit, TextStyle, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, Field, Kit, Slider, TextInput};
 use serde_json::Value;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use std::cell::Cell;
 
@@ -3442,11 +3443,11 @@ fn person_mark(s: &Studio, k: &Kit, person: &Value) -> El {
     mark.center().fill(shell::color("#1f1c19")).child(
         text(initials(&name))
             .font(TextStyle {
-                size: 11.0,
+                size: 13.0,
                 weight: 700.0,
                 ..k.ty.small
             })
-            .color(shell::color("#C6A15A")),
+            .color(shell::dark_kicker()),
     )
 }
 
@@ -4454,7 +4455,16 @@ fn actions_block(s: &Studio, k: &Kit, state: &Value) -> Option<El> {
             let rows = sheet_checks(&pc, &system);
             let limit = if percentile { usize::MAX } else { 12 };
             let mut checks = Vec::new();
-            for (name, value) in rows.into_iter().take(limit) {
+            let rows: Vec<_> = rows.into_iter().take(limit).collect();
+            // A long sheet shows what this character is best at, and the rest on request.
+            let total = rows.len();
+            let fold = total > FOLD_OVER && !ALL_CHECKS.load(Ordering::Relaxed);
+            let rows = if fold {
+                best_checks(rows, FOLD_TO)
+            } else {
+                rows
+            };
+            for (name, value) in rows {
                 any = true;
                 let hint = if value.is_empty() {
                     String::new()
@@ -4496,6 +4506,25 @@ fn actions_block(s: &Studio, k: &Kit, state: &Value) -> Option<El> {
                 ));
             }
             column = column.child(chip_grid(checks, 2));
+            if total > FOLD_OVER {
+                let label = if fold {
+                    format!("All {total} skills")
+                } else {
+                    "Fewer skills".to_string()
+                };
+                column = column.child(
+                    crate::parts::button(
+                        k,
+                        crate::parts::Rank::Quiet,
+                        &label,
+                        "checks-more",
+                        |_: &mut Studio| {
+                            ALL_CHECKS.fetch_xor(true, Ordering::Relaxed);
+                        },
+                    )
+                    .w_full(),
+                );
+            }
         }
     }
     if play_strip(&system) == PlayStrip::Sheet {
@@ -5074,6 +5103,35 @@ fn primary_enemy(state: &Value) -> Option<Value> {
 
 /// Checks the sheet actually carries. Attribute lists stay on the You page
 /// unless this ruleset's play strip is the attribute component.
+/// A sheet with more checks than this is folded to its best few.
+const FOLD_OVER: usize = 8;
+const FOLD_TO: usize = 6;
+/// Whether the player has opened the whole list. It is a view choice, not table state.
+static ALL_CHECKS: AtomicBool = AtomicBool::new(false);
+
+/// The checks with the highest values, in the sheet's own order.
+fn best_checks(rows: Vec<(String, String)>, keep: usize) -> Vec<(String, String)> {
+    let score = |value: &str| value.trim().parse::<i64>().unwrap_or(0);
+    let mut order: Vec<usize> = (0..rows.len()).collect();
+    order.sort_by_key(|&at| std::cmp::Reverse(score(&rows[at].1)));
+    order.truncate(keep);
+    rows.into_iter()
+        .enumerate()
+        .filter(|(at, _)| order.contains(at))
+        .map(|(_, row)| row)
+        .collect()
+}
+
+#[test]
+fn a_long_sheet_folds_to_its_best_checks_in_sheet_order() {
+    let rows: Vec<(String, String)> = [("A", "10"), ("B", "60"), ("C", "5"), ("D", "45")]
+        .iter()
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .collect();
+    let best: Vec<String> = best_checks(rows, 2).into_iter().map(|row| row.0).collect();
+    assert_eq!(best, ["B", "D"]);
+}
+
 fn sheet_checks(pc: &Value, system: &Value) -> Vec<(String, String)> {
     let sheet = string(system, "sheet");
     match sheet.as_str() {
