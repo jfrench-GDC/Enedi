@@ -103,6 +103,7 @@ const OPS: &[&str] = &[
     "gather",
     "select",
     "recheck",
+    "moment",
     "contest",
     "grade",
     "spin",
@@ -3470,6 +3471,10 @@ pub(crate) fn step_sentence(step: &Value) -> String {
         },
         "unseal" | "each_answer" => wave3::joint::sentence(step).unwrap_or_default(),
         "trick" => "Play a card to a trick".into(),
+        "moment" => match step["do"] == "close" {
+            true => "Close the moments before this one".into(),
+            false => "Keep this moment to go back to".into(),
+        },
         "turn" => match step["do"].as_str().unwrap_or("") {
             "skip" => "Miss the next turn".into(),
             "more" => "Get more actions of a kind".into(),

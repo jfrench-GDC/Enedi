@@ -95,6 +95,7 @@ fn main() {
                     "coc7",
                     "icrpg",
                     "deathtodice",
+                    "lamplighters",
                     "lantern-struggle",
                     "fogbound",
                     "ash-ledger",

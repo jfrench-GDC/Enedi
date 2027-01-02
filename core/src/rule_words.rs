@@ -896,6 +896,13 @@ impl Words<'_> {
                     _ => "ends the round after this turn".into(),
                 }
             }
+            "moment" => {
+                said.extend(["do", "label"]);
+                match text("do").as_str() {
+                    "close" => "closes the moments before this one".into(),
+                    _ => "keeps this moment to go back to".into(),
+                }
+            }
             "board" => {
                 said.extend(crate::boards::play::STEP_KEYS);
                 let doc = &self.mechanics["procedures"];

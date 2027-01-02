@@ -48,6 +48,7 @@ pub fn is_scenario_command(kind: &str) -> bool {
             | "ai_permissions"
             | "choose_character"
             | "review_journal"
+            | "rewind"
     )
 }
 

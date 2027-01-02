@@ -1855,7 +1855,13 @@ fn number_sources(s: &Studio) -> Vec<(String, String)> {
     let doc = Value::Object(document_map(s));
     let table = enedi_core::teams::names(&doc);
     let turns = enedi_core::turns::refs(&doc);
-    balances.chain(settings).chain(table).chain(turns).collect()
+    let hands = enedi_core::matches::refs(&doc);
+    balances
+        .chain(settings)
+        .chain(table)
+        .chain(turns)
+        .chain(hands)
+        .collect()
 }
 
 /// Store the definition a source names. Studio lists some before they are saved.

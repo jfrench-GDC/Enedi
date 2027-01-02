@@ -414,9 +414,14 @@ fn preview_procedure(input: &Value, document: &Value) -> Result<String, String> 
         "seed_state": {"state": 1},
         "force": force,
     });
-    if questions::used(document) || selection::used(document) {
+    if questions::used(document)
+        || selection::used(document)
+        || enedi_core::turns::used(document)
+        || enedi_core::teams::used(document)
+        || enedi_core::scoring::used(document)
+    {
         // Two stand-ins sit beside the character being tried, so a question has
-        // somebody to go to.
+        // somebody to go to and a turn somebody to pass to.
         session["seats"] = json!(["table", "second", "third"]);
         session["aim"] = json!("second");
     }

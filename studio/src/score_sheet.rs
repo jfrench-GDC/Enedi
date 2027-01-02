@@ -38,6 +38,14 @@ fn standing(player: &Value, over: bool) -> String {
     }
 }
 
+/// Where a game of several hands stands, and how the last one ended.
+fn hands(score: &Value) -> Vec<String> {
+    let series = &score["series"];
+    let lists = ["told", "now", "stand"].into_iter();
+    let told = lists.flat_map(|key| rows(series, key));
+    told.filter_map(Value::as_str).map(str::to_string).collect()
+}
+
 /// The score in plain lines, for a page that lists what a seat sees.
 pub fn lines(score: &Value) -> Vec<String> {
     let over = score["over"] == true;
@@ -46,6 +54,7 @@ pub fn lines(score: &Value) -> Vec<String> {
         .map(str::to_string)
         .into_iter()
         .collect();
+    out.extend(hands(score));
     if score["scored"] != true {
         return out;
     }
@@ -68,12 +77,16 @@ pub fn panel(k: &Kit, score: &Value) -> Option<El> {
     let over = score["over"] == true;
     let scored = score["scored"] == true;
     let says = score["says"].as_str();
-    if !scored && says.is_none() {
+    let hands = hands(score);
+    if !scored && says.is_none() && hands.is_empty() {
         return None;
     }
     let mut body = col().w_full().min_w(0.0).gap(6.0).key("score-sheet");
     if let Some(says) = says {
         body = body.child(shell::stack_title(k, says).key("score-says"));
+    }
+    for (at, line) in hands.iter().enumerate() {
+        body = body.child(shell::prose(k, line).key(format!("score-hands-{at}")));
     }
     if !scored {
         return Some(body);

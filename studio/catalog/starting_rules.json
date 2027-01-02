@@ -18497,6 +18497,34 @@
     }
    }
   ],
+  "lamplighters": [
+   {
+    "id": "hesper",
+    "name": "Hesper Vale",
+    "concept": "Lamplighter of Wick Street",
+    "draft": {
+     "name": "Hesper Vale",
+     "concept": "Lamplighter of Wick Street",
+     "traits": ["Steady hands", "Knows every alley"],
+     "drives": ["A light in every window"],
+     "gear": ["Brass pole", "Oil can"],
+     "background": "Three generations of the family kept this street lit.",
+     "look": "Soot-dark gloves and a brass badge."
+    },
+    "sheet": {
+     "id": "hesper",
+     "name": "Hesper Vale",
+     "concept": "Lamplighter of Wick Street",
+     "traits": ["Steady hands", "Knows every alley"],
+     "drives": ["A light in every window"],
+     "gear": ["Brass pole", "Oil can"],
+     "background": "Three generations of the family kept this street lit.",
+     "look": "Soot-dark gloves and a brass badge."
+    },
+    "issues": [],
+    "budgets": []
+   }
+  ],
   "lantern-struggle": [
    {
     "id": "hesper",

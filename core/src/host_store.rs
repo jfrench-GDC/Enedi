@@ -494,7 +494,7 @@ impl Store {
             return Ok(Vec::new());
         }
         self.texts(
-            "SELECT DISTINCT campaign_id FROM session_command WHERE kind NOT LIKE 'memory:%'",
+            "SELECT DISTINCT campaign_id FROM session_command WHERE kind NOT LIKE 'memory:%' AND kind NOT LIKE 'moment:%'",
             &[],
         )
     }

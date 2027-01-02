@@ -1,0 +1,34 @@
+# The adventure after Wick Street. The crew and its oil come along.
+id: harbour-contract
+built_in: true
+title: The Harbour Contract
+ruleset: lamplighters
+designer: Enedi
+author: Enedi
+developer: Enedi
+starting_location: quay
+description: |
+  The harbour master pays for three nights of light along the quay. The oil that is
+  left from Wick Street is all the crew has.
+setup: |
+  Masts creak in the dark. A bell rings somewhere out on the water, and it is waiting
+  for a light to steer by.
+voice: |
+  Wet cobbles, brass poles and small kindnesses. Short, warm sentences.
+
+locations:
+  - id: quay
+    name: The Quay
+    description: Salt on every lamp glass, and a wind that never quite stops.
+    exits: []
+
+objectives:
+  - name: Have the best score after three nights
+
+party:
+  - id: hesper
+    name: Hesper Vale
+  - id: tobias
+    name: Tobias Wren
+  - id: odile
+    name: Odile Marsh

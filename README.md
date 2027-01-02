@@ -85,13 +85,14 @@ A human GM can run the session. An AI GM can also describe a scene, speak for it
 
 You can try scripted scenes without a model, run a local model through Ollama or connect an OpenAI-compatible provider. Voice input is optional. Speech is transcribed locally. If you choose a cloud narrator, the host sends text to that provider.
 
-## Four games, four ways to play
+## Five games, five ways to play
 
 | Example | What the players do | What it demonstrates |
 | --- | --- | --- |
 | [Dicebound · The Bell's Red Requiem](engine/scenarios/nightmare_dicebound.yaml) | Bind symbols to four dice, roll a pool each round and decide what to spend investigating the docks. | Character creation changes which actions you can afford in play. |
 | [Lantern Struggle](engine/rulesets/lantern-struggle.json) | Commit a card and spend Effort to interpret a mark. Compare icons with the opposition. | The chosen play defines costs and different effects for a win, tie or loss. |
 | [Gutterlight Duel](engine/rulesets/gutterlight-duel.json) | Two lamplighters throw five dice, throw some again and answer each other's blows. | An answer can stop a blow, send it back or be answered itself. |
+| [Lamplighters · Wick Street](engine/scenarios/wick_street.yaml) | A crew lights lamps over three nights, then takes the next contract with the oil it has left. | Hands make a match, and a campaign keeps what the book says lasts. |
 | [Quorum · Signal Accord](engine/scenarios/signal_accord.yaml) | Three agents have six pulses to reconstruct a beacon signal and agree on the same transmission before blackout. | A diceless game can turn on evidence and collective decisions. |
 
 ## Project status

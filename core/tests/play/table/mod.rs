@@ -11,8 +11,9 @@ mod refusal;
 mod rules;
 mod shelf;
 
+use enedi_core::native_host::Launch;
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -116,6 +117,32 @@ impl Table {
         let before = held.desk.take();
         let opened = desk::open(&held.opening, before);
         held.desk = Some(opened.unwrap_or_else(|why| refuse(why, Value::Null)));
+    }
+
+    /// Put a scenario of this library on the table: the game last played there, or
+    /// a new one.
+    pub fn launch(&self, name: &str, fresh: bool) {
+        let file = self
+            .shelf
+            .path()
+            .join("scenarios")
+            .join(format!("{name}.yaml"));
+        let launch = if fresh { Launch::Fresh } else { Launch::Resume };
+        let held = self.held.borrow();
+        let desk = held.desk.as_ref().expect("an open table");
+        desk.host
+            .launch(Some(&file), launch)
+            .expect("the scenario opens");
+    }
+
+    /// The name of the scenario file this table was opened with.
+    pub fn scenario_name(&self) -> String {
+        let held = self.held.borrow();
+        let file = Path::new(held.opening["scenario"].as_str().unwrap_or(""));
+        file.file_stem()
+            .and_then(|name| name.to_str())
+            .unwrap_or("")
+            .into()
     }
 
     /// The table after a restart.

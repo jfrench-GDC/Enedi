@@ -1,0 +1,44 @@
+# Showcase for Lamplighters: three nights on one street, and a way on from there.
+id: wick-street
+built_in: true
+title: Wick Street
+ruleset: lamplighters
+designer: Enedi
+author: Enedi
+developer: Enedi
+starting_location: wick-street
+description: |
+  Three nights, one long street and not quite enough oil. Keep your lamps burning,
+  or earn the thanks of whoever lives behind the dark windows.
+setup: |
+  Rain has stopped. The lamps of Wick Street are out, and the crew shares one cart
+  of oil. Who lights the first one?
+voice: |
+  Wet cobbles, brass poles and small kindnesses. Short, warm sentences.
+
+locations:
+  - id: wick-street
+    name: Wick Street
+    description: A long street of iron lamps, steep enough for the wind to run down it.
+    exits: []
+
+objectives:
+  - name: Have the best score after three nights
+
+play:
+  next:
+    - id: harbour
+      to: harbour_contract
+      label: Take the harbour contract
+      needs:
+        - count: {ref: resource.oil}
+          is: at_least
+          than: 1
+
+party:
+  - id: hesper
+    name: Hesper Vale
+  - id: tobias
+    name: Tobias Wren
+  - id: odile
+    name: Odile Marsh

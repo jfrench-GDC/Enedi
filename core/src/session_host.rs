@@ -556,6 +556,20 @@ fn submit_typed(
 /// Change scenario state from one connection. The connection decides who is
 /// asking. A GM connection may lower itself to the AI GM with `by: "ai"`, and
 /// nothing in the command can raise a player.
+fn kind_of(command: &Value) -> &str {
+    [&command["op"], &command["type"]]
+        .into_iter()
+        .find_map(|word| word.as_str().filter(|word| !word.is_empty()))
+        .unwrap_or("")
+}
+
+/// The seats of this campaign that somebody holds.
+fn sat_at(state: &HostState, campaign: &Value) -> Vec<String> {
+    let mut seats = scenario_play::seats(campaign);
+    seats.retain(|seat| state.seats.contains_key(seat));
+    seats
+}
+
 fn scenario_command(
     state: &HostState,
     connection_id: &Value,
@@ -616,7 +630,9 @@ fn scenario_command(
             false,
         );
     }
-    if campaign.get("pending").is_some_and(|row| !row.is_null()) && by != Authority::Gm {
+    let rewinds = kind_of(command) == "rewind";
+    if campaign.get("pending").is_some_and(|row| !row.is_null()) && by != Authority::Gm && !rewinds
+    {
         return refusal(
             state,
             "PENDING",
@@ -624,11 +640,14 @@ fn scenario_command(
             None,
         );
     }
-    let kind = [&command["op"], &command["type"]]
-        .into_iter()
-        .find_map(|word| word.as_str().filter(|word| !word.is_empty()))
-        .unwrap_or("");
-    let done = if !crate::gm_hand::is_op(kind) {
+    let kind = kind_of(command);
+    let mut went = None;
+    let done = if rewinds {
+        crate::moments::act(campaign, command, by, &sat_at(state, campaign)).map(|said| {
+            went = Some(said.line);
+            (said.campaign, Vec::new())
+        })
+    } else if !crate::gm_hand::is_op(kind) {
         scenario_play::apply(campaign, command, by).map(|saved| (saved, Vec::new()))
     } else if by == Authority::Gm {
         crate::gm_hand::change(campaign, command).map(|done| (done.campaign, done.said))
@@ -640,7 +659,12 @@ fn scenario_command(
         Err(message) => return refusal(state, "REFUSED", message, None),
     };
     let mut next = state.clone();
-    table_facts::remember_move(campaign, &mut saved, next.transcript.len());
+    if let Some(line) = went {
+        next.transcript
+            .push(json!({"connection_id": connection_id, "role": "system", "text": line}));
+    } else {
+        table_facts::remember_move(campaign, &mut saved, next.transcript.len());
+    }
     if typed {
         let words = table_facts::handled(campaign, &seat, command, &saved);
         tell_typed(&mut next, &connection_id, words);
@@ -3031,6 +3055,7 @@ pub(crate) fn project_campaign(campaign: &Value, seat: &str, role: &str) -> Valu
     }
     if let Some(all) = campaign.as_object_mut() {
         all.remove(crate::remembered::MEMORIES);
+        crate::moments::hide(all);
     }
     if role == "gm" {
         return campaign;
@@ -3051,6 +3076,7 @@ pub(crate) fn project_campaign(campaign: &Value, seat: &str, role: &str) -> Valu
     crate::teams::hide(&mut view, campaign, seat);
     crate::commitments::hide(&mut view, seat);
     crate::selection::hide(&mut view, seat);
+    crate::campaign_path::hide(&mut view);
     crate::boards::unseen::hide(&mut view, seat);
     hide_piles(&mut view, campaign, seat);
     scenario_play::redact(&mut view, campaign, seat);

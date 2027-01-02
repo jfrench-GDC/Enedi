@@ -154,10 +154,11 @@ const FIGHT_LISTS: &[&str] = &["attacks", "defences", "foes"];
 const CARD_LISTS: &[&str] = &["draws", "plays", "markets", "commits", "passes", "triggers"];
 
 /// What a book says of scoring, and the kind each list is known by.
-const SCORING: [(&str, &str); 3] = [
+const SCORING: [(&str, &str); 4] = [
     ("lines", "score_lines"),
     ("ties", "ties"),
     ("endings", "endings"),
+    ("series", "series"),
 ];
 
 fn rows<'a>(node: &'a Value, key: &str) -> impl Iterator<Item = (usize, &'a Value)> {
@@ -829,6 +830,16 @@ impl Reader {
                 let path = under(&under(&under(doc, "scoring"), list), at);
                 self.entry(kind, id, title, path, row);
             }
+        }
+        if document["lasting"].is_object() {
+            let title = "What lasts between scenarios";
+            self.entry(
+                "lasting",
+                "between",
+                title,
+                under(doc, "lasting"),
+                &document["lasting"],
+            );
         }
         for (at, row) in rows(&document["turns"], "phases") {
             let id = named(row, "id").unwrap_or("");
@@ -1597,8 +1608,14 @@ impl Reader {
                 let at = under(&under(&under(doc, "scoring"), list), at);
                 self.expression(&from, Reads, &row["count"], &under(&at, "count"));
                 self.expression(&from, Needs, &row["needs"], &under(&at, "needs"));
+                self.stays(&from, &row["keeps"], &under(&at, "keeps"));
             }
         }
+        self.stays(
+            "lasting.between",
+            &document["lasting"],
+            &under(doc, "lasting"),
+        );
         self.phases(document, &under(&under(doc, "turns"), "phases"));
         for (at, row) in rows(document, "boards") {
             let board = format!("boards.{}", named(row, "id").unwrap_or(""));
@@ -1721,6 +1738,30 @@ impl Reader {
         for (id, row) in members(&book["world"], "places") {
             let from = format!("world.places.{id}");
             self.place(&from, row, &under("/world/places", id));
+        }
+    }
+
+    /// What stays when a hand or a scenario is over.
+    fn stays(&mut self, from: &str, held: &Value, at: &str) {
+        for (list, kind) in [("numbers", "resources"), ("conditions", "conditions")] {
+            for (slot, id) in rows(held, list) {
+                let slot = under(&under(at, list), slot);
+                self.to(from, How::Reads, &[kind], id.as_str().unwrap_or(""), &slot);
+            }
+        }
+        for (slot, row) in rows(held, "piles") {
+            let slot = under(&under(at, "piles"), slot);
+            self.field(from, How::Reads, &["zones"], row, "pile", &slot);
+            for (place, pile) in rows(row, "from") {
+                let place = under(&under(&slot, "from"), place);
+                self.to(
+                    from,
+                    How::Reads,
+                    &["zones"],
+                    pile.as_str().unwrap_or(""),
+                    &place,
+                );
+            }
         }
     }
 

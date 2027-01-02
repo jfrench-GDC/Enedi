@@ -16,13 +16,16 @@ fn by_keyboard(a: &mut Author, key: &str) {
 }
 
 /// A book where one action earns a coin, open on its play rules.
-fn earning() -> Author {
+pub(super) fn earning() -> Author {
     let mut a = super::who_answers::asking();
     let at = "w3-asking-action-1/add-step";
     for key in [at.to_string(), format!("{at}/adjust")] {
         super::super::click(&mut a.0, &key);
         settle(&mut a.0);
     }
+    super::super::click(&mut a.0, "engine-step-1");
+    settle(&mut a.0);
+    a.number("w3-asking-action-1/steps/1/amount/number", 1);
     a.0.set_viewport(VIEW, 1.0);
     a.0.state.show_engine_values();
     a.0.state.inspector.set_open(false);

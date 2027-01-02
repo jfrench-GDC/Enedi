@@ -357,10 +357,11 @@ const SHIPPED: [(&str, [&str; 2]); 22] = [
 ];
 /// Two try against the rulebook's own number, and the others spend cards or points,
 /// or only move, instead.
-const NO_CHOICE: [&str; 5] = [
+const NO_CHOICE: [&str; 6] = [
     "ember-lite",
     "ash-ledger",
     "fogbound",
+    "lamplighters",
     "lantern-struggle",
     "gutterlight-duel",
 ];

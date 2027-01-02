@@ -15,12 +15,18 @@ use rune::TextEdit;
 
 #[path = "procedure_boards.rs"]
 mod boards;
+#[path = "procedure_campaigns.rs"]
+mod campaigns;
 #[path = "procedure_cards.rs"]
 mod cards;
 #[path = "procedure_changes.rs"]
 mod changes;
 #[path = "procedure_endings.rs"]
 mod endings;
+#[path = "procedure_hands.rs"]
+mod hands;
+#[path = "procedure_moments.rs"]
+mod recall;
 #[path = "procedure_rounds.rs"]
 mod rounds;
 #[path = "procedure_teams.rs"]
@@ -1084,6 +1090,7 @@ const TOPICS: &[(&str, &str)] = &[
     ("boards", "Boards"),
     ("teams", "Teams and roles"),
     ("scoring", "Scoring"),
+    ("lasting", "What lasts"),
     ("changes", "Changing values"),
     ("travel", "Travel"),
     ("growth", "Growth"),
@@ -1093,6 +1100,7 @@ const TOPICS: &[(&str, &str)] = &[
     ("fight", "Fight"),
     ("cards", "Card play"),
     ("tricks", "Tricks"),
+    ("moments", "Going back"),
     ("try", "Try it"),
 ];
 
@@ -1301,7 +1309,7 @@ fn write(s: &mut Studio, path: &str, value: Option<Value>) {
     put(&mut doc, &steps, value);
     if !matches!(
         steps[0],
-        "turns" | "boards" | "scoring" | "tricks" | "setup" | "table"
+        "turns" | "boards" | "setup" | "table" | "scoring" | "lasting" | "tricks" | "moments"
     ) {
         doc["journeys"]["version"] = json!(journeys::VERSION);
     }
@@ -2485,7 +2493,7 @@ fn travel(s: &Studio, k: &Kit, doc: &Value) -> El {
 }
 
 /// The kinds of rule an adventure can add to its rulebook's.
-const OWN_TOPICS: &[&str] = &["talk", "kit", "fight", "world", "growth"];
+const OWN_TOPICS: &[&str] = &["talk", "kit", "fight", "world", "growth", "next"];
 
 fn own_topic(s: &Studio) -> String {
     let picked = focus(s, OWN_TOPIC);
@@ -2505,6 +2513,9 @@ pub(crate) fn adventure(s: &Studio) -> El {
     let doc = document(s);
     let open = own_topic(s);
     let name = |id: &str| {
+        if id == "next" {
+            return "What comes next".to_string();
+        }
         let found = TOPICS.iter().find(|(one, _)| *one == id);
         found.map_or("", |(_, name)| *name).to_string()
     };
@@ -2534,6 +2545,9 @@ pub(crate) fn adventure(s: &Studio) -> El {
     // Attacks and defences are how the rulebook fights.
     for set in sets.filter(|set| !matches!(set.at, "fight/attacks" | "fight/defences")) {
         body = body.child(set_section(s, k, &doc, set).pt(12.0));
+    }
+    if open == "next" {
+        body = body.child(campaigns::next(s, k, &doc));
     }
     paper::page(
         k,
@@ -2576,10 +2590,14 @@ pub(super) fn page(s: &Studio, k: &Kit) -> El {
         body = body.child(boards::page(s, k, &doc));
     } else if open == "scoring" {
         body = body.child(endings::page(s, k, &doc));
-    } else if open == "teams" {
-        body = body.child(teams::page(s, k));
+    } else if open == "lasting" {
+        body = body.child(campaigns::lasting(s, k, &doc));
+    } else if open == "moments" {
+        body = body.child(recall::page(s, k, &doc));
     } else if open == "changes" {
         body = body.child(changes::page(s, k));
+    } else if open == "teams" {
+        body = body.child(teams::page(s, k));
     } else if open == "tricks" {
         body = body.child(cards::page(s, k, &doc));
     } else if open == "travel" {
@@ -2807,6 +2825,13 @@ fn press_offer(s: &mut Studio, seat: &str, label: &str, action: &str, target: Op
         Err(reason) => format!("{label}\nRefused: {reason}. Nothing changed."),
     };
     remember(s, TRY_TOLD, &told);
+}
+
+/// What a seat at the open try-out table sees of the score, line by line.
+#[cfg(test)]
+pub(crate) fn tried_score(s: &Studio, seat: &str) -> Vec<String> {
+    let (desk, _) = table(s, &document(s)).expect("an open table");
+    crate::score_sheet::lines(&desk.panel(seat).unwrap()["score"])
 }
 
 fn try_it(s: &Studio, k: &Kit, doc: &Value) -> El {

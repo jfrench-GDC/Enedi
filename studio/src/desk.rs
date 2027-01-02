@@ -1158,6 +1158,7 @@ fn terminal_controls(s: &Studio, k: &Kit, state: &Value, title: &str) -> El {
                 .children(score.is_none().then(|| narrative_block(k, &detail, false))),
         )
         .children(score)
+        .children(crate::going_back::panel(s, k, state, false))
         .child(terminal_actions(s, k, state))
 }
 
@@ -1175,6 +1176,22 @@ fn terminal_actions(s: &Studio, k: &Kit, state: &Value) -> El {
         } else {
             "New game"
         };
+        for way in array(state, "next") {
+            let id = string(&way, "id");
+            let key = format!("desk-next-{id}");
+            actions = actions.child(
+                Button::new(string(&way, "label"))
+                    .disabled(crate::table::busy())
+                    .on_press(move |s: &mut Studio| {
+                        s.desk_terminal_dismissed = false;
+                        s.desk_reset_confirm = false;
+                        s.desk_act("/api/next", serde_json::json!({"path": id}));
+                    })
+                    .build(k)
+                    .w_full()
+                    .key(key),
+            );
+        }
         actions = actions.child(
             Button::new(label)
                 .variant(ButtonVariant::Outline)
@@ -4049,6 +4066,9 @@ fn authored_actions(s: &Studio, k: &Kit, state: &Value, authored: &Value, previe
     }
     if let Some(score) = crate::score_sheet::panel(k, &authored["score"]) {
         column = column.child(score);
+    }
+    if let Some(back) = crate::going_back::panel(s, k, state, preview) {
+        column = column.child(back);
     }
     if let Some(places) = authored_places(s, k, state, authored) {
         column = column.child(places);

@@ -52,7 +52,7 @@ pub fn misshapen(scenario: &Value) -> Vec<String> {
     let mut out: Vec<String> = rows
         .keys()
         .filter(|key| {
-            !["fight", PILES].contains(&key.as_str())
+            !["fight", "next", PILES].contains(&key.as_str())
                 && ![LISTS, RULES].concat().contains(&key.as_str())
         })
         .map(|key| format!("the adventure's own rules have no list named \"{key}\""))
@@ -70,6 +70,10 @@ pub fn misshapen(scenario: &Value) -> Vec<String> {
     }
     // Only the rulebook can say which piles there are.
     let mut alone = scenario.clone();
+    if let Some(rows) = alone["play"].as_object_mut() {
+        rows.remove("next");
+    }
+    out.extend(crate::campaign_path::misshapen(scenario));
     let piles = alone["play"]
         .as_object_mut()
         .and_then(|rows| rows.remove(PILES));
@@ -120,6 +124,11 @@ pub fn bring(doc: &Value, scenario: &Value) -> Result<Value, String> {
         .map(|row| json!({"id": row["id"], "label": row["text"]}))
         .collect();
     join(&mut out["facts"], &json!(facts));
+    if let Some(gone) = crate::campaign_path::missing(&out, scenario) {
+        return Err(format!(
+            "what comes next: the rulebook has no number \"{gone}\""
+        ));
+    }
 
     if out["journeys"].is_null() {
         out["journeys"] = json!({"version": VERSION});

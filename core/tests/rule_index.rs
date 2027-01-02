@@ -359,6 +359,20 @@ fn a_number_that_scores_reaches_its_line_and_the_ending_that_needs_it() {
 }
 
 #[test]
+fn what_lasts_reaches_the_next_hand_and_the_next_scenario() {
+    let mut book = book();
+    let coins = book["mechanics"]["procedures"]["resources"][1]["id"].clone();
+    let held = json!({"numbers": [coins]});
+    book["mechanics"]["procedures"]["lasting"] = held.clone();
+    book["mechanics"]["procedures"]["scoring"] =
+        json!({"series": [{"label": "Hand", "goal": 2, "keeps": held}]});
+    let changed = set(&book, "/mechanics/procedures/resources/1/max", json!(12));
+    for key in ["series.0", "lasting.between"] {
+        assert!(found(&changed, key).is_some(), "{key} is not reached");
+    }
+}
+
+#[test]
 fn what_nothing_reads_is_listed() {
     let unread = Index::of(&book()).unread();
     let keys: Vec<&str> = unread.iter().map(|row| row.key.as_str()).collect();

@@ -1,0 +1,484 @@
+{
+  "id": "lamplighters",
+  "name": "Lamplighters",
+  "family": "blank",
+  "sheet": "written",
+  "notes": "A game in nights, with a score, a tie-break, a last round, moments to go back to and a second adventure. Open its Scoring, What lasts and Going back pages to see how each is written.",
+  "voice": "Wet cobbles, brass poles and small kindnesses. Short, warm sentences.",
+  "pool": false,
+  "hands": false,
+  "improvised": false,
+  "reactions": false,
+  "sanity": true,
+  "conditions": true,
+  "attributes": [],
+  "labels": {},
+  "wait": {
+    "idle": "The moment holds.",
+    "scene": "You hold still.",
+    "look": "You look around, inspecting everything in sight.",
+    "move": "You move on.",
+    "talk": "You speak, waiting on an answer.",
+    "take": "You reach for it.",
+    "examine": "You lean closer, reading what remains.",
+    "strike": "You wind up for the blow.",
+    "equip": "You settle the grip.",
+    "stow": "You stow it from hand.",
+    "cure": "You steady yourself.",
+    "resolve": "You take the blow.",
+    "use": "You set yourself to it.",
+    "react": "You answer the blow.",
+    "improvise": "You force the moment.",
+    "steal": "Quick hands.",
+    "listen": "You wait, listening."
+  },
+  "rules": {},
+  "rail": {
+    "play": "Play",
+    "you": "You",
+    "pack": "Pack",
+    "journal": "Journal",
+    "hands": null
+  },
+  "journal": [
+    "scenario",
+    "locations",
+    "evidence",
+    "enemies",
+    "gear",
+    "help"
+  ],
+  "book": {
+    "play": [
+      {
+        "id": "play-aim",
+        "kind": "rule",
+        "title": "What you are after",
+        "text": "You and the other lamplighters work the same street for three nights. Each night ends in a score, and the best total after the last night wins."
+      },
+      {
+        "id": "play-turn",
+        "kind": "rule",
+        "title": "Your turn",
+        "text": "Do one thing. Light a lamp for one oil, and the wind may take it again. Fetch two oil. Or do somebody a quiet favour, which nobody else hears of until the night is over."
+      },
+      {
+        "id": "play-night",
+        "kind": "rule",
+        "title": "When a night ends",
+        "text": "As soon as somebody has four lamps burning, everybody finishes the round. Dawn comes after the fifth round in any case. The lamps and the favours are cleared, and the oil stays with you."
+      },
+      {
+        "id": "play-score",
+        "kind": "rule",
+        "title": "The score",
+        "text": "Each lamp is worth two points. Whoever has the most lamps gets three more, and the next one gets one more. Favours are worth two each, but only when you did two or more of them."
+      }
+    ],
+    "run": [
+      {
+        "id": "run-back",
+        "kind": "rule",
+        "title": "Going back",
+        "text": "The table keeps the last three rounds. When everybody agrees, play goes back to one of them and the dice fall anew. Nobody can go back to before a lamplighter hung up the pole."
+      },
+      {
+        "id": "run-on",
+        "kind": "rule",
+        "title": "After the third night",
+        "text": "A crew that still has oil can take the harbour contract. Their oil goes along, and whoever hung up the pole stays at home."
+      }
+    ]
+  },
+  "layout": {
+    "player": {
+      "play": [
+        "scene",
+        "seen",
+        "actions",
+        "authored_resources",
+        "authored_actions"
+      ],
+      "hero": [
+        "sheet",
+        "conditions"
+      ],
+      "pack": [
+        "pack"
+      ],
+      "journal": [
+        "journal"
+      ],
+      "hands": [],
+      "off": [
+        "portrait",
+        "character_name"
+      ]
+    },
+    "gm": {
+      "scene": [
+        "narration",
+        "advance"
+      ],
+      "table": [
+        "sheet",
+        "readouts",
+        "combatants"
+      ],
+      "off": [
+        "portrait",
+        "character_name",
+        "authored_resources"
+      ]
+    }
+  },
+  "creation": {
+    "version": 1,
+    "title": "Character",
+    "summary": "A character in words: who they are, what they carry, what drives them.",
+    "sections": [
+      {
+        "id": "identity",
+        "title": "Character",
+        "kind": "fields",
+        "fields": [
+          {
+            "key": "name",
+            "label": "Name",
+            "type": "text",
+            "required": true,
+            "says": "Name your character.",
+            "placeholder": "Your character's name"
+          },
+          {
+            "key": "concept",
+            "label": "Concept",
+            "type": "text",
+            "placeholder": "Who they are in a line"
+          },
+          {
+            "key": "background",
+            "label": "Background",
+            "type": "longtext",
+            "placeholder": "Where they come from and why they are here"
+          },
+          {
+            "key": "look",
+            "label": "Look",
+            "type": "longtext",
+            "placeholder": "What people notice first"
+          }
+        ]
+      },
+      {
+        "id": "traits",
+        "title": "Traits",
+        "kind": "list",
+        "key": "traits",
+        "min": 1,
+        "max": 6
+      },
+      {
+        "id": "drives",
+        "title": "Drives",
+        "kind": "list",
+        "key": "drives",
+        "min": 0,
+        "max": 3
+      },
+      {
+        "id": "gear",
+        "title": "Gear",
+        "kind": "list",
+        "key": "gear",
+        "min": 0,
+        "max": 12
+      }
+    ]
+  },
+  "procedures": {
+    "version": 1,
+    "binding_version": 2,
+    "revision": "lamplighters-1",
+    "resources": [
+      {
+        "id": "oil",
+        "label": "Oil",
+        "min": 0,
+        "max": 9,
+        "initial": 4,
+        "owner": "personal"
+      },
+      {
+        "id": "lamps",
+        "label": "Lamps burning",
+        "min": 0,
+        "max": 9,
+        "initial": 0,
+        "owner": "personal"
+      },
+      {
+        "id": "favours",
+        "label": "Quiet favours",
+        "min": 0,
+        "max": 9,
+        "initial": 0,
+        "owner": "personal",
+        "visibility": "owner"
+      }
+    ],
+    "setup": {
+      "players": {
+        "min": 2,
+        "max": 5
+      },
+      "first": "random"
+    },
+    "turns": {
+      "phases": [
+        {
+          "id": "rounds",
+          "label": "Night round",
+          "who": "each"
+        }
+      ]
+    },
+    "scoring": {
+      "lines": [
+        {
+          "id": "lamps",
+          "label": "Lamps",
+          "count": {
+            "ref": "resource.lamps"
+          },
+          "worth": 2
+        },
+        {
+          "id": "brightest",
+          "label": "Most lamps",
+          "count": {
+            "ref": "resource.lamps"
+          },
+          "most": [
+            3,
+            1
+          ],
+          "needs": [
+            {
+              "count": {
+                "ref": "resource.lamps"
+              },
+              "is": "at_least",
+              "than": 1
+            }
+          ]
+        },
+        {
+          "id": "favours",
+          "label": "Favours",
+          "count": {
+            "ref": "resource.favours"
+          },
+          "worth": 2,
+          "needs": [
+            {
+              "count": {
+                "ref": "resource.favours"
+              },
+              "is": "at_least",
+              "than": 2
+            }
+          ],
+          "shown": "end"
+        }
+      ],
+      "ties": [
+        {
+          "label": "oil",
+          "count": {
+            "ref": "resource.oil"
+          }
+        }
+      ],
+      "endings": [
+        {
+          "id": "bright",
+          "label": "The street is bright",
+          "needs": [
+            {
+              "count": {
+                "ref": "resource.lamps"
+              },
+              "is": "at_least",
+              "than": 4
+            }
+          ],
+          "last": "round",
+          "gives": "score"
+        },
+        {
+          "id": "dawn",
+          "label": "Dawn comes",
+          "round": 5,
+          "gives": "score"
+        }
+      ],
+      "series": [
+        {
+          "label": "Night",
+          "goal": 3,
+          "first": "loser",
+          "level": "again",
+          "keeps": {
+            "numbers": [
+              "oil"
+            ]
+          }
+        }
+      ]
+    },
+    "moments": {
+      "at": "round",
+      "keep": 3,
+      "agree": "everyone",
+      "dice": "new",
+      "secrets": "known"
+    },
+    "lasting": {
+      "numbers": [
+        "oil"
+      ],
+      "people": true,
+      "retired": true
+    },
+    "procedures": [
+      {
+        "id": "light",
+        "label": "Light a lamp",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [
+          {
+            "name": "success",
+            "type": "boolean"
+          }
+        ],
+        "player_action": true,
+        "steps": [
+          {
+            "op": "roll",
+            "as": "wind",
+            "count": {
+              "lit": 1
+            },
+            "sides": 6
+          },
+          {
+            "op": "set",
+            "name": "success",
+            "type": "boolean",
+            "value": {
+              "calc": "gt",
+              "of": [
+                {
+                  "read": "wind",
+                  "reading": "sum"
+                },
+                {
+                  "lit": 1
+                }
+              ]
+            }
+          },
+          {
+            "op": "branch",
+            "when": {
+              "ref": "success"
+            },
+            "then": [
+              {
+                "op": "adjust",
+                "resource": "lamps",
+                "amount": {
+                  "lit": 1
+                }
+              }
+            ],
+            "else": []
+          },
+          {
+            "op": "turn",
+            "do": "done"
+          }
+        ],
+        "cost": [
+          {
+            "resource": "oil",
+            "amount": 1
+          }
+        ]
+      },
+      {
+        "id": "fetch",
+        "label": "Fetch oil",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [],
+        "player_action": true,
+        "steps": [
+          {
+            "op": "adjust",
+            "resource": "oil",
+            "amount": {
+              "lit": 2
+            }
+          },
+          {
+            "op": "turn",
+            "do": "done"
+          }
+        ]
+      },
+      {
+        "id": "favour",
+        "label": "Do a quiet favour",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [],
+        "player_action": true,
+        "steps": [
+          {
+            "op": "adjust",
+            "resource": "favours",
+            "amount": {
+              "lit": 1
+            }
+          },
+          {
+            "op": "turn",
+            "do": "done"
+          }
+        ]
+      },
+      {
+        "id": "hang-up",
+        "label": "Hang up the pole for good",
+        "actor": "self",
+        "inputs": [],
+        "outputs": [],
+        "player_action": true,
+        "steps": [
+          {
+            "op": "moment",
+            "do": "close",
+            "label": "A lamplighter went home"
+          },
+          {
+            "op": "seat",
+            "do": "out"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -264,6 +264,7 @@ fn api(host: &NativeHost, http: &HttpMessage) -> DeskReply {
             media_upload(host, session, http, &PORTRAITS)
         }),
         ("POST", "/api/reset") => with_session(host, http, |session| new_game(host, session, http)),
+        ("POST", "/api/next") => with_session(host, http, |session| go_on(host, session, http)),
         ("POST", "/api/launch") => with_session(host, http, |session| launch(host, session, http)),
         ("POST", "/api/invite/rotate") => {
             with_session(host, http, |session| rotate_invite(host, session, http))
@@ -447,6 +448,16 @@ fn new_game(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> Des
     }
 }
 
+/// Go on to the next scenario of a campaign, by a path that is open.
+fn go_on(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> DeskReply {
+    let body = parse_body(http);
+    let path = body["path"].as_str().unwrap_or("");
+    match change(host, session, || host.go_on(path)) {
+        Some(refused) => refused,
+        None => json_reply(200, json!({"ok": true}), session.cookies.clone()),
+    }
+}
+
 fn launch(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> DeskReply {
     let body = parse_body(http);
     let file = body.get("file").and_then(Value::as_str).unwrap_or("");
@@ -552,6 +563,14 @@ fn change_table(
     scenario: Option<&Path>,
     launch: Launch,
 ) -> Option<DeskReply> {
+    change(host, session, || host.launch(scenario, launch))
+}
+
+fn change(
+    host: &NativeHost,
+    session: &DeskSession,
+    act: impl FnOnce() -> Result<(), String>,
+) -> Option<DeskReply> {
     let refuse =
         |status, error: &str| json_reply(status, json!({"error": error}), session.cookies.clone());
     if session.role != "gm" {
@@ -560,9 +579,7 @@ fn change_table(
     let Some(_pending) = host.begin_turn() else {
         return Some(refuse(409, STILL_ANSWERING));
     };
-    host.launch(scenario, launch)
-        .err()
-        .map(|error| refuse(400, &error))
+    act().err().map(|error| refuse(400, &error))
 }
 
 fn rotate_invite(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> DeskReply {
@@ -1476,6 +1493,21 @@ fn desk_at(
     if campaign.get("scenario").is_some_and(Value::is_object) {
         show_scenario(&mut state, campaign, graph, session);
         show_looks(host, &mut state, campaign);
+    }
+    let held = snapshot["seats"].as_object();
+    let mut sat = scenario_play::seats(campaign);
+    sat.retain(|seat| held.is_some_and(|held| held.contains_key(seat)));
+    let reads = (session.role != "gm").then_some(session.seat.as_str());
+    let back = crate::moments::shown(campaign, reads, &sat);
+    if back.is_object() {
+        state["rewind"] = back;
+    }
+    if session.role == "gm" {
+        let open = crate::campaign_path::open(campaign).unwrap_or_default();
+        let open = open
+            .iter()
+            .map(|row| json!({"id": row["id"], "label": row["label"]}));
+        state["next"] = open.collect();
     }
     let choice = own_creation::choice(campaign, &session.seat);
     if session.role != "gm" && choice.is_object() {
