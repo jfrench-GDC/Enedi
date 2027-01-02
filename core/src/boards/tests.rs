@@ -1202,3 +1202,20 @@ fn every_way_offered_is_short_enough_to_submit() {
     let longer = corridor(MAX_PATH + 1).reach(&Mover::default(), &start);
     assert_eq!(longer.unwrap_err().code, "TOO_MANY_WAYS");
 }
+
+#[test]
+fn a_long_way_round_does_not_hide_the_short_ones() {
+    let names: Vec<String> = (0..MAX_PATH + 200).map(|n| format!("s{n}")).collect();
+    let spots: Vec<Value> = names.iter().map(|id| json!({"id": id})).collect();
+    let lane = json!({"spots": names, "loops": true, "both_ways": true});
+    let value = json!({"id": "b", "layouts": [{
+        "id": "ring", "step": {"steps": 1}, "spots": spots,
+        "shape": {"kind": "points", "lanes": [lane]}
+    }]});
+    let ring = map(&value, json!({}));
+    let onward = mover(json!({"may_turn_back": false}));
+    let found = ring.reach(&onward, &on("ring/s0")).unwrap();
+    assert_eq!(found.len(), names.len() - 1);
+    let longest = found.iter().map(|row| row.path.len()).max();
+    assert_eq!(longest, Some(names.len() / 2));
+}

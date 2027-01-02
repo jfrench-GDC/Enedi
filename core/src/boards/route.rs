@@ -356,10 +356,6 @@ impl Map {
             if beaten {
                 continue;
             }
-            // A way too long to submit is not offered, and not left out unsaid.
-            if steps as usize > MAX_PATH {
-                return Err(too_much_work());
-            }
             others.push(n);
             let whole = !mover.exact || mover.steps == Some(steps);
             if steps > 0 && whole && going.stops(place).is_ok() {
@@ -426,8 +422,10 @@ impl Map {
         }
         let mut arrivals = Vec::new();
         for n in shown {
-            work += labels[n].steps as usize;
-            if work > MAX_WORK {
+            // A stop whose way is too long to submit is not left out unsaid.
+            let length = labels[n].steps as usize;
+            work += length;
+            if work > MAX_WORK || length > MAX_PATH {
                 return Err(too_much_work());
             }
             let mut path = Vec::new();
