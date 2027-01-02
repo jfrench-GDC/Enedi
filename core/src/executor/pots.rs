@@ -51,18 +51,22 @@ impl Runner {
             return Err(format!("{} is locked", self.pot_name(&id)));
         }
         let put = |all: &mut Self| {
-            let terms = pots::Terms {
-                raise: all.number_or(step, "raise", 1)?,
-                most: all.number_or(step, "most", i64::MAX)?,
-            };
+            let raise = all.number_or(step, "raise", 1)?;
             let least = as_i64(all.balance(&resource).and_then(|row| row.get("min"))).unwrap_or(0);
             let mut line = vec![];
             for name in all.asked_seats(&step["ask"])? {
                 let has = all.amount(&resource, &name)?.saturating_sub(least);
                 let first = all.as_seat(&name, |all| all.number_or(step, "first", 0))?;
-                line.push(pots::Seat { name, has, first });
+                // What a seat may put in can rest on its own numbers, as what it has does.
+                let most = all.as_seat(&name, |all| all.number_or(step, "most", i64::MAX))?;
+                line.push(pots::Seat {
+                    name,
+                    has,
+                    first,
+                    most,
+                });
             }
-            let round = pots::opened(step, &all.pot_of(&id, &resource), &line, terms);
+            let round = pots::opened(step, &all.pot_of(&id, &resource), &line, raise);
             let front: Vec<&str> = pots::speaker(&round).into_iter().collect();
             Ok(json!({"participants": front, "stakes": round}))
         };

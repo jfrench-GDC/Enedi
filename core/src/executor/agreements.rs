@@ -201,10 +201,15 @@ impl Runner {
             let stock = self.stock(std::slice::from_ref(&giver), &goods)?;
             let has = stock.values().next().map_or(0, |own| own.has);
             if held || has >= amount {
-                if !held {
-                    self.give(&good, &giver, -amount)?;
+                // What the taker has no room for stays with the giver.
+                let stock = self.stock(std::slice::from_ref(&taker), &goods)?;
+                let fits = stock.values().next().map_or(0, |own| own.room).min(amount);
+                let back = if held { amount - fits } else { -fits };
+                for (seat, amount) in [(&giver, back), (&taker, fits)] {
+                    if amount != 0 {
+                        self.give(&good, seat, amount)?;
+                    }
                 }
-                self.give(&good, &taker, amount)?;
                 self.tell_trade(json!({"does": "kept", "terms": terms}));
                 continue;
             }

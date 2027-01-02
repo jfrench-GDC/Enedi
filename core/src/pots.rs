@@ -32,24 +32,18 @@ fn int(node: &Value) -> i64 {
     node.as_i64().unwrap_or(0)
 }
 
-/// The numbers an author gave, worked out as the round opens.
-#[derive(Clone, Copy, Debug)]
-pub struct Terms {
-    /// The smallest amount to put in on top of the highest.
-    pub raise: i64,
-    /// The most one seat may put in during this round.
-    pub most: i64,
-}
-
-/// What a seat brings to a round: what it has, and what it has to put in first.
+/// What a seat brings to a round: what it has, what it has to put in first, and the
+/// most it may put in during the round.
 pub struct Seat {
     pub name: String,
     pub has: i64,
     pub first: i64,
+    pub most: i64,
 }
 
-/// A new round. `pot` is what the table kept of the rounds before it.
-pub fn opened(step: &Value, pot: &Pot, line: &[Seat], terms: Terms) -> Value {
+/// A new round. `pot` is what the table kept of the rounds before it, and `raise` the
+/// smallest amount to put in on top of the highest.
+pub fn opened(step: &Value, pot: &Pot, line: &[Seat], raise: i64) -> Value {
     let mut out: Vec<&str> = pot.out.iter().map(String::as_str).collect();
     let (mut has, mut put) = (Map::new(), Map::new());
     for seat in line {
@@ -57,19 +51,20 @@ pub fn opened(step: &Value, pot: &Pot, line: &[Seat], terms: Terms) -> Value {
         if seat.has <= 0 && !pot.paid.contains_key(&seat.name) && !out.contains(&&*seat.name) {
             out.push(&seat.name);
         }
+        let reach = seat.has.min(seat.most).max(0);
         let first = if out.contains(&&*seat.name) {
             0
         } else {
-            seat.first.clamp(0, seat.has.max(0))
+            seat.first.clamp(0, reach)
         };
-        has.insert(seat.name.clone(), json!(seat.has.max(0)));
+        has.insert(seat.name.clone(), json!(reach));
         put.insert(seat.name.clone(), json!(first));
     }
     let level = put.values().map(int).max().unwrap_or(0);
     let seats: Vec<&str> = line.iter().map(|seat| seat.name.as_str()).collect();
     let mut round = json!({
         "line": seats, "has": has, "put": put, "out": out, "saw": {}, "at": line.len().saturating_sub(1),
-        "level": level, "full": level, "raise": terms.raise.max(1), "most": terms.most,
+        "level": level, "full": level, "raise": raise.max(1),
         "grows": step["grows"] == true, "moves": 0, "over": line.is_empty(),
     });
     advance(&mut round);
@@ -82,7 +77,7 @@ fn plays(round: &Value, seat: &str) -> bool {
 
 /// What a seat can put in during the whole round.
 fn reach(round: &Value, seat: &str) -> i64 {
-    int(&round["has"][seat]).min(int(&round["most"]))
+    int(&round["has"][seat])
 }
 
 /// Whether this seat can still put something in. The round says who cannot, as no
@@ -416,19 +411,20 @@ mod tests {
     use super::*;
 
     fn round(has: &[i64], first: &[i64], raise: i64) -> Value {
+        capped(has, first, [i64::MAX; 3], raise)
+    }
+
+    fn capped(has: &[i64], first: &[i64], most: [i64; 3], raise: i64) -> Value {
         let line: Vec<Seat> = (has.iter().zip(first))
-            .zip(["a", "b", "c"])
-            .map(|((has, first), name)| Seat {
+            .zip(["a", "b", "c"].into_iter().zip(most))
+            .map(|((has, first), (name, most))| Seat {
                 name: name.into(),
                 has: *has,
                 first: *first,
+                most,
             })
             .collect();
-        let terms = Terms {
-            raise,
-            most: i64::MAX,
-        };
-        opened(&json!({}), &Pot::default(), &line, terms)
+        opened(&json!({}), &Pot::default(), &line, raise)
     }
 
     /// Play presses like `am`, `b5` and `cf`, and say what everyone has put in.
@@ -463,6 +459,17 @@ mod tests {
         // Whoever put in the first two still gets to raise.
         let forced = round(&[9, 9, 9], &[1, 2, 0], 2);
         assert_eq!(run(forced, "am"), "b next");
+    }
+
+    #[test]
+    fn nobody_puts_in_more_than_they_may() {
+        // What has to be put in first does not go over it either.
+        let same = || capped(&[9, 9, 9], &[0, 4, 0], [3; 3], 1);
+        assert_eq!(same()["put"], json!({"a": 0, "b": 3, "c": 0}));
+        assert_eq!(run(same(), "am cm"), r#"{"a":3,"b":3,"c":3}"#);
+        let own = || capped(&[9, 9, 9], &[0, 0, 0], [6, 2, 9], 1);
+        assert_eq!(run(own(), "a7"), "a7: Choose a number from 1 to 6");
+        assert_eq!(run(own(), "a5 bm cm"), r#"{"a":5,"b":2,"c":5}"#);
     }
 
     #[test]

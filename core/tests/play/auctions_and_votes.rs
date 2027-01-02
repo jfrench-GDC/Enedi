@@ -106,6 +106,20 @@ fn a_secret_auction_charges_what_the_author_chose() {
 }
 
 #[test]
+fn what_a_seat_has_to_keep_cannot_be_bid() {
+    let mut book = sale(json!({"style": "sealed"}));
+    book["procedures"]["resources"][0]["min"] = json!(2);
+    let table = seated(&book);
+    table.play("sell", "ada", json!({}));
+    let row = table.view("bo")["actions"][0].clone();
+    table.refuse(row["id"].s(), "bo", json!({"text": "6"}));
+    for (seat, number) in [("bo", "5"), ("ada", "0"), ("cy", "0"), ("di", "0")] {
+        bid(&table, seat, number);
+    }
+    assert_eq!(table.balance("coin", "bo"), 2);
+}
+
+#[test]
 fn a_tied_or_unwanted_lot_goes_where_the_author_says() {
     let run = |more: Value, bids: [&str; 4]| {
         let table = seated(&sale(merged(json!({"style": "sealed"}), more)));

@@ -6,6 +6,7 @@ use crate::projects::{
     action, adjust, book, calc, lit, published, ref_to, refused_publication, resource, Project,
 };
 use crate::table::*;
+use crate::written::in_case;
 
 const THREE: [&str; 3] = ["ada", "bo", "cy"];
 
@@ -273,6 +274,24 @@ fn what_is_not_paid_can_stay_owed() {
     assert_eq!(has(&table, "coin"), json!([0, 8, 5]));
     assert_eq!(has(&table, "trust"), json!([2, 3, 3]));
     table.proof();
+}
+
+#[test]
+fn what_the_taker_has_no_room_for_stays_with_the_giver() {
+    for (later, left) in [("promise", 5), ("deposit", 2)] {
+        let _case = in_case(json!(later));
+        let terms = json!({ "later": later });
+        let table = seated(&market(["coin", "wood"], terms, json!({})));
+        on_credit(&table);
+        for _ in 0..3 {
+            table.play("earn", "bo", json!({}));
+        }
+        assert_eq!(has(&table, "coin"), json!([left, 8, 5]));
+        table.play("call-in", "cy", json!({}));
+        assert_eq!(has(&table, "coin"), json!([4, 9, 5]));
+        assert_eq!(has(&table, "trust"), json!([3, 3, 3]), "it was kept");
+        table.proof();
+    }
 }
 
 #[test]

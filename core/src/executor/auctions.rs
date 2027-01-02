@@ -13,7 +13,11 @@ impl Runner {
     /// The most this seat can bid.
     fn bid_limit(&mut self, step: &Value, seat: &str) -> Result<i64, String> {
         let has = match step["resource"].as_str() {
-            Some(resource) => self.amount(resource, seat)?,
+            Some(resource) => {
+                let meta = self.balance(resource);
+                let least = as_i64(meta.and_then(|row| row.get("min"))).unwrap_or(0);
+                self.amount(resource, seat)?.saturating_sub(least)
+            }
             None => i64::MAX,
         };
         let most = self.as_seat(seat, |all| all.number_or(step, "most", i64::MAX))?;
