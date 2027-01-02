@@ -17,10 +17,12 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 use crate::campaign_backup;
+use crate::campaign_path;
 use crate::catalogue_play::live::{Answer, LiveTable, Opening};
 use crate::connections::{body_time, read_before, Place, HEAD_TIME, WRITE_TIMEOUT};
 use crate::content;
-use crate::past_commands::Past;
+use crate::moments;
+use crate::past_commands::{self, Past};
 use crate::remembered;
 use crate::scenario_edit;
 use crate::scenario_file::{self, Expect};
@@ -359,6 +361,13 @@ impl NativeHost {
         let Some(path) = self.scenario() else {
             return Ok(());
         };
+        // The campaign may have gone on from the scenario the table is named after.
+        if let Some(file) = campaign_path::went_to(&self.world().campaign, &path) {
+            let mut running = locked(&self.running);
+            running.scenario = Some(file);
+            running.seed = None;
+            return Ok(());
+        }
         let wanted = self
             .running_seed()
             .map_or_else(|| campaign_from_scenario(&path, &self.campaign_id), Ok)?;
@@ -385,14 +394,49 @@ impl NativeHost {
     pub fn launch(&self, scenario: Option<&Path>, launch: Launch) -> Result<(), String> {
         let running = locked(&self.running).clone();
         let path = scenario.map(Path::to_path_buf).or(running.scenario.clone());
+        if let (Some(path), true) = (&path, launch == Launch::NewGame) {
+            let now = self.world().campaign;
+            if let Some(campaign) = campaign_path::again(&now, path, &self.campaign_id) {
+                return self.put(Some(path.clone()), launch, &running, |_| campaign);
+            }
+        }
         let campaign = match (&path, &running.seed) {
             (_, Some(seed)) if launch == Launch::NewGame => seed.clone(),
             (Some(path), _) => campaign_from_scenario(path, &self.campaign_id)?,
             _ => return Err("This table has no scenario to start again.".into()),
         };
-        let campaign = lift_campaign(campaign);
+        self.put(path, launch, &running, |_| Ok(campaign))
+    }
+
+    /// Go on from a scenario that is over, by one of the paths open from it. What
+    /// the rulebook says lasts goes along. A refusal changes nothing.
+    pub fn go_on(&self, path: &str) -> Result<(), String> {
+        let running = locked(&self.running).clone();
+        let here = running.scenario.clone().ok_or(NO_SCENARIO)?;
+        let mut file = None;
+        let seed = crate::host_http::random_secret();
+        let seed = u64::from_str_radix(&seed[..16], 16).unwrap_or_default();
+        let set_out = |now: &Value| {
+            let (to, next) = campaign_path::go_on(now, path, &here, &self.campaign_id, seed)?;
+            file = Some(to);
+            Ok(next)
+        };
+        self.put(None, Launch::Fresh, &running, set_out)?;
+        locked(&self.running).scenario = file;
+        Ok(())
+    }
+
+    /// Put the campaign that `make` gives on the table, in place of the one there.
+    fn put(
+        &self,
+        path: Option<PathBuf>,
+        launch: Launch,
+        running: &Running,
+        make: impl FnOnce(&Value) -> Result<Value, String>,
+    ) -> Result<(), String> {
         let mut state = locked(&self.state);
         let before = self.whole(&state);
+        let campaign = lift_campaign(make(&before["campaigns"][&self.campaign_id])?);
         if launch != Launch::Resume {
             let leaving = &before["campaigns"][&self.campaign_id]["title"];
             let title = leaving.as_str().unwrap_or(&self.campaign_id);
@@ -401,7 +445,7 @@ impl NativeHost {
         }
         let next = self.next_state(&before, campaign, launch)?;
         persist(&self.path, &self.campaign_id, &next)?;
-        if let Err(err) = self.launch_catalog(path.as_deref(), launch, &running) {
+        if let Err(err) = self.launch_catalog(path.as_deref(), launch, running) {
             persist(&self.path, &self.campaign_id, &before)?;
             return Err(err);
         }
@@ -411,7 +455,9 @@ impl NativeHost {
             if launch != Launch::NewGame {
                 running.seed = None;
             }
-            running.scenario = path;
+            if path.is_some() {
+                running.scenario = path;
+            }
         }
         Ok(())
     }
@@ -744,7 +790,12 @@ impl NativeHost {
         };
         let mut past = locked(&self.past);
         remembered::keep(state, &mut next, &self.campaign_id);
-        let shown = Past::split(&mut next);
+        let mut shown = Past::split(&mut next);
+        let (from, to) = (given.ends(&self.campaign_id), shown.ends(&self.campaign_id));
+        let kind = past_commands::moments_of(&self.campaign_id);
+        for row in moments::keep(state, &mut next, &self.campaign_id, (from, to), &kind) {
+            shown.insert(row);
+        }
         if let Some(news) = past.news(given, &shown) {
             Store::open(&self.path)?.save_session_step(&self.campaign_id, &next, &news)?;
             news.into_iter().for_each(|row| past.insert(row));
@@ -833,7 +884,9 @@ impl NativeHost {
         let whole = matches!(
             request["op"].as_str(),
             Some("save" | "launch" | "persist" | "restore" | "reconnect")
-        );
+        ) || ["op", "type"]
+            .iter()
+            .any(|key| request["command"][key] == "rewind");
         let id = request.pointer("/command/id").and_then(Value::as_str);
         let given = locked(&self.past).about(id);
         let held = if whole {

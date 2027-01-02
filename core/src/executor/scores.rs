@@ -1,5 +1,6 @@
 //! Reading the numbers that score for every seat, and ending the game on them.
 use super::*;
+use crate::matches;
 use crate::scoring::{self, Seat, Since};
 
 impl Runner {
@@ -94,15 +95,229 @@ impl Runner {
         let (mut kept, over) = scoring::look(&doc, &self.scorebook, &seats, &met, &since);
         if let Some((ending, met)) = over {
             let sheet = self.score_sheet(&seats);
-            let settled = scoring::settle(&doc, sheet, &ending, &met);
+            let mut settled = scoring::settle(&doc, sheet, &ending, &met);
+            if !matches::levels(&doc).is_empty() {
+                match self.hand_over(&doc, &settled) {
+                    Some(over) => settled = over,
+                    None => return,
+                }
+            }
             if self.ended.is_null() {
                 self.ended = json!(scoring::outcome(&settled));
                 self.events
                     .push(json!({"id": self.ended, "for": "scenario", "payload": {}}));
             }
+            let series = self.scorebook[matches::KEPT].take();
+            if !series.is_null() {
+                kept[matches::KEPT] = series;
+            }
             kept["settled"] = settled;
         }
         self.scorebook = kept;
+    }
+
+    /// Everybody who sits here, as they sit, with those who are out.
+    fn all_seats(&self) -> Vec<String> {
+        let sits = crate::seats::order(&self.seating, &self.seats);
+        let out = crate::teams::out(&self.seating);
+        let known = |seat: &&String| sits.contains(seat) || out.contains(seat);
+        let mut all: Vec<String> = self.seats.iter().filter(known).cloned().collect();
+        let more: Vec<String> = sits.iter().chain(&out).cloned().collect();
+        for seat in more {
+            if !all.contains(&seat) {
+                all.push(seat);
+            }
+        }
+        // Chance can have chosen who sits first. The seats stay in the same round.
+        if let Some(at) = sits
+            .first()
+            .and_then(|first| all.iter().position(|seat| seat == first))
+        {
+            all.rotate_left(at);
+        }
+        all
+    }
+
+    /// A hand is over. Lay out the next one, or give back how the game ended.
+    fn hand_over(&mut self, doc: &Value, settled: &Value) -> Option<Value> {
+        let seats = self.all_seats();
+        let first = &matches::levels(doc)[0];
+        let mut gone: Vec<String> = Vec::new();
+        if !arr(first, "leaves").is_empty() {
+            let leaves = json!({"needs": first["leaves"]});
+            let fits = self.as_each(&seats, |runner| runner.fits(&leaves));
+            let fits = seats.iter().zip(fits).filter(|(_, fits)| *fits);
+            gone.extend(fits.map(|(seat, _)| seat.clone()));
+        }
+        let before = self.scorebook[matches::KEPT].clone();
+        let was: Vec<String> = arr(&before, "gone")
+            .iter()
+            .map(|seat| json_str(seat))
+            .collect();
+        gone.extend(was.into_iter().filter(|seat| seats.contains(seat)));
+        if first["out"] == "stay" || doc["lasting"]["retired"] == true {
+            gone.extend(crate::teams::out(&self.seating));
+        }
+        gone.sort();
+        gone.dedup();
+        let plays = |seat: &&String| !gone.contains(*seat);
+        let playing: Vec<String> = seats.iter().filter(plays).cloned().collect();
+        let starts = seats.first().cloned().unwrap_or_default();
+        let (mut series, next) = matches::add(doc, &before, settled, &seats, &playing, &starts);
+        // A rule that ends the game itself ends it for good, whatever is left to play.
+        let stopped = !self.ended.is_null();
+        match next {
+            matches::Next::Hand(at, first) if !stopped => {
+                if at > 0 {
+                    gone.clear();
+                }
+                series["gone"] = json!(gone);
+                self.deal_again(&matches::levels(doc)[at], &seats, &gone, &first);
+                self.scorebook = json!({"rounds": 0, matches::KEPT: series});
+                None
+            }
+            matches::Next::Over(mut over) => {
+                if matches!(json_str(&settled["gives"]).as_str(), "won" | "lost") && stopped {
+                    over["gives"] = settled["gives"].clone();
+                }
+                self.scorebook[matches::KEPT] = series;
+                Some(over)
+            }
+            matches::Next::Hand(..) => {
+                let mut over = matches::standing(doc, &series, &seats);
+                if matches!(json_str(&settled["gives"]).as_str(), "won" | "lost") {
+                    over["gives"] = settled["gives"].clone();
+                    over["winners"] = settled["winners"].clone();
+                }
+                self.scorebook[matches::KEPT] = series;
+                Some(over)
+            }
+        }
+    }
+
+    /// Put the table back to how this game begins, apart from what the level keeps.
+    fn deal_again(&mut self, level: &Value, seats: &[String], gone: &[String], first: &str) {
+        let mut doc = self.doc.clone();
+        doc["lasting"] = matches::keeps(&self.doc, level);
+        let shared = |runner: &Self| -> Obj {
+            let mut held = Obj::new();
+            for key in ["cast", "variant", "seed", "found"] {
+                if let Some(value) = runner.journey.get(key) {
+                    held.insert(key.into(), value.clone());
+                }
+            }
+            held
+        };
+        let plays: Vec<&String> = seats.iter().filter(|seat| !gone.contains(seat)).collect();
+        let table = json!({"document": doc, "seats": plays, "facts": [], "scenario": {},
+            "session": {"values": self.values, "zones": self.zones, "cards": self.cards,
+                "unlocked": self.unlocked, "conditions": self.conditions,
+                "journey": self.journey}});
+        let dice = self.rng.to_value()["state"].clone();
+        let seed = format!(
+            "{}\u{1f}{dice}",
+            json_str(&self.journey.get("seed").cloned().unwrap_or_default())
+        );
+        let bag = crate::campaign_path::pack(&table, crate::campaign_path::number_of(&seed));
+        let fresh = json!({"document": doc, "seats": plays, "facts": []});
+        // It is the same book, so what it keeps always fits.
+        let fresh = crate::campaign_path::unpack(&bag, fresh).unwrap_or_default();
+        let session = &fresh["session"];
+        let held = |key: &str| session[key].as_object().cloned();
+        self.values = held("values").unwrap_or_default();
+        self.zones = held("zones").unwrap_or_else(|| crate::staged::shared_piles(&self.doc));
+        self.cards = match session["cards"].as_array() {
+            Some(cards) => cards.clone(),
+            None => crate::piles::seed_cards(&self.doc)
+                .as_array()
+                .cloned()
+                .unwrap_or_default(),
+        };
+        self.unlocked = held("unlocked").unwrap_or_default();
+        self.conditions = arr(session, "conditions").into_iter().cloned().collect();
+        self.effects.clear();
+        self.fired.clear();
+        self.done_procs.clear();
+        self.snapshots.clear();
+        self.projection.clear();
+        self.sealed.clear();
+        for part in [
+            &mut self.dice,
+            &mut self.pool,
+            &mut self.blows,
+            &mut self.wounds,
+        ] {
+            part.clear();
+        }
+        self.revealed = false;
+        self.seat_again(seats, gone, &seed, first);
+        if self.book.is_none() {
+            return;
+        }
+        // Whoever is out is dealt nothing, and the deal goes by who is left.
+        let whole = shared(self);
+        let mut journey = held("journey").unwrap_or_default();
+        journey.extend(whole.clone());
+        journey.insert("seed".into(), json!(seed));
+        journey.insert("rng".into(), dice);
+        let away = |cast: &mut Value| {
+            if let Some(cast) = cast.as_object_mut() {
+                cast.retain(|name, _| !gone.contains(name));
+            }
+        };
+        journey.get_mut("cast").map(away);
+        self.restore_journey(&json!({ "journey": journey }));
+        self.journey.remove("seed");
+        self.journey.extend(whole);
+        let opened = self.journey.entry("opened").or_insert_with(|| json!([]));
+        if let Some(opened) = opened.as_array_mut() {
+            opened.extend(gone.iter().map(|seat| json!(seat)));
+        }
+    }
+
+    /// Who sits where in a new hand. Teams stay, and roles are given out again.
+    fn seat_again(&mut self, seats: &[String], gone: &[String], seed: &str, first: &str) {
+        let plays = |seat: &&String| !gone.contains(*seat);
+        let plays: Vec<String> = seats.iter().filter(plays).cloned().collect();
+        let mut seating = crate::seats::seating(&self.seating, &plays);
+        let had: Vec<&str> = ["role", "shown", "control", "out"]
+            .into_iter()
+            .filter(|part| !seating[part].is_null())
+            .collect();
+        for part in &had {
+            seating[part] = Value::Null;
+        }
+        crate::teams::start(&self.doc, &mut seating, seed, &plays);
+        for part in had {
+            if seating[part].is_null() {
+                seating[part] = match part {
+                    "role" | "control" => json!({}),
+                    _ => json!([]),
+                };
+            }
+        }
+        if !gone.is_empty() {
+            seating["out"] = json!(gone);
+        }
+        if crate::turns::used(&self.doc) {
+            crate::turns::restart(&mut seating, Some(first));
+        }
+        crate::teams::mark_piles(&mut self.doc, &seating);
+        self.seating = seating;
+    }
+
+    /// Read a number about the hands of this game, for a seat.
+    pub(super) fn hand_number(&self, name: &str, seat: &str) -> Option<i64> {
+        let seats = self.all_seats();
+        let first = seats.first().map_or("", String::as_str);
+        let now = matches::now(
+            &self.doc,
+            &self.scorebook[matches::KEPT],
+            &seats,
+            first,
+            !self.scorebook["settled"].is_null(),
+        );
+        matches::read(&now, name, seat)
     }
 }
 
@@ -112,4 +327,21 @@ pub fn score_now(session: Value) -> Result<Value, String> {
     let mut runner = Runner::from_session(session)?;
     let seats = runner.scored_seats();
     Ok(runner.score_sheet(&seats))
+}
+
+/// The seats that meet what each row needs, as the table stands.
+pub(crate) fn needs_now(
+    session: Value,
+    seats: &[String],
+    rows: &[Value],
+) -> Result<Vec<Vec<String>>, String> {
+    let mut runner = Runner::from_session(session)?;
+    let met = runner.as_each(seats, |runner| {
+        rows.iter().map(|row| runner.fits(row)).collect::<Vec<_>>()
+    });
+    let who = |at: usize| {
+        let fits = seats.iter().zip(&met).filter(|(_, fits)| fits[at]);
+        fits.map(|(seat, _)| seat.clone()).collect()
+    };
+    Ok((0..rows.len()).map(who).collect())
 }

@@ -19,6 +19,7 @@ mod selection;
 mod watch;
 
 pub(crate) use journey::FOE_WAITS;
+pub(crate) use scores::needs_now;
 pub use scores::score_now;
 pub(crate) use selection::fresh_question;
 
@@ -1532,6 +1533,14 @@ fn state_patch(body: &Value) -> Value {
     }
     let score = take(crate::scoring::KEPT);
     if !score.is_null() {
+        // A new hand can leave these empty, and then the old ones must go.
+        if !score[crate::matches::KEPT].is_null() {
+            for key in ["dice", "pool", "blows", "wounds"] {
+                if patch[key].is_null() {
+                    patch[key] = json!({});
+                }
+            }
+        }
         patch[crate::scoring::KEPT] = score;
     }
     patch
@@ -2637,6 +2646,7 @@ impl Runner {
             "unlock" => self.op_unlock(step),
             "target" => self.op_target(step),
             "turn" => self.op_turn(step),
+            "moment" => Ok(self.op_moment(step)),
             "seat" => self.op_seat(step),
             "trick" => self.op_trick(step),
             "gather" => self.op_gather(step),
@@ -4543,6 +4553,14 @@ impl Runner {
         Ok("next")
     }
 
+    /// The table keeps its moments itself (see `moments`), and reads here which.
+    fn op_moment(&mut self, step: &Value) -> &'static str {
+        let told = json!({"do": step["do"], "label": step["label"]});
+        self.events
+            .push(json!({"id": "moment", "for": "table", "payload": told}));
+        "next"
+    }
+
     /// Put a character in a team or a role, hand it to another player, or take
     /// it out of the game.
     fn op_seat(&mut self, step: &Value) -> Result<&'static str, String> {
@@ -5733,6 +5751,12 @@ impl Runner {
         if refer.contains("seat.") || refer.starts_with("seats.") {
             let actor = frame.map["actor"].as_str().unwrap_or("table");
             if let Some(number) = crate::teams::read(&self.seating, refer, actor, &self.aim) {
+                return Ok(json!(number));
+            }
+        }
+        if refer.starts_with("hand.") {
+            let actor = frame.map["actor"].as_str().unwrap_or("table");
+            if let Some(number) = self.hand_number(refer, actor) {
                 return Ok(json!(number));
             }
         }

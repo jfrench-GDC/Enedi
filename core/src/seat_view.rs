@@ -458,11 +458,21 @@ pub(crate) fn score(
     let sheet = match kept["settled"].is_null() {
         true => {
             session["document"] = document.clone();
-            crate::executor::score_now(session)?
+            crate::executor::score_now(session.clone())?
         }
         false => Value::Null,
     };
-    Ok(crate::scoring::shown(document, &kept, &sheet, names, reads))
+    let mut score = crate::scoring::shown(document, &kept, &sheet, names, reads);
+    if score[crate::matches::KEPT].is_object() {
+        let seats: Vec<String> = rows(&json!({ "seats": names }), "seats")
+            .filter_map(|row| row["id"].as_str().map(str::to_string))
+            .collect();
+        let first = session["seating"]["order"][0].as_str().unwrap_or("");
+        let series = &kept[crate::matches::KEPT];
+        score[crate::matches::KEPT]["hand"] =
+            crate::matches::now(document, series, &seats, first, !kept["settled"].is_null());
+    }
+    Ok(score)
 }
 
 /// The scenario facts one seat knows.

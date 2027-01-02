@@ -11,6 +11,7 @@ pub mod book_plan;
 mod book_playtest;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod campaign_backup;
+pub mod campaign_path;
 pub mod card_play;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod catalogue_play;
@@ -54,11 +55,13 @@ pub mod kernel_document;
 pub mod knowledge;
 pub mod library;
 pub mod local_model;
+pub mod matches;
 pub mod measure;
 pub mod media;
 pub mod migration;
 pub mod model;
 pub mod modifiers;
+pub mod moments;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod native_desk;
 #[cfg(not(target_arch = "wasm32"))]

@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Map, Value};
 
+use crate::moments::{self, Ends};
 use crate::remembered::MEMORIES;
 
 const RECEIPTS: &str = "receipts";
@@ -28,10 +29,19 @@ fn memory_of(campaign: &str) -> String {
     format!("memory:{campaign}")
 }
 
+/// The rows of the moments one campaign can go back to.
+pub(crate) fn moments_of(campaign: &str) -> String {
+    format!("moment:{campaign}")
+}
+
 fn rows_at<'a>(state: &'a mut Value, kind: &str) -> Option<&'a mut Map<String, Value>> {
     if let Some(campaign) = kind.strip_prefix("memory:") {
         let rows = state.get_mut("campaigns")?.get_mut(campaign)?;
         return rows.get_mut(MEMORIES)?.as_object_mut();
+    }
+    if let Some(campaign) = kind.strip_prefix("moment:") {
+        let rows = state.get_mut("campaigns")?.get_mut(campaign)?;
+        return rows.get_mut(moments::ROWS)?.as_object_mut();
     }
     let slot = match kind.strip_prefix("log:") {
         None => state.get_mut(kind),
@@ -49,7 +59,7 @@ fn kinds(state: &Value) -> Vec<String> {
     let logs = campaigns
         .into_iter()
         .flatten()
-        .flat_map(|(id, _)| [log_of(id), memory_of(id)]);
+        .flat_map(|(id, _)| [log_of(id), memory_of(id), moments_of(id)]);
     std::iter::once(RECEIPTS.to_string()).chain(logs).collect()
 }
 
@@ -97,15 +107,30 @@ impl Past {
         rows
     }
 
+    /// The numbers of the last command and memory of one campaign.
+    pub(crate) fn ends(&self, campaign: &str) -> Ends {
+        let last = |kind: String| {
+            let rows = self.0.get(&kind).into_iter().flatten();
+            let last = rows.map(|(_, row)| number(row)).max().unwrap_or(0);
+            u64::try_from(last).unwrap_or(0)
+        };
+        Ends {
+            log: last(log_of(campaign)),
+            memories: last(memory_of(campaign)),
+        }
+    }
+
     pub fn insert(&mut self, (kind, id, row): Row) {
         self.0.entry(kind).or_default().insert(id, row);
     }
 
     /// What a request about the command `id` can ask for: its own entries, and the
-    /// last of each log, which the next one is numbered after.
+    /// last of each log, which the next one is numbered after. Moments are large, and
+    /// only going back to one reads them.
     pub fn about(&self, id: Option<&str>) -> Self {
         let mut out = Self::default();
-        for (kind, rows) in &self.0 {
+        let small = |kind: &str| !kind.starts_with("moment:");
+        for (kind, rows) in self.0.iter().filter(|(kind, _)| small(kind)) {
             let last = rows
                 .iter()
                 .filter(|_| kind != RECEIPTS)

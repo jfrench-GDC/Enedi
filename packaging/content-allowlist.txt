@@ -13,6 +13,8 @@ scenarios/nightmare_dicebound.portraits/**
 scenarios/minster_journal.yaml
 scenarios/ember_hollow.yaml
 scenarios/signal_accord.yaml
+scenarios/wick_street.yaml
+scenarios/harbour_contract.yaml
 scenarios/signal_accord.art/**
 scenarios/lattice_handshake.yaml
 scenarios/lattice_handshake.art/**
@@ -36,6 +38,7 @@ rulesets/fourth.json
 rulesets/gumshoe.json
 rulesets/gurps.json
 rulesets/icrpg.json
+rulesets/lamplighters.json
 rulesets/lantern-struggle.json
 rulesets/ore.json
 rulesets/osr.json

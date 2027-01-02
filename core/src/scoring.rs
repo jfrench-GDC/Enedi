@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{json, Value};
 
-pub const KEYS: [&str; 5] = ["lines", "wins", "ties", "level", "endings"];
+pub const KEYS: [&str; 6] = ["lines", "wins", "ties", "level", "endings", "series"];
 pub const LINE_KEYS: [&str; 10] = [
     "id", "label", "count", "worth", "needs", "most", "fewest", "level", "group", "shown",
 ];
@@ -405,14 +405,14 @@ pub fn outcome(settled: &Value) -> &'static str {
     }
 }
 
-fn name_of<'a>(seat: &'a str, names: &'a Value) -> &'a str {
+pub(crate) fn name_of<'a>(seat: &'a str, names: &'a Value) -> &'a str {
     let mut rows = names.as_array().into_iter().flatten();
     rows.find(|row| row["id"] == seat)
         .and_then(|row| row["name"].as_str())
         .unwrap_or(seat)
 }
 
-fn listed(names: &[&str]) -> String {
+pub(crate) fn listed(names: &[&str]) -> String {
     match names {
         [] => String::new(),
         [one] => one.to_string(),
@@ -434,6 +434,11 @@ pub fn shown(
 ) -> Value {
     let settled = &kept["settled"];
     let over = !settled.is_null();
+    let hands = crate::matches::shown(document, &kept[crate::matches::KEPT], names, over);
+    if let Some(mut body) = crate::matches::final_score(document, settled, names) {
+        body[crate::matches::KEPT] = hands;
+        return body;
+    }
     let sheet = if over { settled } else { sheet };
     let lines = lines(document);
     let closed = |line: &Value| match words(line, "shown") {
@@ -494,9 +499,12 @@ pub fn shown(
     }
     let mut body = json!({"over": over, "rows": out, "scored": !lines.is_empty()});
     if over {
-        body["says"] = json!(result(document, settled, &winners, names));
+        body["says"] = json!(result(document, settled, names, "game"));
     } else if let Some(says) = last_words(document, &kept["last"], names) {
         body["says"] = json!(says);
+    }
+    if !hands.is_null() {
+        body[crate::matches::KEPT] = hands;
     }
     body
 }
@@ -522,22 +530,23 @@ fn last_words(document: &Value, last: &Value, names: &Value) -> Option<String> {
     })
 }
 
-fn result(document: &Value, settled: &Value, winners: &[&str], names: &Value) -> String {
+pub(crate) fn result(document: &Value, settled: &Value, names: &Value, what: &str) -> String {
+    let winners = rows(settled, "winners").iter().filter_map(Value::as_str);
     let ending = endings(document)
         .iter()
         .find(|row| !settled["ending"].is_null() && row["id"] == settled["ending"]);
     let why = ending.map_or(String::new(), |row| format!("{}. ", named(row)));
     let scored = !lines(document).is_empty();
     let people = rows(settled, "rows").len();
-    let won: Vec<&str> = winners.iter().map(|seat| name_of(seat, names)).collect();
+    let won: Vec<&str> = winners.map(|seat| name_of(seat, names)).collect();
     let gives = words(settled, "gives");
     let first = &rows(settled, "rows")
         .first()
         .map_or(Value::Null, |row| row["total"].clone());
     let what = match (gives, won.as_slice()) {
-        ("lost", _) => "The game is lost.".into(),
-        ("won", _) => "The game is won.".into(),
-        ("score", _) if !scored => "The game is over.".into(),
+        ("lost", _) => format!("The {what} is lost."),
+        ("won", _) => format!("The {what} is won."),
+        ("score", _) if !scored => format!("The {what} is over."),
         ("score", _) if people == 1 => format!("The final score is {first}."),
         ("score", []) => format!("Nobody wins. The best scores are level at {first}."),
         ("score", [one]) => match settled["tie"].as_u64() {
@@ -575,7 +584,7 @@ pub fn hide(value: &mut Value) {
 
 pub(crate) type Faults = Vec<(String, &'static str)>;
 
-fn extra_keys(row: &Value, allowed: &[&str], at: &str, out: &mut Faults) {
+pub(crate) fn extra_keys(row: &Value, allowed: &[&str], at: &str, out: &mut Faults) {
     for key in row.as_object().into_iter().flatten().map(|(key, _)| key) {
         if !allowed.contains(&key.as_str()) {
             out.push((format!("{at}.{key}"), "scoring has no such field"));
@@ -583,7 +592,7 @@ fn extra_keys(row: &Value, allowed: &[&str], at: &str, out: &mut Faults) {
     }
 }
 
-fn one_of(row: &Value, key: &str, allowed: &[&str], at: &str, out: &mut Faults) {
+pub(crate) fn one_of(row: &Value, key: &str, allowed: &[&str], at: &str, out: &mut Faults) {
     let held = &row[key];
     if !held.is_null() && !held.as_str().is_some_and(|held| allowed.contains(&held)) {
         out.push((format!("{at}.{key}"), "choose one of the listed settings"));
@@ -618,6 +627,18 @@ pub fn counted(document: &Value) -> Vec<(String, &Value, bool)> {
     out
 }
 
+/// What is wrong with a list of conditions.
+pub(crate) fn needs_faults(row: &Value, key: &str, at: &str, out: &mut Faults) {
+    for (slot, need) in rows(row, key).iter().enumerate() {
+        let at = format!("{at}.{key}.{slot}");
+        extra_keys(need, &NEED_KEYS, &at, out);
+        one_of(need, "is", &COMPARES, &at, out);
+        if !need["than"].is_i64() {
+            out.push((format!("{at}.than"), "give the number it is compared with"));
+        }
+    }
+}
+
 /// What is wrong with the scoring an author wrote, and where.
 pub fn faults(document: &Value) -> Faults {
     let mut out = Faults::new();
@@ -632,16 +653,7 @@ pub fn faults(document: &Value) -> Faults {
     extra_keys(scoring, &KEYS, "scoring", &mut out);
     one_of(scoring, "wins", &["high", "low"], "scoring", &mut out);
     one_of(scoring, "level", &["share", "nobody"], "scoring", &mut out);
-    let needs = |row: &Value, at: &str, out: &mut Faults| {
-        for (slot, need) in rows(row, "needs").iter().enumerate() {
-            let at = format!("{at}.needs.{slot}");
-            extra_keys(need, &NEED_KEYS, &at, out);
-            one_of(need, "is", &COMPARES, &at, out);
-            if !need["than"].is_i64() {
-                out.push((format!("{at}.than"), "give the number it is compared with"));
-            }
-        }
-    };
+    let needs = |row: &Value, at: &str, out: &mut Faults| needs_faults(row, "needs", at, out);
     for list in ["lines", "endings"] {
         let mut seen = BTreeSet::new();
         for (slot, row) in rows(scoring, list).iter().enumerate() {
@@ -700,6 +712,7 @@ pub fn faults(document: &Value) -> Faults {
             out.push((format!("{at}.gives"), text));
         }
     }
+    out.extend(crate::matches::faults(document));
     out
 }
 

@@ -84,6 +84,7 @@ pub const OPS: &[&str] = &[
     "gather",
     "select",
     "recheck",
+    "moment",
     "contest",
     "grade",
     "pay",
@@ -136,13 +137,15 @@ const DOC_KEYS: &[&str] = &[
     "instruments",
     "journeys",
     "turns",
+    "lasting",
     "scoring",
-    "setup",
-    "table",
     "derived",
     "modifiers",
     "pots",
+    "setup",
+    "table",
     "tricks",
+    "moments",
 ];
 const PROC_KEYS: &[&str] = &[
     "id",
@@ -607,7 +610,12 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
         diags.push(diag(&at, text));
     }
     let tricks = crate::card_play::faults(document).into_iter();
-    for (at, text) in tricks.chain(crate::turns::step_faults(document)) {
+    let back = crate::moments::faults(document).into_iter();
+    let back = back.chain(crate::moments::step_faults(document));
+    for (at, text) in tricks
+        .chain(crate::turns::step_faults(document))
+        .chain(back)
+    {
         diags.push(diag(&at, text));
     }
     derived_rules(document, &mut diags);
@@ -800,7 +808,8 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
             env.insert(crate::journeys::FOES_NEAR.into(), "number".into());
         }
         let table = crate::teams::names(document).into_iter();
-        for (name, _) in table.chain(crate::turns::refs(document)) {
+        let hands = crate::matches::refs(document);
+        for (name, _) in table.chain(crate::turns::refs(document)).chain(hands) {
             env.insert(name, "number".into());
         }
         for tid in tracks.keys() {
@@ -985,7 +994,8 @@ fn reads_private(node: &Value, private: &BTreeSet<String>) -> bool {
 
 /// The score lines and endings, and the numbers they count.
 fn scoring(document: &Value, diags: &mut Vec<Diagnostic>) {
-    for (at, text) in crate::scoring::faults(document) {
+    let lasting = crate::campaign_path::faults(document);
+    for (at, text) in crate::scoring::faults(document).into_iter().chain(lasting) {
         diags.push(diag(&at, text));
     }
     let mut numbers: BTreeMap<String, String> = BTreeMap::new();
@@ -2727,6 +2737,7 @@ pub fn step_keys(op: &str) -> Vec<&'static str> {
         "advance" => &["track", "amount", "target"],
         "unlock" => &["ability", "target"],
         "target" => &["who", "of"],
+        "moment" => &["do", "label"],
         "turn" => &["do", "target", "kind", "amount", "phase"],
         "seat" => &["do", "target", "team", "role"],
         "trick" => &["trick", "card"],

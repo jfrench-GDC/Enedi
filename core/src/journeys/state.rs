@@ -799,7 +799,9 @@ pub(crate) fn open(book: &Journeys, doc: &Value, at: &mut Opening) {
                 // Each of them then takes what is dealt out of it.
                 deal(at.zones, &actor, false, true);
             }
-            for item in &book.items {
+            // Somebody who comes from another scenario has their own things already.
+            let fresh = !listed(at.state, "brought", &actor);
+            for item in book.items.iter().filter(|_| fresh) {
                 for start in &item.starts {
                     if start.who.is_empty() || start.who == actor {
                         for _ in 0..start.count {
