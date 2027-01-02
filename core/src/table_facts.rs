@@ -320,13 +320,20 @@ fn fell_short(roll: &Value) -> bool {
 /// The words an author wrote for what a rule just did, which the table reads,
 /// after any sealed answers that it opened.
 pub(crate) fn told(campaign: &Value, applied: &Value, said: usize) -> Vec<String> {
+    let clock = crate::timers::told(applied, said, |seat| seat_name(campaign, seat));
+    let seen = crate::table_talk::lines(applied, said, |seat| seat_name(campaign, seat));
     let opened = crate::commitments::told(applied, said, |seat| seat_name(campaign, seat));
     let said = rows(applied, "events")
         .skip(said)
         .filter(|event| event["id"] == "say" && event["for"] == "narrative")
         .map(|event| text(&event["payload"], "text").trim().to_string())
         .filter(|words| !words.is_empty());
-    opened.into_iter().chain(said).collect()
+    clock
+        .into_iter()
+        .chain(seen)
+        .chain(opened)
+        .chain(said)
+        .collect()
 }
 
 fn open_question(campaign: &Value) -> &Value {
@@ -340,8 +347,11 @@ fn open_question(campaign: &Value) -> &Value {
 /// Whether this answers a question that a rule put to named seats. The others see
 /// at most that it was answered, so what was answered is not repeated either.
 fn in_private(campaign: &Value, command: &Value) -> bool {
-    command["type"] == "answer"
-        && crate::questions::waits_for(open_question(campaign), "").is_some()
+    // The table itself says what a clock did.
+    command["type"] == "clock"
+        || (command["type"] == "answer"
+            && (crate::questions::waits_for(open_question(campaign), "").is_some()
+                || open_question(campaign)["tell"] == true))
 }
 
 /// What a command did, by its name on the desk.

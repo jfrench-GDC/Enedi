@@ -21,6 +21,8 @@ mod cards;
 mod changes;
 #[path = "procedure_endings.rs"]
 mod endings;
+#[path = "procedure_linked.rs"]
+mod linked;
 #[path = "procedure_rounds.rs"]
 mod rounds;
 #[path = "procedure_scenes.rs"]
@@ -1375,6 +1377,7 @@ fn write(s: &mut Studio, path: &str, value: Option<Value>) {
         "turns"
             | "boards"
             | "scoring"
+            | "linked"
             | "setup"
             | "table"
             | "tricks"
@@ -2706,7 +2709,9 @@ pub(super) fn page(s: &Studio, k: &Kit) -> El {
     } else if open == "boards" {
         body = body.child(boards::page(s, k, &doc));
     } else if open == "scoring" {
-        body = body.child(endings::page(s, k, &doc));
+        body = body
+            .child(endings::page(s, k, &doc))
+            .child(linked::section(s, k, &doc));
     } else if open == "teams" {
         body = body.child(teams::page(s, k));
     } else if open == "changes" {
@@ -3135,6 +3140,56 @@ fn offer_row(s: &Studio, k: &Kit, seat: &str, offer: &Value) -> El {
                 move |s| press_offer(s, &seat, &said, &action, None),
             ));
     }
+    if offer["launch"].is_object() {
+        let (seat, action, said) = (seat.to_string(), id.clone(), label.clone());
+        let why = crate::pushing::unfinished(s, offer);
+        let push = crate::pushing::answer(s, offer).to_string();
+        let body = col()
+            .w_full()
+            .gap(6.0)
+            .child(paper::lead(k, &label))
+            .child(crate::pushing::panel(s, k, offer));
+        if let Some(why) = why {
+            return body.child(paper::support(k, &why));
+        }
+        return body.child(press(
+            k,
+            "Push",
+            format!("play-offer-{id}"),
+            false,
+            move |s| {
+                let written = format!("@engine.play.words.{action}");
+                s.drafts.insert(written, rune::TextEdit::new(push.clone()));
+                press_offer(s, &seat, &said, &action, None);
+                s.drafts.remove(&crate::picking::draft_key(&action));
+            },
+        ));
+    }
+    if offer["sketch"].is_object() {
+        let (seat, action, said) = (seat.to_string(), id.clone(), label.clone());
+        let why = crate::drawing::unfinished(s, offer);
+        let drawn = crate::drawing::answer(s, offer).to_string();
+        let body = col()
+            .w_full()
+            .gap(6.0)
+            .child(paper::lead(k, &label))
+            .child(crate::drawing::panel(s, k, offer));
+        if let Some(why) = why {
+            return body.child(paper::support(k, &why));
+        }
+        return body.child(press(
+            k,
+            "Done drawing",
+            format!("play-offer-{id}"),
+            false,
+            move |s| {
+                let written = format!("@engine.play.words.{action}");
+                s.drafts.insert(written, rune::TextEdit::new(drawn.clone()));
+                press_offer(s, &seat, &said, &action, None);
+                crate::drawing::clear(s, &action);
+            },
+        ));
+    }
     if offer["pick"].is_object() {
         let (seat, action, said) = (seat.to_string(), id.clone(), label.clone());
         let why = crate::picking::unfinished(s, offer);
@@ -3202,7 +3257,9 @@ fn offer_row(s: &Studio, k: &Kit, seat: &str, offer: &Value) -> El {
 fn screen(k: &Kit, panel: &Value) -> El {
     let mut lines: Vec<String> = Vec::new();
     lines.extend(panel["turn"]["says"].as_str().map(str::to_string));
+    lines.extend(rows_of(&panel["signals"]).filter_map(|row| row.as_str().map(str::to_string)));
     lines.extend(crate::score_sheet::lines(&panel["score"]));
+    lines.extend(crate::written_down::lines(&panel["written_down"]));
     lines.extend(rows_of(&panel["table"]).map(|row| crate::desk::place_line(row, &pretty)));
     let journey = &panel["journey"];
     if let Some(place) = journey["place"]["name"].as_str() {
@@ -3210,6 +3267,21 @@ fn screen(k: &Kit, panel: &Value) -> El {
         lines.push(climate.map_or_else(|| place.into(), |climate| format!("{place}. {climate}.")));
     }
     let count = |row: &Value| format!("{} {}", row["label"].as_str().unwrap_or(""), row["current"]);
+    lines.extend(rows_of(&panel["things"]).filter_map(|row| row.as_str().map(str::to_string)));
+    for canvas in rows_of(&panel["drawings"]) {
+        let label = canvas["label"].as_str().unwrap_or("Drawing");
+        lines.push(format!(
+            "{label}. {}",
+            crate::drawing::lines(canvas).join(". ")
+        ));
+    }
+    for board in rows_of(&panel["pushed"]) {
+        let label = board["label"].as_str().unwrap_or("Board");
+        lines.push(format!(
+            "{label}. {}",
+            crate::pushing::lines(board).join(", ")
+        ));
+    }
     for key in ["resources", "tracks"] {
         let row: Vec<String> = rows_of(&panel[key]).map(count).collect();
         if !row.is_empty() {

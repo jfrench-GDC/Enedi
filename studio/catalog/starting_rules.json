@@ -18447,6 +18447,56 @@
     ]
    }
   ],
+  "saltglass-parlour": [
+   {
+    "id": "maud",
+    "name": "Maud Tessery",
+    "concept": "Beachcomber who keeps everything",
+    "draft": {
+     "name": "Maud Tessery",
+     "concept": "Beachcomber who keeps everything",
+     "traits": ["Curious", "Never throws anything away", "Loud laugh"],
+     "drives": ["Find the other half of a blue plate"],
+     "gear": ["Oilskin bag", "Brass magnifier", "Pocket of shells"],
+     "background": "Maud has walked the same tideline since she was six.",
+     "look": "Salt-stiff hair and three cardigans."
+    },
+    "sheet": {
+     "id": "maud",
+     "name": "Maud Tessery",
+     "concept": "Beachcomber who keeps everything",
+     "traits": ["Curious", "Never throws anything away", "Loud laugh"],
+     "drives": ["Find the other half of a blue plate"],
+     "gear": ["Oilskin bag", "Brass magnifier", "Pocket of shells"],
+     "background": "Maud has walked the same tideline since she was six.",
+     "look": "Salt-stiff hair and three cardigans."
+    }
+   },
+   {
+    "id": "idris",
+    "name": "Idris Fenn",
+    "concept": "Lighthouse keeper on his night off",
+    "draft": {
+     "name": "Idris Fenn",
+     "concept": "Lighthouse keeper on his night off",
+     "traits": ["Dry wit", "Counts under his breath", "Good with names"],
+     "drives": ["Hear one story he cannot explain"],
+     "gear": ["Logbook", "Pencil stub", "Peppermints"],
+     "background": "Idris wrote down every ship for twenty years and still wonders about one of them.",
+     "look": "A neat beard and ink on his thumb."
+    },
+    "sheet": {
+     "id": "idris",
+     "name": "Idris Fenn",
+     "concept": "Lighthouse keeper on his night off",
+     "traits": ["Dry wit", "Counts under his breath", "Good with names"],
+     "drives": ["Hear one story he cannot explain"],
+     "gear": ["Logbook", "Pencil stub", "Peppermints"],
+     "background": "Idris wrote down every ship for twenty years and still wonders about one of them.",
+     "look": "A neat beard and ink on his thumb."
+    }
+   }
+  ],
   "gutterlight-duel": [
    {
     "id": "pell",

@@ -304,7 +304,7 @@ fn with_session(
 }
 
 /// The token a request carries, from its link or its cookie.
-fn token_of(http: &HttpMessage) -> &str {
+pub(crate) fn token_of(http: &HttpMessage) -> &str {
     query_value(&http.query, "k")
         .filter(|token| !token.is_empty())
         .unwrap_or_else(|| cookie_token(header(http, "cookie")))
@@ -1091,10 +1091,35 @@ fn gm_act(host: &NativeHost, session: &DeskSession, http: &HttpMessage) -> DeskR
     if op == "export_log" {
         return export_log(host, session);
     }
+    if op == "linked" {
+        return linked_act(host, session, http, &body);
+    }
     if gm_desk::is_desk_op(op) {
         return desk_act(host, session, http, &body);
     }
     run_act(host, session, http)
+}
+
+/// Seat the tables that share a deal, deal to them, or settle how they compare.
+fn linked_act(
+    host: &NativeHost,
+    session: &DeskSession,
+    http: &HttpMessage,
+    body: &Value,
+) -> DeskReply {
+    let done = host.linked_act(body["command_id"].as_str().unwrap_or(""), body);
+    match (done, desk_state(host, session, http)) {
+        (Ok(said), Ok(mut state)) => {
+            state["message"] = json!(said);
+            json_reply(200, state, session.cookies.clone())
+        }
+        (Err(message), state) => json_reply(
+            400,
+            json!({"error": message, "state": state.unwrap_or(json!({}))}),
+            session.cookies.clone(),
+        ),
+        (_, Err(message)) => json_reply(400, json!({"error": message}), session.cookies.clone()),
+    }
 }
 
 /// Use the GM's own desk through the session host, which saves it.
@@ -1422,6 +1447,9 @@ fn desk_at(
     if let Some(rolled) = rolls_seen(campaign, &session.seat, &session.role) {
         authored["rolled"] = rolled;
     }
+    if let Some(timer) = host.timer(campaign, &session.seat, session.role == "gm") {
+        authored["timer"] = timer;
+    }
     if session.role != "gm" && authored["table"].is_array() {
         let own = own_seat(snapshot, &session.connection_id).map(|(own, _)| own);
         let own = own.unwrap_or_default();
@@ -1436,6 +1464,11 @@ fn desk_at(
                     action["blocked"] = json!(reason);
                 }
             }
+        }
+    }
+    if let Some(reason) = crate::native_host::linked::waits(campaign) {
+        for action in authored["actions"].as_array_mut().into_iter().flatten() {
+            action["blocked"] = json!(reason);
         }
     }
     let transcript = desk_transcript(snapshot);
@@ -1518,8 +1551,19 @@ fn desk_at(
             state["test_hooks"] = json!(true);
         }
     }
+    let links = |other: &NativeHost| {
+        let invite = join_url(other, http);
+        let base = invite.split("/join?").next().unwrap_or("");
+        json!({"invite": invite, "gm": format!("{base}/gm?k={}", other.host_token())})
+    };
+    if let Some(linked) = host.linked_view(campaign, session.role == "gm", links) {
+        state["linked"] = linked;
+    }
     if !seated && session.role != "gm" {
         state["seats"] = json!(party);
+    } else if session.role != "gm" && party.len() > 1 {
+        // Who else plays, for a screen that several of them share.
+        state["places"] = json!(party);
     }
     strip_secrets(&mut state, session.role == "gm");
     Ok((state, now))
@@ -1669,7 +1713,7 @@ fn procedure_command(body: &Value, session: &DeskSession) -> Option<Value> {
         .unwrap_or_else(|| fresh_id("cmd"));
     let kind = body.get("type").and_then(Value::as_str).unwrap_or("");
     let op = body.get("op").and_then(Value::as_str).unwrap_or("");
-    if matches!(kind, "play" | "answer" | "cancel" | "end_turn") {
+    if matches!(kind, "play" | "answer" | "cancel" | "end_turn" | "clock") {
         let mut command = body.clone();
         // The table says who is here and what they hold, not the page.
         if let Some(command) = command.as_object_mut() {

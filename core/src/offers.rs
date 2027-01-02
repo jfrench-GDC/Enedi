@@ -7,7 +7,10 @@ const TURN_BLOCKED: &str = "Resolve the open choice before the turn ends";
 
 pub fn offers(view: &str) -> Result<String, String> {
     let view: Value = serde_json::from_str(view).map_err(|err| err.to_string())?;
-    let view = crate::journeys::offer::seat(&view)?;
+    let mut view = crate::journeys::offer::seat(&view)?;
+    if view["pending"]["pause"]["talk"].is_object() {
+        name_people(view.to_mut());
+    }
     let view: &Value = &view;
     let mut body = json!({
         "waiting": seat_waiting(view),
@@ -24,8 +27,35 @@ pub fn offers(view: &str) -> Result<String, String> {
     if !pots.is_empty() {
         body["pots"] = json!(pots);
     }
+    let pushed = crate::skill_tests::boards(&view["surfaces"], &view["pushed"], |seat| {
+        name_of(view, seat)
+    });
+    if !pushed.is_empty() {
+        body["pushed"] = json!(pushed);
+    }
     if let Some(journey) = crate::journeys::offer::summary(view) {
         body["journey"] = journey;
+    }
+    let sees = (view["kind"] != "gm").then(|| view["actor"].as_str().unwrap_or(""));
+    let drawings = crate::sketches::shown(&view["canvases"], &view["drawings"], sees, |seat| {
+        name_of(view, seat)
+    });
+    if !drawings.is_empty() {
+        body["drawings"] = json!(drawings);
+    }
+    let things = crate::props::lines(view, &view["physical"], |seat| name_of(view, seat));
+    if !things.is_empty() {
+        body["things"] = json!(things);
+    }
+    let told = view["actor"].as_str().unwrap_or("").to_string();
+    let told = crate::table_talk::shown(&view["signals"], &told, |seat| name_of(view, seat));
+    if !told.is_empty() {
+        body["signals"] = json!(told);
+    }
+    let reads = (view["kind"] != "gm").then(|| view["actor"].as_str().unwrap_or(""));
+    let log = crate::table_talk::log(&view["observed"], reads, |seat| name_of(view, seat));
+    if !log.is_empty() {
+        body["written_down"] = json!(log);
     }
     if let Some(turn) = turn(view) {
         body["turn"] = turn.shown(&view["seats"]);
@@ -41,6 +71,23 @@ pub fn offers(view: &str) -> Result<String, String> {
         body["table"] = json!(crate::teams::shown(view, &view["seating"], actor));
     }
     serde_json::to_string(&body).map_err(|err| err.to_string())
+}
+
+/// The question that has a player push a piece along a board.
+fn launch_row(view: &Value, decision: &str, pause: &Value) -> Option<Value> {
+    let board = pause["launch"].as_object()?;
+    let asked = text(pause.get("prompt"));
+    let asked = if asked.is_empty() {
+        "Push a piece"
+    } else {
+        &asked
+    };
+    let mut row = chip(&format!("answer-{decision}-launch"), asked, json!({}), "");
+    row["launch"] = json!(board);
+    for piece in row["launch"]["pieces"].as_array_mut().into_iter().flatten() {
+        piece["who"] = json!(name_of(view, piece["by"].as_str().unwrap_or("")));
+    }
+    Some(row)
 }
 
 /// The question that picks from a collection, with what is there to pick.
@@ -246,6 +293,22 @@ fn track_rows(view: &Value) -> Vec<Value> {
         .collect()
 }
 
+fn name_of(view: &Value, seat: &str) -> String {
+    let mut rows = view["seats"].as_array().into_iter().flatten();
+    let row = rows.find(|row| row["id"] == seat);
+    let name = row.and_then(|row| row["name"].as_str());
+    name.unwrap_or(seat).to_string()
+}
+
+/// An open question that tells what others said calls them by their names.
+fn name_people(view: &mut Value) {
+    let named = json!({"seats": view["seats"]});
+    let name = |seat: &str| name_of(&named, seat);
+    if let Some(pause) = view.pointer_mut("/pending/pause") {
+        crate::table_talk::name_prompt(pause, name);
+    }
+}
+
 fn action_list(view: &Value) -> Result<Vec<Value>, String> {
     let actor = text(view.get("actor"));
     let pending = view.get("pending").filter(|row| row.is_object());
@@ -276,7 +339,7 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
         if let Some(rows) = crate::commitments::offers(&pause, &actor, &decision) {
             actions.extend(rows.iter().map(|row| {
                 let mut press = chip(&text(row.get("id")), &text(row.get("label")), json!({}), "");
-                for key in ["write", "number"] {
+                for key in ["write", "number", "sketch"] {
                     if !row[key].is_null() {
                         press[key] = row[key].clone();
                     }
@@ -321,6 +384,9 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
                     actions.push(row);
                 }
                 if let Some(row) = pick_row(view, &decision, &pause) {
+                    actions.push(row);
+                }
+                if let Some(row) = launch_row(view, &decision, &pause) {
                     actions.push(row);
                 }
                 let listed = pause["pick"].is_null();
@@ -506,6 +572,7 @@ pub(crate) fn target_use(doc: &Value, row: &Value) -> TargetUse {
                     || (op == Some("respond") && node["who"] == "target")
                     || (matches!(op, Some("choice" | "select" | "pay"))
                         && node["ask"]["who"] == "target")
+                    || crate::table_talk::needs_aim(node)
                     || crate::selection::needs_aim(node)
                     || node["ref"]
                         .as_str()
@@ -700,6 +767,14 @@ fn blocked(view: &Value, actor: &str, row: &Value) -> Result<String, String> {
     }
     if let Some(reason) = crate::commitments::blocked(&view["sealed"], row, actor) {
         return Ok(reason.into());
+    }
+    if let Some(reason) = crate::props::blocked(view, &view["physical"], row)
+        .or_else(|| crate::sketches::blocked(&view["drawings"], row, actor))
+    {
+        return Ok(reason);
+    }
+    if let Some(reason) = crate::table_talk::blocked(&view["observed"], row, actor) {
+        return Ok(reason);
     }
     let unfinished = view["unfinished"].as_array().into_iter().flatten();
     if unfinished.into_iter().any(|stuck| *stuck == id) {
@@ -1441,6 +1516,10 @@ fn check_steps(view: &Value, row: &Value, path: &[String], bindings: &Value) -> 
                 | "board"
                 | "seat"
                 | "unseal"
+                | "observe"
+                | "launch"
+                | "physical"
+                | "sketch"
                 | "trick"
                 | "send"
                 | "climb"

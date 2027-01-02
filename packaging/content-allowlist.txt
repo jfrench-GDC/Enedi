@@ -43,6 +43,7 @@ rulesets/ore.json
 rulesets/osr.json
 rulesets/quorum.json
 rulesets/relay-compact.json
+rulesets/saltglass-parlour.json
 rulesets/storyteller.json
 rulesets/tiny.json
 rulesets/starters/**

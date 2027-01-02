@@ -30,6 +30,9 @@ const NAMED: &[&str] = &[
     "boards",
     "derived",
     "pots",
+    "surfaces",
+    "canvases",
+    "props",
     "tricks",
     "groups",
     "climbs",
@@ -597,6 +600,14 @@ impl Words<'_> {
                 if !sealed.is_empty() {
                     said.push("sealed");
                 }
+                let timed = self.timed(step);
+                if !timed.is_empty() {
+                    said.push("time");
+                }
+                let tells = self.tells(step);
+                if !tells.is_empty() {
+                    said.push("tell");
+                }
                 let who = if given("ask") {
                     said.push("ask");
                     self.seat_asked(&step["ask"])
@@ -644,7 +655,7 @@ impl Words<'_> {
                         listed(&step["write"])
                     ));
                 }
-                line + &sealed
+                line + &sealed + &timed + &tells
             }
             "wait" => {
                 said.extend(["kind", "procedure", "optional", "prompt"]);
@@ -701,11 +712,103 @@ impl Words<'_> {
                 };
                 format!("opens {whose} {next}sealed answer to {}", text("asked"))
             }
+            "sketch" => {
+                said.extend([
+                    "do", "canvas", "layer", "by", "most", "whose", "quiet", "prompt", "none",
+                ]);
+                let mut on = text("canvas");
+                if let Some(layer) = step["layer"].as_str() {
+                    on.push_str(&format!(", on the layer {layer}"));
+                }
+                let whose = match step["whose"].as_str() {
+                    Some("own") => "of the player\u{2019}s own",
+                    Some("others") => "of somebody else",
+                    _ => "of anyone",
+                };
+                let mut line = match step["do"].as_str().unwrap_or("draw") {
+                    "choose" => format!("has the player point at a mark {whose} on {on}"),
+                    "remove" => format!("has the player take a mark {whose} off {on}"),
+                    "restore" => format!("has the player put a mark {whose} back on {on}"),
+                    "count" => format!("counts the marks {whose} on {on}"),
+                    _ => {
+                        let who = match step["by"]["who"].as_str() {
+                            None => "the player".to_string(),
+                            Some(_) => self.seat_asked(&step["by"]),
+                        };
+                        let most = step["most"].as_i64().unwrap_or(1);
+                        let words = match step["quiet"] == true {
+                            true => ", without saying what it is",
+                            false => "",
+                        };
+                        format!("has {who} draw up to {most} on {on}{words}")
+                    }
+                };
+                if step["none"] == "skip" {
+                    line.push_str(", or goes on when there is no mark");
+                }
+                line
+            }
+            "physical" => {
+                said.extend(["do", "thing", "by", "agree", "prompt"]);
+                let what = text("thing");
+                let who = match step["by"]["who"].as_str() {
+                    None | Some("self") => "the player".to_string(),
+                    Some("gm") => "the GM".into(),
+                    Some(_) => self.seat_asked(&step["by"]),
+                };
+                let mut line = match step["do"].as_str().unwrap_or("") {
+                    "set_up" => format!("has {who} set up {what}"),
+                    "stop" => format!("has {who} put {what} aside and describe how it stands"),
+                    "resume" => format!("has {who} say whether {what} stands as it was left"),
+                    "fall" => format!("loses {what}, until it is set up again"),
+                    _ => format!("needs {what} on the table"),
+                };
+                if !step["agree"].is_null() {
+                    let agree = self.seat_asked(&step["agree"]);
+                    line.push_str(&format!(", and {agree} can object"));
+                }
+                line
+            }
+            "launch" => {
+                said.extend(["do", "surface", "prompt", "wobble", "whose", "none"]);
+                let board = text("surface");
+                match step["do"].as_str().unwrap_or("push") {
+                    "clear" => format!("clears {board}"),
+                    "count" => {
+                        let whose = match step["whose"].as_str().unwrap_or("own") {
+                            "others" => "the others\u{2019} pieces",
+                            "all" => "every piece",
+                            _ => "the player\u{2019}s own pieces",
+                        };
+                        format!("counts what {whose} score on {board}")
+                    }
+                    _ => {
+                        let mut line = format!("has the player push a piece along {board}");
+                        if let Some(most) = step["wobble"].as_i64().filter(|most| *most > 0) {
+                            line.push_str(&format!(", which can go up to {most}% astray"));
+                        }
+                        if step["none"] == "skip" {
+                            line.push_str(", or goes on when there is no room");
+                        }
+                        line
+                    }
+                }
+            }
+            "observe" => {
+                said.extend([
+                    "prompt", "type", "unit", "range", "by", "agree", "judge", "corrects", "reason",
+                ]);
+                said.extend(["takes_back", "whose", "shown"]);
+                self.observed(step)
+            }
             "each_answer" => {
                 said.extend(["asked", "order", "low_first", "rounds", "steps"]);
                 let low = step["low_first"] == true;
                 let order = match &step["order"] {
                     Value::Null => "in the order they sit".to_string(),
+                    order if order == "time" => {
+                        format!("{} answer first", if low { "slowest" } else { "quickest" })
+                    }
                     order => {
                         let by = match order.get("by") {
                             Some(by) => self.value(by),
@@ -1591,6 +1694,128 @@ impl Words<'_> {
         line
     }
 
+    /// Who writes down what happened at the table, and who settles it.
+    fn observed(&self, step: &Value) -> String {
+        let who = |ask: &Value| match ask["who"].as_str() {
+            None | Some("self") => "the player".to_string(),
+            Some("gm") => "the GM".into(),
+            Some(_) => self.seat_asked(ask),
+        };
+        let mut line = match step["corrects"].as_str() {
+            Some(name) if step["takes_back"] == true => {
+                format!("takes back the last correction of the result {name}")
+            }
+            Some(name) => format!("has {} correct the result {name}", who(&step["by"])),
+            None => format!("has {} write down a result", who(&step["by"])),
+        };
+        line.push_str(&format!(" \u{201c}{}\u{201d}", listed(&step["prompt"])));
+        if step["whose"] == "target" {
+            line.push_str(", written down for the target");
+        }
+        if step["takes_back"] == true {
+            // Nobody gives a new result.
+        } else if step["type"] == "boolean" {
+            line.push_str(", yes or no");
+        } else {
+            line.push_str(&format!(
+                ", from {} to {}",
+                self.value(&step["range"]["from"]),
+                self.value(&step["range"]["to"])
+            ));
+            if let Some(unit) = step["unit"].as_str().filter(|unit| !unit.is_empty()) {
+                line.push_str(&format!(" {unit}"));
+            }
+        }
+        if step["reason"] == true {
+            line.push_str(", with a reason");
+        }
+        if !step["agree"].is_null() {
+            line.push_str(&format!(", and {} can object", who(&step["agree"])));
+        }
+        match step["judge"].as_str() {
+            Some(judge) => {
+                let judge = who(&json!({ "who": judge }));
+                line.push_str(&format!(", settled by {judge} if they do not agree"));
+            }
+            None if !step["agree"].is_null() && step["corrects"].is_string() => {
+                line.push_str(", and it stays as it was if they do not agree");
+            }
+            None if !step["agree"].is_null() => {
+                line.push_str(", taken again if they do not agree");
+            }
+            None => {}
+        }
+        if step["shown"] == "asked" {
+            line.push_str(", which only those who are asked can read");
+        }
+        line
+    }
+
+    /// Who hears an answer that is a message, and what it may not say.
+    fn tells(&self, step: &Value) -> String {
+        let tell = &step["tell"];
+        if !tell.is_object() {
+            return String::new();
+        }
+        let mut line = format!(", which only {} hears", self.seat_asked(tell));
+        if let Some(most) = tell["most"].as_i64() {
+            line.push_str(&format!(", in at most {most} words"));
+        }
+        if let Some(never) = tell["never"].as_array().filter(|rows| !rows.is_empty()) {
+            let words: Vec<String> = never
+                .iter()
+                .map(|word| match word {
+                    Value::String(word) => format!("\u{201c}{word}\u{201d}"),
+                    node => self.value(node),
+                })
+                .collect();
+            line.push_str(&format!(", without {}", words.join(", ")));
+        }
+        if tell["seen"] == "nothing" {
+            line.push_str(", and nobody else learns that it was sent");
+        }
+        line
+    }
+
+    /// How long a question stays open, and what happens then.
+    fn timed(&self, step: &Value) -> String {
+        let time = &step["time"];
+        if !time.is_object() {
+            return String::new();
+        }
+        let mut line = match time["bank"].as_str() {
+            Some(_) => format!(
+                ", with the seconds they have in {}",
+                self.name("resource", &time["bank"])
+            ),
+            None => format!(", within {} seconds", self.value(&time["limit"])),
+        };
+        if let Some(first) = time["first"].as_i64() {
+            line.push_str(&match first {
+                1 => ", until one has answered".to_string(),
+                _ => format!(", until {first} have answered"),
+            });
+        }
+        line.push_str(&match &time["out"] {
+            Value::Null => ", and whoever is too late sits out".to_string(),
+            out => format!(", and {} if time runs out", listed(out)),
+        });
+        if time["away"] == "run" {
+            line.push_str(", also while a player is away");
+        }
+        if let Some(grace) = time["grace"].as_i64().filter(|grace| *grace > 0) {
+            line.push_str(&format!(
+                ", with {grace} seconds more for a slow connection"
+            ));
+        }
+        match time["pause"].as_str() {
+            Some("anyone") => line.push_str(", and anyone may stop the clock"),
+            Some("nobody") => line.push_str(", and nobody may stop the clock"),
+            _ => {}
+        }
+        line
+    }
+
     /// Which seat a question goes to.
     fn seat_asked(&self, ask: &Value) -> String {
         let who = match ask["who"].as_str().unwrap_or("") {
@@ -1598,6 +1823,8 @@ impl Words<'_> {
             "next" => "the next seat".into(),
             "previous" => "the seat before".into(),
             "others" => "every other seat".into(),
+            "team" => "the rest of the team".into(),
+            "rivals" => "every seat outside the team".into(),
             _ => "every seat".to_string(),
         };
         let when = match &ask["when"] {

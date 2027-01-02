@@ -15,11 +15,16 @@ mod contests;
 mod history;
 mod journey;
 mod payments;
+mod props;
 mod questions;
 mod responses;
 mod scores;
 mod selection;
+mod sketches;
+mod skill_tests;
 mod spinners;
+mod table_talk;
+mod timers;
 mod watch;
 
 mod body;
@@ -258,6 +263,19 @@ struct Runner {
     scorebook: Value,
     /// Answers that seats have locked in and no rule has opened yet.
     sealed: Obj,
+    /// What somebody at the table wrote down, by the name of the result and by
+    /// whose action it was.
+    observed: Obj,
+    /// The pieces that lie on each board of the book.
+    pushed: Obj,
+    /// The marks on each drawing of the book.
+    drawings: Obj,
+    /// How the things on people's own tables stand.
+    physical: Obj,
+    /// The messages that seats sent each other.
+    signals: Vec<Value>,
+    /// What time the host says it is, in milliseconds.
+    now: i64,
     profile: Obj,
     tracks: Obj,
     procedures: Obj,
@@ -484,12 +502,17 @@ pub fn apply_command(session: &str, command: &str) -> Result<String, String> {
         .and_then(Value::as_str)
         .ok_or_else(|| "a command type is required".to_string())?;
     let session_value = rank_turn(between_actions(session_value))?;
-    let session = &session_value.to_string();
+    let mut timed = session_value.clone();
+    if command["now"].is_i64() {
+        timed["now"] = command["now"].clone();
+    }
+    let session = &timed.to_string();
     let body = match kind {
         "end_turn" => end_turn_body(session, &command)?,
         "play" => play_body(session, &command)?,
         "answer" => resume_body(session, &command, "answer")?,
         "cancel" => resume_body(session, &command, "cancel")?,
+        "clock" => clock_body(session, &command)?,
         other => return Err(format!("unknown command {other}")),
     };
     let body = end_with_action(body)?;
@@ -686,6 +709,7 @@ const EXECUTION_CONTEXT: &[&str] = &[
     "updated_at",
     "created_at",
     "captured_at",
+    "now",
 ];
 
 /// Input names the host refills from the seat snapshot.
@@ -1244,6 +1268,16 @@ fn resume_body(session: &str, command: &Value, kind: &str) -> Result<Value, Stri
     Ok(count_action(resumed, &session_value, action, actor, -1))
 }
 
+/// Move the clocks of the open question on, or settle it where one ran out.
+fn clock_body(session: &str, command: &Value) -> Result<Value, String> {
+    let before: Value = serde_json::from_str(session).map_err(|e| e.to_string())?;
+    let body = Runner::from_session(before.clone())?.clock(command)?;
+    let first = &before["frames"][0];
+    let (action, actor) = (first["id"].as_str(), first["actor"].as_str());
+    let (action, actor) = (action.unwrap_or(""), actor.unwrap_or(""));
+    Ok(count_action(body, &before, action, actor, -1))
+}
+
 fn check_live_pause(
     pause: &Value,
     command: &Value,
@@ -1673,6 +1707,7 @@ pub fn resume_value(
         return runner.cancel_window(choice);
     }
     if !runner.stack.is_empty() && !choice.is_null() {
+        runner.in_time(choice)?;
         if runner.pause["sealed"].is_object() {
             return runner.resume_sealed(choice);
         }
@@ -1682,7 +1717,9 @@ pub fn resume_value(
         // A before or after window accepts play or pass from its one seat.
         // Anything else is refused before the choice is stored.
         accept_timing_answer(&runner.pause, choice)?;
+        let time = runner.pause["time"].take();
         runner.give(choice);
+        runner.spend_time(&time)?;
     }
     runner.drive()
 }
@@ -1799,6 +1836,12 @@ impl Runner {
         runner.boards = data["boards"].clone();
         runner.scorebook = data[crate::scoring::KEPT].clone();
         runner.sealed = data["sealed"].as_object().cloned().unwrap_or_default();
+        runner.observed = data["observed"].as_object().cloned().unwrap_or_default();
+        runner.pushed = data["pushed"].as_object().cloned().unwrap_or_default();
+        runner.drawings = data["drawings"].as_object().cloned().unwrap_or_default();
+        runner.physical = data["physical"].as_object().cloned().unwrap_or_default();
+        runner.signals = data["signals"].as_array().cloned().unwrap_or_default();
+        runner.now = data["now"].as_i64().unwrap_or(0);
         runner.effects = data
             .get("effects")
             .and_then(Value::as_array)
@@ -1991,6 +2034,12 @@ impl Runner {
             boards: Value::Null,
             scorebook: Value::Null,
             sealed: Obj::new(),
+            observed: Obj::new(),
+            pushed: Obj::new(),
+            drawings: Obj::new(),
+            physical: Obj::new(),
+            signals: vec![],
+            now: 0,
             profile,
             tracks,
             procedures,
@@ -2635,6 +2684,10 @@ impl Runner {
             "choice" if step["ask"].is_object() => self.op_ask(step),
             "unseal" => self.op_unseal(step),
             "each_answer" => self.op_each_answer(step),
+            "observe" => self.op_observe(step),
+            "launch" => self.op_launch(step),
+            "sketch" => self.op_sketch(step),
+            "physical" => self.op_physical(step),
             "choice" => self.op_choice(step),
             "wait" => self.op_wait(step),
             "call" => self.op_call(step),
@@ -3460,6 +3513,9 @@ impl Runner {
             return Ok("next");
         }
         if self.mem_get(&key, "value").is_none() {
+            if step["tell"].is_object() {
+                self.told_seats(step)?;
+            }
             if !self.queue.is_empty() {
                 let value = self.queue.remove(0);
                 self.mem_set(&key, "value", value);
@@ -3487,6 +3543,7 @@ impl Runner {
                             return Ok("next");
                         }
                         self.pause_choice(&open?, &key);
+                        self.wind(step)?;
                         return Ok("wait");
                     }
                 }
@@ -3502,8 +3559,14 @@ impl Runner {
             return Ok("next");
         }
         let raw = self.mem_get(&key, "value").cloned().unwrap_or(Value::Null);
+        // What a message says, in the words of its answer.
+        let mut says = String::new();
         let value = if let Some(most) = step.get("write").and_then(i64_of) {
-            json!(written(&raw, most)?)
+            says = written(&raw, most)?;
+            if step["tell"].is_object() {
+                self.may_say(step, &says)?;
+            }
+            json!(says)
         } else if step.get("external").is_some() {
             match external_value(step, &raw) {
                 Some(value) => value,
@@ -3525,6 +3588,10 @@ impl Runner {
             let every = rows.into_iter().any(|row| !row["each"].is_null());
             if given.is_none() && (every || found(&step["options"]).is_some()) {
                 return Err("Unknown option".into());
+            }
+            if let Some(row) = &given {
+                let label = row["label"].as_str().map(str::to_string);
+                says = label.unwrap_or_else(|| json_str(&row["id"]));
             }
             if let Some(name) = step["name_as"].as_str() {
                 let said = given
@@ -3550,7 +3617,7 @@ impl Runner {
         }
         if let Some(name) = step.get("as").and_then(Value::as_str) {
             let visibility = step.get("visibility").and_then(Value::as_str).unwrap_or(
-                if step.get("participant").is_some() {
+                if step.get("participant").is_some() || step["tell"].is_object() {
                     "owner"
                 } else {
                     "public"
@@ -3564,6 +3631,9 @@ impl Runner {
             if let Some(participant) = step.get("participant") {
                 self.top_mut().map["locals_meta"][name]["owner"] = participant.clone();
             }
+        }
+        if step["tell"].is_object() {
+            self.send_message(step, &key, &says)?;
         }
         self.mem_set(&key, "phase", json!("done"));
         Ok("next")
@@ -6465,6 +6535,9 @@ impl Runner {
         if let Some(most) = step.get("write") {
             pause["write"] = most.clone();
         }
+        if step["tell"].is_object() {
+            pause["tell"] = json!(true);
+        }
         if step.get("external").map(|v| v.is_object()).unwrap_or(false) {
             pause["external"] = step["external"].clone();
             pause["type"] = step.get("type").cloned().unwrap_or(Value::Null);
@@ -6514,37 +6587,9 @@ impl Runner {
             false => picked,
         };
         answers.insert(seat, picked);
-        let key = self
-            .stack
-            .last()
-            .and_then(|frame| frame.map.get("waiting_key"))
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        if answers.len() < seats.len() {
-            let mut held = pause;
-            held["answers"] = Value::Object(answers);
-            self.pause = held;
-            let frame = self.stack.last().unwrap().clone_frame();
-            return Ok(self.result(&frame));
-        }
-        if !key.is_empty() {
-            let mem = self
-                .stack
-                .last_mut()
-                .unwrap()
-                .map
-                .entry("mem")
-                .or_insert_with(|| json!({}));
-            let slot = mem
-                .as_object_mut()
-                .unwrap()
-                .entry(key)
-                .or_insert_with(|| json!({"phase": "ready"}));
-            slot["value"] = json!({"answers": answers});
-        }
-        self.pause = Value::Null;
-        self.drive()
+        let mut held = pause;
+        held["answers"] = Value::Object(answers);
+        self.settle_together(held)
     }
 
     fn offer(&mut self, step: &Value, mut pause: Value) -> Value {
@@ -6951,6 +6996,21 @@ impl Runner {
         }
         if !self.sealed.is_empty() {
             session["sealed"] = json!(self.sealed);
+        }
+        if !self.observed.is_empty() {
+            session["observed"] = json!(self.observed);
+        }
+        if !self.pushed.is_empty() {
+            session["pushed"] = json!(self.pushed);
+        }
+        if !self.drawings.is_empty() {
+            session["drawings"] = json!(self.drawings);
+        }
+        if !self.physical.is_empty() {
+            session["physical"] = json!(self.physical);
+        }
+        if !self.signals.is_empty() {
+            session["signals"] = json!(self.signals);
         }
         if json!(self.cards) != crate::piles::seed_cards(&self.doc) {
             session["cards"] = json!(self.cards);

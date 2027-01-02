@@ -1584,6 +1584,18 @@ mod live_tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
+    fn a_shared_screen_is_covered_until_the_next_player_has_it() {
+        crate::native_table::tests::a_shared_screen_is_covered_until_the_next_player_has_it();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_keyboard_alone_finishes_a_hidden_draft_and_an_interrupted_move() {
+        crate::native_table::tests::a_keyboard_alone_finishes_a_hidden_draft_and_an_interrupted_move();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
     fn studio_procedure_tables_reconnect_across_a_restart() {
         crate::native_table::tests::studio_procedure_tables_reconnect_across_a_restart();
     }

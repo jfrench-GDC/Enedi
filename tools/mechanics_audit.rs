@@ -99,6 +99,7 @@ fn main() {
                     "fogbound",
                     "ash-ledger",
                     "gutterlight-duel",
+                    "saltglass-parlour",
                     "relay-compact",
                     "world-of-darkness",
                     "contextbound",

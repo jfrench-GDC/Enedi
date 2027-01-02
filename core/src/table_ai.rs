@@ -31,6 +31,7 @@ const MOST_STEPS: usize = 3;
 /// How many changes one reply may ask for.
 const MOST_COMMANDS: usize = 8;
 
+#[derive(Clone)]
 pub struct TableAi {
     kind: &'static str,
     /// Empty when nobody named one, and the usual local model is asked.

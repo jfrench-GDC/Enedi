@@ -799,6 +799,9 @@ impl Reader {
             "derived",
             "modifiers",
             "pots",
+            "surfaces",
+            "canvases",
+            "props",
             "conditions",
             "zones",
             "dice",
@@ -1158,6 +1161,9 @@ impl Reader {
                 link(self, "track", Changes, &["tracks"]);
             }
             "advance" => link(self, "track", Changes, &["tracks"]),
+            "launch" => link(self, "surface", Changes, &["surfaces"]),
+            "sketch" => link(self, "canvas", Changes, &["canvases"]),
+            "physical" => link(self, "thing", Changes, &["props"]),
             "pot" => {
                 link(self, "pot", Changes, &["pots"]);
                 link(self, "resource", Changes, RES);
@@ -1253,6 +1259,10 @@ impl Reader {
                 if known {
                     link(self, "ability", Unlocks, &["procedures"]);
                 }
+            }
+            "choice" => {
+                let time = &step["time"];
+                self.field(from, Changes, RES, time, "bank", &under(path, "time"));
             }
             _ => {}
         }

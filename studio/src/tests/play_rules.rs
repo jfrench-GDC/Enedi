@@ -6,10 +6,15 @@ use serde_json::{Value, json};
 
 mod card_deals;
 mod card_groups;
+mod drawn;
+mod linked;
+mod measured;
 mod on_a_board;
+mod pushed;
 mod scoring;
 mod sealed;
 mod teams_and_roles;
+mod timed;
 mod tricks;
 mod what_changes;
 mod what_is_answered;

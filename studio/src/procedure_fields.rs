@@ -104,6 +104,10 @@ pub(super) const STEPS: &[(&str, &str)] = &[
     ("seat", "Change a character's team, role or player"),
     ("unseal", "Open sealed answers"),
     ("each_answer", "Go through the answers"),
+    ("observe", "Write down what happened at the table"),
+    ("launch", "Push a piece along a board"),
+    ("sketch", "Draw on a drawing the table keeps"),
+    ("physical", "Use something that stands on the table"),
     ("commit", "Commit changes"),
     ("cancel", "Cancel the action"),
     ("emit", "Teach a fact or announce an event"),
@@ -214,6 +218,8 @@ pub(super) fn entries(op: &str) -> &'static [Entry] {
             entry!("as", "Name of the answer", Name),
             entry!("participant", "Who is asked", Special),
             entry!("options", "Answers", Special),
+            entry!("tell", "Who hears the answer", Special),
+            entry!("time", "Time to answer", Special),
             entry!("name_as", "Also keep what the answer is called as", Name),
         ],
         "wait" => &[entry!("prompt", "Words the player sees", Words)],
@@ -388,6 +394,9 @@ pub(super) fn entries(op: &str) -> &'static [Entry] {
             entry!("cost", "Marks to pay", Whole(1, 999, 1)),
             entry!("defence", "Defence added on a success", Whole(1, 9999, 1)),
         ],
+        "observe" => talk::entries(),
+        "launch" => push::entries(),
+        "sketch" | "physical" => sketch::entries(op),
         "spin" => memory::entries(),
         op @ ("pay" | "pot") => pay::entries(op),
         op @ ("respond" | "affect") => answers::entries(op),
@@ -410,6 +419,9 @@ fn matters(step: &Value, key: &str) -> bool {
             }
         }
         ("gather" | "select" | "contest", _) => compose::matters(step, key),
+        ("observe", _) => talk::matters(step, key),
+        ("launch", _) => push::matters(step, key),
+        ("sketch" | "physical", _) => sketch::matters(step, key),
         ("pay" | "pot", _) => pay::matters(step, key),
         ("respond" | "affect", _) => answers::matters(step, key),
         ("token_draw", "refill") => step["empty"] == "refill",
@@ -418,6 +430,8 @@ fn matters(step: &Value, key: &str) -> bool {
         ("climb", "cards") => step["pass"] != true,
         ("amend", "as") => false,
         ("choice", "name_as") => step["sealed"].is_null(),
+        ("choice", "time") => clock::can_be_timed(step),
+        ("choice", "tell") => talk::can_tell(step),
         ("unseal", "as") => step["whose"] == "self" && step["next"] == true,
         // The words come from an earlier answer.
         ("place" | "amend", "label") => !step["label"]["ref"].is_string(),
@@ -613,6 +627,10 @@ pub(super) fn fresh(
             json!({"op":"strike", "attribute":mark, "cost":1, "sides":20, "ac":10, "damage":1})
         }
         "react" => json!({"op":"react", "blow":"", "attribute":mark, "cost":1, "defence":1}),
+        "observe" => talk::fresh(name),
+        "launch" => push::fresh(name, &first("surfaces")),
+        "sketch" => sketch::fresh(op, name, &first("canvases")),
+        "physical" => sketch::fresh(op, name, &first("props")),
         "spin" => memory::fresh(name),
         op @ ("pay" | "pot") => {
             return pay::fresh(op, name, &first("resources"), &first("pots"));
@@ -706,6 +724,12 @@ pub(super) fn answer_with(step: &mut serde_json::Map<String, Value>, kind: &str,
         step.insert("prompt".into(), json!(ask(kind)));
     }
     step.insert("type".into(), json!(kind));
+    if was != kind {
+        // What stood when time ran out was another kind of answer.
+        if let Some(time) = step.get_mut("time").and_then(Value::as_object_mut) {
+            time.remove("out");
+        }
+    }
     if listed(kind) {
         // These are the acting player's own to give.
         for key in ["participant", "participants", "external"] {
@@ -1284,6 +1308,11 @@ impl Editor<'_> {
             ("gather" | "select" | "recheck" | "contest" | "grade", _) => {
                 self.composing(site, step, key, label, known)
             }
+            ("choice", "tell") => self.who_hears(site, step, label, known),
+            ("launch", _) => self.which_board(site, step, label),
+            ("sketch", _) => self.sketching(site, step, key, label),
+            ("physical", _) => self.standing(site, step, key, label),
+            ("observe", _) => self.writing_down(site, step, key, label, known),
             ("spin", _) => self.parts(site, step, label, known),
             ("pay" | "pot", _) => self.paying(site, step, key, label, known),
             ("respond" | "affect", _) => self.answering(site, step, key, label, known),
@@ -1371,6 +1400,7 @@ impl Editor<'_> {
             }
             ("choice", "participant") => self.who_is_asked(site, step, known),
             ("choice", "options") => self.answers(site, step, known),
+            ("choice", "time") => self.time_to_answer(site, step, known),
             ("pool", "gives") => self.gives(site, now),
             ("call", "inputs") => self.passed(site, step, known),
             ("repeat", "steps") => {
@@ -1775,6 +1805,7 @@ impl Editor<'_> {
                     place.edit(s, |step| {
                         if let Some(step) = step.as_object_mut() {
                             answer_with(step, next, &pile);
+                            clock::mend(step);
                         }
                     })
                 },
@@ -2294,6 +2325,10 @@ mod tests {
                 | "repeat"
                 | "unseal"
                 | "each_answer"
+                | "observe"
+                | "launch"
+                | "sketch"
+                | "physical"
                 | "reroll"
                 | "target"
                 | "token_draw"

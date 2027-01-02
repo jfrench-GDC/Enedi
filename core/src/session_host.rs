@@ -133,6 +133,7 @@ pub(crate) fn session_host_value(request: Value) -> Result<Value, String> {
             &request.command,
             request.typed,
         ),
+        "time" => keep_time(&state, &request.campaign_id, &request.command),
         #[cfg(not(target_arch = "wasm32"))]
         "desk" => desk_command(&state, &request.connection_id, &request.command),
         "prompt" => prompt(&state, &request.connection_id, &request.seat, &request.role),
@@ -839,18 +840,23 @@ fn apply_attached(
         seen = answer;
     }
     let turns = seen["type"] == "end_turn" && crate::turns::used(&session["document"]);
-    if turns || matches!(seen["type"].as_str(), Some("play" | "answer")) {
-        let actor = seen["actor"].as_str().unwrap_or("").to_string();
+    if turns || matches!(seen["type"].as_str(), Some("play" | "answer" | "clock")) {
+        let actor = match seen["type"] == "clock" {
+            // What follows when time runs out belongs to whoever asked.
+            true => crate::questions::asker(&session).unwrap_or("").to_string(),
+            false => seen["actor"].as_str().unwrap_or("").to_string(),
+        };
         let target = seen["target"].as_str().unwrap_or("").to_string();
-        if campaign["scenario"].is_object() && scenario_play::seats(campaign).contains(&actor) {
-            // An answer may come from another seat. What the action may still reach
-            // is checked for the character whose action it is.
-            let asker = campaign["pending"]["session"]["pause"]
-                .is_object()
-                .then(|| crate::questions::asker(&campaign["pending"]["session"]))
-                .flatten()
-                .filter(|_| seen["type"] == "answer")
-                .unwrap_or(&actor);
+        // An answer may come from another seat or from the GM. What the action may
+        // still reach is checked for the character whose action it is.
+        let asker = campaign["pending"]["session"]["pause"]
+            .is_object()
+            .then(|| crate::questions::asker(&campaign["pending"]["session"]))
+            .flatten()
+            .filter(|_| seen["type"] == "answer")
+            .unwrap_or(&actor);
+        let sits = |seat: &str| scenario_play::seats(campaign).iter().any(|id| id == seat);
+        if campaign["scenario"].is_object() && sits(asker) {
             match seat_view::command_view(campaign, asker, &target) {
                 Ok(view) => seen["view"] = view,
                 Err(err) => {
@@ -989,6 +995,19 @@ fn apply_attached(
         }
     }
     body
+}
+
+/// What the host itself knows about the clocks of the open question: one ran out,
+/// or a player went or came back.
+fn keep_time(state: &HostState, campaign_id: &Value, command: &Value) -> Value {
+    let id = campaign_id.as_str().unwrap_or("");
+    let Some(campaign) = state.campaigns.get(id) else {
+        return refusal(state, "NO_SESSION", "no such campaign".into(), None);
+    };
+    let Some(session) = command_session(campaign, &Value::Null) else {
+        return refusal(state, "REFUSED", "no clock is running".into(), None);
+    };
+    apply_attached(state, "", id, campaign, &session, command, false)
 }
 
 /// Say why the rules refused a command, and store that answer under its id. The
@@ -2070,7 +2089,7 @@ fn redact_tokens(tokens: &Map<String, Value>) -> Map<String, Value> {
 fn is_procedure_command(command: &Value) -> bool {
     matches!(
         command.get("type").and_then(Value::as_str),
-        Some("play" | "answer" | "cancel" | "end_turn")
+        Some("play" | "answer" | "cancel" | "end_turn" | "clock")
     )
 }
 
@@ -2149,6 +2168,7 @@ fn command_payload(command: &Value) -> Value {
     if let Some(object) = payload.as_object_mut() {
         object.remove("view");
         object.remove("facts");
+        object.remove("now");
     }
     payload
 }
@@ -2278,6 +2298,9 @@ fn prompt_for(campaign: &Value, seat: &str, role: &str) -> Option<Value> {
             return None;
         }
     }
+    let mut pause = pause.clone();
+    crate::table_talk::name_prompt(&mut pause, |seat| table_facts::seat_name(campaign, seat));
+    let pause = &pause;
     let prompt = pause
         .get("prompt")
         .and_then(Value::as_str)
@@ -2606,6 +2629,16 @@ fn bind_command(
         }
     }
     let mut bound = command.clone();
+    if bound["type"] == "clock" {
+        // Somebody at the table can hold a clock. Only the host says that one ran
+        // out, or that a player is gone.
+        if !matches!(bound["do"].as_str(), Some("hold" | "go")) {
+            let why = "only the table can do that to a clock";
+            return Err(refusal(state, "REFUSED", why.into(), None));
+        }
+        bound["by"] = json!(if role == "gm" { "gm" } else { seat });
+        return Ok(bound);
+    }
     restrict_view_seats(&mut bound, campaign);
     let kind = bound
         .get("type")
@@ -2694,7 +2727,7 @@ fn pressed_answer(campaign: &Value, command: &Value) -> Option<Value> {
         .filter(|_| command["type"] == "play")?;
     let pause = pending_pause(campaign).filter(|pause| pause.is_object())?;
     let mut answer = json!({"type": "answer", "actor": command["actor"]});
-    for field in ["schema", "id", "facts"] {
+    for field in ["schema", "id", "facts", "now"] {
         if let Some(value) = command.get(field) {
             answer[field] = value.clone();
         }
@@ -2717,6 +2750,10 @@ fn pressed_answer(campaign: &Value, command: &Value) -> Option<Value> {
             answer["choice"] = crate::selection::answer(pause, command)?;
             return Some(answer);
         }
+        if index == "launch" {
+            answer["choice"] = crate::skill_tests::answer(pause, command)?;
+            return Some(answer);
+        }
         if index == "write" {
             answer["choice"] = json!({"text": command["text"], "actor": command["actor"]});
             return Some(answer);
@@ -2727,7 +2764,7 @@ fn pressed_answer(campaign: &Value, command: &Value) -> Option<Value> {
     Some(answer)
 }
 
-fn pending_pause(campaign: &Value) -> Option<&Value> {
+pub(crate) fn pending_pause(campaign: &Value) -> Option<&Value> {
     let pending = campaign.get("pending").or_else(|| {
         campaign
             .get("procedure_state")
@@ -2897,6 +2934,8 @@ pub(crate) fn visible_result(applied: &Value, campaign: &Value, seat: &str, role
     crate::teams::hide(&mut result, campaign, seat);
     crate::bonds::hide(&mut result, campaign, seat);
     crate::commitments::hide(&mut result, seat);
+    crate::timers::hide(&mut result, seat);
+    crate::table_talk::hide(&mut result, seat);
     crate::selection::hide(&mut result, seat);
     crate::boards::unseen::hide(&mut result, seat);
     hide_piles(&mut result, campaign, seat);
@@ -3054,6 +3093,8 @@ pub(crate) fn project_campaign(campaign: &Value, seat: &str, role: &str) -> Valu
     crate::teams::hide(&mut view, campaign, seat);
     crate::bonds::hide(&mut view, campaign, seat);
     crate::commitments::hide(&mut view, seat);
+    crate::timers::hide(&mut view, seat);
+    crate::table_talk::hide(&mut view, seat);
     crate::selection::hide(&mut view, seat);
     crate::boards::unseen::hide(&mut view, seat);
     hide_piles(&mut view, campaign, seat);

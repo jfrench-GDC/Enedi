@@ -350,17 +350,24 @@ impl Desk {
         // In a sealed question each seat has answers of its own.
         let own = &pause["sealed"]["open"][who[0].as_str().unwrap_or("")];
         let listed = if own.is_object() { own } else { pause };
-        let options: Vec<Value> = listed["options"]
+        let mut options: Vec<Value> = listed["options"]
             .as_array()
             .into_iter()
             .flatten()
             .map(|row| json!({"id": row["id"], "label": row["label"]}))
             .collect();
+        // The GM picks words that the rules list, where they list any.
+        let allowed = pause["external"]["allowed"].as_array();
+        let words = allowed.into_iter().flatten().filter(|row| row.is_string());
+        options.extend(words.map(|row| json!({"id": row, "label": row})));
+        if pause["time"].is_object() {
+            options.push(json!({"id": super::TIME_UP, "label": "Time runs out"}));
+        }
         Some(
             json!({"who": who, "prompt": pause["prompt"], "rule": pause["procedure"],
             "options": options, "writes": listed["write"].is_i64(),
             "approval": pause["automation"].is_string(),
-            "number": pause["external"].is_object() || own["to"].is_i64()}),
+            "number": (pause["external"].is_object() && allowed.is_none()) || own["to"].is_i64()}),
         )
     }
 
@@ -406,6 +413,9 @@ impl Desk {
             return Err(format!("This question is for {}", asked.join(", ")));
         }
         let pause = &open["pause"];
+        if choice["option"] == super::TIME_UP && pause["time"].is_object() {
+            return self.answer(&who, super::TIME_UP, None, "");
+        }
         let mut choice = choice.clone();
         if let Some(pick) = choice["option"].as_str() {
             let listed = question["options"].as_array().into_iter().flatten();
@@ -419,6 +429,9 @@ impl Desk {
             if !known {
                 return Err(format!("{pick} is not one of the answers"));
             }
+        }
+        if pause["external"]["allowed"].is_array() && choice["option"].is_string() {
+            choice = json!({"value": choice["option"]});
         }
         if questions::together(pause)
             || questions::put_to_seats(pause)

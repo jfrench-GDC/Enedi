@@ -9,6 +9,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) mod bench;
 
+/// What a tester presses to let the time of an open question run out. No clock
+/// runs while a rule is tried out.
+pub const TIME_UP: &str = "time-up";
+/// How the answers a tester gives for the GM begin.
+const GM: &str = "gm-";
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Person {
@@ -279,6 +285,16 @@ impl Desk {
             view["score"] = read.unwrap_or_default();
         }
         view["sealed"] = crate::commitments::left(&kept("sealed", Value::Null));
+        view["observed"] = kept("observed", Value::Null);
+        view["signals"] = kept("signals", Value::Null);
+        view["pushed"] = kept("pushed", Value::Null);
+        for part in ["drawings", "physical"] {
+            view[part] = kept(part, Value::Null);
+        }
+        for part in ["canvases", "props"] {
+            view[part] = self.document[part].clone();
+        }
+        view["surfaces"] = self.document["surfaces"].clone();
         if let Some(open) = &self.open {
             let mut open = open.clone();
             if open["pause"]["pick"].is_object() {
@@ -340,7 +356,68 @@ impl Desk {
     /// The seat's own screen: its offers, balances, piles and journey.
     pub fn panel(&self, actor: &str) -> Result<Value, String> {
         let shown = crate::offers::offers(&self.view(actor).to_string())?;
-        serde_json::from_str(&shown).map_err(|err| err.to_string())
+        let mut shown: Value = serde_json::from_str(&shown).map_err(|err| err.to_string())?;
+        if let Some(actions) = shown["actions"].as_array_mut() {
+            actions.extend(self.gm_answers());
+        }
+        let timed = self.open.as_ref().map(|open| &open["pause"]["time"]);
+        if timed.is_some_and(Value::is_object) {
+            if let Some(actions) = shown["actions"].as_array_mut() {
+                actions.push(json!({"id": TIME_UP, "label": "Let time run out", "blocked": ""}));
+            }
+        }
+        Ok(shown)
+    }
+
+    /// What the GM can answer. No GM sits at this table, so the tester speaks for them.
+    fn gm_answers(&self) -> Vec<Value> {
+        let pause = self
+            .open
+            .as_ref()
+            .map_or(&Value::Null, |open| &open["pause"]);
+        if pause["participant"] != "gm" || !pause["external"].is_object() {
+            return vec![];
+        }
+        let external = &pause["external"];
+        let allowed = external["allowed"].as_array().into_iter().flatten();
+        let rows: Vec<Value> = allowed
+            .enumerate()
+            .filter_map(|(at, row)| {
+                let words = row["label"]
+                    .as_str()
+                    .or(row["id"].as_str())
+                    .or(row.as_str())?;
+                Some(json!({"id": format!("{GM}{at}"), "blocked": "",
+                    "label": format!("The GM answers: {words}")}))
+            })
+            .collect();
+        if !rows.is_empty() {
+            return rows;
+        }
+        let domain = &external["domain"];
+        let label = match (domain["min"].as_i64(), domain["max"].as_i64()) {
+            (Some(min), Some(max)) => format!("The GM answers, from {min} to {max}"),
+            _ => "The GM answers".into(),
+        };
+        vec![json!({"id": format!("{GM}write"), "label": label, "blocked": "", "write": 40})]
+    }
+
+    /// What the GM said, as the rules read it.
+    fn gm_said(&self, action: &str, words: &str) -> Option<Value> {
+        let answers = self.gm_answers();
+        answers.iter().find(|row| row["id"] == action)?;
+        let pause = &self.open.as_ref()?["pause"];
+        let at = action.strip_prefix(GM)?.parse::<usize>();
+        Some(match at {
+            Ok(at) => match &pause["external"]["allowed"][at] {
+                row if row["id"].is_string() => row["id"].clone(),
+                row => row.clone(),
+            },
+            Err(_) => match words.trim().parse::<i64>() {
+                Ok(number) => json!(number),
+                Err(_) => json!(words.trim()),
+            },
+        })
     }
 
     fn session(&self, actor: &str) -> Value {
@@ -410,25 +487,24 @@ impl Desk {
         )?)?;
         self.bench.keep(&body);
         // Also where the rule goes on to ask something else.
-        told.says = crate::commitments::told(&body, heard, |seat| {
+        let name = |seat: &str| {
             let found = self.people.iter().find(|person| person.id == seat);
             found.map_or(seat, |person| &person.name).to_string()
-        });
+        };
+        told.says = crate::table_talk::lines(&body, heard, name);
+        told.says
+            .extend(crate::commitments::told(&body, heard, name));
         match body["status"].as_str().unwrap_or("") {
             // Called off, so the question is over and the table goes on.
             "cancelled" => {
-                if let Some(state) = body["receipt"]["state"].as_object() {
-                    self.state = state.clone();
-                }
+                self.state_after(&body);
                 self.open = None;
                 self.asked = Value::Null;
                 let why = body["reason"].as_str().unwrap_or("cancelled");
                 return Err(why.into());
             }
             "completed" | "ticked" => {
-                if let Some(state) = body["receipt"]["state"].as_object() {
-                    self.state = state.clone();
-                }
+                self.state_after(&body);
                 self.open = None;
                 self.asked = Value::Null;
                 let learners: Vec<String> = if command["type"] == "end_turn" {
@@ -448,9 +524,7 @@ impl Desk {
                 told.says.extend(spoken(&body));
             }
             "waiting_choice" | "waiting_reaction" | "waiting_participant" => {
-                if let Some(state) = body["receipt"]["state"].as_object() {
-                    self.state = state.clone();
-                }
+                self.state_after(&body);
                 let mut held = body["session"].clone();
                 if let Some(held) = held.as_object_mut() {
                     held.remove("document");
@@ -467,6 +541,20 @@ impl Desk {
         }
         self.rolled = rolled;
         Ok(told)
+    }
+
+    /// What the table holds now. A receipt leaves out what only later actions read.
+    fn state_after(&mut self, body: &Value) {
+        let Some(state) = body["receipt"]["state"].as_object() else {
+            return;
+        };
+        self.state = state.clone();
+        for part in crate::table_talk::STAYS {
+            if !body["session"][part].is_null() {
+                self.state
+                    .insert(part.into(), body["session"][part].clone());
+            }
+        }
     }
 
     /// Press one of the seat's offers. An answer to an open question is one too.
@@ -489,12 +577,32 @@ impl Desk {
     ) -> Result<Told, String> {
         let facts = self.story_facts();
         if let Some(open) = self.open.clone() {
+            if action == TIME_UP && open["pause"]["time"].is_object() {
+                let acting = self.asked["actor"].as_str().unwrap_or(actor).to_owned();
+                let mut command = json!({"schema": 1, "type": "clock", "do": "out",
+                    "now": crate::timers::ends(&open["pause"]["time"]), "facts": facts});
+                command["view"] = self.view(&acting);
+                let mut session = open;
+                session["document"] = self.document.clone();
+                return self.apply(session, command, &acting);
+            }
+            if let Some(said) = self.gm_said(action, words) {
+                let acting = self.asked["actor"].as_str().unwrap_or(actor).to_owned();
+                let command = json!({"schema": 1, "type": "answer", "actor": "gm",
+                    "choice": {"value": said}, "facts": facts});
+                let mut session = open;
+                session["document"] = self.document.clone();
+                return self.apply(session, command, &acting);
+            }
             let options = open["pause"]["options"].as_array().cloned();
             let index = action
                 .rsplit('-')
                 .next()
                 .and_then(|at| at.parse::<usize>().ok());
-            let pressed = json!({"actor": actor, "text": words});
+            let mut pressed = json!({"actor": actor, "text": words});
+            if action.ends_with("-sketch") {
+                pressed["picked"] = serde_json::from_str(words).unwrap_or(Value::Null);
+            }
             let sealed = crate::commitments::pressed(&open["pause"], "try", action, &pressed);
             let choice = if let Some(choice) = sealed {
                 choice
@@ -503,6 +611,9 @@ impl Desk {
             } else if action.ends_with("-pick") && open["pause"]["pick"].is_object() {
                 let picked: Value = serde_json::from_str(words).unwrap_or(Value::Null);
                 json!({"picked": picked})
+            } else if action.ends_with("-launch") && open["pause"]["launch"].is_object() {
+                let push: Value = serde_json::from_str(words).unwrap_or(Value::Null);
+                json!({"push": push})
             } else {
                 index
                     .filter(|_| action.starts_with("answer-"))

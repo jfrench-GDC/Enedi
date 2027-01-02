@@ -1273,6 +1273,276 @@ pub mod tests {
         }
     }
 
+    /// Two players share one screen. Ada has half an answer and half a line on it when
+    /// she hands it on, and nothing of hers is there for Bram.
+    pub fn a_shared_screen_is_covered_until_the_next_player_has_it() {
+        let _desk = only_desk();
+        unsafe { std::env::set_var("ENEDI_HOST", host_bin()) };
+        let root = temp_root("studio-shared-screen");
+        let (scenario, db) = write_dock(&root);
+        let desk = start(
+            scenario.to_str().unwrap(),
+            "dock",
+            &launch(),
+            true,
+            db.to_str().unwrap(),
+        )
+        .expect("native host");
+        let studio = sit_down(desk);
+        use rune::{Env, Key, KeyEvent, Mods, Runtime, TextEdit};
+        let env = Env {
+            system_dark: true,
+            scale: 1.0,
+        };
+        let settle = |rt: &mut Runtime<crate::model::Studio>| {
+            for _ in 0..90 {
+                rt.frame(1.0 / 60.0);
+            }
+        };
+        let press = |rt: &mut Runtime<crate::model::Studio>, on: &str| {
+            let mods = Mods::default();
+            for _ in 0..400 {
+                if rt.presented_focus_key() == Some(on) {
+                    rt.key(KeyEvent {
+                        key: Key::Enter,
+                        mods,
+                    });
+                    return settle(rt);
+                }
+                rt.key(KeyEvent {
+                    key: Key::Tab,
+                    mods,
+                });
+                rt.frame(1.0 / 60.0);
+            }
+            panic!("the keyboard could not reach {on}");
+        };
+        let mut rt = Runtime::new(studio, crate::view, (1440.0, 900.0), env);
+        let seat = |s: &crate::model::Studio| {
+            (s.table_state.as_ref())
+                .and_then(|state| state["seat"].as_str().map(str::to_owned))
+                .unwrap_or_default()
+        };
+        rt.state
+            .desk_act("/api/seats/claim", json!({"seat": "ada"}));
+        read_desk(&mut rt.state, |s| seat(s) == "ada");
+        rt.state.desk_line = TextEdit::new("I hide the key");
+        rt.state.draft_mut("@pick:answer-1").text = "three".into();
+        rt.state.draft_mut("@authored-words:note").text = "the key".into();
+        rt.invalidate();
+        settle(&mut rt);
+        let on_screen = |rt: &Runtime<crate::model::Studio>| rt.find("desk-cover-here").is_some();
+        assert!(!on_screen(&rt));
+        // From the panel, by keyboard alone.
+        assert!(
+            rt.find("desk-pass-bram").is_some(),
+            "{:?}",
+            rt.state.table_state
+        );
+        press(&mut rt, "desk-pass-bram");
+        assert!(on_screen(&rt));
+        // Bram's view arrives and is not kept while Ada can still see the screen.
+        let started = Instant::now();
+        while crate::table::busy() || started.elapsed() < Duration::from_millis(600) {
+            rt.state.take_desk_note();
+            rt.state.refresh_desk();
+            assert!(rt.state.table_state.is_none());
+            thread::sleep(Duration::from_millis(30));
+        }
+        rt.invalidate();
+        settle(&mut rt);
+        assert!(on_screen(&rt));
+        assert!(rt.find("desk-pass").is_none());
+        assert_eq!(rt.state.desk_line.text, "");
+        let kept = rt.state.drafts.keys();
+        assert!(!kept.into_iter().any(|key| key.starts_with("@pick:")));
+        assert!(!rt.state.drafts.contains_key("@authored-words:note"));
+        press(&mut rt, "desk-cover-here");
+        read_desk(&mut rt.state, |s| s.table_state.is_some());
+        assert_eq!(seat(&rt.state), "bram");
+        rt.invalidate();
+        settle(&mut rt);
+        assert!(!on_screen(&rt));
+        assert!(rt.find("desk-pass-ada").is_some());
+        rt.state.desk = None;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A game where everyone drafts two treasures in secret, and a toll keeper can ask
+    /// somebody something in the middle of a walk.
+    fn write_quay(root: &std::path::Path) -> std::path::PathBuf {
+        std::fs::create_dir_all(root.join("rulesets")).unwrap();
+        let act = |id: &str, label: &str, steps: Value| {
+            json!({"id": id, "label": label, "actor": "self", "player_action": true,
+                "inputs": [], "outputs": [], "steps": steps})
+        };
+        let gain =
+            |id: &str, by: i64| json!({"op": "adjust", "resource": id, "amount": {"lit": by}});
+        let pearl = json!({"calc": "eq", "of": [{"ref": "one"}, {"lit": "pearl"}]});
+        let squares = json!({"kind": "squares", "columns": 3, "rows": 1});
+        let book = json!({"id": "quay", "name": "Quay", "family": "blank", "sheet": "written",
+            "procedures": {"version": 1, "binding_version": 2, "revision": "quay-1",
+                "resources": [
+                    {"id": "pearls", "label": "Pearls", "min": 0, "max": 9, "initial": 0,
+                        "owner": "personal"},
+                    {"id": "coins", "label": "Coins", "min": 0, "max": 9, "initial": 3,
+                        "owner": "personal"}],
+                "boards": [{"id": "pier", "name": "The pier",
+                    "layouts": [{"id": "planks", "step": {"move": 1}, "shape": squares}],
+                    "pieces": [{"id": "pawn", "name": "Pawn", "start": ["planks/1,1", "planks/1,1"]}],
+                    "happens": [{"id": "toll", "when": "enters", "at": "planks/2,1",
+                        "procedure": "toll"}]}],
+                "procedures": [
+                    act("draft", "Draft treasures", json!([
+                        {"op": "choice", "as": "kept", "type": "text", "prompt": "Keep two in secret",
+                            "ask": {"who": "everyone"}, "sealed": {"picks": 2}, "options": [
+                                {"id": "pearl", "label": "Pearl"}, {"id": "bell", "label": "Bell"},
+                                {"id": "rope", "label": "Rope"}]},
+                        {"op": "each_answer", "asked": "kept", "as": "one", "steps": [
+                            {"op": "branch", "when": pearl, "then": [gain("pearls", 1)], "else": []}]}
+                    ])),
+                    act("walk", "Walk the pier", json!([
+                        {"op": "board", "do": "move", "board": "pier", "piece": "pawn", "as": "went",
+                            "points": {"lit": 2}}])),
+                    act("toll", "Pay the toll", json!([
+                        {"op": "choice", "as": "pay", "type": "text", "prompt": "Pay the toll?",
+                            "options": [{"id": "yes", "label": "Yes, one coin"}]},
+                        gain("coins", -1)]))]}});
+        std::fs::write(root.join("rulesets/quay.json"), book.to_string()).unwrap();
+        let scenario = root.join("quay.yaml");
+        std::fs::write(
+            &scenario,
+            "id: quay\ntitle: Quay\nruleset: quay\nstarting_location: pier\n\
+             locations:\n- {id: pier, name: Pier}\n\
+             party:\n- {id: ada, name: Ada}\n- {id: bram, name: Bram}\n",
+        )
+        .unwrap();
+        scenario
+    }
+
+    /// Ada never touches the pointer. Half her draft is made when the table closes and
+    /// opens again, and so is a walk that the toll has stopped.
+    pub fn a_keyboard_alone_finishes_a_hidden_draft_and_an_interrupted_move() {
+        use rune::{Env, Key, KeyEvent, Mods, Runtime};
+        let _desk = only_desk();
+        unsafe { std::env::set_var("ENEDI_HOST", host_bin()) };
+        let root = temp_root("studio-keyboard");
+        let scenario = write_quay(&root);
+        let db = root.join("table.sqlite");
+        let open = |fresh: bool| {
+            let desk = start(
+                scenario.to_str().unwrap(),
+                "quay",
+                &launch(),
+                fresh,
+                db.to_str().unwrap(),
+            )
+            .expect("the table starts");
+            let mut studio = sit_down(desk);
+            let claim = json!({"seat": "ada", "resume": !fresh});
+            studio.desk_act("/api/seats/claim", claim);
+            read_desk(&mut studio, |studio| {
+                studio.table_state.as_ref().unwrap()["seat"] == "ada"
+            });
+            studio
+        };
+        let table = |studio: &crate::model::Studio| studio.table_state.clone().unwrap();
+        let offers = |studio: &crate::model::Studio| {
+            let rows = table(studio)["authored"]["actions"].clone();
+            let rows = rows.as_array().cloned().unwrap_or_default();
+            rows.into_iter()
+                .filter(|row| row["blocked"].as_str().unwrap_or("").is_empty())
+                .collect::<Vec<_>>()
+        };
+        let show = |studio: crate::model::Studio| {
+            let env = Env {
+                system_dark: true,
+                scale: 1.0,
+            };
+            Runtime::new(studio, crate::view, (1440.0, 900.0), env)
+        };
+        // Find the offer by its words, reach it with Tab, and press Enter.
+        let press = |rt: &mut Runtime<crate::model::Studio>, words: &str| {
+            let rows = offers(&rt.state);
+            let row = (rows.iter())
+                .find(|row| {
+                    row["label"]
+                        .as_str()
+                        .is_some_and(|label| label.starts_with(words))
+                })
+                .unwrap_or_else(|| panic!("no {words} in {}", table(&rt.state)));
+            let key = format!("authored-send-{}-", row["id"].as_str().unwrap());
+            let before = table(&rt.state);
+            let mut send = |key: Key| {
+                let mods = Mods::default();
+                rt.key(KeyEvent { key, mods });
+                rt.frame(1.0 / 60.0);
+                rt.presented_focus_key().map(str::to_owned)
+            };
+            let reached = (0..400).any(|_| send(Key::Tab).as_deref() == Some(&key));
+            assert!(reached, "the keyboard could not reach {key}");
+            send(Key::Enter);
+            read_desk(&mut rt.state, |studio| {
+                studio
+                    .table_state
+                    .as_ref()
+                    .is_some_and(|now| *now != before)
+                    && !crate::table::busy()
+            });
+            rt.invalidate();
+            rt.frame(1.0 / 60.0);
+        };
+
+        let mut rt = show(open(true));
+        press(&mut rt, "Draft treasures");
+        press(&mut rt, "Pearl");
+        rt.state.desk = None;
+        let mut rt = show(open(false));
+        press(&mut rt, "Rope");
+        // Both are kept, so she is asked nothing more.
+        assert!(offers(&rt.state).iter().all(|row| row["label"] != "Bell"));
+
+        // Bram has a screen of his own, and nothing on it says what Ada kept.
+        let invite = project(rt.state.desk.as_ref().unwrap().port, true).unwrap();
+        let bram = join(invite["join_url"].as_str().unwrap()).expect("bram joins");
+        claim_guest(&bram, "bram", "claim-bram");
+        let ask = |method: &str, path: &str, body: Option<&Value>| {
+            desk_http(bram.port, bram.token(), false, method, path, body).unwrap()
+        };
+        for words in ["Bell", "Rope"] {
+            let seen = ask("GET", "/api/state", None);
+            assert!(!seen["transcript"].to_string().contains("Pearl"), "{seen}");
+            let rows = seen["authored"]["actions"].as_array().unwrap();
+            let row = (rows.iter())
+                .find(|row| {
+                    row["label"]
+                        .as_str()
+                        .is_some_and(|label| label.starts_with(words))
+                })
+                .unwrap_or_else(|| panic!("no {words} in {rows:?}"));
+            let act = json!({"type": "kernel_action", "action": row["id"]});
+            ask("POST", "/api/act", Some(&act));
+        }
+        rt.state.refresh_desk();
+        read_desk(&mut rt.state, |s| number(s, "pearls") == 1);
+        rt.invalidate();
+        rt.frame(1.0 / 60.0);
+
+        press(&mut rt, "Walk the pier");
+        press(&mut rt, "C1");
+        assert_eq!(number(&rt.state, "coins"), 3);
+        rt.state.desk = None;
+        let mut rt = show(open(false));
+        press(&mut rt, "Yes, one coin");
+        assert_eq!(number(&rt.state, "coins"), 2);
+        let pieces = table(&rt.state)["authored"]["boards"][0]["pieces"].clone();
+        let pieces = pieces.as_array().cloned().unwrap_or_default();
+        let own = pieces.iter().find(|row| row["owner"] == "ada").cloned();
+        assert_eq!(own.unwrap_or_default()["place"], "C1", "{pieces:?}");
+        rt.state.desk = None;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// A number of the seated character's own, by the name the rulebook gives it.
     fn number(studio: &crate::model::Studio, id: &str) -> i64 {
         let state = studio.table_state.as_ref().unwrap();

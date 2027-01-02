@@ -440,6 +440,15 @@ fn preview_procedure(input: &Value, document: &Value) -> Result<String, String> 
     // Every seat a rule asks gives the answer chosen on this page.
     for _ in 0..60 {
         let pause = &result["waiting"];
+        if pause["launch"].is_object() {
+            let board = &pause["launch"];
+            let pieces = board["pieces"].as_array().cloned().unwrap_or_default();
+            let push = enedi_core::skill_tests::simplest(board, &pieces).to_value();
+            let session = result["session"].to_string();
+            let raw = executor::resume(&session, &json!({ "push": push }).to_string(), false)?;
+            result = serde_json::from_str(&raw).map_err(|error| error.to_string())?;
+            continue;
+        }
         if pause["pick"].is_object() {
             // Nobody is here to pick, so the simplest answer stands in for them.
             let options = pause["options"].as_array().cloned().unwrap_or_default();

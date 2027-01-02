@@ -47,6 +47,10 @@ pub const OPS: &[&str] = &[
     "choice",
     "unseal",
     "each_answer",
+    "observe",
+    "launch",
+    "physical",
+    "sketch",
     "wait",
     "call",
     "repeat",
@@ -143,11 +147,15 @@ const DOC_KEYS: &[&str] = &[
     "turns",
     "boards",
     "scoring",
+    "linked",
     "setup",
     "table",
     "derived",
     "modifiers",
     "pots",
+    "surfaces",
+    "canvases",
+    "props",
     "tricks",
     "groups",
     "climbs",
@@ -645,6 +653,9 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
         }
     }
     scoring(document, &mut diags);
+    for (at, text) in crate::linked_tables::faults(document) {
+        diags.push(diag(&at, text));
+    }
     let events = crate::responses::events(document);
     let named: BTreeSet<&str> = (procedures.iter())
         .filter(|row| !row["responds"].is_null())
@@ -1511,6 +1522,49 @@ fn walk_steps(
                         }
                     }
                 }
+                if step.get("tell").is_some() {
+                    for (field, text) in crate::table_talk::tell_faults(step) {
+                        diags.push(diag(&format!("{at}.{field}"), text));
+                    }
+                    let tell = &step["tell"];
+                    if let Some(rule) = tell.get("when") {
+                        value_type(rule, env, &format!("{at}.tell.when"), diags);
+                    }
+                    let never = tell["never"].as_array().into_iter().flatten();
+                    for (n, word) in never.enumerate().filter(|(_, word)| !word.is_string()) {
+                        value_type(word, env, &format!("{at}.tell.never.{n}"), diags);
+                    }
+                }
+                if step.get("time").is_some() {
+                    for (field, text) in crate::timers::faults(step) {
+                        diags.push(diag(&format!("{at}.{field}"), text));
+                    }
+                    let time = &step["time"];
+                    let path = format!("{at}.time.limit");
+                    if !time["limit"].is_null()
+                        && value_type(&time["limit"], env, &path, diags) != "number"
+                    {
+                        diags.push(diag(&path, "give a number of seconds"));
+                    }
+                    let bank = time["bank"].as_str().map(|id| resources.get(id));
+                    if bank.is_some_and(|row| row.is_none_or(|row| row["owner"] == "shared")) {
+                        diags.push(diag(
+                            &format!("{at}.time.bank"),
+                            "choose a number that each player has",
+                        ));
+                    }
+                    let several = crate::seats::several(step["ask"]["who"].as_str().unwrap_or(""));
+                    if let Some(name) = step["as"].as_str() {
+                        if several && !crate::commitments::keeps(step) {
+                            env.insert(crate::timers::times_name(name), "text".into());
+                        } else if !several {
+                            for (part, kind) in [("seconds", "number"), ("late", "boolean")] {
+                                env.insert(format!("{name}.{part}"), kind.into());
+                                assigned.insert(format!("{name}.{part}"));
+                            }
+                        }
+                    }
+                }
                 crate::commitments::declare(step, env);
                 if step.get("participants").is_some_and(|seats| {
                     seats.as_array().is_none_or(|rows| {
@@ -1632,6 +1686,80 @@ fn walk_steps(
                     tracks,
                 );
             }
+            "sketch" => {
+                let canvas = step["canvas"].as_str().unwrap_or("");
+                let known = env.contains_key(&format!("canvas.{canvas}"));
+                let layered = (step["layer"].as_str())
+                    .is_none_or(|layer| env.contains_key(&format!("layer.{canvas}.{layer}")));
+                for (field, text) in crate::sketches::faults(step, known, layered) {
+                    diags.push(diag(&format!("{at}.{field}"), text));
+                }
+                if let Some(rule) = step["by"].get("when") {
+                    value_type(rule, env, &format!("{at}.by.when"), diags);
+                }
+                if let Some(name) = step["as"].as_str().filter(|name| !name.is_empty()) {
+                    for (part, kind) in crate::sketches::results(step) {
+                        env.insert(format!("{name}{part}"), (*kind).into());
+                        assigned.insert(format!("{name}{part}"));
+                    }
+                }
+            }
+            "physical" => {
+                let thing = format!("prop.{}", step["thing"].as_str().unwrap_or(""));
+                for (field, text) in crate::props::faults(step, env.contains_key(&thing)) {
+                    diags.push(diag(&format!("{at}.{field}"), text));
+                }
+                for key in ["by", "agree"] {
+                    if let Some(rule) = step[key].get("when") {
+                        value_type(rule, env, &format!("{at}.{key}.when"), diags);
+                    }
+                }
+                if let Some(name) = step["as"].as_str().filter(|name| !name.is_empty()) {
+                    env.insert(name.to_string(), "boolean".into());
+                    assigned.insert(name.to_string());
+                }
+            }
+            "launch" => {
+                let board = format!("surface.{}", step["surface"].as_str().unwrap_or(""));
+                for (field, text) in crate::skill_tests::faults(step, env.contains_key(&board)) {
+                    diags.push(diag(&format!("{at}.{field}"), text));
+                }
+                if let Some(name) = step["as"].as_str().filter(|name| !name.is_empty()) {
+                    env.insert(name.to_string(), "number".into());
+                    assigned.insert(name.to_string());
+                }
+            }
+            "observe" => {
+                let known: Vec<&Value> = (procedures.values())
+                    .flat_map(|row| crate::table_talk::writers(row))
+                    .collect();
+                for (field, text) in crate::table_talk::faults(step, &known) {
+                    diags.push(diag(&format!("{at}.{field}"), text));
+                }
+                for side in ["from", "to"] {
+                    let path = format!("{at}.range.{side}");
+                    let end = &step["range"][side];
+                    if step["range"].is_object() && value_type(end, env, &path, diags) != "number" {
+                        diags.push(diag(&path, "give a number"));
+                    }
+                }
+                for key in ["by", "agree"] {
+                    if let Some(rule) = step[key].get("when") {
+                        value_type(rule, env, &format!("{at}.{key}.when"), diags);
+                    }
+                }
+                let kind = step["type"].as_str().unwrap_or("number");
+                if let Some(name) = step["as"].as_str().filter(|name| !name.is_empty()) {
+                    let mut names = vec![name.to_string()];
+                    if step["corrects"].is_string() {
+                        names.push(format!("{name}.was"));
+                    }
+                    for name in names {
+                        env.insert(name.clone(), kind.into());
+                        assigned.insert(name);
+                    }
+                }
+            }
             "unseal" | "each_answer" => {
                 let question = step["asked"].as_str().unwrap_or("");
                 let found = procedures
@@ -1644,6 +1772,13 @@ fn walk_steps(
                 for (field, text) in crate::commitments::reader_faults(step, env, kept, &kind) {
                     diags.push(diag(&format!("{at}.{field}"), text));
                 }
+                let timed = env.contains_key(&crate::timers::times_name(question));
+                if step["order"] == "time" && !timed {
+                    diags.push(diag(
+                        &format!("{at}.order"),
+                        "only answers to a question with a clock come in first or last",
+                    ));
+                }
                 let mut known = |name: String, kind: String| {
                     env.insert(name.clone(), kind);
                     assigned.insert(name);
@@ -1653,6 +1788,10 @@ fn walk_steps(
                     if op == "each_answer" {
                         known(format!("{name}.place"), "number".into());
                         known(format!("{name}.tied"), "number".into());
+                        if timed {
+                            known(format!("{name}.seconds"), "number".into());
+                            known(format!("{name}.late"), "boolean".into());
+                        }
                     }
                 }
                 if op == "unseal" {
@@ -2308,6 +2447,7 @@ fn selection_step(
 /// What any rule can read, whichever action it belongs to.
 fn always_there(document: &Value) -> BTreeMap<String, String> {
     let mut env = BTreeMap::new();
+    let mut layers = vec![];
     let mut add = |list: &str, name: &str, kind: &dyn Fn(&Value) -> &'static str| {
         for row in rows(document, list) {
             if let Some(id) = row["id"].as_str().or(row.as_str()) {
@@ -2325,6 +2465,16 @@ fn always_there(document: &Value) -> BTreeMap<String, String> {
     });
     add("conditions", "condition", &|_| "boolean");
     add("pots", "pot", &|_| "pot");
+    add("surfaces", "surface", &|_| "surface");
+    add("canvases", "canvas", &|_| "canvas");
+    add("props", "prop", &|_| "prop");
+    for canvas in rows(document, "canvases") {
+        for layer in rows(canvas, "layers") {
+            if let (Some(id), Some(layer)) = (canvas["id"].as_str(), layer["id"].as_str()) {
+                layers.push(format!("layer.{id}.{layer}"));
+            }
+        }
+    }
     for name in ["derived", "aim.derived"] {
         add("derived", name, &|row| {
             if row["type"] == "boolean" {
@@ -2334,6 +2484,7 @@ fn always_there(document: &Value) -> BTreeMap<String, String> {
             }
         });
     }
+    env.extend(layers.into_iter().map(|name| (name, "layer".to_string())));
     env
 }
 
@@ -2373,6 +2524,12 @@ fn counts(
 
 fn derived_rules(document: &Value, diags: &mut Vec<Diagnostic>) {
     for (at, text) in crate::modifiers::faults(document) {
+        diags.push(diag(&at, &text));
+    }
+    for (at, text) in (crate::skill_tests::surface_faults(document).into_iter())
+        .chain(crate::sketches::canvas_faults(document))
+        .chain(crate::props::prop_faults(document))
+    {
         diags.push(diag(&at, &text));
     }
     let known: BTreeSet<&str> = rows(document, "procedures")
@@ -2873,8 +3030,14 @@ pub fn step_keys(op: &str) -> Vec<&'static str> {
             "write",
             "ask",
             "sealed",
+            "time",
+            "tell",
         ],
         "unseal" => &["asked", "whose", "next"],
+        "observe" => &crate::table_talk::KEYS,
+        "launch" => &crate::skill_tests::KEYS,
+        "sketch" => &crate::sketches::KEYS,
+        "physical" => &crate::props::KEYS,
         "each_answer" => &["asked", "order", "low_first", "rounds", "steps"],
         "wait" => &["kind", "procedure", "optional", "prompt"],
         "call" => &["procedure", "inputs", "max_depth"],

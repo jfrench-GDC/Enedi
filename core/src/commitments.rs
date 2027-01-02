@@ -115,6 +115,10 @@ fn picked(open: &Value, choice: &Value) -> Result<Value, String> {
         }
         return Ok(json!({"id": words, "label": words, "value": words}));
     }
+    if open["sketch"].is_object() {
+        let marks = crate::sketches::drawn(&open["sketch"], &choice["marks"])?;
+        return Ok(json!({"id": "marks", "label": "your marks", "value": marks}));
+    }
     if let (Some(from), Some(to)) = (open["from"].as_i64(), open["to"].as_i64()) {
         let typed = choice["text"].as_str().map(str::trim);
         let number = match typed {
@@ -186,6 +190,33 @@ pub fn take(pause: &Value, seat: &str, choice: &Value) -> Result<Value, String> 
     Ok(next)
 }
 
+/// Settle a seat whose time has run out: with what it has picked, and where that is
+/// too little, with the answer that stands for it beside it. `false` when that still
+/// is fewer than the question asks for, and then the seat has given no answer.
+pub fn time_up(pause: &mut Value, seat: &str, stands: &Value) -> bool {
+    let sealed = &pause["sealed"];
+    let least = least(sealed, seat);
+    let mut mine: Vec<Value> = rows(&sealed["picked"][seat]).cloned().collect();
+    while mine.len() < least {
+        let given = match stands {
+            Value::Null => return false,
+            Value::Number(_) => json!({"option": stands}),
+            words if sealed["open"][seat]["write"].is_i64() => json!({"text": words}),
+            id => json!({"option": id}),
+        };
+        let Ok(pick) = picked(&sealed["open"][seat], &given) else {
+            return false;
+        };
+        if sealed["repeat"] != true && mine.iter().any(|row| row["id"] == pick["id"]) {
+            return false;
+        }
+        mine.push(pick);
+    }
+    pause["sealed"]["picked"][seat] = json!(mine);
+    pause["answers"][seat] = json!(true);
+    true
+}
+
 /// What every seat picked, once all of them have locked in.
 pub fn complete(pause: &Value) -> Option<Value> {
     let locked = |seat: &&Value| pause["answers"][seat.as_str().unwrap_or("")] == true;
@@ -238,6 +269,10 @@ pub fn offers(pause: &Value, seat: &str, decision: &str) -> Option<Vec<Value>> {
                 prompt
             };
             found.push(json!({"id": id("write".into()), "label": asks, "write": most}));
+        } else if open["sketch"].is_object() {
+            found.push(
+                json!({"id": id("sketch".into()), "label": prompt, "sketch": open["sketch"]}),
+            );
         } else if let (Some(from), Some(to)) = (open["from"].as_i64(), open["to"].as_i64()) {
             let asks = if prompt.is_empty() {
                 "Your number"
@@ -288,6 +323,7 @@ pub fn pressed(pause: &Value, decision: &str, pressed: &str, command: &Value) ->
     let mut choice = json!({"at": at.parse::<i64>().ok()?, "actor": seat});
     match press {
         "write" => choice["text"] = command["text"].clone(),
+        "sketch" => choice["marks"] = command["picked"]["marks"].clone(),
         "lock" | "back" => choice["do"] = json!(press),
         index => {
             let options = &sealed["open"][seat]["options"];
@@ -310,6 +346,10 @@ pub fn stand_in(pause: &Value, seat: &str, option: Option<&str>) -> Option<Value
         let most = open["write"].as_i64().unwrap_or(1).max(1) as usize;
         let words: String = "Yes".chars().take(most).collect();
         return Some(json!({"text": words, "actor": seat}));
+    }
+    if open["sketch"].is_object() {
+        let marks = crate::sketches::simplest(&open["sketch"]);
+        return Some(json!({"marks": marks, "actor": seat}));
     }
     if let Some(most) = open["to"].as_i64() {
         return Some(json!({"option": most, "actor": seat}));
@@ -696,7 +736,7 @@ pub fn reader_faults(step: &Value, env: &Env, kept: bool, kind: &str) -> Faults 
         fault("steps", "add what happens for each answer");
     }
     let order = &step["order"];
-    if !order.is_null() && order != "answer" && !order["by"].is_object() {
+    if !order.is_null() && order != "answer" && order != "time" && !order["by"].is_object() {
         fault("order", "choose whose answer comes first");
     }
     if order == "answer" && !RANKED.contains(&kind) {
@@ -746,6 +786,30 @@ mod tests {
         let both = take(&one, "bo", &pick("s")).unwrap();
         let rows = complete(&both).unwrap();
         assert_eq!(ledger(&rows, false), json!({"ada": "n", "bo": "s"}));
+    }
+
+    #[test]
+    fn running_out_of_time_never_locks_in_too_few_answers() {
+        let open = asked(json!({"picks": 2, "least": 2}));
+        let one = take(&open, "ada", &pick("n")).unwrap();
+        let end = |stands: &Value| {
+            let mut late = one.clone();
+            let given = time_up(&mut late, "ada", stands);
+            (
+                given,
+                late["sealed"]["picked"]["ada"].as_array().map(Vec::len),
+            )
+        };
+        assert_eq!(end(&json!("s")), (true, Some(2)), "what it had stays");
+        assert_eq!(end(&json!("n")), (false, Some(1)), "the same one twice");
+        assert_eq!(end(&Value::Null), (false, Some(1)));
+        let again = asked(json!({"picks": 2, "least": 2, "repeat": true}));
+        let mut late = again.clone();
+        assert!(time_up(&mut late, "bo", &json!("n")));
+        assert_eq!(
+            late["sealed"]["picked"]["bo"].as_array().map(Vec::len),
+            Some(2)
+        );
     }
 
     #[test]

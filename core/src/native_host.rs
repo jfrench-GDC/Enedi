@@ -4,6 +4,9 @@
 //! procedure commands, and projects each seat. A built-in game's table is a
 //! [`LiveTable`].
 
+mod clock;
+pub(crate) mod linked;
+
 use std::io::Write;
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -66,6 +69,11 @@ pub struct NativeHost {
     turn: AtomicBool,
     asked: Mutex<Option<Asked>>,
     running: Mutex<Running>,
+    clock: clock::Clock,
+    /// The other tables that play the same deal, when this one is their home.
+    beside: Mutex<Vec<Arc<NativeHost>>>,
+    /// The deal whose comparison has this table's score.
+    handed: Mutex<Option<String>>,
 }
 
 /// What is on the table, and what it takes to put it there again.
@@ -177,6 +185,9 @@ impl NativeHost {
                 seed,
                 ..Running::default()
             }),
+            clock: clock::Clock::default(),
+            beside: Mutex::default(),
+            handed: Mutex::default(),
         })
     }
 
@@ -395,6 +406,7 @@ impl NativeHost {
         let mut state = locked(&self.state);
         let before = self.whole(&state);
         if launch != Launch::Resume {
+            self.held_by_others(&before["campaigns"][&self.campaign_id])?;
             let leaving = &before["campaigns"][&self.campaign_id]["title"];
             let title = leaving.as_str().unwrap_or(&self.campaign_id);
             let folder = campaign_backup::folder_beside(&self.path);
@@ -414,6 +426,8 @@ impl NativeHost {
             }
             running.scenario = path;
         }
+        drop(state);
+        self.gather()?;
         Ok(())
     }
 
@@ -794,6 +808,8 @@ impl NativeHost {
     /// one moment: nothing is played in between.
     pub(crate) fn moment(&self, asked: Vec<Value>) -> Result<Moment, String> {
         let mut state = locked(&self.state);
+        self.keep_time(&mut state)?;
+        self.hand_in(&state);
         let answers = asked
             .into_iter()
             .map(|body| self.apply_to(&mut state, body, true))
@@ -814,7 +830,14 @@ impl NativeHost {
     }
 
     fn apply(&self, body: Value, client: bool) -> Result<Value, String> {
-        self.apply_to(&mut locked(&self.state), body, client)
+        if client && presses(&body) {
+            self.wait_in_line();
+        }
+        let mut state = locked(&self.state);
+        if client {
+            self.keep_time(&mut state)?;
+        }
+        self.apply_to(&mut state, body, client)
     }
 
     fn apply_to(&self, state: &mut Value, body: Value, client: bool) -> Result<Value, String> {
@@ -825,6 +848,18 @@ impl NativeHost {
                 return Ok(client_payload(denied, state, &request));
             }
             strip_client_fields(&mut request);
+            if let Some(connection) = request["connection_id"].as_str() {
+                self.saw(connection);
+            }
+        }
+        if client && presses(&request) {
+            if let Some(why) = linked::waits(&state["campaigns"][&self.campaign_id]) {
+                let refused = json!({"ok": false, "error": "waiting", "message": why});
+                return Ok(client_payload(refused, state, &request));
+            }
+        }
+        if presses(&request) {
+            self.stamp(state, &mut request["command"]);
         }
         if request.get("campaign_id").is_none() {
             request["campaign_id"] = json!(self.campaign_id);
@@ -854,6 +889,7 @@ impl NativeHost {
             if next != held {
                 next["previous"] = Value::Null;
                 self.settle(state, next, (!whole).then_some(&given))?;
+                self.hand_in(state);
             }
             if !client {
                 response["state"] = state.clone();
@@ -971,6 +1007,11 @@ fn call(request: Value) -> Result<Value, String> {
     session_host_value(request)
 }
 
+/// Whether a request puts something to the rules, so that its moment counts.
+fn presses(request: &Value) -> bool {
+    matches!(request["op"].as_str(), Some("submit" | "apply"))
+}
+
 fn strip_client_fields(request: &mut Value) {
     if let Some(object) = request.as_object_mut() {
         object.remove("state");
@@ -978,12 +1019,16 @@ fn strip_client_fields(request: &mut Value) {
         object.remove("role");
         object.remove("session");
     }
+    if let Some(command) = request.get_mut("command").and_then(Value::as_object_mut) {
+        command.remove("now");
+    }
 }
 
 fn authorize(state: &Value, request: &Value) -> Option<Value> {
     let op = request.get("op").and_then(Value::as_str).unwrap_or("");
     match op {
         "authenticate" | "join" => None,
+        "time" => Some(denied("only the table itself keeps the time")),
         "reconnect" => authorize_reconnect(state, request),
         "tokens" | "rotate" | "launch" | "save" | "fail_save" | "shutdown" | "persist"
         | "restore" => require_role(state, request, "gm"),
@@ -1241,6 +1286,10 @@ const MAX_CONNECTIONS: usize = 256;
 
 pub fn serve_forever(host: Arc<NativeHost>, listener: TcpListener) {
     let open = Arc::new(AtomicUsize::new(0));
+    clock::tick(&host);
+    if let Err(why) = host.gather() {
+        eprintln!("the other tables did not open: {why}");
+    }
     for stream in listener.incoming() {
         let Ok(mut stream) = stream else {
             // Out of file handles: wait for one instead of spinning.
@@ -1267,8 +1316,14 @@ pub fn serve_forever(host: Arc<NativeHost>, listener: TcpListener) {
 
 fn handle(host: Arc<NativeHost>, mut stream: TcpStream) -> Result<(), String> {
     let http = read_http(&mut stream, |head| {
-        crate::native_desk::upload_limit(&host, head)
+        let token = crate::native_desk::token_of(head);
+        let other = host.whose(&[token]);
+        crate::native_desk::upload_limit(other.as_ref().unwrap_or(&host), head)
     })?;
+    let host = at_whose_table(host, &http);
+    let pressed = http.method.eq_ignore_ascii_case("POST")
+        && (http.path.ends_with("/act") || !http.path.starts_with("/api/"));
+    let _press = pressed.then(|| host.press_arrives());
     if let Some(reply) = crate::native_desk::handle(&host, &http) {
         return write_desk(&mut stream, reply);
     }
@@ -1279,6 +1334,25 @@ fn handle(host: Arc<NativeHost>, mut stream: TcpStream) -> Result<(), String> {
     let response = host.client_request(request)?;
     let payload = response.to_string();
     write_http(&mut stream, 200, "application/json", payload.as_bytes())
+}
+
+/// The table that a request is for: the one whose link or connection it carries.
+fn at_whose_table(host: Arc<NativeHost>, http: &HttpMessage) -> Arc<NativeHost> {
+    if locked(&host.beside).is_empty() {
+        return host;
+    }
+    let mut body = Value::Null;
+    if http.path == "/" && http.method.eq_ignore_ascii_case("POST") {
+        body = json_request(http).unwrap_or_default();
+    }
+    let said = |key: &str| body[key].as_str().unwrap_or("");
+    let tokens = [
+        crate::native_desk::token_of(http),
+        said("token"),
+        said("connection_token"),
+    ];
+    let other = host.whose(&tokens);
+    other.unwrap_or(host)
 }
 
 pub struct HttpMessage {

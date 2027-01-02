@@ -15,7 +15,7 @@ use crate::program::{Desk, Place, Program, GUEST, HOST};
 use crate::table::*;
 
 /// The action that is tried in each book. All of them end in a success or a miss.
-pub const PLAYED: [(&str, &str); 27] = [
+pub const PLAYED: [(&str, &str); 28] = [
     ("amber", "contest"),
     ("ash-ledger", "check-1"),
     ("brp", "test"),
@@ -38,6 +38,7 @@ pub const PLAYED: [(&str, &str); 27] = [
     ("osr", "chance"),
     ("quorum", "test"),
     ("relay-compact", "test"),
+    ("saltglass-parlour", "listen"),
     ("storyteller", "test"),
     ("tiny", "test"),
     ("vampire-masquerade", "test"),

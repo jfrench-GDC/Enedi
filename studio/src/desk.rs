@@ -47,6 +47,9 @@ pub fn panes(s: &Studio, k: &Kit, layer: &mut Vec<El>) -> (El, El, El) {
     if s.desk_face == DeskFace::Gm && !s.editor_open {
         return crate::gm::panes(s, k, layer);
     }
+    if let Some(cover) = crate::handover::cover(s, k) {
+        return (col().w(0.0), cover, col().key("desk-cover-rail"));
+    }
     if let Some(state) = desk_state(s).filter(|_| s.desk_face == DeskFace::Player) {
         if crate::chargen::open(state) {
             return (
@@ -1158,6 +1161,12 @@ fn terminal_controls(s: &Studio, k: &Kit, state: &Value, title: &str) -> El {
                 .children(score.is_none().then(|| narrative_block(k, &detail, false))),
         )
         .children(score)
+        .children(crate::linked_panel::panel(
+            s,
+            k,
+            state,
+            s.desk_face == DeskFace::Gm,
+        ))
         .child(terminal_actions(s, k, state))
 }
 
@@ -2139,6 +2148,14 @@ fn rail(s: &Studio, k: &Kit) -> El {
         if let Some(wait) = state.and_then(|state| roll_wait(k, state)) {
             body = body.child(wait);
         }
+        if let Some(pass) = state.and_then(|state| crate::handover::panel(s, k, state)) {
+            body = body.child(pass);
+        }
+    }
+    let linked = state
+        .and_then(|state| crate::linked_panel::panel(s, k, state, s.desk_face == DeskFace::Gm));
+    if let Some(linked) = linked {
+        body = body.child(linked);
     }
     let zone = if current == "you" {
         "hero"
@@ -2187,6 +2204,10 @@ fn rail(s: &Studio, k: &Kit) -> El {
         if let Some(state) = state {
             if offer_standard_answer(s, state) {
                 body = body.child(standard_answer(s, k, state));
+            }
+            // A layout from before the check can lack the control that a question needs.
+            if let Some(authored) = authored.filter(|authored| asks_without_control(s, authored)) {
+                body = body.child(authored_actions(s, k, state, authored, false));
             }
         }
     }
@@ -3291,6 +3312,21 @@ fn reactions_placed(s: &Studio) -> bool {
         })
 }
 
+/// Whether the rules wait for this player and no page has the control to answer.
+fn asks_without_control(s: &Studio, authored: &Value) -> bool {
+    let asked = array(authored, "actions");
+    asked
+        .iter()
+        .any(|row| string(row, "id").starts_with("answer-"))
+        && !enedi_core::seat_controls::ANSWERS.iter().any(|id| {
+            player_tabs(s).iter().any(|(zone, _, _)| {
+                zone_blocks(s, DeskFace::Player, zone)
+                    .iter()
+                    .any(|block| block.id == *id)
+            })
+        })
+}
+
 /// The layout has no reaction control. The person the blow belongs to still gets one answer.
 fn offer_standard_answer(s: &Studio, state: &Value) -> bool {
     if s.desk_face != DeskFace::Player || !seated_can_answer(state) {
@@ -3674,6 +3710,20 @@ fn authored_resources(k: &Kit, authored: &Value) -> El {
         let key = format!("authored-pot-{}", string(&pot, "id"));
         column = column.child(shell::prose(k, &line).key(key));
     }
+    let asked = array(authored, "actions");
+    for canvas in array(authored, "drawings") {
+        if asked.iter().any(|row| row["sketch"]["id"] == canvas["id"]) {
+            continue;
+        }
+        column = column.child(crate::drawing::standing(k, &canvas));
+    }
+    for board in array(authored, "pushed") {
+        // The open question draws the board already.
+        if asked.iter().any(|row| row["launch"]["id"] == board["id"]) {
+            continue;
+        }
+        column = column.child(crate::pushing::standing(k, &board));
+    }
     let tracks = array(authored, "tracks");
     if !tracks.is_empty() {
         column = column.child(shell::kicker(k, "Tracks & clocks"));
@@ -3991,7 +4041,7 @@ fn authored_places(s: &Studio, k: &Kit, state: &Value, authored: &Value) -> Opti
     if rows.is_empty() {
         return None;
     }
-    let seats = array(state, "seats");
+    let seats = [array(state, "seats"), array(state, "places")].concat();
     let name = |id: &str| {
         let seat = seats.iter().find(|seat| string(seat, "id") == id);
         let known = seat.map(|seat| string(seat, "name")).unwrap_or_default();
@@ -4039,6 +4089,17 @@ fn authored_actions(s: &Studio, k: &Kit, state: &Value, authored: &Value, previe
     if let Some(turn) = authored["turn"]["says"].as_str() {
         column = column.child(shell::prose(k, turn).key("authored-turn"));
     }
+    if let Some(clock) = crate::answer_clock::line(k, authored, preview) {
+        column = column.child(clock);
+    }
+    // The latest messages that only this seat may read.
+    let told = authored["signals"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
+    for (n, line) in told.iter().enumerate().skip(told.len().saturating_sub(3)) {
+        let line = line.as_str().unwrap_or("");
+        column = column.child(shell::prose(k, line).key(format!("authored-signal-{n}")));
+    }
     for board in array(authored, "boards") {
         let pick = |s: &mut Studio, action: &str, _: &str| send_authored(s, action, None);
         column = column.child(crate::table_board::table(
@@ -4052,6 +4113,14 @@ fn authored_actions(s: &Studio, k: &Kit, state: &Value, authored: &Value, previe
     }
     if let Some(score) = crate::score_sheet::panel(k, &authored["score"]) {
         column = column.child(score);
+    }
+    for thing in array(authored, "things") {
+        if let Some(line) = thing.as_str() {
+            column = column.child(shell::prose(k, line));
+        }
+    }
+    if let Some(log) = crate::written_down::panel(k, &authored["written_down"]) {
+        column = column.child(log);
     }
     if let Some(places) = authored_places(s, k, state, authored) {
         column = column.child(places);
@@ -4202,6 +4271,41 @@ fn authored_actions(s: &Studio, k: &Kit, state: &Value, authored: &Value, previe
             long.push(card.child(button));
             continue;
         }
+        if action["launch"].is_object() {
+            let why = crate::pushing::unfinished(s, action);
+            let request = with_picked(
+                authored_request(&id, None),
+                crate::pushing::answer(s, action),
+            );
+            let off = disabled || why.is_some();
+            let button = authored_sender(k, "Push".into(), &id, None, request, off, preview);
+            card = card
+                .child(shell::kicker(k, &label))
+                .child(crate::pushing::panel(s, k, action));
+            if let Some(why) = why {
+                card = card.child(shell::prose(k, &why));
+            }
+            long.push(card.child(button));
+            continue;
+        }
+        if action["sketch"].is_object() {
+            let why = crate::drawing::unfinished(s, action);
+            let request = with_picked(
+                authored_request(&id, None),
+                crate::drawing::answer(s, action),
+            );
+            let off = disabled || why.is_some();
+            let button =
+                authored_sender(k, "Done drawing".into(), &id, None, request, off, preview);
+            card = card
+                .child(shell::kicker(k, &label))
+                .child(crate::drawing::panel(s, k, action));
+            if let Some(why) = why {
+                card = card.child(shell::prose(k, &why));
+            }
+            long.push(card.child(button));
+            continue;
+        }
         if action["pick"].is_object() {
             let why = crate::picking::unfinished(s, action);
             let button = authored_button(
@@ -4323,8 +4427,17 @@ fn authored_rolls(s: &Studio, k: &Kit, authored: &Value) -> Option<El> {
     Some(tray)
 }
 
+fn with_picked(mut request: Value, picked: Value) -> Value {
+    request["picked"] = picked;
+    request
+}
+
 /// Take an action, or give an answer, as the player at this desk.
 fn send_authored(s: &mut Studio, action: &str, target: Option<&str>) {
+    send_request(s, authored_request(action, target));
+}
+
+fn send_request(s: &mut Studio, mut body: Value) {
     if s.desk_face == DeskFace::Player
         && !crate::table::busy()
         && desk_state(s).is_some_and(|state| {
@@ -4334,10 +4447,14 @@ fn send_authored(s: &mut Studio, action: &str, target: Option<&str>) {
         })
     {
         s.status.clear();
-        let mut body = authored_request(action, target);
-        if let Some(picks) = s.drafts.remove(&crate::picking::draft_key(action)) {
-            body["picked"] = serde_json::from_str(&picks.text).unwrap_or_default();
+        let action = body["action"].as_str().unwrap_or_default().to_owned();
+        if let Some(picks) = s.drafts.remove(&crate::picking::draft_key(&action)) {
+            // A control that wrote its own answer has read its draft already.
+            if body["picked"].is_null() {
+                body["picked"] = serde_json::from_str(&picks.text).unwrap_or_default();
+            }
         }
+        crate::drawing::clear(s, &action);
         // An answer in the player's own words goes with the press, once.
         if let Some(line) = s.drafts.remove(&format!("@authored-words:{action}")) {
             body["text"] = serde_json::json!(line.text.trim());
@@ -4354,15 +4471,29 @@ fn authored_button(
     disabled: bool,
     preview: bool,
 ) -> El {
+    let body = authored_request(action, target);
+    authored_sender(k, label, action, target, body, disabled, preview)
+}
+
+/// A button that sends this request, with whatever the player picked or wrote since.
+fn authored_sender(
+    k: &Kit,
+    label: String,
+    action: &str,
+    target: Option<&str>,
+    body: Value,
+    disabled: bool,
+    preview: bool,
+) -> El {
     let mut button = Button::new(label)
         .variant(ButtonVariant::Outline)
         .disabled(disabled);
     if !preview {
-        let (to, at) = (action.to_string(), target.map(str::to_string));
-        button = button.on_press(move |s: &mut Studio| send_authored(s, &to, at.as_deref()));
+        button = button.on_press(move |s: &mut Studio| send_request(s, body.clone()));
     }
     button
         .build(k)
+        .press_on_return()
         .key(format!("authored-send-{action}-{}", target.unwrap_or("")))
 }
 

@@ -7,6 +7,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod account;
+mod answer_clock;
 mod assets;
 mod audio;
 #[cfg(not(target_arch = "wasm32"))]
@@ -25,12 +26,14 @@ mod demo;
 mod design;
 mod desk;
 mod dice;
+mod drawing;
 mod enemy_attacks;
 mod engine_values;
 mod exchange;
 mod find;
 mod gm;
 mod google;
+mod handover;
 mod hold;
 mod home;
 mod icons;
@@ -41,6 +44,7 @@ mod invite_qr;
 mod keyring;
 mod kit_controls;
 mod library;
+mod linked_panel;
 mod listings;
 mod login;
 mod model;
@@ -67,6 +71,7 @@ mod play;
 #[cfg(not(target_arch = "wasm32"))]
 mod problems;
 mod procedure_ui;
+mod pushing;
 #[cfg(feature = "native")]
 mod recording;
 #[cfg(not(feature = "native"))]
@@ -99,6 +104,7 @@ mod voice;
 mod wave;
 mod welcome;
 mod world_edit;
+mod written_down;
 
 use model::Studio;
 use rune::{AppSpec, Chrome, Cx, El, KeyEvent, Keybind, Tx};
@@ -395,7 +401,9 @@ fn poll(s: &mut Studio, _time: f64, tx: &mut Tx) -> bool {
         let due = s
             .desk_at
             .is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(2));
-        if (s.table_state.is_none() || due) && s.refresh_desk() {
+        // A covered screen keeps no view, so its absence is no reason to ask again.
+        let missing = s.table_state.is_none() && s.hand.to.is_none();
+        if (missing || due) && s.refresh_desk() {
             s.desk_at = Some(web_time::Instant::now());
         }
         s.ensure_theater_tumble();
@@ -413,6 +421,9 @@ fn poll(s: &mut Studio, _time: f64, tx: &mut Tx) -> bool {
             desk = true;
         } else if crate::table::busy() || s.table_state.is_none() {
             tx.wake_after(std::time::Duration::from_millis(200));
+        } else if crate::answer_clock::runs(s) {
+            tx.wake_after(std::time::Duration::from_millis(250));
+            desk = true;
         } else {
             tx.wake_after(std::time::Duration::from_secs(2));
         }

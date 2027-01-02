@@ -62,6 +62,9 @@ struct Held {
     thrown: Vec<Value>,
     /// What an action that waits for an answer has thrown so far.
     waiting: Vec<Value>,
+    /// Whether a test sets the host's clock. Then who looks at the table, and when
+    /// it closed, belong to what is played again.
+    timed: bool,
 }
 
 /// One campaign of a saved book, played by its seats. A clone is the same table.
@@ -101,6 +104,7 @@ impl Table {
                 dice: Dice::Own,
                 thrown: vec![],
                 waiting: vec![],
+                timed: false,
             })),
             scene,
             file,
@@ -110,8 +114,27 @@ impl Table {
         table
     }
 
+    /// The file that describes what is played here.
+    pub fn scenario(&self) -> String {
+        text(&self.held.borrow().opening["scenario"])
+    }
+
     /// Close the table and open it again from its file.
     pub fn reload(&self) {
+        if self.held.borrow().timed {
+            self.step(json!({"op": "reopen"}));
+        } else {
+            self.reopen();
+        }
+    }
+
+    /// Set the host's clock, in milliseconds. It stands still until it is set again.
+    pub fn clock(&self, now: i64) {
+        self.held.borrow_mut().timed = true;
+        self.step(json!({"op": "clock", "now": now}));
+    }
+
+    fn reopen(&self) {
         let mut held = self.held.borrow_mut();
         let before = held.desk.take();
         let opened = desk::open(&held.opening, before);
@@ -140,6 +163,10 @@ impl Table {
     }
 
     fn send(&self, step: &Value) -> Value {
+        if step["op"] == "reopen" {
+            self.reopen();
+            return Value::Null;
+        }
         let mut held = self.held.borrow_mut();
         let desk = held.desk.as_mut().expect("an open table");
         let said = match step["op"].s() {
@@ -147,6 +174,11 @@ impl Table {
             "keep" => desk.keep(&step["campaign"]),
             "dice" => {
                 desk.host.set_out_dice(&step["faces"]);
+                Ok(Value::Null)
+            }
+            "clock" => {
+                desk.now = step["now"].as_i64();
+                desk.host.set_clock(desk.now);
                 Ok(Value::Null)
             }
             other => panic!("no step named {other}"),
@@ -335,7 +367,7 @@ impl Table {
             );
         }
         let step = json!({"op": "ask", "who": who, "path": path, "body": body});
-        if body.is_none() {
+        if body.is_none() && !self.held.borrow().timed {
             self.send(&step)
         } else {
             self.step(step)

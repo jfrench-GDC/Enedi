@@ -760,3 +760,45 @@ fn a_case_locks_in_sealed_answers_and_acts_on_them_in_order() {
     assert_eq!(out.changes.len(), 1, "{out:#?}");
     assert_eq!(change(&out, "bo", "resource.picks"), (&json!(2), &json!(6)));
 }
+
+#[test]
+fn a_case_has_the_gm_settle_what_the_table_disputes() {
+    let mut book = book();
+    let rows = book.pointer_mut("/mechanics/procedures/procedures");
+    rows.and_then(Value::as_array_mut).unwrap().push(json!({
+        "id": "pull", "label": "Pull", "actor": "self", "player_action": true, "inputs": [],
+        "automation_level": "automated", "outputs": [], "steps": [
+            {"op": "observe", "as": "stands", "type": "boolean", "prompt": "Does it stand?",
+             "agree": {"who": "others"}, "judge": "gm"},
+            {"op": "branch", "when": {"ref": "stands"},
+             "then": [{"op": "adjust", "resource": "picks", "amount": {"lit": 1}}], "else": []}]}));
+    for (ruling, gains) in [("Yes", 1), ("No", 0)] {
+        let ruled = json!({"rule": "procedures.pull", "answers": [
+            {"who": "ada", "option": "yes"}, {"who": "bo", "option": "object"},
+            {"option": ruling}]});
+        let out = run(&book, &case(ruled));
+        assert_eq!((out.reason.as_str(), &out.asking), ("", &None), "{out:#?}");
+        assert_eq!(out.changes.len(), gains, "{ruling}: {out:#?}");
+    }
+}
+
+#[test]
+fn a_case_lets_the_time_of_a_question_run_out() {
+    let mut book = book();
+    let rows = book.pointer_mut("/mechanics/procedures/procedures");
+    rows.and_then(Value::as_array_mut).unwrap().push(json!({
+        "id": "fuse", "label": "Fuse", "actor": "self", "player_action": true, "inputs": [],
+        "automation_level": "automated", "outputs": [], "steps": [
+            {"op": "choice", "as": "wire", "type": "text", "prompt": "Which wire?",
+             "options": [{"id": "red", "label": "Red"}, {"id": "none", "label": "None"}],
+             "time": {"limit": {"lit": 20}, "out": "none"}},
+            {"op": "branch", "when": {"ref": "wire.late"},
+             "then": [{"op": "adjust", "resource": "picks", "amount": {"ref": "wire.seconds"}}],
+             "else": []}]}));
+    let late = json!({"rule": "procedures.fuse", "answers": [{"option": "time-up"}]});
+    let out = run(&book, &case(late));
+    assert_eq!(out.changes.len(), 1, "{out:#?}");
+    let quick = json!({"rule": "procedures.fuse", "answers": [{"option": "red"}]});
+    let out = run(&book, &case(quick));
+    assert!(out.changes.is_empty() && out.reason.is_empty(), "{out:#?}");
+}

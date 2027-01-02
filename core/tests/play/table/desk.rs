@@ -15,6 +15,8 @@ const GUEST: &str = "guest-token";
 pub struct Desk {
     pub host: NativeHost,
     jars: HashMap<String, BTreeMap<String, String>>,
+    /// The time that a test has set.
+    pub now: Option<i64>,
 }
 
 fn text(body: &Value, key: &str) -> String {
@@ -23,6 +25,7 @@ fn text(body: &Value, key: &str) -> String {
 
 /// Open a table from its file. A browser that was there before keeps its cookies.
 pub fn open(body: &Value, before: Option<Desk>) -> Result<Desk, String> {
+    let now = before.as_ref().and_then(|desk| desk.now);
     let jars = before.map(|desk| desk.jars).unwrap_or_default();
     let (scenario, id) = (text(body, "scenario"), text(body, "campaign"));
     let mut campaign = campaign_from_scenario(Path::new(&scenario), &id)?;
@@ -30,11 +33,12 @@ pub fn open(body: &Value, before: Option<Desk>) -> Result<Desk, String> {
         campaign["seed"] = body["seed"].clone();
     }
     let host = NativeHost::open(&text(body, "db"), &id, campaign)?.with_scenario(&scenario, false);
+    host.set_clock(now);
     host.follow_scenario()?;
     if !host.has_table_tokens() {
         host.request(json!({"op": "tokens", "host_token": HOST, "guest_token": GUEST}))?;
     }
-    Ok(Desk { host, jars })
+    Ok(Desk { host, jars, now })
 }
 
 impl Desk {
@@ -62,7 +66,13 @@ impl Desk {
             raw: sent.clone().into_bytes(),
             body: sent,
         };
-        let reply = native_desk::handle(&self.host, &http).ok_or("the desk has no such page")?;
+        // A press can reach the host before the time at which it gets its turn.
+        let handled = || native_desk::handle(&self.host, &http);
+        let reply = match body["body"]["reached"].as_i64() {
+            Some(reached) => self.host.pressed_at(reached, handled),
+            None => handled(),
+        };
+        let reply = reply.ok_or("the desk has no such page")?;
         for cookie in &reply.cookies {
             let pair = cookie.split(';').next().unwrap_or("");
             if let Some((name, value)) = pair.split_once('=') {
