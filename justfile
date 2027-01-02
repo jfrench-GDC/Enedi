@@ -39,13 +39,10 @@ verify:
 verify-milestone:
     cargo enedi gate
 
+# Every stage that one computer can run, in about an hour. The Studio workflow builds
+# and plays the packages on a Mac and on Windows.
 verify-release:
-    #!/usr/bin/env sh
-    set -eu
-    echo "Release verification is an independent macOS and Windows install, including packaging and cross-platform regression tests."
-    echo "This recipe runs cargo enedi quality verify-release."
-    echo "That gate fails while a stage is unbuilt. A zero exit is not a packaging run, and this recipe does not skip the gate."
-    exec cargo enedi quality verify-release
+    cargo enedi quality verify-release
 
 verify-acceptance:
     cargo enedi quality verify-acceptance
@@ -70,6 +67,9 @@ verify-architecture:
 
 capture-studio:
     cargo enedi quality capture-studio
+
+approve-studio:
+    cargo enedi quality approve-studio
 
 compare-reference:
     cargo enedi quality compare-reference

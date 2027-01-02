@@ -12,13 +12,13 @@ use serde_json::json;
 const USAGE: &str =
     "usage: enedi-check visual-diff before.png after.png [max-diff] [--report file.json]";
 
-struct Picture {
-    width: u32,
-    height: u32,
-    rgb: Vec<u8>,
+pub(super) struct Picture {
+    pub width: u32,
+    pub height: u32,
+    pub rgb: Vec<u8>,
 }
 
-fn decode(data: &[u8]) -> Result<Picture, String> {
+pub(super) fn decode(data: &[u8]) -> Result<Picture, String> {
     let mut reader = png::Decoder::new(Cursor::new(data))
         .read_info()
         .map_err(|err| format!("not a png: {err}"))?;

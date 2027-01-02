@@ -54,22 +54,20 @@ pub fn save_body(doc: &Value, revision: &str) -> Value {
     json!({ "document": doc, "revision": revision })
 }
 
-pub fn sheet(s: &Studio, k: &Kit) -> El {
+/// The scenario editor, beside the story it edits. The story and the message box stay
+/// in view and in use while it is open: it used to take their place, so pressing Edit
+/// in the middle of a game made the game vanish.
+pub fn sheet(s: &Studio, k: &Kit, story: El) -> El {
     if !s.editor_open {
-        return col().w(0.0);
+        return story;
     }
     row()
         .w_full()
         .h_full()
-        .child(
-            col()
-                .grow(1.0)
-                .h_full()
-                .fill(shell::color("#0c0a08").alpha(0.55))
-                .on_press(|s: &mut Studio| s.request_close_editor())
-                .key("design-scrim"),
-        )
-        .child(panel(s, k).w(520.0).shrink().min_w(320.0).h_full())
+        .min_h(0.0)
+        // Both give way as the window narrows, the editor first.
+        .child(story.grow(1.0).min_w(240.0))
+        .child(panel(s, k).w(520.0).shrink().min_w(280.0).h_full())
 }
 
 fn panel(s: &Studio, k: &Kit) -> El {

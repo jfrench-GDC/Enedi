@@ -14,6 +14,7 @@ cargo test --locked --manifest-path e2e/Cargo.toml --test tables chromium::  # o
 | --- | --- |
 | `site.rs` | The website's homepage, which is the light-mode reference for the brand |
 | `axe.rs` | axe-core, the accessibility checker in `vendor/`, on a button with a name and one without |
+| `desks_axe.rs` | axe-core on a player's desk, a phone, the GM's desk and Studio. Chromium only |
 | `banner.rs`, `drift.rs` | What each cropped picture on the homepage shows, and whether the demo holds still while it is played. Chromium only. `ENEDI_ALL_SIZES=1` checks every window size |
 | `studio_pages.rs` | Studio's library, board and rules in a browser |
 | `tables/` | Live tables with players and a GM. `ids.rs` loses requests on the way and checks that each command keeps its id |
