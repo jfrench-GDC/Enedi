@@ -186,7 +186,7 @@ pub fn form(s: &Studio, k: &Kit) -> El {
         column = column.child(
             text(p.account_note.clone())
                 .font(k.ty.small)
-                .color(shell::status_color(&p.account_note))
+                .color(shell::status_color(k, &p.account_note))
                 .wrap()
                 .w_full()
                 .min_w(0.0)
@@ -250,7 +250,7 @@ pub fn form(s: &Studio, k: &Kit) -> El {
                             "Already have an account?"
                         })
                         .font(k.ty.body)
-                        .color(shell::muted()),
+                        .color(shell::quiet(k)),
                     )
                     .child(if p.step == AuthStep::SignIn {
                         link(k, "Create an account", "login-create", |s| {

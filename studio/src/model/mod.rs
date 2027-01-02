@@ -15,6 +15,7 @@ pub use rulebook::{EntryFields, EntryKind, LANDS_ON, RuleField, SHAPES};
 
 mod assets;
 mod board;
+mod board_history;
 mod book;
 mod cards;
 mod character;
@@ -150,6 +151,12 @@ pub struct Studio {
     /// The Community branch of the nav is open.
     /// The New ruleset question is over the shelf.
     pub new_ruleset: bool,
+    /// The New scenario question is open, with the ruleset it would use.
+    pub new_scenario: Option<String>,
+    /// The ruleset that question offered first.
+    pub scenario_start: String,
+    /// Play was pressed on a scenario that already has a saved game.
+    pub ask_replay: bool,
     /// Community Scenarios side panel is the guest-invite join form.
     /// Who sits at this machine, and which model the next table asks.
     pub account: crate::account::Account,
@@ -377,6 +384,7 @@ pub struct Studio {
     graph_fit_for: String,
     /// Where a card sits, keyed `scenario|kind:id`. Absent uses the laid-out spot.
     pub node_pos: HashMap<String, (f32, f32)>,
+    pub(crate) board_history: board_history::BoardHistory,
     pan_grab: Option<(f32, f32)>,
     node_grab: Option<(String, f32, f32)>,
     /// Port-drag / click-to-connect in progress on the Places map.
@@ -548,6 +556,9 @@ impl Studio {
             shop_pick: None,
             shop_cart: Vec::new(),
             new_ruleset: false,
+            new_scenario: None,
+            scenario_start: String::new(),
+            ask_replay: false,
             account,
             account_name,
             ollama_url,
@@ -701,6 +712,7 @@ impl Studio {
             graph_bounds: [0.0, 0.0, 640.0, 480.0],
             graph_fit_for: String::new(),
             node_pos: HashMap::new(),
+            board_history: Default::default(),
             pan_grab: None,
             node_grab: None,
             board_connect: None,

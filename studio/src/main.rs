@@ -125,6 +125,8 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     }
     cx.zoom(zoom);
     let k = shell::theme();
+    // The bar, the toolbar and the side panel are ink. The page between them is paper.
+    let page = shell::paper_kit();
     cx.help_look(shell::help_look(&k));
     let mut layer = Vec::new();
     let (sidebar, main, inspector) = match s.surface {
@@ -134,13 +136,13 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         model::Surface::Library => library::panes(s, &k),
         model::Surface::Board => board::panes(s, &k, &mut layer),
         model::Surface::Rules => rules::panes(s, &k, &mut layer),
-        model::Surface::News => news::page(s, &k, &mut layer),
-        model::Surface::Custom => pages::custom(s, &k),
-        model::Surface::Assets => pages::assets(s, &k),
-        model::Surface::PackImport => pack_import::page(s, &k),
-        model::Surface::Account => account::page(s, &k, &mut layer),
+        model::Surface::News => news::page(s, &page, &mut layer),
+        model::Surface::Custom => pages::custom(s, &page),
+        model::Surface::Assets => pages::assets(s, &page),
+        model::Surface::PackImport => pack_import::page(s, &page),
+        model::Surface::Account => account::page(s, &page, &mut layer),
         model::Surface::Desk => desk::panes(s, &k, &mut layer),
-        model::Surface::Users => users::page(s, &k),
+        model::Surface::Users => users::page(s, &page),
         model::Surface::Review => review::page(s, &k, &mut layer),
     };
     if let Some(roll) = desk::roll_modal(s, &k, cx.window_size()) {
@@ -152,6 +154,9 @@ fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         layer.push(sheet);
     }
     if let Some(sheet) = rules::new_ruleset(s, cx.window_size()) {
+        layer.push(sheet);
+    }
+    if let Some(sheet) = board::question(s, cx.window_size()) {
         layer.push(sheet);
     }
     let mut menus = Vec::new();
@@ -238,6 +243,19 @@ fn on_key(s: &mut Studio, ev: &KeyEvent, tx: &mut Tx) -> bool {
         crate::table::cancel_start();
         s.starting_table = None;
         s.status = "The table start was cancelled.".into();
+        return true;
+    }
+    if matches!(&ev.key, rune::Key::Escape) && (s.ask_replay || s.new_scenario.is_some()) {
+        s.ask_replay = false;
+        s.new_scenario = None;
+        return true;
+    }
+    if s.surface == model::Surface::Board && ev.is_command('z') {
+        if ev.mods.shift {
+            s.redo_board();
+        } else {
+            s.undo_board();
+        }
         return true;
     }
     if matches!(&ev.key, rune::Key::Escape) && s.asks_new_ruleset() {
@@ -574,8 +592,10 @@ mod tests {
     mod creation_editor;
     mod play_rules;
     mod seated;
+    mod short_routes;
     mod start_from;
     mod step_editor;
+    mod walk;
 
     fn studio() -> Runtime<Studio> {
         let env = Env {

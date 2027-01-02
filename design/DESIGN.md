@@ -61,7 +61,7 @@ Authoring chrome follows `design/references/workbench-v1.3/index.html`.
 
 | Element | Workbench |
 | --- | --- |
-| Desktop frame | 84px bar, 212px menu while a ruleset is open, fluid centre, inspector `clamp(315px, 25vw, 388px)` |
+| Desktop frame | 84px bar, 212px menu while a ruleset or a scenario is open, fluid centre, inspector `clamp(315px, 25vw, 388px)` |
 | At 1100px and below | The menu is 176px |
 | At 1200px and below | 296px inspector |
 | At 1020px and below | The rail becomes the menu. The inspector column is 314px |
@@ -123,13 +123,20 @@ Taken from `body.press`:
 One frame holds every page (D-040):
 
 - **The bar** is the same on every page: Play, Scenarios, Rulesets, Assets, Shop, News, then Account at the foot. An admin also has Users and Review. Opening something never moves, adds or removes a place on it.
-- **The menu** sits beside the bar only while a ruleset is open. It names the ruleset, changes it, and lists its pages. Nothing lists those pages while no ruleset is open.
+- **The menu** sits beside the bar only while a ruleset or a scenario is open. It names what is open, changes it, and lists its pages, and under the pages it lists what the open page holds: a scenario's places, people or items. Nothing lists those pages while nothing is open.
 - **The toolbar** says where you are, and every step of the trail before the page is a link. It offers only what the page can do: a shelf has no Save.
 - **The inspector** shows only when something is selected. A panel that tells you to pick something is left out.
 - **A question** such as New ruleset is a paper dialog over the page (`shell::dialog`), not a standing panel. Escape and Cancel close it.
-- **The page** is paper. Only the play table stays dark. The Shop, Scenarios, Assets, News, Play and Account pages are still dark and move to paper next.
+- **The page** is paper. Only the play table stays dark. The Play and Shop shelves and the sign-in page are still dark and move to paper next. Solid buttons are one flat colour, with no sheen or drop shadow.
 
 Selection drives the inspector.
+
+A common task has a short route, and `studio/src/tests/short_routes.rs` fails when a change makes one longer (D-041):
+
+- The page's main action is one red button at the top right. On the board it is Play, which saves and sits down at the open scenario in one press.
+- Something new starts from what is selected. A new place joins the selected one both ways, takes its name at once, and moves nothing that is already on the map.
+- What must be chosen first is asked in a dialog: a new scenario asks for its name and ruleset, and Play asks before it replaces a saved game.
+- A change can be undone. The board keeps 40 steps, with Undo and Redo in the toolbar and on the keyboard.
 
 | Screen | Layout |
 | --- | --- |
@@ -141,7 +148,7 @@ Selection drives the inspector.
 | World | Hierarchy, selected editor, relationships |
 | Book | Chapter navigation, readable page, linked mechanics |
 | Table Designer | Component library, canvas, properties |
-| Scenario | Board, navigation, inspector |
+| Scenario | Board on paper with its lists in the menu, inspector for what is selected. About, Rules and Playtests fill the page |
 | Try It | Starting state, execution, results, trace |
 | Review | Issue list, selected issue, repair |
 

@@ -98,6 +98,11 @@ fn row(name: &str) -> Query {
     Query::role("listitem", name)
 }
 
+/// A page of the open scenario, in the menu beside the bar. The row also says how much it holds.
+fn menu_row(name: &str) -> Query {
+    Query::role_like("listitem", &format!("^{name}( |,|$)")).nth(0)
+}
+
 fn text(field: &Query, page: &Page, wanted: &str) {
     let mut last = None;
     until(10, &format!("{field:?} does not say {wanted:?}"), || {
@@ -192,13 +197,13 @@ fn rows_added_on_the_board_are_there_when_it_opens_again(kind: Kind) {
     let person = button_like("^Person New");
     let aim = button_like("^Aim New aim");
     studio.open("/edit");
-    studio.press("NPCs");
+    page.press(&menu_row("People"));
     page.press(&button("Add").nth(0));
     // A new NPC opens on their sheet, and the cards are one press away.
     page.wait(10, &Query::field("Mannerisms"));
-    studio.press("All NPCs");
+    studio.press("All people");
     page.wait(10, &person);
-    studio.press("Flow");
+    page.press(&menu_row("Facts and aims"));
     page.press(&button("Add").nth(0));
     page.focus(&Query::field("Text"));
     page.type_text("The tide turns at nine.");
@@ -209,11 +214,11 @@ fn rows_added_on_the_board_are_there_when_it_opens_again(kind: Kind) {
     assert!(studio.read(file).contains("kind: world"));
 
     studio.open("/edit");
-    studio.press("Flow");
+    page.press(&menu_row("Facts and aims"));
     page.wait(10, &button_like("The tide turns at nine\\."));
     page.wait(10, &aim);
-    studio.press("NPCs");
-    studio.press("All NPCs");
+    page.press(&menu_row("People"));
+    studio.press("All people");
     page.wait(10, &person);
 }
 
@@ -405,7 +410,10 @@ fn studio_fits_a_laptop_window_and_a_phone(kind: Kind) {
 fn a_scenario_is_exported(kind: Kind) {
     let studio = studio(kind);
     studio.open("/edit");
-    studio.press("Export JSON");
+    studio.page.press(&menu_row("About"));
+    // The last thing on the page, below the window's edge.
+    studio.page.focus(&button("JSON"));
+    studio.page.type_text(&keys::ENTER.to_string());
     let (name, text) = until(10, "nothing was offered to save", || {
         studio.page.downloads().pop()
     });

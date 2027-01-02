@@ -1,0 +1,145 @@
+//! Undo and redo for the scenario board.
+
+use super::*;
+use web_time::{Duration, Instant};
+
+/// Edits to the same thing this close together are one step, so a typed word is undone whole.
+const ONE_STEP: Duration = Duration::from_millis(1200);
+const DEPTH: usize = 40;
+
+pub(crate) struct BoardSnap {
+    scene: Scenario,
+    spots: Vec<(String, (f32, f32))>,
+    selection: Selection,
+    section: Section,
+}
+
+#[derive(Default)]
+pub(crate) struct BoardHistory {
+    undo: Vec<BoardSnap>,
+    redo: Vec<BoardSnap>,
+    last: Option<(Selection, Instant)>,
+}
+
+/// What an author can change. The file's own text moves on with every save.
+fn words(scene: &Scenario) -> String {
+    serde_json::to_string(scene).unwrap_or_default()
+}
+
+impl Studio {
+    fn board_snap(&self) -> Option<BoardSnap> {
+        let scene = self.open_scenario()?.clone();
+        let mine = format!("{}|", scene.id);
+        Some(BoardSnap {
+            spots: self
+                .node_pos
+                .iter()
+                .filter(|(key, _)| key.starts_with(&mine))
+                .map(|(key, at)| (key.clone(), *at))
+                .collect(),
+            scene,
+            selection: self.selection.clone(),
+            section: self.section,
+        })
+    }
+
+    /// Keep the scenario as it is, before an edit to it.
+    pub(crate) fn remember_board(&mut self) {
+        if self.surface != Surface::Board {
+            return;
+        }
+        let now = Instant::now();
+        let same = self
+            .board_history
+            .last
+            .as_ref()
+            .is_some_and(|(what, at)| *what == self.selection && now - *at < ONE_STEP);
+        self.board_history.last = Some((self.selection.clone(), now));
+        if same && !self.board_history.undo.is_empty() {
+            return;
+        }
+        let Some(snap) = self.board_snap() else {
+            return;
+        };
+        let history = &mut self.board_history;
+        if history
+            .undo
+            .last()
+            .is_some_and(|last| last.scene.id != snap.scene.id)
+        {
+            history.undo.clear();
+        }
+        history.redo.clear();
+        if history.undo.len() == DEPTH {
+            history.undo.remove(0);
+        }
+        history.undo.push(snap);
+    }
+
+    pub fn can_undo_board(&self) -> bool {
+        self.board_step_back().is_some()
+    }
+
+    /// The newest kept state that differs from what is on screen.
+    fn board_step_back(&self) -> Option<usize> {
+        let now = words(self.open_scenario()?);
+        self.board_history.undo.iter().rposition(|snap| {
+            self.scenario.as_ref() == Some(&snap.scene.id) && words(&snap.scene) != now
+        })
+    }
+
+    pub fn can_redo_board(&self) -> bool {
+        self.board_history
+            .redo
+            .last()
+            .is_some_and(|snap| self.scenario.as_ref() == Some(&snap.scene.id))
+    }
+
+    pub fn undo_board(&mut self) {
+        let Some(at) = self.board_step_back() else {
+            self.status = "Nothing to undo.".into();
+            return;
+        };
+        let Some(now) = self.board_snap() else { return };
+        self.board_history.undo.truncate(at + 1);
+        if let Some(snap) = self.board_history.undo.pop() {
+            self.board_history.redo.push(now);
+            self.restore_board(snap);
+        }
+    }
+
+    pub fn redo_board(&mut self) {
+        if !self.can_redo_board() {
+            self.status = "Nothing to redo.".into();
+            return;
+        }
+        let Some(now) = self.board_snap() else { return };
+        if let Some(snap) = self.board_history.redo.pop() {
+            self.board_history.undo.push(now);
+            self.restore_board(snap);
+        }
+    }
+
+    fn restore_board(&mut self, snap: BoardSnap) {
+        let id = snap.scene.id.clone();
+        if let Some(open) = self.scenarios.iter_mut().find(|scene| scene.id == id) {
+            let mut scene = snap.scene;
+            // A save in between rewrote the file, and the next one must start from that.
+            scene.source_yaml = open.source_yaml.clone();
+            scene.source_journal = open.source_journal.clone();
+            scene.file = open.file.clone();
+            *open = scene;
+        }
+        let mine = format!("{id}|");
+        self.node_pos.retain(|key, _| !key.starts_with(&mine));
+        self.node_pos.extend(snap.spots);
+        self.selection = snap.selection;
+        self.section = snap.section;
+        self.graph_edge = None;
+        self.board_connect = None;
+        self.board_draft = None;
+        self.board_history.last = None;
+        self.dirty = true;
+        self.load_fields();
+    }
+}
