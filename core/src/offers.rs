@@ -2,6 +2,7 @@
 use serde_json::{json, Map, Value};
 
 const END_TURN: &str = "end-turn";
+const PASS: &str = "pass-turn";
 const TURN_BLOCKED: &str = "Resolve the open choice before the turn ends";
 
 pub fn offers(view: &str) -> Result<String, String> {
@@ -300,17 +301,22 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
         let waits = turn
             .as_ref()
             .and_then(|now| now.waits(&actor, &view["seats"]));
-        let closes = turn.is_none_or(|now| now.closes());
-        let blocked = if pending.is_some() {
-            TURN_BLOCKED.to_string()
-        } else if let Some(waits) = waits {
-            waits
-        } else if closes && crate::journeys::offer::foe_waits(view) {
-            crate::executor::FOE_WAITS.to_string()
-        } else {
-            String::new()
+        let closes = |pass| turn.clone().is_none_or(|now| now.end(&actor, pass).1);
+        let blocked = |pass| {
+            if pending.is_some() {
+                TURN_BLOCKED.to_string()
+            } else if let Some(waits) = &waits {
+                waits.clone()
+            } else if closes(pass) && crate::journeys::offer::foe_waits(view) {
+                crate::executor::FOE_WAITS.to_string()
+            } else {
+                String::new()
+            }
         };
-        actions.push(chip(END_TURN, "End turn", json!({}), &blocked));
+        actions.push(chip(END_TURN, "End turn", json!({}), &blocked(false)));
+        if turn.as_ref().is_some_and(|now| now.passes()) {
+            actions.push(chip(PASS, "Pass", json!({}), &blocked(true)));
+        }
     }
     Ok(actions)
 }

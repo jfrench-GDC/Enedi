@@ -447,7 +447,7 @@ pub fn apply_command(session: &str, command: &str) -> Result<String, String> {
         .get("type")
         .and_then(Value::as_str)
         .ok_or_else(|| "a command type is required".to_string())?;
-    let session_value = between_actions(session_value);
+    let session_value = rank_turn(between_actions(session_value))?;
     let session = &session_value.to_string();
     let body = match kind {
         "end_turn" => end_turn_body(session, &command)?,
@@ -702,7 +702,11 @@ fn end_turn_body(session: &str, command: &Value) -> Result<Value, String> {
             if let Some(reason) = now.waits(actor, &command["view"]["seats"]) {
                 return Err(reason);
             }
-            let (turn, over) = now.end(actor);
+            let pass = command["pass"] == true;
+            if pass && !now.passes() {
+                return Err("Nobody passes in this phase".into());
+            }
+            let (turn, over) = now.end(actor, pass);
             session["seating"]["turn"] = turn;
             over
         }
@@ -713,6 +717,33 @@ fn end_turn_body(session: &str, command: &Value) -> Result<Value, String> {
         // What lasts for rounds counts down when the round is over, not before.
         false => Ok(settled(&mut Runner::from_session(session)?)),
     }
+}
+
+/// Work out the order of a phase that goes by a number, once, as it begins.
+pub fn rank_turn(mut session: Value) -> Result<Value, String> {
+    let Some(now) = turns_of(&session).filter(|now| now.unranked().is_some()) else {
+        return Ok(session);
+    };
+    let by = now.unranked().cloned().unwrap_or(Value::Null);
+    let mut runner = Runner::from_session(session.clone())?;
+    let mut numbers = Vec::new();
+    for seat in now.order() {
+        runner.ensure_actor(seat);
+        let frame = Frame {
+            map: json!({"actor": seat, "locals": {}})
+                .as_object()
+                .cloned()
+                .unwrap_or_default(),
+            parent: None,
+        };
+        runner.stack.push(frame);
+        let number = runner.eval(&by);
+        runner.stack.pop();
+        numbers.push(as_i64(Some(&number?)).unwrap_or(0));
+    }
+    let turn = now.rank(numbers);
+    session["seating"]["turn"] = turn;
+    Ok(session)
 }
 
 /// Where this table stands in its round, for a book that says whose turn it is.

@@ -65,3 +65,44 @@ fn a_blank_book_gives_each_player_a_turn() {
     a.click("play-turns-phases-0-remove");
     assert!(a.doc().get("turns").is_none());
 }
+
+#[test]
+fn a_phase_goes_by_a_number_until_all_have_passed() {
+    let mut a = super::who_answers::asking();
+    a.0.set_viewport(VIEW, 1.0);
+    a.0.state.show_engine_values();
+    a.0.state.inspector.set_open(false);
+    a.0.invalidate();
+    settle(&mut a.0);
+    a.tab("play");
+    a.topic("turns");
+    a.click("play-turns-add");
+    a.click("play-turns-phases-0-order-rotate");
+    assert_eq!(a.doc()["turns"]["phases"][0]["order"], "rotate");
+    by_keyboard(&mut a, "play-turns-phases-0-order-low");
+    a.click("play-turns-phases-0-until");
+    a.shot(1280, 1000, "/tmp/whose-turn-order.png");
+    let phase = a.doc()["turns"]["phases"][0].clone();
+    assert_eq!(
+        phase["order"],
+        json!({"by": {"ref": "resource.resource-1"}, "low": true})
+    );
+    assert_eq!(phase["until"], "passed");
+    let saved = save_book(a.0.state.open_book_doc().unwrap());
+    assert_eq!(saved["compiled"]["ok"], true, "{}", saved["compiled"]);
+    a.topic("try");
+    a.click("play-try-start");
+    for seat in ["ada", "bo", "cy"] {
+        a.click(&format!("play-try-seat-{seat}"));
+        a.click("play-offer-pass-turn");
+        assert!(!told(&a).contains("Refused"), "{seat}: {}", told(&a));
+    }
+    // Everyone at once has no order, so choosing it takes both settings out.
+    a.topic("turns");
+    a.click("play-turns-phases-0-who-everyone");
+    let phase = a.doc()["turns"]["phases"][0].clone();
+    assert!(
+        phase["order"].is_null() && phase["until"].is_null(),
+        "{phase}"
+    );
+}

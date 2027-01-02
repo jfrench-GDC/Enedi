@@ -206,14 +206,22 @@ impl Desk {
             "done_procs": kept("done_procs", json!([])), "dice": self.dice(),
             "journeys": self.document["journeys"], "journey": self.journey(),
             "turns": self.document["turns"],
-            "seating": {"order": self.seats(), "turn": self.state.get("seating")
-                .map_or(&Value::Null, |seating| &seating["turn"])},
+            "seating": {"order": self.seats(), "turn": self.turn()},
         });
         if let Some(open) = &self.open {
             view["pending"] = json!({"decision": "try", "actor": self.asking(),
                 "pause": open["pause"]});
         }
         view
+    }
+
+    /// Where this table stands in its round, with the order worked out.
+    fn turn(&self) -> Value {
+        if !crate::turns::used(&self.document) {
+            return Value::Null;
+        }
+        let session = crate::executor::rank_turn(self.session(""));
+        session.map_or(Value::Null, |session| session["seating"]["turn"].clone())
     }
 
     /// The seat's own screen: its offers, balances, piles and journey.
@@ -380,9 +388,12 @@ impl Desk {
             }
             return self.apply(session, command, &acting);
         }
-        if action == "end-turn" {
-            let command = json!({"schema": 1, "type": "end_turn", "actor": actor, "facts": facts,
+        if matches!(action, "end-turn" | "pass-turn") {
+            let mut command = json!({"schema": 1, "type": "end_turn", "actor": actor, "facts": facts,
                 "view": {"seats": self.view(actor)["seats"]}});
+            if action == "pass-turn" {
+                command["pass"] = json!(true);
+            }
             return self.apply(self.session(actor), command, actor);
         }
         let mut command = json!({"schema": 1, "type": "play", "procedure": action, "actor": actor,

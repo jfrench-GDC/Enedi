@@ -8,6 +8,15 @@ const WHO: &[(&str, &str)] = &[
     ("everyone", "Everyone at once"),
 ];
 
+/// The order players act in. The last two go by a number each of them has.
+const ORDER: &[(&str, &str)] = &[
+    ("", "As they sit"),
+    ("reverse", "The other way round"),
+    ("rotate", "A new first player each round"),
+    ("high", "Highest number first"),
+    ("low", "Lowest number first"),
+];
+
 fn phases(s: &Studio) -> Vec<Value> {
     let rows = read(s, "turns/phases");
     rows.as_array().cloned().unwrap_or_default()
@@ -37,25 +46,118 @@ fn actions(doc: &Value) -> Vec<(String, String)> {
     named(&json!(open.collect::<Vec<_>>()))
 }
 
-fn card(s: &Studio, k: &Kit, rows: &[Value], at: usize, open: &[(String, String)]) -> El {
+/// Who goes first, and which number decides it.
+fn order(s: &Studio, k: &Kit, doc: &Value, phase: &Value, path: &str) -> El {
+    let held = &phase["order"];
+    let ranked = held["by"].is_object();
+    let now = match (ranked, held["low"] == true) {
+        (true, false) => "high",
+        (true, true) => "low",
+        _ => held.as_str().unwrap_or(""),
+    };
+    let numbers: Vec<(String, String)> = rows_of(&doc["resources"])
+        .filter(|row| row["owner"] != "shared" && row["each"] != true)
+        .filter_map(|row| {
+            let id = row["id"].as_str()?;
+            Some((
+                format!("resource.{id}"),
+                row["label"].as_str().unwrap_or(id).into(),
+            ))
+        })
+        .collect();
+    let to = format!("{path}/order");
+    let first = numbers.first().map(|(id, _)| id.clone());
+    let mut line = row().w_full().gap(6.0).flex_wrap();
+    for (id, name) in ORDER {
+        if matches!(*id, "high" | "low") && first.is_none() && !ranked {
+            continue;
+        }
+        let by = match ranked {
+            true => held["by"].clone(),
+            false => json!({"ref": first}),
+        };
+        let to = to.clone();
+        let key = format!(
+            "{}-{}",
+            key_of(&to),
+            if id.is_empty() { "seats" } else { id }
+        );
+        line = line.child(press(k, name, key, *id == now, move |s| {
+            let next = match *id {
+                "" => None,
+                "high" => Some(json!({"by": by})),
+                "low" => Some(json!({"by": by, "low": true})),
+                id => Some(json!(id)),
+            };
+            write(s, &to, next);
+        }));
+    }
+    let mut body = col()
+        .w_full()
+        .gap(6.0)
+        .child(paper::label(k, "Who goes first"))
+        .child(line);
+    if ranked {
+        let by = format!("{to}/by/ref");
+        let now = held["by"]["ref"].as_str().unwrap_or("").to_string();
+        body = body.child(chips(
+            k,
+            &by.clone(),
+            "Which number",
+            &numbers,
+            &[now],
+            "Players have no numbers yet. Add one on the Tracks tab.",
+            move |s, id| write(s, &by, Some(json!(id))),
+        ));
+    }
+    body
+}
+
+fn card(
+    s: &Studio,
+    k: &Kit,
+    doc: &Value,
+    rows: &[Value],
+    at: usize,
+    open: &[(String, String)],
+) -> El {
     let (phase, path) = (&rows[at], format!("turns/phases/{at}"));
     let name = phase["label"].as_str().unwrap_or("");
     let who = phase["who"].as_str().unwrap_or("each");
     let mut acts = row().w_full().gap(6.0).flex_wrap();
     for (id, name) in WHO {
-        let to = format!("{path}/who");
+        let (to, at_phase) = (format!("{path}/who"), path.clone());
         acts = acts.child(press(
             k,
             name,
             format!("{}-{id}", key_of(&to)),
             *id == who,
-            move |s| write(s, &to, Some(json!(id))),
+            move |s| {
+                write(s, &to, Some(json!(id)));
+                if *id == "everyone" {
+                    // Nobody waits for a turn here, so there is no order to keep.
+                    for part in ["order", "until"] {
+                        write(s, &format!("{at_phase}/{part}"), None);
+                    }
+                }
+            },
         ));
     }
     let mut body = pickers::card(k, &format!("{}. {name}", at + 1), &key_of(&path))
         .child(typed(s, k, &format!("{path}/label"), "Name", name))
         .child(paper::label(k, "Who acts"))
         .child(acts);
+    if who != "everyone" {
+        body = body.child(order(s, k, doc, phase, &path));
+        let (to, on) = (format!("{path}/until"), phase["until"] == "passed");
+        body = body.child(pickers::switch(
+            k,
+            "Go round until every player has passed",
+            &key_of(&to),
+            on,
+            move |s| write(s, &to, (!on).then(|| json!("passed"))),
+        ));
+    }
     let chosen: Vec<String> = rows_of(&phase["actions"])
         .filter_map(|row| row.as_str().map(str::to_string))
         .collect();
@@ -130,7 +232,7 @@ pub(super) fn page(s: &Studio, k: &Kit, doc: &Value) -> El {
     ));
     let open = actions(doc);
     for at in 0..rows.len() {
-        body = body.child(card(s, k, &rows, at, &open));
+        body = body.child(card(s, k, doc, &rows, at, &open));
     }
     body.child(press(k, "Add a phase", "play-turns-add", true, add))
 }

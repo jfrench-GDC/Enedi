@@ -582,6 +582,26 @@ pub fn diagnose(document: &Value) -> Vec<Diagnostic> {
         for (at, text) in crate::turns::faults(document, &actions.collect()) {
             diags.push(diag(&at, text));
         }
+        let mut numbers: BTreeMap<String, String> = BTreeMap::new();
+        for (list, name) in [
+            ("resources", "resource"),
+            ("tracks", "track"),
+            ("values", "value"),
+        ] {
+            for id in rows(document, list)
+                .iter()
+                .filter_map(|row| row["id"].as_str())
+            {
+                numbers.insert(format!("{name}.{id}"), "number".into());
+            }
+        }
+        for (index, phase) in rows(&document["turns"], "phases").iter().enumerate() {
+            let by = &phase["order"]["by"];
+            let at = format!("turns.phases.{index}.order.by");
+            if by.is_object() && value_type(by, &numbers, &at, &mut diags) != "number" {
+                diags.push(diag(&at, "players are put in order by a number"));
+            }
+        }
     }
     let mut by_id = BTreeSet::new();
     let mut calls: BTreeMap<String, Vec<(String, bool)>> = BTreeMap::new();

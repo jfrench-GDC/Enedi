@@ -295,6 +295,9 @@ pub fn session(campaign: &Value, session: &Value) -> Result<Value, String> {
         let seats = scenario_play::seats(campaign);
         session["seating"] = crate::seats::seating(&session["seating"], &seats);
     }
+    if !session["pause"].is_object() {
+        session = crate::executor::rank_turn(session)?;
+    }
     Ok(session)
 }
 

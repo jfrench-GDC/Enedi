@@ -3,7 +3,7 @@
 use serde_json::{json, Value};
 
 use crate::projects::{
-    action, adjust, book, branch, published, ref_to, refused_publication, resource, Project,
+    action, adjust, book, branch, lit, published, ref_to, refused_publication, resource, Project,
 };
 use crate::table::*;
 
@@ -160,4 +160,52 @@ fn a_round_that_cannot_be_played_is_not_published() {
     broken["procedures"]["turns"]["phases"][0]["actions"] = json!(["fly"]);
     let said = text(&refused_publication(&broken));
     assert!(said.contains("choose an action players can take"), "{said}");
+}
+
+#[test]
+fn the_fastest_acts_first_and_a_phase_runs_until_all_have_passed() {
+    let speeds = json!([
+        json!({"op": "roll", "as": "speed", "sides": 20, "count": lit(1), "mode": "sum"}),
+        json!({"op": "adjust", "resource": "speed", "set": {"read": "speed", "reading": "sum"}}),
+    ]);
+    let shout = json!([adjust("noise", 1, json!({}))]);
+    let authored = book(
+        "race",
+        json!([
+            action("dash", speeds, json!({})),
+            action("shout", shout, json!({}))
+        ]),
+        json!({
+            "resources": [resource("speed", 0, 20, "personal", json!({})),
+                resource("noise", 0, 9, "personal", json!({}))],
+            "turns": {"phases": [
+                {"id": "start", "label": "Start", "who": "everyone", "actions": ["dash"]},
+                {"id": "lap", "label": "Lap", "who": "each", "actions": ["shout"],
+                    "order": {"by": {"ref": "resource.speed"}}, "until": "passed"},
+            ]},
+        }),
+    );
+    let table = three_seats(&authored);
+    for seat in ["ada", "bo", "cy"] {
+        table.play("dash", seat, json!({}));
+        table.play("end-turn", seat, json!({}));
+    }
+    let speed = |seat: &&str| table.balance("speed", seat).as_i64().unwrap();
+    let mut order = vec!["ada", "bo", "cy"];
+    order.sort_by_key(|seat| -speed(seat));
+    assert_eq!(acting(&table), [capital(order[0])]);
+    table.reload();
+    table.refuse("pass-turn", order[1], json!({}));
+    table.play("shout", order[0], json!({}));
+    table.play("end-turn", order[0], json!({}));
+    table.play("pass-turn", order[1], json!({}));
+    table.play("end-turn", order[2], json!({}));
+    assert_eq!(acting(&table), [capital(order[0])], "round again");
+    table.play("pass-turn", order[0], json!({}));
+    table.reload();
+    assert_eq!(table.blocked("shout", order[1]), "You have passed");
+    table.play("pass-turn", order[2], json!({}));
+    assert_eq!(table.view("ada")["turn"]["round"], 2);
+    assert_eq!(table.view("ada")["turn"]["phase"], "Start");
+    table.proof();
 }
