@@ -857,6 +857,9 @@ pub struct Journeys {
     pub topics: Vec<Topic>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub doings: Vec<Doing>,
+    /// What a player may try that nobody wrote a rule for.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub attempts: Vec<crate::scenes::Attempt>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub climates: Vec<Climate>,
     #[serde(skip_serializing_if = "Vec::is_empty")]

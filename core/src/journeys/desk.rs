@@ -225,6 +225,37 @@ impl Desk {
     }
 
     /// The seat's own screen: its offers, balances, piles and journey.
+    /// What waits for the GM: the question, and each answer by the name it has.
+    pub fn gm_asked(&self) -> Option<(String, Vec<(String, Value)>)> {
+        let pause = &self.open.as_ref()?["pause"];
+        let allowed = pause["external"]["allowed"].as_array();
+        let allowed = allowed.filter(|_| pause["participant"] == "gm")?;
+        let named = |row: &Value| {
+            let value = row.get("value").unwrap_or(row);
+            let name = row.get("label").unwrap_or(value);
+            let name = name
+                .as_str()
+                .map_or_else(|| name.to_string(), str::to_string);
+            (name, value.clone())
+        };
+        let asked = pause["prompt"].as_str().unwrap_or("").to_string();
+        Some((asked, allowed.iter().map(named).collect()))
+    }
+
+    /// Answer as the GM.
+    pub fn rule(&mut self, value: &Value) -> Result<Told, String> {
+        let open = self.open.clone().filter(|_| self.gm_asked().is_some());
+        let mut session = open.ok_or("Nothing waits for the GM")?;
+        let acting = self.asked["actor"].as_str().unwrap_or("").to_owned();
+        session["document"] = self.document.clone();
+        let mut command = json!({"schema": 1, "type": "answer", "actor": acting,
+            "choice": {"value": value}, "facts": self.story_facts()});
+        if self.asked["target"].is_string() {
+            command["view"] = self.view(&acting);
+        }
+        self.apply(session, command, &acting)
+    }
+
     pub fn panel(&self, actor: &str) -> Result<Value, String> {
         let shown = crate::offers::offers(&self.view(actor).to_string())?;
         serde_json::from_str(&shown).map_err(|err| err.to_string())
@@ -286,6 +317,16 @@ impl Desk {
             &command.to_string(),
         )?)?;
         match body["status"].as_str().unwrap_or("") {
+            // Called off. What it had taken is back, and the table goes on.
+            "cancelled" => {
+                if let Some(state) = body["receipt"]["state"].as_object() {
+                    self.state = state.clone();
+                }
+                self.open = None;
+                self.asked = Value::Null;
+                let why = body["reason"].as_str().filter(|why| *why != "cancelled");
+                told.says = vec![why.unwrap_or("Called off").into()];
+            }
             "completed" | "ticked" => {
                 if let Some(state) = body["receipt"]["state"].as_object() {
                     self.state = state.clone();

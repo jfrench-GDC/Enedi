@@ -41,6 +41,9 @@ pub(crate) struct Scope {
     pub foe: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub limit: Option<(String, i64)>,
+    /// An attempt that somebody has already ruled on here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ruled: Option<String>,
 }
 
 /// The `journey` guard on a derived procedure.
@@ -381,6 +384,11 @@ pub(crate) fn in_scope(book: &Journeys, table: &dyn Table, actor: &str, scope: &
     }
     if let Some((deed, most)) = &scope.limit {
         if times(state, actor, deed) >= *most {
+            return false;
+        }
+    }
+    if let Some(attempt) = &scope.ruled {
+        if crate::scenes::rulings(book, state, actor, attempt).is_empty() {
             return false;
         }
     }

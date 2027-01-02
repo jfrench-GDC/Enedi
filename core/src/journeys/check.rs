@@ -405,6 +405,36 @@ impl Report<'_> {
         }
     }
 
+    fn attempt(&mut self, path: &str, attempt: &crate::scenes::Attempt) {
+        if attempt.label.trim().is_empty() {
+            self.say(path, "This needs a name.", "Name it.");
+        }
+        if !attempt.place.is_empty() {
+            self.known(path, "places", &attempt.place);
+        }
+        for need in &attempt.needs {
+            self.need(path, need, false);
+        }
+        for (at, what, mend) in crate::scenes::faults(attempt, self.doc) {
+            self.say(&format!("{path}.{at}"), what, mend);
+        }
+        for (index, test) in attempt.tests.iter().enumerate() {
+            self.check(&format!("{path}.tests.{index}"), &test.check, false);
+        }
+        for (index, stakes) in attempt.stakes.iter().enumerate() {
+            let at = format!("{path}.stakes.{index}");
+            let deed = Deed {
+                cost: stakes.cost.clone(),
+                success: stakes.success.clone(),
+                failure: stakes.failure.clone(),
+                // `faults` has already asked for the name.
+                label: "Stakes".into(),
+                ..Deed::default()
+            };
+            self.deed(&at, &deed, false, true);
+        }
+    }
+
     /// The results of one kind an authored action ends with.
     fn results(&self, action: &str, kind: &str) -> Vec<&str> {
         let rows = self.doc["procedures"].as_array().into_iter().flatten();
@@ -502,6 +532,7 @@ pub(super) fn each_effect(book: &Journeys, see: &mut dyn FnMut(&str, &Effect)) {
     for row in &book.doings {
         deed("doings", &row.deed, see);
     }
+    crate::scenes::each_effect(book, &mut |effect| see("attempts", effect));
     for row in &book.climates {
         list("climates", &row.each_turn, see);
     }
@@ -731,6 +762,9 @@ pub fn diagnose(doc: &Value) -> Vec<Diagnostic> {
             report.known(&at, "places", &doing.place);
         }
         report.deed(&at, &doing.deed, false, false);
+    }
+    for (index, attempt) in book.attempts.iter().enumerate() {
+        report.attempt(&format!("attempts.{index}"), attempt);
     }
     let untended = (book.alarms.iter().enumerate())
         .map(|(index, row)| (format!("alarms.{index}"), &row.gives))
