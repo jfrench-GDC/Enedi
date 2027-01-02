@@ -356,6 +356,10 @@ impl Map {
             if beaten {
                 continue;
             }
+            // A way too long to submit is not offered, and not left out unsaid.
+            if steps as usize > MAX_PATH {
+                return Err(too_much_work());
+            }
             others.push(n);
             let whole = !mover.exact || mover.steps == Some(steps);
             if steps > 0 && whole && going.stops(place).is_ok() {

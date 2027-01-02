@@ -1172,4 +1172,33 @@ fn a_place_knows_its_regions() {
     only(&wrong, json!({}), "UNKNOWN_PLACE", "/regions/0/places/0");
     let twice = with(levels(), "/copies/0/id", json!("wild"));
     assert_eq!(problems(&twice, json!({}))[0].1, "/copies/0/id");
+    let mut later = levels();
+    later["copies"] = json!([{"id": "lost", "of": "cave"}, {"id": "a/b", "of": "crypt"}]);
+    let paths: Vec<String> = problems(&later, json!({}))
+        .into_iter()
+        .map(|row| row.1)
+        .collect();
+    assert!(paths.contains(&"/copies/1/id".to_string()), "{paths:?}");
+}
+
+#[test]
+fn every_way_offered_is_short_enough_to_submit() {
+    // Only the far end is a stop, so the one way offered is the longest.
+    let corridor = |steps: usize| {
+        let names: Vec<String> = (0..=steps).map(|n| format!("s{n}")).collect();
+        let spots = names.iter().enumerate();
+        let spots = spots.map(|(n, id)| json!({"id": id, "stop": n == steps}));
+        let spots: Vec<Value> = spots.collect();
+        let shape = json!({"kind": "points", "lanes": [{"spots": names}]});
+        let layout = json!({"id": "hall", "shape": shape, "spots": spots});
+        map(&json!({"id": "b", "layouts": [layout]}), json!({}))
+    };
+    let start = on("hall/s0");
+    let whole = corridor(MAX_PATH);
+    let found = whole.reach(&Mover::default(), &start).unwrap();
+    assert_eq!((found.len(), found[0].path.len()), (1, MAX_PATH));
+    let walked = whole.walk(&Mover::default(), &start, &found[0].path);
+    assert_eq!(walked.unwrap(), found[0]);
+    let longer = corridor(MAX_PATH + 1).reach(&Mover::default(), &start);
+    assert_eq!(longer.unwrap_err().code, "TOO_MANY_WAYS");
 }

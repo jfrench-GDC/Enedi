@@ -125,7 +125,9 @@ fn read_cell(id: &str) -> Option<(u32, u32)> {
 /// A board with its copies written out. Each row keeps its place in the list that
 /// the author wrote, which is where a fault in it is repaired.
 struct Whole {
-    layouts: Vec<(usize, Layout)>,
+    /// With the field that gives each one its id, which is all that a copy has of
+    /// its own.
+    layouts: Vec<(usize, String, Layout)>,
     edges: Vec<(usize, Link)>,
     links: Vec<(usize, Link)>,
     regions: Vec<(usize, Region)>,
@@ -134,7 +136,9 @@ struct Whole {
 /// A copy has the edges, links and regions inside the layout it repeats.
 fn with_copies(board: &Board, problems: &mut Vec<Diagnostic>) -> Whole {
     let mut whole = Whole {
-        layouts: board.layouts.iter().cloned().enumerate().collect(),
+        layouts: (board.layouts.iter().cloned().enumerate())
+            .map(|(n, layout)| (n, format!("/layouts/{n}"), layout))
+            .collect(),
         edges: board.edges.iter().cloned().enumerate().collect(),
         links: board.links.iter().cloned().enumerate().collect(),
         regions: board.regions.iter().cloned().enumerate().collect(),
@@ -152,7 +156,7 @@ fn with_copies(board: &Board, problems: &mut Vec<Diagnostic>) -> Whole {
         };
         let mut layout = source.clone();
         layout.id = copy.id.clone();
-        whole.layouts.push((at, layout));
+        whole.layouts.push((at, format!("/copies/{n}"), layout));
         let moved = |place: &str| {
             let (layout, spot) = place.split_once('/')?;
             (layout == copy.of).then(|| format!("{}/{spot}", copy.id))
@@ -1119,15 +1123,9 @@ impl Map {
         if board.layouts.is_empty() {
             builder.problem("/layouts", "EMPTY", "A board needs at least one layout.");
         }
-        for (n, layout) in whole.layouts.iter().enumerate() {
-            let (at, layout) = layout;
+        for (at, named, layout) in &whole.layouts {
             let path = format!("/layouts/{at}");
-            // A copy has only its id of its own.
-            let named = match n.checked_sub(board.layouts.len()) {
-                Some(copy) => format!("/copies/{copy}"),
-                None => path.clone(),
-            };
-            builder.layout(path, &named, layout);
+            builder.layout(path, named, layout);
         }
         builder.tile_kinds(&board.tiles);
         // A wrong board is repaired first. Reading a game onto it would only
