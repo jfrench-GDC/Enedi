@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::boards::pick;
 use crate::boards::play::{self, Limits, Table, Token, Way};
 use crate::boards::{Mover, Position, Step, When};
 
@@ -29,6 +30,7 @@ impl Runner {
     pub(super) fn op_board(&mut self, step: &Value) -> Result<&'static str, String> {
         match step["do"].as_str() {
             Some("move") => self.op_go(step),
+            Some("put" | "take" | "become" | "push" | "jump") => self.op_pick(step),
             Some("crossing") => {
                 let mut table = self.table(step)?;
                 let id = step["crossing"].as_str().unwrap_or("");
@@ -186,6 +188,8 @@ impl Runner {
         let kept = self.mem_get(key, "walk").cloned().unwrap_or_default();
         let mut walk = Walk::deserialize(kept).map_err(|err| err.to_string())?;
         self.mem_set(key, "phase", json!("walking"));
+        let piece = json!(walk.piece);
+        self.top_mut().map.insert("board_piece".into(), piece);
         loop {
             if !walk.due.is_empty() {
                 let procedure = walk.due.remove(0);
@@ -222,7 +226,10 @@ impl Runner {
                 points: walk.points.map(|have| have - walk.spent),
                 ..Limits::default()
             };
-            let mover = self.mover(&table, &token, limits);
+            let mut mover = self.mover(&table, &token, limits);
+            if walk.wanted.is_some() {
+                mover.allowance = None;
+            }
             let ends = (walk.taken == 0, walk.taken + 1 == walk.path.len());
             let Ok(taken) = table.take(&walk.piece, &mover, &next, ends) else {
                 walk.off(&table, &token, When::Stops, &at, None);
@@ -241,7 +248,9 @@ impl Runner {
             walk.at = taken.place;
             walk.taken += 1;
             walk.left = false;
-            self.pay_way(&taken.cost)?;
+            if walk.wanted.is_none() {
+                self.pay_way(&taken.cost)?;
+            }
             self.keep_board(&table);
         }
     }
@@ -313,16 +322,233 @@ impl Runner {
         at: &str,
     ) -> Result<&'static str, String> {
         if let Some(name) = step["as"].as_str().filter(|name| !name.is_empty()) {
-            let values = [
-                json!(walk.taken > 0),
-                json!(at),
-                json!(walk.spent),
-                json!(walk.taken),
-            ];
-            for ((part, kind), value) in play::GIVES.into_iter().zip(values) {
+            for (part, kind) in play::gives(step) {
+                let value = match *part {
+                    ".place" => json!(at),
+                    ".spent" => json!(walk.spent),
+                    ".spaces" => json!(walk.taken),
+                    ".hit" => json!(walk.wanted.is_some_and(|most| walk.taken < most)),
+                    _ if walk.wanted.is_some() => json!(walk.taken > 0),
+                    _ => json!(walk.made && (walk.taken > 0 || walk.path.is_empty())),
+                };
                 let name = format!("{name}{part}");
                 self.bind(&name, value, kind, "procedure", "temporary", "public");
             }
+            let whose = walk.over.as_ref().unwrap_or(&walk.whose);
+            let whose = [whose.clone()].into_iter();
+            self.keep_owners(name, whose.filter(|_| walk.made));
+        }
+        self.mem_set(key, "phase", json!("done"));
+        Ok("next")
+    }
+}
+
+impl Runner {
+    /// The piece that this action last moved, or that set off the rule it is in.
+    fn moved_piece(&self) -> Option<String> {
+        let mut at = self.stack.len().checked_sub(1);
+        while let Some(frame) = at.and_then(|at| self.stack.get(at)) {
+            if let Some(piece) = frame.map.get("board_piece").and_then(Value::as_str) {
+                return Some(piece.to_string());
+            }
+            at = frame.parent;
+        }
+        None
+    }
+
+    /// How many pieces a rule means, for a number in it.
+    pub(super) fn count_pieces(&mut self, what: &Value) -> Result<usize, String> {
+        self.table(what)?;
+        let actor = json_str(&self.top().map["actor"]);
+        let moved = self.moved_piece();
+        let (doc, boards) = (self.doc.clone(), self.boards.clone());
+        let mut eval = |node: &Value| Ok(int_or_zero(&self.eval(node)?));
+        pick::count(&doc, &boards, what, &actor, moved.as_deref(), &mut eval)
+    }
+
+    /// Keep whose pieces a step was about, as answers that later steps can read.
+    fn keep_owners(&mut self, name: &str, whose: impl Iterator<Item = String>) {
+        let whose = whose.filter(|seat| !seat.is_empty());
+        let rows: serde_json::Map<String, Value> =
+            whose.map(|seat| (seat, json!(play::OWNERS))).collect();
+        self.keep_answers(name, Value::Object(rows));
+    }
+
+    /// Put a piece on a place, take pieces away, or turn them into another kind.
+    fn op_pick(&mut self, step: &Value) -> Result<&'static str, String> {
+        let key = self.key_of(self.stack.len() - 1);
+        match self.mem_phase(&key).as_str() {
+            "done" => return Ok("next"),
+            "called" => return self.walk_on(step, &key),
+            _ => {}
+        }
+        let mut table = self.table(step)?;
+        let actor = json_str(&self.top().map["actor"]);
+        let moved = self.moved_piece();
+        let moved = moved.as_deref();
+        let mut eval = |node: &Value| Ok(int_or_zero(&self.eval(node)?));
+        let found = table.chosen(step, &actor, moved, &mut eval)?;
+        let found: Vec<Token> = found.into_iter().cloned().collect();
+        let puts = !matches!(step["do"].as_str(), Some("take" | "become"));
+        let mut ends = BTreeMap::new();
+        let mut going = Vec::new();
+        for token in found {
+            if puts {
+                let to = table.ends(step, &token, &actor, moved, &mut eval)?;
+                // A piece that is pushed against something is still pushed.
+                if to.is_empty() && step["do"] != "push" {
+                    continue;
+                }
+                ends.insert(token.id.clone(), to);
+            }
+            going.push(token);
+        }
+        let found = going;
+        let wanted = match step["do"] == "push" {
+            true => Some(eval(&step["spaces"])?.max(0) as usize),
+            false => None,
+        };
+        if found.is_empty() {
+            return self.picked(step, &key, &[]);
+        }
+        if step["all"] == true && !puts {
+            return self.act_on(step, &key, &mut table, &found);
+        }
+        let stay = step["optional"] == true;
+        let given = match self.mem_get(&key, "value") {
+            None if self.queue.is_empty() => Value::Null,
+            None => self.queue.remove(0),
+            Some(given) => given.clone(),
+        };
+        let given = given.get("option").cloned().unwrap_or(given);
+        if stay && given == STAY {
+            return self.picked(step, &key, &[]);
+        }
+        let groups = table.groups(&found);
+        let chosen = self.mem_get(&key, "piece").cloned();
+        // Which piece goes without asking, unless the player may also say no and
+        // is asked nothing else.
+        let chosen = match groups.len() {
+            1 if puts || !stay => Some(json!(groups[0].id)),
+            _ => chosen,
+        };
+        let token = chosen.and_then(|id| found.iter().find(|token| id == token.id.as_str()));
+        let Some(token) = token.cloned() else {
+            if given.is_null() {
+                let rows = groups.iter();
+                let rows = rows.map(|row| {
+                    json!({"id": row.id, "label": row.label,
+                    "whose": row.owner, "to": row.at})
+                });
+                return Ok(self.ask_way(step, &key, rows.collect(), "Which piece?", stay));
+            }
+            let token = found.iter().find(|token| given == token.id.as_str());
+            let token = token.ok_or("Unknown option")?.clone();
+            if !puts {
+                return self.act_on(step, &key, &mut table, &[token]);
+            }
+            self.mem_set(&key, "piece", given);
+            self.mem_remove(&key, "value");
+            return self.op_pick(step);
+        };
+        if !puts {
+            return self.act_on(step, &key, &mut table, &[token]);
+        }
+        let ends = ends.remove(&token.id).unwrap_or_default();
+        let end = match (ends.as_slice(), given.as_str()) {
+            ([], _) => pick::End::default(),
+            ([one], None) if !stay => one.clone(),
+            (_, None) => {
+                let rows = ends.iter().map(|end| {
+                    let label = play::place_name(&table.board, &end.place);
+                    json!({"id": end.place, "label": label, "to": end.place})
+                });
+                return Ok(self.ask_way(step, &key, rows.collect(), "Where to?", stay));
+            }
+            (_, Some(given)) => {
+                let found = ends.iter().find(|end| end.place == given);
+                found.ok_or("Unknown option")?.clone()
+            }
+        };
+        if wanted.is_some() {
+            self.line_top("board", &format!("{} is pushed", token.id));
+            let walk = Walk {
+                piece: token.id.clone(),
+                whose: token.owner.clone(),
+                made: true,
+                path: end.path,
+                wanted,
+                ..Walk::default()
+            };
+            self.mem_set(&key, "walk", json!(walk));
+            return self.walk_on(step, &key);
+        }
+        let place = end.place;
+        let over = end.over.and_then(|id| table.token(&id).cloned());
+        table.put(&token.id, Some(&place));
+        if let Some(over) = over.as_ref().filter(|_| step["capture"] == true) {
+            table.put(&over.id, None);
+        }
+        self.keep_board(&table);
+        let name = play::place_name(&table.board, &place);
+        self.line_top("board", &format!("{} on {name}", token.id));
+        let mut walk = Walk {
+            piece: token.id.clone(),
+            whose: token.owner.clone(),
+            made: true,
+            over: over.map(|over| over.owner),
+            at: place.clone(),
+            stopped: true,
+            ..Walk::default()
+        };
+        walk.off(&table, &token, When::Enters, &place, None);
+        walk.off(&table, &token, When::Stops, &place, None);
+        self.mem_set(&key, "walk", json!(walk));
+        self.walk_on(step, &key)
+    }
+
+    /// Take pieces off the board, or turn them into another kind.
+    fn act_on(
+        &mut self,
+        step: &Value,
+        key: &str,
+        table: &mut Table,
+        tokens: &[Token],
+    ) -> Result<&'static str, String> {
+        for token in tokens {
+            let does = match step["do"] == "become" {
+                true => {
+                    table.change(&token.id, step["into"].as_str().unwrap_or(""));
+                    "changes"
+                }
+                false => {
+                    table.put(&token.id, None);
+                    "goes"
+                }
+            };
+            self.line_top("board", &format!("{} {does}", token.id));
+        }
+        self.keep_board(table);
+        self.picked(step, key, tokens)
+    }
+
+    fn picked(
+        &mut self,
+        step: &Value,
+        key: &str,
+        tokens: &[Token],
+    ) -> Result<&'static str, String> {
+        if let Some(name) = step["as"].as_str().filter(|name| !name.is_empty()) {
+            for (part, kind) in play::gives(step) {
+                let value = match *part {
+                    ".count" => json!(tokens.len()),
+                    ".place" => json!(""),
+                    _ => json!(!tokens.is_empty()),
+                };
+                let name = format!("{name}{part}");
+                self.bind(&name, value, kind, "procedure", "temporary", "public");
+            }
+            self.keep_owners(name, tokens.iter().map(|token| token.owner.clone()));
         }
         self.mem_set(key, "phase", json!("done"));
         Ok("next")
@@ -333,6 +559,8 @@ impl Runner {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Walk {
+    /// Whether the player went at all, and did not stay.
+    made: bool,
     piece: String,
     whose: String,
     path: Vec<Step>,
@@ -348,6 +576,10 @@ struct Walk {
     /// The move is over, apart from the rules it still has to run.
     stopped: bool,
     due: Vec<String>,
+    /// How many places a push should send it. Nothing is paid for a push.
+    wanted: Option<usize>,
+    /// Whose piece was jumped over.
+    over: Option<String>,
 }
 
 impl Walk {

@@ -787,30 +787,7 @@ impl Words<'_> {
             "board" => {
                 said.extend(crate::boards::play::STEP_KEYS);
                 let doc = &self.mechanics["procedures"];
-                let board = crate::boards::play::name(doc, step);
-                let part = |key: &str| crate::boards::play::part_name(doc, step, key);
-                if step["do"] == "crossing" {
-                    let does = match text("open").as_str() {
-                        "open" => "opens",
-                        "close" => "closes",
-                        _ => "opens or closes",
-                    };
-                    format!("{does} {} on {board}", part("crossing"))
-                } else {
-                    let far = match (given("points"), given("spaces")) {
-                        (true, _) => format!(" with {} movement", amount("points")),
-                        (_, true) if step["exact"] == true => {
-                            format!(" exactly {} places", amount("spaces"))
-                        }
-                        (_, true) => format!(" up to {} places", amount("spaces")),
-                        _ => String::new(),
-                    };
-                    let may = match step["optional"] == true {
-                        true => "may move",
-                        false => "moves",
-                    };
-                    format!("the player {may} {} on {board}{far}", part("piece"))
-                }
+                crate::boards::words::step(doc, step, &|node| self.value(node))
             }
             "target" => {
                 said.push("who");
@@ -1090,6 +1067,10 @@ impl Words<'_> {
         }
         if map.contains_key("asked") {
             return format!("the number of {}", self.gave(value));
+        }
+        if let Some(what) = map.get("pieces") {
+            let doc = &self.mechanics["procedures"];
+            return crate::boards::words::count(doc, what, &|node| self.value(node));
         }
         for (key, join) in [("all", " and "), ("any", " or ")] {
             if let Some(parts) = map.get(key).and_then(Value::as_array) {

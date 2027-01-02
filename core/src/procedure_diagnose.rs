@@ -1600,7 +1600,16 @@ fn walk_steps(
                 }
             }
             "board" => {
-                for field in ["points", "spaces"] {
+                for field in ["points", "spaces", "from", "to"] {
+                    for (key, node) in crate::boards::pick::numbers(&step[field]) {
+                        let path = format!("{at}.{field}.near.{key}");
+                        if value_type(node, env, &path, diags) != "number" {
+                            diags.push(diag(&path, "how far is a number"));
+                        }
+                    }
+                    if matches!(field, "from" | "to") {
+                        continue;
+                    }
                     let Some(node) = step.get(field) else {
                         continue;
                     };
@@ -1613,6 +1622,10 @@ fn walk_steps(
                     for (part, kind) in crate::boards::play::gives(step) {
                         env.insert(format!("{name}{part}"), (*kind).into());
                         assigned.insert(format!("{name}{part}"));
+                    }
+                    if step["do"] != "crossing" {
+                        let whose = crate::questions::ledger(name);
+                        env.insert(whose, crate::questions::ANSWERS.into());
                     }
                 }
             }
@@ -1834,6 +1847,15 @@ fn value_type(
             return "number".into();
         }
         return kind.clone();
+    }
+    if let Some(what) = map.get("pieces") {
+        for (key, node) in crate::boards::pick::numbers(&what["where"]) {
+            let path = format!("{path}.pieces.where.near.{key}");
+            if value_type(node, env, &path, diags) != "number" {
+                diags.push(diag(&path, "how far is a number"));
+            }
+        }
+        return "number".into();
     }
     if map.contains_key("asked") {
         if let Some(text) = crate::questions::unread(node, env) {

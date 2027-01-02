@@ -1189,6 +1189,19 @@ impl Map {
         }
     }
 
+    /// The cell as far beyond `over` as `over` is from `from`, in a straight line.
+    pub(super) fn beyond(&self, from: &str, over: &str) -> Option<String> {
+        let (from, over) = (self.place(from).ok()?, self.place(over).ok()?);
+        let (one, two) = (&self.places[from], &self.places[over]);
+        let ((a, b), (c, d)) = one.cell.zip(two.cell)?;
+        let cell = (one.surface, 2 * c - a, 2 * d - b);
+        let found = self
+            .cells
+            .get(&cell)
+            .filter(|_| one.surface == two.surface)?;
+        Some(self.places[*found].id.clone())
+    }
+
     pub(super) fn crossing_id(&self, from: usize, crossing: &Crossing) -> String {
         let places = &self.places;
         let plain = || format!("{}>{}", places[from].id, places[crossing.to].id);

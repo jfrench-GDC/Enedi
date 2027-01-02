@@ -16,12 +16,13 @@ use super::*;
 /// The kind of price that is movement. Any other kind is a resource.
 pub const MOVE: &str = "move";
 /// What a `board` step can do.
-pub const DOES: [&str; 2] = ["move", "crossing"];
+pub const DOES: [&str; 7] = ["move", "put", "take", "become", "push", "jump", "crossing"];
 /// What a `crossing` step can do to a crossing.
 pub const OPENS: [&str; 3] = ["open", "close", "switch"];
 /// The fields of a `board` step, after the ones every step has.
-pub const STEP_KEYS: [&str; 10] = [
+pub const STEP_KEYS: [&str; 18] = [
     "do", "board", "piece", "points", "spaces", "exact", "optional", "crossing", "open", "prompt",
+    "whose", "from", "to", "into", "all", "toward", "over", "capture",
 ];
 
 /// What a move keeps under its name for later steps, and the kind of each.
@@ -32,11 +33,23 @@ pub const GIVES: [(&str, &str); 4] = [
     (".spaces", "number"),
 ];
 
-/// What a step keeps: everything about a move, or whether a crossing is open now.
+/// The answer under which a step keeps whose pieces it was about, so that later
+/// steps can change something for those characters.
+pub const OWNERS: &str = "theirs";
+
+/// What a step keeps, and the kind of each part.
 pub fn gives(step: &Value) -> &'static [(&'static str, &'static str)] {
-    match step["do"] == "move" {
-        true => &GIVES,
-        false => &GIVES[..1],
+    match step["do"].as_str() {
+        Some("move") => &GIVES,
+        Some("put" | "jump") => &GIVES[..2],
+        Some("push") => &[
+            ("", "boolean"),
+            (".place", "entity"),
+            (".spaces", "number"),
+            (".hit", "boolean"),
+        ],
+        Some("take" | "become") => &[("", "boolean"), (".count", "number")],
+        _ => &GIVES[..1],
     }
 }
 
@@ -81,7 +94,7 @@ pub struct Way {
 pub struct Table {
     pub board: Board,
     pub kept: Kept,
-    map: Map,
+    pub(super) map: Map,
 }
 
 fn rows<'a>(node: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
@@ -235,7 +248,12 @@ impl Table {
     pub fn pieces(&self, stock: &str, actor: &str) -> Vec<&Token> {
         let own = |token: &&Token| token.owner.is_empty() || token.owner == actor;
         let rows = self.kept.pieces.iter().filter(|row| row.stock == stock);
-        rows.filter(own).collect()
+        rows.filter(own).filter(|row| self.free(row)).collect()
+    }
+
+    pub(super) fn stock_name(&self, id: &str) -> String {
+        let stock = self.board.pieces.iter().find(|row| row.id == id);
+        or_id(stock.map_or("", |row| &row.name), id).to_string()
     }
 
     pub fn place_of(&self, token: &Token) -> String {
@@ -359,13 +377,52 @@ impl Table {
         step: &Step,
         (first, last): (bool, bool),
     ) -> Result<Arrival, String> {
-        let row = self.kept.pieces.iter_mut().find(|row| row.id == token);
-        let row = row.ok_or("That piece is not on this board")?;
+        let row = self.token(token).ok_or("That piece is not on this board")?;
         let from = row.at.clone().ok_or("That piece is not on this board")?;
         let taken = self.map.cross(mover, &from, step, (first, last));
         let taken = taken.map_err(|why| why.message)?;
-        row.at = Some(Position::Place(taken.place.clone()));
+        self.put(token, Some(&taken.place));
         Ok(taken)
+    }
+
+    /// The pieces that a `put`, `take` or `become` step may be about now.
+    pub fn chosen(
+        &self,
+        step: &Value,
+        actor: &str,
+        moved: Option<&str>,
+        eval: &mut dyn FnMut(&Value) -> Result<i64, String>,
+    ) -> Result<Vec<&Token>, String> {
+        let text = |key: &str| step[key].as_str().unwrap_or("");
+        let off = json!({"off": true});
+        let from = match (&step["from"], text("do")) {
+            // A piece that is put somewhere comes from off the board, unless
+            // the author says otherwise.
+            (Value::Null, "put") => &off,
+            (from, _) => from,
+        };
+        let from = super::pick::settle(from, eval)?;
+        let found = self.picks(text("piece"), text("whose"), &from, actor, moved);
+        let found = found.into_iter().filter(|token| self.free(token));
+        let on = |token: &&Token| from.off || token.at.is_some();
+        Ok(found.filter(on).collect())
+    }
+
+    /// Put a piece on a place, on top of what is there, or take it off the board.
+    pub fn put(&mut self, token: &str, place: Option<&str>) {
+        if let Some(at) = self.kept.pieces.iter().position(|row| row.id == token) {
+            let mut row = self.kept.pieces.remove(at);
+            row.at = place.map(|place| Position::Place(place.to_string()));
+            self.kept.pieces.push(row);
+        }
+    }
+
+    /// Turn a piece into another kind.
+    pub fn change(&mut self, token: &str, into: &str) {
+        let row = self.kept.pieces.iter_mut().find(|row| row.id == token);
+        if let Some(row) = row {
+            row.stock = into.to_string();
+        }
     }
 
     /// Check every step of a way once more, in order.
@@ -449,7 +506,7 @@ pub fn part_name(document: &Value, step: &Value, key: &str) -> String {
     let row = rows(document, "boards").find(|row| row["id"] == step["board"]);
     let board = row.and_then(|row| serde_json::from_value::<Board>(row.clone()).ok());
     let found = board.and_then(|board| match key {
-        "piece" => {
+        "piece" | "into" => {
             let stock = board.pieces.iter().find(|stock| stock.id == id)?;
             Some(or_id(&stock.name, id).to_string())
         }
@@ -481,18 +538,20 @@ pub fn resource_name(resources: &Value, id: &str) -> String {
     or_id(label, id).to_string()
 }
 
+/// What a table calls a character.
+pub fn seat_name(view: &Value, seat: &str) -> String {
+    let mut seats = rows(view, "seats").chain(rows(view, "scene_actors"));
+    let row = seats.find(|row| row["id"] == seat);
+    let name = row.and_then(|row| row["name"].as_str());
+    name.unwrap_or(seat).to_string()
+}
+
 /// The boards on a seat's own screen.
 pub fn shown(view: &Value) -> Option<Value> {
     if !used(view) {
         return None;
     }
-    let name = |seat: &str| {
-        let mut seats = rows(view, "seats").chain(rows(view, "scene_actors"));
-        let row = seats.find(|row| row["id"] == seat);
-        row.and_then(|row| row["name"].as_str())
-            .unwrap_or(seat)
-            .to_string()
-    };
+    let name = |seat: &str| seat_name(view, seat);
     let boards = rows(view, "boards").filter_map(|row| {
         let id = row["id"].as_str()?;
         let table = Table::new(view, &view["on_boards"], id).ok()?;
@@ -510,8 +569,13 @@ pub fn stuck(
     eval: &dyn Fn(&Value) -> Option<i64>,
 ) -> Option<String> {
     let step = rows(row, "steps").find(|step| step["op"] != "set")?;
-    if step["op"] != "board" || step["do"] != "move" || step["optional"] == true {
+    if step["op"] != "board" || step["optional"] == true {
         return None;
+    }
+    match step["do"].as_str() {
+        Some("move") => {}
+        Some("put" | "take" | "become" | "push" | "jump") => return idle(view, actor, step, eval),
+        _ => return None,
     }
     let table = Table::new(view, &view["on_boards"], step["board"].as_str()?).ok()?;
     let limit = |key: &str| match &step[key] {
@@ -534,6 +598,30 @@ pub fn stuck(
         (table.ways(token, &mover, &|id| id.into())).map_or(true, |ways| !ways.is_empty())
     });
     (!open).then(|| "There is nowhere to go".into())
+}
+
+/// Why a step that puts, takes or changes pieces can do nothing now.
+fn idle(
+    view: &Value,
+    actor: &str,
+    step: &Value,
+    eval: &dyn Fn(&Value) -> Option<i64>,
+) -> Option<String> {
+    let table = Table::new(view, &view["on_boards"], step["board"].as_str()?).ok()?;
+    let mut number = |node: &Value| eval(node).ok_or_else(String::new);
+    let tokens = table.chosen(step, actor, None, &mut number).ok()?;
+    if tokens.is_empty() {
+        return Some("There is no piece for this".into());
+    }
+    if !matches!(step["do"].as_str(), Some("put" | "jump")) {
+        return None;
+    }
+    let mut none = true;
+    for token in &tokens {
+        let spots = table.ends(step, token, actor, None, &mut number).ok()?;
+        none &= spots.is_empty();
+    }
+    none.then(|| "There is nowhere for it to go".into())
 }
 
 type Faults = Vec<(String, String)>;
@@ -654,8 +742,30 @@ pub fn step_faults(document: &Value) -> Faults {
             }
         }
     }
+    fn counts(document: &Value, node: &Value, path: &str, out: &mut Faults) {
+        match node {
+            Value::Array(rows) => {
+                for (at, row) in rows.iter().enumerate() {
+                    counts(document, row, &format!("{path}.{at}"), out);
+                }
+            }
+            Value::Object(map) if !map.contains_key("lit") => {
+                for (key, row) in map {
+                    let path = format!("{path}.{key}");
+                    if key == "pieces" && row.is_object() {
+                        let text = super::pick::count_fault(document, row);
+                        out.extend(text.map(|text| (path.clone(), text.into())));
+                    }
+                    counts(document, row, &path, out);
+                }
+            }
+            _ => {}
+        }
+    }
     let mut out = Faults::new();
     for row in rows(document, "procedures") {
+        let id = row["id"].as_str().unwrap_or("?");
+        counts(document, row, &format!("procedures.{id}"), &mut out);
         let path = format!("procedures.{}.steps", row["id"].as_str().unwrap_or("?"));
         walk(document, &row["steps"], &path, &mut out);
     }
@@ -674,7 +784,41 @@ fn step_fault(document: &Value, step: &Value) -> Vec<(&'static str, &'static str
         let id = &step[key];
         id.is_string() && rows(board, list).any(|row| row["id"] == *id)
     };
+    let places = |key: &'static str, out: &mut Vec<_>| {
+        let text = match Board::deserialize(board) {
+            Ok(board) => super::pick::fault(&board, &step[key]),
+            Err(_) => None,
+        };
+        out.extend(text.map(|text| (key, text)));
+    };
+    let known = |key: &str| step[key].is_null() || has("pieces", key);
     match step["do"].as_str() {
+        Some(does @ ("put" | "take" | "become" | "push" | "jump")) => {
+            if !known("piece") || (does == "put" && step["piece"].is_null()) {
+                out.push(("piece", "choose a piece of this board"));
+            }
+            let whose = step["whose"].as_str().unwrap_or("own");
+            if !super::pick::WHOSE.contains(&whose) {
+                out.push(("whose", "choose whose pieces these are"));
+            }
+            places("from", &mut out);
+            if does == "put" {
+                places("to", &mut out);
+                if step["to"]["off"] == true {
+                    out.push(("to", "take a piece away to have it off the board"));
+                }
+            }
+            if does == "push" && step["spaces"].is_null() {
+                out.push(("spaces", "say how many places it is pushed"));
+            }
+            let over = step["over"].as_str().unwrap_or("anyone");
+            if !super::pick::WHOSE.contains(&over) {
+                out.push(("over", "choose whose pieces it can jump over"));
+            }
+            if does == "become" && !has("pieces", "into") {
+                out.push(("into", "choose what it turns into"));
+            }
+        }
         Some("move") => {
             if !has("pieces", "piece") {
                 out.push(("piece", "choose which piece moves"));

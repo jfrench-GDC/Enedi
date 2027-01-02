@@ -451,6 +451,19 @@ impl Map {
         self.follow(mover, from, path, (true, true))
     }
 
+    /// Whether a piece may be put on a place, whatever the way there.
+    pub fn may_stand(&self, piece: &str, place: &str) -> bool {
+        let mover = Mover {
+            piece: Some(piece.to_string()),
+            ..Mover::default()
+        };
+        let stands = || {
+            let going = Going::new(self, &mover)?;
+            going.stops(self.place(place)?)
+        };
+        stands().is_ok()
+    }
+
     /// One crossing of a longer way. `ends` says whether it is the first one, and
     /// the last one. The piece must be able to go on from where every other one
     /// starts, and to stop where the last one leads.

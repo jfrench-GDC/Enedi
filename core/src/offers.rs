@@ -254,7 +254,15 @@ fn action_list(view: &Value) -> Result<Vec<Value>, String> {
                         .and_then(Value::as_str)
                         .filter(|s| !s.is_empty())
                         .unwrap_or(id);
-                    let mut row = chip(&format!("answer-{decision}-{index}"), label, json!({}), "");
+                    let label = match item["whose"].as_str().filter(|seat| !seat.is_empty()) {
+                        Some(seat) => {
+                            let name = crate::boards::play::seat_name(view, seat);
+                            format!("{name}'s {label}")
+                        }
+                        None => label.to_string(),
+                    };
+                    let id = format!("answer-{decision}-{index}");
+                    let mut row = chip(&id, &label, json!({}), "");
                     // Where on a board this answer is, so that pressing it there gives it.
                     if item["to"].is_string() {
                         row["to"] = item["to"].clone();
@@ -1435,6 +1443,15 @@ fn eval(view: &Value, actor: &str, row: &Value, node: &Value) -> Result<Value, S
     }
     if map.contains_key("fact") {
         return Ok(json!(known_fact(view, text(map.get("fact")).as_str())));
+    }
+    if let Some(what) = map.get("pieces") {
+        let mut number = |node: &Value| {
+            let value = eval(view, actor, row, node)?;
+            i64_of(&value).ok_or_else(|| "how far is a number".to_string())
+        };
+        let boards = &view["on_boards"];
+        let count = crate::boards::pick::count(view, boards, what, actor, None, &mut number)?;
+        return Ok(json!(count));
     }
     Err("unsupported offer expression".into())
 }

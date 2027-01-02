@@ -386,6 +386,47 @@ fn a_phase_is_used_by_the_rules_it_allows_and_changed_by_those_that_end_it() {
     );
 }
 
+#[test]
+fn a_board_is_linked_to_its_prices_and_to_the_rules_around_it() {
+    let mut book = book();
+    let play = &mut book["mechanics"]["procedures"];
+    play["boards"] = json!([{
+        "id": "yard", "name": "The yard",
+        "layouts": [{"id": "floor", "step": {"move": 1},
+            "shape": {"kind": "squares", "columns": 2, "rows": 1}}],
+        "edges": [{"id": "gate", "from": "floor/1,1", "to": "floor/2,1", "price": {"dust": 1}}],
+        "pieces": [{"id": "pawn", "start": ["floor/1,1"]}],
+        "happens": [{"id": "in", "when": "enters", "procedure": "try"}]
+    }]);
+    play["procedures"][0]["steps"][0]["against"] =
+        json!({"pieces": {"board": "yard", "whose": "anyone"}});
+    play["procedures"][1]["steps"] = json!([{"op": "board", "do": "move", "board": "yard",
+        "piece": "pawn", "points": {"lit": 1}, "as": "went"}]);
+    let index = Index::of(&book);
+    assert_eq!(index.missing(), &[]);
+    let has = |from: &str, how: How, to: &str| {
+        (index.links()).any(|link| link.from == from && link.to == to && link.how == how)
+    };
+    assert!(has("boards.yard", How::Reads, "resources.dust"));
+    assert!(has("boards.yard", How::Calls, "procedures.try"));
+    assert!(has("procedures.rest", How::Changes, "boards.yard"));
+    assert!(has("procedures.try", How::Reads, "boards.yard"));
+
+    // What a board charges in, and what it sets off, leave it with a field to repair.
+    for (gone, field) in [
+        ("resources.dust", "/edges/0/price/dust"),
+        ("procedures.try", "/happens/0/procedure"),
+    ] {
+        let change = propose(&book, &json!({"remove": gone})).unwrap();
+        let breaks = impact(&book, &change).breaks;
+        let named = format!("/mechanics/procedures/boards/0{field}");
+        assert!(
+            (breaks.iter()).any(|row| row.key == "boards.yard" && row.path == named),
+            "{breaks:#?}"
+        );
+    }
+}
+
 fn shipped() -> Vec<(String, Value)> {
     let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../engine/rulesets");
     let mut out = Vec::new();

@@ -5347,6 +5347,9 @@ impl Runner {
         if object.contains_key("asked") {
             return Ok(json!(self.answered(node).len()));
         }
+        if object.contains_key("pieces") {
+            return Ok(json!(self.count_pieces(&object["pieces"])?));
+        }
         Ok(node.clone())
     }
 

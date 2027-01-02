@@ -389,3 +389,244 @@ fn a_copied_layout_has_crossings_of_its_own() {
     assert_eq!(table.balance("tally", "ada"), 1);
     table.proof();
 }
+
+fn does(what: &str, more: Value) -> Value {
+    merged(
+        json!({"op": "board", "do": what, "board": "yard", "as": "it"}),
+        more,
+    )
+}
+
+/// What the characters whose pieces the last step was about gain.
+fn pay_owners(by: i64) -> Value {
+    let whose = json!({"asked": "it", "gave": "theirs"});
+    adjust("tally", by, json!({"target": whose}))
+}
+
+fn shared_tally(mut book: Value) -> Value {
+    for row in book["procedures"]["resources"].as_array_mut().unwrap() {
+        row["other_write"] = json!(true);
+    }
+    book
+}
+
+fn on_board(table: &Project, seat: &str) -> Vec<String> {
+    let pieces = table.view(seat)["boards"][0]["pieces"].clone();
+    let rows = pieces.rows().iter().filter(|row| !row["at"].is_null());
+    rows.map(|row| {
+        format!(
+            "{} {} {}",
+            row["owner"].s(),
+            row["name"].s(),
+            row["place"].s()
+        )
+    })
+    .collect()
+}
+
+#[test]
+fn a_worker_takes_a_slot_and_sends_home_whoever_stood_there() {
+    let mut board = yard();
+    board["layouts"][0]["spots"] = json!([{"id": "2,1", "name": "the mill", "tags": ["slot"]},
+        {"id": "3,2", "name": "the inn", "tags": ["slot"]}]);
+    board["pieces"] = json!([{"id": "hand", "name": "Worker", "each": 2, "blocks": "nothing"}]);
+    board["happens"] = json!([happens("stops", json!({"tag": "slot"}), "send-home")]);
+    let here = json!({"near": {"most": 0}});
+    let authored = shared_tally(crossing(
+        json!([
+            action(
+                "work",
+                json!([does("put", json!({"piece": "hand", "to": {"tag": "slot"}}))]),
+                json!({})
+            ),
+            action(
+                "send-home",
+                json!([
+                    does(
+                        "take",
+                        json!({"whose": "others", "from": here, "all": true})
+                    ),
+                    pay_owners(3)
+                ]),
+                json!({})
+            ),
+        ]),
+        board,
+    ));
+    let table = two_seats(&authored);
+    table.play("work", "ada", json!({}));
+    assert_eq!(keys(&table.answers("ada")), json!(["the mill", "the inn"]));
+    table.answer("the mill", "ada");
+    table.play("work", "bo", json!({}));
+    table.reload();
+    table.answer("the mill", "bo");
+    assert_eq!(on_board(&table, "ada"), ["bo Worker the mill"]);
+    assert_eq!(table.balance("tally", "ada"), 3);
+    assert_eq!(table.balance("tally", "bo"), 0);
+    // The second hand goes on the same slot, and then there is none left.
+    table.play("work", "bo", json!({}));
+    table.answer("the mill", "bo");
+    assert_eq!(table.blocked("work", "bo"), "There is no piece for this");
+    table.proof();
+}
+
+#[test]
+fn a_piece_that_moves_onto_another_captures_it_and_is_promoted() {
+    let mut board = yard();
+    board["pieces"] = json!([
+        {"id": "man", "name": "Man", "start": ["floor/1,1", "floor/3,1"], "blocks": "passing"},
+        {"id": "king", "name": "King", "each": 1}]);
+    board["happens"] = json!([happens("stops", json!({"piece": "man"}), "capture")]);
+    let here = json!({"near": {"most": 0}});
+    let mut go = go(json!({}));
+    go["piece"] = json!("man");
+    let authored = crossing(
+        json!([
+            action("walk", json!([go]), json!({})),
+            action(
+                "capture",
+                json!([
+                    does(
+                        "take",
+                        json!({"piece": "man", "whose": "others", "from": here})
+                    ),
+                    branch(
+                        ref_to("it"),
+                        json!([does(
+                            "become",
+                            json!({"piece": "man", "into": "king", "from": {"at": "floor/3,1"}})
+                        )]),
+                        json!([])
+                    ),
+                ]),
+                json!({})
+            ),
+        ]),
+        board,
+    );
+    let table = two_seats(&authored);
+    table.play("walk", "ada", json!({}));
+    let to = keys(&table.answers("ada"));
+    let to = to.rows().iter().find(|row| row.s().starts_with("the well"));
+    assert!(to.is_some(), "{}", table.answers("ada"));
+    table.answer(to.unwrap().s(), "ada");
+    assert_eq!(on_board(&table, "bo"), ["ada King the well"]);
+    table.proof();
+}
+
+#[test]
+fn only_the_piece_on_top_of_a_pile_can_go() {
+    let mut board = yard();
+    board["pieces"] = json!([{"id": "stone", "name": "Stone", "each": 1, "stacks": true,
+        "blocks": "nothing", "start": ["floor/1,1"]}]);
+    let authored = crossing(
+        json!([action(
+            "lift",
+            json!([does("take", json!({"piece": "stone"}))]),
+            json!({})
+        )]),
+        board,
+    );
+    let table = two_seats(&authored);
+    assert_eq!(table.blocked("lift", "ada"), "There is no piece for this");
+    table.play("lift", "bo", json!({}));
+    table.play("lift", "ada", json!({}));
+    assert!(on_board(&table, "ada").is_empty());
+    table.proof();
+}
+
+#[test]
+fn a_shot_needs_range_and_a_clear_line() {
+    let mut board = yard();
+    board["edges"] = json!([]);
+    board["pieces"] = json!([{"id": "pawn", "name": "Pawn",
+        "start": ["floor/1,1", "floor/3,1"]},
+        {"id": "crate", "name": "Crate", "owner": "table", "blocks_sight": true,
+            "start": ["floor/2,1"]}]);
+    let aim = |most: Value| json!({"near": {"of": "pawn", "least": 1, "most": most, "sees": true}});
+    let seen = json!({"pieces": {"board": "yard", "piece": "pawn", "whose": "others",
+        "where": aim(json!(2))}});
+    let any = json!({"calc": "gt", "of": [seen, lit(0)]});
+    let authored = crossing(
+        json!([
+            action(
+                "shoot",
+                json!([does(
+                    "take",
+                    json!({"piece": "pawn", "whose": "others", "from": aim(lit(2))})
+                )]),
+                json!({"available": any})
+            ),
+            action(
+                "clear",
+                json!([does("take", json!({"piece": "crate", "whose": "table"}))]),
+                json!({})
+            ),
+        ]),
+        board,
+    );
+    let table = two_seats(&authored);
+    assert_ne!(table.blocked("shoot", "ada"), "");
+    table.play("clear", "ada", json!({}));
+    assert_eq!(table.blocked("shoot", "ada"), "");
+    table.play("shoot", "ada", json!({}));
+    assert_eq!(on_board(&table, "bo"), ["ada Pawn A1"]);
+    table.proof();
+}
+
+#[test]
+fn a_push_sends_a_piece_away_until_something_is_in_the_way() {
+    let mut board = yard();
+    board["edges"] = json!([]);
+    board["pieces"][0]["start"] = json!(["floor/1,1", "floor/2,1"]);
+    board["happens"] = json!([happens("enters", json!({"at": "floor/3,1"}), "splash")]);
+    let beside = json!({"near": {"of": "pawn", "least": 1, "most": 2}});
+    let push = does(
+        "push",
+        json!({"piece": "pawn", "whose": "others", "from": beside, "spaces": lit(3)}),
+    );
+    let hurt = branch(
+        ref_to("it.hit"),
+        json!([adjust("tally", 1, json!({}))]),
+        json!([]),
+    );
+    let authored = crossing(
+        json!([
+            action("shove", json!([push, hurt]), json!({})),
+            tally("splash", 5)
+        ]),
+        board,
+    );
+    let table = two_seats(&authored);
+    table.play("shove", "ada", json!({}));
+    // Away from A1 there are two ways round, and both end on C2.
+    assert_eq!(on_board(&table, "bo"), ["ada Pawn A1", "bo Pawn C2"]);
+    assert_eq!(table.balance("tally", "ada"), 1, "it ran into the edge");
+    assert_eq!(
+        table.blocked("shove", "bo"),
+        "There is no piece for this",
+        "too far away"
+    );
+    table.proof();
+}
+
+#[test]
+fn a_piece_jumps_over_another_and_takes_it() {
+    let mut board = yard();
+    board["edges"] = json!([]);
+    board["pieces"][0]["start"] = json!(["floor/1,1", "floor/2,1"]);
+    let jump = does(
+        "jump",
+        json!({"piece": "pawn", "over": "others", "capture": true}),
+    );
+    let authored = shared_tally(crossing(
+        json!([action("jump", json!([jump, pay_owners(2)]), json!({}))]),
+        board,
+    ));
+    let table = two_seats(&authored);
+    assert_eq!(table.blocked("jump", "bo"), "There is nowhere for it to go");
+    table.play("jump", "ada", json!({}));
+    assert_eq!(on_board(&table, "bo"), ["ada Pawn the well"]);
+    assert_eq!(table.balance("tally", "bo"), 2);
+    table.proof();
+}

@@ -1,0 +1,232 @@
+//! What a board step does, and which pieces a rule counts, in a sentence.
+
+use serde::Deserialize;
+use serde_json::Value;
+
+use super::play::{name, part_name, place_name};
+use super::Board;
+
+/// How a number in the book reads.
+type Says<'a> = &'a dyn Fn(&Value) -> String;
+
+fn text<'a>(node: &'a Value, key: &str) -> &'a str {
+    node[key].as_str().unwrap_or("")
+}
+
+/// Whose pieces, and which.
+fn pieces(doc: &Value, node: &Value, many: bool) -> String {
+    let whose = match text(node, "whose") {
+        "others" => "another player's",
+        "anyone" => "anybody's",
+        "table" => "the shared",
+        _ => "their own",
+    };
+    let one = match text(node, "piece") {
+        "" => String::new(),
+        _ => part_name(doc, node, "piece"),
+    };
+    match (one.as_str(), many) {
+        ("", true) => format!("{whose} pieces"),
+        ("", false) => format!("{whose} piece"),
+        (one, true) => format!("{whose} {one} pieces"),
+        (one, false) => format!("{whose} {one}"),
+    }
+}
+
+/// Where the pieces are or go. Nothing when the book does not say.
+fn place(doc: &Value, node: &Value, key: &str, says: Says) -> String {
+    let rows = doc["boards"].as_array().into_iter().flatten();
+    let row = rows.into_iter().find(|row| row["id"] == node["board"]);
+    let Some(board) = row.and_then(|row| Board::deserialize(row).ok()) else {
+        return String::new();
+    };
+    let held = &node[key];
+    let called = |name: Option<&str>, id: &str| match name.unwrap_or("") {
+        "" => id.to_string(),
+        name => name.to_string(),
+    };
+    let mut parts = Vec::new();
+    if let Some(at) = held["at"].as_str() {
+        parts.push(format!("on {}", place_name(&board, at)));
+    }
+    if let Some(tag) = held["tag"].as_str() {
+        parts.push(format!("on a place marked {tag}"));
+    }
+    if let Some(id) = held["region"].as_str() {
+        let row = board.regions.iter().find(|row| row.id == id);
+        parts.push(format!("in {}", called(row.map(|row| &*row.name), id)));
+    }
+    let near = &held["near"];
+    if near.is_object() {
+        let from = match near["of"].as_str() {
+            Some(id) => {
+                let row = board.pieces.iter().find(|row| row.id == id);
+                format!("their own {}", called(row.map(|row| &*row.name), id))
+            }
+            None => "the piece that moved".into(),
+        };
+        let amount = |key: &str| match &near[key] {
+            Value::Null => "0".to_string(),
+            node => says(node),
+        };
+        let (least, most) = (amount("least"), amount("most"));
+        parts.push(match (least.as_str(), most.as_str()) {
+            (_, "0") => format!("in the same place as {from}"),
+            ("1", "1") => format!("next to {from}"),
+            ("0", most) => format!("within {most} of {from}"),
+            (least, most) if least == most => format!("exactly {most} from {from}"),
+            (least, most) => format!("{least} to {most} from {from}"),
+        });
+        if near["sees"] == true {
+            parts.push("with nothing in the way".into());
+        }
+    }
+    if held["empty"] == true {
+        parts.push("where nothing stands".into());
+    }
+    if held["off"] == true {
+        parts.push("off the board".into());
+    }
+    match parts.is_empty() {
+        true => String::new(),
+        false => format!(" ({})", parts.join(", ")),
+    }
+}
+
+/// What a step does, such as `the player puts their own Worker on The harbour
+/// (on a place marked slot)`.
+pub fn step(doc: &Value, step: &Value, says: Says) -> String {
+    let board = name(doc, step);
+    if step["do"] == "crossing" {
+        let does = match text(step, "open") {
+            "open" => "opens",
+            "close" => "closes",
+            _ => "opens or closes",
+        };
+        return format!("{does} {} on {board}", part_name(doc, step, "crossing"));
+    }
+    // A player who may say no `may put`, and any other `puts`.
+    let does = |plain: &str, always: &str| match step["optional"] == true {
+        true => format!("the player may {plain}"),
+        false => format!("the player {always}"),
+    };
+    let what = match step["all"] == true {
+        true => format!("all of {}", pieces(doc, step, true)),
+        false => pieces(doc, step, false),
+    };
+    let from = || place(doc, step, "from", says);
+    match text(step, "do") {
+        "put" => {
+            let to = place(doc, step, "to", says);
+            format!("{} {what} on {board}{to}", does("put", "puts"))
+        }
+        "take" => format!("{} {what}{} off {board}", does("take", "takes"), from()),
+        "become" => {
+            let into = part_name(doc, step, "into");
+            let does = does("turn", "turns");
+            format!("{does} {what}{} into {into} on {board}", from())
+        }
+        "push" => {
+            let does = match step["toward"] == true {
+                true => does("pull", "pulls"),
+                false => does("push", "pushes"),
+            };
+            let far = says(&step["spaces"]);
+            format!("{does} {what}{} up to {far} places on {board}", from())
+        }
+        "jump" => {
+            let over = match step["over"].as_str() {
+                Some("own") => "a piece of their own",
+                Some("others") => "another player's piece",
+                Some("table") => "a shared piece",
+                _ => "any piece",
+            };
+            let takes = match step["capture"] == true {
+                true => " and captures it",
+                false => "",
+            };
+            format!(
+                "{} {what} over {over} on {board}{takes}",
+                does("jump", "jumps")
+            )
+        }
+        _ => {
+            let far = match (&step["points"], &step["spaces"]) {
+                (Value::Null, Value::Null) => String::new(),
+                (Value::Null, spaces) if step["exact"] == true => {
+                    format!(" exactly {} places", says(spaces))
+                }
+                (Value::Null, spaces) => format!(" up to {} places", says(spaces)),
+                (points, _) => format!(" with {} movement", says(points)),
+            };
+            let piece = part_name(doc, step, "piece");
+            format!("{} {piece} on {board}{far}", does("move", "moves"))
+        }
+    }
+}
+
+/// How many pieces a rule counts.
+pub fn count(doc: &Value, what: &Value, says: Says) -> String {
+    let place = place(doc, what, "where", says);
+    let on = match what["where"]["off"] == true {
+        true => String::new(),
+        false => format!(" on {}", name(doc, what)),
+    };
+    format!("the number of {}{on}{place}", pieces(doc, what, true))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_step_says_which_pieces_where_and_what_becomes_of_them() {
+        let doc = json!({"boards": [{
+            "id": "yard", "name": "The yard",
+            "layouts": [{"id": "floor", "shape": {"kind": "squares", "columns": 3, "rows": 1}}],
+            "pieces": [{"id": "pawn", "name": "Pawn"}, {"id": "queen", "name": "Queen"}],
+        }]});
+        let says = |node: &Value| {
+            node["lit"]
+                .as_i64()
+                .map_or("a roll".into(), |n| n.to_string())
+        };
+        let said = |more: Value| {
+            let mut row = json!({"op": "board", "board": "yard", "piece": "pawn"});
+            row.as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            step(&doc, &row, &says)
+        };
+        for (row, line) in [
+            (
+                json!({"do": "put", "to": {"tag": "slot", "empty": true}}),
+                "the player puts their own Pawn on The yard (on a place marked slot, where nothing stands)",
+            ),
+            (
+                json!({"do": "take", "piece": null, "whose": "others", "all": true, "from": {"at": "floor/2,1"}}),
+                "the player takes all of another player's pieces (on B1) off The yard",
+            ),
+            (
+                json!({"do": "become", "into": "queen", "optional": true}),
+                "the player may turn their own Pawn into Queen on The yard",
+            ),
+            (
+                json!({"do": "push", "whose": "others", "spaces": {"ref": "x"},
+                    "from": {"near": {"of": "pawn", "least": {"lit": 2}, "most": {"lit": 3}, "sees": true}}}),
+                "the player pushes another player's Pawn (2 to 3 from their own Pawn, with nothing in the way) up to a roll places on The yard",
+            ),
+            (
+                json!({"do": "jump", "over": "others", "capture": true}),
+                "the player jumps their own Pawn over another player's piece on The yard and captures it",
+            ),
+            (json!({"do": "move", "points": {"lit": 2}}), "the player moves Pawn on The yard with 2 movement"),
+            (json!({"do": "crossing", "crossing": "gate", "open": "close"}), "closes gate on The yard"),
+        ] {
+            assert_eq!(said(row), line);
+        }
+        let count = count(&doc, &json!({"board": "yard", "whose": "anyone"}), &says);
+        assert_eq!(count, "the number of anybody's pieces on The yard");
+    }
+}

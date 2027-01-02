@@ -146,6 +146,10 @@ pub struct Stock {
     pub blocks: Blocks,
     #[serde(default)]
     pub blocks_sight: bool,
+    /// It stands on whatever is already there, which cannot go anywhere until it
+    /// is gone.
+    #[serde(default)]
+    pub stacks: bool,
     #[serde(default)]
     pub tags: Vec<String>,
 }

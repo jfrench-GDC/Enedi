@@ -18,12 +18,14 @@
 mod map;
 mod measured;
 mod model;
+pub mod pick;
 pub mod play;
 mod route;
 mod sight;
 mod space;
 #[cfg(test)]
 mod tests;
+pub(crate) mod words;
 
 pub use map::{Map, Neighbour};
 pub use measured::Travel;
