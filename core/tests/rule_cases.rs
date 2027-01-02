@@ -209,6 +209,27 @@ fn a_refusal_can_be_what_the_case_expects_and_changes_nothing() {
     assert_eq!(out.status, Status::Failed);
 }
 
+/// A rule that stops itself after an answer is a result, with its cost given back.
+#[test]
+fn a_rule_that_cancels_after_an_answer_is_not_a_broken_case() {
+    let mut book = book();
+    book["mechanics"]["procedures"]["procedures"][0]["steps"] = json!([
+        {"op": "choice", "as": "sure", "type": "number", "prompt": "Sure?",
+         "options": [{"id": "no", "label": "No", "value": 0}]},
+        {"op": "cancel", "refund": ["cost"], "stop": true}
+    ]);
+    let one = |expect: Value| {
+        let body = json!({"answers": [{"option": "no"}], "expect": expect});
+        run(&book, &case(body))
+    };
+    let out = one(json!({"refused": "cancelled",
+        "after": [{"who": "ada", "is": "resource", "id": "picks", "value": 2}]}));
+    assert_eq!(out.status, Status::Passed, "{out:#?}");
+    assert_eq!(out.steps.last().unwrap().op, "cancel");
+    assert!(out.changes.is_empty(), "{out:#?}");
+    assert_eq!(one(json!({"success": true})).status, Status::Failed);
+}
+
 #[test]
 fn a_case_that_cannot_be_set_up_says_why() {
     for (body, reason) in [
@@ -379,6 +400,7 @@ fn the_report_names_untested_rules_failures_old_results_and_unread_fields() {
     let fresh = with_cases(&book(), &[passing.clone(), failing.clone()]);
     let told = report(&fresh).unwrap();
     assert_eq!((told.failed.len(), told.older.len()), (0, 2));
+    assert!(told.older.iter().all(|row| row.status.is_none()));
 
     // Run them and keep the results with the book, through a save.
     let all: Vec<Case> = (cases(&fresh).unwrap().iter())

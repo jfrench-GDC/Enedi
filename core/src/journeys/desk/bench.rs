@@ -44,6 +44,8 @@ pub(crate) struct Bench {
     /// The notes of the last command, step by step.
     steps: Vec<Value>,
     outputs: Value,
+    /// What the table holds after a rule that ended without finishing.
+    stopped: Option<Value>,
 }
 
 fn face_value(face: &Value) -> Result<Value, String> {
@@ -102,6 +104,9 @@ impl Bench {
             let steps = body["session"]["watch"].as_array();
             self.steps = steps.cloned().unwrap_or_default();
             self.outputs = body["outputs"].clone();
+            let status = &body["status"];
+            self.stopped = (status == "cancelled" || status == "refused")
+                .then(|| body["receipt"]["state"].clone());
         }
     }
 }
@@ -288,6 +293,20 @@ impl Desk {
             "approval": pause["automation"].is_string(),
             "number": pause["external"].is_object()}),
         )
+    }
+
+    /// Take over what a rule left that refused or cancelled itself, such as a cost
+    /// it gave back. This says whether a rule did, and not the one who answered.
+    pub(crate) fn settle(&mut self) -> bool {
+        let Some(state) = self.bench.stopped.take() else {
+            return false;
+        };
+        if let Some(state) = state.as_object() {
+            self.state = state.clone();
+        }
+        self.open = None;
+        self.asked = Value::Null;
+        true
     }
 
     /// Answer the open question as the seat it was put to, whoever that is.

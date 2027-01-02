@@ -215,7 +215,9 @@ pub struct Noted {
     pub label: String,
     pub rule: String,
     pub path: String,
-    pub status: Status,
+    /// What it last came to. Nothing for a case that never ran.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<Status>,
 }
 
 /// What still needs a test, a repair or another look.
@@ -411,28 +413,29 @@ fn played(
             ("", None) => json!({"text": answer.text}),
             (option, _) => json!({"option": option}),
         };
-        // An answer that is not allowed is a fault of the case, not of the rule.
-        told = match desk.say(&answer.who, &choice) {
-            Err(reason) => return Err(reason),
-            told => told,
-        };
+        told = desk.say(&answer.who, &choice);
+        if let Err(reason) = &told {
+            // An answer that is not allowed is a fault of the case, not of the rule.
+            if !desk.settle() {
+                return Err(reason.clone());
+            }
+        }
     }
     let refused = told.err();
+    desk.settle();
     out.after = desk.seen();
     out.changes = changes(&out.before, &out.after);
     let (walked, _) = desk.walked();
-    if refused.is_none() {
-        let own = format!(
-            "case-{}",
-            index.entry(&case.rule).map_or("", |rule| &rule.id)
-        );
-        out.steps = (walked.iter())
-            // A step that still waits for an answer has no note yet.
-            .filter(|note| note["op"].is_string() && note["procedure"] != own.as_str())
-            .map(|note| step(note, shaped))
-            .collect();
-        turned(&first, &desk.offered()?, index, out);
-    }
+    let own = format!(
+        "case-{}",
+        index.entry(&case.rule).map_or("", |rule| &rule.id)
+    );
+    out.steps = (walked.iter())
+        // A step that still waits for an answer has no note yet.
+        .filter(|note| note["op"].is_string() && note["procedure"] != own.as_str())
+        .map(|note| step(note, shaped))
+        .collect();
+    turned(&first, &desk.offered()?, index, out);
     out.reason = refused.clone().unwrap_or_default();
     check(case, refused, left_over, desk.unused(), out);
     Ok(())
@@ -690,17 +693,17 @@ pub fn report(book: &Value) -> Result<Report, String> {
         match &case.last {
             // A case whose rule is gone fails, however it went before.
             _ if key.is_none() && case.action != "end-turn" => {
-                out.failed.push(noted(Status::Broken));
+                out.failed.push(noted(Some(Status::Broken)));
             }
             Some(last) => {
                 if !matches!(last.status, Status::Passed | Status::Ran) {
-                    out.failed.push(noted(last.status));
+                    out.failed.push(noted(Some(last.status)));
                 }
                 if last.basis != basis {
-                    out.older.push(noted(last.status));
+                    out.older.push(noted(Some(last.status)));
                 }
             }
-            None => out.older.push(noted(Status::default())),
+            None => out.older.push(noted(None)),
         }
     }
     // A rule that a tested rule runs is at least played.
